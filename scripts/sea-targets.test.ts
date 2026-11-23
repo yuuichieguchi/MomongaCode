@@ -8,7 +8,6 @@ import {
   POWERSHELL_RUNTIME_WASM_ASSET,
   parsePowerShellGrammarManifest,
 } from '../packages/tools/src/powershell/grammar.ts';
-import { installedPowerShellGrammarBytes } from '@momonga/testkit';
 import { buildPowerShellGrammarAssets } from './powershell-grammar-assets.ts';
 import { SEA_NODE_VERSION, SEA_TARGETS, extractCommand, isSeaTargetName } from './node-runtime.ts';
 import { SEA_ASSET_BUILDERS, buildSea, hostSeaTarget } from './sea.ts';
@@ -19,6 +18,9 @@ import { buildWindowsKeeperAssets } from './windows-keeper.ts';
 import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
+
+const WEB_TREE_SITTER_0_27_2_WASM_SHA256 = '488beeff7adb7fd7e21e97cc29a43dc6d031977755eda892d6d96c7f456cfdec';
+const TREE_SITTER_POWERSHELL_0_26_6_WASM_SHA256 = '9b95cfc95825e2c0a8f764bfeb030318c8a258165f41c413585e29ee3b6c1e19';
 
 describe('SEA targets', () => {
   it('pins one sha256 per target for the pinned node version', () => {
@@ -62,7 +64,7 @@ describe('the assets of the single executable', () => {
     expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets, buildPowerShellGrammarAssets]);
   });
 
-  it('builds the PowerShell grammar for a Windows target as a manifest and two wasm files whose checksums it records', async () => {
+  it('(⑦) builds the PowerShell grammar for a Windows target as a manifest and the two wasm files of the pinned web-tree-sitter and tree-sitter-powershell versions, whose checksums it records', async () => {
     const root = createTempRoot();
     try {
       const assets = await buildPowerShellGrammarAssets(path.join(root, 'win-x64'), 'win-x64');
@@ -74,9 +76,8 @@ describe('the assets of the single executable', () => {
       const grammar = fs.readFileSync(assets[POWERSHELL_GRAMMAR_WASM_ASSET] as string);
       expect(manifest.runtime.sha256).toBe(sha256Hex(runtime));
       expect(manifest.grammar.sha256).toBe(sha256Hex(grammar));
-      const installed = installedPowerShellGrammarBytes(import.meta.url);
-      expect(Buffer.compare(runtime, Buffer.from(installed.runtime))).toBe(0);
-      expect(Buffer.compare(grammar, Buffer.from(installed.grammar))).toBe(0);
+      expect(sha256Hex(runtime)).toBe(WEB_TREE_SITTER_0_27_2_WASM_SHA256);
+      expect(sha256Hex(grammar)).toBe(TREE_SITTER_POWERSHELL_0_26_6_WASM_SHA256);
     } finally {
       await removeTempRoot(root);
     }

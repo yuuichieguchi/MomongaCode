@@ -2,8 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '@momonga/foundation';
-import { installedPowerShellGrammarBytes } from '@momonga/testkit';
-import * as grammarModule from '../../src/powershell/grammar.ts';
+import { installedPowerShellGrammarBytes } from '../../../../scripts/powershell-grammar-assets.ts';
 import {
   POWERSHELL_GRAMMAR_MANIFEST_ASSET,
   POWERSHELL_GRAMMAR_WASM_ASSET,
@@ -32,7 +31,7 @@ describe('the PowerShell grammar parsed with the real web-tree-sitter', () => {
   let grammar: PowerShellGrammar;
 
   beforeAll(async () => {
-    bytes = installedPowerShellGrammarBytes(import.meta.url);
+    bytes = installedPowerShellGrammarBytes();
     grammar = await loadPowerShellGrammar(bytes);
   });
 
@@ -131,10 +130,6 @@ describe('the PowerShell grammar parsed with the real web-tree-sitter', () => {
     expect(growth).toBeLessThan(HEAP_GROWTH_BOUND_BYTES);
     expect(commandNamesOf(PIPELINE, grammar.parse(PIPELINE).root)).toEqual(['Get-ChildItem', 'Select-Object']);
   }, REPEATED_PARSES_TEST_TIMEOUT_MS);
-
-  it('(⑦) the product module reads no installed package: it exports no reader of the installed wasm files', () => {
-    expect(Object.keys(grammarModule).filter((name) => /^installed/i.test(name))).toEqual([]);
-  });
 
   it('(⑦) a wrong runtime or grammar is refused', async () => {
     await expect(loadPowerShellGrammar({ runtime: new Uint8Array([0, 1, 2]), grammar: bytes.grammar })).rejects.toThrow();

@@ -10,7 +10,7 @@ import {
 } from '../packages/tools/src/powershell/grammar.ts';
 import type { PowerShellGrammarBytes, PowerShellGrammarManifest } from '../packages/tools/src/powershell/grammar.ts';
 
-const installedGrammarBytes = (): PowerShellGrammarBytes => {
+export const installedPowerShellGrammarBytes = (): PowerShellGrammarBytes => {
   const require = createRequire(import.meta.url);
   return {
     runtime: fs.readFileSync(require.resolve(`web-tree-sitter/${POWERSHELL_RUNTIME_WASM_ASSET}`)),
@@ -22,7 +22,7 @@ const WINDOWS_TARGETS: readonly ReleaseTargetName[] = ['win-x64'];
 
 export const buildPowerShellGrammarAssets = async (workDir: string, target: ReleaseTargetName): Promise<Record<string, string>> => {
   if (!WINDOWS_TARGETS.includes(target)) return {};
-  const bytes = installedGrammarBytes();
+  const bytes = installedPowerShellGrammarBytes();
   const directory = path.join(workDir, 'powershell-grammar');
   fs.mkdirSync(directory, { recursive: true });
   const runtimeFile = path.join(directory, POWERSHELL_RUNTIME_WASM_ASSET);

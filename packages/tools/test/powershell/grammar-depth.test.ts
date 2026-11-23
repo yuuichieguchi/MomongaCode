@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { installedPowerShellGrammarBytes } from '@momonga/testkit';
+import { installedPowerShellGrammarBytes } from '../../../../scripts/powershell-grammar-assets.ts';
 import { POWERSHELL_TREE_DEPTH_LIMIT, PowerShellGrammarError, loadPowerShellGrammar } from '../../src/powershell/grammar.ts';
 import type { PowerShellGrammar } from '../../src/powershell/grammar.ts';
 import { PIPELINE, commandNamesOf, depthOf, nodesOf } from './plain-tree.ts';
@@ -40,7 +40,7 @@ describe('the depth of a parsed PowerShell tree', () => {
   let grammar: PowerShellGrammar;
 
   beforeAll(async () => {
-    grammar = await loadPowerShellGrammar(installedPowerShellGrammarBytes(import.meta.url));
+    grammar = await loadPowerShellGrammar(installedPowerShellGrammarBytes());
   });
 
   const depthOfText = (text: string): number => {

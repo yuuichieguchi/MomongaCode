@@ -486,7 +486,7 @@ describe('architecture: the Z3 solver is loaded only through the verify engine',
 
 const POWERSHELL_PARSER_MODULE = /^(?:web-tree-sitter|tree-sitter-powershell)(?:\/|$)/;
 
-export const importsPowerShellParser = (file: string): boolean => moduleSpecifiersOf(file).some((specifier) => POWERSHELL_PARSER_MODULE.test(specifier));
+const importsPowerShellParser = (file: string): boolean => moduleSpecifiersOf(file).some((specifier) => POWERSHELL_PARSER_MODULE.test(specifier));
 
 const scriptSourceFiles = (): string[] => listSourceFiles(path.join(root, 'scripts')).filter((file) => !file.endsWith('.test.ts'));
 
@@ -497,6 +497,11 @@ describe('architecture: the PowerShell parser is loaded only through the grammar
       .map((file) => path.relative(root, file))
       .sort();
     expect(importers).toEqual(['packages/tools/src/powershell/grammar.ts']);
+  });
+
+  it('(⑦) the grammar module imports only web-tree-sitter and the foundation package: no node: module, so it reads nothing from disk', () => {
+    const specifiers = [...new Set(moduleSpecifiersOf(path.join(packagesDir, 'tools', 'src', 'powershell', 'grammar.ts')))].sort();
+    expect(specifiers).toEqual(['@momonga/foundation', 'web-tree-sitter']);
   });
 
   it('the matcher finds static, dynamic and subpath imports of either package and nothing else', () => {
