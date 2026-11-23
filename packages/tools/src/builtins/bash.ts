@@ -1,5 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
-import { commandSpecsFor, readPathsOfCommand } from '@momonga/policy';
+import { commandSpecsFor, readPathsOfSource } from '@momonga/policy';
 import { groupRecordOutcome, hostEntryProblem, normalizedHosts, reconcileProcessGroup, resolveToolPath, stoppedCommandResult } from '@momonga/foundation';
 import type { NetworkRequest, SandboxNetworkSetting } from '@momonga/foundation';
 import { SANDBOX_NETWORK_SCOPES } from '@momonga/sandbox';
@@ -290,7 +290,7 @@ export const bashToolFor = (offer: BuiltinToolOffer): AnyTool => defineTool<Bash
   title: (input) => input.command,
   approval: async (input) => ({ effect: input.command, ...(input.description === undefined ? {} : { claim: input.description }) }),
   subject: (input) => ({ ...shellCommandSubject(input.command), ...(input.network === undefined ? {} : { network: networkRequestOf(input.network) }) }),
-  locations: (input, ctx) => readPathsOfCommand(input.command, commandSpecsFor(process.platform)).map((target) => ({ path: resolveToolPath(ctx.cwd, target) })),
+  locations: (input, ctx) => readPathsOfSource({ command: input.command }, commandSpecsFor(process.platform)).map((target) => ({ path: resolveToolPath(ctx.cwd, target) })),
   execute: async (input, ctx) => {
     if (input.run_in_background === true) {
       const started = startBackgroundJob(input, ctx);

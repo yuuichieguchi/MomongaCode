@@ -2,7 +2,7 @@ import type { GlobDeadline, GlobExpander } from './filesystem.ts';
 import { EMPTY_GLOB_TABLE, expandGlobTable } from './glob-expansion.ts';
 import type { GlobTable } from './glob-expansion.ts';
 import { commandSpecsFor } from './platform-specs.ts';
-import { analyzeCommand } from './shell.ts';
+import { analyzeSource } from './command-dialect.ts';
 import type { Analysis, Segment, Word } from './shell.ts';
 import type { Target } from './targets.ts';
 import type { PermissionSubject } from './types.ts';
@@ -39,7 +39,7 @@ export type GlobPreparation = {
 
 export const prepareGlobs = async ({ expand, platform, subject, cwd, home, deadline, signal }: GlobPreparation): Promise<GlobTable> => {
   if (subject.kind !== 'command') return EMPTY_GLOB_TABLE;
-  const analysis = analyzeCommand(subject.command, commandSpecsFor(platform));
+  const analysis = analyzeSource(subject, commandSpecsFor(platform));
   if (analysis === null) return EMPTY_GLOB_TABLE;
   return expandGlobTable(expand, { cwd, home }, globsOfAnalysis(analysis), deadline, signal);
 };

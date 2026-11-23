@@ -6,7 +6,9 @@ import { isOptionWord, parseOptionAt } from './argv.ts';
 import { inertPrinterSet } from './command-specs.ts';
 import type { CommandSpec } from './command-specs.ts';
 import { gitSubcommandSpec } from './git-subcommands.ts';
-import { STRUCTURAL_SPECS, analyzeCommand } from './shell.ts';
+import { analyzeSource } from './command-dialect.ts';
+import type { CommandSource } from './command-dialect.ts';
+import { STRUCTURAL_SPECS } from './shell.ts';
 import { wildcardMatches } from './wildcard.ts';
 import type { Analysis, Segment, Word } from './shell.ts';
 
@@ -133,12 +135,12 @@ const conservativeAnalysisStrength = (pattern: CommandPattern, analysis: Analysi
 export const matchesSegment = (rule: PermissionRule, segment: Segment): boolean =>
   rule.specifier === undefined || strictSegmentMatches(commandPatternOf(rule), segment);
 
-export const commandMatchStrength = (rule: PermissionRule, command: string): MatchStrength | null => {
+export const commandMatchStrength = (rule: PermissionRule, source: CommandSource): MatchStrength | null => {
   if (rule.specifier === undefined) return 'position';
   const pattern = commandPatternOf(rule);
-  if (pattern.kind === 'exact' && command.trim() === pattern.text) return 'position';
-  const analysis = analyzeCommand(command);
-  if (pattern.kind === 'glob' && rule.effect !== 'allow' && wildcardMatches(pattern.text, command.trim())) return 'position';
+  if (pattern.kind === 'exact' && source.command.trim() === pattern.text) return 'position';
+  const analysis = analyzeSource(source);
+  if (pattern.kind === 'glob' && rule.effect !== 'allow' && wildcardMatches(pattern.text, source.command.trim())) return 'position';
   if (rule.effect === 'allow') {
     const covered = analysis !== null && analysis.segments.length > 0 && analysis.segments.every((segment) => strictSegmentMatches(pattern, segment));
     return covered ? 'position' : null;
@@ -147,15 +149,15 @@ export const commandMatchStrength = (rule: PermissionRule, command: string): Mat
   return conservativeAnalysisStrength(pattern, analysis);
 };
 
-export const matchesCommand = (rule: PermissionRule, command: string): boolean => {
-  const strength = commandMatchStrength(rule, command);
+export const matchesCommand = (rule: PermissionRule, source: CommandSource): boolean => {
+  const strength = commandMatchStrength(rule, source);
   return strength === 'position' || strength === 'incidental';
 };
 
-export const commandCoveredByAllowRules = (rules: PermissionRule[], command: string): PermissionRule | undefined => {
-  const whole = rules.find((rule) => matchesCommand(rule, command));
+export const commandCoveredByAllowRules = (rules: PermissionRule[], source: CommandSource): PermissionRule | undefined => {
+  const whole = rules.find((rule) => matchesCommand(rule, source));
   if (whole !== undefined) return whole;
-  const analysis = analyzeCommand(command);
+  const analysis = analyzeSource(source);
   if (analysis === null || analysis.segments.length === 0) return undefined;
   const covering: PermissionRule[] = [];
   for (const segment of analysis.segments) {

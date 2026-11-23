@@ -476,7 +476,7 @@ const collectPayloads = (segment: Segment, nested: Analysis[], depth: number, sp
 
 export const STRUCTURAL_SPECS: CommandSpecs = commandSpecsFor('darwin');
 
-type CommandReading = { analysis: Analysis } | { unsupported: string };
+export type CommandReading = { readonly analysis: Analysis } | { readonly unsupported: string };
 
 const readCommand = (command: string, specs: CommandSpecs): CommandReading => {
   try {
@@ -492,7 +492,7 @@ export const analyzeCommand = (command: string, specs: CommandSpecs = STRUCTURAL
   return 'analysis' in reading ? reading.analysis : null;
 };
 
-const unanalysedSegmentOf = (analysis: Analysis): Segment | undefined => {
+export const unanalysedSegmentOf = (analysis: Analysis): Segment | undefined => {
   const own = analysis.segments.find((segment) => segment.unanalyzable);
   if (own !== undefined) return own;
   for (const inner of analysis.nested) {
@@ -592,9 +592,7 @@ export const allWriteTargets = (analysis: Analysis, resolveFor?: (segment: Segme
 
 export const allReadTargets = (analysis: Analysis): Target[] => executionSteps(analysis).flatMap((step) => step.reads);
 
-export const readPathsOfCommand = (command: string, specs: CommandSpecs): string[] => {
-  const analysis = analyzeCommand(command, specs);
-  if (analysis === null) return [];
+export const readPathsOfAnalysis = (analysis: Analysis): string[] => {
   const paths = allReadTargets(analysis).flatMap((target): string[] => {
     if ('literal' in target) return [target.literal];
     if ('candidate' in target) return [target.candidate];

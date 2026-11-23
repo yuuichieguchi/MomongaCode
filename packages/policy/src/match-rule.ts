@@ -72,7 +72,7 @@ export const matchPathlessRule = (rule: PermissionRule, subject: Exclude<Permiss
   if (subject.kind === 'repo') return rule.effect === 'allow' ? repoAllowMatches(rule.specifier, subject) : repoRestrictMatches(rule.specifier, subject);
   if (subject.kind === 'forge') return rule.effect === 'allow' ? wildcardMatches(rule.specifier, forgeTarget(subject)) : restrictingMatch(rule.specifier, [forgeTarget(subject)]);
   if (subject.kind === 'agent') return rule.effect === 'allow' ? wildcardMatches(rule.specifier, subject.agent) : restrictingMatch(rule.specifier, [subject.agent]);
-  if (subject.kind === 'command') return matchesCommand(rule, subject.command);
+  if (subject.kind === 'command') return matchesCommand(rule, subject);
   return false;
 };
 
@@ -89,7 +89,7 @@ export type PathlessSubject = Exclude<PermissionSubject, PathSubject>;
 
 export const matchPathlessStrength = (rule: PermissionRule, subject: PathlessSubject): MatchStrength | null => {
   if (subject.kind === 'command' && rule.specifier !== undefined && ruleCoversToolName(rule, subject.tool)) {
-    return commandMatchStrength(rule, subject.command);
+    return commandMatchStrength(rule, subject);
   }
   return matchPathlessRule(rule, subject) ? 'position' : null;
 };

@@ -16,7 +16,8 @@ import type { MatchStrength } from './command-match.ts';
 import { absoluteFrom } from './path-match.ts';
 import { commandSpecsFor } from './platform-specs.ts';
 import { insideRoots } from './roots.ts';
-import { analyzeCommand, executionSteps, looseRedirectTargets, unanalysedPartOf } from './shell.ts';
+import { analyzeSource, looseRedirectsOf, unanalysedPartOfSource } from './command-dialect.ts';
+import { executionSteps } from './shell.ts';
 import type { Analysis } from './shell.ts';
 import { changedBefore, judgedAfter, locateTargets, locateWrites, resolveSedPrograms, sedResolution } from './step-plan.ts';
 import type { PathPlan } from './step-plan.ts';
@@ -136,7 +137,7 @@ export const denyingRuleFor = (rules: readonly PermissionRule[], mode: Permissio
 type CommandSubject = Extract<PermissionSubject, { kind: 'command' }>;
 
 const unanalysedReason = (subject: CommandSubject, restriction: string): string => {
-  const part = unanalysedPartOf(subject.command);
+  const part = unanalysedPartOfSource(subject);
   if (part === undefined) throw new Error('a command was matched as not analysable, and the analysis names no such part');
   return `a part of the command could not be analysed (${part}), and ${restriction} for ${subject.tool} exists, so no rule and no mode decides it`;
 };
@@ -217,7 +218,7 @@ const modeDefault = async (input: DecideInput, subject: PermissionSubject): Prom
     case 'forge':
       return byMode('ask', `${subject.operation} requires approval`);
     case 'command':
-      return commandDefault(input, subject.command);
+      return commandDefault(input, subject);
     case 'path': {
       const inside = await insideRoots(subject.paths, roots, cwd, input.fs);
       if (subject.access === 'read') {
@@ -233,8 +234,8 @@ const modeDefault = async (input: DecideInput, subject: PermissionSubject): Prom
   }
 };
 
-const commandDefault = async (input: DecideInput, command: string): Promise<Decision> => {
-  const approval = await commandApproval(input, command, analyzeCommand(command, commandSpecsFor(input.fs.platform)));
+const commandDefault = async (input: DecideInput, subject: CommandSubject): Promise<Decision> => {
+  const approval = await commandApproval(input, subject.command, analyzeSource(subject, commandSpecsFor(input.fs.platform)));
   if (approval === 'read-only') return byMode('allow', 'read-only command', 'read_only');
   if (approval === 'edit' && input.mode === 'acceptEdits') return byMode('allow', 'acceptEdits mode allows filesystem commands inside the workspace');
   return byMode('ask', 'shell commands require approval');
@@ -279,7 +280,7 @@ const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: Perm
     subject.kind === 'command'
       ? commandCoveredByAllowRules(
           allowRules.map(({ rule }) => rule),
-          subject.command,
+          subject,
         )
       : (await findAsync(allowRules, ({ rule, ruleIndex }) => matchRule(rule, subject, fileRules, ruleIndex, canonicalise)))?.rule;
   if (allowed !== undefined) return byRule('allow', allowed, 'allowed');
@@ -310,13 +311,14 @@ const analysisPlan = async (input: DecideInput, analysis: Analysis): Promise<{ w
 
 const looseUnresolvable: UnresolvableReason = { kind: 'unanalyzable' };
 
-const planPathAccess = async (input: DecideInput, command: string): Promise<{ writes: PathPlan; reads: PathPlan }> => {
-  const analysis = analyzeCommand(command, commandSpecsFor(input.fs.platform));
+const planPathAccess = async (input: DecideInput, subject: CommandSubject): Promise<{ writes: PathPlan; reads: PathPlan }> => {
+  const analysis = analyzeSource(subject, commandSpecsFor(input.fs.platform));
   if (analysis !== null) return analysisPlan(input, analysis);
-  const loose = await locateTargets(input, markRelativeUnresolvable(looseRedirectTargets(command).map((text) => targetOfText(text)), 'changed'));
+  const redirects = looseRedirectsOf(subject);
+  const loose = await locateTargets(input, markRelativeUnresolvable(redirects.targets.map((text) => targetOfText(text)), 'changed'));
   return {
-    writes: { ...loose, paths: loose.paths.filter((target) => path.isAbsolute(target)), unresolvable: command.includes('>') ? [looseUnresolvable] : [] },
-    reads: { ...(await locateTargets(input, [])), unresolvable: command.includes('<') ? [looseUnresolvable] : [] },
+    writes: { ...loose, paths: loose.paths.filter((target) => path.isAbsolute(target)), unresolvable: redirects.writes ? [looseUnresolvable] : [] },
+    reads: { ...(await locateTargets(input, [])), unresolvable: redirects.reads ? [looseUnresolvable] : [] },
   };
 };
 
@@ -363,7 +365,7 @@ const decideWithoutNetwork = async (input: DecideInput): Promise<Decision> => {
   const primary = await primaryOf(input);
   if (input.subject.kind !== 'command' || primary.kind === 'deny') return primary;
 
-  const plan = await planPathAccess(input, input.subject.command);
+  const plan = await planPathAccess(input, input.subject);
   const writeDecisions = await decidePathAccess(input, plan.writes, WRITE_TOOL, 'write');
   const secondary = [...writeDecisions, ...(await decidePathAccess(input, plan.reads, READ_TOOL, 'read'))];
   const denied = secondary.find((decision) => decision.kind === 'deny');
@@ -470,7 +472,7 @@ export const decide = (given: DecideInput): Promise<Decision> => decideResolving
 const decideResolvingOnce = async (input: DecideInput): Promise<Decision> => {
   const ordinary = async (): Promise<Decision> => withTarget(input, await withinMandate(input, withNetworkRequest(input, await decideWithoutNetwork(input))));
   if (input.mandate !== true || input.subject.kind !== 'command' || input.supersededForms === undefined) return ordinary();
-  const verdict = supersededVerdictOf(input.subject.command, input.supersededForms, commandSpecsFor(input.fs.platform), input.coveredPrograms);
+  const verdict = supersededVerdictOf(input.subject, input.supersededForms, commandSpecsFor(input.fs.platform), input.coveredPrograms);
   if (verdict === undefined) return ordinary();
   if (verdict.kind === 'superseded') {
     return {

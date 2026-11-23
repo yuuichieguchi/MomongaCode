@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { commandSpecsFor, readPathsOfCommand } from '@momonga/policy';
+import { commandSpecsFor, readPathsOfSource } from '@momonga/policy';
 import { globDirectory } from '../src/path-effects.ts';
 
 const CASES = [
@@ -18,7 +18,7 @@ const CASES = [
 describe('the directory of a glob', () => {
   it.each(CASES)('the shell word %s and the pattern %s give %s on both paths', (word, pattern, directory) => {
     expect(globDirectory(pattern)).toBe(directory);
-    expect(readPathsOfCommand(`cat ${word}`, commandSpecsFor('darwin'))).toEqual([directory]);
+    expect(readPathsOfSource({ command: `cat ${word}` }, commandSpecsFor('darwin'))).toEqual([directory]);
   });
 
   it('is computed by one function', () => {

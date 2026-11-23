@@ -11,7 +11,9 @@ export type { CoveredProgram, SupersededForm, SupersededVerdict } from './supers
 export { commandPatternOf, comparesByAdjacency } from './command-match.ts';
 export { inertPrinterSet } from './command-specs.ts';
 export type { CommandPattern } from './command-match.ts';
-export { RESERVED_WORDS, allWriteTargets, analyzeCommand, programNameOf, readPathsOfCommand } from './shell.ts';
+export { RESERVED_WORDS, allWriteTargets, analyzeCommand, programNameOf } from './shell.ts';
+export { installPowerShellParser, readPathsOfSource } from './command-dialect.ts';
+export type { CommandReading, CommandSource, CommandSyntax, PowerShellParser } from './command-dialect.ts';
 export { GIT_OPTION_TABLES } from './git-option-tables.ts';
 export { GIT_APPROVED_SUBCOMMANDS, GIT_LISTING_SPECS } from './git-subcommands.ts';
 export type { GitOptionTable } from './git-option-tables.ts';

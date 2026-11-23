@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { CommandSpecs } from './command-specs.ts';
-import { analyzeCommand } from './shell.ts';
+import { analyzeSource } from './command-dialect.ts';
+import type { CommandSource } from './command-dialect.ts';
 import type { Analysis, Segment } from './shell.ts';
 
 export type FormRefusal = { readonly word: string; readonly reason: string };
@@ -107,15 +108,15 @@ const analysisVerdict = (analysis: Analysis, forms: readonly SupersededForm[], p
   return verdicts.find((verdict) => verdict?.kind === 'superseded') ?? verdicts.find((verdict) => verdict !== undefined);
 };
 
-export const supersededVerdictOf = (command: string, forms: readonly SupersededForm[], specs?: CommandSpecs, programs: readonly CoveredProgram[] = []): SupersededVerdict | undefined => {
+export const supersededVerdictOf = (source: CommandSource, forms: readonly SupersededForm[], specs?: CommandSpecs, programs: readonly CoveredProgram[] = []): SupersededVerdict | undefined => {
   if (forms.length === 0 && programs.length === 0) return undefined;
-  const analysis = analyzeCommand(command, specs);
+  const analysis = analyzeSource(source, specs);
   const first = forms[0];
   if (analysis === null) return first === undefined ? undefined : { kind: 'undecided', form: first };
   return analysisVerdict(analysis, forms, programs);
 };
 
-export const supersededFormOf = (command: string, forms: readonly SupersededForm[], specs?: CommandSpecs): SupersededForm | undefined => {
-  const verdict = supersededVerdictOf(command, forms, specs);
+export const supersededFormOf = (source: CommandSource, forms: readonly SupersededForm[], specs?: CommandSpecs): SupersededForm | undefined => {
+  const verdict = supersededVerdictOf(source, forms, specs);
   return verdict?.kind === 'superseded' ? verdict.form : undefined;
 };

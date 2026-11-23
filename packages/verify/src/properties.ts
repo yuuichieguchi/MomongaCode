@@ -300,7 +300,7 @@ export const checkSupersededForms = (context: QueryContext, forms: readonly Supe
   for (const rule of allows) {
     for (const form of forms) {
       const admitted = candidatesFor(rule, form).find((command) => {
-        if (supersededFormOf(command, [form]) === undefined) return false;
+        if (supersededFormOf({ command }, [form]) === undefined) return false;
         return matchPathlessRule(rule, { kind: 'command', tool: 'Bash', command });
       });
       if (admitted === undefined) continue;
