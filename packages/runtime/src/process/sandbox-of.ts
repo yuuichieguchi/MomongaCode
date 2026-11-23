@@ -3,8 +3,8 @@ import { ConfigError, SANDBOX_LAUNCHERS_LOOKED_FOR } from '@momonga/config';
 import { helperCommandLine, nodeFileSystem } from '@momonga/foundation';
 import type { ChildProtection, HelperSelf, KernelLockMechanism, MomongaPaths } from '@momonga/foundation';
 import { DEFAULT_BWRAP_PATH, DEFAULT_SANDBOX_EXEC_PATH, NETWORK_RELAY_HELPER, SANDBOX_KILL_GRACE_MS, createBubblewrapSandbox, createPlaceholderJournal, createSeatbeltSandbox, createUnsandboxed, heldMountPoints, probeBubblewrap } from '@momonga/sandbox';
-import type { Sandbox } from '@momonga/sandbox';
-import { ShellNotFoundError, resolveBashPath } from '@momonga/tools';
+import type { CommandShell, Sandbox } from '@momonga/sandbox';
+import { ShellNotFoundError, hostBashShell, resolveBashPath } from '@momonga/tools';
 import type { ShellHost } from '@momonga/tools';
 import type { SandboxKind } from './sandbox-kind.ts';
 
@@ -28,15 +28,17 @@ export type SandboxOfHost = {
   helperSelf?: HelperSelf;
 };
 
+export type BoundSandbox = { readonly sandbox: Sandbox; shellOf(env: Readonly<Record<string, string | undefined>>): Promise<CommandShell> };
+
 export const createSandboxOf =
   (host: SandboxOfHost) =>
-  async (kind: SandboxKind, deriveSignal: AbortSignal): Promise<Sandbox> => {
+  async (kind: SandboxKind, deriveSignal: AbortSignal): Promise<BoundSandbox> => {
     const { platform, paths, helperSelf } = host;
     if (kind === 'none') {
       const unsandboxed = createUnsandboxed({ killGraceMs: SANDBOX_KILL_GRACE_MS, protection: host.noneProtection, platform });
       host.warn('sandbox is none: Bash asks before every command');
       if (host.noneProtection.kind === 'unprotected') host.warn(host.noneProtection.reason);
-      return unsandboxed;
+      return { sandbox: unsandboxed, shellOf: (env) => hostBashShell(host.shellHost, env) };
     }
     if (kind === 'mxc') {
       throw new ConfigError(`"sandbox": "mxc" cannot be used on this machine: ${MXC_UNAVAILABLE_REASON}. Set "sandbox": "none" in ${paths.settingsFile} to approve each command yourself.`);
@@ -65,7 +67,7 @@ export const createSandboxOf =
           `bwrap at ${launcherPath} cannot create a sandbox on this host: ${probe.stderr}; set "sandbox": "none" in ${paths.settingsFile} to run without a sandbox (Bash will then ask before every command)`,
         );
       }
-      return createBubblewrapSandbox({
+      const sandbox = createBubblewrapSandbox({
         bwrapPath: launcherPath,
         tmpRoot: paths.tmp.spawn,
         lock: host.kernelLock,
@@ -75,6 +77,7 @@ export const createSandboxOf =
         ...(host.socketGuard === undefined ? {} : { socketGuard: host.socketGuard }),
         ...(helperSelf === undefined ? {} : { relay: () => helperCommandLine(helperSelf, NETWORK_RELAY_HELPER, []) }),
       });
+      return { sandbox, shellOf: (env) => hostBashShell(host.shellHost, env) };
     }
-    return createSeatbeltSandbox({ sandboxExecPath: launcherPath, tmpRoot: paths.tmp.spawn, lock: host.kernelLock, killGraceMs: SANDBOX_KILL_GRACE_MS });
+    return { sandbox: createSeatbeltSandbox({ sandboxExecPath: launcherPath, tmpRoot: paths.tmp.spawn, lock: host.kernelLock, killGraceMs: SANDBOX_KILL_GRACE_MS }), shellOf: (env) => hostBashShell(host.shellHost, env) };
   };

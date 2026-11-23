@@ -12,7 +12,7 @@ import type { Decision, PermissionRule, PermissionSubject, PolicyHostFilesystem,
 import { MAX_RUN_TIMEOUT_MS, diffFieldsOf, permissionDeniedOutput } from '@momonga/protocol';
 import type { ApprovalBasis, ApprovalShown, ElicitationRequestView, PermissionDenial, PermissionMode, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import { SANDBOX_STOP_BOUND_MS, SandboxPolicyError, canonicalParentForm } from '@momonga/sandbox';
-import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import { EarlierAttemptNotStoppedError, createCallLocks } from './call-lock.ts';
 import type { CallLock } from './call-lock.ts';
@@ -109,6 +109,7 @@ type BatchCore = BatchCallbacks & {
 export type ExecutionBatchInput = BatchCore & {
   rules: PermissionRule[];
   sandbox: Sandbox;
+  shell: CommandShell;
   sandboxPolicy: SandboxPolicy;
   ripgrep: RipgrepLocator;
   limits: ToolLimits;
@@ -1546,6 +1547,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const toolContext: ToolContext = {
       ...scope.reconcileCtx,
       sandbox: batch.sandbox,
+      shell: batch.shell,
       sandboxPolicy: batch.sandboxPolicy,
       writerLaunch: options.writerLaunch,
       outboundNetwork,

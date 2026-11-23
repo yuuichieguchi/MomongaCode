@@ -6,9 +6,11 @@ import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, momongaLayout } from '@momonga/f
 import type { ChildProtection } from '@momonga/foundation';
 import type { HooksSettings } from '@momonga/protocol';
 import { DEFAULT_BWRAP_PATH, childProtectionFor, createUnsandboxed } from '@momonga/sandbox';
-import { createToolHooks, nodeShellHost } from '@momonga/tools';
+import { createToolHooks, hostBashShell, nodeShellHost } from '@momonga/tools';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, testProcessInspector } from '@momonga/testkit';
 import { makeBuiltins, resultOf } from './builtins/fixtures.ts';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -69,6 +71,7 @@ const hookReaches = async (protection: ChildProtection, socketPath: string): Pro
     sandbox: createUnsandboxed({ protection, platform: process.platform, killGraceMs: 200 }),
     sandboxPolicy: { writableRoots: [dir], writeDenied: [], writeDeniedLiterals: [], readDenied: [], network: 'deny', fileRules: EMPTY_FILE_RULES, protectedSet: EMPTY_PROTECTED_SET },
     env: { PATH: '/usr/bin:/bin' },
+    shell: HOST_BASH,
     shellHost: nodeShellHost(),
     cwd: dir,
     projectDir: dir,

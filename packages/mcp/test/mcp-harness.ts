@@ -13,7 +13,7 @@ import type { McpServerConfig, McpServerEntry, PermissionRule, RuleEffect } from
 import { createMcpPool, type McpPool, type McpTimers } from '@momonga/mcp';
 
 
-import { createToolExecutor, createToolRegistry, nodeShellHost } from '@momonga/tools';
+import { createToolExecutor, createToolRegistry, hostBashShell, nodeShellHost } from '@momonga/tools';
 
 
 import type { BlobPort, ExecutionBatchInput, IdempotencyPort, LeasedBegin, ToolCall, ToolIdempotencyRecord, ToolSet } from '@momonga/tools';
@@ -253,6 +253,7 @@ export const makeExecutor = (clock: FakeClock = createFakeClock(1_000_000), onWa
       env: {},
       session: { cwd: project, workingDirectory: project, readLedger: new Map() },
       sandbox: unusedSandbox,
+      shell: await hostBashShell(nodeShellHost(), process.env),
       ripgrep: { locate: () => Promise.reject(new Error('the MCP harness runs no Grep')) },
       sandboxPolicy: { writableRoots: [project], writeDenied: [], protectedSet: EMPTY_PROTECTED_SET, writeDeniedLiterals: [], fileRules: await compileFileRuleSet([], [project], null, syncPaths.resolveCanonicalPath, syncPaths.volumeIsCaseInsensitive, HOST_FLAVOUR, ruleEnforcementOf('none')), readDenied: [], network: 'deny' },
       deadlineAt: clock.now() + 600_000,

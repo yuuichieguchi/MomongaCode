@@ -9,11 +9,13 @@ import * as foundation from '@momonga/foundation';
 import type { MarkerState, ProcessGroupPort, ProcessInspector } from '@momonga/foundation';
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
 import type { Sandbox } from '@momonga/sandbox';
-import { createToolHooks, nodeShellHost } from '@momonga/tools';
+import { createToolHooks, hostBashShell, nodeShellHost } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import { launch } from '../../sandbox/src/process.ts';
 import type { LaunchOptions } from '../../sandbox/src/process.ts';
 import { virtualTiming, driveUntil } from '../../foundation/test/support/probe-fakes.ts';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 type MarkerGroupApi = { readMarkerGroup(marker: string): Promise<number | undefined> };
 
@@ -85,6 +87,7 @@ const contextFor = (survives: boolean) => {
     sandbox,
     sandboxPolicy: { writableRoots: [dir], writeDenied: [], writeDeniedLiterals: [], readDenied: [], network: 'deny', fileRules: EMPTY_FILE_RULES, protectedSet: EMPTY_PROTECTED_SET },
     env: { PATH: '/usr/bin:/bin' },
+    shell: HOST_BASH,
     shellHost: nodeShellHost(),
     cwd: dir,
     projectDir: dir,

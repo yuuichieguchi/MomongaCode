@@ -247,7 +247,7 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
 
   const step = journal.state.step;
   if (ctx.control.yieldRequested()) return ctx.terminals.yieldLease();
-  const held = await holdSandbox(options.tools.sandboxes, ctx.control.signal);
+  const held = await holdSandbox(options.tools.sandboxes, ctx.env, ctx.control.signal);
   try {
     return await runBatchOn(ctx, held, session, calls, step);
   } finally {
@@ -281,7 +281,7 @@ export const settleHeld = async (ctx: ClaimContext): Promise<Flow | number> => {
     }
     if (ctx.control.yieldRequested()) return ctx.terminals.yieldLease();
     const session = heldSessionOf(options.store, run.sessionId);
-    const sandbox = await holdSandbox(options.tools.sandboxes, ctx.control.signal);
+    const sandbox = await holdSandbox(options.tools.sandboxes, ctx.env, ctx.control.signal);
     let flow: Flow;
     try {
       flow = await runBatchOn(ctx, sandbox, session, [{ callId, name: heldCall.name, arguments: heldCall.arguments, approval: verdict.approval }], heldCall.step, { late: true });
@@ -309,7 +309,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
   const hasToolHooks = hookSettings.PreToolUse !== undefined || hookSettings.PostToolUse !== undefined;
   const toolHooks = hasToolHooks
     ? createToolHooks(
-        hookRunContextFor(ctx, session, hookSettings, policy, held.sandbox, bash.drainIdleMs, (execution) => journal.append([{ type: 'hook.completed', ...execution }])),
+        hookRunContextFor(ctx, session, hookSettings, policy, held.sandbox, held.shell, bash.drainIdleMs, (execution) => journal.append([{ type: 'hook.completed', ...execution }])),
       )
     : undefined;
   const classifier = session.permissionMode === 'auto' ? createAutoClassifier(ctx, options.tools.sessionState(session).cwd, step) : undefined;
@@ -337,6 +337,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       env: policy.env,
       session: options.tools.sessionState(session),
       sandbox: held.sandbox,
+      shell: held.shell,
       sandboxPolicy: policy.sandboxPolicy,
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),

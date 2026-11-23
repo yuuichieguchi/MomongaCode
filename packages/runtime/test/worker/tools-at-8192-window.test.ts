@@ -12,12 +12,12 @@ const unused = (what: string) => (): never => {
 };
 
 const productTools = (): AnyTool[] => [
-  ...createBuiltinTools({ sandbox: 'seatbelt', sandboxNetwork: 'deny', bash: { kind: 'resolved', path: '/bin/bash' } }),
+  ...createBuiltinTools({ sandbox: 'seatbelt', sandboxNetwork: 'deny', shell: { description: '/bin/bash' } }),
   ...createOperationTools({
     runArgv: unused('git') as ArgvRunner,
     forge: { request: unused('the forge'), gitCredential: unused('the forge'), gitDestination: unused('the forge') } as unknown as ForgeAccess,
     settings: {},
-    platform: process.platform, shell: async () => '/bin/sh',
+    platform: process.platform,
   }),
 ];
 

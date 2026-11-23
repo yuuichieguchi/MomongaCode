@@ -9,6 +9,7 @@ import type { JsonLogger, LogFields, MomongaPaths, Timing, RolePort, SessionScra
 import type { McpPool, McpPoolOptions } from '@momonga/mcp';
 import * as runtime from '@momonga/runtime';
 import type { NetworkOf, RunNotifier, SettingsComposition, ToolRuntime } from '@momonga/runtime';
+import type { SandboxBindings } from '../../src/ports.ts';
 import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import { openRuntimeStore } from '@momonga/store';
 import type { RuntimeStore, Session } from '@momonga/store';
@@ -248,6 +249,7 @@ export type RuntimeFixture = StoreFixture & {
 export type RuntimeFixtureOptions = {
   temp?: TempHome;
   sandbox?: Sandbox;
+  sandboxes?: SandboxBindings;
   createPool?: (options: McpPoolOptions) => McpPool;
   ensureSessionTmpDir?: (paths: MomongaPaths, sessionId: string) => Promise<SessionScratch>;
   reapTiming?: Timing;
@@ -286,7 +288,7 @@ export const makeRuntimeFixture = async (options: RuntimeFixtureOptions = {}): P
     timers: fixture.timers,
     logger,
     report: reporter.report,
-    sandboxes: fixedSandboxBindings(options.sandbox ?? inertSandbox),
+    sandboxes: options.sandboxes ?? fixedSandboxBindings(options.sandbox ?? inertSandbox),
     shellHost: nodeShellHost(),
     settings: composition,
     reapTiming: options.reapTiming ?? reapTiming,
@@ -367,6 +369,7 @@ export const runBashThroughPort = async (
     env: policy.env,
     session: port.sessionState(session),
     sandbox: binding.sandbox,
+    shell: await binding.shellOf(policy.env),
     sandboxPolicy: policy.sandboxPolicy,
     ripgrep: port.ripgrepLocator(policy.env),
     deadlineAt: f.clock.now() + 120_000,

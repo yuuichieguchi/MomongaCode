@@ -472,8 +472,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       signal: lifetime.signal,
       inputsOf: derivedInputsOf('D3'),
       derive: async (current, _previous, deriveSignal) => {
-        const sandbox = await sandboxOf(current.sandbox, deriveSignal);
-        return { sandbox, ruleEnforcement: ruleEnforcementOf(sandbox.kind) };
+        const { sandbox, shellOf } = await sandboxOf(current.sandbox, deriveSignal);
+        return { sandbox, ruleEnforcement: ruleEnforcementOf(sandbox.kind), shellOf };
       },
       retire: (binding) => binding.sandbox.sweep?.(),
       onWarning,

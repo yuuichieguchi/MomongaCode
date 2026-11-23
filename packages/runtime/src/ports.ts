@@ -1,5 +1,5 @@
 import type { Lease, PermissionRule, ResolvedContextSettings, ResolvedMemorySettings, ResolvedOutputSettings, ResolvedToolsSettings, ResolvedVerificationSettings } from '@momonga/config';
-import type { Clock, LockCapabilityProbe, ProcessInspector, RuleEnforcement, SandboxNetworkSetting, UnixSocketPolicy, VerdictSubject } from '@momonga/foundation';
+import type { Awaitable, Clock, LockCapabilityProbe, ProcessInspector, RuleEnforcement, SandboxNetworkSetting, UnixSocketPolicy, VerdictSubject } from '@momonga/foundation';
 import type {
   Capabilities,
   CompactRequest,
@@ -14,7 +14,7 @@ import type {
 import type { MemoryView, ModelQuote, PermissionMode, RuleVerdict, TargetAnswers } from '@momonga/protocol';
 import type { GatewayListing, GatewayModel } from './gateway-client.ts';
 import type { AgentSet, ChildRuns } from '@momonga/agents';
-import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
 import type { AnyTool, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
@@ -120,7 +120,7 @@ export type ToolPolicy = {
 
 export type RecoveryContext = { roots: readonly string[]; tmpDir: string; env: ToolEnv };
 
-export type SandboxBinding = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement };
+export type SandboxBinding = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement; shellOf(env: Readonly<Record<string, string | undefined>>): Awaitable<CommandShell> };
 
 export type SandboxBindings = { acquire(signal: AbortSignal): Promise<Lease<SandboxBinding>> };
 

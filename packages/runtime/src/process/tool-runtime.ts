@@ -25,7 +25,7 @@ import type { McpAuthorizingPool, McpPool, McpPoolOptions, McpRemotePorts, Stdio
 import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
-import { createBuiltinTools, offeredBashOf, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
+import { createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
 import type { ChildLaunch, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolSet, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
@@ -220,10 +220,10 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
   });
 
   const builtinOfferOf = async (session: Session, env: ToolEnv, signal: AbortSignal): Promise<BuiltinToolOffer> => {
-    const held = await holdSandbox(sandboxes, signal);
-    const kind = held.sandbox.kind;
+    const held = await holdSandbox(sandboxes, env, signal);
+    const { sandbox, shell } = held;
     held.done();
-    return { sandbox: kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), bash: await offeredBashOf(options.shellHost, env) };
+    return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell };
   };
 
   const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only }) => {

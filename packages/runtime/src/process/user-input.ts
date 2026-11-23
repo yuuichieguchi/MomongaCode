@@ -65,9 +65,9 @@ export const mentionTargetOf = async (
 
 export const createUserInputPort = ({ tools, policy, store, settings, clock, home, unsandboxed, files, childLaunch }: UserInputOptions): UserInputPort => {
   const factsFor = async (session: Session, signal: AbortSignal): Promise<UserPolicyFacts> => {
-    const held = await holdSandbox(tools.sandboxes, signal);
+    const env = await tools.envFor(session, signal);
+    const held = await holdSandbox(tools.sandboxes, env, signal);
     try {
-      const env = await tools.envFor(session, signal);
       const rules = await permissionRulesFor({ store, settings, clock, home }, session, signal);
       const policy = await tools.policyFor(session, { env, rules, ruleEnforcement: held.ruleEnforcement, signal });
       return { home, roots: policy.roots, tmpDir: policy.tmpDir, env, session: tools.sessionState(session), signal, rules, sandboxPolicy: policy.sandboxPolicy };

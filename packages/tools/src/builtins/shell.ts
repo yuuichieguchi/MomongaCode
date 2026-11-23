@@ -1,9 +1,9 @@
 import type { FileSystem, FileSystemSync } from '@momonga/foundation';
-import type { ExecutableCheck, ShellPortsNow } from '@momonga/policy';
+import type { ExecutableCheck, ShellPorts, ShellPortsNow } from '@momonga/policy';
+import type { CommandShell } from '@momonga/sandbox';
 import type { ChildPorts } from '../ports.ts';
 
 import { ShellNotFoundError, resolveBashPath } from '@momonga/policy';
-import type { OfferedBash } from './bash.ts';
 
 export { ShellNotFoundError, resolveBashPath, resolveBashPathNow } from '@momonga/policy';
 export type { ExecutableCheck, ShellPorts, ShellPortsNow } from '@momonga/policy';
@@ -37,11 +37,20 @@ export const executableCheckNowOn =
     }
   };
 
-export const offeredBashOf = async (shellHost: Pick<ShellHost, 'platform' | 'isExecutable'>, env: Readonly<Record<string, string>>): Promise<OfferedBash> => {
+const NO_BUILTINS: ReadonlySet<string> = new Set();
+
+const hostBashDescriptionOf = async (shellHost: Pick<ShellHost, 'platform' | 'isExecutable'>, env: ShellPorts['env']): Promise<string> => {
   try {
-    return { kind: 'resolved', path: await resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env }) };
+    return await resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env });
   } catch (error) {
-    if (error instanceof ShellNotFoundError) return { kind: 'missing', reason: error.message };
+    if (error instanceof ShellNotFoundError) return `bash, which this machine does not have (${error.message}), so every call fails until it is installed,`;
     throw error;
   }
 };
+
+export const hostBashShell = async (shellHost: Pick<ShellHost, 'platform' | 'isExecutable'>, env: ShellPorts['env']): Promise<CommandShell> => ({
+  description: await hostBashDescriptionOf(shellHost, env),
+  argvOf: async (script, argvEnv, positional = []) => [await resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env: argvEnv }), '-c', script, ...positional],
+  envOf: (given) => ({ ...given }),
+  builtins: NO_BUILTINS,
+});

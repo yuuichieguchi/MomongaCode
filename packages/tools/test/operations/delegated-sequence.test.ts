@@ -58,7 +58,7 @@ const setup = async () => {
       readCredential: async () => CREDENTIAL,
     }),
     settings: {},
-    platform: process.platform, shell: async () => '/bin/sh',
+    platform: process.platform,
   });
   const toolSet = await toolSetOf(...tools);
   const harness = makeHarness();

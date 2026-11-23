@@ -1,5 +1,5 @@
 import type { RecoveryResult } from './placeholder-journal.ts';
-import type { FileRuleSet, NetworkScopeKind, ProtectedSet } from '@momonga/foundation';
+import type { Awaitable, FileRuleSet, NetworkScopeKind, ProtectedSet } from '@momonga/foundation';
 
 export type SandboxNetwork = 'deny' | 'allow' | { readonly loopbackPort: number };
 
@@ -47,6 +47,13 @@ export interface SandboxedProcess {
   exited: Promise<SandboxExit>;
   rebind(signal: AbortSignal): void;
 }
+
+export type CommandShell = {
+  readonly description: string;
+  argvOf(script: string, env: Readonly<Record<string, string | undefined>>, positional?: readonly string[]): Awaitable<readonly string[]>;
+  envOf(env: Readonly<Record<string, string>>): Record<string, string>;
+  readonly builtins: ReadonlySet<string>;
+};
 
 export interface Sandbox {
   kind: 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';

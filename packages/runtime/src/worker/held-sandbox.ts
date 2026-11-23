@@ -1,12 +1,19 @@
 import type { RuleEnforcement } from '@momonga/foundation';
-import type { Sandbox } from '@momonga/sandbox';
+import type { CommandShell, Sandbox } from '@momonga/sandbox';
 import type { SandboxBindings } from '../ports.ts';
 
-export type HeldSandbox = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement; done(): void };
+export type HeldSandbox = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement; readonly shell: CommandShell; done(): void };
 
-export const holdSandbox = async (bindings: SandboxBindings, signal: AbortSignal): Promise<HeldSandbox> => {
+export const holdSandbox = async (bindings: SandboxBindings, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<HeldSandbox> => {
   const lease = await bindings.acquire(signal);
   const { sandbox: bound, ruleEnforcement } = lease.value;
+  let shell: CommandShell;
+  try {
+    shell = await lease.value.shellOf(env);
+  } catch (error) {
+    lease.release();
+    throw error;
+  }
   let holders = 1;
   const letGo = (): void => {
     holders -= 1;
@@ -25,6 +32,7 @@ export const holdSandbox = async (bindings: SandboxBindings, signal: AbortSignal
   return {
     sandbox,
     ruleEnforcement,
+    shell,
     done: () => {
       if (finished) return;
       finished = true;

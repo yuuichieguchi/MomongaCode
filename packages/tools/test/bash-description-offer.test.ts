@@ -8,7 +8,7 @@ const SHELL = '/opt/offered/bash-5';
 type Texts = { description: string; concise: string; parameter: string };
 
 const textsOf = (sandbox: Sandbox['kind'], sandboxNetwork: SandboxNetworkSetting): Texts => {
-  const bash = createBuiltinTools({ sandbox, sandboxNetwork, bash: { kind: 'resolved', path: SHELL } }).find((tool) => tool.name === 'Bash');
+  const bash = createBuiltinTools({ sandbox, sandboxNetwork, shell: { description: SHELL } }).find((tool) => tool.name === 'Bash');
   if (bash === undefined) throw new Error('no Bash tool');
   const network = (bash.inputSchema as { properties: { network: { description: string } } }).properties.network;
   return { description: bash.description, concise: bash.conciseDescription ?? '', parameter: network.description };
@@ -61,5 +61,25 @@ describe('the Bash description states what the offered sandbox enforces', () => 
       expect(texts.description).toContain(SHELL);
       expect(texts.description).not.toContain('/bin/bash');
     }
+  });
+});
+
+describe('the Bash description names the shell the sandbox binding declares', () => {
+  const declared = { description: 'fake-shell', argvOf: () => ['/fake/sh', '-c'], envOf: (env: Readonly<Record<string, string>>) => ({ ...env }), builtins: new Set<string>() };
+
+  const offered = (sandbox: Sandbox['kind']) => {
+    const bash = createBuiltinTools({ sandbox, sandboxNetwork: 'ask', shell: declared } as unknown as Parameters<typeof createBuiltinTools>[0]).find((tool) => tool.name === 'Bash');
+    if (bash === undefined) throw new Error('no Bash tool');
+    return bash;
+  };
+
+  it('shows shell.description as the shell name in the description for every sandbox', () => {
+    for (const sandbox of ['seatbelt', 'bubblewrap', 'none'] as const) {
+      expect(offered(sandbox).description.startsWith('Runs a shell command with fake-shell ')).toBe(true);
+    }
+  });
+
+  it('shows shell.description in the concise description without a sandbox', () => {
+    expect(offered('none').conciseDescription).toContain('with fake-shell and no sandbox');
   });
 });

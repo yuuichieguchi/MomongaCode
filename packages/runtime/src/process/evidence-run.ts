@@ -52,7 +52,7 @@ export const createEvidenceRunner =
     let handle: MarkerHandle | undefined;
     let settle: MarkerSettle | undefined;
     let spawned = false;
-    const held = await holdSandbox(sandboxes, signal);
+    const held = await holdSandbox(sandboxes, env, signal);
     try {
       let child: SandboxedProcess;
       try {

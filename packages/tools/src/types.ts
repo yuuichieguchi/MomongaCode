@@ -6,7 +6,7 @@ import type { MarkerSettle } from './marker-settle.ts';
 import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
 import type { AppliedDiffFields, ElicitationRequestView, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
-import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
 
@@ -97,6 +97,7 @@ export type ToolContext = ReconcileContext & {
   markerSettle?: MarkerSettle;
   spawnMarker?(): Promise<SpawnMarker>;
   sandbox: Sandbox;
+  shell: CommandShell;
   sandboxPolicy: SandboxPolicy;
   network?: NetworkScope;
   outboundNetwork: OutboundNetwork;

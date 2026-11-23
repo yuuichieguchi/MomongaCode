@@ -7,7 +7,7 @@ import { defineTool, ToolExecutionError, ToolInputError } from '../types.ts';
 import type { AnyTool, BashLimits } from '../types.ts';
 import { COMMAND_TOOL_NAME, USER_SHELL_HEAD_BYTES, USER_SHELL_TAIL_BYTES } from '@momonga/protocol';
 import { STOP_NOT_CONFIRMED_NOTE } from '@momonga/sandbox';
-import type { Sandbox, SandboxCommand, SandboxExit, SandboxedProcess } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxCommand, SandboxExit, SandboxedProcess } from '@momonga/sandbox';
 import type { BackgroundJobs } from '../ports.ts';
 import type { ReconcileContext, ToolContext, ToolResult } from '../types.ts';
 import { createCapture, pumpOutput } from '../capture.ts';
@@ -143,7 +143,7 @@ const movedText = (jobId: string, timeoutMs: number): string =>
 const startBackgroundJob = async (input: BashInput, ctx: ToolContext): Promise<ToolResult> => {
   const jobs = requireJobs(ctx);
   const timeout = backgroundTimeoutOf(input, ctx.limits.bash);
-  const bash = await bashPathFor(ctx.shellHost, ctx.env);
+  const argv = await ctx.shell.argvOf(input.command, ctx.env);
   const network = await openGrantedNetwork(ctx);
   let jobId: string;
   try {
@@ -157,9 +157,9 @@ const startBackgroundJob = async (input: BashInput, ctx: ToolContext): Promise<T
       spawn: async (markerFile, signal, markerFd) => {
         const child = await ctx.sandbox.spawn(
           {
-            argv: [bash, '-c', input.command],
+            argv,
             cwd: ctx.session.cwd,
-            env: bashEnvOf(network.env),
+            env: ctx.shell.envOf(bashEnvOf(network.env)),
             markerFile,
             ...(ctx.tmpDir === undefined ? {} : { tmpDir: ctx.tmpDir }),
           },
@@ -195,11 +195,7 @@ const startBackgroundJob = async (input: BashInput, ctx: ToolContext): Promise<T
 
 export const shellCommandSubject = (command: string): { kind: 'command'; tool: string; command: string } => ({ kind: 'command', tool: COMMAND_TOOL_NAME, command });
 
-export type OfferedBash = { kind: 'resolved'; path: string } | { kind: 'missing'; reason: string };
-
-export type BuiltinToolOffer = { sandbox: Sandbox['kind']; sandboxNetwork: SandboxNetworkSetting; bash: OfferedBash };
-
-const shellNameOf = (bash: OfferedBash): string => (bash.kind === 'resolved' ? bash.path : `bash, which this machine does not have (${bash.reason}), so every call fails until it is installed,`);
+export type BuiltinToolOffer = { sandbox: Sandbox['kind']; sandboxNetwork: SandboxNetworkSetting; shell: Pick<CommandShell, 'description'> };
 
 const placeOf = (offer: BuiltinToolOffer): string =>
   keepsCommandsOffTheNetwork(offer.sandbox) ? 'inside a sandbox' : 'with no sandbox (the command has the access to files and the network of the person who runs MomongaCode)';
@@ -208,7 +204,7 @@ const BASH_DESCRIPTION_REST = `Output combines stdout and stderr. A cd that stay
 
 const BASH_CONCISE_HEAD = `Runs a bash command in a sandbox in the working directory; output is stdout and stderr. timeout is in milliseconds, default and maximum from the settings tools.bash (120000 and 600000 unless changed); a command past its timeout moves to the background. With run_in_background it returns a job id; use BashOutput and KillBash.`;
 
-const conciseHeadOf = (offer: BuiltinToolOffer): string => (keepsCommandsOffTheNetwork(offer.sandbox) ? BASH_CONCISE_HEAD : BASH_CONCISE_HEAD.replace('in a sandbox', `with ${shellNameOf(offer.bash)} and no sandbox`));
+const conciseHeadOf = (offer: BuiltinToolOffer): string => (keepsCommandsOffTheNetwork(offer.sandbox) ? BASH_CONCISE_HEAD : BASH_CONCISE_HEAD.replace('in a sandbox', `with ${offer.shell.description} and no sandbox`));
 
 const keepsCommandsOffTheNetwork = (sandbox: Sandbox['kind']): boolean => SANDBOX_NETWORK_SCOPES[sandbox].includes('none');
 
@@ -253,7 +249,7 @@ const networkParameterOf = (offer: BuiltinToolOffer): string => {
 };
 
 export const bashDescriptionOf = (offer: BuiltinToolOffer): { description: string; conciseDescription: string } => ({
-  description: `Runs a shell command with ${shellNameOf(offer.bash)} ${placeOf(offer)}, in the current working directory. ${BASH_DESCRIPTION_REST} ${networkSentenceOf(offer)}`,
+  description: `Runs a shell command with ${offer.shell.description} ${placeOf(offer)}, in the current working directory. ${BASH_DESCRIPTION_REST} ${networkSentenceOf(offer)}`,
   conciseDescription: `${conciseHeadOf(offer)} ${conciseNetworkOf(offer)}`,
 });
 
@@ -315,9 +311,9 @@ export const bashToolFor = (offer: BuiltinToolOffer): AnyTool => defineTool<Bash
     try {
       child = await ctx.sandbox.spawn(
         {
-          argv: [await bashPathFor(ctx.shellHost, ctx.env), '-c', script],
+          argv: await ctx.shell.argvOf(script, ctx.env),
           cwd: ctx.session.cwd,
-          env: bashEnvOf(network.env),
+          env: ctx.shell.envOf(bashEnvOf(network.env)),
           markerFile: marker,
           ...(ctx.tmpDir === undefined ? {} : { tmpDir: ctx.tmpDir }),
         },

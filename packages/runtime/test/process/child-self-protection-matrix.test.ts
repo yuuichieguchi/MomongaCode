@@ -7,7 +7,7 @@ import type { ChildLaunch } from '@momonga/foundation';
 import { createGroupSpawn } from '../../../gateway/src/managed/processes.ts';
 import { createStdioTransport } from '@momonga/mcp';
 import { DEFAULT_BWRAP_PATH, createUnsandboxed } from '@momonga/sandbox';
-import type { Sandbox, SandboxPolicy, SandboxSetting } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy, SandboxSetting } from '@momonga/sandbox';
 import type { HooksSettings } from '@momonga/protocol';
 import { createPolicyFilesystem, createToolHooks, nodeShellHost } from '@momonga/tools';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, killGroupsForCleanup, pollUntil, removeTempDir, testKernelLock, testProcessInspector } from '@momonga/testkit';
@@ -94,17 +94,18 @@ const reportOf = async (report: string): Promise<Outcome> => {
   return { read: String(parsed.read), connect: String(parsed.connect) };
 };
 
-type Composition = { launch: ChildLaunch; sandbox: Sandbox; policy: SandboxPolicy };
+type Composition = { launch: ChildLaunch; sandbox: Sandbox; shell: CommandShell; policy: SandboxPolicy };
 
 const compositionOf = async (setting: SandboxSetting, place: Home): Promise<Composition> => {
   const signal = new AbortController().signal;
   const paths = momongaPaths(place.home, process.platform, {});
   fs.mkdirSync(paths.tmp.spawn, { recursive: true });
   const launch = await hostNoneSandboxLaunch({ home: place.home, platform: process.platform, env: {} }, signal);
-  const sandbox = await createSandboxOf({
+  const hostEnv = { PATH: HOST_PATH };
+  const { sandbox, shellOf } = await createSandboxOf({
     platform: process.platform,
     paths,
-    env: { PATH: HOST_PATH },
+    env: hostEnv,
     shellHost: nodeShellHost(),
     kernelLock: testKernelLock(),
     journalDirectory: placeholderJournalDirectoryOf(paths),
@@ -116,7 +117,7 @@ const compositionOf = async (setting: SandboxSetting, place: Home): Promise<Comp
     { roots: [place.work], tmpDir: undefined, rules: [], gitConfigFiles: [], readableDirectories: [] },
     signal,
   );
-  return { launch, sandbox, policy };
+  return { launch, sandbox, shell: await shellOf(hostEnv), policy };
 };
 
 const drained = async (stream: AsyncIterable<Uint8Array>): Promise<void> => {
@@ -134,7 +135,7 @@ type ChildKind = 'tool command' | 'stdio MCP server' | 'hook' | '! command' | 'm
 const runChild: Record<ChildKind, (composition: Composition, place: Home, report: string) => Promise<void>> = {
   'tool command': ({ sandbox, policy }, place, report) => spawnedThrough(sandbox, policy, place, report),
   '! command': ({ launch, policy }, place, report) => spawnedThrough(createUnsandboxed({ killGraceMs: 200, protection: launch.protection, platform: process.platform }), policy, place, report),
-  hook: async ({ sandbox, policy }, place, report) => {
+  hook: async ({ sandbox, shell, policy }, place, report) => {
     const markerDir = path.join(place.work, 'hook-markers');
     fs.mkdirSync(markerDir, { recursive: true });
     const hooks: HooksSettings = { PreToolUse: [{ hooks: [{ type: 'command', command: place.probeCommand(report) }] }] };
@@ -142,6 +143,7 @@ const runChild: Record<ChildKind, (composition: Composition, place: Home, report
       inspector: testProcessInspector(),
       hooks,
       sandbox,
+      shell,
       sandboxPolicy: policy,
       env: { PATH: HOST_PATH },
       shellHost: nodeShellHost(),

@@ -13,6 +13,6 @@ import { writeTool } from './write.ts';
 export { buildSandboxPolicy } from './sandbox-policy.ts';
 export type { SandboxPolicyOptions } from './sandbox-policy.ts';
 
-export type { BuiltinToolOffer, OfferedBash } from './bash.ts';
+export type { BuiltinToolOffer } from './bash.ts';
 
 export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [readTool, writeTool, editTool, globTool, grepTool, bashToolFor(offer), bashOutputTool, killBashTool, readOutputTool, updatePlanTool];

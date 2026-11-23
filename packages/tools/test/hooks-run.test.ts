@@ -5,9 +5,11 @@ import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, reapMarkerDirectory } from '@mom
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { SandboxPolicy } from '@momonga/sandbox';
-import { createToolHooks, nodeShellHost, runStop, runUserPromptSubmit, runSessionStart } from '@momonga/tools';
+import { createToolHooks, hostBashShell, nodeShellHost, runStop, runUserPromptSubmit, runSessionStart } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import { createTempDir, pollUntil, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testProcessInspector } from '@momonga/testkit';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -45,6 +47,7 @@ const contextFor = (hooks: HooksSettings, overrides: Partial<HookRunContext> = {
     sandbox: createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 }),
     sandboxPolicy: policy(),
     env: { PATH: '/usr/bin:/bin' },
+    shell: HOST_BASH,
     shellHost: nodeShellHost(),
     cwd: dir,
     projectDir: dir,
@@ -133,8 +136,8 @@ describe('PreToolUse hook processes', () => {
     expect(executions).toMatchObject([{ outcome: 'error', exitCode: 1, message: 'boom' }]);
   });
 
-  it('finds its shell through the injected host and not through the platform of this machine, and asks when the shell cannot be found', async () => {
-    const { context, executions } = contextFor(settings('PreToolUse', 'true'), { shellHost: { ...nodeShellHost(), platform: 'win32', isExecutable: () => false } });
+  it('finds its shell through the shell of the context and not through the platform of this machine, and asks when the shell cannot be found', async () => {
+    const { context, executions } = contextFor(settings('PreToolUse', 'true'), { shell: await hostBashShell({ ...nodeShellHost(), platform: 'win32', isExecutable: () => false }, {}) });
     expect(await createToolHooks(context).preToolUse(call)).toMatchObject({ decision: 'ask', reason: expect.stringContaining('Git for Windows') });
     expect(executions).toMatchObject([{ outcome: 'error', message: expect.stringContaining('the hook could not start') }]);
   });

@@ -138,7 +138,7 @@ export type StartVerdictSources = RuleVerdictSources & {
 
 export const ruleVerdictAtStart = async (sources: StartVerdictSources, session: HeldSession): Promise<PinnedRuleVerdict> => {
   const { options, control } = sources;
-  const held = await holdSandbox(options.tools.sandboxes, control.signal);
+  const held = await holdSandbox(options.tools.sandboxes, sources.env, control.signal);
   try {
     const rules = await runRulesFor(options, session, sources.delegation, control.signal);
     const policy = await options.tools.policyFor(session, { env: sources.env, rules, readableDirectories: sources.readableDirectories, ruleEnforcement: held.ruleEnforcement, signal: control.signal, discoverGitConfig: true });

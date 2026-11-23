@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bashToolFor } from '../src/builtins/bash.ts';
 
-const offerOf = (sandbox: 'none' | 'seatbelt' | 'bubblewrap') => ({ sandbox, sandboxNetwork: 'ask' as const, bash: { kind: 'resolved' as const, path: '/bin/bash' } });
+const offerOf = (sandbox: 'none' | 'seatbelt' | 'bubblewrap') => ({ sandbox, sandboxNetwork: 'ask' as const, shell: { description: '/bin/bash' } });
 
 const networkAlternativesOf = (sandbox: 'none' | 'seatbelt' | 'bubblewrap'): unknown[] => {
   const tool = bashToolFor(offerOf(sandbox) as never);
