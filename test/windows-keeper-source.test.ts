@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
 import { KEEPER_EXIT_CODES } from '../packages/foundation/src/process-contract.ts';
 import { KEEPER_FAILURE_REASONS } from '../packages/foundation/src/platform/windows-keeper.ts';
 import { ROOT } from './support/source-scan.ts';
+
+vi.setConfig({ testTimeout: SOURCE_SCAN_TEST_TIMEOUT_MS });
 
 const SOURCE = fs.readFileSync(path.join(ROOT, 'native/windows-keeper/keeper.c'), 'utf8');
 
