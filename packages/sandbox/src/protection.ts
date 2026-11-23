@@ -3,7 +3,7 @@ import type { ChildProtection, LayoutEnvironment } from '@momonga/foundation';
 import { planProtection } from './bubblewrap.ts';
 import { buildProtectionProfile, paramArgsOf } from './profile.ts';
 
-export type SandboxSetting = 'none' | 'seatbelt' | 'bubblewrap';
+export type SandboxSetting = 'none' | 'seatbelt' | 'bubblewrap' | 'mxc';
 
 export type ChildProtectionInput = {
   sandbox: SandboxSetting;

@@ -324,7 +324,7 @@ export type ModelsSettings = {
 
 export type McpCallSettings = { toolIdleTimeoutNetworkMs?: number; toolIdleTimeoutStdioMs?: number; toolTotalTimeoutMs?: number };
 
-export type SandboxSetting = 'seatbelt' | 'bubblewrap' | 'none';
+export type SandboxSetting = 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
 
 export type SandboxUnixSocketsSettings = { allow?: string[] };
 

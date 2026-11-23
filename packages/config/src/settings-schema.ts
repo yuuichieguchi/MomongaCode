@@ -783,7 +783,7 @@ export const SETTINGS_SCHEMA = {
       },
       additionalProperties: false,
     },
-    sandbox: { enum: ['seatbelt', 'bubblewrap', 'none'] },
+    sandbox: { enum: ['seatbelt', 'bubblewrap', 'mxc', 'none'] },
     sandboxNetwork: { enum: [...SANDBOX_NETWORK_SETTINGS], default: DEFAULT_SANDBOX_NETWORK },
     sandboxUnixSockets: { type: 'object', properties: { allow: { type: 'array', items: { type: 'string', minLength: 1 } } }, additionalProperties: false },
     telemetry: {

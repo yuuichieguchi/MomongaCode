@@ -22,7 +22,7 @@ const networkRules = async (network: SandboxNetwork): Promise<string[]> => (awai
 
 describe('what each network value of a policy lets the kernel allow (I4.5)', () => {
   it('declares the scopes each backend can enforce', () => {
-    expect(SANDBOX_NETWORK_SCOPES).toEqual({ seatbelt: ['none', 'hosts', 'open'], bubblewrap: ['none', 'hosts', 'open'], none: ['open'] });
+    expect(SANDBOX_NETWORK_SCOPES).toEqual({ seatbelt: ['none', 'hosts', 'open'], bubblewrap: ['none', 'hosts', 'open'], mxc: ['none', 'open'], none: ['open'] });
   });
 
   it('writes IP outbound, IP listening and the system resolver socket into the Seatbelt profile for open only', async () => {

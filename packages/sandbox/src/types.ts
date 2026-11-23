@@ -49,7 +49,7 @@ export interface SandboxedProcess {
 }
 
 export interface Sandbox {
-  kind: 'seatbelt' | 'bubblewrap' | 'none';
+  kind: 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
   sweep?(): Promise<void>;
   recover?(): Promise<RecoveryResult>;
   spawn(command: SandboxCommand, policy: SandboxPolicy, signal: AbortSignal, descriptors?: SandboxDescriptors): SandboxedProcess | Promise<SandboxedProcess>;
@@ -58,5 +58,6 @@ export interface Sandbox {
 export const SANDBOX_NETWORK_SCOPES: Readonly<Record<Sandbox['kind'], readonly NetworkScopeKind[]>> = {
   seatbelt: ['none', 'hosts', 'open'],
   bubblewrap: ['none', 'hosts', 'open'],
+  mxc: ['none', 'open'],
   none: ['open'],
 };

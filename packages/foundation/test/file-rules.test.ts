@@ -344,3 +344,14 @@ describe('fileRuleFingerprint', () => {
     expect(fileRuleFingerprint(base(), [CWD], null)).not.toBe(fileRuleFingerprint(base(), [CWD], '/t'));
   });
 });
+
+describe('ruleEnforcementOf', () => {
+  it.each([
+    ['seatbelt', 'seatbelt-profile'],
+    ['bubblewrap', 'exact-paths'],
+    ['mxc', 'exact-paths'],
+    ['none', 'exact-paths'],
+  ] as const)('enforces the rules of sandbox %s with %s', (kind, enforcement) => {
+    expect(ruleEnforcementOf(kind)).toBe(enforcement);
+  });
+});

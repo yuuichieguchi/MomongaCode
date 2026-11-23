@@ -136,7 +136,7 @@ describe('run api types', () => {
       jobs: number;
       interrupts: ({ kind: 'run'; id: string } | { kind: 'job'; id: string; command: string })[];
       retention: { days: number; lastSweep: { at: string; sessionsDeleted: number; runsPurged: number; blobsCollected: number } | null };
-      sandbox: 'seatbelt' | 'bubblewrap' | 'none';
+      sandbox: 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
     }>();
   });
 });

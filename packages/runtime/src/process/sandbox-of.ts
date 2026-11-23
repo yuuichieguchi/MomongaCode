@@ -10,6 +10,8 @@ import type { SandboxKind } from './sandbox-kind.ts';
 
 const PLACEHOLDER_JOURNAL_DIRECTORY = 'placeholders';
 
+const MXC_UNAVAILABLE_REASON = 'this build has no Windows sandbox program';
+
 export const placeholderJournalDirectoryOf = (paths: Pick<MomongaPaths, 'state'>): string => path.join(paths.state, PLACEHOLDER_JOURNAL_DIRECTORY);
 
 export type SandboxOfHost = {
@@ -35,6 +37,9 @@ export const createSandboxOf =
       host.warn('sandbox is none: Bash asks before every command');
       if (host.noneProtection.kind === 'unprotected') host.warn(host.noneProtection.reason);
       return unsandboxed;
+    }
+    if (kind === 'mxc') {
+      throw new ConfigError(`"sandbox": "mxc" cannot be used on this machine: ${MXC_UNAVAILABLE_REASON}. Set "sandbox": "none" in ${paths.settingsFile} to approve each command yourself.`);
     }
     const launcherPath = host.sandboxExecPath ?? (kind === 'seatbelt' ? DEFAULT_SANDBOX_EXEC_PATH : DEFAULT_BWRAP_PATH);
     const launcherName = kind === 'seatbelt' ? 'sandbox-exec' : 'bwrap';

@@ -2443,6 +2443,24 @@
         "behaviour beyond the constants of its configurations",
         "that the code follows the model beyond what its tie tests check: test/update-switch-conformance, test/update-switch-gateway-conformance, test/update-switch-runtime-conformance (test files)"
       ]
+    },
+    {
+      "module": "WindowsSandbox",
+      "abstractions": [
+        "calls and host identities are small sets, and the changes of the setting and of the host identity and the restarts are bounded counters",
+        "the per-machine self-check is one measurement per host identity and generation with a pass or fail outcome: its individual items, its volumes and its time bound are not modelled",
+        "the pins of a call are one boolean (held or not): paths, handles and NTFS are not modelled",
+        "the policy decision (deny, named hosts, ask, allow) is an attribute of the call, chosen at the start",
+        "the state space is bounded by the constants of its configurations; the row WindowsSandbox sets Calls = {c1, c2}, Identities = {i1, i2}, MaxIdentityChanges = 1, MaxRestarts = 1, MaxSettingChanges = 1, with symmetry over Calls and Identities; the row WindowsSandbox.liveness sets Calls = {c1}, Identities = {i1, i2}, MaxIdentityChanges = 1, MaxRestarts = 1, MaxSettingChanges = 1, without symmetry"
+      ],
+      "notProved": [
+        "that Windows and MXC enforce what the product requests",
+        "that the items of the self-check are complete",
+        "that NTFS refuses the rename of an ancestor of a pinned folder",
+        "the code of the keeper",
+        "behaviour beyond the constants of its configurations",
+        "that the code follows the model: no test of the code names this model (its tie test is added in a later stage)"
+      ]
     }
   ],
   "entries": [
@@ -11296,6 +11314,34 @@
       "budgetCpuSeconds": 6,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 15.84 at start)",
       "identity": "3bbd927f5afbb0b5b843d8fb6ca235e3038d92a35ef8473f567e5d139e685a89"
+    },
+    {
+      "config": "WindowsSandbox",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 714236,
+      "measuredSeconds": 6.18,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 27.14,
+      "budgetCpuSeconds": 58,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.98 at start)",
+      "identity": "647629b5425d648746bfd1c5e3e683ee0aa2a41e48e21ee281af3de10014a3e8"
+    },
+    {
+      "config": "WindowsSandbox.liveness",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 25728,
+      "measuredSeconds": 2.93,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 9.36,
+      "budgetCpuSeconds": 22,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.44 at start)",
+      "identity": "68ea95108a0705f2bf7673f57eeb76cc038cd6acc7cc0ee57567db689df15093"
     }
   ]
 }

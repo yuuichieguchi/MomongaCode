@@ -1461,7 +1461,7 @@ export type RunHealth = {
   steps: number;
   jobs: number;
   interrupts: InterruptedWorkItem[];
-  sandbox: 'seatbelt' | 'bubblewrap' | 'none';
+  sandbox: 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
 };
 
 export const DAEMON_CURRENT_EVENT = 'daemon.current';
@@ -1676,7 +1676,7 @@ export const RUN_API_SCHEMAS = {
           { days: integer, lastSweep: nullable(closed({ at: string, sessionsDeleted: integer, runsPurged: integer, blobsCollected: integer }, ['at', 'sessionsDeleted', 'runsPurged', 'blobsCollected'])) },
           ['days', 'lastSweep'],
         ),
-        sandbox: enumOf(['seatbelt', 'bubblewrap', 'none']),
+        sandbox: enumOf(['seatbelt', 'bubblewrap', 'mxc', 'none']),
       },
       ['status', 'version', 'apiVersion', 'pid', 'startedAt', 'state', 'role', 'steps', 'jobs', 'interrupts', 'retention', 'sandbox'],
     ),

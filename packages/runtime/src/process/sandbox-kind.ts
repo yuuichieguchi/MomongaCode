@@ -1,1 +1,1 @@
-export type SandboxKind = 'seatbelt' | 'bubblewrap' | 'none';
+export type SandboxKind = 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';

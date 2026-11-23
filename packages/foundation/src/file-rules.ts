@@ -105,7 +105,7 @@ const compileException = async (
 
 export type RuleEnforcement = 'seatbelt-profile' | 'exact-paths';
 
-export const ruleEnforcementOf = (sandboxKind: 'seatbelt' | 'bubblewrap' | 'none'): RuleEnforcement => (sandboxKind === 'seatbelt' ? 'seatbelt-profile' : 'exact-paths');
+export const ruleEnforcementOf = (sandboxKind: 'seatbelt' | 'bubblewrap' | 'mxc' | 'none'): RuleEnforcement => (sandboxKind === 'seatbelt' ? 'seatbelt-profile' : 'exact-paths');
 
 const compileEntry = async (
   spec: FileRuleSpec,
