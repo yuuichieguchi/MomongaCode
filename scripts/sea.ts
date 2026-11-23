@@ -7,7 +7,6 @@ import { bundle, defaultEntry, repoRoot } from './bundle.ts';
 import type { UpdateSourceInputs } from './bundle.ts';
 import { SEA_TARGETS, ensureSeaNode, isSeaTargetName, nodeArchiveCacheDir } from './node-runtime.ts';
 import type { SeaTargetName } from './node-runtime.ts';
-import { buildBusyboxAssets } from './busybox-release.ts';
 import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
 import { buildMxcAssets } from './mxc-release.ts';
 import { buildRipgrepAssets } from './ripgrep-release.ts';
@@ -22,7 +21,6 @@ export const SEA_ASSET_BUILDERS: ReadonlyArray<(workDir: string, target: SeaTarg
   buildWindowsKeeperAssets,
   buildLinuxSocketGuardAssets,
   buildMxcAssets,
-  buildBusyboxAssets,
 ];
 
 export type SeaOptions = UpdateSourceInputs & {

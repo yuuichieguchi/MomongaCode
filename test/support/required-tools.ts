@@ -5,7 +5,6 @@ import path from 'node:path';
 import { DEFAULT_BWRAP_PATH, DEFAULT_SANDBOX_EXEC_PATH } from '@momonga/sandbox';
 import { TEST_SETUP_COMMAND, tlaJarPathOf } from '../../scripts/fetch-tla.ts';
 import { SEA_TARGETS, archiveNameOf, nodeArchiveCacheDir } from '../../scripts/node-runtime.ts';
-import { BUSYBOX_SOURCE, BUSYBOX_TARGETS, busyboxCacheDir } from '../../scripts/busybox-release.ts';
 import { MXC_TARGETS, mxcCacheDir } from '../../scripts/mxc-release.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../../scripts/ripgrep-release.ts';
 
@@ -93,8 +92,6 @@ export const REQUIRED_TOOLS: readonly RequiredTool[] = [
   { name: 'zig', path: 'zig on PATH', platforms: POSIX, projects: ['packaging'], setup: 'install zig (https://ziglang.org/download/) and put it on PATH', present: (host) => host.onPath('zig'), appliesTo: buildsSingleExecutables },
   ...Object.values(SEA_TARGETS).map((target) => pinnedArchive(archiveNameOf(target), path.join(nodeArchiveCacheDir, archiveNameOf(target)), sha256Pin(target.archiveSha256), buildsSingleExecutables)),
   ...Object.values(RIPGREP_TARGETS).map((row) => pinnedArchive(row.archiveName, path.join(ripgrepCacheDir, row.archiveName), sha256Pin(row.archiveSha256))),
-  ...Object.values(BUSYBOX_TARGETS).map((row) => pinnedArchive(row.fileName, path.join(busyboxCacheDir, row.fileName), sha256Pin(row.sha256))),
-  pinnedArchive(BUSYBOX_SOURCE.archiveName, path.join(busyboxCacheDir, BUSYBOX_SOURCE.archiveName), sha256Pin(BUSYBOX_SOURCE.sha256)),
   ...Object.values(MXC_TARGETS).map((row) => pinnedArchive(row.tarballName, path.join(mxcCacheDir, row.tarballName), sha512PinOfIntegrity(row.integrity))),
 ];
 

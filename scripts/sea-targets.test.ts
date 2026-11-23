@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET } from '@momonga/foundation';
 import { SEA_NODE_VERSION, SEA_TARGETS, extractCommand, isSeaTargetName } from './node-runtime.ts';
 import { SEA_ASSET_BUILDERS, buildSea, hostSeaTarget } from './sea.ts';
-import { buildBusyboxAssets } from './busybox-release.ts';
 import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
 import { buildMxcAssets } from './mxc-release.ts';
 import { buildRipgrepAssets } from './ripgrep-release.ts';
@@ -51,16 +50,15 @@ describe('SEA targets', () => {
 });
 
 describe('the assets of the single executable', () => {
-  it('are built by one list of builders, the MXC executor and BusyBox among them, each building nothing for a target it has no row for', () => {
-    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets, buildBusyboxAssets]);
+  it('are built by one list of builders, the MXC executor among them, each building nothing for a target it has no row for', () => {
+    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets]);
   });
 
-  it('builds neither the MXC executor nor BusyBox for a target that does not run Windows, without a download', async () => {
+  it('builds no MXC executor for a target that does not run Windows, without a download', async () => {
     const root = createTempRoot();
     try {
       for (const target of ['linux-x64', 'linux-arm64', 'darwin-arm64'] as const) {
         expect(await buildMxcAssets(path.join(root, target), target)).toEqual({});
-        expect(await buildBusyboxAssets(path.join(root, target), target)).toEqual({});
       }
     } finally {
       await removeTempRoot(root);

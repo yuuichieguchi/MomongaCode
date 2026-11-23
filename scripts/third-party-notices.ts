@@ -5,7 +5,6 @@ import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { bundleInputsOf, defaultEntry, journalThreadEntry, repoRoot, ruleVerifierThreadEntry } from './bundle.ts';
 import type { BundleInputs } from './bundle.ts';
-import { BUSYBOX_BUILD, BUSYBOX_SOURCE, busyboxLicenceDirectory } from './busybox-release.ts';
 import { MXC_LICENCE_MEMBER, MXC_VERSION, mxcLicenceDirectory } from './mxc-release.ts';
 import { SEA_NODE_VERSION } from './node-runtime.ts';
 import { RIPGREP_LICENCE_FILES, RIPGREP_TARGETS, RIPGREP_VERSION, ripgrepCacheDir } from './ripgrep-release.ts';
@@ -32,7 +31,6 @@ export type NoticeSources = {
   readonly mingwDirectory: string;
   readonly zigVersion: string;
   readonly mxcDirectory: string;
-  readonly busyboxDirectory: string;
 };
 
 export const NOTICES_FILE = `${repoRoot}THIRD-PARTY-NOTICES.md`;
@@ -141,12 +139,6 @@ export const nativeComponents = (sources: NoticeSources): NoticeComponent[] => [
     licence: 'MIT',
     texts: textsOf(sources.mxcDirectory, [path.posix.basename(MXC_LICENCE_MEMBER)]),
   },
-  {
-    name: 'BusyBox',
-    version: BUSYBOX_BUILD,
-    licence: 'GPL-2.0',
-    texts: textsOf(sources.busyboxDirectory, [path.posix.basename(BUSYBOX_SOURCE.licenceMember)]),
-  },
 ];
 
 const fenceFor = (text: string): string => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((match) => match[0].length + 1)));
@@ -203,7 +195,6 @@ export const hostNoticeSources = (): NoticeSources => {
     mingwDirectory: path.join(zigEnvironmentField(zigEnvironment, 'lib_dir'), 'libc', 'mingw'),
     zigVersion: zigEnvironmentField(zigEnvironment, 'version'),
     mxcDirectory: mxcLicenceDirectory(),
-    busyboxDirectory: busyboxLicenceDirectory(),
   };
 };
 

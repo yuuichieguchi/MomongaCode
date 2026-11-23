@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../scripts/ripgrep-release.ts';
 import { SEA_TARGETS, archiveNameOf, nodeArchiveCacheDir } from '../scripts/node-runtime.ts';
 import { TEST_SETUP_COMMAND } from '../scripts/fetch-tla.ts';
-import { BUSYBOX_SOURCE, BUSYBOX_TARGETS, busyboxCacheDir } from '../scripts/busybox-release.ts';
 import { MXC_TARGETS, mxcCacheDir } from '../scripts/mxc-release.ts';
 import { BUN_VERSION, REQUIRED_TOOLS, checkRequiredTools, missingToolsOf, requires } from './support/required-tools.ts';
 import type { ToolHost } from './support/required-tools.ts';
@@ -17,12 +16,10 @@ const MXC_TARBALLS = Object.values(MXC_TARGETS).map((row) => ({ name: row.tarbal
 const PINNED_FILES: ReadonlyArray<{ name: string; file: string; algorithm: DigestAlgorithm; hex: string }> = [
   ...Object.values(SEA_TARGETS).map((target) => ({ name: archiveNameOf(target), file: path.join(nodeArchiveCacheDir, archiveNameOf(target)), algorithm: 'sha256' as const, hex: target.archiveSha256 })),
   ...Object.values(RIPGREP_TARGETS).map((row) => ({ name: row.archiveName, file: path.join(ripgrepCacheDir, row.archiveName), algorithm: 'sha256' as const, hex: row.archiveSha256 })),
-  ...Object.values(BUSYBOX_TARGETS).map((row) => ({ name: row.fileName, file: path.join(busyboxCacheDir, row.fileName), algorithm: 'sha256' as const, hex: row.sha256 })),
-  { name: BUSYBOX_SOURCE.archiveName, file: path.join(busyboxCacheDir, BUSYBOX_SOURCE.archiveName), algorithm: 'sha256', hex: BUSYBOX_SOURCE.sha256 },
   ...MXC_TARBALLS,
 ];
 
-const SANDBOX_FILES = PINNED_FILES.filter((pinned) => pinned.file.startsWith(busyboxCacheDir) || pinned.file.startsWith(mxcCacheDir));
+const SANDBOX_FILES = PINNED_FILES.filter((pinned) => pinned.file.startsWith(mxcCacheDir));
 
 const everythingPresent = (platform: NodeJS.Platform, arch = 'arm64'): ToolHost => ({
   platform,
@@ -67,8 +64,9 @@ describe('the required tools of a run', () => {
     expect(namesOf('packaging', host)).toEqual([archiveNameOf(linuxNode)]);
   });
 
-  it('requires the BusyBox executable, the BusyBox source archive and the MXC tarball for the packaging project', () => {
-    expect(SANDBOX_FILES.map((pinned) => pinned.name).sort()).toEqual(['busybox-w32-FRP-6354-g5f09fb446.tgz', 'busybox-w64u-FRP-6354-g5f09fb446.exe', 'mxc-sdk-1.1.0.tgz']);
+  it('requires the MXC tarball for the packaging project, and no file of BusyBox', () => {
+    expect(SANDBOX_FILES.map((pinned) => pinned.name).sort()).toEqual(['mxc-sdk-1.1.0.tgz']);
+    expect(REQUIRED_TOOLS.map((tool) => tool.name).filter((name) => /busybox/i.test(name))).toEqual([]);
     for (const pinned of SANDBOX_FILES) expect(namesOf('packaging', { ...everythingPresent('darwin'), exists: (file) => file !== pinned.file, digestOf: (file, algorithm) => (file === pinned.file ? undefined : everythingPresent('darwin').digestOf(file, algorithm)) })).toEqual([pinned.name]);
   });
 

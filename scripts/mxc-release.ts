@@ -33,7 +33,7 @@ export const MXC_TARGETS: Readonly<Partial<Record<ReleaseTargetName, MxcTarget>>
 
 export const mxcCacheDir = `${repoRoot}.cache/mxc`;
 
-export type Download = (url: string) => Promise<Buffer>;
+type Download = (url: string) => Promise<Buffer>;
 
 export type MxcBuildOptions = {
   readonly cacheDir?: string;
@@ -43,7 +43,7 @@ export type MxcBuildOptions = {
 
 const PE_MAGIC: readonly number[] = [0x4d, 0x5a];
 
-export const isPeExecutable = (bytes: Uint8Array): boolean => bytes.length >= PE_MAGIC.length && PE_MAGIC.every((byte, index) => bytes[index] === byte);
+const isPeExecutable = (bytes: Uint8Array): boolean => bytes.length >= PE_MAGIC.length && PE_MAGIC.every((byte, index) => bytes[index] === byte);
 
 const integrityOf = (bytes: Uint8Array): string => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
 
@@ -53,7 +53,7 @@ const rowOf = (targets: Readonly<Partial<Record<ReleaseTargetName, MxcTarget>>>,
   return row;
 };
 
-export const placeVerified = (file: string, bytes: Uint8Array): void => {
+const placeVerified = (file: string, bytes: Uint8Array): void => {
   const partial = `${file}.partial`;
   fs.writeFileSync(partial, bytes);
   fs.renameSync(partial, file);
@@ -71,7 +71,7 @@ export const ensureMxcTarball = async (cacheDir: string, target: ReleaseTargetNa
   return tarball;
 };
 
-export const extractTarMember = (archive: string, member: string, directory: string): string => {
+const extractTarMember = (archive: string, member: string, directory: string): string => {
   fs.rmSync(directory, { recursive: true, force: true });
   fs.mkdirSync(directory, { recursive: true });
   const { file, args } = extractCommand({ archiveExtension: 'tar.gz' }, archive, directory, process.platform, process.env);

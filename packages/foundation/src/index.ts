@@ -436,10 +436,7 @@ export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeep
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';
 export type { MxcExecutorManifest } from './platform/mxc-executor-asset.ts';
-export { BUSYBOX_BINARY_ASSET, BUSYBOX_MANIFEST_ASSET, ensureBundledBusybox, parseBusyboxManifest } from './platform/busybox-asset.ts';
-export type { BusyboxManifest } from './platform/busybox-asset.ts';
-export { BUSYBOX_APPLETS } from './platform/busybox-applets.ts';
-export { hostCheckedBusybox, hostCheckedMxcExecutor } from './platform/sandbox-executables-host.ts';
+export { hostCheckedMxcExecutor } from './platform/sandbox-executables-host.ts';
 export { KEEPER_EXIT_CODES, KEEPER_JOB_PREFIX } from './process-contract.ts';
 export { KeeperProtocolError, attachKept, confirmByAttach, launchKept, stopKeptGroup } from './platform/windows-keeper.ts';
 export type {
