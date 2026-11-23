@@ -3,7 +3,12 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET } from '@momonga/foundation';
 import { SEA_NODE_VERSION, SEA_TARGETS, extractCommand, isSeaTargetName } from './node-runtime.ts';
-import { buildSea, hostSeaTarget } from './sea.ts';
+import { SEA_ASSET_BUILDERS, buildSea, hostSeaTarget } from './sea.ts';
+import { buildBusyboxAssets } from './busybox-release.ts';
+import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
+import { buildMxcAssets } from './mxc-release.ts';
+import { buildRipgrepAssets } from './ripgrep-release.ts';
+import { buildWindowsKeeperAssets } from './windows-keeper.ts';
 import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
@@ -42,6 +47,29 @@ describe('SEA targets', () => {
     expect(() => hostSeaTarget('linux', 'riscv64')).toThrow('no pinned node runtime');
     expect(isSeaTargetName('win-x64')).toBe(true);
     expect(isSeaTargetName('freebsd-x64')).toBe(false);
+  });
+});
+
+describe('the assets of the single executable', () => {
+  it('are built by one list of builders, the MXC executor and BusyBox among them, each building nothing for a target it has no row for', () => {
+    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets, buildBusyboxAssets]);
+  });
+
+  it('builds neither the MXC executor nor BusyBox for a target that does not run Windows, without a download', async () => {
+    const root = createTempRoot();
+    try {
+      for (const target of ['linux-x64', 'linux-arm64', 'darwin-arm64'] as const) {
+        expect(await buildMxcAssets(path.join(root, target), target)).toEqual({});
+        expect(await buildBusyboxAssets(path.join(root, target), target)).toEqual({});
+      }
+    } finally {
+      await removeTempRoot(root);
+    }
+  });
+
+  it('builds the assets of every builder into the one SEA config', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'scripts', 'sea.ts'), 'utf8');
+    expect(source).toMatch(/SEA_ASSET_BUILDERS\b[\s\S]*\(workDir, target\)/);
   });
 });
 

@@ -5,7 +5,13 @@ import path from 'node:path';
 import { DEFAULT_BWRAP_PATH, DEFAULT_SANDBOX_EXEC_PATH } from '@momonga/sandbox';
 import { TEST_SETUP_COMMAND, tlaJarPathOf } from '../../scripts/fetch-tla.ts';
 import { SEA_TARGETS, archiveNameOf, nodeArchiveCacheDir } from '../../scripts/node-runtime.ts';
+import { BUSYBOX_SOURCE, BUSYBOX_TARGETS, busyboxCacheDir } from '../../scripts/busybox-release.ts';
+import { MXC_TARGETS, mxcCacheDir } from '../../scripts/mxc-release.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../../scripts/ripgrep-release.ts';
+
+export type DigestAlgorithm = 'sha256' | 'sha512';
+
+export type PinnedDigest = { readonly algorithm: DigestAlgorithm; readonly hex: string };
 
 export type TestProject = 'unit' | 'e2e' | 'packaging' | 'calibration';
 
@@ -14,7 +20,7 @@ export type ToolHost = {
   readonly arch: string;
   readonly exists: (file: string) => boolean;
   readonly versionOf: (file: string) => string | undefined;
-  readonly sha256Of: (file: string) => string | undefined;
+  readonly digestOf: (file: string, algorithm: DigestAlgorithm) => string | undefined;
   readonly onPath: (program: string) => boolean;
 };
 
@@ -45,13 +51,22 @@ const POSIX: readonly NodeJS.Platform[] = ['darwin', 'linux'];
 
 const file = (name: string, location: string, rest: Omit<RequiredTool, 'name' | 'path' | 'present'>): RequiredTool => ({ name, path: location, ...rest, present: (host) => host.exists(location) });
 
-const pinnedArchive = (name: string, location: string, sha256: string, appliesTo?: (host: ToolHost) => boolean): RequiredTool => ({
+const sha256Pin = (hex: string): PinnedDigest => ({ algorithm: 'sha256', hex });
+
+const SHA512_INTEGRITY_PREFIX = 'sha512-';
+
+const sha512PinOfIntegrity = (integrity: string): PinnedDigest => {
+  if (!integrity.startsWith(SHA512_INTEGRITY_PREFIX)) throw new Error(`${integrity} is not a sha512 integrity`);
+  return { algorithm: 'sha512', hex: Buffer.from(integrity.slice(SHA512_INTEGRITY_PREFIX.length), 'base64').toString('hex') };
+};
+
+const pinnedArchive = (name: string, location: string, pin: PinnedDigest, appliesTo?: (host: ToolHost) => boolean): RequiredTool => ({
   name,
   path: location,
   platforms: POSIX,
   projects: ['packaging'],
   setup: TEST_SETUP_COMMAND,
-  present: (host) => host.sha256Of(location) === sha256,
+  present: (host) => host.digestOf(location, pin.algorithm) === pin.hex,
   ...(appliesTo === undefined ? {} : { appliesTo }),
 });
 
@@ -76,8 +91,11 @@ export const REQUIRED_TOOLS: readonly RequiredTool[] = [
   file('sandbox-exec', DEFAULT_SANDBOX_EXEC_PATH, { platforms: ['darwin'], projects: ['unit', 'e2e'], setup: 'macOS ships sandbox-exec; a host without it cannot run these tests' }),
   file('tla2tools.jar', tlaJarPathOf(ROOT), { platforms: POSIX, projects: ['packaging'], setup: TEST_SETUP_COMMAND }),
   { name: 'zig', path: 'zig on PATH', platforms: POSIX, projects: ['packaging'], setup: 'install zig (https://ziglang.org/download/) and put it on PATH', present: (host) => host.onPath('zig'), appliesTo: buildsSingleExecutables },
-  ...Object.values(SEA_TARGETS).map((target) => pinnedArchive(archiveNameOf(target), path.join(nodeArchiveCacheDir, archiveNameOf(target)), target.archiveSha256, buildsSingleExecutables)),
-  ...Object.values(RIPGREP_TARGETS).map((row) => pinnedArchive(row.archiveName, path.join(ripgrepCacheDir, row.archiveName), row.archiveSha256)),
+  ...Object.values(SEA_TARGETS).map((target) => pinnedArchive(archiveNameOf(target), path.join(nodeArchiveCacheDir, archiveNameOf(target)), sha256Pin(target.archiveSha256), buildsSingleExecutables)),
+  ...Object.values(RIPGREP_TARGETS).map((row) => pinnedArchive(row.archiveName, path.join(ripgrepCacheDir, row.archiveName), sha256Pin(row.archiveSha256))),
+  ...Object.values(BUSYBOX_TARGETS).map((row) => pinnedArchive(row.fileName, path.join(busyboxCacheDir, row.fileName), sha256Pin(row.sha256))),
+  pinnedArchive(BUSYBOX_SOURCE.archiveName, path.join(busyboxCacheDir, BUSYBOX_SOURCE.archiveName), sha256Pin(BUSYBOX_SOURCE.sha256)),
+  ...Object.values(MXC_TARGETS).map((row) => pinnedArchive(row.tarballName, path.join(mxcCacheDir, row.tarballName), sha512PinOfIntegrity(row.integrity))),
 ];
 
 const versionOf = (program: string): string | undefined => {
@@ -88,12 +106,12 @@ const versionOf = (program: string): string | undefined => {
   }
 };
 
-const sha256Of = (location: string): string | undefined => (fs.existsSync(location) ? createHash('sha256').update(fs.readFileSync(location)).digest('hex') : undefined);
+const digestOf = (location: string, algorithm: DigestAlgorithm): string | undefined => (fs.existsSync(location) ? createHash(algorithm).update(fs.readFileSync(location)).digest('hex') : undefined);
 
 const onPath = (program: string): boolean =>
   (process.env['PATH'] ?? '').split(path.delimiter).some((directory) => directory !== '' && fs.existsSync(path.join(directory, program)));
 
-export const HOST: ToolHost = { platform: process.platform, arch: process.arch, exists: (location) => fs.existsSync(location), versionOf, sha256Of, onPath };
+export const HOST: ToolHost = { platform: process.platform, arch: process.arch, exists: (location) => fs.existsSync(location), versionOf, digestOf, onPath };
 
 const toolNamed = (name: string): RequiredTool => {
   const tool = REQUIRED_TOOLS.find((candidate) => candidate.name === name);
