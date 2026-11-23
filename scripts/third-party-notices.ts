@@ -162,13 +162,16 @@ export const renderNotices = (components: readonly NoticeComponent[]): string =>
     '',
   ].join('\n');
 
+const ASSET_PACKAGES: readonly string[] = ['tree-sitter-powershell', 'web-tree-sitter'];
+
 const packageKey = (component: NoticeComponent): string => `${component.name}@${component.version}`;
 
 export const generateNotices = async (sources: NoticeSources): Promise<string> => {
   const inputs = await Promise.all(sources.bundleEntries.map((entry) => bundleInputsOf(entry)));
   inputs.push(await z3BundleInputsOf(sources.z3Entry, sources.root));
   const packages = new Map<string, NoticeComponent>();
-  for (const directory of thirdPartyPackagesOf(inputs, sources.root)) {
+  const assetPackageDirectories = ASSET_PACKAGES.map((name) => path.join(sources.root, 'node_modules', name));
+  for (const directory of [...thirdPartyPackagesOf(inputs, sources.root), ...assetPackageDirectories]) {
     const component = componentOfPackage(directory, sources.recordedLicences);
     if (!packages.has(packageKey(component))) packages.set(packageKey(component), component);
   }

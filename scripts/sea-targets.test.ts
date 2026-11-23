@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET } from '@momonga/foundation';
+import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET, sha256Hex } from '@momonga/foundation';
+import {
+  POWERSHELL_GRAMMAR_MANIFEST_ASSET,
+  POWERSHELL_GRAMMAR_WASM_ASSET,
+  POWERSHELL_RUNTIME_WASM_ASSET,
+  parsePowerShellGrammarManifest,
+} from '../packages/tools/src/powershell/grammar.ts';
+import { installedPowerShellGrammarBytes } from '@momonga/testkit';
+import { buildPowerShellGrammarAssets } from './powershell-grammar-assets.ts';
 import { SEA_NODE_VERSION, SEA_TARGETS, extractCommand, isSeaTargetName } from './node-runtime.ts';
 import { SEA_ASSET_BUILDERS, buildSea, hostSeaTarget } from './sea.ts';
 import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
@@ -50,8 +58,39 @@ describe('SEA targets', () => {
 });
 
 describe('the assets of the single executable', () => {
-  it('are built by one list of builders, the MXC executor among them, each building nothing for a target it has no row for', () => {
-    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets]);
+  it('are built by one list of builders, the MXC executor and the PowerShell grammar among them, each building nothing for a target it has no row for', () => {
+    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets, buildPowerShellGrammarAssets]);
+  });
+
+  it('builds the PowerShell grammar for a Windows target as a manifest and two wasm files whose checksums it records', async () => {
+    const root = createTempRoot();
+    try {
+      const assets = await buildPowerShellGrammarAssets(path.join(root, 'win-x64'), 'win-x64');
+      expect(Object.keys(assets).sort()).toEqual([POWERSHELL_GRAMMAR_MANIFEST_ASSET, POWERSHELL_GRAMMAR_WASM_ASSET, POWERSHELL_RUNTIME_WASM_ASSET].sort());
+      const manifest = parsePowerShellGrammarManifest(fs.readFileSync(assets[POWERSHELL_GRAMMAR_MANIFEST_ASSET] as string, 'utf8'));
+      expect(manifest.runtime.asset).toBe(POWERSHELL_RUNTIME_WASM_ASSET);
+      expect(manifest.grammar.asset).toBe(POWERSHELL_GRAMMAR_WASM_ASSET);
+      const runtime = fs.readFileSync(assets[POWERSHELL_RUNTIME_WASM_ASSET] as string);
+      const grammar = fs.readFileSync(assets[POWERSHELL_GRAMMAR_WASM_ASSET] as string);
+      expect(manifest.runtime.sha256).toBe(sha256Hex(runtime));
+      expect(manifest.grammar.sha256).toBe(sha256Hex(grammar));
+      const installed = installedPowerShellGrammarBytes(import.meta.url);
+      expect(Buffer.compare(runtime, Buffer.from(installed.runtime))).toBe(0);
+      expect(Buffer.compare(grammar, Buffer.from(installed.grammar))).toBe(0);
+    } finally {
+      await removeTempRoot(root);
+    }
+  });
+
+  it('builds no PowerShell grammar for a target that does not run Windows', async () => {
+    const root = createTempRoot();
+    try {
+      for (const target of ['linux-x64', 'linux-arm64', 'darwin-arm64'] as const) {
+        expect(await buildPowerShellGrammarAssets(path.join(root, target), target)).toEqual({});
+      }
+    } finally {
+      await removeTempRoot(root);
+    }
   });
 
   it('builds no MXC executor for a target that does not run Windows, without a download', async () => {

@@ -150,6 +150,17 @@ describe('the third-party notices of the released executable', () => {
     expect(generated).toContain('## mingw-w64 runtime');
   });
 
+  it.each([
+    ['web-tree-sitter', '0.27.2'],
+    ['tree-sitter-powershell', '0.26.6'],
+  ])('names the PowerShell parser component %s %s under MIT with its licence text', (name, version) => {
+    const heading = `## ${name} ${version}`;
+    expect(generated).toContain(heading);
+    const section = generated.slice(generated.indexOf(heading) + heading.length).split(/^## /m)[0] ?? '';
+    expect(section).toContain('MIT');
+    expect(section).toContain('Permission is hereby granted, free of charge');
+  });
+
   it('names the MXC executor of the Windows executable and no BusyBox', () => {
     expect(generated).toContain('## MXC executor 1.1.0');
     expect(generated).not.toMatch(/busybox/i);
