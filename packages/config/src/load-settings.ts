@@ -67,6 +67,7 @@ export type ResolvedSettings = {
   gateway: GatewayStopValues;
   runtime: RuntimeSettings;
   sandbox: SandboxSetting;
+  sandboxWritten: boolean;
   sandboxNetwork: SandboxNetworkSetting;
   sandboxUnixSockets: ResolvedSandboxUnixSockets;
   telemetry?: TelemetrySettings;
@@ -255,6 +256,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     gateway: { closeGraceMs: DEFAULT_STOP_VALUES.closeGraceMs, managedServerStopGraceMs: DEFAULT_STOP_VALUES.managedServerStopGraceMs },
     runtime: {},
     sandbox: defaultSandboxSetting(),
+    sandboxWritten: false,
     sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
     sandboxUnixSockets: { allow: [] },
     memory: defaultMemorySettings(),
@@ -355,7 +357,10 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     if (tui !== undefined) merged.tui = { ...merged.tui, ...tui };
     if (gateway !== undefined) merged.gateway = { ...merged.gateway, ...gateway };
     if (runtime !== undefined) merged.runtime = { ...merged.runtime, ...runtime };
-    if (sandbox !== undefined) merged.sandbox = sandbox;
+    if (sandbox !== undefined) {
+      merged.sandbox = sandbox;
+      merged.sandboxWritten = true;
+    }
     if (sandboxNetwork !== undefined) merged.sandboxNetwork = sandboxNetwork;
     if (sandboxUnixSockets !== undefined) unixSockets = { source: layer.source, allow: sandboxUnixSockets.allow ?? [] };
     if (telemetry !== undefined) merged.telemetry = telemetry;

@@ -278,6 +278,14 @@ describe('S0: the digest cases moved from the deleted supervisor plan tests (des
     expect(changedObjects(BASE_SETTINGS, { ...BASE_SETTINGS, sandbox: 'none' })).toEqual(['D3']);
   });
 
+  it('(㉑A・㉒A・⑰A) the sandbox object D3 takes sandbox and sandboxWritten as its inputs', () => {
+    expect(declaredObjects().find((object) => object.id === 'D3')?.inputs).toEqual(['sandbox', 'sandboxWritten']);
+  });
+
+  it('(㉑A・㉒A・⑰A) a sandboxWritten change with the same sandbox rebuilds only the sandbox object D3', () => {
+    expect(changedObjects({ ...BASE_SETTINGS, sandboxWritten: false }, { ...BASE_SETTINGS, sandboxWritten: true })).toEqual(['D3']);
+  });
+
   it('a telemetry change, present against absent, rebuilds only the telemetry object D2', () => {
     expect(changedObjects(BASE_SETTINGS, { ...BASE_SETTINGS, telemetry: { otlp: { endpoint: 'http://127.0.0.1:4318' } } })).toEqual(['D2']);
   });
