@@ -365,7 +365,7 @@ export { EMPTY_PROTECTED_SET, GIT_DIRECTORY_ENTRIES, MAX_POINTER_FILE_BYTES, WOR
 export type { EntryRead, PlaceholderForm, ProtectedSet, ProtectedSetPorts } from './protected-set.ts';
 export { anchorFormOf, checkExceptionGrammar, checkFilePatternGrammar, componentCountOf, fileMatcherOf, matchDepthOf, parseFilePattern, testFileMatcher } from './file-pattern.ts';
 export type { Expression, FileMatcher, FilePatternContext } from './file-pattern.ts';
-export { HOST_FLAVOUR, nativePathOf, patternPathOf, specifierOf } from './path-flavour.ts';
+export { HOST_FLAVOUR, candidatePathOf, comparablePathOf, isPathBelow, isSamePath, nativePathOf, patternPathOf, specifierOf } from './path-flavour.ts';
 export type { PathFlavour } from './path-flavour.ts';
 export { DEFAULT_SANDBOX_NETWORK, NETWORK_SCOPE_KINDS, NO_NETWORK, OPEN_NETWORK, SANDBOX_NETWORK_SETTINGS, describeNetworkScope, enforcedNetworkScope, formatHostEntry, hostEntryCovers, hostEntryProblem, HOST_SUFFIX_PREFIX, hostPatternCovers, parseHostPattern, meetNetworkScopes, networkScopeOfRequest, networkScopeWithin, normalizedHosts, parseHostEntry } from './network-scope.ts';
 export type { HostEntry, NetworkRequest, NetworkScope, NetworkScopeKind, SandboxNetworkSetting } from './network-scope.ts';
@@ -443,6 +443,7 @@ export type {
   KeptGroup,
   KeptLaunch,
 } from './platform/windows-keeper.ts';
+export { WindowsCommandLineError, windowsCommandLineOf } from './platform/windows-command-line.ts';
 export { createNodeKeeperHost, hostCheckedWindowsKeeper, provideWindowsKeeper } from './platform/windows-keeper-host.ts';
 export type { KeeperPreparation } from './platform/windows-keeper-host.ts';
 export { CONTROL_PLANE_LAUNCH } from './child-protection.ts';

@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { componentCountOf, createOwnedDirectory, fileRuleBlocks, hostPaths, mapAsync, matchDepthOf, procGroupMembers, settledOrAborted, signalGroup, signalGroupExceptLeader, systemTiming } from '@momonga/foundation';
-import type { Awaitable, FileRuleEntry, FileRuleSet, GroupMembersReader, OwnedDirectory, PlaceholderForm, KernelLockMechanism, Timing } from '@momonga/foundation';
+import { HOST_FLAVOUR, createOwnedDirectory, hostPaths, mapAsync, procGroupMembers, settledOrAborted, signalGroup, signalGroupExceptLeader, systemTiming } from '@momonga/foundation';
+import type { Awaitable, GroupMembersReader, OwnedDirectory, PlaceholderForm, KernelLockMechanism, Timing } from '@momonga/foundation';
 import type { Duplex } from 'node:stream';
 import { MARKER_SLOT, SANDBOX_STOP_BOUND_MS, SOCKET_FILTER_SLOT, launch } from './process.ts';
 import { RELAY_CHANNEL_SLOT, relayCommandOf, serveRelayToProxy } from './relay.ts';
 import type { LaunchOptions } from './process.ts';
 import { SandboxPolicyError } from './policy-error.ts';
+import { blockedPaths, denialMasks, isUserDeny } from './protected-walk.ts';
+import type { DirectoryEntry, EntryKind, Inspector, RuleEntry } from './protected-walk.ts';
 import { assertLoopbackPort, validateSandboxPolicy } from './profile.ts';
 import { EMPTY_FILE_FORM, identityOf, isStillThePlaceholder, recoverPlaceholders, removePlaceholderEntry } from './placeholder-journal.ts';
 import type { PlaceholderIdentity, PlaceholderJournal } from './placeholder-journal.ts';
@@ -41,11 +43,9 @@ const assertWithinArgumentCeiling = (args: readonly string[]): void => {
   );
 };
 
-export type EntryKind = 'file' | 'directory';
+export type { DirectoryEntry, EntryKind } from './protected-walk.ts';
 
 export type Unreachable = 'unreachable';
-
-export type DirectoryEntry = { path: string; kind: EntryKind | 'other' };
 
 export type FilesystemPort = {
   kindOf(target: string): Awaitable<EntryKind | undefined | Unreachable>;
@@ -166,80 +166,6 @@ const MODULE_PINNED_ENTRIES = ['hooks', 'config', 'config.worktree'] as const;
 
 const SYSTEMD_RESOLVE_DIRECTORY = '/run/systemd/resolve';
 
-const isUserDeny = (entry: FileRuleEntry): boolean =>
-  entry.effect === 'deny' && entry.unresolved === null && (entry.tool === 'Read' || entry.tool === 'Edit');
-
-const directoriesOf = (entry: FileRuleEntry): Array<{ directory: string }> => [
-  { directory: entry.anchorDirectory },
-  ...(entry.denyLexical === null ? [] : [{ directory: entry.lexicalDirectory }]),
-];
-
-type Inspector = {
-  kindOf(target: string): Promise<EntryKind | undefined>;
-  children(directory: string): Promise<DirectoryEntry[]>;
-};
-
-const depthBoundOf = (entry: FileRuleEntry): number | undefined => {
-  const bounds = [matchDepthOf(entry.exact), matchDepthOf(entry.exactLexical ?? entry.exact)];
-  return bounds.includes(undefined) ? undefined : Math.max(...(bounds as number[]));
-};
-
-const blockedPaths = async (set: FileRuleSet, entry: FileRuleEntry, port: Inspector, signal: AbortSignal): Promise<string[]> => {
-  const found: string[] = [];
-  const depthBound = depthBoundOf(entry);
-  const visit = async (candidate: string, kind: EntryKind | 'other'): Promise<void> => {
-    signal.throwIfAborted();
-    const blocked = fileRuleBlocks(set, entry, candidate, candidate);
-    if (blocked) found.push(candidate);
-    if (kind !== 'directory') return;
-    const wholeDirectoryBlocked = blocked && (entry.exceptions.length === 0 || entry.blockedAsWhole);
-    if (wholeDirectoryBlocked) return;
-    if (!blocked && depthBound !== undefined && componentCountOf(candidate) >= depthBound) return;
-    for (const child of await port.children(candidate)) await visit(child.path, child.kind);
-  };
-  for (const { directory } of directoriesOf(entry)) {
-    const kind = await port.kindOf(directory);
-    if (kind !== 'directory') continue;
-    await visit(directory, 'directory');
-  }
-  return unique(found);
-};
-
-type ReadDenyEntry = { set: FileRuleSet; entry: FileRuleEntry };
-
-type Cover = { whole: boolean; masks: string[] };
-
-const withoutCovered = (paths: readonly string[]): string[] => paths.filter((candidate) => !paths.some((other) => other !== candidate && candidate.startsWith(`${other}/`)));
-
-const denialMasks = async (entries: readonly ReadDenyEntry[], port: Inspector, keptMounts: readonly string[], signal: AbortSignal): Promise<string[]> => {
-  const blocked = (candidate: string): boolean => entries.some(({ set, entry }) => fileRuleBlocks(set, entry, candidate, candidate));
-  const blockedWhole = (candidate: string): boolean =>
-    entries.some(({ set, entry }) => (entry.exceptions.length === 0 || entry.blockedAsWhole) && fileRuleBlocks(set, entry, candidate, candidate));
-  const depthBounds = entries.map(({ entry }) => depthBoundOf(entry));
-  const depthBound = depthBounds.includes(undefined) ? undefined : Math.max(...(depthBounds as number[]));
-  const foldable = (directory: string): boolean => !keptMounts.some((kept) => kept === directory || kept.startsWith(`${directory}/`));
-  const visit = async (candidate: string, kind: EntryKind | 'other'): Promise<Cover> => {
-    signal.throwIfAborted();
-    const isBlocked = blocked(candidate);
-    if (kind !== 'directory') return { whole: isBlocked, masks: [] };
-    if (blockedWhole(candidate) && foldable(candidate)) return { whole: true, masks: [] };
-    if (!isBlocked && depthBound !== undefined && componentCountOf(candidate) >= depthBound) return { whole: false, masks: [] };
-    const covers: Array<[string, Cover]> = [];
-    for (const child of await port.children(candidate)) covers.push([child.path, await visit(child.path, child.kind)]);
-    const complete = covers.length === 0 ? isBlocked : covers.every(([, cover]) => cover.whole);
-    if (complete && foldable(candidate)) return { whole: true, masks: [] };
-    return { whole: false, masks: covers.flatMap(([childPath, cover]) => (cover.whole ? [childPath] : cover.masks)) };
-  };
-  const roots = unique(entries.flatMap(({ entry }) => directoriesOf(entry).map(({ directory }) => directory)));
-  const masks: string[] = [];
-  for (const root of roots) {
-    if ((await port.kindOf(root)) !== 'directory') continue;
-    const cover = await visit(root, 'directory');
-    masks.push(...(cover.whole ? [root] : cover.masks));
-  }
-  return withoutCovered(unique(masks));
-};
-
 export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapOptions, signal: AbortSignal, port: FilesystemPort): Promise<BubblewrapPlan> {
   const paths = hostPaths(signal);
   const ask = <T>(question: () => Awaitable<T>): Promise<T> => {
@@ -354,7 +280,7 @@ export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapO
   const userDenies = [...policy.fileRules.entries, ...policy.protectedSet.patterns.entries].filter(isUserDeny);
   for (const entry of userDenies.filter((candidate) => candidate.access === 'write')) {
     const set = policy.protectedSet.patterns.entries.includes(entry) ? policy.protectedSet.patterns : policy.fileRules;
-    for (const target of await blockedPaths(set, entry, inspector, signal)) await protect(target, writeMounts);
+    for (const target of await blockedPaths(set, entry, inspector, HOST_FLAVOUR, signal)) await protect(target, writeMounts);
   }
   const readOnlyDirectories = new Set<string>();
   const isGitDirectory = async (directory: string): Promise<boolean> =>
@@ -413,7 +339,7 @@ export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapO
     readMounts.push({ depth: depthOf(resolved), args: kind === 'directory' ? ['--tmpfs', resolved] : ['--ro-bind', '/dev/null', resolved] });
   };
   for (const target of readDenied) await mask(target);
-  const readDenyEntries: ReadDenyEntry[] = userDenies
+  const readDenyEntries: RuleEntry[] = userDenies
     .filter((candidate) => candidate.access === 'read')
     .map((entry) => ({ set: policy.protectedSet.patterns.entries.includes(entry) ? policy.protectedSet.patterns : policy.fileRules, entry }));
   const keptMounts = unique([
@@ -424,7 +350,7 @@ export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapO
     ...(sessionTmpDir === undefined ? [] : [sessionTmpDir]),
     ...(scratchDir === undefined ? [] : [scratchDir]),
   ]);
-  for (const target of await denialMasks(readDenyEntries, inspector, keptMounts, signal)) await mask(target);
+  for (const target of await denialMasks(readDenyEntries, inspector, keptMounts, HOST_FLAVOUR, signal)) await mask(target);
   const reallow: string[] = [];
   for (const target of readAllowed) if ((await kindOf(target)) !== undefined) reallow.push('--ro-bind', target, target);
 

@@ -176,7 +176,6 @@ const NAMED_ONLY_BY_TESTS: readonly string[] = [
   'matchesNoProxy',
   'mcpPoolCloseBoundMs',
   'meetNetworkScopes',
-  'nativePathOf',
   'networkScopeWithin',
   'nodeFileLockOps',
   'nodeGenerationReaperFiles',

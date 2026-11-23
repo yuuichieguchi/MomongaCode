@@ -7,8 +7,12 @@ import type { PermissionRule } from '@momonga/config';
 import { computeFileRules, decide } from '@momonga/policy';
 import type { DecideInput } from '@momonga/policy';
 import * as runtime from '@momonga/runtime';
-import { buildSeatbeltProfile } from '@momonga/sandbox';
+import { ruleEnforcementOf } from '@momonga/foundation';
+import { buildSeatbeltProfile, nodeFilesystemPort, planBubblewrap } from '@momonga/sandbox';
 import type { SandboxPolicy } from '@momonga/sandbox';
+import { createPolicyFilesystem } from '@momonga/tools';
+import { intendedAccess, mxcFactsOf } from '../../../sandbox/src/mxc-plan.ts';
+import { bubblewrapMountsOf, disagreementsOf, factPathsOf, lastCoveringAccess, modelAccess, realTreeProbes } from '../../../sandbox/test/mxc-reference.ts';
 import { createSession, makeDir, makeLogger, makeTempHome, openStore } from './helpers.ts';
 
 const RUNNING_AS_ROOT = process.getuid?.() === 0;
@@ -94,5 +98,45 @@ describe('createPolicyFor with a cwd spelled through a symlink (pin)', () => {
     expect(policy.roots).toEqual([fs.realpathSync(temp.project)]);
     expect(policy.sandboxPolicy.fileRules.fingerprint).toBe((await computeFileRules(rules, policy.roots, policy.tmpDir, 'exact-paths', testProbes())).fingerprint);
     expect(policy.sandboxPolicy.fileRules.entries.map((entry) => entry.anchorDirectory)).toEqual([fs.realpathSync(temp.project)]);
+  });
+});
+
+describe('the Windows sandbox layout of a policy the runtime builds is the layout of bubblewrap', () => {
+  const productSetup = async () => {
+    const temp = await makeTempHome();
+    const { store, clock } = openStore(temp);
+    const states = runtime.createSessionStates({ clock, store, logger: makeLogger(), releaseScratch: () => undefined });
+    const policyFor = runtime.createPolicyFor({ lock: testKernelLock(), paths: temp.paths, home: temp.home, sessionStates: states, fs: createPolicyFilesystem(), ruleEnforcement: ruleEnforcementOf('bubblewrap') });
+    return { temp, store, policyFor };
+  };
+
+  const below = (target: string, bases: readonly string[]): boolean => bases.some((base) => target === base || target.startsWith(`${base}${path.sep}`));
+
+  it('agrees at every path of the throwaway home and workspace', async () => {
+    const { temp, store, policyFor } = await productSetup();
+    for (const entry of ['.git/hooks', '.git/objects/pack', '.git/refs/heads', 'vendor/lib/.git/objects', 'vendor/lib/.git/refs', 'src']) makeDir(temp.project, entry);
+    for (const entry of ['.git/HEAD', '.git/config', 'vendor/lib/.git/HEAD', 'vendor/lib/.git/config', '.env', 'src/main.ts', '.envrc']) fs.writeFileSync(path.join(temp.project, entry), '');
+    makeDir(temp.home, '.ssh');
+    fs.writeFileSync(path.join(temp.home, '.npmrc'), '');
+    const session = createSession(store, temp.project);
+    const rules = [ruleOf(temp.project, temp.home, 'Read(.env)'), ruleOf(temp.project, temp.home, 'Edit(src/**)')];
+    const built = (await policyFor(session, { signal: NEVER_CANCELLED, env: {}, rules } as Parameters<typeof policyFor>[1])) as unknown as Built;
+    const policy = built.sandboxPolicy;
+    const bases = [fs.realpathSync(temp.root), fs.realpathSync(temp.home)];
+
+    expect(
+      [...policy.writableRoots, ...policy.writeDenied, ...policy.writeDeniedLiterals, ...policy.readDenied, ...(policy.readAllowed ?? []), built.tmpDir].filter(
+        (entry) => !below(fs.existsSync(entry) ? fs.realpathSync(entry) : entry, bases),
+      ),
+    ).toEqual([]);
+
+    const port = nodeFilesystemPort(testKernelLock());
+    const mounts = bubblewrapMountsOf(await planBubblewrap(policy, { tmpDir: built.tmpDir }, NEVER_CANCELLED, port));
+    const facts = await mxcFactsOf(policy, { tmpDir: built.tmpDir, readRoots: ['/'], protectedAreas: [] }, NEVER_CANCELLED, port, 'posix');
+    const { probes } = realTreeProbes(bases, [...mounts.map((mount) => mount.path), ...factPathsOf(facts)]);
+
+    expect(mounts.length).toBeGreaterThan(5);
+    expect(disagreementsOf(probes, (probe) => lastCoveringAccess(mounts, probe, 'posix'), (probe) => modelAccess(facts, probe, 'posix'))).toEqual([]);
+    expect(disagreementsOf(probes, (probe) => modelAccess(facts, probe, 'posix'), (probe) => intendedAccess(facts, probe, 'posix'))).toEqual([]);
   });
 });
