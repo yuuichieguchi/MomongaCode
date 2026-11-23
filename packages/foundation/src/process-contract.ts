@@ -84,6 +84,7 @@ export const KEEPER_EXIT_CODES = {
   'job-absent': 0x4d4b0007,
   'owner-lost': 0x4d4b0008,
   terminated: 0x4d4b0009,
+  'pin-unavailable': 0x4d4b000a,
 } as const;
 
 export type KeeperExitName = keyof typeof KEEPER_EXIT_CODES;

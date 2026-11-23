@@ -110,6 +110,29 @@ describe('on a port whose groups are process groups the launch is a detached spa
   });
 });
 
+describe('pins on a port with no keeper', () => {
+  it('refuses a launch that names pins with a plain Error and starts nothing, since a pin that is not held is a hole', async () => {
+    const seen: Spawned[] = [];
+    const error = await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: '/bin/echo', args: [], stdio: ['ignore', 'pipe', 'pipe'], pins: ['C:\\p'], port: posixPort(), spawnProcess: recordingSpawn(LEADER_PID, seen) }).then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).constructor).toBe(Error);
+    expect(seen).toEqual([]);
+  });
+
+  it('starts the command as before when the pins are empty or absent', async () => {
+    const seen: Spawned[] = [];
+    await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: '/bin/echo', args: ['a'], stdio: ['ignore', 'pipe', 'pipe'], pins: [], port: posixPort(), spawnProcess: recordingSpawn(LEADER_PID, seen) });
+    await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: '/bin/echo', args: ['a'], stdio: ['ignore', 'pipe', 'pipe'], port: posixPort(), spawnProcess: recordingSpawn(LEADER_PID, seen) });
+    expect(seen.map((spawned) => [spawned.file, spawned.args, spawned.options])).toEqual([
+      ['/bin/echo', ['a'], { detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }],
+      ['/bin/echo', ['a'], { detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }],
+    ]);
+  });
+});
+
 describe('a launch begun outside any promise', () => {
   it('delivers the spawn error of a missing program to a listener attached after the launch is awaited', async () => {
     const error = await new Promise<unknown>((resolve) => {
@@ -152,7 +175,7 @@ describe('on a port whose identity is a job the launch goes through the keeper',
     expect(seen[0]?.file).toBe('C:\\cache\\momonga-keeper.exe');
     expect(seen[0]?.args[0]).toBe('launch');
     expect(seen[0]?.args[4]).toBe(Buffer.from('C:\\m\\marker', 'utf8').toString('hex'));
-    expect(seen[0]?.args.slice(5)).toEqual(['3', '--', 'C:\\node.exe', 'server.js']);
+    expect(seen[0]?.args.slice(5)).toEqual(['3', '-', '--', 'C:\\node.exe', 'server.js']);
     expect(seen[0]?.options).toEqual({ cwd: 'C:\\work', env: { SystemRoot: 'C:\\Windows' }, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'ignore'] });
     expect(launched.pgid).toBe(KEEPER_PID);
     expect(port.names?.nameOf(KEEPER_PID)).toMatch(/^[0-9a-f]{32}$/);
@@ -164,7 +187,7 @@ describe('on a port whose identity is a job the launch goes through the keeper',
       keeper.say(`started ${COMMAND_PID} 3 5\n`);
     });
     const launched = await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: 'C:\\node.exe', args: [], stdio: ['ignore', 'pipe', 'pipe', 'pipe', 17, 21], marker: { slot: 4, file: 'C:\\m\\marker', descriptor: 17 }, port, spawnProcess });
-    expect(seen[0]?.args.slice(5, 7)).toEqual(['3,5', '--']);
+    expect(seen[0]?.args.slice(5, 8)).toEqual(['3,5', '-', '--']);
     expect(seen[0]?.options.stdio).toEqual(['ignore', 'pipe', 'pipe', 'pipe', 'ignore', 21]);
     const exits: unknown[] = [];
     launched.onExit((exit) => exits.push(exit), () => exits.push('failed'));
@@ -177,7 +200,7 @@ describe('on a port whose identity is a job the launch goes through the keeper',
   it('names no descriptor when the command gets only the standard three', async () => {
     const { port, seen, spawnProcess } = world(running);
     await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: 'C:\\node.exe', args: [], stdio: ['ignore', 'pipe', 'pipe', 'ignore'], port, spawnProcess });
-    expect(seen[0]?.args.slice(5, 7)).toEqual(['-', '--']);
+    expect(seen[0]?.args.slice(5, 8)).toEqual(['-', '-', '--']);
   });
 
   it('tells a launch whose keeper dropped a named descriptor as a failure, never as a started command', async () => {
@@ -230,6 +253,27 @@ describe('on a port whose identity is a job the launch goes through the keeper',
     fake.keepers[0]?.hangUp();
     await settle();
     expect(exits).toEqual([{ code: null, signal: 'SIGKILL' }]);
+  });
+
+  it('passes the pins of the launch to the keeper: their byte length in the words and the block on its pipe', async () => {
+    const { fake, port, seen, spawnProcess } = world(running);
+    await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: 'C:\\node.exe', args: [], stdio: ['ignore', 'pipe', 'pipe'], pins: ['C:\\p', '\\\\host\\s\\q'], port, spawnProcess });
+    await settle();
+    expect(seen[0]?.args.slice(5, 8)).toEqual(['-', '26', '--']);
+    const written = fake.keepers[0]?.written ?? [];
+    expect(written).toHaveLength(1);
+    expect(Array.from(written[0] as Uint8Array)).toEqual([...new TextEncoder().encode('\\\\?\\C:\\p'), 0, ...new TextEncoder().encode('\\\\?\\UNC\\host\\s\\q'), 0]);
+  });
+
+  it('tells a pin the keeper could not open as a refusal naming the path, never as an exit', async () => {
+    const { port, spawnProcess } = world((keeper) => keeper.say('failed pin-unavailable 32 0\n'));
+    const launched = await launchGroupLeader({ protection: TEST_CHILD_UNPROTECTED, file: 'C:\\node.exe', args: [], stdio: ['ignore', 'pipe', 'pipe'], pins: ['C:\\held'], port, spawnProcess });
+    const failures: unknown[] = [];
+    launched.onExit(() => failures.push('exit'), (error) => failures.push(error));
+    await settle();
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toBeInstanceOf(GroupContainmentError);
+    expect(failures[0]).toMatchObject({ reason: 'pin-unavailable', systemError: 32, pin: 'C:\\held' });
   });
 
   it('tells a refused containment as a failure, never as an exit', async () => {
