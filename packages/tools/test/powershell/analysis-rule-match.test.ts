@@ -12,7 +12,7 @@ import { commandNameOf } from '../../src/powershell/names.ts';
 
 const RULE_TEXT = 'Bash(git push:*)';
 
-const powershell = (command: string): Extract<PermissionSubject, { kind: 'command' }> => ({ kind: 'command', tool: 'Bash', command, syntax: 'powershell' });
+const powershell = (command: string): Extract<PermissionSubject, { kind: 'command' }> => ({ kind: 'command', tool: 'Bash', command, syntax: 'powershell-core' });
 
 const POSITION: ReadonlyArray<readonly [string, string]> = [
   ['(⑥)', 'git push origin main'],
@@ -52,7 +52,11 @@ describe('the existing rule matcher reads the PowerShell reader output', () => {
 
   beforeAll(async () => {
     const grammar = await loadPowerShellGrammar(installedPowerShellGrammarBytes());
-    installPowerShellParser(createPowerShellReader({ grammar, commandName: commandNameOf('core') }));
+    installPowerShellParser({
+      read: createPowerShellReader({ grammar, commandName: commandNameOf('core') }),
+      commandName: commandNameOf('core'),
+      ruleNames: (word) => [word],
+    });
     root = createTempDir();
     project = path.join(root, 'project');
     home = path.join(root, 'home');

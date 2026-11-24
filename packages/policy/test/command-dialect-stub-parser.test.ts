@@ -29,11 +29,15 @@ const TABLE: Readonly<Record<string, CommandReading>> = {
 let calls: unknown[][] = [];
 
 const installTable = (table: Readonly<Record<string, CommandReading>>): void => {
-  installPowerShellParser((...args: unknown[]) => {
-    calls.push(args);
-    const reading = table[args[0] as string];
-    if (reading === undefined) throw new Error(`the stub has no reading for ${String(args[0])}`);
-    return reading;
+  installPowerShellParser({
+    read: (...args: unknown[]) => {
+      calls.push(args);
+      const reading = table[args[0] as string];
+      if (reading === undefined) throw new Error(`the stub has no reading for ${String(args[0])}`);
+      return reading;
+    },
+    commandName: (text) => text,
+    ruleNames: (word) => [word],
   });
 };
 
@@ -42,7 +46,7 @@ beforeEach(() => {
   installTable(TABLE);
 });
 
-const powershell = (command: string): PermissionSubject => ({ kind: 'command', tool: 'Bash', command, syntax: 'powershell' });
+const powershell = (command: string): PermissionSubject => ({ kind: 'command', tool: 'Bash', command, syntax: 'powershell-core' });
 
 const decideFor = async (subject: PermissionSubject, rules: ReadonlyArray<readonly [RuleEffect, string]>): Promise<Decision> => {
   const layout = makeLayout();
@@ -66,18 +70,23 @@ const decideFor = async (subject: PermissionSubject, rules: ReadonlyArray<readon
 };
 
 describe('a PowerShell source is read by the installed PowerShell parser', () => {
-  it('(⑥) returns the analysis of the parser, asking it once with the command text alone', () => {
-    expect(analyzeSource({ command: PUSH_TEXT, syntax: 'powershell' })).toBe((TABLE[PUSH_TEXT] as { analysis: Analysis }).analysis);
-    expect(calls).toEqual([[PUSH_TEXT]]);
+  it('(⑥) returns the analysis of the parser, asking it once with the command text and the syntax', () => {
+    expect(analyzeSource({ command: PUSH_TEXT, syntax: 'powershell-core' })).toBe((TABLE[PUSH_TEXT] as { analysis: Analysis }).analysis);
+    expect(calls).toEqual([[PUSH_TEXT, 'powershell-core']]);
   });
 
-  it('(⑥) asks the parser with the command text alone even when specs are given', () => {
-    expect(analyzeSource({ command: PUSH_TEXT, syntax: 'powershell' }, commandSpecsFor('linux'))).toBe((TABLE[PUSH_TEXT] as { analysis: Analysis }).analysis);
-    expect(calls).toEqual([[PUSH_TEXT]]);
+  it('(⑥) asks the parser with the command text and the syntax even when specs are given', () => {
+    expect(analyzeSource({ command: PUSH_TEXT, syntax: 'powershell-core' }, commandSpecsFor('linux'))).toBe((TABLE[PUSH_TEXT] as { analysis: Analysis }).analysis);
+    expect(calls).toEqual([[PUSH_TEXT, 'powershell-core']]);
+  });
+
+  it('(㊱d) asks the parser with the desktop syntax when the source names the desktop edition', () => {
+    expect(analyzeSource({ command: PUSH_TEXT, syntax: 'powershell-desktop' })).toBe((TABLE[PUSH_TEXT] as { analysis: Analysis }).analysis);
+    expect(calls).toEqual([[PUSH_TEXT, 'powershell-desktop']]);
   });
 
   it('(⑥) reads the paths of the analysis of the parser', () => {
-    expect(readPathsOfSource({ command: READ_TEXT, syntax: 'powershell' }, commandSpecsFor('darwin'))).toEqual(['README.md']);
+    expect(readPathsOfSource({ command: READ_TEXT, syntax: 'powershell-core' }, commandSpecsFor('darwin'))).toEqual(['README.md']);
   });
 
   it('(⑥) a Bash(git push:*) deny rule denies a PowerShell command whose analysis is git push, though its text differs', async () => {
@@ -103,8 +112,8 @@ describe('a PowerShell source is read by the installed PowerShell parser', () =>
   });
 
   it('(⑫B) an unsupported reading names its reason as the part that could not be analysed', () => {
-    expect(analyzeSource({ command: UNSUPPORTED_TEXT, syntax: 'powershell' })).toBeNull();
-    expect(unanalysedPartOfSource({ command: UNSUPPORTED_TEXT, syntax: 'powershell' })).toBe('some reason');
+    expect(analyzeSource({ command: UNSUPPORTED_TEXT, syntax: 'powershell-core' })).toBeNull();
+    expect(unanalysedPartOfSource({ command: UNSUPPORTED_TEXT, syntax: 'powershell-core' })).toBe('some reason');
   });
 
   it('(⑫B) an unsupported reading under a Bash deny rule is a decision for a person told that part', async () => {
@@ -115,18 +124,22 @@ describe('a PowerShell source is read by the installed PowerShell parser', () =>
   });
 
   it('(⑫B) an analysis with an unanalysable segment names that segment', () => {
-    expect(unanalysedPartOfSource({ command: UNANALYSABLE_TEXT, syntax: 'powershell' })).toBe("python3 -c 'x'");
+    expect(unanalysedPartOfSource({ command: UNANALYSABLE_TEXT, syntax: 'powershell-core' })).toBe("python3 -c 'x'");
   });
 
   it('a second parser replaces the first and is the one asked afterwards', () => {
     const second: string[] = [];
     expect(() =>
-      installPowerShellParser((command) => {
-        second.push(command);
-        return { unsupported: 'second parser' };
+      installPowerShellParser({
+        read: (command) => {
+          second.push(command);
+          return { unsupported: 'second parser' };
+        },
+        commandName: (text) => text,
+        ruleNames: (word) => [word],
       }),
     ).not.toThrow();
-    expect(unanalysedPartOfSource({ command: PUSH_TEXT, syntax: 'powershell' })).toBe('second parser');
+    expect(unanalysedPartOfSource({ command: PUSH_TEXT, syntax: 'powershell-core' })).toBe('second parser');
     expect(second).toEqual([PUSH_TEXT]);
     expect(calls).toEqual([]);
   });

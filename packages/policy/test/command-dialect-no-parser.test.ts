@@ -11,7 +11,7 @@ const POWERSHELL_TEXT = '  Get-ChildItem -Path src  ';
 
 const TRIMMED = 'Get-ChildItem -Path src';
 
-const powershellSubject = { kind: 'command', tool: 'Bash', command: POWERSHELL_TEXT, syntax: 'powershell' } as const satisfies PermissionSubject;
+const powershellSubject = { kind: 'command', tool: 'Bash', command: POWERSHELL_TEXT, syntax: 'powershell-core' } as const satisfies PermissionSubject;
 
 const decideFor = async (subject: PermissionSubject, deny: readonly string[]): Promise<Decision> => {
   const layout = makeLayout();
@@ -36,16 +36,16 @@ const decideFor = async (subject: PermissionSubject, deny: readonly string[]): P
 
 describe('a PowerShell source with no PowerShell parser installed', () => {
   it('has no analysis', () => {
-    expect(analyzeSource({ command: POWERSHELL_TEXT, syntax: 'powershell' })).toBeNull();
-    expect(analyzeSource({ command: POWERSHELL_TEXT, syntax: 'powershell' }, commandSpecsFor('darwin'))).toBeNull();
+    expect(analyzeSource({ command: POWERSHELL_TEXT, syntax: 'powershell-core' })).toBeNull();
+    expect(analyzeSource({ command: POWERSHELL_TEXT, syntax: 'powershell-core' }, commandSpecsFor('darwin'))).toBeNull();
   });
 
   it('names the whole trimmed command as the part that could not be analysed', () => {
-    expect(unanalysedPartOfSource({ command: POWERSHELL_TEXT, syntax: 'powershell' })).toBe(TRIMMED);
+    expect(unanalysedPartOfSource({ command: POWERSHELL_TEXT, syntax: 'powershell-core' })).toBe(TRIMMED);
   });
 
   it('reads no paths', () => {
-    expect(readPathsOfSource({ command: 'Get-Content README.md', syntax: 'powershell' }, commandSpecsFor('darwin'))).toEqual([]);
+    expect(readPathsOfSource({ command: 'Get-Content README.md', syntax: 'powershell-core' }, commandSpecsFor('darwin'))).toEqual([]);
   });
 
   it('(⑫B) under a Bash deny rule with a specifier is a decision for a person, worded as for an unanalysable bash command', async () => {

@@ -10,9 +10,19 @@ import { makeLayout, ruleIn } from './helpers.ts';
 
 const parserCalls: string[] = [];
 
-installPowerShellParser((command) => {
-  parserCalls.push(command);
-  throw new Error(`the PowerShell parser was asked about ${command}`);
+installPowerShellParser({
+  read: (command) => {
+    parserCalls.push(command);
+    throw new Error(`the PowerShell parser was asked about ${command}`);
+  },
+  commandName: (text) => {
+    parserCalls.push(text);
+    throw new Error(`the PowerShell command name was asked about ${text}`);
+  },
+  ruleNames: (word) => {
+    parserCalls.push(word);
+    throw new Error(`the PowerShell rule names were asked about ${word}`);
+  },
 });
 
 describe('a bash subject never reaches the installed PowerShell parser', () => {

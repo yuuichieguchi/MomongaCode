@@ -104,6 +104,7 @@ export type { ExecutableCheck, ShellHost, ShellPorts, ShellPortsNow } from './bu
 export { powerShellArgvOf, powerShellEnvOf, powerShellProbeOn, resolvePowerShell } from './builtins/powershell-shell.ts';
 export type { PowerShellPlace, PowerShellPorts, PowerShellProbe, ResolvedPowerShell } from './builtins/powershell-shell.ts';
 export type { PowerShellEdition } from './powershell/edition.ts';
+export { installPowerShellAnalysis } from './powershell/install.ts';
 export { createGlobExpander, policyFilesystemOn } from './policy-filesystem.ts';
 export {
   createGitWorkTreeObserver,

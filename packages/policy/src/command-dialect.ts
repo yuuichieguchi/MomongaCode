@@ -4,30 +4,39 @@ import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts'
 
 export type { CommandReading, Joint, Word } from './shell.ts';
 
-export type CommandSyntax = 'powershell';
+export type CommandSyntax = 'powershell-core' | 'powershell-desktop';
 
 export type CommandSource = { readonly command: string; readonly syntax?: CommandSyntax };
 
-export type PowerShellParser = (command: string) => CommandReading;
-
-let installedPowerShellParser: PowerShellParser | undefined;
-
-export const installPowerShellParser = (parser: PowerShellParser): void => {
-  installedPowerShellParser = parser;
+export type PowerShellDialect = {
+  readonly read: (command: string, syntax: CommandSyntax) => CommandReading;
+  readonly commandName: (text: string, syntax: CommandSyntax) => string;
+  readonly ruleNames: (word: string, syntax: CommandSyntax) => readonly string[];
 };
 
-const powerShellReading = (command: string): CommandReading =>
-  installedPowerShellParser === undefined ? { unsupported: command.trim() } : installedPowerShellParser(command);
+const UNINSTALLED_DIALECT: PowerShellDialect = {
+  read: (command) => ({ unsupported: command.trim() }),
+  commandName: (text) => text,
+  ruleNames: (word) => [word],
+};
+
+let installedDialect: PowerShellDialect = UNINSTALLED_DIALECT;
+
+export const installPowerShellParser = (dialect: PowerShellDialect): void => {
+  installedDialect = dialect;
+};
+
+export const powerShellDialect = (): PowerShellDialect => installedDialect;
 
 export const analyzeSource = (source: CommandSource, specs?: CommandSpecs): Analysis | null => {
   if (source.syntax === undefined) return analyzeCommand(source.command, specs);
-  const reading = powerShellReading(source.command);
+  const reading = installedDialect.read(source.command, source.syntax);
   return 'analysis' in reading ? reading.analysis : null;
 };
 
 export const unanalysedPartOfSource = (source: CommandSource, specs?: CommandSpecs): string | undefined => {
   if (source.syntax === undefined) return unanalysedPartOf(source.command, specs);
-  const reading = powerShellReading(source.command);
+  const reading = installedDialect.read(source.command, source.syntax);
   return 'analysis' in reading ? unanalysedSegmentOf(reading.analysis)?.text : reading.unsupported;
 };
 
