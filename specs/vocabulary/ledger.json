@@ -730,7 +730,7 @@
       },
       "packages/tools/src/builtins/bash.ts": {
         "directory": 2,
-        "job": 8,
+        "job": 2,
         "limit": 1
       },
       "packages/tools/src/builtins/edit.ts": {
@@ -754,6 +754,9 @@
       "packages/tools/src/builtins/read.ts": {
         "directory": 5,
         "limit": 2
+      },
+      "packages/tools/src/builtins/shell-command.ts": {
+        "job": 6
       },
       "packages/tools/src/builtins/update-plan.ts": {
         "task": 2
