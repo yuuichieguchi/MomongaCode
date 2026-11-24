@@ -8,6 +8,8 @@ import { ShellNotFoundError, resolveBashPath } from '@momonga/policy';
 export { ShellNotFoundError, resolveBashPath, resolveBashPathNow } from '@momonga/policy';
 export type { ExecutableCheck, ShellPorts, ShellPortsNow } from '@momonga/policy';
 
+export const SHELL_ADDED_ENV: Readonly<Record<string, string>> = { CDPATH: '', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat' };
+
 export type ShellHost = { platform: NodeJS.Platform; isExecutable: ExecutableCheck; child: ChildPorts };
 
 const absentOrThrown = (error: unknown): false => {

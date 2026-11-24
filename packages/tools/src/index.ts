@@ -101,6 +101,9 @@ export type { FileListingOptions, FileListingPorts } from './file-listing.ts';
 export type { SandboxPolicyOptions } from './builtins/index.ts';
 export { ShellNotFoundError, executableCheckNowOn, executableCheckOn, resolveBashPath, resolveBashPathNow } from './builtins/shell.ts';
 export type { ExecutableCheck, ShellHost, ShellPorts, ShellPortsNow } from './builtins/shell.ts';
+export { powerShellArgvOf, powerShellEnvOf, powerShellProbeOn, resolvePowerShell } from './builtins/powershell-shell.ts';
+export type { PowerShellPlace, PowerShellPorts, PowerShellProbe, ResolvedPowerShell } from './builtins/powershell-shell.ts';
+export type { PowerShellEdition } from './powershell/edition.ts';
 export { createGlobExpander, policyFilesystemOn } from './policy-filesystem.ts';
 export {
   createGitWorkTreeObserver,

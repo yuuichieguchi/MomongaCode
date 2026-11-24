@@ -16,7 +16,7 @@ import { requireSpawnMarker, settleFinishedCommand } from '../marker-settle.ts';
 import { describeJobStatus } from './jobs.ts';
 import { openGrantedNetwork } from './network-egress.ts';
 import { canonicalDirectories, insideAny, shownPath } from './paths.ts';
-import { resolveBashPath } from './shell.ts';
+import { SHELL_ADDED_ENV, resolveBashPath } from './shell.ts';
 import type { ShellHost } from './shell.ts';
 
 type BashInput = { command: string; timeout?: number; description?: string; run_in_background?: boolean; network?: NetworkRequest };
@@ -81,7 +81,7 @@ const extractCwd = (output: string, nonce: string): { output: string; cwd: strin
 
 const bashPathFor = (shellHost: ShellHost, env: Readonly<Record<string, string>>): Promise<string> => resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env });
 
-export const bashEnvOf = (env: Readonly<Record<string, string>>): Record<string, string> => ({ ...env, CDPATH: '', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat' });
+export const bashEnvOf = (env: Readonly<Record<string, string>>): Record<string, string> => ({ ...env, ...SHELL_ADDED_ENV });
 
 const networkRequestOf = (network: NetworkRequest): NetworkRequest => {
   if (network === 'open') return network;
