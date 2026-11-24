@@ -195,6 +195,8 @@ export type ToolDefinition<Input> = SideEffectBinding<Input> & ToolBody<Input>;
 
 export type ToolBody<Input> = {
   name: string;
+  policyName?: string;
+  sandboxSlot?: 'powershell';
   description: string;
   conciseDescription?: string;
   conciseParameterDescriptions?: Readonly<Record<string, string>>;
@@ -230,6 +232,12 @@ export type AnyTool = ToolDefinition<unknown>;
 export const outputOriginOf = (tool: AnyTool): ToolOutputOrigin => (tool.server === undefined ? (tool.output ?? 'external') : 'external');
 
 export const startsProcesses = (tool: AnyTool): boolean => tool.sideEffect === 'exec' || tool.startsProcesses === true;
+
+export const policyNameOf = (tool: AnyTool): string => tool.policyName ?? tool.name;
+
+export type ToolPlace = { readonly sandbox: Sandbox; readonly shell: CommandShell };
+
+export type ToolSlot = { readonly sandbox: Sandbox; shell(): Promise<CommandShell> };
 
 export const harnessOutputToolsOf = (tools: readonly AnyTool[]): string[] => tools.filter((tool) => outputOriginOf(tool) === 'harness').map((tool) => tool.name);
 

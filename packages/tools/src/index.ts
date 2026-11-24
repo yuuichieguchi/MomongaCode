@@ -57,7 +57,7 @@ export type { GitWorkTreeObserverOptions, ObservedFile, ObservedWindow, Observer
 export { createToolRegistry, extendToolSet } from './registry.ts';
 export { pageToFit } from './paging.ts';
 export type { SnapshotOptions, ToolListOptions, ToolRegistry, ToolSet, ToolSource, ToolSourceListing } from './registry.ts';
-export { OPERATION_RECONCILE_OUTCOMES, TOOL_TIERS, defineTool, harnessOutputToolsOf, outputOriginOf, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
+export { OPERATION_RECONCILE_OUTCOMES, TOOL_TIERS, defineTool, harnessOutputToolsOf, outputOriginOf, policyNameOf, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
 export type {
   AnyTool,
   CallOutputFit,
@@ -171,7 +171,7 @@ export { COVERED_PROGRAMS, OPERATION_SPECS, operationCatalogueFacts } from './op
 export type { OperationCatalogueFacts } from './operations/catalogue.ts';
 export { OPERATION_CRASH_POINTS, OPERATION_GUARDS, OperationSpecError, describeClause, evaluateClauses, failedClauses, parseOperationSpec, supersededForms } from './operations/spec.ts';
 export type { Clause, ClauseItem, Guard, OperationSpec } from './operations/spec.ts';
-export type { GateCall, GateFacts, OperationEffect, ProbeContext } from './types.ts';
+export type { GateCall, GateFacts, OperationEffect, ProbeContext, ToolPlace, ToolSlot } from './types.ts';
 export { openGitCredentialChannel } from './operations/git-credential.ts';
 export type { GitCredentialChannel, GitCredentialChannelOptions, GitOriginCredential } from './operations/git-credential.ts';
 export { createOperationTools } from './operations/runner.ts';

@@ -34,8 +34,8 @@ import { OBSERVED_UNTRACKED_FILE_MAX_BYTES, WorkTreeObservationError, observedTo
 import type { WorkTreeMark, WorkTreeObserver } from './work-tree-observer.ts';
 import { blockedByHeldText, blockerOf, footprintOf } from './footprint.ts';
 import type { Footprint, HeldFootprint } from './footprint.ts';
-import { startsProcesses, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
-import type { AnyTool, ToolLimits, CallOutputFit, DisplayContext, GateFacts, OutputFit, PreconditionContext, ProbeContext, SpawnMarker, ReconcileContext, ReconcileResult, ToolContent, ToolContext, ToolPending, ToolResult, ToolResume, ToolSessionState, SubjectContext } from './types.ts';
+import { policyNameOf, startsProcesses, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
+import type { AnyTool, ToolLimits, CallOutputFit, DisplayContext, GateFacts, OutputFit, PreconditionContext, ProbeContext, SpawnMarker, ReconcileContext, ReconcileResult, ToolContent, ToolContext, ToolPending, ToolResult, ToolResume, ToolSessionState, SubjectContext, ToolPlace, ToolSlot } from './types.ts';
 import { cleanFailureMessage, groupPortOf } from '@momonga/foundation';
 import { toolRefusalKey, unavailable, validateToolInput } from './validate.ts';
 import type { ValidationResult } from './validate.ts';
@@ -110,6 +110,7 @@ export type ExecutionBatchInput = BatchCore & {
   rules: PermissionRule[];
   sandbox: Sandbox;
   shell: CommandShell;
+  powershell?: ToolSlot;
   sandboxPolicy: SandboxPolicy;
   ripgrep: RipgrepLocator;
   limits: ToolLimits;
@@ -217,6 +218,7 @@ type ExecutionPlan = {
   call: ToolCall;
   tool: AnyTool;
   input: unknown;
+  place: ToolPlace;
   gate: Gate;
   key: string;
   batch: ExecutionBatchInput;
@@ -239,7 +241,7 @@ type RunPlan = ExecutionPlan | RecoveryPlan;
 
 type Gate = { subject: PermissionSubject; access: BatchAccess; facts?: GateFacts; decidedPaths?: readonly string[] };
 
-type GateTarget = { input: unknown; subject: PermissionSubject; facts?: GateFacts; hookInput?: unknown; basis?: ApprovalBasis; decidedPaths?: readonly string[] };
+type GateTarget = { input: unknown; place: ToolPlace; subject: PermissionSubject; facts?: GateFacts; hookInput?: unknown; basis?: ApprovalBasis; decidedPaths?: readonly string[] };
 
 const decidedReadPathsOf = async (subject: PermissionSubject, scope: SubjectContext): Promise<readonly string[] | undefined> => {
   if (subject.kind !== 'path' || subject.access !== 'read') return undefined;
@@ -430,6 +432,12 @@ const subjectContextOf = (batch: BatchCore, signal: AbortSignal = batch.signal):
 });
 
 const displayContextOf = (batch: BatchCore): DisplayContext => ({ cwd: batch.session.cwd, workingDirectory: batch.session.workingDirectory, paths: hostPaths(batch.signal) });
+
+const placeOf = async (batch: ExecutionBatchInput, tool: AnyTool): Promise<ToolPlace> => {
+  if (tool.sandboxSlot !== 'powershell') return { sandbox: batch.sandbox, shell: batch.shell };
+  if (batch.powershell === undefined) throw new Error(`${tool.name} runs in the powershell sandbox slot, which this batch does not have`);
+  return { sandbox: batch.powershell.sandbox, shell: await batch.powershell.shell() };
+};
 
 const subjectOfTool = async (tool: AnyTool, input: unknown, batch: BatchCore, probe: () => ProbeContext): Promise<{ subject: PermissionSubject; facts?: GateFacts }> => {
   const context = subjectContextOf(batch);
@@ -762,7 +770,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
 
   const globBudget = globBudgetMs({ leaseMs: options.leaseMs, heartbeatMs: options.heartbeatMs });
 
-  const probeContextOf = (batch: ExecutionBatchInput, key: string): ProbeContext => ({
+  const probeContextOf = (batch: ExecutionBatchInput, key: string, place: ToolPlace): ProbeContext => ({
     idemKey: key,
     clock,
     deadlineAt: batch.deadlineAt,
@@ -770,7 +778,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     roots: rootsOf(batch),
     random: options.random,
     files: options.files,
-    sandbox: batch.sandbox,
+    sandbox: place.sandbox,
     sandboxPolicy: batch.sandboxPolicy,
     sandboxNetwork: networkSettingOf(batch),
     ...(batch.tmpDir === undefined ? {} : { tmpDir: batch.tmpDir }),
@@ -845,14 +853,14 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const first = await evaluatePolicy(call, tool, target.subject, access, batch);
     if ('outcome' in first) return first.outcome;
     let decision = first.decision;
-    const hooks = batch.hooks !== undefined && batch.hooks.matchesPreToolUse(tool.name) ? batch.hooks : undefined;
+    const hooks = batch.hooks !== undefined && batch.hooks.matchesPreToolUse(policyNameOf(tool)) ? batch.hooks : undefined;
     if (stage === 'preview' && (hooks !== undefined || batch.mode === 'auto')) return undefined;
 
     const key = idempotencyKeyFor(batch.runId, batch.step, call.callId);
     let verdict: PreToolHookVerdict | undefined;
     if (hooks !== undefined) {
       const remembered = call.approval === undefined ? undefined : hookVerdicts.get(key);
-      verdict = remembered !== undefined ? remembered.verdict : await hooks.preToolUse({ callId: call.callId, toolName: tool.name, input: target.input });
+      verdict = remembered !== undefined ? remembered.verdict : await hooks.preToolUse({ callId: call.callId, toolName: policyNameOf(tool), input: target.input });
       hookVerdicts.delete(key);
       if (verdict?.halt !== undefined) {
         const reason = haltBatch(batch, verdict.halt.reason, 'PreToolUse');
@@ -864,7 +872,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         let subject: PermissionSubject;
         let facts: GateFacts | undefined;
         try {
-          ({ subject, facts } = await subjectOfTool(tool, validation.value, batch, () => probeContextOf(batch, key)));
+          ({ subject, facts } = await subjectOfTool(tool, validation.value, batch, () => probeContextOf(batch, key, target.place)));
         } catch (error) {
           return failedOutcome(call.callId, describeThrown(tool.name, error));
         }
@@ -887,25 +895,25 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         decision = { kind: 'allow', source: 'hook', reason: reasonOr(verdict.reason, 'allowed by a PreToolUse hook'), basis: 'hook' };
       }
     }
-    const { subject, input } = target;
+    const { subject, input, place } = target;
     const decidedPaths = await decidedReadPathsOf(subject, subjectContextOf(batch));
     if (decidedPaths === undefined) delete target.decidedPaths;
     else target.decidedPaths = decidedPaths;
     const requested = requestedNetworkOf(subject);
-    const admission = callNetworkOf({ requested, granted: requested, sandbox: batch.sandbox.kind, unkeptHosts: 'refuse' });
+    const admission = callNetworkOf({ requested, granted: requested, sandbox: place.sandbox.kind, unkeptHosts: 'refuse' });
     if (admission.kind === 'refused') return deniedOutcome(call.callId, { source: 'sandbox', reason: admission.reason });
     if (subject.kind === 'repo') {
       const reached = networkScopeOfDestinations(subject.destinations, tool.name);
       const setting = networkSettingOf(batch);
-      const operationNetwork = callNetworkOf({ requested: reached, granted: reached, sandbox: batch.sandbox.kind, unkeptHosts: setting });
+      const operationNetwork = callNetworkOf({ requested: reached, granted: reached, sandbox: place.sandbox.kind, unkeptHosts: setting });
       if (operationNetwork.kind === 'refused') return deniedOutcome(call.callId, { source: 'sandbox', reason: operationNetwork.reason });
       if (operationNetwork.unlimited === true) {
-        const unlimited = `${tool.name} runs with unrestricted network access: the sandbox in use (${batch.sandbox.kind}) cannot hold it to ${describeNetworkScope(reached)}`;
+        const unlimited = `${tool.name} runs with unrestricted network access: the sandbox in use (${place.sandbox.kind}) cannot hold it to ${describeNetworkScope(reached)}`;
         if (decision.kind === 'ask') decision = { ...decision, reason: `${decision.reason}; ${unlimited}` };
         else if (decision.kind === 'allow' && setting === 'ask' && batch.mode !== 'bypassPermissions') decision = { kind: 'ask', source: 'mode', reason: unlimited };
       }
     }
-    const unsandboxedExec = tool.sideEffect === 'exec' && batch.sandbox.kind === 'none';
+    const unsandboxedExec = tool.sideEffect === 'exec' && place.sandbox.kind === 'none';
     if (unsandboxedExec) {
       decision =
         decision.kind === 'ask'
@@ -1028,14 +1036,16 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     if (hooked !== undefined && 'failure' in hooked) return outcome(failedOutcome(call.callId, hooked.failure));
     if (hooked !== undefined) input = hooked.input;
 
+    let place: ToolPlace;
     let subject: PermissionSubject;
     let facts: GateFacts | undefined;
     try {
-      ({ subject, facts } = await subjectOfTool(tool, input, batch, () => probeContextOf(batch, key)));
+      place = await placeOf(batch, tool);
+      ({ subject, facts } = await subjectOfTool(tool, input, batch, () => probeContextOf(batch, key, place)));
     } catch (error) {
       return outcome(failedOutcome(call.callId, describeThrown(tool.name, error)));
     }
-    const target: GateTarget = { input, subject, ...(facts === undefined ? {} : { facts }) };
+    const target: GateTarget = { input, place, subject, ...(facts === undefined ? {} : { facts }) };
     const footprint = footprintOf(subject, cwd);
     const blocker = blockerOf(footprint, held.filter((entry) => entry.callId !== call.callId));
     if (blocker !== undefined) {
@@ -1054,6 +1064,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         call,
         tool,
         input: target.input,
+        place: target.place,
         gate: { subject: target.subject, access, ...(target.facts === undefined ? {} : { facts: target.facts }), ...(target.decidedPaths === undefined ? {} : { decidedPaths: target.decidedPaths }) },
         key,
         batch,
@@ -1446,7 +1457,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     if (batch.hooks === undefined || result.status !== 'completed') return result;
     let hooked: PostToolHookResult | undefined;
     try {
-      hooked = await batch.hooks.postToolUse({ callId: call.callId, toolName: tool.name, input, output: result.output });
+      hooked = await batch.hooks.postToolUse({ callId: call.callId, toolName: policyNameOf(tool), input, output: result.output });
     } catch (error) {
       hooked = { feedback: `the PostToolUse hooks failed (${error instanceof Error ? error.message : String(error)}), so what they check was not checked` };
     }
@@ -1529,6 +1540,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const { call, tool, gate, key, recovered, gateRan } = plan;
     const target: GateTarget = {
       input: plan.input,
+      place: plan.place,
       subject: gate.subject,
       ...(gate.facts === undefined ? {} : { facts: gate.facts }),
       ...(gate.decidedPaths === undefined ? {} : { decidedPaths: gate.decidedPaths }),
@@ -1546,8 +1558,8 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const scope = openScope(batch, call, tool, key, fit, batch.deadlineAt, () => performedFacts.current);
     const toolContext: ToolContext = {
       ...scope.reconcileCtx,
-      sandbox: batch.sandbox,
-      shell: batch.shell,
+      sandbox: plan.place.sandbox,
+      shell: plan.place.shell,
       sandboxPolicy: batch.sandboxPolicy,
       writerLaunch: options.writerLaunch,
       outboundNetwork,
@@ -1561,7 +1573,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const contextForBasis = (): ToolContext => {
       const readOnly = requireBasis(target) === 'read_only';
       const requested = requestedNetworkOf(target.subject);
-      const network = callNetworkOf({ requested, granted: readOnly ? NO_NETWORK : requested, sandbox: batch.sandbox.kind, unkeptHosts: 'refuse' });
+      const network = callNetworkOf({ requested, granted: readOnly ? NO_NETWORK : requested, sandbox: target.place.sandbox.kind, unkeptHosts: 'refuse' });
       if (network.kind === 'refused') throw new Error(`a call reached execution with a network its sandbox refuses: ${network.reason}`);
       return contextWithNetwork(readOnly ? readOnlyContextOf(toolContext) : toolContext, network);
     };

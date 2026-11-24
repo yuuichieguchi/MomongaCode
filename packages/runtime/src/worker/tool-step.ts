@@ -338,6 +338,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       session: options.tools.sessionState(session),
       sandbox: held.sandbox,
       shell: held.shell,
+      ...(held.powershell === undefined ? {} : { powershell: held.powershell }),
       sandboxPolicy: policy.sandboxPolicy,
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),

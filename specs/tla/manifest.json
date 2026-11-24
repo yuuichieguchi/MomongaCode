@@ -2477,7 +2477,7 @@
         "that NTFS refuses the rename of an ancestor of a pinned folder",
         "the code of the keeper",
         "behaviour beyond the constants of its configurations",
-        "that the code follows the model: no test of the code names this model (its tie test is added in a later stage)"
+        "that the code follows the model beyond what its tie test checks: test/windows-sandbox-conformance (test file)"
       ]
     },
     {

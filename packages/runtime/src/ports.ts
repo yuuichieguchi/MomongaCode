@@ -120,7 +120,9 @@ export type ToolPolicy = {
 
 export type RecoveryContext = { roots: readonly string[]; tmpDir: string; env: ToolEnv };
 
-export type SandboxBinding = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement; shellOf(env: Readonly<Record<string, string | undefined>>): Awaitable<CommandShell> };
+export type SandboxSlot = { readonly sandbox: Sandbox; shellOf(env: Readonly<Record<string, string | undefined>>): Awaitable<CommandShell> };
+
+export type SandboxBinding = { readonly sandbox: Sandbox; readonly ruleEnforcement: RuleEnforcement; readonly powershell?: SandboxSlot; shellOf(env: Readonly<Record<string, string | undefined>>): Awaitable<CommandShell> };
 
 export type SandboxBindings = { acquire(signal: AbortSignal): Promise<Lease<SandboxBinding>> };
 
