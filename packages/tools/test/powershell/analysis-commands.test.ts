@@ -3,7 +3,7 @@ import type { CommandReading } from '@momonga/policy';
 import { createPowerShellReader } from '../../src/powershell/analysis.ts';
 import type { PowerShellGrammar } from '../../src/powershell/grammar.ts';
 import { commandNameOf } from '../../src/powershell/names.ts';
-import { coreReaderOf, dynamic, expectReading, n, seg, w } from './reading-view.ts';
+import { coreReaderOf, dynamic, expectPaths, expectReading, n, paths, seg, w, wordless } from './reading-view.ts';
 import type { ExpectedSegment } from './reading-view.ts';
 
 type Row = readonly [tag: string, command: string, expected: readonly ExpectedSegment[]];
@@ -78,13 +78,11 @@ const STATEMENTS: readonly Row[] = [
     [seg('Write-Output ($x = a &)', [w('write-output'), n('($x = a &)')], 'pipe'), seg('a', [w('a')]), seg('c', [w('c')])],
   ],
   ['(⑫B) (㊱b)', 'Get-Item ($x = a &)', [seg('Get-Item ($x = a &)', [w('get-item'), n('($x = a &)')], 'pipe'), seg('a', [w('a')])]],
-  ['(⑫B) (㊱b)', '$x = Get-Content a.txt', [seg('Get-Content a.txt', [w('get-content'), w('a.txt')])]],
   ['(㊱b)', "$env:FOO = 'bar'; npm test", [seg('npm test', [w('npm'), w('test')])]],
   ['(㊱b) (⑫B)', '(Get-Item a).Delete()', [seg('Get-Item a', [w('get-item'), w('a')])]],
   ['(㊱b) (⑫B)', '"text $(Get-Date)"', [seg('Get-Date', [w('get-date')])]],
   ['(㊱b) (⑫B)', '$(Get-Date)', [seg('Get-Date', [w('get-date')])]],
   ['(㊱b) (⑫B)', '@(Get-ChildItem)', [seg('Get-ChildItem', [w('get-childitem')])]],
-  ['(⑫B)', 'Write-Output (Get-Content a)', [seg('Write-Output (Get-Content a)', [w('write-output'), n('(Get-Content a)')], 'pipe'), seg('Get-Content a', [w('get-content'), w('a')])]],
   ['(⑫B)', 'for ($i=0; $i -lt 3; $i++) { x }', [seg('x', [w('x')])]],
   ['(⑫B)', 'while ($true) { x }', [seg('x', [w('x')])]],
   ['(⑫B)', 'do { x } while ($a)', [seg('x', [w('x')])]],
@@ -154,7 +152,6 @@ const NOTHING_TO_MATCH: ReadonlyArray<readonly [string, string]> = [
   ['(㊱b)', "[System.IO.File]::ReadAllText('a')"],
   ['(㊱b)', '$obj.Method()'],
   ['(㊱b)', 'enum E { A }'],
-  ['(㊱b)', "'x' > out.txt"],
   ['(⑫B) (㊱b)', "$x = @'\na\n'@"],
   ['(㊱b)', ''],
   ['(㊱b)', '   '],
@@ -195,23 +192,34 @@ describe('the PowerShell reader: command names and segments, with the real gramm
     expectReading(read(command), []);
   });
 
+  it.each([
+    ['(⑫B) (㊱b) (⑮B)', '$x = Get-Content a.txt', [paths(seg('Get-Content a.txt', [w('get-content'), w('a.txt')]), { reads: ['a.txt'] })]],
+    ['(⑫B) (⑮B)', 'Write-Output (Get-Content a)', [seg('Write-Output (Get-Content a)', [w('write-output'), n('(Get-Content a)')], 'pipe'), paths(seg('Get-Content a', [w('get-content'), w('a')]), { reads: ['a'] })]],
+  ] as const)('%s %j', (_tag, command, expected) => {
+    expectPaths(read(command), expected);
+  });
+
+  it("(㊱b) (⑮B) (P11) \"'x' > out.txt\" is one wordless segment that writes out.txt", () => {
+    expectPaths(read("'x' > out.txt"), [wordless("'x' > out.txt")], [['out.txt', 0]]);
+  });
+
   it('(⑫B) a 60-stage pipeline is 60 segments, 59 of them joined by a pipe', () => {
     const expected = Array.from({ length: 60 }, (_, index) => seg(`cmd${index}`, [w(`cmd${index}`)], index === 59 ? 'terminator' : 'pipe'));
     expectReading(read(pipeline(60)), expected);
   });
 
   it('(⑭B) the command name goes through the injected function, the text stays raw', () => {
-    const marked = createPowerShellReader({ grammar, commandName: (text) => `<${text}>` });
+    const marked = createPowerShellReader({ grammar, commandName: (text) => `<${text}>`, edition: 'core' });
     expectReading(marked('GIT push'), [seg('GIT push', [w('<GIT>'), w('push')])]);
     expectReading(marked('& "x.EXE" a'), [seg('& "x.EXE" a', [w('<x.EXE>'), w('a')])]);
   });
 
   it('(㊱d) the alias table is the one of the edition given to the reader', () => {
-    const desktop = createPowerShellReader({ grammar, commandName: commandNameOf('desktop') });
-    const core = createPowerShellReader({ grammar, commandName: commandNameOf('core') });
+    const desktop = createPowerShellReader({ grammar, commandName: commandNameOf('desktop'), edition: 'desktop' });
+    const core = createPowerShellReader({ grammar, commandName: commandNameOf('core'), edition: 'core' });
     expectReading(desktop('curl x'), [seg('curl x', [w('invoke-webrequest'), w('x')])]);
     expectReading(core('curl x'), [seg('curl x', [w('curl'), w('x')])]);
-    expectReading(desktop('sc a b'), [seg('sc a b', [w('set-content'), w('a'), w('b')])]);
+    expectPaths(desktop('sc a b'), [paths(seg('sc a b', [w('set-content'), w('a'), w('b')]), { writes: ['a'] })]);
     expectReading(core('sc a b'), [seg('sc a b', [w('sc'), w('a'), w('b')])]);
   });
 

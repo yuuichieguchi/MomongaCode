@@ -57,7 +57,7 @@ describe(`the PowerShell reader: it reads at most ${READS_PER_NODE} children per
 
   beforeAll(async () => {
     const { grammar } = await coreReaderOf();
-    read = createPowerShellReader({ grammar: countingGrammarOf(grammar, count), commandName: commandNameOf('core') });
+    read = createPowerShellReader({ grammar: countingGrammarOf(grammar, count), commandName: commandNameOf('core'), edition: 'core' });
   });
 
   const readsPerNodeOf = (command: string): number => {

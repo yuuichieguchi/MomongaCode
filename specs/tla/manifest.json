@@ -2498,6 +2498,30 @@
         "reason and suggestion texts",
         "that the code follows the model: no test of the code names this model"
       ]
+    },
+    {
+      "module": "PowerShellReading",
+      "abstractions": [
+        "the reader walks at most N statements in source order; each step reads one statement given the location flag before it, so only the location flag crosses statements",
+        "a statement is one of ordinary, location change, dot-source, dynamic command name, .ps1 script run by path, path cmdlet with one path argument, redirect of a command, redirect with no command, or a payload host with its payload",
+        "a path argument is one of thirteen classes (absolute, ~\\x, ~/x, relative, variable, wildcard, device, provider, drive-relative, unknown parameter, UNC, root-relative, relative literal value with wildcard characters); a redirect target is the same without the relative literal value with wildcard characters, plus $null; the relative literal value with wildcard characters is treated exactly like relative",
+        "a payload host is iex, powershell, pwsh, cmd or Start-Process; a payload is readable (a sequence of at most L simple statements, depth 1; the empty sequence is a host with nothing to read) or dynamic, encoded, unknown CLI option, other edition, piped or a script block",
+        "the location is changed by a location change, a dot-source, a dynamic command name, a .ps1 script, a statement flagged as also containing a location change, a readable iex payload holding a location change, a dot-source, a dynamic command name or a .ps1 script, and an unreadable iex payload; powershell, pwsh, cmd and Start-Process run child processes and change nothing outside",
+        "the reading of a statement is its segments with their origin, the hosts marked unanalysable and the emitted path targets with their class and inner index",
+        "a top-level path or payload statement carries two flags: it also contains a location change, and it sits in a function body or script block; deferred relative targets are held by position and inner index and emitted after the last statement only if no statement moved",
+        "inner payload statements carry no deferred or also-moves flag; a function body or script block inside a payload is not modelled",
+        "inner payload statements take every simple kind, including a dynamic command name and a .ps1 script; a dynamic command name, at top level or inside a readable payload, marks the reading unanalysable",
+        "two configurations: N = 3 with payloads of at most 1 statement, and N = 2 with payloads of at most 2 statements"
+      ],
+      "notProved": [
+        "that the grammar and the reader classify words into these classes and kinds",
+        "the per-cmdlet parameter table, positions, aliases and -Path arrays",
+        "payloads of more than two statements, nesting deeper than one, and the inside of loops, functions and dot-sourced scripts",
+        "Windows path resolution and file-rule matching of the emitted targets",
+        "the decision taken on the reading",
+        "behaviour beyond the constants of its configuration",
+        "that the code follows the model: no test of the code names this model"
+      ]
     }
   ],
   "entries": [
@@ -11508,6 +11532,34 @@
       "budgetCpuSeconds": 52,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 11.93 at start)",
       "identity": "cbd2686e0d6f3c408d2fd374735e6a39b9665e0eaf01b930e164c27d87eb2c58",
+      "measuredReuse": "off"
+    },
+    {
+      "config": "PowerShellReading",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 50784,
+      "measuredSeconds": 10.93,
+      "measuredCpuSeconds": 50.95,
+      "budgetCpuSeconds": 105,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 18.94 at start)",
+      "identity": "1df288f1021aa5dce78199301112626e8e891fd32465ea4355f3be913856696e",
+      "measuredReuse": "off"
+    },
+    {
+      "config": "PowerShellReading.innerTwo",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 837922,
+      "measuredSeconds": 1905.2,
+      "measuredCpuSeconds": 9677.45,
+      "budgetCpuSeconds": 19358,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.20 at start)",
+      "identity": "1ccc6c8c48199e0bb2bf25997934d59b478d442633fd3acbbf08922bccdc216b",
       "measuredReuse": "off"
     }
   ]

@@ -207,35 +207,27 @@ describe('design G.2 rows kept in stage 5b', () => {
     await expectNotMatched('Bash(git push:*)', 'Set-Alias g git; g push', syntax);
   });
 
-  it.each(BOTH)('(⑥) under %s deny Bash(git push:*) asks by that rule about "cmd /c git push", where the words appear as an argument', async (syntax) => {
-    const rule = ruleOf('deny', 'Bash(git push:*)');
-    expect(denyingRuleFor([rule], 'manual', subjectOf('cmd /c git push', syntax))).toBeUndefined();
-    const decision = await decideUnder([rule], 'cmd /c git push', syntax);
-    expect(decision.kind).toBe('ask');
-    expect(decision.rule?.text).toBe('Bash(git push:*)');
+  it.each(BOTH)('(⑥) (⑬B) (Q4) (Q5) (Q6) under %s deny Bash(git push:*) asks a person about "cmd /c git push", naming the unanalysable host', async (syntax) => {
+    await expectPersonAsked('Bash(git push:*)', 'cmd /c git push', syntax, 'cmd /c git push');
   });
 
   it.each(
     crossed(BOTH, [
       ['Bash(Remove-Item:*)', 'cmd /c Remove-Item x'],
-      ['Bash(Remove-Item:*)', 'foo Remove-Item'],
       ['Bash(Remove-Item x)', 'cmd /c Remove-Item x'],
+      ['Bash(rm:*)', 'cmd /c Remove-Item x'],
+      ['Bash(Remove-Item:*)', 'cmd /c remove-item x'],
     ] as const),
-  )('(⑥) under %s deny %s asks by that rule about %j: the argument scan finds the rule words as written', async (syntax, ruleText, command) => {
+  )('(⑥) (⑬B) (Q4) (Q5) (Q6) under %s deny %s asks a person about %j, naming the unanalysable host', async (syntax, ruleText, command) => {
+    await expectPersonAsked(ruleText, command, syntax, command);
+  });
+
+  it.each(crossed(BOTH, [['Bash(Remove-Item:*)', 'foo Remove-Item']] as const))('(⑥) under %s deny %s asks by that rule about %j: the argument scan finds the rule words as written', async (syntax, ruleText, command) => {
     const rule = ruleOf('deny', ruleText);
     expect(denyingRuleFor([rule], 'manual', subjectOf(command, syntax))).toBeUndefined();
     const decision = await decideUnder([rule], command, syntax);
     expect(decision.kind).toBe('ask');
     expect(decision.rule?.text).toBe(ruleText);
-  });
-
-  it.each(
-    crossed(BOTH, [
-      ['Bash(rm:*)', 'cmd /c Remove-Item x'],
-      ['Bash(Remove-Item:*)', 'cmd /c remove-item x'],
-    ] as const),
-  )('(⑥) under %s deny %s does not match %j: the argument scan compares the rule words exactly as written, without name forms or case folding', async (syntax, ruleText, command) => {
-    await expectNotMatched(ruleText, command, syntax);
   });
 
   it.each(BOTH)('(⑭B) under %s deny Bash(Get-ChildItem -Recurse:*) denies "gci -Recurse"', async (syntax) => {

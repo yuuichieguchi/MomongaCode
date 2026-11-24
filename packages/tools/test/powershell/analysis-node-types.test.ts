@@ -75,7 +75,7 @@ describe('the four node-type lists of the PowerShell reader', () => {
         node('future_statement', 10, 13),
       ]),
     ]);
-    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core') });
+    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core'), edition: 'core' });
     expect(read(text)).toEqual({ unsupported: 'zz' });
   });
 
@@ -93,7 +93,7 @@ describe('the four node-type lists of the PowerShell reader', () => {
         ]),
       ]),
     ]);
-    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core') });
+    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core'), edition: 'core' });
     expect(read(text)).toEqual({ unsupported: 'git --% x' });
   });
 
@@ -119,7 +119,7 @@ describe('the four node-type lists of the PowerShell reader', () => {
         node('pipeline', 9, 10, [node('pipeline_chain', 9, 10, [node('command', 9, 10, [node('command_name', 9, 10, [], 'command_name')])])]),
       ]),
     ]);
-    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core') });
+    const read = createPowerShellReader({ grammar: stubGrammar(root), commandName: commandNameOf('core'), edition: 'core' });
     expect(read(text)).toEqual({ unsupported: 'git a;b' });
   });
 });

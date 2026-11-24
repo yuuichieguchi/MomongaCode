@@ -29,3 +29,5 @@ export const ruleNamesOf =
     const target = aliasTargetOf(edition, plain);
     return target === undefined || target === plain.name ? [plain.name] : [plain.name, target];
   };
+
+export const identityOf = (canonicalName: string): string => canonicalName.slice(canonicalName.lastIndexOf('/') + 1);

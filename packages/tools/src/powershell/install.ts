@@ -9,8 +9,8 @@ const EDITION_OF: Readonly<Record<CommandSyntax, PowerShellEdition>> = { 'powers
 
 export const installPowerShellAnalysis = (grammar: PowerShellGrammar): void => {
   const readers = {
-    core: createPowerShellReader({ grammar, commandName: commandNameOf('core') }),
-    desktop: createPowerShellReader({ grammar, commandName: commandNameOf('desktop') }),
+    core: createPowerShellReader({ grammar, commandName: commandNameOf('core'), edition: 'core' }),
+    desktop: createPowerShellReader({ grammar, commandName: commandNameOf('desktop'), edition: 'desktop' }),
   } as const;
   installPowerShellParser({
     read: (command, syntax) => readers[EDITION_OF[syntax]](command),

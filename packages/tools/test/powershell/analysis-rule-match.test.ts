@@ -53,7 +53,7 @@ describe('the existing rule matcher reads the PowerShell reader output', () => {
   beforeAll(async () => {
     const grammar = await loadPowerShellGrammar(installedPowerShellGrammarBytes());
     installPowerShellParser({
-      read: createPowerShellReader({ grammar, commandName: commandNameOf('core') }),
+      read: createPowerShellReader({ grammar, commandName: commandNameOf('core'), edition: 'core' }),
       commandName: commandNameOf('core'),
       ruleNames: (word) => [word],
     });

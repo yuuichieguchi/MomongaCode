@@ -1,6 +1,7 @@
 import type { CommandSpecs } from './command-specs.ts';
 import { analyzeCommand, looseRedirectTargets, readPathsOfAnalysis, unanalysedPartOf, unanalysedSegmentOf } from './shell.ts';
 import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts';
+import type { Target } from './targets.ts';
 
 export type { CommandReading, Joint, Word } from './shell.ts';
 
@@ -74,13 +75,24 @@ export const makeWord = (parts: WordParts): Word => ({
   staticValue: parts.literal ? parts.value : null,
 });
 
+declare const READER_PATH: unique symbol;
+
+export type ReaderPath = { readonly literal: string; readonly [READER_PATH]: true };
+
 type SegmentParts = {
   readonly text: string;
   readonly words: readonly Word[];
   readonly joint: Joint;
   readonly unanalysable: boolean;
   readonly nameIsStatic: boolean;
+  readonly neverPrefix?: boolean;
+  readonly reads?: readonly ReaderPath[];
+  readonly writes?: readonly ReaderPath[];
 };
+
+export type ReaderRedirect = { readonly target: ReaderPath; readonly at: number };
+
+const targetOfPath = (path: ReaderPath): Target => ({ literal: path.literal });
 
 export const makeSegment = (parts: SegmentParts): Segment => {
   const firstWordIndex = parts.words.length === 0 ? -1 : 0;
@@ -92,7 +104,7 @@ export const makeSegment = (parts: SegmentParts): Segment => {
     commandIndex: 0,
     effectiveIndex: firstWordIndex,
     strictIndex: firstWordIndex,
-    prefixEligible: parts.nameIsStatic && parts.words.length > 0,
+    prefixEligible: parts.nameIsStatic && parts.words.length > 0 && parts.neverPrefix !== true,
     unanalyzable: parts.unanalysable,
     wrapperPayloads: [],
     wrappers: [],
@@ -100,14 +112,14 @@ export const makeSegment = (parts: SegmentParts): Segment => {
     cwdEffect: 'none',
     cwdBefore: 'none',
     cwdTrail: [],
-    effects: { writes: [], reads: [], opaque: false },
+    effects: { writes: (parts.writes ?? []).map(targetOfPath), reads: (parts.reads ?? []).map(targetOfPath), opaque: false },
   };
 };
 
-export const makeAnalysis = (segments: readonly Segment[]): Analysis => ({
+export const makeAnalysis = (segments: readonly Segment[], redirects: readonly ReaderRedirect[] = []): Analysis => ({
   segments: [...segments],
-  redirects: [],
-  redirectAt: [],
+  redirects: redirects.map((redirect) => targetOfPath(redirect.target)),
+  redirectAt: redirects.map((redirect) => redirect.at),
   reads: [],
   readAt: [],
   nested: [],

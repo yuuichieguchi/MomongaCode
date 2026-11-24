@@ -1,7 +1,7 @@
 import { beforeAll, describe, it } from 'vitest';
 import type { CommandReading } from '@momonga/policy';
-import { coreReaderOf, expectReading, n, seg, w } from './reading-view.ts';
-import type { ExpectedSegment } from './reading-view.ts';
+import { coreReaderOf, dynamic, expectPaths, expectReading, host, n, paths, seg, w } from './reading-view.ts';
+import type { ExpectedSegment, PathSegment } from './reading-view.ts';
 
 type Row = readonly [tag: string, command: string, expected: readonly ExpectedSegment[]];
 
@@ -42,7 +42,6 @@ const SINGLE_QUOTED: readonly Row[] = [
 ];
 
 const MORE_ARGUMENTS: readonly Row[] = [
-  ['(⑫B)', 'Get-Content C:\\ユーザー\\資料.txt', [seg('Get-Content C:\\ユーザー\\資料.txt', [w('get-content'), w('C:\\ユーザー\\資料.txt')])]],
   ['(⑫B)', "Write-Output @'\nhello\n'@", [seg("Write-Output @'\nhello\n'@", [w('write-output'), w('hello')])]],
   ['(⑫B)', 'Write-Output @"\nplain\n"@', [seg('Write-Output @"\nplain\n"@', [w('write-output'), w('plain')])]],
   ['(⑫B)', 'Write-Output @"\nv $x\n"@', [seg('Write-Output @"\nv $x\n"@', [w('write-output'), n('@"\nv $x\n"@')])]],
@@ -56,11 +55,11 @@ const MORE_ARGUMENTS: readonly Row[] = [
   ['(⑫B)', 'Get-Content "$env:USERPROFILE\\a.txt"', [seg('Get-Content "$env:USERPROFILE\\a.txt"', [w('get-content'), n('"$env:USERPROFILE\\a.txt"')])]],
   ['(⑫B)', 'git commit -m "x y"', [seg('git commit -m "x y"', [w('git'), w('commit'), w('-m'), w('x y')])]],
   ['(⑫B)', 'npm run build -- --watch', [seg('npm run build -- --watch', [w('npm'), w('run'), w('build'), w('--'), w('--watch')])]],
-  ['(⑥)', "Invoke-Expression 'Remove-Item x'", [seg("Invoke-Expression 'Remove-Item x'", [w('invoke-expression'), w('Remove-Item x')])]],
-  ['(⑥)', 'iex "rm $y"', [seg('iex "rm $y"', [w('invoke-expression'), n('"rm $y"')])]],
-  ['(⑥)', 'powershell -Command "Get-Item x"', [seg('powershell -Command "Get-Item x"', [w('powershell'), w('-Command'), w('Get-Item x')])]],
-  ['(⑥)', "pwsh -c 'a'", [seg("pwsh -c 'a'", [w('pwsh'), w('-c'), w('a')])]],
-  ['(⑥)', 'cmd /c "del x"', [seg('cmd /c "del x"', [w('cmd'), w('/c'), w('del x')])]],
+  ['(⑥) (⑬B)', "Invoke-Expression 'Remove-Item x'", [host("Invoke-Expression 'Remove-Item x'", [w('invoke-expression'), w('Remove-Item x')]), seg('Remove-Item x', [w('remove-item'), w('x')])]],
+  ['(⑥) (⑬B) (Q5)', 'iex "rm $y"', [dynamic('iex "rm $y"', [w('invoke-expression'), n('"rm $y"')])]],
+  ['(⑥) (⑬B) (Q4) (Q5)', 'powershell -Command "Get-Item x"', [dynamic('powershell -Command "Get-Item x"', [w('powershell'), w('-Command'), w('Get-Item x')])]],
+  ['(⑥) (⑬B)', "pwsh -c 'a'", [host("pwsh -c 'a'", [w('pwsh'), w('-c'), w('a')]), seg('a', [w('a')])]],
+  ['(⑥) (⑬B) (Q4) (Q5)', 'cmd /c "del x"', [dynamic('cmd /c "del x"', [w('cmd'), w('/c'), w('del x')])]],
   ['(⑥)', "Start-Process git -ArgumentList 'push'", [seg("Start-Process git -ArgumentList 'push'", [w('start-process'), w('git'), w('-ArgumentList'), w('push')])]],
 ];
 
@@ -81,16 +80,18 @@ const BRACED_VARIABLES: readonly Row[] = [
   ['(⑫B)', 'git ${a b}', [seg('git ${a b}', [w('git'), n('${a b}')])]],
 ];
 
-const REDIRECTIONS: readonly Row[] = [
-  ['(⑫B)', 'Get-Content a > out.txt', [seg('Get-Content a > out.txt', [w('get-content'), w('a')])]],
-  ['(⑫B)', 'a >> log.txt', [seg('a >> log.txt', [w('a')])]],
-  ['(⑫B)', 'a >out.txt', [seg('a >out.txt', [w('a')])]],
-  ['(⑫B)', 'a 2>out.txt', [seg('a 2>out.txt', [w('a')])]],
-  ['(⑫B)', 'a 2>&1', [seg('a 2>&1', [w('a')])]],
-  ['(⑫B)', 'a 2> $null', [seg('a 2> $null', [w('a')])]],
-  ['(⑫B)', 'a 2>$null', [seg('a 2>$null', [w('a')])]],
-  ['(⑫B)', 'a >$null', [seg('a >$null', [w('a')])]],
-  ['(⑫B)', 'npm test 2>$null', [seg('npm test 2>$null', [w('npm'), w('test')])]],
+type RedirectionRow = readonly [tag: string, command: string, expected: readonly PathSegment[], redirects: ReadonlyArray<readonly [string, number]>];
+
+const REDIRECTIONS: readonly RedirectionRow[] = [
+  ['(⑫B) (⑮B)', 'Get-Content a > out.txt', [paths(seg('Get-Content a > out.txt', [w('get-content'), w('a')]), { reads: ['a'] })], [['out.txt', 0]]],
+  ['(⑫B) (⑮B)', 'a >> log.txt', [seg('a >> log.txt', [w('a')])], [['log.txt', 0]]],
+  ['(⑫B) (⑮B)', 'a >out.txt', [seg('a >out.txt', [w('a')])], [['out.txt', 0]]],
+  ['(⑫B) (⑮B)', 'a 2>out.txt', [seg('a 2>out.txt', [w('a')])], [['out.txt', 0]]],
+  ['(⑫B)', 'a 2>&1', [seg('a 2>&1', [w('a')])], []],
+  ['(⑫B)', 'a 2> $null', [seg('a 2> $null', [w('a')])], []],
+  ['(⑫B)', 'a 2>$null', [seg('a 2>$null', [w('a')])], []],
+  ['(⑫B)', 'a >$null', [seg('a >$null', [w('a')])], []],
+  ['(⑫B)', 'npm test 2>$null', [seg('npm test 2>$null', [w('npm'), w('test')])], []],
 ];
 
 describe('the PowerShell reader: arguments and redirections, with the real grammar', () => {
@@ -128,7 +129,11 @@ describe('the PowerShell reader: arguments and redirections, with the real gramm
     expectReading(read(command), expected);
   });
 
-  it.each(REDIRECTIONS)('%s %j: a redirection is no word and records nothing', (_tag, command, expected) => {
-    expectReading(read(command), expected);
+  it('(⑫B) (⑮B) "Get-Content C:\\ユーザー\\資料.txt" reads that absolute path', () => {
+    expectPaths(read('Get-Content C:\\ユーザー\\資料.txt'), [paths(seg('Get-Content C:\\ユーザー\\資料.txt', [w('get-content'), w('C:\\ユーザー\\資料.txt')]), { reads: ['C:\\ユーザー\\資料.txt'] })]);
+  });
+
+  it.each(REDIRECTIONS)('%s %j: a redirection is no word; its file target is recorded as a write of its segment, a merge or $null records nothing', (_tag, command, expected, redirects) => {
+    expectPaths(read(command), expected, redirects);
   });
 });

@@ -44,6 +44,7 @@ const PERMANENT_FOR_COMMAND_AND_PATH_ALIASES: readonly string[] = [
   'packages/verify/src/path-model.ts',
   'packages/cli/src/tui/slash.ts',
   'packages/tools/src/powershell/names.ts',
+  'packages/tools/src/powershell/parameters.ts',
 ];
 
 const PERMANENT_FOR_HIGHLIGHT_LANGUAGE_ALIASES: readonly string[] = ['packages/cli/src/tui/screen/highlight-core.d.ts', 'packages/cli/src/tui/screen/highlight.ts'];
