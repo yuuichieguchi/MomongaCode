@@ -119,6 +119,8 @@ const PAYLOAD_DECISIONS: readonly DecisionRow[] = [
   ['(⑬B) (Q4) (Q5) (Q6)', 'powershell-desktop', "pwsh -c 'Remove-Item x'", [['deny', 'Bash(git:*)']], personAsked("pwsh -c 'Remove-Item x'")],
   ...both('(⑬B) (Q5) (Q6)', 'iex $x', [['deny', 'Bash(rm:*)']], personAsked('iex $x')),
   ...both('(⑬B) (Q4) (Q5) (Q6)', 'cmd /c del x', [['deny', 'Bash(rm:*)']], personAsked('cmd /c del x')),
+  ['(⑬B) (Q5) (Q6) command line, a double quote', 'powershell-core', "pwsh -c 'Remove-Item \"C:\\x\"'", [['deny', 'Bash(Remove-Item:*)']], personAsked("pwsh -c 'Remove-Item \"C:\\x\"'")],
+  ['(⑬B) (㊱c) command line, no double quote', 'powershell-core', "pwsh -c 'Remove-Item C:\\x'", [['deny', 'Bash(Remove-Item:*)']], deniedBy('Bash(Remove-Item:*)')],
   ...both('(⑬B) (Q5) (Q6)', "git status; iex 'if ('", [['deny', 'Bash(rm:*)']], personAsked("iex 'if ('")),
 ];
 

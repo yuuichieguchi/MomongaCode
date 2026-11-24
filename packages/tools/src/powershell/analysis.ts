@@ -67,6 +67,7 @@ const EXPANDING = /[$`]/;
 const COMPACT_REDIRECTION = /^[*1-6]?(>>|>)([\s\S]*)$/;
 
 const MAX_PAYLOAD_DEPTH = 8;
+const ALTERED_BY_ARGUMENT_PASSING = /"|\\$/;
 const INVOKE_EXPRESSION = 'invoke-expression';
 const PAYLOAD_HOSTS: ReadonlySet<string> = new Set([INVOKE_EXPRESSION, 'pwsh', 'powershell', 'cmd']);
 const PAYLOAD_EDITION: Readonly<Record<string, PowerShellEdition>> = { pwsh: 'core', powershell: 'desktop' };
@@ -80,7 +81,7 @@ const CLI_COMMAND_LONG: ReadonlySet<string> = new Set(['command']);
 const CLI_FILE = 'file';
 const CLI_SHORT_FILE = 'f';
 const STANDARD_INPUT = '-';
-const CLI_PARAMETER_PREFIXES: readonly string[] = ['-', '/'];
+const CLI_PARAMETER_START = /^[\s\u0085/-]/;
 const END_OF_PARAMETERS = '--';
 const ARRAY_SEPARATOR = ',';
 const DOT_SOURCE = '.';
@@ -175,6 +176,11 @@ const soleLiteralOf = (elements: readonly ArgumentElement[]): string | null => {
   return elements.length === 1 && only !== undefined && only.literal && only.value !== STANDARD_INPUT ? only.value : null;
 };
 
+const formDecidingLiteralOf = (elements: readonly ArgumentElement[]): string | null => {
+  const value = soleLiteralOf(elements);
+  return value === null || value === '' || ALTERED_BY_ARGUMENT_PASSING.test(value) ? null : value;
+};
+
 const isParameter = (arg: CommandArgument | undefined, names: ReadonlySet<string>): boolean => arg?.kind === 'parameter' && arg.colon === null && names.has(arg.name.toLowerCase());
 
 const invokeExpressionPayloadOf = (args: readonly CommandArgument[]): PayloadForm => {
@@ -193,14 +199,14 @@ const cliPayloadOf = (identity: string, args: readonly CommandArgument[], editio
   const next = args[index + 1];
   if (isParameter(head, CLI_COMMAND)) {
     if (PAYLOAD_EDITION[identity] !== edition || index + 2 !== args.length || next?.kind !== 'value') return UNREADABLE_PAYLOAD;
-    const payload = soleLiteralOf(next.elements);
+    const payload = formDecidingLiteralOf(next.elements);
     return payload === null ? UNREADABLE_PAYLOAD : { payload };
   }
   const fileNames: ReadonlySet<string> = new Set(identity === 'pwsh' ? [CLI_FILE, CLI_SHORT_FILE] : [CLI_FILE]);
-  if (isParameter(head, fileNames)) return next?.kind === 'value' && soleLiteralOf(next.elements) !== null ? NOTHING_TO_READ : UNREADABLE_PAYLOAD;
+  if (isParameter(head, fileNames)) return next?.kind === 'value' && formDecidingLiteralOf(next.elements) !== null ? NOTHING_TO_READ : UNREADABLE_PAYLOAD;
   if (identity === 'pwsh' && index === 0 && head?.kind === 'value') {
-    const script = soleLiteralOf(head.elements);
-    return script !== null && !CLI_PARAMETER_PREFIXES.some((prefix) => script.startsWith(prefix)) ? NOTHING_TO_READ : UNREADABLE_PAYLOAD;
+    const script = formDecidingLiteralOf(head.elements);
+    return script !== null && !CLI_PARAMETER_START.test(script) ? NOTHING_TO_READ : UNREADABLE_PAYLOAD;
   }
   return UNREADABLE_PAYLOAD;
 };

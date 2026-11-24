@@ -1,6 +1,6 @@
 import { beforeAll, describe, it } from 'vitest';
 import type { CommandReading } from '@momonga/policy';
-import { dynamic, expectPaths, host, n, paths, readerOf, seg, w } from './reading-view.ts';
+import { dynamic, expectPaths, expectUnsupported, host, n, paths, readerOf, seg, w } from './reading-view.ts';
 import type { PathSegment } from './reading-view.ts';
 import { expectWitnessed } from './witness.ts';
 
@@ -99,6 +99,51 @@ const START_PROCESS: readonly Row[] = [
   ['(㊱c) (G9)', "Start-Process pwsh -ArgumentList '-c','rm x'", [seg("Start-Process pwsh -ArgumentList '-c','rm x'", [w('start-process'), w('pwsh'), w('-ArgumentList'), w('-c'), w('rm x')])]],
 ];
 
+type EditionRow = readonly [tag: string, edition: 'core' | 'desktop', command: string, expected: readonly PathSegment[]];
+
+const COMMAND_LINE_UNREADABLE: readonly EditionRow[] = [
+  ['(⑬B) (Q5) command line, a double quote', 'core', "pwsh -c 'Get-Item \"a b\"'", [dynamic("pwsh -c 'Get-Item \"a b\"'", [w('pwsh'), w('-c'), w('Get-Item "a b"')])]],
+  ['(⑬B) (Q5) command line, a doubled double quote decoded', 'core', 'pwsh -c "Get-Item ""a b"""', [dynamic('pwsh -c "Get-Item ""a b"""', [w('pwsh'), w('-c'), w('Get-Item "a b"')])]],
+  ['(⑬B) (Q5) command line, a double quote', 'desktop', "powershell -c 'Get-Item \"a\"'", [dynamic("powershell -c 'Get-Item \"a\"'", [w('powershell'), w('-c'), w('Get-Item "a"')])]],
+  ['(⑬B) (Q5) command line, a trailing backslash', 'core', "pwsh -NoProfile -Command 'Get-ChildItem C:\\x\\'", [dynamic("pwsh -NoProfile -Command 'Get-ChildItem C:\\x\\'", [w('pwsh'), w('-NoProfile'), w('-Command'), w('Get-ChildItem C:\\x\\')])]],
+  [
+    '(⑬B) (Q5) command line, nested: the inner host with a trailing backslash',
+    'core',
+    "pwsh -c 'pwsh -c ''Get-ChildItem C:\\x\\''; Get-Item b'",
+    [
+      host("pwsh -c 'pwsh -c ''Get-ChildItem C:\\x\\''; Get-Item b'", [w('pwsh'), w('-c'), w("pwsh -c 'Get-ChildItem C:\\x\\'; Get-Item b")]),
+      dynamic("pwsh -c 'Get-ChildItem C:\\x\\'", [w('pwsh'), w('-c'), w('Get-ChildItem C:\\x\\')]),
+      seg('Get-Item b', [w('get-item'), w('b')]),
+    ],
+  ],
+  ['(⑬B) (Q5) command line, the bare file element holds a double quote', 'core', "pwsh '\"-c \"Remove-Item x'", [dynamic("pwsh '\"-c \"Remove-Item x'", [w('pwsh'), w('"-c "Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element is empty', 'core', "pwsh '' -c 'Remove-Item x'", [dynamic("pwsh '' -c 'Remove-Item x'", [w('pwsh'), w(''), w('-c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with whitespace', 'core', "pwsh ' -c' 'Remove-Item x'", [dynamic("pwsh ' -c' 'Remove-Item x'", [w('pwsh'), w(' -c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the -File value is empty', 'core', "pwsh -File '' -", [dynamic("pwsh -File '' -", [w('pwsh'), w('-File'), w(''), w('-')])]],
+  ['(⑬B) (Q5) command line, the -File value holds a double quote', 'core', "pwsh -File '\"-\"'", [dynamic("pwsh -File '\"-\"'", [w('pwsh'), w('-File'), w('"-"')])]],
+  ['(⑬B) (Q5) command line, the -f value ends with a backslash', 'core', "pwsh -f 'C:\\x\\'", [dynamic("pwsh -f 'C:\\x\\'", [w('pwsh'), w('-f'), w('C:\\x\\')])]],
+  ['(⑬B) (Q5) command line, the -File value holds a double quote', 'desktop', "powershell -File '\"a\" -c \"b'", [dynamic("powershell -File '\"a\" -c \"b'", [w('powershell'), w('-File'), w('"a" -c "b')])]],
+  ['(⑬B) (Q5) command line, an empty payload', 'core', "pwsh -c ''", [dynamic("pwsh -c ''", [w('pwsh'), w('-c'), w('')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with a dash', 'core', "pwsh '-c' 'Remove-Item x'", [dynamic("pwsh '-c' 'Remove-Item x'", [w('pwsh'), w('-c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with a slash', 'core', "pwsh '/c' 'Remove-Item x'", [dynamic("pwsh '/c' 'Remove-Item x'", [w('pwsh'), w('/c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element ends with a backslash', 'core', "pwsh 'C:\\x\\'", [dynamic("pwsh 'C:\\x\\'", [w('pwsh'), w('C:\\x\\')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with a tab', 'core', "pwsh '\t-c' 'Remove-Item x'", [dynamic("pwsh '\t-c' 'Remove-Item x'", [w('pwsh'), w('\t-c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with a no-break space', 'core', "pwsh '\u00a0-c' 'Remove-Item x'", [dynamic("pwsh '\u00a0-c' 'Remove-Item x'", [w('pwsh'), w('\u00a0-c'), w('Remove-Item x')])]],
+  ['(⑬B) (Q5) command line, the bare file element starts with a next-line character', 'core', "pwsh '\u0085-c' 'Remove-Item x'", [dynamic("pwsh '\u0085-c' 'Remove-Item x'", [w('pwsh'), w('\u0085-c'), w('Remove-Item x')])]],
+];
+
+const COMMAND_LINE_READABLE: readonly EditionRow[] = [
+  ['(⑬B) command line, a backslash not last', 'core', "pwsh -c 'Get-ChildItem C:\\x\\y'", [host("pwsh -c 'Get-ChildItem C:\\x\\y'", [w('pwsh'), w('-c'), w('Get-ChildItem C:\\x\\y')]), seg('Get-ChildItem C:\\x\\y', [w('get-childitem'), w('C:\\x\\y')])]],
+  ...(['core', 'desktop'] as const).map(
+    (edition): EditionRow => ['(⑬B) command line does not apply to iex, in-process', edition, "iex 'Get-Item \"a b\"'", [host("iex 'Get-Item \"a b\"'", [w('invoke-expression'), w('Get-Item "a b"')]), seg('Get-Item "a b"', [w('get-item'), w('a b')])]],
+  ),
+  ['(⑬B) command line, elements after the file are not judged', 'core', "pwsh -File x.ps1 '\"-c' 'y'", [host("pwsh -File x.ps1 '\"-c' 'y'", [w('pwsh'), w('-File'), w('x.ps1'), w('"-c'), w('y')])]],
+  ['(⑬B) command line, elements after the bare file are not judged', 'core', "pwsh x.ps1 '\"a b\"'", [host("pwsh x.ps1 '\"a b\"'", [w('pwsh'), w('x.ps1'), w('"a b"')])]],
+  ['(⑬B) command line, a -File value with a space', 'desktop', "powershell -File 'C:\\a b\\x.ps1'", [host("powershell -File 'C:\\a b\\x.ps1'", [w('powershell'), w('-File'), w('C:\\a b\\x.ps1')])]],
+  ['(⑬B) command line, a payload that starts with whitespace is still read', 'core', "pwsh -c ' Get-Item a'", [host("pwsh -c ' Get-Item a'", [w('pwsh'), w('-c'), w(' Get-Item a')]), seg('Get-Item a', [w('get-item'), w('a')])]],
+  ['(⑬B) command line, a -File value that starts with whitespace stays readable', 'core', "pwsh -File ' x.ps1'", [host("pwsh -File ' x.ps1'", [w('pwsh'), w('-File'), w(' x.ps1')])]],
+];
+
 const quoted = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
 const levels = (count: number): string[] => {
@@ -167,6 +212,18 @@ describe('stage 6: the PowerShell reader reads the literal payload of iex, pwsh 
 
   it("(⑬B) under powershell-desktop iex reads its payload with the desktop aliases: \"iex 'sc a.txt x'\" writes a.txt", () => {
     expectPaths(desktop("iex 'sc a.txt x'"), [host("iex 'sc a.txt x'", [w('invoke-expression'), w('sc a.txt x')]), paths(seg('sc a.txt x', [w('set-content'), w('a.txt'), w('x')]), { writes: ['a.txt'] })]);
+  });
+
+  it.each(COMMAND_LINE_UNREADABLE)('%s under powershell-%s %j: the payload would not reach the child unchanged on its command line, so the host is unanalysable, named by its own text, and nothing of its payload is read', (_tag, edition, command, expected) => {
+    expectPaths((edition === 'core' ? core : desktop)(command), expected);
+  });
+
+  it.each(COMMAND_LINE_READABLE)('%s under powershell-%s %j: the payload reaches the child unchanged on its command line and is still read', (_tag, edition, command, expected) => {
+    expectPaths((edition === 'core' ? core : desktop)(command), expected);
+  });
+
+  it('(⑬B) command line: a NUL character anywhere makes the whole command unsupported, so no readable payload holds one', () => {
+    expectUnsupported(core("pwsh -c 'Get-Item a\u0000b'"), "pwsh -c 'Get-Item a");
   });
 
   it('(⑬B) eight nested iex payloads are all read down to the innermost command', () => {
