@@ -2479,6 +2479,25 @@
         "behaviour beyond the constants of its configurations",
         "that the code follows the model: no test of the code names this model (its tie test is added in a later stage)"
       ]
+    },
+    {
+      "module": "PowerShellDecision",
+      "abstractions": [
+        "the decision for one PowerShell command subject is a pure function of its findings, chosen once per behaviour; one step records the outcome",
+        "the command finding is one of seven classes; rule existence, rule coverage and governance are booleans, read only where decideSubject reads them",
+        "path findings are a set of seven classes after the reader; paths the reader leaves out are absent",
+        "under a mandate, superseded forms and covered programs that cannot be decided are one input decided before everything else, as today",
+        "network is one of none, open with an ask, allow or deny setting; network rules and named hosts are not modelled",
+        "who answers is derived from the decision as in the executor gate: deny nobody, auto ask with source mode and not humanOnly the classifier, other asks a person, allow runs",
+        "bash is not modelled: it keeps today's decision"
+      ],
+      "notProved": [
+        "that the dialect, the matcher and the path reader produce the findings the model takes as inputs",
+        "network rules, named hosts, hooks and approved digests",
+        "which of several equally strict path findings is reported",
+        "reason and suggestion texts",
+        "that the code follows the model: no test of the code names this model"
+      ]
     }
   ],
   "entries": [
@@ -11476,6 +11495,20 @@
       "budgetCpuSeconds": 14,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 22.25 at start)",
       "identity": "8fbfa10af1992813bf8e3483e525aac074cadc076526c9fb8075eede79423bed"
+    },
+    {
+      "config": "PowerShellDecision",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 430080,
+      "measuredSeconds": 11.47,
+      "measuredCpuSeconds": 24.15,
+      "budgetCpuSeconds": 52,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 11.93 at start)",
+      "identity": "cbd2686e0d6f3c408d2fd374735e6a39b9665e0eaf01b930e164c27d87eb2c58",
+      "measuredReuse": "off"
     }
   ]
 }

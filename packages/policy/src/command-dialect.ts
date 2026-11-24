@@ -28,6 +28,18 @@ export const installPowerShellParser = (dialect: PowerShellDialect): void => {
 
 export const powerShellDialect = (): PowerShellDialect => installedDialect;
 
+export type CommandPolicy = {
+  readonly unruledDefault: 'approval-table' | 'sandboxed';
+  readonly pathOutcomes: 'every' | 'rules-and-guards';
+  readonly combine: 'today' | 'strictest';
+};
+
+const SHELL_POLICY: CommandPolicy = { unruledDefault: 'approval-table', pathOutcomes: 'every', combine: 'today' };
+
+const POWERSHELL_POLICY: CommandPolicy = { unruledDefault: 'sandboxed', pathOutcomes: 'rules-and-guards', combine: 'strictest' };
+
+export const commandPolicyOf = (source: CommandSource): CommandPolicy => (source.syntax === undefined ? SHELL_POLICY : POWERSHELL_POLICY);
+
 export const analyzeSource = (source: CommandSource, specs?: CommandSpecs): Analysis | null => {
   if (source.syntax === undefined) return analyzeCommand(source.command, specs);
   const reading = installedDialect.read(source.command, source.syntax);

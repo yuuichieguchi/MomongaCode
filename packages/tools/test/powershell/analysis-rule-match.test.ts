@@ -123,12 +123,9 @@ describe('the existing rule matcher reads the PowerShell reader output', () => {
     expect(decision.rule?.text).toBe(RULE_TEXT);
   });
 
-  it.each(NO_MATCH)(`%s deny ${RULE_TEXT} does not match %j`, async (_tag, command) => {
+  it.each(NO_MATCH)(`%s deny ${RULE_TEXT} does not match %j, so neither denied nor allowed by that rule it runs inside the sandbox by the PowerShell default`, async (_tag, command) => {
     expect(denyingRuleFor([rule], 'manual', powershell(command))).toBeUndefined();
-    const decision = await decideUnder(command);
-    expect(decision.kind).toBe('ask');
-    expect(decision).not.toMatchObject({ humanOnly: true });
-    expect(decision.rule?.text).not.toBe(RULE_TEXT);
+    expect(await decideUnder(command)).toEqual({ source: 'mode', reason: 'PowerShell commands that no rule matches run inside the sandbox', basis: 'mode', kind: 'allow' });
   });
 
   it.each(UNANALYSABLE)(`%s deny ${RULE_TEXT} finds %j not analysable and a person decides, told %j`, async (_tag, command, part) => {

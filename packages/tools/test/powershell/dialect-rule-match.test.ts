@@ -13,6 +13,8 @@ const BASH_TOOL: PolicyTool = { name: 'Bash', kind: 'execute', sideEffect: 'exec
 
 const BOTH: readonly CommandSyntax[] = ['powershell-core', 'powershell-desktop'];
 
+const SANDBOXED_ALLOW: Decision = { source: 'mode', reason: 'PowerShell commands that no rule matches run inside the sandbox', basis: 'mode', kind: 'allow' };
+
 const subjectOf = (command: string, syntax: CommandSyntax): Extract<PermissionSubject, { kind: 'command' }> => ({ kind: 'command', tool: 'Bash', command, syntax });
 
 const crossed = <T extends readonly unknown[]>(syntaxes: readonly CommandSyntax[], rows: readonly T[]): Array<[CommandSyntax, ...T]> =>
@@ -64,10 +66,7 @@ const expectDenied = async (ruleText: string, command: string, syntax: CommandSy
 const expectNotMatched = async (ruleText: string, command: string, syntax: CommandSyntax): Promise<void> => {
   const rule = ruleOf('deny', ruleText);
   expect(denyingRuleFor([rule], 'manual', subjectOf(command, syntax))).toBeUndefined();
-  const decision = await decideUnder([rule], command, syntax);
-  expect(decision.kind).toBe('ask');
-  expect(decision).not.toMatchObject({ humanOnly: true });
-  expect(decision.rule?.text).not.toBe(ruleText);
+  expect(await decideUnder([rule], command, syntax)).toEqual(SANDBOXED_ALLOW);
 };
 
 const expectAskedByRule = async (ruleText: string, command: string, syntax: CommandSyntax): Promise<void> => {
@@ -92,7 +91,7 @@ const expectNotCovered = async (ruleTexts: readonly string[], command: string, s
     command,
     syntax,
   );
-  expect(decision.kind).toBe('ask');
+  expect(decision).toEqual(SANDBOXED_ALLOW);
 };
 
 const expectPersonAsked = async (ruleText: string, command: string, syntax: CommandSyntax, part: string): Promise<void> => {
