@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installedPowerShellGrammarBytes } from '../../../../scripts/powershell-grammar-assets.ts';
-import { POWERSHELL_TREE_DEPTH_LIMIT, PowerShellGrammarError, loadPowerShellGrammar } from '../../src/powershell/grammar.ts';
+import { POWERSHELL_TREE_DEPTH_LIMIT, PowerShellGrammarError, loadPowerShellGrammar, parsePowerShellGrammarManifest } from '../../src/powershell/grammar.ts';
 import type { PowerShellGrammar } from '../../src/powershell/grammar.ts';
 import { PIPELINE, commandNamesOf, depthOf, nodesOf } from './plain-tree.ts';
 
@@ -97,6 +97,15 @@ describe('the depth of a parsed PowerShell tree', () => {
     expect(nodesOf(tree.root).filter((node) => node.type === 'command')).toHaveLength(WIDE_COMMANDS);
     expect(new Set(commandNamesOf(text, tree.root))).toEqual(new Set(['Get-Item']));
   }, WIDE_TREE_TEST_TIMEOUT_MS);
+
+  it('(⑫B) the nesting too deep refusal carries the machine-readable reason nesting-too-deep', () => {
+    const error = failureOf(() => grammar.parse(ONE_ABOVE_THE_LIMIT));
+    expectNestingTooDeep(error);
+    expect((error as { reason?: unknown }).reason).toBe('nesting-too-deep');
+    const other = failureOf(() => parsePowerShellGrammarManifest('{"runtime":'));
+    expect(other).toBeInstanceOf(PowerShellGrammarError);
+    expect((other as { reason?: unknown }).reason).not.toBe('nesting-too-deep');
+  });
 
   it('(⑦) the grammar still parses after a nesting too deep refusal', () => {
     expectNestingTooDeep(failureOf(() => grammar.parse(around(10_000, '1'))));

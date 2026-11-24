@@ -1,8 +1,8 @@
 import type { CommandSpecs } from './command-specs.ts';
 import { analyzeCommand, looseRedirectTargets, readPathsOfAnalysis, unanalysedPartOf, unanalysedSegmentOf } from './shell.ts';
-import type { Analysis, CommandReading } from './shell.ts';
+import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts';
 
-export type { CommandReading } from './shell.ts';
+export type { CommandReading, Joint, Word } from './shell.ts';
 
 export type CommandSyntax = 'powershell';
 
@@ -42,3 +42,54 @@ export const readPathsOfSource = (source: CommandSource, specs: CommandSpecs): s
   if (analysis === null) return [];
   return readPathsOfAnalysis(analysis);
 };
+
+export type WordParts = { readonly value: string; readonly literal: boolean; readonly plain: boolean };
+
+export const makeWord = (parts: WordParts): Word => ({
+  value: parts.value,
+  literal: parts.literal,
+  plain: parts.plain,
+  glob: null,
+  staticValue: parts.literal ? parts.value : null,
+});
+
+type SegmentParts = {
+  readonly text: string;
+  readonly words: readonly Word[];
+  readonly joint: Joint;
+  readonly unanalysable: boolean;
+  readonly nameIsStatic: boolean;
+};
+
+export const makeSegment = (parts: SegmentParts): Segment => {
+  const firstWordIndex = parts.words.length === 0 ? -1 : 0;
+  return {
+    text: parts.text,
+    words: [...parts.words],
+    joint: parts.joint,
+    opaque: false,
+    commandIndex: 0,
+    effectiveIndex: firstWordIndex,
+    strictIndex: firstWordIndex,
+    prefixEligible: parts.nameIsStatic && parts.words.length > 0,
+    unanalyzable: parts.unanalysable,
+    wrapperPayloads: [],
+    wrappers: [],
+    wrapperWrites: [],
+    cwdEffect: 'none',
+    cwdBefore: 'none',
+    cwdTrail: [],
+    effects: { writes: [], reads: [], opaque: false },
+  };
+};
+
+export const makeAnalysis = (segments: readonly Segment[]): Analysis => ({
+  segments: [...segments],
+  redirects: [],
+  redirectAt: [],
+  reads: [],
+  readAt: [],
+  nested: [],
+  at: 0,
+  cwdAfter: 'none',
+});

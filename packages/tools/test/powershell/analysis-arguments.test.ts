@@ -1,0 +1,134 @@
+import { beforeAll, describe, it } from 'vitest';
+import type { CommandReading } from '@momonga/policy';
+import { coreReaderOf, expectReading, n, seg, w } from './reading-view.ts';
+import type { ExpectedSegment } from './reading-view.ts';
+
+type Row = readonly [tag: string, command: string, expected: readonly ExpectedSegment[]];
+
+const ARGUMENTS: readonly Row[] = [
+  ['(⑫B)', 'git push "origin" \'main\'', [seg('git push "origin" \'main\'', [w('git'), w('push'), w('origin'), w('main')])]],
+  ['(⑫B)', "Write-Host 'it''s'", [seg("Write-Host 'it''s'", [w('write-host'), w("it's")])]],
+  ['(⑫B)', 'git "a""b"', [seg('git "a""b"', [w('git'), w('a"b')])]],
+  ['(⑫B)', "git ''", [seg("git ''", [w('git'), w('')])]],
+  ['(⑫B)', 'foo @args', [seg('foo @args', [w('foo'), n('@args')])]],
+  ['(⑫B)', 'Remove-Item $f', [seg('Remove-Item $f', [w('remove-item'), n('$f')])]],
+  ['(㊱p)', 'Remove-Item -Path:"a"', [seg('Remove-Item -Path:"a"', [w('remove-item'), w('-Path:a')])]],
+  ['(㊱p)', 'Get-ChildItem -Recurse:$false', [seg('Get-ChildItem -Recurse:$false', [w('get-childitem'), n('-Recurse:$false')])]],
+  ['(㊱p)', 'git -x:a', [seg('git -x:a', [w('git'), w('-x:a')])]],
+  ['(⑫B)', 'git --long=val', [seg('git --long=val', [w('git'), w('--long=val')])]],
+  ['(⑫B)', 'git a,b c', [seg('git a,b c', [w('git'), w('a'), w('b'), w('c')])]],
+  ['(⑫B)', 'git a, b', [seg('git a, b', [w('git'), w('a'), w('b')])]],
+  ['(⑫B)', 'git a"b"c', [seg('git a"b"c', [w('git'), n('a"b"c')])]],
+  ['(⑫B)', "git ab'c'", [seg("git ab'c'", [w('git'), n("ab'c'")])]],
+  ['(⑫B)', 'git --message="x y"', [seg('git --message="x y"', [w('git'), n('--message="x y"')])]],
+  ['(⑫B)', 'git --m="$x"', [seg('git --m="$x"', [w('git'), n('--m="$x"')])]],
+  ['(⑫B)', 'git x$y', [seg('git x$y', [w('git'), n('x$y')])]],
+  ['(⑫B)', 'git pu`sh', [seg('git pu`sh', [w('git'), n('pu`sh')])]],
+];
+
+const NUMBER_ARGUMENTS: readonly Row[] = [
+  ['(⑫B)', 'git -1', [seg('git -1', [w('git'), w('-1')])]],
+  ['(⑫B)', 'git +1', [seg('git +1', [w('git'), w('+1')])]],
+  ['(⑫B)', 'git -a:-1', [seg('git -a:-1', [w('git'), w('-a:-1')])]],
+];
+
+const ARRAY_ELEMENTS: readonly Row[] = [
+  ['(⑫B)', "git 'a','b'", [seg("git 'a','b'", [w('git'), w('a'), w('b')])]],
+  ['(⑫B)', 'git 1,2', [seg('git 1,2', [w('git'), w('1'), w('2')])]],
+];
+
+const SINGLE_QUOTED: readonly Row[] = [
+  ['(⑫B)', "Write-Host 'a\u3000b'", [seg("Write-Host 'a\u3000b'", [w('write-host'), w('a\u3000b')])]],
+];
+
+const MORE_ARGUMENTS: readonly Row[] = [
+  ['(⑫B)', 'Get-Content C:\\ユーザー\\資料.txt', [seg('Get-Content C:\\ユーザー\\資料.txt', [w('get-content'), w('C:\\ユーザー\\資料.txt')])]],
+  ['(⑫B)', "Write-Output @'\nhello\n'@", [seg("Write-Output @'\nhello\n'@", [w('write-output'), w('hello')])]],
+  ['(⑫B)', 'Write-Output @"\nplain\n"@', [seg('Write-Output @"\nplain\n"@', [w('write-output'), w('plain')])]],
+  ['(⑫B)', 'Write-Output @"\nv $x\n"@', [seg('Write-Output @"\nv $x\n"@', [w('write-output'), n('@"\nv $x\n"@')])]],
+  [
+    '(⑫B)',
+    'Write-Output @"\nv $(Remove-Item y)\n"@',
+    [seg('Write-Output @"\nv $(Remove-Item y)\n"@', [w('write-output'), n('@"\nv $(Remove-Item y)\n"@')]), seg('Remove-Item y', [w('remove-item'), w('y')])],
+  ],
+  ['(⑫B)', 'Write-Host "a $x b"', [seg('Write-Host "a $x b"', [w('write-host'), n('"a $x b"')])]],
+  ['(⑫B)', 'Write-Host "a `t b"', [seg('Write-Host "a `t b"', [w('write-host'), n('"a `t b"')])]],
+  ['(⑫B)', 'Get-Content "$env:USERPROFILE\\a.txt"', [seg('Get-Content "$env:USERPROFILE\\a.txt"', [w('get-content'), n('"$env:USERPROFILE\\a.txt"')])]],
+  ['(⑫B)', 'git commit -m "x y"', [seg('git commit -m "x y"', [w('git'), w('commit'), w('-m'), w('x y')])]],
+  ['(⑫B)', 'npm run build -- --watch', [seg('npm run build -- --watch', [w('npm'), w('run'), w('build'), w('--'), w('--watch')])]],
+  ['(⑥)', "Invoke-Expression 'Remove-Item x'", [seg("Invoke-Expression 'Remove-Item x'", [w('invoke-expression'), w('Remove-Item x')])]],
+  ['(⑥)', 'iex "rm $y"', [seg('iex "rm $y"', [w('invoke-expression'), n('"rm $y"')])]],
+  ['(⑥)', 'powershell -Command "Get-Item x"', [seg('powershell -Command "Get-Item x"', [w('powershell'), w('-Command'), w('Get-Item x')])]],
+  ['(⑥)', "pwsh -c 'a'", [seg("pwsh -c 'a'", [w('pwsh'), w('-c'), w('a')])]],
+  ['(⑥)', 'cmd /c "del x"', [seg('cmd /c "del x"', [w('cmd'), w('/c'), w('del x')])]],
+  ['(⑥)', "Start-Process git -ArgumentList 'push'", [seg("Start-Process git -ArgumentList 'push'", [w('start-process'), w('git'), w('-ArgumentList'), w('push')])]],
+];
+
+const HERE_STRINGS: readonly Row[] = [
+  ['(⑫B)', "git commit -m @'\nline one\nline two\n'@", [seg("git commit -m @'\nline one\nline two\n'@", [w('git'), w('commit'), w('-m'), w('line one\nline two')])]],
+  ['(⑫B)', 'git commit -m @"\nline one\nline two\n"@', [seg('git commit -m @"\nline one\nline two\n"@', [w('git'), w('commit'), w('-m'), w('line one\nline two')])]],
+  ['(⑫B)', "git commit -m @'\na`b\n'@", [seg("git commit -m @'\na`b\n'@", [w('git'), w('commit'), w('-m'), w('a`b')])]],
+];
+
+const ESCAPED_STRINGS: readonly Row[] = [
+  ['(⑫B)', 'git commit -m "a`nb"', [seg('git commit -m "a`nb"', [w('git'), w('commit'), w('-m'), n('"a`nb"')])]],
+  ['(⑫B)', 'git commit -m "say `"hi`""', [seg('git commit -m "say `"hi`""', [w('git'), w('commit'), w('-m'), n('"say `"hi`""')])]],
+  ['(⑫B)', 'git commit -m @"\na`nb\n"@', [seg('git commit -m @"\na`nb\n"@', [w('git'), w('commit'), w('-m'), n('@"\na`nb\n"@')])]],
+];
+
+const BRACED_VARIABLES: readonly Row[] = [
+  ['(⑫B)', 'git ${name}', [seg('git ${name}', [w('git'), n('${name}')])]],
+  ['(⑫B)', 'git ${a b}', [seg('git ${a b}', [w('git'), n('${a b}')])]],
+];
+
+const REDIRECTIONS: readonly Row[] = [
+  ['(⑫B)', 'Get-Content a > out.txt', [seg('Get-Content a > out.txt', [w('get-content'), w('a')])]],
+  ['(⑫B)', 'a >> log.txt', [seg('a >> log.txt', [w('a')])]],
+  ['(⑫B)', 'a >out.txt', [seg('a >out.txt', [w('a')])]],
+  ['(⑫B)', 'a 2>out.txt', [seg('a 2>out.txt', [w('a')])]],
+  ['(⑫B)', 'a 2>&1', [seg('a 2>&1', [w('a')])]],
+  ['(⑫B)', 'a 2> $null', [seg('a 2> $null', [w('a')])]],
+  ['(⑫B)', 'a 2>$null', [seg('a 2>$null', [w('a')])]],
+  ['(⑫B)', 'a >$null', [seg('a >$null', [w('a')])]],
+  ['(⑫B)', 'npm test 2>$null', [seg('npm test 2>$null', [w('npm'), w('test')])]],
+];
+
+describe('the PowerShell reader: arguments and redirections, with the real grammar', () => {
+  let read: (command: string) => CommandReading;
+
+  beforeAll(async () => {
+    ({ read } = await coreReaderOf());
+  });
+
+  it.each([...ARGUMENTS, ...MORE_ARGUMENTS])('%s %j', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(NUMBER_ARGUMENTS)('%s %j: a number argument is a literal word of its source slice (the element table)', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(ARRAY_ELEMENTS)('%s %j: each element of a multi-element array literal is its own literal word (the element table)', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(SINGLE_QUOTED)('%s %j: a single-quoted string is a literal word, whatever its characters (Overrides: the element table)', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(HERE_STRINGS)('%s %j: a verbatim here-string, or an expandable one without $ or a backtick, is a literal word (Overrides: the element table)', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(ESCAPED_STRINGS)('%s %j: an expandable string with an escape is a non-literal word (R5)', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(BRACED_VARIABLES)('%s %j: a braced variable is a non-literal word', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+
+  it.each(REDIRECTIONS)('%s %j: a redirection is no word and records nothing', (_tag, command, expected) => {
+    expectReading(read(command), expected);
+  });
+});

@@ -32,10 +32,15 @@ export type PowerShellGrammarManifest = {
   readonly grammar: PowerShellGrammarManifestEntry;
 };
 
+export type PowerShellGrammarErrorReason = 'nesting-too-deep';
+
 export class PowerShellGrammarError extends Error {
-  constructor(message: string) {
+  readonly reason: PowerShellGrammarErrorReason | undefined;
+
+  constructor(message: string, reason?: PowerShellGrammarErrorReason) {
     super(message);
     this.name = 'PowerShellGrammarError';
+    this.reason = reason;
   }
 }
 
@@ -77,7 +82,7 @@ const plainTreeOf = (cursor: TreeCursor, hasError: boolean): PowerShellNode => {
   const root: PlainNode = { ...plainAtCursor(), field: null };
   const ancestors: PlainNode[] = [root];
   const enter = (): void => {
-    if (ancestors.length + 1 > POWERSHELL_TREE_DEPTH_LIMIT) throw new PowerShellGrammarError('nesting too deep');
+    if (ancestors.length + 1 > POWERSHELL_TREE_DEPTH_LIMIT) throw new PowerShellGrammarError('nesting too deep', 'nesting-too-deep');
     const plain = plainAtCursor();
     (ancestors[ancestors.length - 1] as PlainNode).children.push(plain);
     ancestors.push(plain);
