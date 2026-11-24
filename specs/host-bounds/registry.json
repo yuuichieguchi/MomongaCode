@@ -178,6 +178,8 @@
     {"name":"KERNEL_ARGUMENT_BYTES","file":"packages/sandbox/src/bubblewrap.ts","kind":"stated","owner":"policy-verify-sandbox","row":"linux-sandbox.md"},
     {"name":"CREDENTIAL_RANDOM_BYTES","file":"packages/sandbox/src/egress-proxy.ts","kind":"stated","owner":"policy-verify-sandbox","row":"verify.md"},
     {"name":"TUNNEL_OPENING_MAX_BYTES","file":"packages/sandbox/src/egress-proxy.ts","kind":"stated","owner":"policy-verify-sandbox","row":"verify.md"},
+    {"name":"MXC_PROBE_OUTPUT_MAX_CHARS","file":"packages/sandbox/src/mxc-probe.ts","kind":"stated","owner":"policy-verify-sandbox","row":"windows-sandbox.md"},
+    {"name":"CONTAINER_ID_BYTES","file":"packages/sandbox/src/mxc.ts","kind":"stated","owner":"policy-verify-sandbox","row":"windows-sandbox.md"},
     {"name":"ACTIVATE_SKILL_TIMEOUT_MS","file":"packages/skills/src/constants.ts","kind":"P","owner":"skills","row":"mcp-skills-agents-eval.md"},
     {"name":"READ_PAGE_BYTES","file":"packages/store/src/blobs.ts","kind":"stated","owner":"store","row":"runtime-store.md"},
     {"name":"HISTORY_INDEX_BATCH_CHARS","file":"packages/store/src/search-constants.ts","kind":"stated","owner":"store","row":"context.md"},

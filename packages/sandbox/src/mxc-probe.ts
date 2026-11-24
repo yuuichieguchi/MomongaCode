@@ -1,0 +1,55 @@
+import { JsonDepthError, nodeCommandRunner, parseOutsideJson } from '@momonga/foundation';
+import type { CommandResult, CommandRunner } from '@momonga/foundation';
+
+export const MXC_PROBE_OUTPUT_MAX_CHARS = 2000;
+
+export type MxcProbe = { usable: true } | { usable: false; reason: string };
+
+export type MxcProbeOptions = { signal: AbortSignal; run?: CommandRunner };
+
+const NO_FEATURE = 'this Windows version does not have the sandbox feature';
+
+const quoted = (text: string): string => text.slice(0, MXC_PROBE_OUTPUT_MAX_CHARS);
+
+const reported = (text: string): MxcProbe => ({ usable: false, reason: `the Windows sandbox reported: ${quoted(text)}` });
+
+const outputOf = ({ stdout, stderr }: CommandResult): string => {
+  const out = stdout.trim();
+  return out === '' ? stderr.trim() : out;
+};
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const answerOf = (stdout: string): unknown => {
+  try {
+    return parseOutsideJson(stdout);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof JsonDepthError) return undefined;
+    throw error;
+  }
+};
+
+export const mxcProbeResultOf = (result: CommandResult): MxcProbe => {
+  const notUnderstood = (): MxcProbe => reported(outputOf(result));
+  if (result.exitCode !== 0) return notUnderstood();
+  const answer = answerOf(result.stdout);
+  if (!isRecord(answer) || !isRecord(answer['probes'])) return notUnderstood();
+  const present = answer['probes']['baseContainerApiPresent'];
+  if (typeof present !== 'boolean') return notUnderstood();
+  if (!present) return { usable: false, reason: NO_FEATURE };
+  const error = answer['error'];
+  if (error === undefined || error === null) return { usable: true };
+  if (typeof error === 'string') return reported(error);
+  return notUnderstood();
+};
+
+export const probeMxc = async (executable: string, { signal, run = nodeCommandRunner }: MxcProbeOptions): Promise<MxcProbe> => {
+  let result: CommandResult;
+  try {
+    result = await run(executable, ['--probe'], { env: undefined, signal });
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    return { usable: false, reason: `the Windows sandbox program could not be run: ${quoted(error instanceof Error ? error.message : String(error))}` };
+  }
+  return mxcProbeResultOf(result);
+};

@@ -12,6 +12,7 @@ export type MxcRequest = {
   readonly filesystem: { readonly readwritePaths: readonly string[]; readonly readonlyPaths: readonly string[]; readonly deniedPaths: readonly string[] };
   readonly network: { readonly egress: { readonly default: Direction }; readonly ingress: { readonly default: Direction; readonly hostLoopback: Direction } };
   readonly ui: { readonly disable: false; readonly clipboard: 'none'; readonly injection: false };
+  readonly processContainer: { readonly capabilities: readonly ['registryRead']; readonly ui: { readonly isolation: 'desktop' } };
   readonly telemetry: { readonly enabled: false };
 };
 
@@ -61,6 +62,7 @@ export const mxcRequestOf = (plan: MxcPlan, command: MxcCommand, containerId: st
     filesystem: { readwritePaths: [...plan.readwritePaths], readonlyPaths: [...plan.readonlyPaths], deniedPaths: [...plan.deniedPaths] },
     network: { egress: { default: direction }, ingress: { default: direction, hostLoopback: direction } },
     ui: { disable: false, clipboard: 'none', injection: false },
+    processContainer: { capabilities: ['registryRead'], ui: { isolation: 'desktop' } },
     telemetry: { enabled: false },
   };
 };

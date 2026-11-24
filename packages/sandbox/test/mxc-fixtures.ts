@@ -129,7 +129,7 @@ export const TMP_FOLDER_RULE_FIXTURES: readonly Fixture[] = [
   },
 ];
 
-const NOT_VALID_FOR_BUBBLEWRAP =(reason: string) => ({ notCompared: `not a valid policy for bubblewrap: validateSandboxPolicy refuses it (${reason})` });
+const NOT_VALID_FOR_BUBBLEWRAP = (reason: string) => ({ notCompared: `not a valid policy for bubblewrap: validateSandboxPolicy refuses it (${reason})` });
 
 const OUTWARD_LINK = { notCompared: 'R3: an outward link in a read-write location, which MXC hides and bubblewrap leaves as it is' };
 

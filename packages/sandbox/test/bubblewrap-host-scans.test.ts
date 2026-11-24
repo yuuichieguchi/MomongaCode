@@ -78,7 +78,7 @@ const listing = (inner: FilesystemPort, visited: string[], onChildren: () => voi
 
 const tmpfsTargets = (args: readonly string[]): string[] => args.flatMap((arg, index) => (args[index - 1] === '--tmpfs' ? [arg] : []));
 
-const SOURCES = ['bubblewrap.ts', 'placeholder-journal.ts'].map((name) => fileURLToPath(new URL(`../src/${name}`, import.meta.url)));
+const SOURCES = ['bubblewrap.ts', 'placeholder-journal.ts', 'mxc.ts', 'mxc-probe.ts'].map((name) => fileURLToPath(new URL(`../src/${name}`, import.meta.url)));
 
 describe('the bubblewrap planner reaches the file system only through its port, asynchronously', () => {
   it('has no synchronous file-system call in the planner, the sandbox or the placeholder journal', () => {

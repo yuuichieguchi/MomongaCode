@@ -40,8 +40,14 @@ describe('mxcRequestOf', () => {
       filesystem: { readwritePaths: ['C:\\ws'], readonlyPaths: ['C:\\', 'C:\\ws\\.git\\config'], deniedPaths: ['C:\\ws\\.git\\commondir'] },
       network: { egress: { default: 'deny' }, ingress: { default: 'deny', hostLoopback: 'deny' } },
       ui: { disable: false, clipboard: 'none', injection: false },
+      processContainer: { capabilities: ['registryRead'], ui: { isolation: 'desktop' } },
       telemetry: { enabled: false },
     });
+  });
+
+  it('asks for registry reads and desktop UI isolation in the ProcessContainer settings, as PowerShell under MXC needs', () => {
+    expect(mxcRequestOf(PLAN, COMMAND, 'c').processContainer).toStrictEqual({ capabilities: ['registryRead'], ui: { isolation: 'desktop' } });
+    expect(mxcRequestOf({ ...PLAN, network: 'allow' }, COMMAND, 'c').processContainer).toStrictEqual({ capabilities: ['registryRead'], ui: { isolation: 'desktop' } });
   });
 
   it('allows all three network directions for an allowing plan', () => {

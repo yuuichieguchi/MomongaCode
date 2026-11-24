@@ -109,7 +109,7 @@ export const disagreementsOf = (probes: readonly string[], expected: (target: st
 export const deniesWithoutParent = (rules: MxcRuleLists, exists: Exists, flavour: PathFlavour): string[] =>
   rules.deniedPaths.filter((rule) => !exists(rule) && !exists(path[flavour].dirname(rule)));
 
-export const pathsInTwoLists =(rules: MxcRuleLists, flavour: PathFlavour): string[] => {
+export const pathsInTwoLists = (rules: MxcRuleLists, flavour: PathFlavour): string[] => {
   const all = [...rules.readwritePaths, ...rules.readonlyPaths, ...rules.deniedPaths];
   return all.filter((candidate, index) => all.findIndex((other) => isSamePath(flavour, other, candidate)) !== index);
 };
@@ -247,7 +247,7 @@ export const resolvedSpelling = (target: string): string => {
   }
 };
 
-export type ProbeSet ={ probes: string[]; directories: string[]; exists: Exists };
+export type ProbeSet = { probes: string[]; directories: string[]; exists: Exists };
 
 export const realTreeProbes = (bases: readonly string[], extra: readonly string[]): ProbeSet => {
   const entries: string[] = [];

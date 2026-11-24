@@ -7,6 +7,8 @@ import type { Duplex } from 'node:stream';
 import { MARKER_SLOT, SANDBOX_STOP_BOUND_MS, SOCKET_FILTER_SLOT, launch } from './process.ts';
 import { RELAY_CHANNEL_SLOT, relayCommandOf, serveRelayToProxy } from './relay.ts';
 import type { LaunchOptions } from './process.ts';
+import { attemptAll, throwAll } from './every-step.ts';
+import type { Step } from './every-step.ts';
 import { SandboxPolicyError } from './policy-error.ts';
 import { blockedPaths, denialMasks, isUserDeny } from './protected-walk.ts';
 import type { DirectoryEntry, EntryKind, Inspector, RuleEntry } from './protected-walk.ts';
@@ -451,25 +453,6 @@ export interface BubblewrapSandboxOptions {
   timing?: Timing;
 }
 
-type Step = () => Awaitable<void>;
-
-const attemptAll = async (steps: readonly Step[]): Promise<unknown[]> => {
-  const failures: unknown[] = [];
-  for (const step of steps) {
-    try {
-      await step();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  return failures;
-};
-
-const throwAll = (failures: readonly unknown[]): void => {
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, failures.map((failure) => (failure as Error).message).join('; '));
-};
-
 export function createBubblewrapSandbox(options: BubblewrapSandboxOptions): Sandbox {
   const bwrapPath = options.bwrapPath ?? DEFAULT_BWRAP_PATH;
   const filesystem = options.filesystem ?? nodeFilesystemPort(options.lock);
@@ -628,7 +611,6 @@ export function createBubblewrapSandbox(options: BubblewrapSandboxOptions): Sand
       });
     } catch (error) {
       throwAll([error, ...(await attemptAll([() => releaseNow(plan)]))]);
-      throw error;
     }
   };
 
@@ -654,7 +636,6 @@ export function createBubblewrapSandbox(options: BubblewrapSandboxOptions): Sand
           return await launchWith(command, plan, scratch.path, signal, () => scratch.dispose(), descriptors);
         } catch (error) {
           throwAll([error, ...(await attemptAll([() => scratch.dispose()]))]);
-          throw error;
         }
       }, signal),
   };
