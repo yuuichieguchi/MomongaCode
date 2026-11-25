@@ -1182,6 +1182,7 @@ The file `~/.momonga/keybindings.json` changes the keys of the interactive sessi
 - `KillBash`
 - `ReadOutput`
 - `UpdatePlan`
+- `PowerShell`
 - `GitBranch`
 - `GitStage`
 - `GitCommit`

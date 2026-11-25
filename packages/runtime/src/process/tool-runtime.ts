@@ -221,9 +221,9 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
 
   const builtinOfferOf = async (session: Session, env: ToolEnv, signal: AbortSignal): Promise<BuiltinToolOffer> => {
     const held = await holdSandbox(sandboxes, env, signal);
-    const { sandbox, shell } = held;
+    const { sandbox, shell, powershell } = held;
     held.done();
-    return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell };
+    return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell, ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }) };
   };
 
   const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only }) => {

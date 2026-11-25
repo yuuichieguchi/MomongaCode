@@ -24,6 +24,8 @@ export const OPERATION_RULE_TOOLS = ['GitBranch', 'GitStage', 'GitCommit', 'GitF
 
 export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME] as const;
 
+export const POWERSHELL_TOOL_NAME = 'PowerShell';
+
 export const MEMORY_SAVE_TOOL_NAME = 'MemorySave';
 
 export const MEMORY_SEARCH_TOOL_NAME = 'MemorySearch';
@@ -42,6 +44,7 @@ export const ACTIVATE_SKILL_TOOL_NAME = 'activate_skill';
 
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
+  POWERSHELL_TOOL_NAME,
   ...OPERATION_RULE_TOOLS,
   MEMORY_SAVE_TOOL_NAME,
   MEMORY_SEARCH_TOOL_NAME,

@@ -1,3 +1,4 @@
+import type { CommandSyntax } from '@momonga/foundation';
 import type { CommandSpecs } from './command-specs.ts';
 import { analyzeCommand, looseRedirectTargets, readPathsOfAnalysis, unanalysedPartOf, unanalysedSegmentOf } from './shell.ts';
 import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts';
@@ -5,9 +6,12 @@ import type { Target } from './targets.ts';
 
 export type { CommandReading, Joint, Word } from './shell.ts';
 
-export type CommandSyntax = 'powershell-core' | 'powershell-desktop';
+export type { CommandSyntax } from '@momonga/foundation';
 
 export type CommandSource = { readonly command: string; readonly syntax?: CommandSyntax };
+
+export const commandSyntaxPartOf = (shell: { readonly syntax?: CommandSyntax } | undefined): { syntax: CommandSyntax } | undefined =>
+  shell?.syntax === undefined ? undefined : { syntax: shell.syntax };
 
 export type PowerShellDialect = {
   readonly read: (command: string, syntax: CommandSyntax) => CommandReading;

@@ -1,10 +1,10 @@
 import { groupRecordOutcome, hostEntryProblem, normalizedHosts, reconcileProcessGroup, stoppedCommandResult } from '@momonga/foundation';
-import type { NetworkRequest, SandboxNetworkSetting } from '@momonga/foundation';
+import type { CommandSyntax, NetworkRequest, SandboxNetworkSetting } from '@momonga/foundation';
 import { SANDBOX_NETWORK_SCOPES, STOP_NOT_CONFIRMED_NOTE } from '@momonga/sandbox';
 import type { CommandShell, Sandbox, SandboxExit, SandboxedProcess } from '@momonga/sandbox';
 import { COMMAND_TOOL_NAME } from '@momonga/protocol';
 import { defineTool, policyNameOf, ToolExecutionError, ToolInputError } from '../types.ts';
-import type { AnyTool, BashLimits, ToolBody, DisplayContext, ReconcileContext, ToolContext, ToolResult } from '../types.ts';
+import type { AnyTool, BashLimits, ToolBody, DisplayContext, GateCall, GateFacts, ReconcileContext, SubjectContext, ToolContext, ToolResult } from '../types.ts';
 import type { BackgroundJobs } from '../ports.ts';
 import { createCapture, pumpOutput } from '../capture.ts';
 import { requireSpawnMarker, settleFinishedCommand } from '../marker-settle.ts';
@@ -22,16 +22,43 @@ export type ForegroundRun = {
   afterRun?: (captured: string) => Promise<{ output: string; notes: string[] }>;
 };
 
+export type ShellCommandParameter = { readonly type: 'string'; readonly description: string; readonly concise: string };
+
+export type CommandSubjectPlace = { cwd?: string; syntax?: CommandSyntax };
+
 export type ShellCommandSpec<I extends ShellCommandInput> = {
   name: string;
   identity?: Pick<ToolBody<unknown>, 'policyName' | 'sandboxSlot'>;
   offer: BuiltinToolOffer;
   description: string;
   conciseDescription: string;
+  parameters?: Readonly<Record<string, ShellCommandParameter>>;
+  gateFacts?(input: I, ctx: SubjectContext, call: GateCall): Promise<GateFacts>;
+  subjectPlaceOf?(input: I, ctx: SubjectContext, gateFacts?: GateFacts): CommandSubjectPlace;
   folderOf(input: I, ctx: ToolContext): string;
   foregroundOf(input: I, ctx: ToolContext): ForegroundRun;
   locations?(input: I, ctx: DisplayContext): { path: string; line?: number }[];
 };
+
+export const OUTPUT_SENTENCE = 'Output combines stdout and stderr.';
+
+export const JOB_SENTENCES = `timeout is in milliseconds; its default and its maximum are the person's settings tools.bash.defaultTimeoutMs and tools.bash.maxTimeoutMs (120000 and 600000 unless changed), and a larger value is reduced to the maximum. No process started by the command outlives it, except that a command that exceeds its timeout is moved to the background (unless the setting tools.bash.onTimeout is kill). With run_in_background the command starts as a background job and the call returns its job id at once; read its output with BashOutput and stop it with KillBash. For a background job timeout is the time the job may run (tools.bash.backgroundTimeoutMs and tools.bash.maxBackgroundTimeoutMs, 1800000 and 7200000 unless changed); a job ends with its command, with KillBash, at its time limit, or when MomongaCode stops.`;
+
+export const CURRENT_FOLDER_PHRASE = 'in the current working directory.';
+
+export const SANDBOX_PLACE_PHRASE = 'inside a sandbox';
+
+export const NO_SANDBOX_PHRASE = 'with no sandbox';
+
+const NO_SANDBOX_ACCESS = '(the command has the access to files and the network of the person who runs MomongaCode)';
+
+export const placePhraseOf = (sandbox: Sandbox['kind']): string => (keepsCommandsOffTheNetwork(sandbox) ? SANDBOX_PLACE_PHRASE : `${NO_SANDBOX_PHRASE} ${NO_SANDBOX_ACCESS}`);
+
+export const CONCISE_SANDBOX_PHRASE = 'in a sandbox';
+
+export const CONCISE_FOLDER_SENTENCE = 'in the working directory; output is stdout and stderr.';
+
+export const CONCISE_JOB_SENTENCES = 'timeout is in milliseconds, default and maximum from the settings tools.bash (120000 and 600000 unless changed); a command past its timeout moves to the background. With run_in_background it returns a job id; use BashOutput and KillBash.';
 
 export const bashEnvOf = (env: Readonly<Record<string, string>>): Record<string, string> => ({ ...env, ...SHELL_ADDED_ENV });
 
@@ -147,9 +174,15 @@ const startBackgroundJob = async (input: ShellCommandInput, folder: () => string
 
 const commandSubjectOf = (tool: string, command: string): { kind: 'command'; tool: string; command: string } => ({ kind: 'command', tool, command });
 
+const extraPropertiesOf = (parameters: Readonly<Record<string, ShellCommandParameter>>): Record<string, { type: 'string'; description: string }> =>
+  Object.fromEntries(Object.entries(parameters).map(([name, parameter]) => [name, { type: parameter.type, description: parameter.description }]));
+
+const extraConciseOf = (parameters: Readonly<Record<string, ShellCommandParameter>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(parameters).map(([name, parameter]) => [name, parameter.concise]));
+
 export const shellCommandSubject = (command: string): { kind: 'command'; tool: string; command: string } => commandSubjectOf(COMMAND_TOOL_NAME, command);
 
-export type BuiltinToolOffer = { sandbox: Sandbox['kind']; sandboxNetwork: SandboxNetworkSetting; shell: Pick<CommandShell, 'description'> };
+export type BuiltinToolOffer = { sandbox: Sandbox['kind']; sandboxNetwork: SandboxNetworkSetting; shell: Pick<CommandShell, 'description'>; powershell?: { sandbox: Sandbox['kind'] } };
 
 export const keepsCommandsOffTheNetwork = (sandbox: Sandbox['kind']): boolean => SANDBOX_NETWORK_SCOPES[sandbox].includes('none');
 
@@ -205,6 +238,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
       description: 'What the command does',
       run_in_background: 'Run as a background job and return its job id',
       network: keepsCommandsOffTheNetwork(spec.offer.sandbox) ? 'Network the command needs; absent means none' : 'Network the command needs; without a sandbox it has the network in any case',
+      ...(spec.parameters === undefined ? {} : extraConciseOf(spec.parameters)),
     },
     kind: 'execute',
     sideEffect: 'exec',
@@ -224,6 +258,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
           anyOf: networkAlternativesOf(spec.offer),
           description: networkParameterOf(spec.offer),
         },
+        ...(spec.parameters === undefined ? {} : extraPropertiesOf(spec.parameters)),
       },
       required: ['command'],
       additionalProperties: false,
@@ -232,7 +267,12 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
     expiry: 'detach',
     title: (input) => input.command,
     approval: async (input) => ({ effect: input.command, ...(input.description === undefined ? {} : { claim: input.description }) }),
-    subject: (input) => ({ ...commandSubjectOf(policyNameOf(tool), input.command), ...(input.network === undefined ? {} : { network: networkRequestOf(input.network) }) }),
+    ...(spec.gateFacts === undefined ? {} : { gateFacts: spec.gateFacts }),
+    subject: (input, ctx, gateFacts) => ({
+      ...commandSubjectOf(policyNameOf(tool), input.command),
+      ...(input.network === undefined ? {} : { network: networkRequestOf(input.network) }),
+      ...(spec.subjectPlaceOf === undefined ? {} : spec.subjectPlaceOf(input, ctx, gateFacts)),
+    }),
     ...(spec.locations === undefined ? {} : { locations: spec.locations }),
     execute: async (input, ctx) => {
       if (input.run_in_background === true) {

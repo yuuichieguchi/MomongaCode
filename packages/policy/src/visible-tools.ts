@@ -4,6 +4,8 @@ import { matchPathlessRule, ruleCoversToolName } from './match-rule.ts';
 import type { PathlessSubject } from './match-rule.ts';
 import type { PolicyTool } from './types.ts';
 
+export const policyNameOf = (tool: PolicyTool): string => tool.policyName ?? tool.name;
+
 export type VisibleToolsOptions = { mode: PermissionMode; rules: PermissionRule[] };
 
 export const planModeRefuses = (tool: PolicyTool): boolean =>
@@ -13,7 +15,7 @@ export const modelVisibleTools = (tools: PolicyTool[], { mode, rules }: VisibleT
   const blanketDenies = rules.filter((rule) => rule.effect === 'deny' && rule.specifier === undefined);
   return tools.filter((tool) => {
     if (mode === 'plan' && planModeRefuses(tool)) return false;
-    return !blanketDenies.some((rule) => ruleCoversToolName(rule, tool.name));
+    return !blanketDenies.some((rule) => ruleCoversToolName(rule, tool.name) || ruleCoversToolName(rule, policyNameOf(tool)));
   });
 };
 

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import type { Awaitable, FileSystem } from '@momonga/foundation';
+import type { Awaitable, CommandSyntax, FileSystem } from '@momonga/foundation';
+import type { CommandShell } from '@momonga/sandbox';
 import { ToolExecutionError } from '../types.ts';
 import type { PowerShellEdition } from '../powershell/edition.ts';
 import { SHELL_ADDED_ENV } from './shell.ts';
@@ -106,3 +107,16 @@ export const powerShellEnvOf = (env: Readonly<Record<string, string>>): Record<s
   ...Object.fromEntries(Object.entries(env).filter(([name]) => !ADDED_NAMES.has(name.toUpperCase()))),
   ...SHELL_ADDED_ENV,
 });
+
+const SYNTAX_OF: Readonly<Record<PowerShellEdition, CommandSyntax>> = { core: 'powershell-core', desktop: 'powershell-desktop' };
+
+export const powerShellShellOf = async (ports: PowerShellPorts, place: PowerShellPlace): Promise<CommandShell> => {
+  const resolved = await resolvePowerShell(ports, place);
+  return {
+    description: resolved.path,
+    argvOf: (script) => powerShellArgvOf(resolved.path, script),
+    envOf: powerShellEnvOf,
+    builtins: new Set<string>(),
+    syntax: SYNTAX_OF[resolved.edition],
+  };
+};

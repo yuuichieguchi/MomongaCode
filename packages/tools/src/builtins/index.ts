@@ -8,6 +8,7 @@ import { grepTool } from './grep.ts';
 import { readTool } from './read.ts';
 import { readOutputTool } from './read-output.ts';
 import { updatePlanTool } from './update-plan.ts';
+import { powerShellToolFor } from './powershell.ts';
 import { writeTool } from './write.ts';
 
 export { buildSandboxPolicy } from './sandbox-policy.ts';
@@ -15,4 +16,16 @@ export type { SandboxPolicyOptions } from './sandbox-policy.ts';
 
 export type { BuiltinToolOffer } from './bash.ts';
 
-export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [readTool, writeTool, editTool, globTool, grepTool, bashToolFor(offer), bashOutputTool, killBashTool, readOutputTool, updatePlanTool];
+export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [
+  readTool,
+  writeTool,
+  editTool,
+  globTool,
+  grepTool,
+  bashToolFor(offer),
+  ...(offer.powershell === undefined ? [] : [powerShellToolFor(offer)]),
+  bashOutputTool,
+  killBashTool,
+  readOutputTool,
+  updatePlanTool,
+];

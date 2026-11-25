@@ -503,6 +503,8 @@ export const approvalDescriptionOf = async (tool: AnyTool, input: unknown, displ
   };
 };
 
+const decisionFolderOf = (subject: PermissionSubject, sessionCwd: string): string => (subject.kind === 'command' && subject.cwd !== undefined ? subject.cwd : sessionCwd);
+
 const digestSubject = async (subject: PermissionSubject, cwd: string, canonicalise: Canonicalise, show: Show): Promise<unknown> => {
   if (subject.kind === 'path') {
     return {
@@ -517,8 +519,9 @@ const digestSubject = async (subject: PermissionSubject, cwd: string, canonicali
   }
   if (subject.kind === 'command') {
     const canonicalCwd = await canonicalise(cwd);
-    if (!canonicalCwd.ok) throw new Error(`session cwd ${await show(cwd)} cannot be resolved to a real location`);
-    return { subject, cwd: canonicalCwd.path };
+    if (canonicalCwd.ok) return { subject, cwd: canonicalCwd.path };
+    if (subject.cwd === undefined) throw new Error(`session cwd ${await show(cwd)} cannot be resolved to a real location`);
+    return { subject, cwd: { unresolvable: canonicalCwd.reason } };
   }
   return subject;
 };
@@ -779,6 +782,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     random: options.random,
     files: options.files,
     sandbox: place.sandbox,
+    shell: place.shell,
     sandboxPolicy: batch.sandboxPolicy,
     sandboxNetwork: networkSettingOf(batch),
     ...(batch.tmpDir === undefined ? {} : { tmpDir: batch.tmpDir }),
@@ -791,7 +795,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     access: BatchAccess,
     batch: PolicyFacts,
   ): Promise<{ outcome: ResultOutcome } | { decision: Decision }> => {
-    const cwd = batch.session.cwd;
+    const cwd = decisionFolderOf(subject, batch.session.cwd);
     const paths = hostPaths(batch.signal);
     const shown = (absolute: string): Promise<string> => displayToolPath(batch.session.workingDirectory, absolute, paths);
     const blockedPath = await readDeniedPath(subject, access, cwd);
@@ -848,7 +852,6 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     batch: ExecutionBatchInput,
     stage: GateStage = 'enforce',
   ): Promise<CallOutcome | undefined> => {
-    const cwd = batch.session.cwd;
     const policyTool = tool;
     const first = await evaluatePolicy(call, tool, target.subject, access, batch);
     if ('outcome' in first) return first.outcome;
@@ -896,6 +899,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       }
     }
     const { subject, input, place } = target;
+    const cwd = decisionFolderOf(subject, batch.session.cwd);
     const decidedPaths = await decidedReadPathsOf(subject, subjectContextOf(batch));
     if (decidedPaths === undefined) delete target.decidedPaths;
     else target.decidedPaths = decidedPaths;
@@ -1653,6 +1657,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         const executionCtx: ToolContext = {
           ...contextForBasis(),
           ...(target.decidedPaths === undefined ? {} : { decidedPaths: target.decidedPaths }),
+          decidedCwd: decisionFolderOf(target.subject, batch.session.cwd),
           outputFit: fitOfCall(batch.outputFit, call),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),

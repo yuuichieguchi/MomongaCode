@@ -171,8 +171,11 @@ describe('WindowsSandbox.tla and the executor agree', () => {
   });
 
   it('tool.policyName is read only inside policyNameOf, which falls back to the tool name (㉔B, H3)', () => {
+    const visibleTools = fs.readFileSync(path.join(root, 'packages', 'policy', 'src', 'visible-tools.ts'), 'utf8');
+    const definition = /export const policyNameOf = \([^)]*\)[^=]*=>\s*([^;\n]+)/.exec(visibleTools);
     const types = fs.readFileSync(path.join(root, 'packages', 'tools', 'src', 'types.ts'), 'utf8');
-    const definition = /export const policyNameOf = \([^)]*\)[^=]*=>\s*([^;\n]+)/.exec(types);
+    expect(types).toContain("export { policyNameOf } from '@momonga/policy';");
+    expect(types).not.toMatch(/export const policyNameOf\b/);
     expect(definition?.[1]?.trim()).toBe('tool.policyName ?? tool.name');
     const readers: string[] = [];
     const walk = (directory: string): void => {

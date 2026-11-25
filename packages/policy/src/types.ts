@@ -1,8 +1,7 @@
-import type { NetworkRequest } from '@momonga/foundation';
+import type { CommandSyntax, NetworkRequest } from '@momonga/foundation';
 import type { GoverningEnforcement, GoverningFactView, GoverningKind, MemoryKind, MemoryScope, SideEffect, ToolKind } from '@momonga/protocol';
-import type { CommandSyntax } from './command-dialect.ts';
 
-export type PolicyTool = { name: string; kind: ToolKind } & (
+export type PolicyTool = { name: string; policyName?: string; kind: ToolKind } & (
   | { sideEffect: 'read_only'; subjectKind?: PermissionSubject['kind'] }
   | { sideEffect: Exclude<SideEffect, 'read_only'>; subjectKind: PermissionSubject['kind'] }
 );
@@ -11,7 +10,7 @@ export type OperationApproval = 'rule' | 'always';
 
 export type PermissionSubject =
   | { kind: 'path'; tool: string; paths: readonly string[]; access: 'read' | 'write' }
-  | { kind: 'command'; tool: string; command: string; syntax?: CommandSyntax; network?: NetworkRequest }
+  | { kind: 'command'; tool: string; command: string; syntax?: CommandSyntax; network?: NetworkRequest; cwd?: string }
   | { kind: 'mcp'; server: string; tool: string }
   | {
       kind: 'memory';

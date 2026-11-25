@@ -9,7 +9,7 @@ import type { Drained } from '../capture.ts';
 import { canonicalDirectories, insideAny, shownPath } from './paths.ts';
 import { resolveBashPath } from './shell.ts';
 import type { ShellHost } from './shell.ts';
-import { bashEnvOf, conciseNetworkOf, keepsCommandsOffTheNetwork, networkSentenceOf, shellCommandToolFor, withLine } from './shell-command.ts';
+import { bashEnvOf, CONCISE_FOLDER_SENTENCE, CONCISE_JOB_SENTENCES, CONCISE_SANDBOX_PHRASE, conciseNetworkOf, CURRENT_FOLDER_PHRASE, JOB_SENTENCES, keepsCommandsOffTheNetwork, networkSentenceOf, OUTPUT_SENTENCE, placePhraseOf, shellCommandToolFor, withLine } from './shell-command.ts';
 import type { BuiltinToolOffer, ShellCommandInput } from './shell-command.ts';
 
 export { bashEnvOf, shellCommandSubject } from './shell-command.ts';
@@ -77,17 +77,13 @@ const extractCwd = (output: string, nonce: string): { output: string; cwd: strin
 
 const bashPathFor = (shellHost: ShellHost, env: Readonly<Record<string, string>>): Promise<string> => resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env });
 
-const placeOf = (offer: BuiltinToolOffer): string =>
-  keepsCommandsOffTheNetwork(offer.sandbox) ? 'inside a sandbox' : 'with no sandbox (the command has the access to files and the network of the person who runs MomongaCode)';
+const BASH_CD_SENTENCE = 'A cd that stays inside the workspace persists to later calls.';
 
-const BASH_DESCRIPTION_REST = `Output combines stdout and stderr. A cd that stays inside the workspace persists to later calls. timeout is in milliseconds; its default and its maximum are the person's settings tools.bash.defaultTimeoutMs and tools.bash.maxTimeoutMs (120000 and 600000 unless changed), and a larger value is reduced to the maximum. No process started by the command outlives it, except that a command that exceeds its timeout is moved to the background (unless the setting tools.bash.onTimeout is kill). With run_in_background the command starts as a background job and the call returns its job id at once; read its output with BashOutput and stop it with KillBash. For a background job timeout is the time the job may run (tools.bash.backgroundTimeoutMs and tools.bash.maxBackgroundTimeoutMs, 1800000 and 7200000 unless changed); a job ends with its command, with KillBash, at its time limit, or when MomongaCode stops.`;
-
-const BASH_CONCISE_HEAD = `Runs a bash command in a sandbox in the working directory; output is stdout and stderr. timeout is in milliseconds, default and maximum from the settings tools.bash (120000 and 600000 unless changed); a command past its timeout moves to the background. With run_in_background it returns a job id; use BashOutput and KillBash.`;
-
-const conciseHeadOf = (offer: BuiltinToolOffer): string => (keepsCommandsOffTheNetwork(offer.sandbox) ? BASH_CONCISE_HEAD : BASH_CONCISE_HEAD.replace('in a sandbox', `with ${offer.shell.description} and no sandbox`));
+const conciseHeadOf = (offer: BuiltinToolOffer): string =>
+  `Runs a bash command ${keepsCommandsOffTheNetwork(offer.sandbox) ? CONCISE_SANDBOX_PHRASE : `with ${offer.shell.description} and no sandbox`} ${CONCISE_FOLDER_SENTENCE} ${CONCISE_JOB_SENTENCES}`;
 
 export const bashDescriptionOf = (offer: BuiltinToolOffer): { description: string; conciseDescription: string } => ({
-  description: `Runs a shell command with ${offer.shell.description} ${placeOf(offer)}, in the current working directory. ${BASH_DESCRIPTION_REST} ${networkSentenceOf(offer)}`,
+  description: `Runs a shell command with ${offer.shell.description} ${placePhraseOf(offer.sandbox)}, ${CURRENT_FOLDER_PHRASE} ${OUTPUT_SENTENCE} ${BASH_CD_SENTENCE} ${JOB_SENTENCES} ${networkSentenceOf(offer)}`,
   conciseDescription: `${conciseHeadOf(offer)} ${conciseNetworkOf(offer)}`,
 });
 

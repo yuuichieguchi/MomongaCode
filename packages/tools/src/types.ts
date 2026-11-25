@@ -89,6 +89,7 @@ export type ToolLimits = { bash: BashLimits; search: { timeoutMs: number }; oper
 
 export type ToolContext = ReconcileContext & {
   decidedPaths?: readonly string[];
+  decidedCwd?: string;
   writerLaunch: WriterLaunch;
   limits: ToolLimits;
   expired: AbortSignal;
@@ -157,7 +158,7 @@ export type OperationEffectOutcome = (typeof OPERATION_EFFECT_OUTCOMES)[number];
 
 export type GateFacts = Record<string, unknown>;
 
-export type ProbeContext = Pick<ReconcileContext, 'idemKey' | 'clock' | 'deadlineAt' | 'tmpDir' | 'signal' | 'roots' | 'random' | 'files' | 'sandboxNetwork'> & Partial<Pick<ToolContext, 'sandbox' | 'sandboxPolicy'>>;
+export type ProbeContext = Pick<ReconcileContext, 'idemKey' | 'clock' | 'deadlineAt' | 'tmpDir' | 'signal' | 'roots' | 'random' | 'files' | 'sandboxNetwork'> & Partial<Pick<ToolContext, 'sandbox' | 'sandboxPolicy' | 'shell'>>;
 
 export type GateCall = { signal: AbortSignal; env: Readonly<Record<string, string>>; context: ProbeContext };
 
@@ -233,7 +234,7 @@ export const outputOriginOf = (tool: AnyTool): ToolOutputOrigin => (tool.server 
 
 export const startsProcesses = (tool: AnyTool): boolean => tool.sideEffect === 'exec' || tool.startsProcesses === true;
 
-export const policyNameOf = (tool: AnyTool): string => tool.policyName ?? tool.name;
+export { policyNameOf } from '@momonga/policy';
 
 export type ToolPlace = { readonly sandbox: Sandbox; readonly shell: CommandShell };
 

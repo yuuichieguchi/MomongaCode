@@ -100,17 +100,17 @@ type Applicable = Array<{ rule: PermissionRule; ruleIndex: number }>;
 
 type DenyInput = Pick<DecideInput, 'rules' | 'mode' | 'fileRules'> & { fs: { canonicalise: RuleResolution } };
 
-const applicableRules = (input: Pick<DecideInput, 'rules'>, subject: PermissionSubject): Applicable =>
-  input.rules.map((rule, ruleIndex) => ({ rule, ruleIndex })).filter(({ rule }) => ruleCoversSubject(rule, subject));
+const applicableRules = (input: Pick<DecideInput, 'rules'>, subject: PermissionSubject, calledTool?: string): Applicable =>
+  input.rules.map((rule, ruleIndex) => ({ rule, ruleIndex })).filter(({ rule }) => ruleCoversSubject(rule, subject, calledTool));
 
 type DenyScan = { denied: Decision | undefined; incidental: PermissionRule | undefined; unanalysed: boolean };
 
 type DenyHit = { rule: PermissionRule; strength: MatchStrength | null };
 
-const scanDeny = async (input: DenyInput, subject: PermissionSubject, applicable: Applicable): Promise<DenyScan> => {
+const scanDeny = async (input: DenyInput, subject: PermissionSubject, applicable: Applicable, calledTool?: string): Promise<DenyScan> => {
   const hits: DenyHit[] = [];
   for (const { rule, ruleIndex } of applicable) {
-    if (rule.effect === 'deny') hits.push({ rule, strength: await matchStrength(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise) });
+    if (rule.effect === 'deny') hits.push({ rule, strength: await matchStrength(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise, calledTool) });
   }
   return strongestDeny(hits, input.mode);
 };
@@ -255,8 +255,8 @@ const approvalTableDefault = async (input: DecideInput, subject: CommandSubject)
 const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: PermissionSubject, commandDerived: boolean): Promise<Decision> => {
   const { mode, fileRules } = input;
   const { canonicalise } = input.fs;
-  const applicable = applicableRules(input, subject);
-  const { denied, incidental, unanalysed } = await scanDeny(input, subject, applicable);
+  const applicable = applicableRules(input, subject, tool.name);
+  const { denied, incidental, unanalysed } = await scanDeny(input, subject, applicable, tool.name);
   if (denied !== undefined) return denied;
 
   if (subject.kind === 'governance') return modeDefault(input, subject);
@@ -273,7 +273,7 @@ const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: Perm
   const always = operationDecision(subject);
   if (always !== undefined) return always;
 
-  const askRules = await filterAsync(applicable, async ({ rule, ruleIndex }) => rule.effect === 'ask' && (await matchRule(rule, subject, fileRules, ruleIndex, canonicalise)));
+  const askRules = await filterAsync(applicable, async ({ rule, ruleIndex }) => rule.effect === 'ask' && (await matchRule(rule, subject, fileRules, ruleIndex, canonicalise, tool.name)));
   const governingAsk = askRules.find(({ rule }) => isGoverningRule(rule));
   if (governingAsk !== undefined) return askByRule(governingAsk.rule, 'approval required');
   const unread = subject.kind === 'command' ? unanalysedUnderAsk(mode, subject, applicable) : undefined;
@@ -293,7 +293,7 @@ const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: Perm
           allowRules.map(({ rule }) => rule),
           subject,
         )
-      : (await findAsync(allowRules, ({ rule, ruleIndex }) => matchRule(rule, subject, fileRules, ruleIndex, canonicalise)))?.rule;
+      : (await findAsync(allowRules, ({ rule, ruleIndex }) => matchRule(rule, subject, fileRules, ruleIndex, canonicalise, tool.name)))?.rule;
   if (allowed !== undefined) return byRule('allow', allowed, 'allowed');
 
   return (await secretDecision(input, subject)) ?? modeDefault(input, subject);
