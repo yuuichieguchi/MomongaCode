@@ -191,7 +191,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 - **Policy verification.** Run `/policy verify` in the session or `momonga policy verify` from the shell to have the daemon formally check your folder's rules: ensuring no allow rule bypasses a deny rule, no rule exposes secret paths, and every rule is reachable. It reports what is proved and what is not, and lists redundant, shadowed, or unreachable rules as non-blocking notes. The verdict is stored with the folder's rules and reused by subsequent runs until a rule changes.
 - **Verifiable completion.** Attach shell-command completion conditions that MomongaCode runs itself inside the sandbox after the model finishes. A run reaches `COMPLETED` only if every required condition passes on the final workspace state; otherwise failures are sent back to the model, and stopping again without changes ends as `STOPPED` (`conditions_unmet`). Inspect results with `/report` or `momonga report` (see [Usage](#5-usage)).
 - **Auto mode.** Evaluate how reliably a classifier model judges approvals with `/auto-mode` or `momonga auto-mode`. Auto mode can only be enabled from user settings or CLI flags—never from project settings.
-- **Sandbox.** `Bash` commands run inside Seatbelt on macOS and bubblewrap on Linux. Windows does not yet have a sandbox in this release, so `Bash` prompts before every command there.
+- **Sandbox.** `Bash` commands run inside Seatbelt on macOS and bubblewrap on Linux. On Windows, the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; `Bash` (Git Bash) runs without a sandbox and prompts before every command there. See [Windows](#windows-sandbox-and-powershell) below.
 
 ### Memory, extensions & editor integration
 
@@ -418,7 +418,57 @@ Example configuration:
 - Secret paths (`~/.ssh`, `~/.aws`, `~/.netrc`, MomongaCode's home directory, and the OS key store) remain denied to reads and writes in every mode, including `bypassPermissions`. See [the threat model](docs/threat-model.md) for the complete list.
 - Approval prompts display the full command (or all MCP/operation arguments) safely escaped against terminal redraw sequences, with the model's own explanation clearly labeled as the model's claim. Any change to arguments or description triggers a fresh prompt. In `/config`, removing a rule or extra folder asks for confirmation and shows which settings file owns it.
 - Adding or changing a hook group, mandate file, `.mcp.json` server, or custom agent inside a trusted folder stays inactive until you approve it (`momonga trust` lists pending items).
-- With `"sandbox": "none"`, OS filesystem and network bounds are inactive, so `Bash` allow rules no longer skip approval: `Bash` prompts before every command (or defers to the classifier in `auto` mode).
+- With `"sandbox": "none"`, OS filesystem and network bounds are inactive, so `Bash` allow rules no longer skip approval: `Bash` prompts before every command (or defers to the classifier in `auto` mode). On Windows, `PowerShell` then prompts before every command too.
+
+#### Windows: sandbox and PowerShell
+
+On Windows there are two shell tools:
+- `PowerShell` runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it.
+- `Bash` (Git Bash) runs without a sandbox and asks before every command, as before.
+
+Git and PR tools, the helper programs of `Edit`, `Write` and `Grep`, memory checks, `!` commands, hooks and completion conditions run outside the sandbox. Only the Git tools always ask; the PR tools follow the permission rules, and merging a pull request always asks.
+
+**The `sandbox` setting on Windows:**
+- **Not set:** `PowerShell` uses MXC if a single query to MXC at runtime start says the feature is present without error. Otherwise both tools run without a sandbox and ask before every command; no new screen text appears and the reason goes to the log.
+- **`"mxc"`:** like not set when MXC is usable. When it is not, the start stops with: `"sandbox": "mxc" cannot be used on this machine: <reason>. Set "sandbox": "none" in <settings file> to approve each command yourself.` The reasons are `this Windows version does not have the sandbox feature`, `the Windows sandbox reported: <MXC output>`, `the Windows sandbox program could not be run: <OS error>` and `this build has no Windows sandbox program`.
+- **`"none"`:** both tools run without a sandbox and ask before every command.
+- **`"seatbelt"` or `"bubblewrap"`:** the start fails.
+
+**The `PowerShell` tool:**
+- It runs `pwsh` if found, otherwise `powershell.exe`; inside the sandbox it avoids the Microsoft Store `pwsh`. If neither is found, the call fails with `PowerShell was not found: neither pwsh.exe nor powershell.exe is on PATH or in its usual folder`.
+- It does not load the startup files of PowerShell, runs with `-NonInteractive`, sets no execution policy, and its output is UTF-8.
+- Timeouts, output size and background commands use the `tools.bash` settings and the `BashOutput` and `KillBash` tools.
+- Each call is a new PowerShell, so a `cd` does not carry over to the next call. The `workdir` parameter runs a command elsewhere: a relative path starts from the working folder, and without it the command runs in the working folder, the one `Bash` is in. The product does not check `workdir` (a missing folder gives the launch error), it may be outside the workspace, and the approval screen does not show it.
+
+**Inside the sandbox:**
+- Every place is readable except denied locations, as on macOS and Linux. Every existing drive `A:` to `Z:` is checked at each launch, so a mapped network drive that is offline may delay the launch by the operating system's timeout.
+- Writes are limited as on macOS and Linux: only the workspace, the temp folders, and the folders your write allow rules (`Edit(...)` or `Write(...)`) open are writable. `TEMP` and `TMP` point at the session's temp folder. The folder of the product's own executables is kept read-only: a policy that would make it writable is refused.
+- Network follows the `sandboxNetwork` setting. A request to reach a named host is refused, because MXC cannot restrict hosts.
+- Every sandboxed command gets MXC's `registryRead` capability and `desktop` UI isolation, following Codex. Commands inside can therefore read the registry and share the desktop's UI objects.
+- When MXC cannot start a command, the call fails with `the Windows sandbox (MXC) failed with <kind>: <MXC text>, so the command was not started`. It never falls back to running without a sandbox. MXC's warning lines stay in the output. MXC reports this on the command's own stderr, so a command can print the same sentence; in the foreground the result is then a failed run with that sentence as its last line. The text is only text: nothing is granted by it.
+
+**Rules for `PowerShell`:**
+- Existing `Bash(...)` rules are matched against `PowerShell` commands. There is no built-in dangerous-command list or read-only list.
+- `PowerShell` commands go through the same permission rules, permission modes and mandates as `Bash` commands; they differ only in what happens to a command that no rule matches and in how file paths are checked (below). `PowerShell` has no table of read-only or dangerous commands. A command that is fully read runs inside the sandbox without asking; the reason shown is `PowerShell commands that no rule matches run inside the sandbox`. A command that cannot be read gets the same approval ask as an unmatched `Bash` command, and the permission mode decides that ask as it decides any other. Plan mode is the same. In a run under a mandate (`--mandate` or `/delegate`), a fully read command that no rule matches is refused as outside the mandate; a command that cannot be read, or one that runs `git` or `gh`, asks you instead (a form that a dedicated operation replaces is refused, as with `Bash`). Outside a sandbox (no MXC, or `"sandbox": "none"`), every `PowerShell` command asks you, as `Bash` does there.
+- Only the command name is matched case-insensitively; parameters and arguments are compared exactly, so `Bash(Remove-Item -Recurse:*)` does not match `Remove-Item -recurse x`. The built-in alias names of the running PowerShell edition are resolved, and `.exe` is dropped. Abbreviated parameters (`-rec`) and names like `npm.cmd` are not matched.
+- The strings given to `Invoke-Expression` or `iex` are read and matched when they can be read. The string of `powershell -Command` or `pwsh -Command` is read only when that program is the same edition as the running PowerShell; otherwise it cannot be read. A `cmd` command is never read, so it always counts as unreadable and asks. A command that cannot be read asks.
+- `&` and script blocks are read: `& git push` is read as `git push`, `& { Remove-Item x }` as `Remove-Item x`, and the commands inside script-block arguments (`Invoke-Command { … }`, `% { rm $_ }`) are matched. `& $cmd arg` cannot be read, so it asks. A command given as a string argument, for example `Start-Process git -ArgumentList 'push'`, is matched by its outer name only.
+- File paths of redirections and of `Get-Content`, `Select-String`, `Set-Content`, `Add-Content`, `Out-File` and `Tee-Object` are checked against deny and ask rules, protected files and secret locations only; ordinary writes do not ask. These paths are not checked against anything: a path with a variable, a wildcard, or a relative path after a location change; a rooted path without a drive (`\Users\me\...`); a drive-relative path (`C:x`); a provider path (`Env:\…`, `HKCU:\…`); reserved device names and device namespaces; `~user` forms; and every positional path of a command that also has a parameter the reader does not know, for example an abbreviated one.
+- Statements with no command name (for example .NET calls) count as read. Text with typographic quotes or dashes cannot be read, and asks.
+- "Always allow" saves `Bash(<command>)` and is offered only for a single command.
+- A bare `PowerShell` rule can be written (deny, ask, allow); `PowerShell(...)` is refused. A rule that denies `Bash` entirely also hides `PowerShell` from the model.
+- An agent definition whose tool list names `Bash` also gets `PowerShell`. A list with `PowerShell`, `BashOutput` and `KillBash` but without `Bash` loses `BashOutput` and `KillBash` while no background command runs.
+- Hooks see `PowerShell` calls as `Bash`, so existing `Bash` hooks apply. A hook matcher `PowerShell` does not match anything.
+
+**What deny rules do not stop inside the sandbox** (only the sandbox stops these): the contents of script files; `python -c "..."`; .NET calls; functions or alias names defined in the command; abbreviated parameters; a parameter written in another case than the one a deny rule names; string-executing commands other than `Invoke-Expression`, `iex`, `powershell`, `pwsh` and `cmd`; location changes the reader does not track (`Set-Alias` to a location cmdlet, `$ExecutionContext.SessionState.Path.SetLocation(...)`, a .NET call that sets the current folder of the process, module functions, or scripts called by a bare name without `.ps1`); and Windows-equivalent path forms (trailing dots or spaces, 8.3 short names), which may not match a path deny rule (path rules resolve the path through the file system, which may already resolve these forms for the parts of the path that exist; this has not been checked on Windows).
+
+With no rule, `Remove-Item -Recurse .` in the workspace runs without asking. Write a deny or ask rule to stop such commands.
+
+The PowerShell grammar is a third-party grammar (`tree-sitter-powershell`) and may read some text differently from PowerShell itself. If the grammar cannot be loaded at start, every `PowerShell` command counts as one that cannot be read, and one warning line is written.
+
+**Log lines** at start: `sandbox is none: Bash and PowerShell ask before every command`, `the Windows sandbox is not used: <reason>`, and, when MXC is used, `sandbox is none: Bash asks before every command`. The sign-in screen's `The sandbox is off` is unchanged.
+
+**MXC diagnostic data.** MXC collects Required diagnostic data on supported Windows builds: the events `MXC.ExecutionStart`, `MXC.ExecutionEnd`, `MXC.Error` and `MXC.ProcessExited`, with diagnostic fields and random identifiers. No consent, setting or registry key turns it off, and MomongaCode cannot turn it off. With `"sandbox": "none"`, MXC is not used. See MXC's telemetry documentation (`docs/telemetry.md` in `github.com/microsoft/mxc`) and the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
 
 See [the threat model](docs/threat-model.md) for all accepted risks and security boundaries.
 
@@ -457,7 +507,7 @@ MomongaCode is organized as an npm workspace under `packages/`. The `momonga` CL
 | Memory | `packages/memory` | Handles memory validity checks, recall ranking, deduplication, forgetting, and adaptive budget sizing. |
 | Tools & extensions | `packages/tools`, `packages/skills`, `packages/agents`, `packages/mcp` | Built-in tool execution, skill/agent loading, and MCP server connections. |
 | Policy | `packages/policy` | Evaluates tool calls against permission rules, parsed shell commands, and affected paths. |
-| Sandbox | `packages/sandbox` | Isolates shell commands using Seatbelt (macOS) or bubblewrap (Linux). |
+| Sandbox | `packages/sandbox` | Isolates shell commands using Seatbelt (macOS), bubblewrap (Linux) or MXC (Windows `PowerShell`). |
 | Configuration | `packages/config` | Defines the settings schema and merges user, project, and local layers. |
 | Shared & observability | `packages/protocol`, `packages/foundation`, `packages/observability`, `packages/reliability` | Shared types and wire formats, platform/credential helpers, traces/cost/OTLP export, and reliability reports. |
 | Verification & eval | `packages/verify`, `packages/eval`, `packages/testkit` | Formal Z3 rule verification, benchmark/eval runners and comparators, and test fakes. |
@@ -471,7 +521,7 @@ Core state machines are formally specified in TLA+ under `specs/tla/` and model-
 - **Sandbox.**
   - **macOS:** `sandbox-exec` (Seatbelt).
   - **Linux:** `bwrap` (bubblewrap) with permission to create sandboxes. If unavailable, the runtime refuses to start and instructs you to set `"sandbox": "none"`.
-  - **Windows:** No sandbox in this release; `"sandbox": "none"` is the default and `Bash` prompts before every command.
+  - **Windows:** `PowerShell` runs inside MXC when the machine has the Windows sandbox feature; when `sandbox` is not set and MXC cannot be used, or with `"sandbox": "none"`, both `PowerShell` and `Bash` run without a sandbox and prompt before every command; with `"sandbox": "mxc"` the start stops instead. `Bash` always runs without a sandbox on Windows. MXC collects diagnostic data that cannot be turned off (see [Windows](#windows-sandbox-and-powershell)).
 - **Bash.** Requires `/bin/bash` on macOS, `/bin/bash` or `/usr/bin/bash` on Linux, and Git for Windows (`bin\bash.exe` beside `git.exe` on PATH) on Windows.
 - **Installers.** `curl` and `ssh-keygen` on macOS and Linux; `ssh-keygen` (OpenSSH Client) on Windows.
 - **Model.** A local model server (such as Ollama), Apple's `fm`, or any hosted API with credentials.
