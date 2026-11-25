@@ -73,7 +73,8 @@ PathFinding(i, p) ==
       [] p = "secret" -> Finding("deny", "protected", FALSE)
 
 Rank(d) ==
-    CASE d.kind = "deny" -> 3
+    CASE d.kind = "deny" -> 4
+      [] d.kind = "ask" /\ d.source = "protected" -> 3
       [] d.kind = "ask" /\ ~ClassifierAsk(d) -> 2
       [] d.kind = "ask" -> 1
       [] OTHER -> 0
@@ -216,6 +217,14 @@ AnalysedNeverAsksWithoutCause ==
 MandateOperationToPerson ==
     Done /\ mandate /\ form = "coveredUndecided" /\ outcome.kind # "deny"
     => outcome.who = "person"
+
+ProtectedShown ==
+    (/\ Done
+     /\ "protected" \in paths
+     /\ ~HardDeny
+     /\ ~(mandate /\ form = "coveredUndecided")
+     /\ outcome.kind # "deny")
+    => outcome.source = "protected" /\ outcome.humanOnly
 
 OutcomeIsDecision == Done => outcome = Final(In)
 =============================================================================

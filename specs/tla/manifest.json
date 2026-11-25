@@ -11528,11 +11528,11 @@
       "args": [],
       "tier": "every-run",
       "distinctStates": 430080,
-      "measuredSeconds": 11.47,
-      "measuredCpuSeconds": 24.15,
-      "budgetCpuSeconds": 52,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 11.93 at start)",
-      "identity": "cbd2686e0d6f3c408d2fd374735e6a39b9665e0eaf01b930e164c27d87eb2c58",
+      "measuredSeconds": 10.49,
+      "measuredCpuSeconds": 23.35,
+      "budgetCpuSeconds": 50,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 2.29 at start)",
+      "identity": "1293b5d034dc50d9b86ebf981167e05d99a13d5c8dc29ce31113adda5770848b",
       "measuredReuse": "off"
     },
     {

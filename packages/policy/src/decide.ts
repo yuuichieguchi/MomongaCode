@@ -403,8 +403,9 @@ const primaryOf = (input: DecideInput): Promise<Decision> => decideSubject(input
 export const decidePrimary = (input: DecideInput): Promise<Decision> => primaryOf(resolvingOnce(input));
 
 const strictness = (decision: Decision): number => {
-  if (decision.kind === 'deny') return 3;
+  if (decision.kind === 'deny') return 4;
   if (decision.kind === 'allow') return 0;
+  if (decision.source === 'protected') return 3;
   return decision.source !== 'mode' || decision.humanOnly === true ? 2 : 1;
 };
 
