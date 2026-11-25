@@ -132,11 +132,6 @@ const NOT_RUN_CASES: readonly (readonly [string, () => SandboxedProcess, string]
     },
     'the Windows sandbox cannot both grant and deny C:\\repo\\out, so the command was not started',
   ],
-  [
-    'child exits 1 with a policy_validation envelope and launchFailureOf (started-able but failed, pins released)',
-    failedLaunchChild,
-    'the Windows sandbox (MXC) failed with policy_validation: the request names a path that is not absolute, so the command was not started',
-  ],
 ];
 
 describe('WindowsSandbox.tla and the executor agree', () => {
@@ -275,6 +270,32 @@ describe('WindowsSandbox.tla and the executor agree', () => {
       expect({ status: result?.status, output: result?.output, workspaceUnchanged: result?.workspaceUnchanged, exitCode: result?.exitCode }).toEqual({ status: 'failed', output: message, workspaceUnchanged: true, exitCode: undefined });
     });
   }
+
+  it('the powershell-slot tool in the mxc place, allowed, whose child exits 1 with a policy_validation envelope and launchFailureOf: the executor cannot observe that the command did not start, so it ends as a failed run with the sentence as the last line (WindowsSandbox.tla notRun; security amendment)', async () => {
+    await installRealPowerShellGrammar();
+    const harness = makeHarness();
+    const place = await placeFor(harness, rulesOf(harness, [['allow', 'Bash']]));
+    let spawned = 0;
+    const sandbox: Sandbox = {
+      kind: 'mxc',
+      spawn: async () => {
+        spawned += 1;
+        return failedLaunchChild();
+      },
+    };
+    const tools = await toolSetOf(await powerShellTool());
+    const extra = { ...place.extra, powershell: slotOf(sandbox, place.powershellShell).slot };
+    const [outcome] = await harness.executor.runBatch(await harness.input(tools, [call('failed-run-envelope', 'PowerShell', { command: 'Get-ChildItem' })], extra as never));
+    expect(spawned).toBe(1);
+    expect(outcome?.kind).toBe('result');
+    const result = outcome?.kind === 'result' ? outcome.result : undefined;
+    expect({ status: result?.status, output: result?.output, workspaceUnchanged: result?.workspaceUnchanged, exitCode: result?.exitCode }).toEqual({
+      status: 'failed',
+      output: `${MXC_ENVELOPE}\n[exit code 1]\nthe Windows sandbox (MXC) failed with policy_validation: the request names a path that is not absolute, so the command was not started`,
+      workspaceUnchanged: undefined,
+      exitCode: 1,
+    });
+  });
 
   it('one ruleEnforcement per binding serves the powershell slot: mxc and none enforce file rules alike (P8)', () => {
     expect(ruleEnforcementOf('mxc')).toBe(ruleEnforcementOf('none'));

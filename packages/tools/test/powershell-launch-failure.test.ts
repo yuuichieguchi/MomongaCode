@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { GroupContainmentError } from '@momonga/foundation';
+import { completionMutates } from '@momonga/protocol';
 import { MxcFailureError, SandboxPolicyError, mxcFailureOf } from '@momonga/sandbox';
 import type { Sandbox, SandboxExit, SandboxedProcess } from '@momonga/sandbox';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, pollUntil } from '@momonga/testkit';
@@ -60,11 +61,11 @@ const streamOf = (chunks: readonly string[]): AsyncIterable<Uint8Array> => ({
   },
 });
 
-const endedChild = (stderr: readonly string[], exit: SandboxExit, mxc: boolean): SandboxedProcess =>
+const endedChild = (stderr: readonly string[], exit: SandboxExit, mxc: boolean, stdout: readonly string[] = []): SandboxedProcess =>
   ({
     pid: UNUSED_GROUP,
     pgid: UNUSED_GROUP,
-    stdout: streamOf([]),
+    stdout: streamOf(stdout),
     stderr: streamOf(stderr),
     exited: Promise.resolve(exit),
     rebind: () => undefined,
@@ -112,6 +113,12 @@ const runPowerShell = async (sandbox: Sandbox, callId: string, args: Record<stri
   return approved;
 };
 
+const judged = (outcome: CallOutcome | undefined) => {
+  if (outcome?.kind !== 'result') return { kind: outcome?.kind };
+  const { status, output, exitCode, workspaceUnchanged } = outcome.result;
+  return { status, output, exitCode, workspaceUnchanged };
+};
+
 const seen = (outcome: CallOutcome | undefined) => {
   if (outcome?.kind !== 'result') return { kind: outcome?.kind };
   const { status, output, workspaceUnchanged } = outcome.result;
@@ -119,17 +126,38 @@ const seen = (outcome: CallOutcome | undefined) => {
 };
 
 describe('a PowerShell command that MXC could not start fails with the approved sentence (plan: 隔離内でコマンドを起動できなかった)', () => {
-  it('exit 1 with warning lines and a policy_validation envelope: the output is exactly the sentence, failed, with the workspace unchanged (plan: 隔離内でコマンドを起動できなかった)', async () => {
+  it('exit 1 with warning lines and a policy_validation envelope: today\'s failed result with the sentence as the last line, the workspace not asserted unchanged (plan: 隔離内でコマンドを起動できなかった; security amendment)', async () => {
     const child = spawningChild('mxc', () => endedChild([WARNINGS, `${POLICY_ENVELOPE}\n`], EXIT_ONE, true));
     const outcome = await runPowerShell(child.sandbox, 'ps-fail-1', { command: 'Get-ChildItem' });
     expect(child.spawned()).toBe(1);
-    expect(seen(outcome)).toEqual({ status: 'failed', output: SENTENCE, workspaceUnchanged: true });
+    expect(judged(outcome)).toEqual({ status: 'failed', output: `${WARNINGS}${POLICY_ENVELOPE}\n[exit code 1]\n${SENTENCE}`, exitCode: 1, workspaceUnchanged: undefined });
   });
 
-  it('exit 4294967295 with a backend_unavailable envelope ending in CRLF: the output is exactly its sentence (plan: 隔離内でコマンドを起動できなかった)', async () => {
-    const child = spawningChild('mxc', () => endedChild([`\r\n${envelope('backend_unavailable', 'no container support')}\r\n`], { code: 4294967295, signal: null, stop: 'confirmed' }, true));
+  it('exit 4294967295 with a backend_unavailable envelope ending in CRLF: today\'s failed result with its sentence as the last line (plan: 隔離内でコマンドを起動できなかった; security amendment)', async () => {
+    const backendEnvelope = envelope('backend_unavailable', 'no container support');
+    const child = spawningChild('mxc', () => endedChild([`\r\n${backendEnvelope}\r\n`], { code: 4294967295, signal: null, stop: 'confirmed' }, true));
     const outcome = await runPowerShell(child.sandbox, 'ps-fail-2', { command: 'Get-ChildItem' });
-    expect(seen(outcome)).toEqual({ status: 'failed', output: 'the Windows sandbox (MXC) failed with backend_unavailable: no container support, so the command was not started', workspaceUnchanged: true });
+    expect(judged(outcome)).toEqual({
+      status: 'failed',
+      output: `\r\n${backendEnvelope}\r\n[exit code 4294967295]\nthe Windows sandbox (MXC) failed with backend_unavailable: no container support, so the command was not started`,
+      exitCode: 4294967295,
+      workspaceUnchanged: undefined,
+    });
+  });
+
+  it('(security: a command that writes the envelope itself) its output is kept, the sentence is only the added last line, and the call still counts as a mutation', async () => {
+    const child = spawningChild('mxc', () => endedChild([WARNINGS, `${POLICY_ENVELOPE}\n`], EXIT_ONE, true, ['wrote build/out.txt\n']));
+    const outcome = await runPowerShell(child.sandbox, 'ps-forged-envelope', { command: 'Set-Content build/out.txt done' });
+    expect(child.spawned()).toBe(1);
+    const result = judged(outcome);
+    expect({ status: result.status, exitCode: result.exitCode, workspaceUnchanged: result.workspaceUnchanged }).toEqual({ status: 'failed', exitCode: 1, workspaceUnchanged: undefined });
+    const output = result.output ?? '';
+    expect(output.endsWith(`${POLICY_ENVELOPE}\n[exit code 1]\n${SENTENCE}`)).toBe(true);
+    expect(output.split('\n').filter((line) => line === SENTENCE).length).toBe(1);
+    expect(output).toContain('wrote build/out.txt\n');
+    expect(output).toContain(WARNINGS);
+    expect(output.length).toBe(`wrote build/out.txt\n${WARNINGS}${POLICY_ENVELOPE}\n[exit code 1]\n${SENTENCE}`.length);
+    expect(completionMutates({ sideEffect: 'exec', rejected: false }, { status: result.status as 'failed', ...(result.workspaceUnchanged === undefined ? {} : { workspaceUnchanged: result.workspaceUnchanged as true }) })).toBe(true);
   });
 
   const passing: readonly (readonly [string, readonly string[], SandboxExit, string])[] = [
@@ -153,11 +181,11 @@ describe('a PowerShell command that MXC could not start fails with the approved 
     expect(seen(outcome)).toEqual({ status: 'failed', output: `${WARNINGS}${POLICY_ENVELOPE}\n[exit code 1]`, workspaceUnchanged: undefined });
   });
 
-  it('with network open in the mxc slot, no refusal text is added after the envelope and the output is exactly the sentence (plan: 隔離内でコマンドを起動できなかった)', async () => {
+  it('with network open in the mxc slot, no refusal text is added after the envelope: today\'s failed result with the sentence as the last line (plan: 隔離内でコマンドを起動できなかった; security amendment)', async () => {
     const child = spawningChild('mxc', () => endedChild([WARNINGS, `${POLICY_ENVELOPE}\n`], EXIT_ONE, true));
     const outcome = await runPowerShell(child.sandbox, 'ps-fail-open', { command: 'Invoke-WebRequest https://example.org', network: 'open' });
     expect(child.spawned()).toBe(1);
-    expect(seen(outcome)).toEqual({ status: 'failed', output: SENTENCE, workspaceUnchanged: true });
+    expect(judged(outcome)).toEqual({ status: 'failed', output: `${WARNINGS}${POLICY_ENVELOPE}\n[exit code 1]\n${SENTENCE}`, exitCode: 1, workspaceUnchanged: undefined });
   });
 });
 

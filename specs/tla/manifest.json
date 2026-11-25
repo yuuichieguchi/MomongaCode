@@ -2473,6 +2473,7 @@
         "that the capability probe answers truthfully",
         "the capability probe itself (how the executor is asked and that it creates nothing)",
         "MXC failing after the command has started",
+        "that a command MXC reports as not started, on the command's own stderr, was not started: the executor cannot tell that report from a command that wrote the same line, so it shows a failed run with the approved sentence as its last line, and only refusals thrown before the launch end as notRun",
         "the workdir argument of a call",
         "that NTFS refuses the rename of an ancestor of a pinned folder",
         "the code of the keeper",

@@ -405,12 +405,11 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
       const failure = pump.failure();
       if (failure !== undefined) throw failure.error;
       const launchFailure = launchFailureAfterDrain(child, exit, drained, pump);
-      if (launchFailure !== undefined) throw new ToolExecutionError(launchFailure.message, { workspaceUnchanged: true });
       const captured = capture.text();
       const after = foreground.afterRun === undefined ? { output: captured, notes: [] } : await foreground.afterRun(captured);
       const output = after.output.replace(/\n+$/, '');
       const ending = exit.signal !== null ? [`[terminated by ${exit.signal}]`] : exit.code !== 0 ? [`[exit code ${exit.code}]`] : [];
-      const productNotes = [...after.notes, ...notes, ...(timeout.note === undefined ? [] : [timeout.note]), ...ending];
+      const productNotes = [...after.notes, ...notes, ...(timeout.note === undefined ? [] : [timeout.note]), ...ending, ...(launchFailure === undefined ? [] : [launchFailure.message])];
       const noted = productNotes.length === 0 ? {} : { notes: productNotes };
       const exitCode = exit.code === null ? {} : { exitCode: exit.code };
       const incomplete = residue ? { outputIncomplete: 'residue' as const } : {};
