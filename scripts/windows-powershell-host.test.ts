@@ -318,7 +318,7 @@ describe.runIf(process.platform === 'win32')('PowerShell itself on a Windows hos
       const imported = aliasesOf(found, importing);
       for (const [name, definition] of Object.entries(table)) {
         const reported = imported[name];
-        if (reported === undefined) wrong.push(`${found.edition}: table alias ${name} -> ${definition} is exported by no installed module`);
+        if (reported === undefined) wrong.push(`${found.edition}: table has ${name} -> ${definition}, but no installed module exports it`);
         else if (reported !== definition) wrong.push(`${found.edition}: table has ${name} -> ${definition}, PowerShell reports ${reported}`);
       }
     }
