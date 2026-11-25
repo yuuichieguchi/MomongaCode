@@ -103,9 +103,9 @@ describe.each(KINDS)('$label is extracted from the single executable like the ke
 });
 
 describe('the package exports the MXC executor and nothing of BusyBox', () => {
-  it('exports exactly the MXC names the build and the CLI host reach through the package', () => {
+  it('exports exactly the MXC names the build, the CLI host and the PowerShell tool reach through the package', () => {
     const exported = Object.keys(foundation).filter((name) => /mxc/i.test(name)).sort();
-    expect(exported).toEqual(['MXC_EXECUTOR_BINARY_ASSET', 'MXC_EXECUTOR_MANIFEST_ASSET', 'ensureBundledMxcExecutor', 'hostCheckedMxcExecutor', 'parseMxcExecutorManifest'].sort());
+    expect(exported).toEqual(['MXC_EXECUTOR_BINARY_ASSET', 'MXC_EXECUTOR_MANIFEST_ASSET', 'MxcExecutorDistributionError', 'ensureBundledMxcExecutor', 'hostCheckedMxcExecutor', 'parseMxcExecutorManifest'].sort());
   });
 
   it('exports no name of BusyBox', () => {

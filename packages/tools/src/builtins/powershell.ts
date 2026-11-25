@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { commandSyntaxPartOf } from '@momonga/policy';
-import { GroupContainmentError } from '@momonga/foundation';
+import { GroupContainmentError, MxcExecutorDistributionError } from '@momonga/foundation';
 import { COMMAND_TOOL_NAME, POWERSHELL_TOOL_NAME } from '@momonga/protocol';
 import { SandboxPolicyError } from '@momonga/sandbox';
 import { ToolExecutionError } from '../types.ts';
@@ -66,6 +66,6 @@ export const powerShellToolFor = (offer: BuiltinToolOffer): AnyTool => {
       return ctx.decidedCwd;
     },
     foregroundOf: (input) => ({ script: input.command }),
-    spawnRefusalOf: (error) => (error instanceof SandboxPolicyError || error instanceof GroupContainmentError ? new ToolExecutionError(error.message, { workspaceUnchanged: true }) : undefined),
+    spawnRefusalOf: (error) => (error instanceof SandboxPolicyError || error instanceof GroupContainmentError || error instanceof MxcExecutorDistributionError ? new ToolExecutionError(error.message, { workspaceUnchanged: true }) : undefined),
   });
 };

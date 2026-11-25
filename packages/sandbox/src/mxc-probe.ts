@@ -43,13 +43,15 @@ export const mxcProbeResultOf = (result: CommandResult): MxcProbe => {
   return notUnderstood();
 };
 
+export const mxcNotRunReason = (error: unknown): string => `the Windows sandbox program could not be run: ${quoted(error instanceof Error ? error.message : String(error))}`;
+
 export const probeMxc = async (executable: string, { signal, run = nodeCommandRunner }: MxcProbeOptions): Promise<MxcProbe> => {
   let result: CommandResult;
   try {
     result = await run(executable, ['--probe'], { env: undefined, signal });
   } catch (error) {
     if (signal.aborted) throw signal.reason;
-    return { usable: false, reason: `the Windows sandbox program could not be run: ${quoted(error instanceof Error ? error.message : String(error))}` };
+    return { usable: false, reason: mxcNotRunReason(error) };
   }
   return mxcProbeResultOf(result);
 };

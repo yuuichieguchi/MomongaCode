@@ -12,6 +12,7 @@ import { ruleFor } from '../packages/tools/test/helpers.ts';
 import { COMMAND, commandSubject, execRecord, execTool, fakeShell, labelledSandbox, powershellTool, repoSubject, slotOf } from '../packages/tools/test/powershell-slot-support.ts';
 import type { ExecRecord } from '../packages/tools/test/powershell-slot-support.ts';
 import { installRealPowerShellGrammar, placeFor, powerShellTool, rulesOf } from '../packages/tools/test/powershell-call-support.ts';
+import { ABSENT_ANSWER, FAKE_EXECUTOR, NO_FEATURE, USABLE_ANSWER, failureOf, mxcProbeOnceOf, mxcRefusalText, recordingRunner, windowsHost } from '../packages/runtime/test/process/windows-sandbox-host.ts';
 
 vi.setConfig({ testTimeout: SOURCE_SCAN_TEST_TIMEOUT_MS });
 
@@ -300,4 +301,32 @@ describe('WindowsSandbox.tla and the executor agree', () => {
   it('one ruleEnforcement per binding serves the powershell slot: mxc and none enforce file rules alike (P8)', () => {
     expect(ruleEnforcementOf('mxc')).toBe(ruleEnforcementOf('none'));
   });
+});
+
+type ModelSetting = 'unset' | 'none' | 'mxc';
+
+const runtimeStarted = (setting: ModelSetting, usable: boolean): boolean => !(setting === 'mxc' && !usable);
+const runtimeSandbox = (setting: ModelSetting, usable: boolean): Backend => (setting !== 'none' && usable ? 'mxc' : 'none');
+
+describe('WindowsSandbox.tla and the runtime start agree (H3)', () => {
+  it('(unchanged) the model defines RuntimeStarted and RuntimeSandbox as this test encodes them (RuntimeStarted, RuntimeSandbox)', () => {
+    expect(definitionOf('RuntimeStarted')).toBe('RuntimeStarted == ~(setting = "mxc" /\\ ~usable)');
+    expect(definitionOf('RuntimeSandbox')).toBe('RuntimeSandbox ==\n    IF setting # "none" /\\ usable THEN "mxc" ELSE "none"');
+  });
+
+  for (const setting of ['unset', 'none', 'mxc'] as const) {
+    for (const usable of [true, false]) {
+      it(`setting ${setting}, probe ${usable ? 'usable' : 'not usable'}: the start is refused exactly when RuntimeStarted is false; otherwise the bound kind is none and the powershell slot kind is RuntimeSandbox (RuntimeStarted, RuntimeSandbox, BashNeverConfined, ExplicitMxcNeverInUnusableRuntime, DefaultUnconfinedOnlyWhenUnusable, ExplicitNoneNeverConfined)`, async () => {
+        const { run } = recordingRunner(() => (usable ? USABLE_ANSWER : ABSENT_ANSWER));
+        const host = await windowsHost({ mxcProbe: await mxcProbeOnceOf({ executable: async () => () => FAKE_EXECUTOR, signal: new AbortController().signal, run }) });
+        const deriving = host.sandboxOf(setting === 'mxc' ? 'mxc' : 'none', new AbortController().signal, setting !== 'unset');
+        if (!runtimeStarted(setting, usable)) {
+          expect(((await failureOf(deriving)) as Error).message).toBe(mxcRefusalText(NO_FEATURE, host.paths.settingsFile));
+          return;
+        }
+        const parts = await deriving;
+        expect({ bound: parts.sandbox.kind, powershell: parts.powershell?.sandbox.kind }).toEqual({ bound: 'none', powershell: runtimeSandbox(setting, usable) });
+      });
+    }
+  }
 });

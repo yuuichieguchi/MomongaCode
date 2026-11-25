@@ -1,9 +1,10 @@
 import { canonicalHomeOf, ensureSessionTmpDir, hostPaths, momongaPaths, nodeFileSystem, releaseSessionScratch, resolveLayoutLocks, ruleEnforcementOf, systemRandom } from '@momonga/foundation';
-import type { LayoutEnvironment, SandboxNetworkSetting } from '@momonga/foundation';
+import type { CommandRunner, LayoutEnvironment, SandboxNetworkSetting } from '@momonga/foundation';
 import { DEFAULT_BWRAP_PATH, bubblewrapPresent, childProtectionFor } from '@momonga/sandbox';
 import type { SandboxSetting } from '@momonga/sandbox';
 import { createPolicyFilesystem, nodeShellHost } from '@momonga/tools';
-import { createSandboxOf, placeholderJournalDirectoryOf } from './sandbox-of.ts';
+import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf } from './sandbox-of.ts';
+import type { MxcExecutorSource } from './start-runtime-process.ts';
 import { toolCommandEnvOf } from './tool-command-env.ts';
 import type { ToolCommandCredentials } from './tool-command-env.ts';
 import { toolSandboxPolicyOf } from './tool-policy.ts';
@@ -17,6 +18,8 @@ export type WorkspaceCommandSandboxInput = {
   network: SandboxNetworkSetting;
   warn(text: string): void;
   credentialNaming: ToolCommandCredentials;
+  mxcExecutor?: MxcExecutorSource;
+  mxcProbeRunner?: CommandRunner;
 };
 
 export type WorkspaceCommandRun = { pgid: number; exited: Promise<{ code: number | null }> };
@@ -37,6 +40,7 @@ export const workspaceCommandSandbox = async (input: WorkspaceCommandSandboxInpu
   const bubblewrap = input.platform === 'linux' && (await bubblewrapPresent(DEFAULT_BWRAP_PATH, (file) => nodeFileSystem.access(file, 'execute')));
   const locks = resolveLayoutLocks(paths);
   const kernelLock = locks.mechanism;
+  const { mxcExecutor } = input;
   const { sandbox, shellOf } = await sandboxOf({
     platform: input.platform,
     paths,
@@ -46,6 +50,11 @@ export const workspaceCommandSandbox = async (input: WorkspaceCommandSandboxInpu
     journalDirectory: placeholderJournalDirectoryOf(paths),
     noneProtection: childProtectionFor({ sandbox: 'none', home, platform: input.platform, env: input.env, bubblewrap }),
     warn: input.warn,
+    mxcProbe: mxcProbeOnce({
+      ...(mxcExecutor === undefined ? {} : { executable: () => mxcExecutor(paths, locks) }),
+      signal: input.signal,
+      ...(input.mxcProbeRunner === undefined ? {} : { run: input.mxcProbeRunner }),
+    }),
   })(input.sandbox, input.signal);
   const shell = await shellOf(input.env);
   const ruleEnforcement = ruleEnforcementOf(sandbox.kind);

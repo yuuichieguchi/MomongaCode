@@ -11,6 +11,7 @@ import { installRealPowerShellGrammar, placeFor, powerShellTool, rulesOf } from 
 import { slotOf } from './powershell-slot-support.ts';
 import { makeBuiltins } from './builtins/fixtures.ts';
 import { drainIncompleteNote } from '../src/capture.ts';
+import { MxcExecutorDistributionError } from '@momonga/foundation';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -246,6 +247,42 @@ describe('a PowerShell command whose spawn is refused before it starts fails wit
     expect(seen(outcome)).toEqual({ status: 'completed', output: 'Started background job bash_started. Read its output with BashOutput (bash_id bash_started) and stop it with KillBash (shell_id bash_started).', workspaceUnchanged: undefined });
     const [process] = jobs.started as [SandboxedProcess];
     expect(process.launchFailureOf?.(EXIT_ONE, `${POLICY_ENVELOPE}\n`)?.message).toBe(SENTENCE);
+  });
+});
+
+const DISTRIBUTION_TEXT = 'C:\\Users\\me\\AppData\\Local\\momonga\\executables\\mxc-executor-0123456789abcdef\\wxc-exec.exe does not match the embedded MXC executor, so it was not started';
+
+describe('a PowerShell command whose MXC executor no longer matches the embedded one fails with that refusal as written (W8)', () => {
+  for (const kind of ['mxc', 'none'] as const) {
+    it(`foreground, ${kind} slot, an MxcExecutorDistributionError: the output is exactly its message, with the workspace unchanged (W8)`, async () => {
+      const refusing = refusingSpawn(kind, new MxcExecutorDistributionError(DISTRIBUTION_TEXT));
+      const outcome = await runPowerShell(refusing.sandbox, `ps-distribution-${kind}`, { command: 'Get-ChildItem' });
+      expect(refusing.spawned()).toBe(1);
+      expect(seen(outcome)).toEqual({ status: 'failed', output: DISTRIBUTION_TEXT, workspaceUnchanged: true });
+    });
+
+    it(`run_in_background, ${kind} slot, an MxcExecutorDistributionError: the output is exactly its message, with the workspace unchanged (W8)`, async () => {
+      const refusing = refusingSpawn(kind, new MxcExecutorDistributionError(DISTRIBUTION_TEXT));
+      const jobs = recordingStart();
+      const outcome = await runPowerShell(refusing.sandbox, `ps-distribution-bg-${kind}`, { command: 'Get-ChildItem', run_in_background: true }, { jobs: jobs.port });
+      expect(refusing.spawned()).toBe(1);
+      expect(seen(outcome)).toEqual({ status: 'failed', output: DISTRIBUTION_TEXT, workspaceUnchanged: true });
+    });
+  }
+
+  it('(unchanged) foreground Bash with the same error: Internal error in Bash: <message> (policy ②)', async () => {
+    const refusing = refusingSpawn('none', new MxcExecutorDistributionError(DISTRIBUTION_TEXT));
+    const tools = await makeBuiltins({ sandbox: refusing.sandbox });
+    const outcome = await tools.run('Bash', { command: 'make build' }, {}, 'allow_once', 'bash-distribution');
+    expect(seen(outcome)).toEqual({ status: 'failed', output: `Internal error in Bash: ${DISTRIBUTION_TEXT}`, workspaceUnchanged: undefined });
+  });
+
+  it('(unchanged) run_in_background Bash with the same error: Internal error in Bash: <message> (policy ②)', async () => {
+    const refusing = refusingSpawn('none', new MxcExecutorDistributionError(DISTRIBUTION_TEXT));
+    const jobs = recordingStart();
+    const tools = await makeBuiltins({ sandbox: refusing.sandbox, jobs: jobs.port });
+    const outcome = await tools.run('Bash', { command: 'make build', run_in_background: true }, {}, 'allow_once', 'bash-distribution-bg');
+    expect(seen(outcome)).toEqual({ status: 'failed', output: `Internal error in Bash: ${DISTRIBUTION_TEXT}`, workspaceUnchanged: undefined });
   });
 });
 

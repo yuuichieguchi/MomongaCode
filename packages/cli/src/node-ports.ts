@@ -44,6 +44,8 @@ import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
 import type { RecordFiles } from './handover/host.ts';
 import { HANDOVER_RECORD_MAX_BYTES } from './handover/record.ts';
+import { embeddedMxcExecutorSource } from './sandbox-executables/host.ts';
+import type { MxcExecutorSource } from './sandbox-executables/host.ts';
 import type { AcpInput, CliClock, CliFiles, CliPorts, SelfExecutable, SpawnDetached } from './ports.ts';
 
 export const launchProgramThrough =
@@ -67,6 +69,7 @@ export type WorkspaceSandboxInput = {
   network: SandboxNetworkSetting;
   warn(text: string): void;
   credentialNaming: { models: Pick<ResolvedModels, 'connections'>; forges?: ResolvedSettings['forges']; credentials: CredentialRules };
+  mxcExecutor?: MxcExecutorSource;
 };
 
 export const nodeWorkspaceSandbox = (input: WorkspaceSandboxInput | (() => Promise<WorkspaceSandboxInput>)): CommandSandbox => {
@@ -81,7 +84,18 @@ export const nodeWorkspaceSandbox = (input: WorkspaceSandboxInput | (() => Promi
 
 const settingsWorkspaceSandbox = (home: string, cwd: string, signal: AbortSignal, warn: (text: string) => void) => async (): Promise<WorkspaceSandboxInput> => {
   const { settings } = await loadSettings({ env: process.env, home, projectDir: cwd, cli: {}, trust: { isTrusted: () => false }, signal });
-  return { home, platform: process.platform, env: process.env, signal, sandbox: settings.sandbox, network: settings.sandboxNetwork, warn, credentialNaming: { models: settings.models, forges: settings.forges, credentials: settings.credentials } };
+  const mxcExecutor = embeddedMxcExecutorSource();
+  return {
+    home,
+    platform: process.platform,
+    env: process.env,
+    signal,
+    sandbox: settings.sandbox,
+    network: settings.sandboxNetwork,
+    warn,
+    credentialNaming: { models: settings.models, forges: settings.forges, credentials: settings.credentials },
+    ...(mxcExecutor === undefined ? {} : { mxcExecutor }),
+  };
 };
 
 export const nodeWorkspaceProbeOf =

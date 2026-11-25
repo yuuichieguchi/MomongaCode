@@ -435,7 +435,7 @@ export {
 } from './platform/linux-socket-guard-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
-export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';
+export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, MxcExecutorDistributionError, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';
 export type { MxcExecutorManifest } from './platform/mxc-executor-asset.ts';
 export { hostCheckedMxcExecutor } from './platform/sandbox-executables-host.ts';
 export { KEEPER_EXIT_CODES, KEEPER_JOB_PREFIX } from './process-contract.ts';
