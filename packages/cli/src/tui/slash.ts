@@ -1,5 +1,5 @@
 import type { ExternalEditorPort } from './external-editor.ts';
-import { ModelRefError, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, displayMapOf, isReasoningEffort } from '@momonga/protocol';
+import { ModelRefError, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, canDoJob, displayMapOf, isReasoningEffort, modelJobRefusal } from '@momonga/protocol';
 import type { Mandate, MomongaModelEntry, OutputStyle, PermissionMode, ReasoningEffort } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import { listedModelOf } from '../commands/models.ts';
@@ -7,6 +7,7 @@ import { selectableModes } from '../modes.ts';
 import type { ModeAvailability } from '../modes.ts';
 import type { AutoModeCheckOptions, AutoModeCheckOutcome, AutoModeStatusOptions, AutoModeStatusOutcome } from '../commands/auto-mode.ts';
 import type { DisplayPort } from './commands/theme.ts';
+import type { SessionView } from '../client/views.ts';
 import type { TuiBackend } from './backend.ts';
 import { keyReported, needsReport, sentAsEscape, shownKey } from './keys/table.ts';
 import type { ActionId, KeyContext, KeySpec, KeyTable } from './keys/table.ts';
@@ -57,6 +58,7 @@ export type SlashContext = ModeAvailability & {
   exit(): void;
   setMode(mode: PermissionMode): Promise<void>;
   setModel(model: string, effort?: ReasoningEffort): Promise<void>;
+  showAutoNotice(session: SessionView): void;
   background<T>(label: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
   readonly autoMode: AutoModePort;
   readonly shell: ShellPort;
@@ -71,6 +73,7 @@ export type SlashContext = ModeAvailability & {
   refusedWhileRunning(): boolean;
   status(): readonly string[];
   readonly sessions: SessionsPort;
+  openInspector?(tab?: string): void;
 };
 
 export type SlashSubcommand = {
@@ -263,6 +266,11 @@ export const switchModel = async (args: string, entries: readonly MomongaModelEn
   } catch (error) {
     if (!(error instanceof ModelRefError)) throw error;
     context.info(error.message);
+    return;
+  }
+  const chosenEntry = entries.find((entry) => entry.id === chosen);
+  if (chosenEntry !== undefined && !canDoJob(chosenEntry, 'session')) {
+    context.info(modelJobRefusal(displayMapOf(listingViewsOf(entries)).get(chosen) ?? chosen, 'session'));
     return;
   }
   if (level !== undefined && !acceptedLevelOf(entries, chosen, level, context)) return;

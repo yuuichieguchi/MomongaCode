@@ -4,8 +4,9 @@ import { createOutboundDispatcher, findOutboundError, findProgramOnPath, hostPat
 import { withOutboundNetwork } from '../network.ts';
 import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
+import { isOpaqueEvent } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, TrustItemsView } from '@momonga/protocol';
-import type { AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, Mandate, MemoryView, MomongaModelEntry, MomongaModelList, PermissionMode, RuleAddResponse, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
+import type { AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PermissionMode, RuleAddResponse, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
@@ -41,7 +42,7 @@ import { cachedProgramSearch, copyThroughRoutes, readClipboardThroughRoutes } fr
 import type { ClipboardContent, CopyOutcome } from './screen/clipboard.ts';
 import { readImageAttachment } from '../images.ts';
 import { pendingProjectServerOf } from './project-items.ts';
-import { autoModeConfigured, connectSessionRuntime, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
+import { connectSessionRuntime, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from './screen/file-links.ts';
 import type { FileLinkPlace, FileLinkPorts, FileLinks } from './screen/file-links.ts';
@@ -86,6 +87,7 @@ export type TuiBackend = {
   resumeSession(id: string): Promise<SessionView>;
   continueSession(): Promise<SessionView>;
   sessions(): Promise<readonly SessionSummary[]>;
+  session(): Promise<SessionView>;
   runs(): Promise<readonly RunView[]>;
   toolResult(runId: string, callId: string, offset: number): Promise<ToolResultPage>;
   setMode(mode: PermissionMode): Promise<SessionView>;
@@ -93,7 +95,6 @@ export type TuiBackend = {
   setModel(model: string, effort?: ReasoningEffort): Promise<SessionView>;
   setEffort(effort: ReasoningEffort | null): Promise<SessionView>;
   setOutputStyle?(outputStyle: OutputStyle | null): Promise<SessionView>;
-  autoModeAvailable(): Promise<boolean>;
   startRun(text: string, options?: StartRunOptions): Promise<RunView>;
   compact(instructions?: string): Promise<RunView>;
   follow(runId: string, handlers: FollowHandlers): Promise<RunView>;
@@ -114,8 +115,19 @@ export type TuiBackend = {
   createFromTemplate(kind: TemplateKind, name: string): Promise<CreatedFile>;
   memories(filter?: MemoryFilter): Promise<MemoryView[]>;
   memory(id: string): Promise<MemoryView>;
+  memoryJudgement(memoryId: string): Promise<MemoryJudgementView>;
+  memoryJudgements(project: string): Promise<MemoryJudgementView[]>;
+  markMemoryJudgementsShown(memoryIds: readonly string[]): Promise<void>;
+  editMemory(id: string, text: string): Promise<MemoryView>;
+  acceptMemory(id: string): Promise<MemoryView>;
+  rejectMemory(id: string): Promise<MemoryView>;
+  restoreMemory(id: string): Promise<MemoryView>;
   deleteMemory(id: string): Promise<void>;
   memoryHistory(id: string): Promise<MemoryView[]>;
+  inspector(): Promise<InspectorSnapshot>;
+  inspectorExcludeContextItem(request: InspectorContextExcludeRequest): Promise<InspectorSnapshot>;
+  inspectorControlMemory(request: InspectorMemoryControlRequest): Promise<InspectorSnapshot>;
+  inspectorSearchMemories(query: string): Promise<InspectorMemoryRetrievalTrace>;
   rules(): Promise<GoverningFactView[]>;
   addRule(request: AddRuleRequest): Promise<RuleAddResponse>;
   retireRule(id: string): Promise<GoverningFactView>;
@@ -300,6 +312,7 @@ export const createTuiBackend = (
     resumeSession: async (id) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options)),
     continueSession: async () => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options)),
     sessions: () => listedSessions(runtime(), ports.cwd, session?.id, closing.signal),
+    session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
     toolResult: (runId, callId, offset) => runtime().toolResult(runId, callId, offset),
     setMode: async (mode) => {
@@ -319,7 +332,6 @@ export const createTuiBackend = (
       session = await runtime().setOutputStyle(current().id, outputStyle);
       return session;
     },
-    autoModeAvailable: () => autoModeConfigured(ports, closing.signal),
     startRun: async (text, runOptions = {}) => (await runtime().createRun(current().id, text, { history: 'inherit', ...runBoundsOf(options), ...runOptions })).run,
     compact: (instructions) => runtime().compact(current().id, instructions),
     follow: async (runId, handlers) =>
@@ -346,7 +358,7 @@ export const createTuiBackend = (
       withdraw: (id) => runtime().inboxWithdraw(id),
       list: () => runtime().inboxList(current().id),
       successor: (runId) => runtime().runSuccessor(runId),
-      follow: async (sessionId, after, changed, signal) =>
+      follow: async (sessionId, after, handlers, signal) =>
         followSession({
           client: runtime(),
           clock: ports.clock,
@@ -355,8 +367,10 @@ export const createTuiBackend = (
           after,
           reconnectBoundMs: await daemonReadyBoundMs(ports, onNotice),
           restoreConnection: restoreDaemon(ports, paths, onNewer),
+          onOpen: handlers.opened,
           onEvent: (frame) => {
-            if (frame.data.type === 'inbox.changed') changed();
+            if (frame.data.type === 'inbox.changed') handlers.changed();
+            if (!isOpaqueEvent(frame.data) && frame.data.type === 'memory.judged') handlers.memoryJudged(frame.data.memoryId);
           },
           onDaemonStopping: () => undefined,
           signal,
@@ -432,8 +446,19 @@ export const createTuiBackend = (
     createFromTemplate: (kind, name) => createFromTemplate(ports.files, paths.home, kind, name),
     memories: (filter) => runtime().memories(filter),
     memory: (id) => runtime().memory(id),
+    memoryJudgement: (memoryId) => runtime().memoryJudgement(memoryId),
+    memoryJudgements: (project) => runtime().memoryJudgements(project),
+    markMemoryJudgementsShown: (memoryIds) => runtime().markMemoryJudgementsShown(memoryIds),
+    editMemory: (id, text) => runtime().editMemory(id, { text }),
+    acceptMemory: (id) => runtime().acceptMemory(id),
+    rejectMemory: (id) => runtime().rejectMemory(id),
+    restoreMemory: (id) => runtime().restoreMemory(id),
     deleteMemory: (id) => runtime().deleteMemory(id),
     memoryHistory: (id) => runtime().memoryHistory(id),
+    inspector: () => runtime().inspector(current().id),
+    inspectorExcludeContextItem: (request) => runtime().inspectorExcludeContextItem(current().id, request),
+    inspectorControlMemory: (request) => runtime().inspectorControlMemory(current().id, request),
+    inspectorSearchMemories: (query) => runtime().inspectorSearchMemories(current().id, { query }),
     rules: () => runtime().rules(current().cwd),
     addRule: (request) => runtime().addRule(request),
     retireRule: (id) => runtime().retireRule(id),

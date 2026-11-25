@@ -1,9 +1,13 @@
-import { durationText, editModelsSettings } from '@momonga/config';
-import type { TargetBilling } from '@momonga/protocol';
+import { INHERITED_CLASSIFIER, durationText, editModelsSettings, writeMemoryAutoReview } from '@momonga/config';
+import type { ModelsEditResult } from '@momonga/config';
+import { isRecord } from '@momonga/foundation';
+import { modelsForJob } from '@momonga/protocol';
+import type { ModelJob, TargetBilling } from '@momonga/protocol';
+import type { MemoryAutoReviewState } from '../../memory/format.ts';
 import { SEPARATOR, START_MARK, billingRows, displayIn, fallbackRows, proposeForm, roleRows } from '../../commands/models.ts';
 import type { ModelsEdit, ModelsProposal } from '../../commands/models.ts';
 import { chosenOf, chosenThen, confirmAndWrite, confirmedBy, openEdit, proposeAndWrite, refusedSentence } from './context.ts';
-import type { ModelsFlowContext, Opened } from './context.ts';
+import type { ModelsFlowContext, Opened, WriteOptions } from './context.ts';
 import {
   BILLING_TITLE,
   EVERY_MODEL_ROW,
@@ -13,7 +17,10 @@ import {
   FIRST_MODEL_ROW,
   FORBID_ROW,
   MINUTES_PROBLEM,
+  MEMORY_REVIEW_MODEL_TITLE,
+  MEMORY_REVIEW_ROW,
   MINUTES_PROMPT,
+  NOT_SET,
   ROLE_ROWS,
   ROLE_TITLE,
   SAVING_PHASE,
@@ -29,12 +36,13 @@ import {
 
 const CHAIN_ARROW = ' → ';
 
-const canonsOf = (edit: ModelsEdit): string[] => edit.resolved.views.map((view) => view.canon);
+const canonsOf = (edit: ModelsEdit, job?: ModelJob): string[] =>
+  (job === undefined ? edit.resolved.views : modelsForJob(edit.resolved.views, job)).map((view) => view.canon);
 
 export const runStartFlow = async (context: ModelsFlowContext): Promise<boolean> => {
   const opened = await openEdit(context);
   const { edit } = opened;
-  const canons = canonsOf(edit);
+  const canons = canonsOf(edit, 'start');
   const rows = [...canons.map((canon) => ({ label: `${displayIn(edit, canon)}${canon === edit.resolved.start ? `${SEPARATOR}${START_MARK}` : ''}` })), { label: FIRST_MODEL_ROW }];
   const acted = await chosenThen(context, { title: START_TITLE, rows }, async (index) => {
     const canon = canons[index];
@@ -76,7 +84,7 @@ const withBillingChange = async (context: ModelsFlowContext, edit: ModelsEdit, a
 
 const addFallback = async (context: ModelsFlowContext, opened: Opened): Promise<void> => {
   const { edit, host } = opened;
-  const offered = canonsOf(edit).filter((canon) => !edit.resolved.fallback.includes(canon));
+  const offered = canonsOf(edit, 'fallback').filter((canon) => !edit.resolved.fallback.includes(canon));
   await chosenThen(context, { title: FALLBACK_ADD_ROW, rows: offered.map((canon) => ({ label: displayIn(edit, canon) })) }, async (index) => {
     const added = offered[index];
     if (added === undefined) return;
@@ -141,12 +149,15 @@ export const runBillingFlow = async (context: ModelsFlowContext): Promise<void> 
 
 type Job = (typeof ROLE_ROWS)[number]['job'];
 
-export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened, job: Job, label: string): Promise<boolean> => {
+const sessionModelChoice = (opened: Opened, context: ModelsFlowContext, job: Job, options?: WriteOptions): Promise<ModelsEditResult | undefined> =>
+  job === 'classifier' ? proposeAndWrite(opened, context, 'role set', { args: [job, INHERITED_CLASSIFIER], options: {} }, options) : proposeAndWrite(opened, context, 'role clear', { args: [job], options: {} }, options);
+
+export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened, job: Job, label: string, options?: WriteOptions): Promise<boolean> => {
   const { edit } = opened;
-  const canons = canonsOf(edit);
+  const canons = canonsOf(edit, job);
   const acted = await chosenThen(context, { title: label, rows: [...canons.map((canon) => ({ label: displayIn(edit, canon) })), { label: SESSION_MODEL_ROW }] }, async (index) => {
     const canon = canons[index];
-    const written = canon === undefined ? await proposeAndWrite(opened, context, 'role clear', { args: [job], options: {} }) : await proposeAndWrite(opened, context, 'role set', { args: [job, canon], options: {} });
+    const written = canon === undefined ? await sessionModelChoice(opened, context, job, options) : await proposeAndWrite(opened, context, 'role set', { args: [job, canon], options: {} }, options);
     return written !== undefined;
   });
   return acted?.value === true;
@@ -155,18 +166,76 @@ export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened
 export const runRoleFlow = async (context: ModelsFlowContext): Promise<void> => {
   for (;;) {
     const opened = await openEdit(context);
-    const acted = await chosenThen(context, { title: ROLE_TITLE, rows: roleRows(opened.edit).map((label) => ({ label })) }, async (index) => {
+    const acted = await chosenThen(context, { title: ROLE_TITLE, rows: [...roleRows(opened.edit), memoryReviewRow(opened.edit)].map((label) => ({ label })) }, async (index) => {
       const row = ROLE_ROWS[index];
       if (row !== undefined) await chooseRoleModel(context, opened, row.job, row.label);
+      else await runMemoryReviewModelFlow(context, opened);
     });
     if (acted === undefined) return;
   }
 };
 
-export const runClassifierFlow = async (context: ModelsFlowContext): Promise<void> => {
+export const runClassifierFlow = async (context: ModelsFlowContext): Promise<boolean> => {
   const row = ROLE_ROWS.find((candidate) => candidate.job === 'classifier');
   if (row === undefined) throw new TypeError('the roles hold no classifier row');
-  await chooseRoleModel(context, await openEdit(context), row.job, row.label);
+  return chooseRoleModel(context, await openEdit(context), row.job, row.label, { closeOnConfirm: true });
+};
+
+export const memoryReviewStateOf = (edit: ModelsEdit): MemoryAutoReviewState => {
+  const memory = edit.document['memory'];
+  const model = isRecord(memory) ? memory['autoReviewModel'] : undefined;
+  return { on: isRecord(memory) && memory['autoReview'] === true, model: edit.resolved.memoryReviewModel ?? (typeof model === 'string' ? model : undefined) };
+};
+
+export const sessionModelOf = (model: string | undefined): string | undefined => (model === '' ? undefined : model);
+
+const memoryReviewRow = (edit: ModelsEdit): string => {
+  const { model } = memoryReviewStateOf(edit);
+  return `${MEMORY_REVIEW_ROW}${SEPARATOR}${model === undefined ? NOT_SET : displayIn(edit, model)}`;
+};
+
+const chooseMemoryReviewModel = async (context: ModelsFlowContext, { edit }: Opened): Promise<string | undefined> => {
+  const canons = canonsOf(edit);
+  const { model } = memoryReviewStateOf(edit);
+  const index = await chosenOf(context, { title: MEMORY_REVIEW_MODEL_TITLE, rows: canons.map((canon) => ({ label: displayIn(edit, canon) })), initial: Math.max(0, canons.findIndex((canon) => canon === model)) });
+  return index === undefined ? undefined : canons[index];
+};
+
+export type MemoryReviewSave = <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+
+export const savingIn =
+  (context: ModelsFlowContext): MemoryReviewSave =>
+  (work) =>
+    context.wait(SAVING_PHASE, work);
+
+const writeMemoryReviewModel = ({ host }: Opened, model: string, signal: AbortSignal): Promise<ModelsEditResult> => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: host.lock(), signal });
+
+const writeMemoryReviewSwitch = ({ host }: Opened, value: boolean, signal: AbortSignal): Promise<void> => writeMemoryAutoReview(host.home, host.settingsFile, value, { lock: host.lock(), signal });
+
+export const runMemoryReviewModelFlow = async (context: ModelsFlowContext, opened: Opened, options?: WriteOptions): Promise<void> => {
+  const model = await chooseMemoryReviewModel(context, opened);
+  if (model === undefined) return;
+  if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
+  const written = await refusedSentence(context, () => savingIn(context)((signal) => writeMemoryReviewModel(opened, model, signal)));
+  if (written !== undefined) context.info(written.value.summaries.join('\n'));
+};
+
+export const setMemoryAutoReview = async (context: ModelsFlowContext, save: MemoryReviewSave, opened: Opened, on: boolean, options?: WriteOptions): Promise<MemoryAutoReviewState | undefined> => {
+  const current = memoryReviewStateOf(opened.edit).model;
+  if (!on) {
+    await save((signal) => writeMemoryReviewSwitch(opened, false, signal));
+    return { on, model: current };
+  }
+  const model = current ?? sessionModelOf(context.model) ?? (await chooseMemoryReviewModel(context, opened));
+  if (model === undefined) return undefined;
+  if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
+  const written = await refusedSentence(context, () =>
+    save(async (signal) => {
+      if (current === undefined) await writeMemoryReviewModel(opened, model, signal);
+      await writeMemoryReviewSwitch(opened, true, signal);
+    }),
+  );
+  return written === undefined ? undefined : { on, model };
 };
 
 const WHOLE_MINUTES = /^[1-9]\d*$/;

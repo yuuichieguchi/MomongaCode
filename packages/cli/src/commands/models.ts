@@ -1,5 +1,5 @@
 import { nodeFileSystemSync, systemRandom } from '@momonga/foundation';
-import { ConfigError, ModelsEditRefused, resolvedBillingOf, durationText, editModelsSettings, emptyUserModels, fieldLabel, fieldValueText, loadUserModels, loadUserSettings, planModelsEdit, providerNameOf, registeredServer, serverKindOf, modelNamingOf, serverNameFromCommand, serverRegistryOf, settableFieldPath } from '@momonga/config';
+import { ConfigError, INHERITED_CLASSIFIER, ModelsEditRefused, resolvedBillingOf, durationText, editModelsSettings, emptyUserModels, fieldLabel, fieldValueText, isServerListable, loadUserModels, loadUserSettings, planModelsEdit, providerNameOf, registeredServer, serverKindOf, modelNamingOf, serverNameFromCommand, serverRegistryOf, settableFieldPath } from '@momonga/config';
 import type { ConnectionDraft, ModelEntry, ModelsEditPlan, ModelsEditPorts, ModelsOperation, ModelsOperations, ModelsReference, ProviderNameInput, ResolvedModels } from '@momonga/config';
 import { EXIT_FAILURE, EXIT_USAGE, currentSocketResolver, isRecord, parseOutsideJson, resolveLayoutLocks, layoutProcessInspector } from '@momonga/foundation';
 import type { MomongaPaths, OutboundFetch, KernelLockMechanism } from '@momonga/foundation';
@@ -193,8 +193,11 @@ export const offeredServers = (found: readonly LocalServerDetection[]): Detected
 
 export const notListedOf = async (shell: ModelsHost, resolved: ResolvedModels): Promise<ReadonlySet<string>> => {
   const configured = [...resolved.models.values()];
+  const listableProviders = new Set(resolved.connections.filter((connection) => isServerListable(connection.adapter)).map((connection) => connection.provider));
   const asked = await Promise.all(
-    [...addressesOf(resolved)].map(async ([provider, address]) => {
+    [...addressesOf(resolved)]
+      .filter(([provider]) => listableProviders.has(provider))
+      .map(async ([provider, address]) => {
       const answered = (await shell.detect({ candidates: [], typed: [address], signal: shell.interrupt })).filter(isLocalServer);
       if (answered.length === 0) return [];
       const listed = new Set(answered.flatMap((server) => server.models.map((model) => model.id)));
@@ -419,6 +422,8 @@ const referenceWordOf = (reference: ModelsReference): string => {
       return JOB_WORDS[reference.job ?? ''] ?? String(reference.job);
     case 'classifier':
       return 'the auto-mode classifier';
+    case 'memoryReview':
+      return 'memory auto review';
     case 'billing':
       return 'a billing rule';
   }
@@ -688,6 +693,9 @@ const proposeRoleSet = async (_shell: ModelsHost, edit: ModelsEdit, input: FormI
   const job = argument(input, 0);
   const text = argument(input, 1);
   roleOperationOf(job, null);
+  if (job === CLASSIFIER_JOB && text === INHERITED_CLASSIFIER) {
+    return { operations: [roleOperationOf(job, INHERITED_CLASSIFIER)], confirm: () => `Use ${SESSION_MODEL_TEXT} for ${JOB_WORDS[job]}?` };
+  }
   const model = canonOfTyped(edit, text);
   return { operations: [roleOperationOf(job, model)], confirm: () => `Use ${displayIn(edit, model)} for ${JOB_WORDS[job]}?` };
 };

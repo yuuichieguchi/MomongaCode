@@ -24,7 +24,7 @@ export { INIT_INSTRUCTION } from './prompts/init.ts';
 export { checkProposalOf } from './worker/check-proposal.ts';
 export type { CheckProposal } from './worker/check-proposal.ts';
 export { NO_CHECK_DECLARED_CODE } from './worker/verification-step.ts';
-export { AUTO_CLASSIFIER_CODE } from './worker/auto-classifier.ts';
+export { AUTO_CLASSIFIER_CODE, CLASSIFIER_CHOICE_QUESTIONS } from './worker/auto-classifier.ts';
 export type { SystemPromptContext } from './system-prompt.ts';
 export { createWorker } from './worker/worker.ts';
 export type { Worker, WorkerBlobs, WorkerDefaults, WorkerErrorContext, WorkerOptions, WorkerWake } from './worker/types.ts';
@@ -69,6 +69,8 @@ export {
 } from './service/index.ts';
 export type {
   ApprovalSweeperOptions,
+  InspectorRouteDeps,
+  InspectorRouteStore,
   MemorySweeperOptions,
   RunAppDeps,
   RunNotifier,
@@ -78,7 +80,11 @@ export type {
   SearchSweeperOptions,
   ServiceTimers,
   SessionCreateSettings,
+  SessionInspectorOverrides,
+  SessionInspectorReadState,
+  SessionInspectorState,
 } from './service/index.ts';
+export { createSessionInspectorState, registerInspectorRoutes } from './service/index.ts';
 export { GATEWAY_UNAVAILABLE_CODE, GatewayRequestError, MODEL_NOT_FOUND_CODE, ModelUnlistedError, createGatewayClient, gatewayListingOf, gatewayModelIn, isGatewayNeverReached, isGenerationRetiredRefusal, isModelNotFound } from './gateway-client.ts';
 export type { GatewayChainMember, GatewayClient, GatewayClientOptions, GatewayListing, GatewayModel, GatewayRequestErrorFields, ListedChainMember, ListedGatewayModel } from './gateway-client.ts';
 export { createTracerPort, fixedTracers } from './tracer.ts';

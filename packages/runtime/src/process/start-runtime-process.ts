@@ -68,7 +68,9 @@ import type { DaemonCurrentFrame } from '@momonga/protocol';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
 import { startMemorySweeper } from '../service/memory-sweeper.ts';
 import { createRunService } from '../service/service.ts';
+import { createSessionInspectorState } from '../service/session-inspector-state.ts';
 import { createReflector } from '../memory/reflection.ts';
+import { createMemoryJudge } from '../memory/judge.ts';
 import { createMemoryUpkeepSchedule } from '../memory/upkeep-schedule.ts';
 import { DAY_MS } from '@momonga/memory';
 import { createRecordViews } from '../memory/views.ts';
@@ -670,7 +672,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         owners: runtime.owners,
         onWarning,
       });
-      const memories = createMemoryPort({ platform, store, settings: composition.settings, evidenceRun: evidenceRunFor });
+      const memories = createMemoryPort({ platform, store, settings: composition.settings, evidenceRun: evidenceRunFor, clock });
       const history = createHistoryPort({ store, settings: composition.settings, clock, home: canonicalHome, redactor, enforcement: () => sandboxes.current().ruleEnforcement });
       const governance = createGovernancePort({ store, settings: composition.settings });
       const agents = createAgentsPort({
@@ -745,12 +747,14 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       onRetryFailure: report,
     };
     const mandateVerification = mandateRunVerification(verificationSources);
+    const inspectorState = createSessionInspectorState(clock);
     const runService = await step('service', () =>
       createRunService({
         ...(signal === undefined ? {} : { startSignal: signal }),
         store,
         clock,
         redactor,
+        inspectorState,
         home: canonicalHome,
         lock: kernelLock,
         version,
@@ -791,6 +795,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           return admittedSettings;
         },
         sessionReadSettings: settingsComposition.sessionReadSettings,
+        autoModeKey: settingsComposition.autoModeKey,
         skills: skillsPort,
         agents: agentsPort,
         permissionRules: (session, requestSignal) => permissionRulesFor({ store, settings: settingsComposition.settings, clock, home: canonicalHome }, session, requestSignal),
@@ -886,6 +891,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           random: Math.random,
           platform,
           timers,
+          inspectorState,
           defaults: RUNTIME_DEFAULTS.limits,
           home: canonicalHome,
           blobs: store.blobs,
@@ -925,19 +931,36 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
 
     await step('timers', async () => {
       const memoryViews = createRecordViews({ store, evidenceRun: evidenceRunFor });
+      const isIdle = (): boolean => phase === 'running' && rolePort.current() === 'serving' && !store.hasActiveRun();
       const reflector = createReflector({
         store,
         gateway: gatewayClient,
         settings: settingsComposition.settings,
         clock,
         role: rolePort,
-        isIdle: () => phase === 'running' && rolePort.current() === 'serving' && !store.hasActiveRun(),
+        isIdle,
         evidenceRun: evidenceRunFor,
         platform,
         maxAttempts: STORE_MAX_ATTEMPTS,
         attemptTimeoutMs: RUNTIME_DEFAULTS.runTimeoutMs,
         timers,
         random: Math.random,
+        defaults: RUNTIME_DEFAULTS.limits,
+      });
+      const memoryJudge = createMemoryJudge({
+        store,
+        gateway: gatewayClient,
+        settings: settingsComposition.settings,
+        clock,
+        role: rolePort,
+        isIdle,
+        openSessionIds: () => notifier.watchedSessionIds(),
+        autoReview: () => {
+          const { autoReview, autoReviewModel } = settingsComposition.takeUserSnapshot().settings.memory;
+          return { enabled: autoReview, model: autoReviewModel };
+        },
+        timers,
+        attemptTimeoutMs: RUNTIME_DEFAULTS.runTimeoutMs,
         defaults: RUNTIME_DEFAULTS.limits,
       });
       const upkeepSchedule = createMemoryUpkeepSchedule({
@@ -978,6 +1001,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
                 intervalMs: SWEEP_INTERVAL_MS,
                 upkeep: (sweepSignal) => upkeepSchedule.tick(sweepSignal),
                 reflect: (sweepSignal) => reflector.runOne(sweepSignal),
+                judge: (sweepSignal) => memoryJudge.runOne(sweepSignal),
                 onError: report,
               });
               return { stop: () => sweeper.close() };

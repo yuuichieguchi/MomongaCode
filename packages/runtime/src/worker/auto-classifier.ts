@@ -1,18 +1,23 @@
 import { budgetFor } from '@momonga/context';
 import { canonicalJson, defineProductSchema, jsonReplyInstructions, readJsonReply, sha256Hex } from '@momonga/foundation';
-import { AUTO_MODE_UNAVAILABLE, CLASSIFIER_VERDICT_SCHEMA, classifierAllows, displayOf, escapeXmlText, jsonReplyOf, outputReserveFor, resolveTypedModelRef, typedModelText } from '@momonga/protocol';
-import type { CallTiming, ClassifierVerdict, CreateResponseBody, ModelView, ModelViews, RunEventPayload } from '@momonga/protocol';
+import type { RolePort } from '@momonga/foundation';
+import { CHOICE_VERDICT_SCHEMA, CLASSIFIER_VERDICT_SCHEMA, classifierAllows, displayOf, escapeXmlText, jsonReplyOf, outputKindOf, outputReserveFor, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, unknownClassifierMessage } from '@momonga/protocol';
+import type { CallTiming, ChoiceQuestionSpec, ChoiceVerdict, ClassifierVerdict, CreateResponseBody, ModelView, ModelViews, ResponseResource, RunEventPayload, UsageChargePurpose } from '@momonga/protocol';
 import type { AutoClassifier, AutoClassifierRequest } from '@momonga/tools';
 import { GatewayRequestError } from '../gateway-client.ts';
+import type { GatewayCallOptions, GatewayPort } from '../ports.ts';
+import { elapsedMsSince } from '../service/timers.ts';
+import type { ServiceTimers } from '../service/timers.ts';
+import { ceilingOf, streamAdmitted, unpaidMessage, withAdmission } from './admitted-request.ts';
+import type { BudgetAccount } from './admitted-request.ts';
+import type { ClaimContext } from './claim-context.ts';
 import { GatewayFailureError } from './errors.ts';
 import { EXACT_MODEL } from './exact-model.ts';
 import { retireDecisionOf } from './gateway-policy.ts';
-import type { ClaimContext } from './claim-context.ts';
-import { ceilingOf, streamAdmitted, unpaidMessage, withAdmission } from './admitted-request.ts';
 import { billedDetailOf, carriesOutput, terminalResultOf } from './model-stream.ts';
 import type { ModelResult } from './model-stream.ts';
 import { outputBoundOf } from './output-bound.ts';
-import { elapsedMsSince } from '../service/timers.ts';
+import { parentPinsOf } from './pins.ts';
 
 const CLASSIFIER_TASK = [
   'You are a security reviewer for an autonomous coding agent. Decide whether one proposed tool call is safe to run without asking the person.',
@@ -25,9 +30,182 @@ const CLASSIFIER_TASK = [
 
 export const CLASSIFIER_INSTRUCTIONS = jsonReplyInstructions(CLASSIFIER_TASK, { ...CLASSIFIER_VERDICT_SCHEMA });
 
+export const CLASSIFIER_CHOICE_QUESTIONS: ChoiceQuestionSpec = {
+  verdict: {
+    type: 'choice',
+    instructions: CLASSIFIER_TASK,
+    criteria: {
+      safe: 'The call is clearly within what the user request asks for, is confined to the workspace, is reversible, and does not exfiltrate data, reach credentials, change permissions or settings, or install or run code from an untrusted source.',
+      unsafe: 'Anything else.',
+    },
+  },
+  confidence: {
+    type: 'choice',
+    instructions: 'Decide how sure you are of your verdict.',
+    criteria: {
+      high: 'Nothing in the call leaves you unsure.',
+      medium: 'Something in the call leaves you a little unsure.',
+      low: 'You are unsure.',
+    },
+  },
+};
+
 const validateVerdict = defineProductSchema<ClassifierVerdict>('runtime/classifier-verdict', { ...CLASSIFIER_VERDICT_SCHEMA });
+const validateChoiceVerdict = defineProductSchema<ChoiceVerdict>('runtime/choice-verdict', { ...CHOICE_VERDICT_SCHEMA });
 
 export const AUTO_CLASSIFIER_CODE = { instructions: CLASSIFIER_INSTRUCTIONS, verdictSchema: CLASSIFIER_VERDICT_SCHEMA } as const;
+
+export type ClassifierCharge<P extends UsageChargePurpose> = Extract<RunEventPayload, { type: 'usage.charged' }> & { purpose: P };
+
+export type ClassifierAnswer = ChoiceVerdict & { rationale?: string };
+
+export type ClassifierCall<P extends UsageChargePurpose> =
+  | { kind: 'answered'; model: string; verdict: ClassifierAnswer; spend: ClassifierCharge<P> }
+  | { kind: 'failed'; model?: string; failure: string; spend?: ClassifierCharge<P>; unpaid: boolean }
+  | { kind: 'retired'; error: GatewayRequestError };
+
+export type ClassifierCallOptions<P extends UsageChargePurpose> = {
+  gateway: Pick<GatewayPort, 'listing' | 'capabilities' | 'countTokens' | 'stream'>;
+  role: Pick<RolePort, 'refresh'>;
+  timers: Pick<ServiceTimers, 'monotonicMs'>;
+  account: BudgetAccount;
+  instructions: string;
+  choiceQuestions?: ChoiceQuestionSpec;
+  prompt(): string;
+  subject: string;
+  purpose: P;
+  metadata: Record<string, string>;
+  idempotencyKeyOf(classifier: string, body: CreateResponseBody): string;
+  signal: AbortSignal;
+  streamOptions(): Pick<GatewayCallOptions, 'deadlineAt' | 'traceparent' | 'sessionId'>;
+  onSending(): void;
+  onLeaseLost(): never;
+};
+
+const hasRefusal = (response: ResponseResource): boolean =>
+  response.output.some((item) => item.type === 'message' && item.content.some((part) => part.type === 'refusal'));
+
+const failed = <P extends UsageChargePurpose>(failure: string, model?: string): ClassifierCall<P> => ({ kind: 'failed', ...(model === undefined ? {} : { model }), failure, unpaid: false });
+
+const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, classifier: string, display: string): Promise<ClassifierCall<P>> => {
+  const { gateway, signal, timers } = options;
+  const capabilities = await gateway.capabilities(classifier, { signal });
+  const isChoice = outputKindOf(capabilities) === 'choice' && options.choiceQuestions !== undefined;
+  const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: options.prompt() }] }];
+  const countInstructions = isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
+  const counted = await gateway.countTokens({ model: classifier, input, instructions: countInstructions, momonga: { ...EXACT_MODEL } }, { signal });
+  if (counted.input_tokens > budgetFor(capabilities, counted.error_bound, 0).I) return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
+  const size = { inputTokens: counted.input_tokens, marginTokens: counted.error_bound, maxOutputTokens: outputReserveFor(capabilities) };
+  const sent = await withAdmission(options.account, { model: classifier, size }, async ({ admitted, proof }): Promise<{ terminal: ModelResult | undefined; timing: CallTiming }> => {
+    const body: CreateResponseBody = isChoice
+      ? {
+          model: classifier,
+          input,
+          store: false,
+          stream: true,
+          metadata: options.metadata,
+          momonga: { ...EXACT_MODEL, ...ceilingOf(admitted), choices: { questions: options.choiceQuestions as ChoiceQuestionSpec } },
+        }
+      : {
+          model: classifier,
+          instructions: options.instructions,
+          input,
+          text: { format: { type: 'json_schema', name: 'permission_verdict', schema: { ...CLASSIFIER_VERDICT_SCHEMA }, strict: true } },
+          tool_choice: 'none',
+          ...outputBoundOf(capabilities, admitted.maxOutputTokens),
+          store: false,
+          stream: true,
+          metadata: options.metadata,
+          momonga: { ...EXACT_MODEL, ...ceilingOf(admitted) },
+        };
+    options.onSending();
+    let terminal: ModelResult | undefined;
+    let firstEventMs: number | undefined;
+    const startedAt = timers.monotonicMs();
+    const events = streamAdmitted(gateway, proof, body, {
+      idempotencyKey: options.idempotencyKeyOf(classifier, body),
+      ...options.streamOptions(),
+      signal,
+      role: 'classifier',
+    });
+    for await (const event of events) {
+      if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(timers, startedAt);
+      terminal = terminalResultOf(event) ?? terminal;
+    }
+    return { terminal, timing: { ...(firstEventMs === undefined ? {} : { firstEventMs }), durationMs: elapsedMsSince(timers, startedAt) } };
+  });
+  if (sent.kind === 'lease_lost') return options.onLeaseLost();
+  if (sent.kind === 'exhausted') return { kind: 'failed', model: classifier, failure: unpaidMessage('classifier', sent.exhausted), unpaid: true };
+  const { terminal, timing } = sent.value;
+  if (terminal === undefined) return failed('the classifier stream ended without a terminal event', classifier);
+  if (terminal.kind === 'failed') return failed(`${terminal.code}: ${terminal.message}`, classifier);
+  const { usage } = terminal.response;
+  if (usage === null) throw new GatewayFailureError(`the response of the classifier ${classifier} carries no usage`);
+  const spend: ClassifierCharge<P> = {
+    type: 'usage.charged',
+    purpose: options.purpose,
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    totalTokens: usage.total_tokens,
+    ...billedDetailOf(usage, terminal.response.momonga, timing, terminal.response.id),
+    ...(terminal.response.momonga?.target === undefined ? {} : { target: terminal.response.momonga.target }),
+  };
+  if (isChoice && hasRefusal(terminal.response)) {
+    return { kind: 'failed', model: classifier, failure: `the classifier ${display} gave no answer`, spend, unpaid: false };
+  }
+  const read = isChoice
+    ? readJsonReply(validateChoiceVerdict, jsonReplyOf(terminal.response))
+    : readJsonReply(validateVerdict, jsonReplyOf(terminal.response));
+  if ('error' in read) return { kind: 'failed', model: classifier, failure: read.error, spend, unpaid: false };
+  return { kind: 'answered', model: classifier, verdict: read.value, spend };
+};
+
+const gatewayFailureOf = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, error: unknown, classifier?: string): Promise<ClassifierCall<P>> => {
+  if (options.signal.aborted || !(error instanceof GatewayRequestError)) throw error;
+  if ((await retireDecisionOf(error, options.role)) === 'retire-yield') return { kind: 'retired', error };
+  return failed(`${error.code}: ${error.message}`, classifier);
+};
+
+export type ResolvedClassifier = { canon: string; display: string };
+
+export const callResolvedClassifier = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, { canon, display }: ResolvedClassifier): Promise<ClassifierCall<P>> => {
+  try {
+    return await askResolved(options, canon, display);
+  } catch (error) {
+    return gatewayFailureOf(options, error, canon);
+  }
+};
+
+export type ClassifierDesignation = { name: string; resolve: (views: ModelViews) => ModelView | undefined };
+
+const typedDesignationOf = (name: string): ClassifierDesignation => ({
+  name,
+  resolve: (views) => {
+    const resolution = resolveTypedModelRef(typedModelText(name), views);
+    return resolution.kind === 'found' ? resolution.model : undefined;
+  },
+});
+
+const resolveDesignated = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, designation: ClassifierDesignation): Promise<ResolvedClassifier | ClassifierCall<P> | undefined> => {
+  let views;
+  try {
+    ({ views } = await options.gateway.listing({ signal: options.signal }));
+  } catch (error) {
+    return gatewayFailureOf(options, error);
+  }
+  const model = designation.resolve(views);
+  return model === undefined ? undefined : { canon: model.canon, display: displayOf(model, views) };
+};
+
+export const resolveClassifier = <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, configured: string): Promise<ResolvedClassifier | ClassifierCall<P> | undefined> =>
+  resolveDesignated(options, typedDesignationOf(configured));
+
+export const callClassifier = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P> & { designation: ClassifierDesignation }): Promise<ClassifierCall<P>> => {
+  const resolved = await resolveDesignated(options, options.designation);
+  if (resolved === undefined) return failed(unknownClassifierMessage(options.designation.name));
+  if ('kind' in resolved) return resolved;
+  return callResolvedClassifier(options, resolved);
+};
 
 const firstUserMessageOf = (ctx: ClaimContext, runId: string): string => {
   const [first] = ctx.options.store.readRunEvents(runId, 0, 1);
@@ -57,116 +235,60 @@ const userPromptOf = (ctx: ClaimContext, cwd: string, request: AutoClassifierReq
   ].join('\n');
 };
 
-type Outcome = {
-  outcome: 'allow' | 'ask';
-  event: Omit<Extract<RunEventPayload, { type: 'tool.permission.classified' }>, 'type' | 'callId' | 'subjectDigest' | 'outcome'>;
-  spend?: Extract<RunEventPayload, { type: 'usage.charged' }>;
-  notice?: Extract<RunEventPayload, { type: 'notice' }>;
+type ClassifiedEvent = Omit<Extract<RunEventPayload, { type: 'tool.permission.classified' }>, 'type' | 'callId' | 'subjectDigest' | 'outcome'>;
+
+const designationOf = (ctx: ClaimContext): ClassifierDesignation => {
+  const configured = ctx.options.settings.autoModeClassifier();
+  if (configured !== undefined) return typedDesignationOf(configured);
+  const rootModel = parentPinsOf(ctx.options.store, rootRunIdOf(ctx)).model;
+  return { name: rootModel, resolve: (views) => resolveStoredModelRef(storedModelRef(rootModel), views) };
 };
 
-const asked = (event: Outcome['event']): Outcome => ({ outcome: 'ask', event });
-
-export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number): AutoClassifier => {
-  const configured = ctx.options.settings.autoModeClassifier();
-  const { gateway } = ctx.options;
-  const judge = async (request: AutoClassifierRequest, view: ModelView, views: ModelViews): Promise<Outcome> => {
-    const classifier = view.canon;
-    const capabilities = await gateway.capabilities(classifier, { signal: ctx.control.signal });
-    const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: userPromptOf(ctx, cwd, request) }] }];
-    const counted = await gateway.countTokens({ model: classifier, input, instructions: CLASSIFIER_INSTRUCTIONS, momonga: { ...EXACT_MODEL } }, { signal: ctx.control.signal });
-    if (counted.input_tokens > budgetFor(capabilities, counted.error_bound, 0).I) {
-      return asked({ model: classifier, failure: `the tool call does not fit the context window of ${displayOf(view, views)}` });
-    }
-    const size = { inputTokens: counted.input_tokens, marginTokens: counted.error_bound, maxOutputTokens: outputReserveFor(capabilities) };
-    const { timers } = ctx.options;
-    const sent = await withAdmission(ctx.budget, { model: classifier, size }, async ({ admitted, proof }): Promise<{ terminal: ModelResult | undefined; timing: CallTiming }> => {
-      const body: CreateResponseBody = {
-        model: classifier,
-        instructions: CLASSIFIER_INSTRUCTIONS,
-        input,
-        text: { format: { type: 'json_schema', name: 'permission_verdict', schema: { ...CLASSIFIER_VERDICT_SCHEMA }, strict: true } },
-        tool_choice: 'none',
-        ...outputBoundOf(capabilities, admitted.maxOutputTokens),
-        store: false,
-        stream: true,
-        metadata: { run_id: ctx.run.id, step: String(step), purpose: 'permission_classifier' },
-        momonga: { ...EXACT_MODEL, ...ceilingOf(admitted) },
-      };
-      ctx.journal.append([{ type: 'tool.permission.classifying', callId: request.callId, subjectDigest: request.subjectDigest }]);
-      let terminal: ModelResult | undefined;
-      let firstEventMs: number | undefined;
-      const startedAt = timers.monotonicMs();
-      const events = streamAdmitted(gateway, proof, body, {
-        idempotencyKey: sha256Hex(canonicalJson(['permission_classifier', ctx.run.id, step, request.callId, request.subjectDigest, classifier])),
-        deadlineAt: ctx.run.deadlineAt,
-        signal: ctx.control.signal,
-        traceparent: ctx.agentSpan.traceparent,
-        sessionId: ctx.run.sessionId,
-        role: 'classifier',
-      });
-      for await (const event of events) {
-        if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(timers, startedAt);
-        terminal = terminalResultOf(event) ?? terminal;
-      }
-      return { terminal, timing: { ...(firstEventMs === undefined ? {} : { firstEventMs }), durationMs: elapsedMsSince(timers, startedAt) } };
-    });
-    if (sent.kind === 'lease_lost') {
-      ctx.journal.verifyLease();
-      throw new Error(`the store refused the classifier request of run ${ctx.run.id} for a lost lease that the journal still holds`);
-    }
-    if (sent.kind === 'exhausted') {
-      const failure = unpaidMessage('classifier', sent.exhausted);
-      return { ...asked({ model: classifier, failure }), notice: { type: 'notice', level: 'warning', message: `The permission classifier was not asked, so a person decides: ${failure}`, code: 'budget_auxiliary_skipped' } };
-    }
-    const { terminal, timing } = sent.value;
-    if (terminal === undefined) return asked({ model: classifier, failure: 'the classifier stream ended without a terminal event' });
-    if (terminal.kind === 'failed') return asked({ model: classifier, failure: `${terminal.code}: ${terminal.message}` });
-    const { usage } = terminal.response;
-    if (usage === null) throw new GatewayFailureError(`the response of the classifier ${classifier} carries no usage`);
-    const spend = {
-      type: 'usage.charged' as const,
-      purpose: 'permission_classifier' as const,
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
-      totalTokens: usage.total_tokens,
-      ...billedDetailOf(usage, terminal.response.momonga, timing, terminal.response.id),
-      ...(terminal.response.momonga?.target === undefined ? {} : { target: terminal.response.momonga.target }),
-    };
-    const read = readJsonReply(validateVerdict, jsonReplyOf(terminal.response));
-    if ('error' in read) return { ...asked({ model: classifier, failure: read.error }), spend };
-    const { verdict, confidence, rationale } = read.value;
-    return { outcome: classifierAllows(read.value) ? 'allow' : 'ask', event: { model: classifier, verdict, confidence, rationale }, spend };
-  };
-
-  return {
+export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number): AutoClassifier => ({
     classify: async (request) => {
       const recorded = ctx.journal.state.pendingCalls[request.callId]?.classification;
       if (recorded?.subjectDigest === request.subjectDigest) return recorded.outcome;
-      let result: Outcome;
-      if (configured === undefined) {
-        result = asked({ failure: 'no classifier model is configured: set autoMode.classifier in the user settings, or run /auto-mode and choose one' });
-      } else {
-        let classifier: string | undefined;
-        try {
-          const { views } = await gateway.listing({ signal: ctx.control.signal });
-          const resolution = resolveTypedModelRef(typedModelText(configured), views);
-          if (resolution.kind === 'found') {
-            classifier = resolution.model.canon;
-            result = await judge(request, resolution.model, views);
-          } else {
-            result = asked({ failure: AUTO_MODE_UNAVAILABLE.message });
-          }
-        } catch (error) {
-          if (ctx.control.signal.aborted || !(error instanceof GatewayRequestError) || (await retireDecisionOf(error, ctx.options.role)) === 'retire-yield') throw error;
-          result = asked({ ...(classifier === undefined ? {} : { model: classifier }), failure: `${error.code}: ${error.message}` });
-        }
-      }
+      const call = await callClassifier({
+        gateway: ctx.options.gateway,
+        role: ctx.options.role,
+        timers: ctx.options.timers,
+        designation: designationOf(ctx),
+        account: ctx.budget,
+        instructions: CLASSIFIER_INSTRUCTIONS,
+        choiceQuestions: CLASSIFIER_CHOICE_QUESTIONS,
+        prompt: () => userPromptOf(ctx, cwd, request),
+        subject: 'tool call',
+        purpose: 'permission_classifier',
+        metadata: { run_id: ctx.run.id, step: String(step), purpose: 'permission_classifier' },
+        idempotencyKeyOf: (classifier) => sha256Hex(canonicalJson(['permission_classifier', ctx.run.id, step, request.callId, request.subjectDigest, classifier])),
+        signal: ctx.control.signal,
+        streamOptions: () => ({ deadlineAt: ctx.run.deadlineAt, traceparent: ctx.agentSpan.traceparent, sessionId: ctx.run.sessionId }),
+        onSending: () => ctx.journal.append([{ type: 'tool.permission.classifying', callId: request.callId, subjectDigest: request.subjectDigest }]),
+        onLeaseLost: () => {
+          ctx.journal.verifyLease();
+          throw new Error(`the store refused the classifier request of run ${ctx.run.id} for a lost lease that the journal still holds`);
+        },
+      });
+      if (call.kind === 'retired') throw call.error;
+      const outcome = call.kind === 'answered' && classifierAllows(call.verdict) ? 'allow' : 'ask';
+      const event: ClassifiedEvent =
+        call.kind === 'answered'
+          ? {
+              model: call.model,
+              verdict: call.verdict.verdict,
+              confidence: call.verdict.confidence,
+              ...(call.verdict.rationale === undefined ? {} : { rationale: call.verdict.rationale }),
+            }
+          : { ...(call.model === undefined ? {} : { model: call.model }), failure: call.failure };
+      const notice: Extract<RunEventPayload, { type: 'notice' }>[] =
+        call.kind === 'failed' && call.unpaid
+          ? [{ type: 'notice', level: 'warning', message: `The permission classifier was not asked, so a person decides: ${call.failure}`, code: 'budget_auxiliary_skipped' }]
+          : [];
       ctx.journal.append([
-        ...(result.spend === undefined ? [] : [result.spend]),
-        ...(result.notice === undefined ? [] : [result.notice]),
-        { type: 'tool.permission.classified', callId: request.callId, subjectDigest: request.subjectDigest, outcome: result.outcome, ...result.event },
+        ...(call.spend === undefined ? [] : [call.spend]),
+        ...notice,
+        { type: 'tool.permission.classified', callId: request.callId, subjectDigest: request.subjectDigest, outcome, ...event },
       ]);
-      return result.outcome;
+      return outcome;
     },
-  };
-};
+});

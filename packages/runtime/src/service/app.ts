@@ -4,9 +4,9 @@ import type { MarkerOwners } from '@momonga/tools';
 import { ConfigError, assertSessionMcpServers, autoFitDirectoryOf, serverKeyOfLabel, stripCredentialEnv } from '@momonga/config';
 import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
-import { canonicalJson, hostPaths, sha256Hex } from '@momonga/foundation';
-import type { Clock, FileSystem, GenerationRole, PathResolver } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, AUTO_MODE_UNAVAILABLE, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
+import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
+import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '@momonga/foundation';
+import { DEFAULT_PERMISSION_MODE, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
 import type { IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, Surface } from '@momonga/protocol';
@@ -20,6 +20,9 @@ import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
 import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
+import { registerInspectorRoutes } from './inspector-routes.ts';
+import { createSessionInspectorState } from './session-inspector-state.ts';
+import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { UserCommandRegistry } from './user-shell-routes.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import {
@@ -103,7 +106,6 @@ export type SessionCreateSettings = {
   credentialEnvNames: readonly string[];
   credentials?: CredentialRules;
   autoModeClassifier?: string;
-  autoModeKey?: AutoFitKey;
 };
 
 export type RunAppDeps = {
@@ -116,6 +118,7 @@ export type RunAppDeps = {
   modelCapabilities: (model: string, signal: AbortSignal) => Promise<Capabilities>;
   sessionCreateSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   sessionReadSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
+  autoModeKey: (model: string, signal: AbortSignal) => Promise<AutoFitKey | undefined>;
   skills: SkillsPort;
   agents: AgentCatalogPort;
   permissionRules: (session: Session, signal: AbortSignal) => Promise<readonly PermissionRule[]>;
@@ -155,6 +158,8 @@ export type RunAppDeps = {
   files: FileSystem;
   onError: (error: unknown) => void;
   delegation?: DelegationPort;
+  redactor?: Redactor;
+  inspectorState?: SessionInspectorState;
 };
 
 export type Handler = (context: Context) => Response | Promise<Response>;
@@ -223,18 +228,18 @@ const refuseOversizeImages = (images: readonly { data: string }[] | undefined): 
 
 const requestedModelOf = (text: string, views: ModelViews): string => {
   const resolution = resolveTypedModelRef(typedModelText(text), views);
-  if (resolution.kind === 'found') return resolution.model.canon;
+  if (resolution.kind === 'found') {
+    if (!canDoJob(resolution.model, 'session')) throw invalidRequest(modelJobRefusal(displayIn(views, resolution.model.canon), 'session'), 'model');
+    return resolution.model.canon;
+  }
   throw invalidRequest(modelRefErrorOf(text, resolution, views, 'gateway').message, 'model');
 };
 
 const displayIn = (views: ModelViews, model: string): string => displayMapOf(views).get(model) ?? model;
 
 const checkModeAllowed = (mode: PermissionMode, bypassAllowed: boolean, autoModeClassifier: string | undefined, views: ModelViews): void => {
-  if (mode === 'auto') {
-    if (autoModeClassifier === undefined) throw conflict(AUTO_MODE_UNAVAILABLE.code, AUTO_MODE_UNAVAILABLE.message);
-    if (resolveStoredModelRef(storedModelRef(autoModeClassifier), views) === undefined) {
-      throw conflict(AUTO_MODE_UNAVAILABLE.code, `the auto mode classifier model "${autoModeClassifier}" is not known to the gateway`);
-    }
+  if (mode === 'auto' && autoModeClassifier !== undefined && resolveStoredModelRef(storedModelRef(autoModeClassifier), views) === undefined) {
+    throw conflict(AUTO_MODE_UNAVAILABLE.code, unknownClassifierMessage(autoModeClassifier));
   }
   if (mode === 'bypassPermissions' && !bypassAllowed) {
     throw modeNotAllowed('this session may not use the bypassPermissions mode');
@@ -364,8 +369,10 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     const view = toSessionView(store, listedSessionOf(session.id));
     if (session.permissionMode !== 'auto') return view;
     const settings = loaded ?? (await sessionReadSettingsOf(session.cwd, signal));
-    if (settings.autoModeClassifier === undefined || settings.autoModeKey === undefined) return view;
-    const autoClassifier = await readAutoClassifierView({ model: settings.autoModeClassifier, key: settings.autoModeKey, directory: autoFitDirectoryOf(deps.home) });
+    const model = settings.autoModeClassifier ?? session.model;
+    const key = await deps.autoModeKey(model, signal);
+    if (key === undefined) return view;
+    const autoClassifier = await readAutoClassifierView({ model, key, directory: autoFitDirectoryOf(deps.home) });
     return { ...view, autoClassifier };
   };
 
@@ -379,9 +386,8 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     const cwdArea = await protectedAreaOf(deps.protectedRootAreas, cwd, paths);
     if (cwdArea !== undefined) throw invalidRequest(`cwd ${body.cwd} is inside ${cwdArea} and cannot be a session root`, 'cwd');
     const { views, start } = await gatewayListing(context.req.raw.signal);
-    const startModel = startModelOf({ count: views.length, start });
-    if (startModel === undefined) throw targetNotReady(messageOf('noModelConnected', 'cli'));
-    const model = body.model === undefined ? startModel : requestedModelOf(body.model, views);
+    const model = body.model !== undefined ? requestedModelOf(body.model, views) : startModelOf({ count: views.length, start });
+    if (model === undefined) throw targetNotReady(messageOf('noModelConnected', 'cli'));
     const settings = await sessionSettingsOf(cwd, context.req.raw.signal);
     const additionalDirectories: string[] = [];
     const seen = new Set<string>([await paths.comparablePath(cwd)]);
@@ -583,6 +589,9 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     const listing = await listingUnlessRestarting(signal);
     const sessionModel = listing === undefined ? undefined : resolveStoredModelRef(storedModelRef(session.model), listing.views);
     if (listing !== undefined && sessionModel === undefined) throw modelNotConfigured(sessionModelNotConfiguredText(session.model));
+    if (listing !== undefined && sessionModel !== undefined && !canDoJob(sessionModel, 'session')) {
+      throw invalidRequest(modelJobRefusal(displayIn(listing.views, sessionModel.canon), 'session'), 'model');
+    }
     const { delegation } = deps;
     const terms = await runTermsOf({
       request,
@@ -910,6 +919,7 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   route('/v1/runs/:id/events', { GET: runEvents });
   route('/v1/approvals/:id', { GET: getApproval, POST: resolveApproval }, { person: ['POST'] });
   registerReportRoutes(route, { store, now: () => deps.clock.now(), maxBodyBytes: deps.maxBodyBytes, reportCost: deps.reportCost, runTraceContent: deps.runTraceContent, recomputeFacts: deps.recomputeFacts });
+  const inspectorState = deps.inspectorState ?? createSessionInspectorState(deps.clock);
   registerTrustRoutes(route, { store, maxBodyBytes: deps.maxBodyBytes, home: deps.home });
   registerMemoryRoutes(route, {
     store,
@@ -920,6 +930,19 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     maxBodyBytes: deps.maxBodyBytes,
     closeSignal: deps.closeSignal,
     home: deps.home,
+    inspectorState,
+  });
+  registerInspectorRoutes(route, {
+    store,
+    clock: deps.clock,
+    redactor: deps.redactor ?? createRedactor({ credentials: [] }),
+    modelCapabilities: deps.modelCapabilities,
+    runCostBreakdown: deps.runCostBreakdown,
+    evidenceRun: deps.evidenceRun,
+    sandboxKind: (signal) => deps.health.sandbox(signal),
+    maxBodyBytes: deps.maxBodyBytes,
+    closeSignal: deps.closeSignal,
+    inspectorState,
   });
   registerGuidelineRoutes(route, { store, maxBodyBytes: deps.maxBodyBytes });
   registerRuleRoutes(route, {

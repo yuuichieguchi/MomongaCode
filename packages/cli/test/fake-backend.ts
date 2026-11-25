@@ -1,16 +1,17 @@
 import fs from 'node:fs';
-import { INBOX_FULL_CODE, INBOX_MAX_PENDING, inboxFullMessage, parseCanon, imageCapability } from '@momonga/protocol';
+import { INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
 import { SCRIPTED_MODEL, SCRIPTED_PROVIDER, createFakeClock, createFakeTimers, testKernelLock } from '@momonga/testkit';
-import type { Capabilities, CapabilityOverride, LocalServerDetection, MomongaModelEntry, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
+import type { Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
+import { listingViewsOf } from '../src/client/gateway-client.ts';
 import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
 import { continuedSession, resolveSession } from '../src/run/resolve-session.ts';
 import type { FollowHandlers, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
 import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
-import { editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
+import { INHERITED_CLASSIFIER, editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { CheckProposal } from '@momonga/runtime';
 import type { TrustItemsView } from '@momonga/protocol';
 import { hostPaths, momongaLayout, nodeFileSystem, systemTiming } from '@momonga/foundation';
@@ -20,7 +21,7 @@ import type { DetectRequest } from '../src/commands/models.ts';
 import { freshHome } from './fresh-home.ts';
 import { listingOf } from './models-shell-harness.ts';
 import { PROBING_PLAN } from './fake-models-listing.ts';
-import type { AgentView, McpServerView } from '@momonga/protocol';
+import type { AgentView, AutoClassifierView, McpServerView } from '@momonga/protocol';
 import { createFromTemplate } from '../src/tui/file-templates.ts';
 import { pendingProjectServerOf } from '../src/tui/project-items.ts';
 import type { NetworkCheck, NetworkView } from '../src/tui/commands/network.ts';
@@ -97,7 +98,12 @@ export type FakeBackend = TuiBackend & {
   addFromAnotherClient(text: string): void;
   readonly inboxFollowers: { sessionId: string; after: number }[];
   succeed(runId: string, next: RunView): void;
+  readonly judgements: Map<string, MemoryJudgementView>;
+  connectSessionStream(): void;
+  judgeMemory(memoryId: string): void;
 };
+
+export type SessionStreamHandlers = { changed(): void; opened(): void; memoryJudged(memoryId: string): void };
 
 export type FakeBackendOptions = {
   answerTimers?: { setTimeout(run: () => void, ms: number): unknown };
@@ -124,15 +130,17 @@ export type FakeBackendOptions = {
   detect?: (request: DetectRequest) => Promise<readonly LocalServerDetection[]>;
   programModel?: string;
   startupNotices?: readonly string[];
-  autoModeAvailable?: boolean;
+  classifierViews?: Readonly<Record<string, AutoClassifierView | null>>;
   modelPending?: Promise<void>;
   modelFailure?: Error;
   modelOfFailures?: Readonly<Record<string, Error>>;
   setModelFailure?: Error;
+  sessionFailure?: Error;
   modelsLockFailure?: Error;
   openSessionFailure?: Error;
   sessionModelFailures?: Readonly<Record<string, Error>>;
   models?: readonly string[];
+  modelsHeld?: () => Promise<void> | undefined;
   windows?: Readonly<Record<string, number>>;
   toolCalling?: Readonly<Record<string, ToolCallingState>>;
   reasoning?: Readonly<Record<string, ReasoningCapability>>;
@@ -146,6 +154,15 @@ export type FakeBackendOptions = {
   shell?: UserInputBackend['shell'];
   pendingShell?: readonly UserShellRecord[];
   mcpServers?: readonly McpServerView[];
+  memoryJudgements?: readonly MemoryJudgementView[];
+  owedReadFailure?: Error;
+  owedReadHeld?: Promise<void>;
+  markShownFailure?: Error;
+  markShownHeld?: Promise<void>;
+  sessionStreamHeld?: boolean;
+  inspectorSnapshot?: InspectorSnapshot;
+  onInspectorControl?: (snapshot: InspectorSnapshot, request: InspectorContextExcludeRequest | InspectorMemoryControlRequest) => InspectorSnapshot;
+  inspectorSearchTrace?: (query: string) => InspectorMemoryRetrievalTrace;
 };
 
 const OLLAMA_DEFAULT_TAG = 'latest';
@@ -326,9 +343,30 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   const detections: DetectRequest[] = [];
   const secrets = new Map<string, string>();
   const listings: number[] = [];
-  const writtenEntries = (): MomongaModelEntry[] => {
+  const writtenListing = (): MomongaModelList | undefined => {
     const readHome = modelsHome ?? options.settingsPlace?.home;
-    return readHome !== undefined && fs.existsSync(momongaLayout(readHome, process.platform, {}).settingsFile) ? listingOf(readHome).data : [];
+    return readHome !== undefined && fs.existsSync(momongaLayout(readHome, process.platform, {}).settingsFile) ? listingOf(readHome) : undefined;
+  };
+  const writtenEntries = (): MomongaModelEntry[] => writtenListing()?.data ?? [];
+  const configuredClassifier = (): string | undefined => {
+    const readHome = modelsHome ?? options.settingsPlace?.home;
+    if (readHome === undefined) return undefined;
+    const file = momongaLayout(readHome, process.platform, {}).settingsFile;
+    if (!fs.existsSync(file)) return undefined;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { autoMode?: { classifier?: unknown } };
+    const value = parsed.autoMode?.classifier;
+    return typeof value === 'string' && value !== INHERITED_CLASSIFIER ? value : undefined;
+  };
+  const withCurrentClassifier = (view: SessionView): SessionView => {
+    if (view.permissionMode !== 'auto') {
+      const { autoClassifier: _dropped, ...rest } = view;
+      return rest;
+    }
+    const target = configuredClassifier() ?? view.model;
+    const classifierView = options.classifierViews?.[target];
+    if (classifierView === undefined) return view;
+    const { autoClassifier: _replaced, ...unviewed } = view;
+    return classifierView === null ? unviewed : { ...unviewed, autoClassifier: classifierView };
   };
   const savedEffortOf = (id: string): { effort?: ReasoningEffort } => {
     const effort = writtenEntries().find((entry) => entry.id === id)?.effort;
@@ -343,12 +381,31 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     const scripted = (options.models ?? [session.model]).map((id) => ({ ...listedEntryOf(id, options.listedProbing === true || (options.probing?.includes(id) === true && !measured) ? PROBING_PLAN : listedCapabilities(id), options.chains?.[id] ?? options.chain ?? [id]), ...savedEffortOf(id) }));
     return [...scripted, ...written.filter((entry) => !scripted.some((other) => other.id === entry.id))];
   };
+  const modelListing = async (): Promise<MomongaModelList> => {
+    const written = writtenListing();
+    const data = await listedModels();
+    const start = written?.start ?? modelsForJob(listingViewsOf(data), 'start')[0]?.canon ?? null;
+    return { object: 'list', data, start, roles: written?.roles ?? {} };
+  };
 
   const waiters: { call: string; resolve: () => void }[] = [];
 
   const inboxRows: InboxRowView[] = [];
   const inboxFollowers: { sessionId: string; after: number }[] = [];
   const inboxListeners = new Set<() => void>();
+  const sessionStreams: { sessionId: string; handlers: SessionStreamHandlers | undefined }[] = [];
+  const judgements = new Map<string, MemoryJudgementView>((options.memoryJudgements ?? []).map((judgement) => [judgement.memoryId, judgement]));
+  const latestSessionStream = (): SessionStreamHandlers => {
+    const handlers = sessionStreams.at(-1)?.handlers;
+    if (handlers === undefined) throw new Error('the app follows no session stream with handlers for its connection and for memory.judged');
+    return handlers;
+  };
+  const connectSessionStream = (): void => {
+    const latest = sessionStreams.at(-1);
+    const handlers = latestSessionStream();
+    record(`session-stream-open:${latest?.sessionId ?? ''}`);
+    handlers.opened();
+  };
   const pendingRowOf = (delivery: InboxRowView['delivery'], text: string, images: readonly ImageAttachment[]): InboxRowView => ({
     id: `row-${inboxRows.length + 1}`,
     sessionId: session.id,
@@ -445,15 +502,15 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (text === undefined) throw new Error(`the fake holds no stored result for ${runId}/${callId}`);
       return { text, offset, next: null, totalBytes: new TextEncoder().encode(text).length };
     },
-    autoModeAvailable: async () => options.autoModeAvailable ?? false,
     models: async () => {
       await answerLater();
+      await options.modelsHeld?.();
       return listedModels();
     },
     modelList: async () => {
       await answerLater();
       listings.push(listings.length);
-      return { object: 'list', data: await listedModels(), start: null, roles: {} };
+      return modelListing();
     },
     modelsHost: (signal) => ({
       home: homeOfModels(),
@@ -467,7 +524,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         readText: (file) => fs.promises.readFile(file, 'utf8'),
         readTextIfPresent: async (file) => (fs.existsSync(file) ? fs.promises.readFile(file, 'utf8') : undefined),
       },
-      listing: async () => ({ object: 'list', data: await listedModels(), start: null, roles: {} }),
+      listing: modelListing,
       detect: async (request) => {
         detections.push(request);
         return options.detect === undefined ? [...(options.detected ?? [])] : options.detect(request);
@@ -495,11 +552,23 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (options.setModelFailure !== undefined) throw options.setModelFailure;
       const { effort: _dropped, ...rest } = session;
       session = model === session.model && effort === undefined ? { ...session } : { ...rest, model, ...(effort === undefined ? {} : { effort }) };
+      const classifierView = options.classifierViews?.[model];
+      if (classifierView !== undefined) {
+        const { autoClassifier: _replaced, ...unviewed } = session;
+        session = classifierView === null ? unviewed : { ...unviewed, autoClassifier: classifierView };
+      }
       return session;
     },
     setMode: async (mode: PermissionMode) => {
       record(`mode:${mode}`);
-      session = { ...session, permissionMode: mode };
+      session = withCurrentClassifier({ ...session, permissionMode: mode });
+      return session;
+    },
+    session: async () => {
+      record('session');
+      await answerLater();
+      if (options.sessionFailure !== undefined) throw options.sessionFailure;
+      session = withCurrentClassifier(session);
       return session;
     },
     startRun: async (text, runOptions = {}) => {
@@ -537,6 +606,29 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       for (const listener of inboxListeners) listener();
     },
     succeed: (runId, next) => void successors.set(runId, next),
+    judgements,
+    connectSessionStream,
+    judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),
+    memoryJudgement: async (memoryId: string) => {
+      record(`memory-judgement:${memoryId}`);
+      await answerLater();
+      const found = judgements.get(memoryId);
+      if (found === undefined) throw new Error(`memory ${memoryId} has no judgement`);
+      return found;
+    },
+    memoryJudgements: async (project: string) => {
+      record(`memory-judgements:${project}`);
+      await answerLater();
+      await options.owedReadHeld;
+      if (options.owedReadFailure !== undefined) throw options.owedReadFailure;
+      return [...judgements.values()].filter((judgement) => judgement.owed);
+    },
+    markMemoryJudgementsShown: async (memoryIds: readonly string[]) => {
+      record(`memory-judgements-shown:${memoryIds.join(',')}`);
+      await answerLater();
+      await options.markShownHeld;
+      if (options.markShownFailure !== undefined) throw options.markShownFailure;
+    },
     userInput: {
       fileCandidates: async () => ({ entries: [...(options.files ?? [])], truncated: false }),
       shell: async (command, include, io) => {
@@ -570,12 +662,20 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       },
       list: async () => pendingInbox(),
       successor: async (runId) => successors.get(runId),
-      follow: (sessionId, after, changed, signal) => {
+      follow: (sessionId: string, after: number, given: (() => void) | SessionStreamHandlers, signal: AbortSignal) => {
         inboxFollowers.push({ sessionId, after });
+        const handlers = typeof given === 'function' ? undefined : given;
+        const changed = typeof given === 'function' ? given : () => given.changed();
+        const stream = { sessionId, handlers };
+        sessionStreams.push(stream);
         inboxListeners.add(changed);
+        if (handlers !== undefined && options.sessionStreamHeld !== true) queueMicrotask(() => {
+          if (!signal.aborted) connectSessionStream();
+        });
         return new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => {
             inboxListeners.delete(changed);
+            stream.handlers = undefined;
             reject(signal.reason);
           });
         });
@@ -625,6 +725,38 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (found === undefined) throw new Error(`memory ${id} does not exist`);
       return found;
     },
+    editMemory: async (id, text) => {
+      record(`memory-edit:${id}:${text}`);
+      const found = memories.find((memory) => memory.id === id);
+      if (found === undefined) throw new Error(`memory ${id} does not exist`);
+      const updated: MemoryView = { ...found, id: `${id}-edited`, text, keptAt: found.keptAt + 1 };
+      memories = [updated, ...memories.filter((memory) => memory.id !== id)];
+      return updated;
+    },
+    acceptMemory: async (id) => {
+      record(`memory-accept:${id}`);
+      const found = memories.find((memory) => memory.id === id);
+      if (found === undefined) throw new Error(`memory ${id} does not exist`);
+      const updated: MemoryView = { ...found, state: 'active' };
+      memories = memories.map((m) => (m.id === id ? updated : m));
+      return updated;
+    },
+    rejectMemory: async (id) => {
+      record(`memory-reject:${id}`);
+      const found = memories.find((memory) => memory.id === id);
+      if (found === undefined) throw new Error(`memory ${id} does not exist`);
+      const updated: MemoryView = { ...found, state: 'rejected' };
+      memories = memories.map((m) => (m.id === id ? updated : m));
+      return updated;
+    },
+    restoreMemory: async (id) => {
+      record(`memory-restore:${id}`);
+      const found = memories.find((memory) => memory.id === id);
+      if (found === undefined) throw new Error(`memory ${id} does not exist`);
+      const updated: MemoryView = { ...found, state: 'active' };
+      memories = memories.map((m) => (m.id === id ? updated : m));
+      return updated;
+    },
     deleteMemory: async (id) => {
       record(`memory-delete:${id}`);
       memories = memories.filter((memory) => memory.id !== id);
@@ -632,6 +764,115 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     memoryHistory: async (id) => {
       record(`memory-history:${id}`);
       return memories.filter((memory) => memory.id === id);
+    },
+    inspector: async () => {
+      record('inspector');
+      if (options.inspectorSnapshot !== undefined) {
+        return {
+          ...options.inspectorSnapshot,
+          memory: {
+            ...options.inspectorSnapshot.memory,
+            allMemories: options.inspectorSnapshot.memory.allMemories.length > 0 ? options.inspectorSnapshot.memory.allMemories : memories,
+          },
+        };
+      }
+      const empty = emptyInspectorSnapshot({
+        session: {
+          id: session.id,
+          cwd: session.cwd,
+          model: session.model,
+          provider: parseCanon(session.model)?.provider ?? SCRIPTED_PROVIDER,
+          permissionMode: session.permissionMode,
+          sandbox: 'seatbelt',
+          contextWindow: options.windows?.[session.model] ?? 128000,
+        },
+        now: 1,
+      });
+      return {
+        ...empty,
+        memory: { ...empty.memory, allMemories: memories },
+      };
+    },
+    inspectorExcludeContextItem: async (request) => {
+      record(`inspector-exclude:${request.callId}:${String(request.excluded)}`);
+      const current = options.inspectorSnapshot ?? emptyInspectorSnapshot({ session: { id: session.id, cwd: session.cwd, model: session.model }, now: 1 });
+      if (options.onInspectorControl !== undefined) {
+        return options.onInspectorControl(current, request);
+      }
+      const evicted = new Set(current.context.evictedCallIds);
+      if (request.excluded) evicted.add(request.callId);
+      else evicted.delete(request.callId);
+      const next: InspectorSnapshot = {
+        ...current,
+        context: {
+          ...current.context,
+          evictedCallIds: [...evicted],
+          items: current.context.items.map((item) => (item.callId === request.callId ? { ...item, evicted: request.excluded } : item)),
+        },
+      };
+      return next;
+    },
+    inspectorControlMemory: async (request) => {
+      record(`inspector-memory-control:${request.memoryId}:${request.action}`);
+      const current = options.inspectorSnapshot ?? emptyInspectorSnapshot({ session: { id: session.id, cwd: session.cwd, model: session.model }, now: 1 });
+      if (options.onInspectorControl !== undefined) {
+        return options.onInspectorControl(current, request);
+      }
+      const excluded = new Set(current.memory.sessionControls.excludedIds);
+      const pinned = new Set(current.memory.sessionControls.pinnedIds);
+      if (request.action === 'exclude') {
+        excluded.add(request.memoryId);
+        pinned.delete(request.memoryId);
+      } else if (request.action === 'include') {
+        excluded.delete(request.memoryId);
+      } else if (request.action === 'pin') {
+        pinned.add(request.memoryId);
+        excluded.delete(request.memoryId);
+      } else {
+        pinned.delete(request.memoryId);
+      }
+      return {
+        ...current,
+        memory: {
+          ...current.memory,
+          sessionControls: { excludedIds: [...excluded], pinnedIds: [...pinned] },
+          active: current.memory.active.map((m) =>
+            m.id === request.memoryId ? { ...m, excluded: excluded.has(m.id), pinned: pinned.has(m.id) } : m,
+          ),
+        },
+      };
+    },
+    inspectorSearchMemories: async (query) => {
+      record(`inspector-memory-search:${query}`);
+      if (options.inspectorSearchTrace !== undefined) return options.inspectorSearchTrace(query);
+      const matched = memories.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
+      return {
+        query,
+        terms: query.trim() === '' ? [] : query.trim().split(/\s+/),
+        executedAt: 1,
+        latencyMs: 2,
+        budgetTokens: null,
+        usedTokens: matched.length * 10,
+        matchCapped: false,
+        touchedCap: null,
+        moreAvailable: false,
+        candidateCount: memories.length,
+        selectedCount: matched.length,
+        candidates: memories.map((m, i) => ({
+          id: m.id,
+          summary: m.text.slice(0, 80),
+          kind: String(m.kind),
+          status: m.status,
+          matched: matched.includes(m),
+          tier: matched.includes(m) ? 1 : 2,
+          rank: i + 1,
+          tokens: 10,
+          decision: matched.includes(m) ? 'included' : 'excluded',
+          reason: matched.includes(m) ? 'query_match' : 'no_term_match',
+          pinned: false,
+          sessionExcluded: false,
+        })),
+      };
     },
     rules: async () => rules,
     addRule: async (request) => {

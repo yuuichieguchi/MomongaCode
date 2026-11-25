@@ -97,7 +97,6 @@ describe('built-in commands', () => {
       toast: () => undefined,
       refreshConnection: async () => undefined,
       bypassAllowed: false,
-      autoAvailable: false,
       commands: BUILTIN_SLASH_COMMANDS,
       backend: fakeBackend(backendOptions),
       startRun: async () => undefined,
@@ -107,6 +106,7 @@ describe('built-in commands', () => {
       exit: () => void infos.push('exited'),
       setMode: async (mode) => void modes.push(mode),
       setModel: async (model) => void models.push(model),
+      showAutoNotice: () => undefined,
       background: (_label, work) => work(new AbortController().signal),
       autoMode: unusedAutoMode,
       shell: unusedShell,
@@ -126,18 +126,25 @@ describe('built-in commands', () => {
   };
   const run = (name: string, args: string, context: SlashContext) => createSlashRegistry(BUILTIN_SLASH_COMMANDS).find(name)?.run(args, context);
 
-  it('/mode without an argument offers the selectable modes in a picker, without auto when no classifier is configured', async () => {
+  it('/mode without an argument offers every selectable mode in a picker, auto included', async () => {
     const asked: string[][] = [];
     const { context } = contextOf({ mode: 'plan', overlays: { ...unusedOverlays, choose: async (request) => void asked.push(request.rows.map((row) => row.label.split('  ')[0] ?? '')) } });
     await run('mode', '', context);
-    expect(asked).toEqual([['manual', 'acceptEdits', 'plan']]);
+    expect(asked).toEqual([['manual', 'acceptEdits', 'plan', 'auto']]);
   });
 
-  it('/mode offers auto when a classifier is configured', async () => {
+  it('/mode without an argument offers bypassPermissions after auto when the session may use it', async () => {
     const asked: string[][] = [];
-    const { context } = contextOf({ autoAvailable: true, overlays: { ...unusedOverlays, choose: async (request) => void asked.push(request.rows.map((row) => row.label.split('  ')[0] ?? '')) } });
+    const { context } = contextOf({ bypassAllowed: true, overlays: { ...unusedOverlays, choose: async (request) => void asked.push(request.rows.map((row) => row.label.split('  ')[0] ?? '')) } });
     await run('mode', '', context);
-    expect(asked).toEqual([['manual', 'acceptEdits', 'plan', 'auto']]);
+    expect(asked).toEqual([['manual', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']]);
+  });
+
+  it('/mode auto sets the auto mode', async () => {
+    const { context, infos, modes } = contextOf();
+    await run('mode', 'auto', context);
+    expect(modes).toEqual(['auto']);
+    expect(infos).toEqual([]);
   });
 
   it('/mode sets a known mode and refuses an unknown one', async () => {
@@ -145,7 +152,7 @@ describe('built-in commands', () => {
     await run('mode', 'acceptEdits', context);
     await run('mode', 'turbo', context);
     expect(modes).toEqual(['acceptEdits']);
-    expect(infos).toEqual(['unknown permission mode turbo; available: manual, acceptEdits, plan']);
+    expect(infos).toEqual(['unknown permission mode turbo; available: manual, acceptEdits, plan, auto']);
   });
 
   it('/mode shows the description table of the modes and no permission mode toast', async () => {
@@ -164,7 +171,7 @@ describe('built-in commands', () => {
     await run('mode', 'manual', context);
     await run('mode', 'default', context);
     expect(modes).toEqual(['manual']);
-    expect(infos).toEqual(['unknown permission mode default; available: manual, acceptEdits, plan']);
+    expect(infos).toEqual(['unknown permission mode default; available: manual, acceptEdits, plan, auto']);
   });
 
   it('/model switches to a listed model by its typed name and refuses one that is not configured with the sentence of the resolver', async () => {
@@ -211,6 +218,7 @@ const MEMORY: MemoryView = {
   retiredAt: null,
   evidence: [],
   contributedAt: null,
+  keptByClassifier: null,
   status: 'unbound',
 };
 
@@ -229,7 +237,6 @@ const contextWith = (backendOptions: FakeBackendOptions = {}) => {
     toast: () => undefined,
     refreshConnection: async () => undefined,
     bypassAllowed: false,
-    autoAvailable: false,
     commands: DEFAULT_SLASH_COMMANDS,
     backend,
     info: (text) => void infos.push(text),
@@ -239,6 +246,7 @@ const contextWith = (backendOptions: FakeBackendOptions = {}) => {
     exit: () => undefined,
     setMode: async () => undefined,
     setModel: async () => undefined,
+    showAutoNotice: () => undefined,
     background: (_label, work) => work(new AbortController().signal),
     autoMode: unusedAutoMode,
     shell: unusedShell,
@@ -348,11 +356,33 @@ describe('/memory', () => {
     expect(infos.at(-1)).toBe('no memories');
   });
 
+  it('shows which classifier kept a memory auto review kept, directly after the kept line, and nothing of the kind for a memory a person kept', async () => {
+    const { context, infos } = contextWith({ memories: [{ ...MEMORY, keptByClassifier: 'openai/gpt-5-mini' }, { ...MEMORY, id: 'mem-2' }] });
+    await memory?.run('show mem-1', context);
+    const lines = (infos.at(-1) ?? '').split('\n');
+    expect(lines[lines.indexOf('kept: 1970-01-01T00:00:01.000Z') + 1]).toBe('kept by: auto review, model openai/gpt-5-mini');
+    await memory?.run('show mem-2', context);
+    expect(infos.at(-1)).not.toContain('kept by:');
+  });
+
+  it.each([
+    ['names the model by its display', 'ollama/gemma-3-4b:latest', 'kept by: auto review, model ollama/gemma-3-4b'],
+    ['names a model not among the configured models as it is stored', 'openai/gpt-9', 'kept by: auto review, model openai/gpt-9'],
+  ])('%s on the kept by line', async (_name, classifier, keptBy) => {
+    const kept = { ...MEMORY, keptByClassifier: classifier };
+    const { context, infos, backend } = contextWith({ models: [SESSION.model, 'ollama/gemma-3-4b:latest'], memories: [kept] });
+    const displays = new Map([['ollama/gemma-3-4b:latest', 'ollama/gemma-3-4b']]);
+    await memory?.run('show mem-1', { ...context, shownModel: (model: string) => displays.get(model) ?? model });
+    const lines = (infos.at(-1) ?? '').split('\n');
+    expect(lines[lines.indexOf('kept: 1970-01-01T00:00:01.000Z') + 1]).toBe(keptBy);
+    expect((await backend.memory('mem-1')).keptByClassifier).toBe(classifier);
+  });
+
   it('prints its usage for anything else', async () => {
     const { context, infos } = contextWith();
     await memory?.run('show', context);
     await memory?.run('forget mem-1', context);
-    expect(infos).toEqual(Array(2).fill('usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name>'));
+    expect(infos).toEqual(Array(2).fill('usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name> | /memory auto [on|off|model]'));
   });
 });
 

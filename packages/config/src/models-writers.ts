@@ -4,15 +4,18 @@ import {
   PROVIDER_NAME_PATTERN,
   SERVER_ADAPTER_LABELS,
   SERVER_KINDS,
+  canDoJob,
   canonOf,
   displayMapOf,
+  modelJobRefusal,
   modelRefErrorOf,
   resolveTypedModelRef,
   typedModelText,
   withDefaultTag,
 } from '@momonga/protocol';
+import { ADAPTERS, isAdapterKind } from './adapters.ts';
 import { modelNamingOf } from './model-naming.ts';
-import type { ModelView, ModelViews, ReasoningEffort, ServerKinds, TargetBilling } from '@momonga/protocol';
+import type { ModelJob, ModelView, ModelViews, ReasoningEffort, ServerKinds, TargetBilling } from '@momonga/protocol';
 import { askerOf } from './asker.ts';
 import type { Asker } from './asker.ts';
 import { ConfigError } from './config-error.ts';
@@ -25,7 +28,7 @@ import { endpointKeyOf } from './probe-record-key.ts';
 import { providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
 import type { ProviderNameInput } from './provider-name.ts';
 import { serverRegistryOf } from './server-registry.ts';
-import { MODEL_ROLES } from './settings-schema.ts';
+import { INHERITED_CLASSIFIER, MODEL_ROLES } from './settings-schema.ts';
 import { assertSettings } from './settings.ts';
 import type { ConnectionDraft, ModelEntry, ModelRole } from './settings.ts';
 import type { KernelLockMechanism } from '@momonga/foundation';
@@ -40,6 +43,7 @@ export type ModelsOperation =
   | { kind: 'forbidBillingChange'; from: TargetBilling; to: TargetBilling; model?: string }
   | { kind: 'setRole'; job: ModelRole; model: string | null }
   | { kind: 'setClassifier'; model: string | null }
+  | { kind: 'setMemoryReviewModel'; model: string }
   | { kind: 'setModelField'; model: string; path: readonly string[]; value: unknown }
   | { kind: 'setConnectionField'; provider: string; path: readonly string[]; value: unknown }
   | { kind: 'setProvider'; provider: string; name: string | null }
@@ -56,7 +60,7 @@ export type ModelsEditRefusalCode = 'would_not_load' | 'unresolved' | 'name_take
 
 export type ModelsEditRefusal = { code: ModelsEditRefusalCode; message: string };
 
-export type ModelsReference = { kind: 'start' | 'fallback' | 'role' | 'classifier' | 'billing'; position?: number; job?: string };
+export type ModelsReference = { kind: 'start' | 'fallback' | 'role' | 'classifier' | 'memoryReview' | 'billing'; position?: number; job?: string };
 
 export type ModelsEditPlan = { document: Record<string, unknown>; references: ModelsReference[]; warnings: string[]; summaries: string[]; model?: string } | { refused: ModelsEditRefusal };
 
@@ -179,9 +183,11 @@ const tagOf = (connection: Json, kinds: ServerKinds): string | undefined => serv
 const writtenViewsOf = (connection: unknown, provider: string | undefined, kinds: ServerKinds): ModelView[] => {
   if (provider === undefined || !isRecord(connection)) return [];
   const defaultTag = tagOf(connection, kinds);
+  const adapter = typeof connection['adapter'] === 'string' ? connection['adapter'] : '';
+  const outputKind = isAdapterKind(adapter) ? ADAPTERS[adapter].outputKind : 'text';
   return writtenEntries(connection).map((entry) => {
     const ownName = withDefaultTag(String(isRecord(entry) ? entry['id'] : undefined), defaultTag);
-    return { canon: canonOf(provider, ownName), provider, ownName, ...(defaultTag === undefined ? {} : { defaultTag }), naming: modelNamingOf(connection) };
+    return { canon: canonOf(provider, ownName), provider, ownName, ...(defaultTag === undefined ? {} : { defaultTag }), naming: modelNamingOf(connection), ...(outputKind === 'text' ? {} : { outputKind }) };
   });
 };
 
@@ -203,6 +209,13 @@ const placeOf = (state: State, canon: string): Place => state.places.get(canon) 
 
 const requireConfigured = (state: State, canon: string): string => {
   placeOf(state, canon);
+  return canon;
+};
+
+const requireForJob = (state: State, canon: string, job: ModelJob): string => {
+  requireConfigured(state, canon);
+  const view = state.views.find((candidate) => candidate.canon === canon);
+  if (view !== undefined && !canDoJob(view, job)) refuse('invalid_value', modelJobRefusal(displayIn(state, canon), job));
   return canon;
 };
 
@@ -254,6 +267,8 @@ const rewriteReferences = (document: Json, state: State, moves: Moves): ModelsRe
   if (isRecord(roles) && Object.keys(roles).filter((job) => rewrite(roles, job, { kind: 'role', job })).length > 0) dropIfEmpty(models, 'roles');
   const autoMode = document['autoMode'];
   if (isRecord(autoMode) && rewrite(autoMode, 'classifier', { kind: 'classifier' })) dropIfEmpty(document, 'autoMode');
+  const memory = document['memory'];
+  if (isRecord(memory) && rewrite(memory, 'autoReviewModel', { kind: 'memoryReview' })) dropIfEmpty(document, 'memory');
   rewriteList('billingChanges', (change) => {
     const target = isRecord(change) ? movedTo(change['model']) : undefined;
     if (target === undefined) return undefined;
@@ -360,12 +375,12 @@ const setStart = (document: Json, state: State, operation: Extract<ModelsOperati
     delete models['start'];
     return { summary: () => 'New sessions start with the first model in your settings.' };
   }
-  models['start'] = requireConfigured(state, model);
+  models['start'] = requireForJob(state, model, 'start');
   return { summary: (after) => `New sessions start with ${displayIn(after, model)}.` };
 };
 
 const setFallback = (document: Json, state: State, operation: Extract<ModelsOperation, { kind: 'setFallback' }>): Applied => {
-  const order = [...new Set(operation.models.map((model) => requireConfigured(state, model)))];
+  const order = [...new Set(operation.models.map((model) => requireForJob(state, model, 'fallback')))];
   const models = modelsIn(document);
   if (order.length === 0) {
     delete models['fallback'];
@@ -388,7 +403,7 @@ const billingChangesIn = (document: Json): Json[] => {
 
 const allowBillingChange = (document: Json, state: State, operation: Extract<ModelsOperation, { kind: 'allowBillingChange' }>): Applied => {
   const { from, to, model } = operation;
-  if (model !== undefined) requireConfigured(state, model);
+  if (model !== undefined) requireForJob(state, model, 'billing');
   const scope = model === undefined ? '' : ` for ${displayIn(state, model)}`;
   const changes = billingChangesIn(document);
   if (changes.some(sameBillingChange(state, operation))) refuse('duplicate', `Requests may already fall from ${from} to ${to}${scope}; nothing changed.`);
@@ -427,7 +442,7 @@ const setRole = (document: Json, state: State, operation: Extract<ModelsOperatio
     }
     return { summary: () => `${JOB_LABELS[job]} now uses ${SESSION_MODEL_TEXT}.` };
   }
-  recordAt(modelsIn(document), 'roles')[job] = requireConfigured(state, model);
+  recordAt(modelsIn(document), 'roles')[job] = requireForJob(state, model, job);
   return { summary: (after) => `${JOB_LABELS[job]} now uses ${displayIn(after, model)}.` };
 };
 
@@ -441,8 +456,17 @@ const setClassifier = (document: Json, state: State, operation: Extract<ModelsOp
     }
     return { summary: () => `The auto-mode classifier is now ${SESSION_MODEL_TEXT}.` };
   }
+  if (model === INHERITED_CLASSIFIER) {
+    recordAt(document, 'autoMode')['classifier'] = INHERITED_CLASSIFIER;
+    return { summary: () => `The auto-mode classifier is now ${SESSION_MODEL_TEXT}.` };
+  }
   recordAt(document, 'autoMode')['classifier'] = requireConfigured(state, model);
   return { summary: (after) => `The auto-mode classifier is now ${displayIn(after, model)}.` };
+};
+
+const setMemoryReviewModel = (document: Json, state: State, { model }: Extract<ModelsOperation, { kind: 'setMemoryReviewModel' }>): Applied => {
+  recordAt(document, 'memory')['autoReviewModel'] = requireConfigured(state, model);
+  return { summary: (after) => `The memory auto review model is now ${displayIn(after, model)}.` };
 };
 
 type FieldKind = 'toggle' | 'duration' | 'plain';
@@ -770,6 +794,8 @@ const apply = (document: Json, state: State, operation: ModelsOperation, ports: 
       return setRole(document, state, operation);
     case 'setClassifier':
       return setClassifier(document, state, operation);
+    case 'setMemoryReviewModel':
+      return setMemoryReviewModel(document, state, operation);
     case 'setModelField':
       return setModelField(document, state, operation, ports);
     case 'setConnectionField':

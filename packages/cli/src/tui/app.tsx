@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalSt
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, Measuring, InboxRowView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, Measuring, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { RunView, SessionView } from '../client/views.ts';
 import { describeAttachment, pastedImagePaths } from '../images.ts';
@@ -20,6 +20,7 @@ import type { StartRunOptions, TuiBackend } from './backend.ts';
 import { createBackgroundTasks } from './background-tasks.ts';
 import type { BackgroundTasks } from './background-tasks.ts';
 import { autoNoticeDue } from './notices.ts';
+import { formatMemoryJudgement, memoryJudgementLevel } from '../memory/format.ts';
 import type { AutoNoticePair } from './notices.ts';
 import { DEFAULT_SLASH_COMMANDS, sessionSlashCommands } from './commands/index.ts';
 import { createFoundServers } from './models/context.ts';
@@ -56,9 +57,11 @@ import type { FooterModel } from './screen/footer.tsx';
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 import { formatTokens } from '../format-tokens.ts';
-import { HistoryView, useBackgroundAnswered } from './screen/history-view.tsx';
+import { HistoryView } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
 import { CHAT_MARK, InputBox, inputContentRows, inputOffsetAt, inputRowsOf, keptDraftLine } from './screen/input-box.tsx';
+import { applyEarlyInput } from './screen/early-input.ts';
+import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowRequests } from './screen/layout.ts';
@@ -78,6 +81,8 @@ import { declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWi
 import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx';
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
 import { useToolView } from './screen/tool-view.ts';
+import { useInspector } from './inspector/use-inspector.tsx';
+import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
 import type { ScreenTimers } from './screen/timers.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
@@ -134,6 +139,7 @@ export type AppProps = {
   colour?: ColourHost;
   tuiSettings?: TuiSettingsPort;
   keySettleMs?: number;
+  earlyInput?: EarlyInput;
   move?: TuiMovePort;
   adoption?: TuiAdoption;
   now(): number;
@@ -142,6 +148,8 @@ export type AppProps = {
 };
 
 const UNKNOWN_ATTENTION_TERMINAL: AttentionTerminal = { osc9: false, tmux: false };
+
+type DeferredInput = { readonly kind: 'key'; readonly event: KeyEvent; readonly pressed: KeyTable; readonly arrival: number } | { readonly kind: 'paste'; readonly text: string };
 
 const unavailableAutoMode: AutoModePort = {
   check() {
@@ -218,7 +226,6 @@ export function App(props: AppProps) {
   const { exit, waitUntilRenderFlush } = useApp();
   const { stdout, write: writeThroughInk } = useStdout();
   const terminalState = useSyncExternalStore(terminal.subscribe, terminal.state);
-  const scrollbackReady = useBackgroundAnswered(terminalState.negotiation, props.timers);
   const { columns, rows } = terminalState.size;
   applyAppearance(appearanceOf(props.colour ?? UNREPORTED_COLOUR_HOST, terminalState.backgroundColor));
   const tuiSettings = props.tuiSettings ?? UNSTORED_TUI_SETTINGS;
@@ -230,7 +237,11 @@ export function App(props: AppProps) {
   const [storedA11y, setStoredA11y] = useState<StoredA11y>({ screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion });
   const a11y = a11yOf(storedA11y, props.a11y ?? NOTHING_ASKED);
   applyA11y(a11y);
-  const [store] = useState(createTranscriptStore);
+  const [store] = useState(() => {
+    const created = createTranscriptStore();
+    if (props.startup !== undefined) created.append({ kind: 'banner', banner: { config: props.startup, model: { kind: 'unread' }, cwd: backend.cwd, notices: [], figure: true } }, BANNER_KEY);
+    return created;
+  });
   const [origins] = useState(() => createOrigins(store));
   useEffect(() => origins.stop, [origins]);
   const visible = store.shown();
@@ -238,6 +249,7 @@ export function App(props: AppProps) {
   const transcript = visible.state();
   const [agents, setAgents] = useState(createAgentViews);
   const agentsRef = useRef(agents);
+  const inspectorRef = useRef<InspectorController | undefined>(undefined);
   useSyncExternalStore(agents.subscribe, agents.version);
   const shownAgent = agents.shown();
   const viewedLive = shownAgent?.store ?? store;
@@ -256,6 +268,9 @@ export function App(props: AppProps) {
   const answerMark = useRef<{ readonly arrival: number; sync: boolean } | undefined>(undefined);
   const followingKeys = useRef<Array<{ readonly event: KeyEvent; readonly pressed: KeyTable; readonly arrival: number }>>([]);
   const drainingKeys = useRef(false);
+  const afterKeptQueue = useRef<DeferredInput[]>([]);
+  const afterKeptScheduled = useRef(false);
+  const afterKeptTimer = useRef<unknown>(undefined);
   const unmounted = useRef(false);
   const activeKeyArrival = useRef<number | undefined>(undefined);
   const pendingQueue = useRef<{ readonly arrival: number; cancel(): void } | undefined>(undefined);
@@ -282,10 +297,9 @@ export function App(props: AppProps) {
   };
   const slash = createSlashRegistry([...sessionSlashCommands(baseSlash.list(), delegatingFlows), ...skillSlash]);
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
-  const [editor, setEditor] = useState<EditorState>(emptyEditor());
+  const [editor, setEditor] = useState<EditorState>(() => applyEarlyInput(emptyEditor(), props.earlyInput?.take() ?? []));
   const [mode, setModeState] = useState<PermissionMode>(props.initialMode ?? DEFAULT_PERMISSION_MODE);
   const [bypassAllowed, setBypassAllowed] = useState(false);
-  const [autoAvailable, setAutoAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState<MomongaModelEntry | undefined>(undefined);
   const [sessionModel, setSessionModel] = useState<string | undefined>(undefined);
@@ -296,6 +310,7 @@ export function App(props: AppProps) {
   const effortNotedRef = useRef(false);
   const [entriesVersion, setEntriesVersion] = useState(0);
   const [notices, setNotices] = useState<readonly string[]>([]);
+  const noticesRef = useRef<readonly string[]>(notices);
   const [displays, setDisplays] = useState<ReadonlyMap<string, string>>(new Map());
   const displaysRef = useRef<ReadonlyMap<string, string>>(new Map());
   const [found] = useState(createFoundServers);
@@ -309,8 +324,8 @@ export function App(props: AppProps) {
   const [reconnectingSince, setReconnectingSince] = useState<number | undefined>(undefined);
   const [measuring, setMeasuring] = useState<{ since: number; state: Measuring } | undefined>(undefined);
   const [commands, setCommands] = useState<readonly WaitingPhase[]>([]);
-  const [probe, setProbe] = useState<{ sessionId: string | undefined; model: string; retryAfterSeconds: number } | undefined>(undefined);
-  const [followedSession, setFollowedSession] = useState<{ id: string; after: number } | undefined>(undefined);
+  const [probe, setProbe] = useState<{ sessionId: string | undefined; model: string; retryAfterSeconds: number; announce: boolean; seq: number } | undefined>(undefined);
+  const [followedSession, setFollowedSession] = useState<{ id: string; after: number; cwd: string } | undefined>(undefined);
   const [switching, setSwitching] = useState(false);
   const [hovered, setHovered] = useState<Hovered | undefined>(undefined);
   const hoveredRef = useRef<Hovered | undefined>(undefined);
@@ -321,10 +336,12 @@ export function App(props: AppProps) {
   const sourceRef = useRef<ViewSource | undefined>(undefined);
   const [erased, setErased] = useState(false);
   const phaseRef = useRef<Phase['kind']>('starting');
+  const modelReadSeq = useRef(0);
+  const modelReadingRef = useRef(false);
+  const [modelReading, setModelReading] = useState(false);
   const readingRef = useRef(false);
   const switchingRef = useRef(false);
   const startsFromRecord = useRef(adoption !== undefined);
-  const [panelRows, setPanelRows] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
   const initialPromptSent = useRef(false);
@@ -339,7 +356,7 @@ export function App(props: AppProps) {
   const betweenRuns = useRef(false);
   const [profiles, setProfiles] = useState<readonly PlanProfileView[]>([]);
   const [servedTarget, setServedTarget] = useState<string | undefined>(undefined);
-  const typedRef = useRef(false);
+  const typedRef = useRef(editor.text !== '' || editor.shell);
   const sessionModelRef = useRef<string | undefined>(undefined);
   const signInFailedRun = useRef<{ text: string; options: StartRunOptions; sessionModel: string } | undefined>(undefined);
   const busyRef = useRef(false);
@@ -403,6 +420,7 @@ export function App(props: AppProps) {
         for (const entry of kept) appendEntry(store, entry);
       },
       say: (text) => appendLocal({ kind: 'info', text }),
+      warn: (text) => appendLocal({ kind: 'notice', level: 'warning', text }),
     };
     return { appendLocal, surface };
   });
@@ -438,8 +456,7 @@ export function App(props: AppProps) {
     phaseRef.current = next.kind;
     setPhase(next);
     const shown = store.byKey(BANNER_KEY)?.entry;
-    if (shown?.kind === 'banner' && shown.banner.model.kind === 'unread' && next.kind !== 'trust')
-      showBanner(bannerModelIn(next.kind, sessionModelRef.current, sessionEffortRef.current), shown.banner.notices, shown.banner.figure);
+    if (shown?.kind === 'banner') showBanner(bannerModelIn(next.kind, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), shown.banner.notices, shown.banner.figure);
   };
 
   const renewHistory = (): void => {
@@ -527,7 +544,18 @@ export function App(props: AppProps) {
 
   const shownModel = (stored: string): string => displaysRef.current.get(stored) ?? stored;
 
-  const readDisplays = async (): Promise<ReadonlyMap<string, string>> => {
+  const displaysSettled = useRef<Promise<void>>(Promise.resolve());
+
+  const readDisplays = (): Promise<ReadonlyMap<string, string>> => {
+    const reading = listDisplays();
+    displaysSettled.current = reading.then(
+      () => undefined,
+      () => undefined,
+    );
+    return reading;
+  };
+
+  const listDisplays = async (): Promise<ReadonlyMap<string, string>> => {
     const entries = await backend.models();
     entriesRef.current = entries;
     setEntriesVersion((version) => version + 1);
@@ -541,9 +569,9 @@ export function App(props: AppProps) {
   const bannerOf = (shownModel: BannerModel, shownNotices: readonly string[], figure: boolean): StartupBanner | undefined =>
     props.startup === undefined ? undefined : { config: props.startup, model: shownModel, cwd: backend.cwd, notices: shownNotices, figure };
 
-  const connectedModel = (stored: string, chosen?: ReasoningEffort): BannerModel => {
+  const connectedModel = (stored: string, chosen?: ReasoningEffort, reading = modelReadingRef.current): BannerModel => {
     const effort = shownEffort(entriesRef.current, stored, chosen);
-    return { kind: 'connected', name: shownModel(stored), ...(effort === undefined ? {} : { effort }) };
+    return { kind: 'connected', name: shownModel(stored), ...(effort === undefined ? {} : { effort }), ...(reading ? { reading: true } : {}) };
   };
 
   const noteEffortChoice = (model: string, chosen: ReasoningEffort | undefined): void => {
@@ -556,9 +584,62 @@ export function App(props: AppProps) {
     if (text !== undefined) note(text);
   };
 
-  const rereadModel = (): void => {
-    void backend.model().then((entry) => showModel(entry, false), modelUnread);
+  const bannerModelIn = (kind: Phase['kind'], model: string | undefined, effort: ReasoningEffort | undefined, reading = modelReadingRef.current): BannerModel => {
+    if (kind === 'starting' || kind === 'trust') return { kind: 'unread' };
+    return kind === 'ready' && model !== undefined ? connectedModel(model, effort, reading) : { kind: 'not-connected', login: kind === 'unconnected' };
   };
+
+  const showBanner = (shownModel: BannerModel, shownNotices: readonly string[], figure: boolean): void => {
+    const banner = bannerOf(shownModel, shownNotices, figure);
+    if (banner === undefined) return;
+    if (store.byKey(BANNER_KEY) === undefined) store.append({ kind: 'banner', banner }, BANNER_KEY);
+    else store.change(BANNER_KEY, () => ({ kind: 'banner', banner }));
+  };
+
+  const bannerHanded = (): boolean => {
+    const banner = store.byKey(BANNER_KEY);
+    if (banner === undefined) return false;
+    const index = store.indexOfId(banner.id);
+    return index !== undefined && index < feedRef.current.handed();
+  };
+
+  const setBannerReading = (next: boolean): void => {
+    const value = next && !bannerHanded();
+    modelReadingRef.current = value;
+    setModelReading(value);
+  };
+
+  const syncCurrentBanner = (): void => {
+    const shown = store.byKey(BANNER_KEY)?.entry;
+    if (shown?.kind !== 'banner') return;
+    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, shown.banner.figure);
+  };
+
+  const endMeasuring = (): void => {
+    setProbe(undefined);
+    setMeasuring(undefined);
+  };
+
+  const beginModelRead = (showAnnounce: boolean, unreadAnnounce = showAnnounce): void => {
+    modelReadSeq.current += 1;
+    const seq = modelReadSeq.current;
+    endMeasuring();
+    setBannerReading(true);
+    syncCurrentBanner();
+    void backend.model().then(
+      (entry) => showModel(entry, showAnnounce, seq),
+      (error: unknown) => modelUnread(error, unreadAnnounce, seq),
+    );
+  };
+
+  const cancelModelRead = (): void => {
+    modelReadSeq.current += 1;
+    endMeasuring();
+    setBannerReading(false);
+    syncCurrentBanner();
+  };
+
+  const rereadModel = (): void => beginModelRead(false, true);
 
   const applyEffort = async (chosen: ReasoningEffort | null): Promise<void> => {
     overlayPorts.closeScreen();
@@ -575,24 +656,20 @@ export function App(props: AppProps) {
     setSessionOutputStyle(session.outputStyle);
   };
 
-  const bannerModelIn = (kind: Phase['kind'], model: string | undefined, effort: ReasoningEffort | undefined): BannerModel =>
-    kind === 'trust' ? { kind: 'unread' } : model === undefined ? { kind: 'not-connected', login: kind === 'unconnected' } : connectedModel(model, effort);
-
-  const showBanner = (shownModel: BannerModel, shownNotices: readonly string[], figure: boolean): void => {
-    const banner = bannerOf(shownModel, shownNotices, figure);
-    if (banner === undefined) return;
-    if (store.byKey(BANNER_KEY) === undefined) store.append({ kind: 'banner', banner }, BANNER_KEY);
-    else store.change(BANNER_KEY, () => ({ kind: 'banner', banner }));
-  };
-
   const resetTranscript = (): void => {
+    if (sessionModelRef.current === undefined) {
+      modelReadSeq.current += 1;
+      endMeasuring();
+      modelReadingRef.current = false;
+      setModelReading(false);
+    }
     const fresh = createAgentViews();
     agentsRef.current = fresh;
     setAgents(fresh);
     chooseRow(undefined);
     store.reset();
     renewHistory();
-    if (sessionModelRef.current !== undefined) showBanner(connectedModel(sessionModelRef.current, sessionEffortRef.current), notices, true);
+    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, true);
   };
 
   const switchScreen = async (next: ScreenMode): Promise<void> => {
@@ -616,70 +693,86 @@ export function App(props: AppProps) {
     note(autoModeNotice({ view, surface: 'tui', shownModel: displays.get(view.model) ?? view.model }));
   };
 
-  const endMeasuring = (): void => {
-    setProbe(undefined);
-    setMeasuring(undefined);
-  };
-
-  const modelUnread = (error: unknown, announce = true): void => {
+  const modelUnread = (error: unknown, announce = true, seq = modelReadSeq.current): void => {
+    if (seq !== modelReadSeq.current) return;
     endMeasuring();
+    setBannerReading(false);
+    syncCurrentBanner();
     if (announce) warningNote(modelUnreadText(error));
   };
 
-  const showModel = (entry: MomongaModelEntry, announce = true): void => {
+  const showModel = (entry: MomongaModelEntry, announce = true, seq = modelReadSeq.current): void => {
+    if (seq !== modelReadSeq.current) return;
     endMeasuring();
     setModel(entry);
     entriesRef.current = [...entriesRef.current.filter((known) => known.id !== entry.id), entry];
     setEntriesVersion((version) => version + 1);
-    if (announce && entry.id === sessionModelRef.current) noteEffortChoice(entry.id, sessionEffortRef.current);
     const readiness = agentReadiness(entry.capabilities);
     if (readiness.state === 'probing') {
       setMeasuring({ since: now(), state: readiness.measuring });
-      setProbe({ sessionId: openedSession.current?.id, model: entry.id, retryAfterSeconds: readiness.retryAfterSeconds });
+      setProbe({ sessionId: openedSession.current?.id, model: entry.id, retryAfterSeconds: readiness.retryAfterSeconds, announce, seq });
       return;
     }
+    setBannerReading(false);
+    syncCurrentBanner();
+    if (announce && entry.id === sessionModelRef.current) noteEffortChoice(entry.id, sessionEffortRef.current);
     const text = readinessNoticeOf(readiness, 'tui');
     if (text !== undefined && announce) append({ kind: 'notice', level: 'warning', text });
   };
 
   const showSession = async (session: SessionView): Promise<void> => {
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null };
-    setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId }));
+    inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
+    const reading = readDisplays();
+    setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId, cwd: session.cwd }));
     setModeState(session.permissionMode);
     sessionModelRef.current = session.model;
+    modelReadSeq.current += 1;
+    endMeasuring();
     setSessionModel(session.model);
     setSessionEffort(session.effort);
     setSessionOutputStyle(session.outputStyle);
     setBypassAllowed(session.bypassAllowed);
-    setAutoAvailable(await backend.autoModeAvailable());
-    const configured = (await readDisplays()).has(session.model);
+    const configured = (await reading).has(session.model);
     unconfiguredModel.current = !configured;
     sessionEffortRef.current = session.effort;
     effortNotedRef.current = false;
-    showBanner(connectedModel(session.model, session.effort), notices, true);
     const announce = !startsFromRecord.current;
-    if (announce) noteEffortChoice(session.model, session.effort);
-    if (announce) showAutoNotice(session);
-    enterPhase({ kind: 'ready' });
-    endMeasuring();
     if (!configured) {
+      cancelModelRead();
+      showBanner(connectedModel(session.model, session.effort, false), noticesRef.current, true);
+      if (announce) noteEffortChoice(session.model, session.effort);
+      if (announce) showAutoNotice(session);
+      enterPhase({ kind: 'ready' });
       if (announce) append({ kind: 'notice', level: 'warning', text: notConfiguredAnyMoreText(session.model) });
       return;
     }
-    void backend.model().then(
-      (entry) => showModel(entry, announce),
-      (error: unknown) => modelUnread(error, announce),
-    );
+    setBannerReading(true);
+    showBanner(connectedModel(session.model, session.effort, modelReadingRef.current), noticesRef.current, true);
+    if (announce) noteEffortChoice(session.model, session.effort);
+    if (announce) showAutoNotice(session);
+    enterPhase({ kind: 'ready' });
+    beginModelRead(announce);
   };
 
-  const enterFirstSession = async (session: SessionView): Promise<void> => {
+  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<void> => {
     await showSession(session);
     const announce = !startsFromRecord.current;
     startsFromRecord.current = false;
     const history = await backend.loadHistory();
     replaceEditor(withHistory(editorRef.current, history));
     void backend.startupNotices().then(
-      (found) => setNotices((previous) => [...previous, ...found]),
+      async (found) => {
+        if (found.length === 0) return;
+        if (bannerHanded()) {
+          if (afterReplay !== undefined) await afterReplay;
+          for (const text of found) append({ kind: 'notice', level: 'warning', text });
+          return;
+        }
+        const next = [...noticesRef.current, ...found];
+        noticesRef.current = next;
+        setNotices(next);
+      },
       (error: unknown) => {
         if (announce) append({ kind: 'notice', level: 'warning', text: `startup notices unavailable: ${errorOf(error).message}` });
       },
@@ -703,7 +796,7 @@ export function App(props: AppProps) {
     prompts.flow(work).catch(reportFlowError);
   };
 
-  const switchModel = async (chosen: string, effort: ReasoningEffort | undefined): Promise<string> => {
+  const switchModel = async (chosen: string, effort: ReasoningEffort | undefined): Promise<SessionView> => {
     const session = await backend.setModel(chosen, effort);
     modelChosen(store);
     sessionModelRef.current = session.model;
@@ -711,17 +804,21 @@ export function App(props: AppProps) {
     sessionEffortRef.current = session.effort;
     setSessionEffort(session.effort);
     unconfiguredModel.current = false;
-    await readDisplays();
+    modelReadSeq.current += 1;
     endMeasuring();
-    void backend.model().then(showModel, modelUnread);
-    return session.model;
+    setBannerReading(true);
+    syncCurrentBanner();
+    await readDisplays();
+    beginModelRead(true);
+    return session;
   };
 
-  const noteModelSwitch = async (model: string, previous: string | undefined): Promise<void> => {
+  const noteModelSwitch = async (model: string, previous: string | undefined, switched: SessionView | undefined): Promise<void> => {
     const name = shownModel(model);
     const shown = shownEffort(await backend.models(), model, sessionEffortRef.current);
     const named = shown === undefined ? name : modelWithEffort(name, effortLine(shown, 'short'));
     note(busyRef.current ? `model: ${named}; the run that is working keeps ${previous === undefined ? previous : shownModel(previous)}, the next run uses ${name}` : `model: ${named}; applies from the next run`);
+    if (switched !== undefined) showAutoNotice(switched);
   };
 
   const changeSessionModel = <T,>(work: () => Promise<T>, signal = new AbortController().signal): Promise<T> =>
@@ -730,7 +827,8 @@ export function App(props: AppProps) {
   const applyModel = (chosen: string, effort?: ReasoningEffort): Promise<void> =>
     changeSessionModel(async () => {
       const previous = sessionModelRef.current;
-      await noteModelSwitch(await switchModel(chosen, effort), previous);
+      const switched = await switchModel(chosen, effort);
+      await noteModelSwitch(switched.model, previous, switched);
     });
 
   const rememberProfiles = (listed: PlanAccountsResponse): void => {
@@ -745,27 +843,31 @@ export function App(props: AppProps) {
         await openSession(chosen);
         return;
       }
-      await noteModelSwitch(await switchModel(chosen, undefined), previous);
+      const switched = await switchModel(chosen, undefined);
+      await noteModelSwitch(switched.model, previous, switched);
     }, signal));
   };
 
   const switchModelThen = async (chosen: string, effort: ReasoningEffort | undefined, then: () => Promise<void>): Promise<void> => {
     overlayPorts.closeScreen();
-    const { model, previous } = await runCancellable((signal) => changeSessionModel(async () => {
+    const { model, previous, switched } = await runCancellable((signal) => changeSessionModel(async (): Promise<{ model: string; previous: string | undefined; switched: SessionView | undefined }> => {
       const previous = sessionModelRef.current;
-      if (previous !== undefined) return { model: await switchModel(chosen, effort), previous };
+      if (previous !== undefined) {
+        const switched = await switchModel(chosen, effort);
+        return { model: switched.model, previous, switched };
+      }
       await openSession(chosen, effort);
-      return { model: chosen, previous };
+      return { model: chosen, previous, switched: undefined };
     }, signal));
     const failure = await then().then(
       () => undefined,
       (error: unknown) => ({ error }),
     );
     if (failure === undefined) {
-      await noteModelSwitch(model, previous);
+      await noteModelSwitch(model, previous, switched);
       return;
     }
-    await noteModelSwitch(model, previous).then(
+    await noteModelSwitch(model, previous, switched).then(
       () => Promise.reject(failure.error),
       () => Promise.reject(failure.error),
     );
@@ -777,7 +879,7 @@ export function App(props: AppProps) {
       const current = sessionModelRef.current;
       if (current !== undefined) {
         unconfiguredModel.current = !(await readDisplays()).has(current);
-        if (unconfiguredModel.current) endMeasuring();
+        if (unconfiguredModel.current) cancelModelRead();
         else rereadModel();
         return;
       }
@@ -967,6 +1069,7 @@ export function App(props: AppProps) {
             if (key !== undefined) origins.at(key);
             if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
             if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
+            inspectorRef.current?.ingestEvent(event);
             if (replay === undefined) {
               foldLiveEvent(store, event, first);
               if (isPrompt(event, first)) showPromptNotes();
@@ -1103,6 +1206,7 @@ export function App(props: AppProps) {
   };
 
   const clearScreen = (): void => {
+    inspectorRef.current?.close();
     signInFailedRun.current = undefined;
     resetTranscript();
     if (terminal.state().screen === 'scrollback') stdout.write(CLEAR_SCREEN);
@@ -1160,17 +1264,23 @@ export function App(props: AppProps) {
   };
 
   const adoptSession = async ({ record, attached }: TuiAdoption): Promise<void> => {
+    const replayed = Promise.withResolvers<void>();
     const enter = async (session: SessionView): Promise<void> => {
-      await enterFirstSession(session);
+      await enterFirstSession(session, replayed.promise);
       restoreInput(record.input);
     };
     const caughtUp = (): void => {
+      replayed.resolve();
       if (record.toggles !== undefined) restoreToggles(store, record.toggles);
       if (record.view !== undefined) view.place(positionOf(record.view, origins));
       attached();
       restoreAttachments(record.attachments).catch(reportError);
     };
-    await readConversation(await backend.resumeSession(record.session), enter, { notes: record.notes, caughtUp });
+    try {
+      await readConversation(await backend.resumeSession(record.session), enter, { notes: record.notes, caughtUp });
+    } finally {
+      replayed.resolve();
+    }
   };
 
   const openAtLaunch = async (): Promise<void> => {
@@ -1341,6 +1451,21 @@ export function App(props: AppProps) {
 
   const runCompaction = (instructions: string | undefined): Promise<void> => runStarted(() => ({ start: () => backend.compact(instructions), resubmit: undefined }));
 
+  const inspector = useInspector({
+    backend,
+    keys,
+    timers,
+    now,
+    columns,
+    rows,
+    fullscreen: terminalState.screen === 'fullscreen',
+    overlays: overlayPorts,
+    compact: runCompaction,
+    isRunning: () => busyRef.current,
+    note,
+  });
+  inspectorRef.current = inspector;
+
   const runSlash = async (line: string): Promise<boolean> => {
     const parsed = parseSlash(line);
     if (parsed === undefined) return false;
@@ -1366,7 +1491,6 @@ export function App(props: AppProps) {
       toast: (text) => view.showToast(text),
       refreshConnection,
       bypassAllowed,
-      autoAvailable,
       commands: slash.list(),
       backend,
       info: note,
@@ -1416,6 +1540,9 @@ export function App(props: AppProps) {
       clipboard: { selected: selectedText, lastAnswer },
       refusedWhileRunning: refusedWhileWorking,
       status: () => statusLines(statusFacts()),
+      openInspector: (tab) => {
+        if (phaseRef.current !== 'starting') inspector.open(tab);
+      },
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));
@@ -1424,6 +1551,7 @@ export function App(props: AppProps) {
         showAutoNotice(session);
       },
       setModel: applyModel,
+      showAutoNotice,
     });
     await ran;
     return true;
@@ -1499,7 +1627,7 @@ export function App(props: AppProps) {
 
   const cycleMode = (): void => {
     backend
-      .setMode(nextMode({ current: mode, bypassAllowed, autoAvailable }))
+      .setMode(nextMode({ current: mode, bypassAllowed }))
       .then((session) => {
         setModeState(session.permissionMode);
         view.showToast(modeToastText(session.permissionMode));
@@ -1512,19 +1640,20 @@ export function App(props: AppProps) {
   const beforeConversation = phase.kind === 'trust' || phase.kind === 'welcome';
   const modelsUnread = phase.kind === 'trust';
   const syncBanner = useEffectEvent((): void => {
-    if (sessionModel === undefined ? unconnected || beforeConversation : store.byKey(BANNER_KEY) !== undefined)
-      showBanner(bannerModelIn(phase.kind, sessionModel, sessionEffort), notices, figureFits);
+    if (store.byKey(BANNER_KEY) !== undefined || (sessionModel === undefined && (unconnected || beforeConversation)))
+      showBanner(bannerModelIn(phaseRef.current, sessionModel, sessionEffort, modelReadingRef.current), noticesRef.current, true);
   });
 
-  const measured = useEffectEvent((entry: MomongaModelEntry): void => showModel(entry));
-  const measurementFailed = useEffectEvent((error: unknown): void => modelUnread(error));
+  const measured = useEffectEvent((entry: MomongaModelEntry, announce: boolean, seq: number): void => showModel(entry, announce, seq));
+  const measurementFailed = useEffectEvent((error: unknown, announce: boolean, seq: number): void => modelUnread(error, announce, seq));
   useEffect(() => {
     if (probe === undefined) return undefined;
+    const { announce, seq } = probe;
     return followMeasurement(
       { read: () => backend.model(), timers },
       probe.retryAfterSeconds,
-      (entry) => measured(entry),
-      (error) => measurementFailed(error),
+      (entry) => measured(entry, announce, seq),
+      (error) => measurementFailed(error, announce, seq),
       (state) => setMeasuring((before) => (before === undefined ? undefined : { since: before.since, state })),
     );
   }, [probe, backend, timers]);
@@ -1546,12 +1675,57 @@ export function App(props: AppProps) {
     refreshInbox().catch(reportError);
   });
   const inboxStreamLost = useEffectEvent((error: unknown): void => reportError(error));
+  const printedJudgements = useRef(new Set<string>());
+  const judgementsPrinted = useRef<Promise<void>>(Promise.resolve());
+  const printJudgements = useEffectEvent((judgements: readonly MemoryJudgementView[], signal: AbortSignal): Promise<void> => {
+    const settled = displaysSettled.current;
+    const printed = judgementsPrinted.current.then(() => settled).then(() => printDueJudgements(judgements, signal));
+    judgementsPrinted.current = printed.then(
+      () => undefined,
+      () => undefined,
+    );
+    return printed.then((memoryIds) => (memoryIds.length === 0 ? undefined : backend.markMemoryJudgementsShown(memoryIds)));
+  });
+  const printDueJudgements = (judgements: readonly MemoryJudgementView[], signal: AbortSignal): readonly string[] => {
+    if (signal.aborted) return [];
+    const due = judgements
+      .filter((judgement) => !printedJudgements.current.has(judgement.memoryId))
+      .map((judgement) => ({ memoryId: judgement.memoryId, level: memoryJudgementLevel(judgement), text: formatMemoryJudgement(judgement, shownModel) }));
+    if (due.length === 0) return [];
+    for (const line of due) {
+      printedJudgements.current.add(line.memoryId);
+      append({ kind: 'notice', level: line.level, text: line.text });
+    }
+    return due.map((line) => line.memoryId);
+  };
   useEffect(() => {
     if (followedSession === undefined) return undefined;
     const following = new AbortController();
-    backend.inbox.follow(followedSession.id, followedSession.after, () => inboxChanged(), following.signal).catch((error: unknown) => {
+    const lost = (error: unknown): void => {
       if (!following.signal.aborted) inboxStreamLost(error);
-    });
+    };
+    backend.inbox
+      .follow(
+        followedSession.id,
+        followedSession.after,
+        {
+          changed: () => inboxChanged(),
+          opened: () => {
+            backend
+              .memoryJudgements(followedSession.cwd)
+              .then((judgements) => printJudgements(judgements.filter((judgement) => judgement.owed), following.signal))
+              .catch(lost);
+          },
+          memoryJudged: (memoryId) => {
+            backend
+              .memoryJudgement(memoryId)
+              .then((judgement) => printJudgements(judgement.closed ? [] : [judgement], following.signal))
+              .catch(lost);
+          },
+        },
+        following.signal,
+      )
+      .catch(lost);
     return () => following.abort();
   }, [followedSession, backend]);
 
@@ -1777,6 +1951,8 @@ export function App(props: AppProps) {
     } else if (action === 'editor.up' && waitingRef.current.length > 0 && onFirstLine(current)) runFlow(takeBackWaiting);
     else if (action === 'transcript.detail') {
       if (!starting) toolView.showNewest();
+    } else if (action === 'inspector.open') {
+      if (!starting) inspector.open();
     } else if (action === 'run.stop') {
       const keyArrival = activeKeyArrival.current ?? arrivals.current;
       if (pendingQueue.current?.arrival === keyArrival || working) cancelNewest();
@@ -1804,6 +1980,7 @@ export function App(props: AppProps) {
     trust: phase.kind === 'trust',
     toolView: toolView.shown,
     overlay: prompts.overlayKind(),
+    inspector: inspector.shown,
     welcome: phase.kind === 'welcome',
     prompt: prompts.promptStage(),
     detail: prompts.detailShown(panelFacts),
@@ -1849,6 +2026,9 @@ export function App(props: AppProps) {
       case 'overlay':
         prompts.overlayKey(event, pressed);
         return;
+      case 'inspector':
+        inspector.key(event, pressed);
+        return;
       case 'welcome':
         return;
       case 'agents':
@@ -1873,6 +2053,7 @@ export function App(props: AppProps) {
     if (toolView.shown) return TOOL_VIEW_SCREEN;
     const base = prompts.screenId(phase.kind === 'trust');
     if (base !== 'prompt') return base;
+    if (inspector.shown) return 'inspector';
     if (phase.kind === 'starting') return 'starting';
     if (phase.kind === 'welcome') return 'welcome';
     return base;
@@ -1881,6 +2062,29 @@ export function App(props: AppProps) {
   const judgedScreen = (): string | undefined => (arrivals.current > 0 ? arrivedScreen.current : drawnScreen.current);
 
   const isLaunchScreen = (): boolean => drawnScreen.current === undefined || judgedScreen() === 'starting' || judgedScreen() === 'welcome';
+
+  const returningToPrompt = (): boolean => screenNow() === 'prompt' && !isLaunchScreen();
+
+  const applyReturningPromptKey = (event: KeyEvent, pressed: KeyTable): void => {
+    const action = pressed.actionOf(EDITOR_CONTEXTS, event);
+    const typed = pressed.typedOf(event);
+    if (!isEditorAction(action) && (action !== undefined || typed === undefined)) return;
+    disarmExit();
+    setHint(undefined);
+    if (typed !== undefined) {
+      typedRef.current = true;
+      prompts.dismissInvitation();
+    }
+    const current = editorRef.current;
+    if (action === 'editor.deleteBefore' && current.text === '') {
+      if (current.shell) leaveShell();
+      else if (attachmentsRef.current.length > 0) setAttachments(attachmentsRef.current.slice(0, -1));
+      else replaceEditor(applyAction(current, action));
+      return;
+    }
+    if (isEditorAction(action)) replaceEditor(applyAction(current, action));
+    else if (typed !== undefined) replaceEditor(typedIntoDraft(current, typed));
+  };
 
   const followsAnswer = (event: KeyEvent): boolean => {
     const mark = answerMark.current;
@@ -1925,11 +2129,41 @@ export function App(props: AppProps) {
           markAnswer(event, pressed, arrival);
           return;
         }
+        if (returningToPrompt()) {
+          applyReturningPromptKey(event, pressed);
+          return;
+        }
         prompts.undrawnKey(event, pressed);
         return;
       }
       actOnKey(event, pressed);
       markAnswer(event, pressed, arrival);
+    });
+  };
+
+  const flushAfterKept = useEffectEvent((): void => {
+    afterKeptScheduled.current = false;
+    afterKeptTimer.current = undefined;
+    if (unmounted.current) {
+      afterKeptQueue.current = [];
+      return;
+    }
+    const batch = afterKeptQueue.current.splice(0);
+    for (const entry of batch) {
+      if (entry.kind === 'paste') deliverPaste(entry.text);
+      else onImmediateKey(entry.event, entry.pressed, entry.arrival);
+    }
+  });
+
+  const shouldDeferAfterKept = (): boolean => afterKeptQueue.current.length > 0 || (answerMark.current?.sync === true && prompts.overlayKind() === 'kept');
+
+  const deferAfterKept = (item: DeferredInput): void => {
+    afterKeptQueue.current.push(item);
+    if (afterKeptScheduled.current) return;
+    afterKeptScheduled.current = true;
+    queueMicrotask(() => {
+      if (!afterKeptScheduled.current || unmounted.current) return;
+      afterKeptTimer.current = timers.setTimeout(flushAfterKept, 0);
     });
   };
 
@@ -1968,6 +2202,10 @@ export function App(props: AppProps) {
       drainFollowingKeys();
       return;
     }
+    if (shouldDeferAfterKept()) {
+      deferAfterKept({ kind: 'key', event, pressed, arrival });
+      return;
+    }
     onImmediateKey(event, pressed, arrival);
   };
 
@@ -1987,13 +2225,14 @@ export function App(props: AppProps) {
     routeKey(route, event, pressed);
   };
 
-  const onPaste = (text: string): void => {
-    if (screenNow() !== drawnScreen.current) {
+  const deliverPaste = (text: string): void => {
+    const activeScreen = screenNow();
+    if (activeScreen !== drawnScreen.current && !returningToPrompt()) {
       prompts.undrawnPaste(text);
       return;
     }
     if (prompts.paste(text)) return;
-    if (phase.kind === 'trust' || phase.kind === 'welcome' || overlay !== undefined || promptTakesFocus(transcript)) return;
+    if (activeScreen !== 'prompt' && activeScreen !== 'starting') return;
     disarmExit();
     setHint(undefined);
     const paths = imageInput ? pastedImagePaths(text) : undefined;
@@ -2004,6 +2243,14 @@ export function App(props: AppProps) {
     replaceEditor(insertPaste(editorRef.current, text));
   };
 
+  const onPaste = (text: string): void => {
+    if (shouldDeferAfterKept()) {
+      deferAfterKept({ kind: 'paste', text });
+      return;
+    }
+    deliverPaste(text);
+  };
+
   const onTyped = useEffectEvent((event: TerminalEvent): boolean => {
     move?.probe();
     if (event.type === 'paste') onPaste(event.text);
@@ -2011,7 +2258,17 @@ export function App(props: AppProps) {
     return event.type === 'paste' || event.type === 'key';
   });
 
-  useEffect(() => terminal.input.claim('typing', (event) => onTyped(event)), [terminal]);
+  const stopEarly = useEffectEvent((): void => {
+    const extra = props.earlyInput?.stop() ?? [];
+    if (extra.length === 0) return;
+    typedRef.current = true;
+    replaceEditor(applyEarlyInput(editorRef.current, extra));
+  });
+  useEffect(() => {
+    const stopTyping = terminal.input.claim('typing', (event) => onTyped(event));
+    stopEarly();
+    return stopTyping;
+  }, [terminal]);
 
   const servedMember = model?.chain.find((member) => member.model === servedTarget);
   const servedPlan = servedMember?.billing === 'plan' ? servedMember.plan : undefined;
@@ -2019,7 +2276,8 @@ export function App(props: AppProps) {
   const planRow = phase.kind !== 'ready' || servedProfile === undefined ? undefined : `${sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel)} · ${servedProfile.messages.planInUseLabel} · ${servedProfile.messages.manageUsageLabel}: ${servedProfile.usageUrl}`;
   const fullscreen = terminalState.screen === 'fullscreen';
   const panelFacts = { trustPath: phase.kind === 'trust' ? phase.path : undefined, ready: phase.kind === 'ready' };
-  const panel = prompts.panel(panelFacts);
+  const shownPanel = prompts.panel(panelFacts);
+  const panel = shownPanel?.view;
   const conversationArea = !beforeConversation;
   const inputShown = conversationArea && panel === undefined;
   const completionOpen = slashMenu.open || atMenu.open;
@@ -2063,7 +2321,7 @@ export function App(props: AppProps) {
     subagents: agentListRequest({ ...listBase, focus: listFocus === undefined ? undefined : 0 }),
     footerSecond: (!fullscreen || planRowFits(planRow, columns) ? (planRow === undefined ? 0 : 1) : 0) + (busyHintRow === undefined ? 0 : 1),
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
-    panel: panel === undefined ? undefined : (panelRows ?? 0),
+    panel: shownPanel?.rows,
   };
   const allocation = allocate(rows, rowRequests);
   const listFacts = { ...listBase, rows: fullscreen ? allocation.subagents : rowRequests.subagents };
@@ -2077,13 +2335,13 @@ export function App(props: AppProps) {
   const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
   const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
-  const followedStart = panel !== undefined && !conversationArea && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
+  const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
   const listFollows = followedStart !== undefined;
-  const figureFits = followedStart === undefined ? conversationArea : panelRows !== undefined && bannerRows({ ...followedStart, figure: true }, transcriptWidth).length <= allocation.viewport;
+  const figureFits = followedStart === undefined ? true : bannerRows({ ...followedStart, figure: true }, transcriptWidth).length <= allocation.viewport;
   useEffect(() => {
     syncBanner();
-  }, [sessionModel, sessionEffort, entriesVersion, notices, unconnected, beforeConversation, modelsUnread, displays, figureFits]);
-  const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth), timers);
+  }, [sessionModel, sessionEffort, entriesVersion, notices, unconnected, beforeConversation, modelsUnread, displays, modelReading]);
+  const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && figureFits && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth), timers);
   const busyHintRows = busyHintRow === undefined || (fullscreen && allocation.footer < 2) ? 0 : 1;
   const view = useTranscriptView({
     store: viewed,
@@ -2101,9 +2359,10 @@ export function App(props: AppProps) {
       else backend.openUrl(url, untilNextKey(terminal.input), onFailure);
     },
     reportError,
-    keyFacts: () => ({ panelOpen: panel !== undefined || toolView.shown, menuOpen: slashMenu.isOpen(editorRef.current.text) || atMenu.open, inputEmpty: editorRef.current.text === '' }),
+    keyFacts: () => ({ panelOpen: panel !== undefined || toolView.shown || inspector.shown, menuOpen: slashMenu.isOpen(editorRef.current.text) || atMenu.open, inputEmpty: editorRef.current.text === '' }),
     keys,
     a11y,
+    bannerFigure: figureFits,
     timers,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
@@ -2144,7 +2403,7 @@ export function App(props: AppProps) {
     menuWheel: (wheelRows) => slashMenu.wheel(wheelRows),
   });
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
-    if (!fullscreen || switching || panel !== undefined || !inputShown) return false;
+    if (!fullscreen || switching || panel !== undefined || !inputShown || inspector.shown) return false;
     if (event.type !== 'mouse' || event.kind !== 'press' || event.button !== 'left') return false;
     const hit = regionAt(allocation, event.row);
     if (hit?.region !== 'input') return false;
@@ -2244,14 +2503,21 @@ export function App(props: AppProps) {
       frameWatch.current = undefined;
       followingKeys.current = [];
       drainingKeys.current = false;
+      afterKeptQueue.current = [];
+      afterKeptScheduled.current = false;
     },
     [],
   );
+  useEffect(
+    () => () => {
+      if (afterKeptTimer.current !== undefined) {
+        timers.clearTimeout(afterKeptTimer.current);
+        afterKeptTimer.current = undefined;
+      }
+    },
+    [timers],
+  );
   useEffect(() => {
-    facts.current = { overlay: overlay !== undefined, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush };
-    feedRef.current = feed;
-    listTargetsRef.current = listTargets;
-    sourceRef.current = shownAgent === undefined ? view.source : undefined;
     move?.check();
   });
   useEffect(() => move?.attach(handover.surface), [move, handover]);
@@ -2314,6 +2580,12 @@ export function App(props: AppProps) {
         }
       : undefined;
 
+  const inspectorCloseHint = keys.keyHint('inspector.close');
+  const inspectorInputHint = inspector.shown ? (inspectorCloseHint === '' ? 'inspector open' : `${inspectorCloseHint} to return`) : undefined;
+  facts.current = { overlay: overlay !== undefined, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush };
+  feedRef.current = feed;
+  listTargetsRef.current = listTargets;
+  sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = screenNow();
   return (
     <TailPoseContext value={tailPose}>
@@ -2322,9 +2594,8 @@ export function App(props: AppProps) {
         columns={columns}
         rows={rows}
         allocation={allocation}
-        panel={panel ?? (fullscreen || !toolView.shown ? undefined : toolView.view)}
+        panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
-        onPanelRows={setPanelRows}
         regions={{
           header:
             headerText === undefined ? null : (
@@ -2332,12 +2603,14 @@ export function App(props: AppProps) {
                 {escapeTerminalLine(headerText)}
               </Text>
             ),
-          transcript: fullscreen && toolView.shown ? (
+          transcript: fullscreen && inspector.shown ? (
+            inspector.view
+          ) : fullscreen && toolView.shown ? (
             toolView.view
           ) : fullscreen ? (
             <TranscriptView window={view.window} height={panel === undefined ? allocation.viewport : followRows ?? drawnTranscriptRows(transcriptAllocation.viewport, view.window.rows.length)} width={transcriptWidth} entries={viewed.count()} following={view.position.following} selection={view.selection} hovered={shownHover?.place === 'viewport' ? shownHover : undefined} />
           ) : (
-            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={shownFeed} ready={scrollbackReady} timers={timers} columns={transcriptWidth} />
+            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={shownFeed} timers={timers} columns={transcriptWidth} />
           ),
           menu: !menuShown ? null : invitationText.length > 0 ? <InvitationLine rows={fullscreen ? invitationText.slice(0, allocation.menu) : invitationText} /> : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(fullscreen ? allocation.menu : slashMenu.rows),
           waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
@@ -2355,7 +2628,7 @@ export function App(props: AppProps) {
               {keptDraft}
             </Text>
           ),
-          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} /> : null,
+          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} inactiveHint={inspectorInputHint} /> : null,
           footer: (
             <>
               <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={fullscreen ? allocation.footer - busyHintRows : 2} keys={keys} />

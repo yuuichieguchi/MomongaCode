@@ -104,6 +104,7 @@ export {
   MARGIN_RATIO,
   MAX_SUMMARY_TOKENS,
   MIN_MARGIN,
+  MIN_OUTPUT_RESERVE,
   MIN_SUMMARY_TOKENS,
   RUN_ID_CHARS,
   SUMMARY_ACCEPT_RATIO,
@@ -552,6 +553,7 @@ export {
   describeMemoryValidity,
   describeValidity,
   MEMORY_EVIDENCE_KINDS,
+  MEMORY_JUDGEMENT_OUTCOMES,
   MEMORY_KINDS,
   MEMORY_ORIGINS,
   MEMORY_SCOPES,
@@ -573,9 +575,15 @@ export type {
   ModelCallCheckEvidence,
   StoredMemorySource,
   MemoryEvidenceKind,
+  MemoryJudgement,
+  MemoryJudgementOutcome,
   MemoryKind,
   MemoryOrigin,
   MemoryRecord,
+  MemoryJudgementResponse,
+  MemoryJudgementsResponse,
+  MemoryJudgementView,
+  MarkMemoryJudgementsShownRequest,
   MemoryResponse,
   MemoryScope,
   MemorySource,
@@ -616,13 +624,24 @@ export { imageMediaTypeOf } from './image-media.ts';
 export { escapeXmlAttribute, escapeXmlText } from './xml.ts';
 export { SKILL_CONTENT_CLOSE_TAG, skillContentOpenTag } from './skill-content.ts';
 export {
+  MODEL_JOBS,
+  MODEL_OUTPUT_KINDS,
+  canDoJob,
+  modelJobRefusal,
+  modelsForJob,
+  outputKindOf,
+} from './model-jobs.ts';
+export type { ChoiceQuestion, ChoiceQuestionSpec, ModelJob, ModelOutputKind, RequestChoices } from './model-jobs.ts';
+export {
   AUTO_MODE_UNAVAILABLE,
+  unknownClassifierMessage,
+  CHOICE_VERDICT_SCHEMA,
   CLASSIFIER_CONFIDENCES,
   CLASSIFIER_VERDICTS,
   CLASSIFIER_VERDICT_SCHEMA,
   classifierAllows,
 } from './auto-mode.ts';
-export type { ClassifierVerdict } from './auto-mode.ts';
+export type { ChoiceVerdict, ClassifierVerdict } from './auto-mode.ts';
 export { AUTO_FIT_FAILED_BOUNDS, AUTO_FIT_MEASUREMENTS, AUTO_MODE_CAVEAT, AUTO_MODE_CHECK_COMMANDS, autoModeNotice } from './auto-mode-gate.ts';
 export type { AutoClassifierFacts, AutoClassifierKey, AutoClassifierRefusal, AutoClassifierView, AutoModeSurface } from './auto-mode-gate.ts';
 export {
@@ -915,3 +934,62 @@ export type { Measuring, MeasuringWire } from './measuring.ts';
 export { AGENT_FILE_SUFFIX, AGENT_FOLDER_PARTS, SKILL_FILE_NAME, SKILL_FOLDER_PARTS, SKILL_NAME_MAX_LENGTH, isValidSkillName } from './skill-agent-files.ts';
 export { MODEL_SETTINGS_ACTIONS, MODEL_SETTINGS_ROW, modelSettingsPath } from './model-settings.ts';
 export type { ModelSettingsAction } from './model-settings.ts';
+export {
+  CONTEXT_CATEGORY_KEYS,
+  CONTEXT_CATEGORY_LABELS,
+  DEFAULT_DIAGNOSTIC_THRESHOLDS,
+  INSPECTOR_COMPACTION_BUFFER_LIMIT,
+  INSPECTOR_EVENT_BUFFER_LIMIT,
+  INSPECTOR_MEMORY_LIFECYCLE_LIMIT,
+  INSPECTOR_REQUEST_BUFFER_LIMIT,
+  INSPECTOR_TABS,
+  INSPECTOR_TOOL_BUFFER_LIMIT,
+  buildContextCategories,
+  createInspectorAccumulator,
+  emptyInspectorSnapshot,
+  evaluateDiagnostics,
+} from './inspector.ts';
+export type {
+  ContextCategoryKey,
+  EditMemoryRequest,
+  InspectorAccumulator,
+  InspectorAccumulatorOptions,
+  InspectorActiveMemory,
+  InspectorAgentState,
+  InspectorCompactionEntry,
+  InspectorCompletionCondition,
+  InspectorConditionState,
+  InspectorContextCategory,
+  InspectorContextExcludeRequest,
+  InspectorContextItem,
+  InspectorContextSnapshot,
+  InspectorContextSuggestion,
+  InspectorDiagnostic,
+  InspectorDiagnosticCategory,
+  InspectorDiagnosticSeverity,
+  InspectorDiagnosticThresholds,
+  InspectorExecutionSnapshot,
+  InspectorMemoryControlAction,
+  InspectorMemoryControlRequest,
+  InspectorMemoryLifecycleEvent,
+  InspectorMemoryLifecycleKind,
+  InspectorMemoryRetrievalTrace,
+  InspectorMemorySearchRequest,
+  InspectorMemorySearchResponse,
+  InspectorMemorySnapshot,
+  InspectorModelUsage,
+  InspectorPlanItem,
+  InspectorPurposeUsage,
+  InspectorRequestEntry,
+  InspectorRequestStatus,
+  InspectorRetrievalCandidate,
+  InspectorSessionSummary,
+  InspectorSnapshot,
+  InspectorSnapshotMeta,
+  InspectorTab,
+  InspectorToolExecution,
+  InspectorToolStatus,
+  InspectorUsageSnapshot,
+  InspectorUsageTotals,
+} from './inspector.ts';
+export { INSPECTOR_MEMORY_CONTROL_ACTIONS, INSPECTOR_REQUEST_SCHEMAS } from './inspector-schema.ts';

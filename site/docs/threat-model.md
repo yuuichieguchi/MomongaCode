@@ -66,7 +66,7 @@ Where a platform sandbox exists (Seatbelt on macOS, bubblewrap on Linux), **ever
 
 ## Windows
 
-On Windows the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; see the README for how the `sandbox` setting chooses.
+On Windows the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; see [the guide](guide.md#windows-sandbox-and-powershell) for how the `sandbox` setting chooses.
 
 **What is confined and what is not:**
 - `PowerShell` commands are confined by MXC: every place is readable except denied locations, writes are limited as on macOS and Linux (the workspace, the temp folders, and the folders your write allow rules open), the product's own executables folder is kept read-only, and a request to reach a named host is refused because MXC cannot limit hosts. Other network access follows `sandboxNetwork`.
@@ -78,7 +78,7 @@ On Windows the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft'
 - When MXC cannot start a command, the call fails with `the Windows sandbox (MXC) failed with <kind>: <MXC text>, so the command was not started`, and it never falls back to running without a sandbox. MXC reports this on the command's own stderr, so a command can print the same sentence. In the foreground the result is then a failed run with that sentence as its last line. The text is only text: nothing is granted by it.
 
 **Limits of deny rules.** `Bash(...)` rules are matched against `PowerShell` commands. `PowerShell` commands go through the same permission rules, permission modes and mandates as `Bash` commands; they differ only in what happens to a command that no rule matches and in how file paths are checked (below). `PowerShell` has no table of read-only or dangerous commands. A command that is fully read runs inside the sandbox without asking; the reason shown is `PowerShell commands that no rule matches run inside the sandbox`. A command that cannot be read gets the same approval ask as an unmatched `Bash` command, and the permission mode decides that ask as it decides any other. Plan mode is the same. In a run under a mandate (`--mandate` or `/delegate`), a fully read command that no rule matches is refused as outside the mandate; a command that cannot be read, or one that runs `git` or `gh`, asks a person instead (a form that a dedicated operation replaces is refused, as with `Bash`). Outside a sandbox (no MXC, or `"sandbox": "none"`), every `PowerShell` command asks you, as `Bash` does there. `&` and script blocks are read; `cmd` strings are never read, and `powershell`/`pwsh` strings are read only for the running edition. With no rule, `Remove-Item -Recurse .` in the workspace runs without asking. These are not stopped by deny rules, only by the sandbox:
-- the contents of script files, `python -c "..."`, .NET calls, functions or aliases defined in the command, abbreviated parameters, and a parameter written in another case than the one a deny rule names (only the command name is matched case-insensitively);
+- the contents of script files, `python -c "..."`, .NET calls, functions or alias names defined in the command, abbreviated parameters, and a parameter written in another case than the one a deny rule names (only the command name is matched case-insensitively);
 - string-executing commands other than `Invoke-Expression`/`iex`, `powershell`, `pwsh` and `cmd`;
 - location changes the reader does not track (`Set-Alias` to a location cmdlet, `$ExecutionContext.SessionState.Path.SetLocation(...)`, `[IO.Directory]::SetCurrentDirectory(...)`, module functions, or scripts called by a bare name without `.ps1`);
 - Windows-equivalent path forms (trailing dots or spaces, 8.3 short names), which may not match a path deny rule (path rules resolve the path through the file system, which may already resolve these forms for the parts of the path that exist; this has not been checked on Windows);
@@ -98,6 +98,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 **Routes requiring this capability:**
 
 - `POST /v1/sessions`, `PATCH /v1/sessions/:id`
+- `POST /v1/sessions/:id/inspector/context/exclude`, `POST /v1/sessions/:id/inspector/memory/control`
 - `POST /v1/approvals/:id`
 - `POST /v1/sessions/:id/user-shell`, `DELETE /v1/sessions/:id/user-shell`
 - `POST /v1/mcp/servers/:name/authorization`, `DELETE /v1/mcp/servers/:name/authorization`
@@ -105,7 +106,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/elicitations/:id`
 - `POST /v1/markers/:name/ignore`
 - `POST /v1/guidelines`, `POST /v1/guidelines/:version/rollback`
-- `POST /v1/memories`, `DELETE /v1/memories/:id`, `POST /v1/memories/:id/accept`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/restore`, `POST /v1/memories/:id/promote`
+- `POST /v1/memories`, `PATCH /v1/memories/:id`, `DELETE /v1/memories/:id`, `POST /v1/memories/:id/accept`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/restore`, `POST /v1/memories/:id/promote`, `POST /v1/memory-judgements/shown`
 - `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`
 - `PUT /v1/trust`, `DELETE /v1/trust`
 
@@ -143,7 +144,7 @@ Tool outputs (including file contents), attached files, and `!` command outputs 
 
 ## Auto mode
 
-In `auto` mode, a classifier model decides whether to approve a tool call without prompting you. Because the proposed call comes from the working model and the user request may contain injected text, the classifier is instructed to treat both as data—but classifiers can still be misled. Deny rules, protected secret paths, and the OS sandbox remain your hard boundaries.
+In `auto` mode, a classifier model decides whether to approve a tool call without prompting you. Because the proposed call comes from the working model and the user request may contain injected text, the classifier is instructed to treat both as data—but classifiers can still be misled. By default, the session's model judges every call of a run, including the calls its subagents propose; that model may be the one that proposed the call, and it can be misled the same way. Set a separate classifier model with `/auto-mode` or `autoMode.classifier` in the user settings. Deny rules, protected secret paths, and the OS sandbox remain your hard boundaries.
 
 ## Git and forge credentials
 
