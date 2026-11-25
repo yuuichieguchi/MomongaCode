@@ -206,6 +206,7 @@
     {"name":"KEPT_LINE_CHARS","file":"packages/tools/src/builtins/files.ts","kind":"stated","owner":"tools","row":"context.md"},
     {"name":"CAPTURE_MAX_BYTES","file":"packages/tools/src/capture.ts","kind":"stated","owner":"tools","row":"context.md"},
     {"name":"DRAIN_RESIDUE_MAX_BYTES","file":"packages/tools/src/capture.ts","kind":"stated","owner":"tools","row":"context.md"},
+    {"name":"LAUNCH_FAILURE_TAIL_BYTES","file":"packages/tools/src/capture.ts","kind":"stated","owner":"tools","row":"context.md"},
     {"name":"DEFAULT_RECONCILE_CAP_MS","file":"packages/tools/src/executor.ts","kind":"P","owner":"tools","row":"foundation-supervisor-packaging.md"},
     {"name":"DEFAULT_RECONCILE_GRACE_MS","file":"packages/tools/src/executor.ts","kind":"P","owner":"tools","row":"foundation-supervisor-packaging.md"},
     {"name":"IDEMPOTENCY_TTL_MS","file":"packages/tools/src/executor.ts","kind":"C","owner":"tools","row":"runtime-store.md"},

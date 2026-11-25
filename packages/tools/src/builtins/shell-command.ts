@@ -6,7 +6,8 @@ import { COMMAND_TOOL_NAME } from '@momonga/protocol';
 import { defineTool, policyNameOf, ToolExecutionError, ToolInputError } from '../types.ts';
 import type { AnyTool, BashLimits, ToolBody, DisplayContext, GateCall, GateFacts, ReconcileContext, SubjectContext, ToolContext, ToolResult } from '../types.ts';
 import type { BackgroundJobs } from '../ports.ts';
-import { createCapture, pumpOutput } from '../capture.ts';
+import type { Drained } from '../capture.ts';
+import { createCapture, launchFailureAfterDrain, pumpOutput } from '../capture.ts';
 import { requireSpawnMarker, settleFinishedCommand } from '../marker-settle.ts';
 import { describeJobStatus } from './jobs.ts';
 import { openGrantedNetwork } from './network-egress.ts';
@@ -38,6 +39,7 @@ export type ShellCommandSpec<I extends ShellCommandInput> = {
   folderOf(input: I, ctx: ToolContext): string;
   foregroundOf(input: I, ctx: ToolContext): ForegroundRun;
   locations?(input: I, ctx: DisplayContext): { path: string; line?: number }[];
+  spawnRefusalOf?(error: unknown): ToolExecutionError | undefined;
 };
 
 export const OUTPUT_SENTENCE = 'Output combines stdout and stderr.';
@@ -119,7 +121,7 @@ const signalled = (signal: AbortSignal): { fired: Promise<void>; dispose(): void
 const movedText = (jobId: string, timeoutMs: number): string =>
   `The command did not complete within its timeout of ${timeoutMs} ms and was moved to the background as ${jobId}. Read its output with BashOutput (bash_id ${jobId}) and stop it with KillBash (shell_id ${jobId}).`;
 
-const startBackgroundJob = async (input: ShellCommandInput, folder: () => string, ctx: ToolContext): Promise<ToolResult> => {
+const startBackgroundJob = async (input: ShellCommandInput, folder: () => string, ctx: ToolContext, spawnRefusalOf: ShellCommandSpec<ShellCommandInput>['spawnRefusalOf']): Promise<ToolResult> => {
   const jobs = requireJobs(ctx);
   const timeout = backgroundTimeoutOf(input, ctx.limits.bash);
   const argv = await ctx.shell.argvOf(input.command, ctx.env);
@@ -162,7 +164,7 @@ const startBackgroundJob = async (input: ShellCommandInput, folder: () => string
     }));
   } catch (error) {
     await network.settle();
-    throw error;
+    throw spawnRefusalOf?.(error) ?? error;
   }
   return {
     status: 'completed',
@@ -276,7 +278,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
     ...(spec.locations === undefined ? {} : { locations: spec.locations }),
     execute: async (input, ctx) => {
       if (input.run_in_background === true) {
-        const started = startBackgroundJob(input, () => spec.folderOf(input, ctx), ctx);
+        const started = startBackgroundJob(input, () => spec.folderOf(input, ctx), ctx, spec.spawnRefusalOf);
         const expiry = signalled(ctx.expired);
         try {
           await Promise.race([started, expiry.fired.then(() => ctx.stopForTimeout())]);
@@ -305,7 +307,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
         );
       } catch (error) {
         await network.settle();
-        throw error;
+        throw spec.spawnRefusalOf?.(error) ?? error;
       }
       const attached = groupRecordOutcome(ctx.attachProcess({ pgid: child.pgid, startedAt: ctx.clock.now() }), marker);
       const capture = createCapture();
@@ -369,6 +371,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
                 },
                 close: () => pump.close(),
                 failure: () => pump.failure(),
+                stderrTail: () => pump.stderrTail(),
               },
             });
             return { status: 'completed', output: printed, notes: [...(groupNotice === undefined ? [] : [groupNotice]), ...(timeout.note === undefined ? [] : [timeout.note]), movedText(jobId, timeout.ms)], detached: true };
@@ -382,13 +385,14 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
       const notes: string[] = [];
       let residue = false;
       let refusals: string[];
+      let drained: Drained;
       try {
         let groupNotice: string | undefined;
         [exit, groupNotice] = await finished;
         if (groupNotice !== undefined) notes.push(groupNotice);
         if (exit.stop === 'not_confirmed') notes.push(STOP_NOT_CONFIRMED_NOTE);
         notes.push(...(await settleFinishedCommand(settle, { pgid: child.pgid, exit, signal: ctx.signal })));
-        const drained = await pump.drainAfterExit(ctx.limits.bash.drainIdleMs, AbortSignal.any([ctx.signal, ctx.expired]));
+        drained = await pump.drainAfterExit(ctx.limits.bash.drainIdleMs, AbortSignal.any([ctx.signal, ctx.expired]));
         if (!drained.complete) {
           notes.push(drained.note);
           residue = true;
@@ -400,6 +404,8 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
       notes.push(...refusals);
       const failure = pump.failure();
       if (failure !== undefined) throw failure.error;
+      const launchFailure = launchFailureAfterDrain(child, exit, drained, pump);
+      if (launchFailure !== undefined) throw new ToolExecutionError(launchFailure.message, { workspaceUnchanged: true });
       const captured = capture.text();
       const after = foreground.afterRun === undefined ? { output: captured, notes: [] } : await foreground.afterRun(captured);
       const output = after.output.replace(/\n+$/, '');

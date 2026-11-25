@@ -44,7 +44,6 @@ const NAMED_ONLY_BY_TESTS: readonly string[] = [
   'GenerationReaperFiles',
   'GenerationReaperOptions',
   'GenerationStartFiles',
-  'GroupContainmentError',
   'HostExecAnswer',
   'InheritedLockRequest',
   'InspectProcessLockOptions',

@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ruleEnforcementOf } from '@momonga/foundation';
+import { GroupContainmentError, ruleEnforcementOf } from '@momonga/foundation';
+import { MxcFailureError, SandboxPolicyError, mxcFailureOf } from '@momonga/sandbox';
+import type { Sandbox, SandboxExit, SandboxedProcess } from '@momonga/sandbox';
 import type { PermissionMode } from '@momonga/protocol';
 import type { AnyTool, AutoClassifier, CallOutcome, ToolHooks } from '@momonga/tools';
 import { SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
@@ -9,6 +11,7 @@ import { call, makeHarness, toolSetOf } from '../packages/tools/test/harness.ts'
 import { ruleFor } from '../packages/tools/test/helpers.ts';
 import { COMMAND, commandSubject, execRecord, execTool, fakeShell, labelledSandbox, powershellTool, repoSubject, slotOf } from '../packages/tools/test/powershell-slot-support.ts';
 import type { ExecRecord } from '../packages/tools/test/powershell-slot-support.ts';
+import { installRealPowerShellGrammar, placeFor, powerShellTool, rulesOf } from '../packages/tools/test/powershell-call-support.ts';
 
 vi.setConfig({ testTimeout: SOURCE_SCAN_TEST_TIMEOUT_MS });
 
@@ -91,6 +94,50 @@ const toolFor = (tool: CaseTool, decision: Decision, record: ExecRecord): AnyToo
   if (tool.model === 'pwsh') return powershellTool(subject, record);
   return execTool(tool.repo ? 'GitCommit' : 'Bash', subject, record);
 };
+
+const streamOf = (chunks: readonly string[]): AsyncIterable<Uint8Array> => ({
+  async *[Symbol.asyncIterator]() {
+    for (const chunk of chunks) yield Buffer.from(chunk);
+  },
+});
+
+const MXC_ENVELOPE = JSON.stringify({ error: { code: 'policy_validation', message: 'the request names a path that is not absolute' } });
+
+const failedLaunchChild = (): SandboxedProcess =>
+  ({
+    pid: 999_983,
+    pgid: 999_983,
+    stdout: streamOf([]),
+    stderr: streamOf([`${MXC_ENVELOPE}\n`]),
+    exited: Promise.resolve({ code: 1, signal: null, stop: 'confirmed' }),
+    rebind: () => undefined,
+    launchFailureOf: (exit: SandboxExit, stderrTail: string) => {
+      const failure = mxcFailureOf(exit, stderrTail);
+      return failure === undefined ? undefined : new MxcFailureError(failure);
+    },
+  }) as SandboxedProcess;
+
+const NOT_RUN_CASES: readonly (readonly [string, () => SandboxedProcess, string])[] = [
+  [
+    'spawn throws a GroupContainmentError for pin-unavailable (mxc without pins)',
+    () => {
+      throw new GroupContainmentError({ reason: 'pin-unavailable', systemError: 5, pin: 'C:\\repo\\.git' });
+    },
+    'the command was not started: C:\\repo\\.git could not be opened to keep it in place while the command runs (Windows error 5: access was refused)',
+  ],
+  [
+    'spawn throws a SandboxPolicyError',
+    () => {
+      throw new SandboxPolicyError('mxc_paths_conflict', 'the Windows sandbox cannot both grant and deny C:\\repo\\out, so the command was not started');
+    },
+    'the Windows sandbox cannot both grant and deny C:\\repo\\out, so the command was not started',
+  ],
+  [
+    'child exits 1 with a policy_validation envelope and launchFailureOf (started-able but failed, pins released)',
+    failedLaunchChild,
+    'the Windows sandbox (MXC) failed with policy_validation: the request names a path that is not absolute, so the command was not started',
+  ],
+];
 
 describe('WindowsSandbox.tla and the executor agree', () => {
   it('the model defines BackendFor, NeedsAnswer, the PolicyAnswer guard and the Admit refusals this test encodes (BackendFor, NeedsAnswer, PolicyAnswer, Admit)', () => {
@@ -198,6 +245,36 @@ describe('WindowsSandbox.tla and the executor agree', () => {
     }
     expect(readers).toEqual([]);
   });
+
+  it('Launch has the two notRun branches and TerminalFailuresNeverRun keeps notRun calls unstarted (WindowsSandbox.tla notRun)', () => {
+    const launch = definitionOf('Launch');
+    expect(launch).toContain('\\/ /\\ backend[c] = "mxc" /\\ ~pinsHeld[c]\n          /\\ phase\' = Set(phase, c, "notRun")\n          /\\ UNCHANGED <<started, groupAlive, pinsHeld>>');
+    expect(launch).toContain('\\/ /\\ CanStart(c)\n          /\\ phase\' = Set(phase, c, "notRun")\n          /\\ pinsHeld\' = Set(pinsHeld, c, FALSE)\n          /\\ UNCHANGED <<started, groupAlive>>');
+    expect(definitionOf('TerminalFailuresNeverRun')).toContain('/\\ phase[c] \\in {"refused", "rejected", "notRun"} => ~started[c]');
+  });
+
+  for (const [label, spawn, message] of NOT_RUN_CASES) {
+    it(`the powershell-slot tool in the mxc place, allowed, whose ${label}: failed with exactly the message, the workspace unchanged, and no run reported (WindowsSandbox.tla notRun)`, async () => {
+      await installRealPowerShellGrammar();
+      const harness = makeHarness();
+      const place = await placeFor(harness, rulesOf(harness, [['allow', 'Bash']]));
+      let spawned = 0;
+      const sandbox: Sandbox = {
+        kind: 'mxc',
+        spawn: async () => {
+          spawned += 1;
+          return spawn();
+        },
+      };
+      const tools = await toolSetOf(await powerShellTool());
+      const extra = { ...place.extra, powershell: slotOf(sandbox, place.powershellShell).slot };
+      const [outcome] = await harness.executor.runBatch(await harness.input(tools, [call(`not-run-${NOT_RUN_CASES.findIndex(([name]) => name === label)}`, 'PowerShell', { command: 'Get-ChildItem' })], extra as never));
+      expect(spawned).toBe(1);
+      expect(outcome?.kind).toBe('result');
+      const result = outcome?.kind === 'result' ? outcome.result : undefined;
+      expect({ status: result?.status, output: result?.output, workspaceUnchanged: result?.workspaceUnchanged, exitCode: result?.exitCode }).toEqual({ status: 'failed', output: message, workspaceUnchanged: true, exitCode: undefined });
+    });
+  }
 
   it('one ruleEnforcement per binding serves the powershell slot: mxc and none enforce file rules alike (P8)', () => {
     expect(ruleEnforcementOf('mxc')).toBe(ruleEnforcementOf('none'));

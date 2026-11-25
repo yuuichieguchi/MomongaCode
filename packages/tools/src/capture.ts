@@ -1,3 +1,4 @@
+import type { SandboxExit, SandboxedProcess } from '@momonga/sandbox';
 import type { ToolTimers } from './ports.ts';
 
 const HEAD_BYTES = 4 * 1024 * 1024;
@@ -61,6 +62,10 @@ export const CAPTURE_MAX_BYTES = HEAD_BYTES + TAIL_BYTES;
 
 export const DRAIN_RESIDUE_MAX_BYTES = CAPTURE_MAX_BYTES;
 
+export const LAUNCH_FAILURE_TAIL_BYTES = 64 * 1024;
+
+const STDERR_INDEX = 1;
+
 export type DrainEnd = { kind: 'idle'; idleMs: number } | { kind: 'bytes'; maxBytes: number } | { kind: 'owner' };
 
 export type Drained = { complete: true } | { complete: false; note: string };
@@ -77,6 +82,7 @@ export type PumpedOutput = {
   ended(): Promise<void>;
   close(): Promise<void>;
   failure(): { error: unknown } | undefined;
+  stderrTail(): string;
 };
 
 export const pumpOutput = (streams: readonly AsyncIterable<Uint8Array>[], onChunk: (streamIndex: number, chunk: Buffer) => void, timers: ToolTimers): PumpedOutput => {
@@ -84,11 +90,29 @@ export const pumpOutput = (streams: readonly AsyncIterable<Uint8Array>[], onChun
   let streamFailure: { error: unknown } | undefined;
   let closing: Promise<void> | undefined;
   let draining: ((bytes: number) => void) | undefined;
+  const tail: Buffer[] = [];
+  let tailSize = 0;
+  const keepTail = (chunk: Buffer): void => {
+    tail.push(chunk);
+    tailSize += chunk.length;
+    while (tailSize > LAUNCH_FAILURE_TAIL_BYTES) {
+      const excess = tailSize - LAUNCH_FAILURE_TAIL_BYTES;
+      const first = tail[0] as Buffer;
+      if (first.length <= excess) {
+        tail.shift();
+        tailSize -= first.length;
+      } else {
+        tail[0] = first.subarray(excess);
+        tailSize -= excess;
+      }
+    }
+  };
   const close = (): Promise<void> => (closing ??= Promise.all(iterators.map((iterator) => iterator.return?.())).then(() => undefined));
   const pumps = iterators.map((iterator, index) =>
     (async () => {
       for (let step = await iterator.next(); step.done !== true; step = await iterator.next()) {
         const chunk = Buffer.from(step.value);
+        if (index === STDERR_INDEX) keepTail(chunk);
         onChunk(index, chunk);
         draining?.(chunk.length);
       }
@@ -135,5 +159,9 @@ export const pumpOutput = (streams: readonly AsyncIterable<Uint8Array>[], onChun
     ended: () => allEnded,
     close,
     failure: () => streamFailure,
+    stderrTail: () => Buffer.concat(tail).toString('utf8'),
   };
 };
+
+export const launchFailureAfterDrain = (process: Pick<SandboxedProcess, 'launchFailureOf'>, exit: SandboxExit, drained: Drained, output: Pick<PumpedOutput, 'stderrTail'>): Error | undefined =>
+  drained.complete ? process.launchFailureOf?.(exit, output.stderrTail()) : undefined;

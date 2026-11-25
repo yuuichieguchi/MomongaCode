@@ -162,6 +162,7 @@ const adoptedOutputOf = (process: FakeProcess, timers: ToolTimers, seen: string)
     drainAfterExit: pump.drainAfterExit,
     close: pump.close,
     failure: pump.failure,
+    stderrTail: () => '',
   };
 };
 

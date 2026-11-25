@@ -192,6 +192,11 @@ export async function prepareMxcLaunch(input: MxcPrepareInput): Promise<MxcLaunc
   }
 }
 
+const mxcLaunchFailureOf = (exit: SandboxExit, stderrTail: string): Error | undefined => {
+  const failure = mxcFailureOf(exit, stderrTail);
+  return failure === undefined ? undefined : new MxcFailureError(failure);
+};
+
 export async function runMxcLaunch(prepared: MxcLaunch, run: MxcRunOptions): Promise<SandboxedProcess> {
   let child: SandboxedProcess;
   try {
@@ -215,7 +220,7 @@ export async function runMxcLaunch(prepared: MxcLaunch, run: MxcRunOptions): Pro
   } catch (error) {
     throwAll([error, ...(await attemptAll([prepared.dispose]))]);
   }
-  return child;
+  return { ...child, launchFailureOf: mxcLaunchFailureOf };
 }
 
 export function createMxcSandbox(options: MxcSandboxOptions): Sandbox {

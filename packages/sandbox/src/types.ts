@@ -46,6 +46,7 @@ export interface SandboxedProcess {
   stderr: AsyncIterable<Uint8Array>;
   exited: Promise<SandboxExit>;
   rebind(signal: AbortSignal): void;
+  launchFailureOf?(exit: SandboxExit, stderrTail: string): Error | undefined;
 }
 
 export type CommandShell = {
