@@ -3,8 +3,10 @@ import type { SkillView } from '@momonga/protocol';
 import type { TemplateKind } from '../file-templates.ts';
 import { SkillInvocationError, skillTask } from '../../run/skill-invocation.ts';
 import type { SkillInvocation } from '../../run/skill-invocation.ts';
+import { commandWords } from '../command-words.ts';
 import { chooseThen } from '../flow-step.ts';
 import type { SlashCommand, SlashContext } from '../slash.ts';
+import { runShellArgv } from './shell-commands.ts';
 
 export type SkillCommands = { commands: SlashCommand[]; shadowed: string[] };
 
@@ -105,11 +107,32 @@ export const listTemplateFiles = async (
   );
 };
 
+const SKILLS_USAGE = 'usage: /skills | /skills inspect [name] [--json]';
+
 export const skillsCommand: SlashCommand = {
   name: 'skills',
-  description: 'list the skill files, open one in $EDITOR, or create one from a template',
-  run: async (_args, context) => {
-    const { skills, warnings } = await context.backend.skills();
-    await listTemplateFiles(context, { title: SKILLS_TITLE, kind: 'skill', command: 'skills', builtIns: [], files: skills, warnings });
+  otherNames: ['skill'],
+  usage: '[inspect [name] [--json]]',
+  description: 'list the skill files, open one in $EDITOR, create one from a template, or inspect skill policy contracts',
+  subcommands: [
+    { name: 'inspect', usage: '[name] [--json]', description: 'show skill policy contracts, security settings, and narrowing notes of this folder' },
+  ],
+  run: async (args, context) => {
+    const trimmed = args.trim();
+    if (trimmed === '') {
+      const { skills, warnings } = await context.backend.skills();
+      await listTemplateFiles(context, { title: SKILLS_TITLE, kind: 'skill', command: 'skills', builtIns: [], files: skills, warnings });
+      return;
+    }
+    const parsed = commandWords(trimmed);
+    if (parsed.kind === 'refused') {
+      context.info(`/skills was not run: ${parsed.reason}`);
+      return;
+    }
+    if (parsed.words[0] === 'inspect') {
+      runShellArgv('skills', ['skill', ...parsed.words], context);
+      return;
+    }
+    context.info(SKILLS_USAGE);
   },
 };

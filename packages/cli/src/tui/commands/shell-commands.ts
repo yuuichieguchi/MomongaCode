@@ -10,6 +10,7 @@ type ShellSlash = {
   readonly subcommands?: readonly SlashSubcommand[];
   readonly elsewhere?: Readonly<Record<string, string>>;
   readonly sessionArgument?: true;
+  readonly standalone?: true;
 };
 
 export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
@@ -21,7 +22,13 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
     ], elsewhere: { login: 'sign in with /login' } },
   { name: 'status', usage: '[run-id] [--json]', description: 'show a run, the subagent runs under it and the approvals waiting in them' },
   { name: 'jobs', usage: '[session-id] [--json]', description: 'list the background jobs of a session, including those of its subagents', sessionArgument: true },
-  { name: 'trace', usage: '[run-id] [--json]', description: 'show the model and tool spans of a run' },
+  {
+    name: 'trace',
+    usage: '[run-id] [--json] | verify [run-id] [--json]',
+    description: 'show the model and tool spans of a run, or verify its PoEM execution ledger',
+    standalone: true,
+    subcommands: [{ name: 'verify', usage: '[run-id] [--json]', description: 'verify the PoEM execution ledger of a run' }],
+  },
   { name: 'mcp', usage: 'list [--json] | login <server> [--no-browser]', description: 'inspect and authorize the MCP servers of this folder', subcommands: [
       { name: 'list', usage: '[--json]', description: 'list the MCP servers with their transport and authorization state' },
       { name: 'login', usage: '<server> [--no-browser]', description: 'authorize a remote MCP server in the browser' },
@@ -45,7 +52,7 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
     ],
   },
   { name: 'policy', usage: 'verify [--json] [--mode <mode>] [--secret <path>] [--mandate <name>]', description: 'check the permission rules of this folder', subcommands: [
-      { name: 'verify', usage: '[--json] [--mode <mode>] [--secret <path>] [--mandate <name>]', description: 'prove that no allow rule gets around a deny rule, that no rule leaves a route to secrets, and that every rule can take effect' },
+      { name: 'verify', usage: '[--json] [--mode <mode>] [--secret <path>] [--mandate <name>]', description: 'prove deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement' },
     ] },
   { name: 'gateway', usage: 'probe <model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model and record the result for the gateway', subcommands: [{ name: 'probe', usage: '<model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model of a managed server, an OpenAI-compatible server or an Ollama server and record what it supports' }] },
 ];
@@ -56,7 +63,7 @@ const subcommandLines = (entry: ShellSlash, subcommands: readonly SlashSubcomman
 };
 
 const answerWithoutRunning = (entry: ShellSlash | undefined, words: readonly string[]): string | undefined => {
-  if (entry?.subcommands === undefined) return undefined;
+  if (entry?.subcommands === undefined || entry.standalone === true) return undefined;
   const [first] = words;
   if (first === undefined) return [`/${entry.name} has these subcommands:`, ...subcommandLines(entry, entry.subcommands)].join('\n');
   if (first.startsWith('-') || entry.subcommands.some((subcommand) => subcommand.name === first)) return undefined;

@@ -10,7 +10,7 @@ export const OPEN_AGENTS_FILE_ROW = 'Open AGENTS.md';
 export const AGENTS_FILE_NAME = 'AGENTS.md';
 
 const USAGE =
-  'usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name> | /memory auto [on|off|model]';
+  'usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name> | /memory verify [--json] | /memory auto [on|off|model]';
 
 const runAutoReview = async (context: SlashContext, choice: string | undefined): Promise<void> => {
   const opened = await openEdit(context);
@@ -24,12 +24,12 @@ const runAutoReview = async (context: SlashContext, choice: string | undefined):
 
 const AUTO_REVIEW_CHOICES: ReadonlySet<string | undefined> = new Set([undefined, 'on', 'off', 'model']);
 
-const SHARED_WITH_SHELL: ReadonlySet<string> = new Set(['add', 'history', 'review', 'restore', 'promote']);
+const SHARED_WITH_SHELL: ReadonlySet<string> = new Set(['add', 'history', 'review', 'restore', 'promote', 'verify']);
 
 export const memoryCommand: SlashCommand = {
   name: 'memory',
-  usage: '[list|open|show <id>|delete <id>|add <text>|history <id>|review|restore <id>|promote <id> --skill <name>|auto [on|off|model]]',
-  description: 'list, show, add, review, restore, promote or retire the memories of this folder and of all folders',
+  usage: '[list|open|show <id>|delete <id>|add <text>|history <id>|review|restore <id>|promote <id> --skill <name>|verify [--json]|auto [on|off|model]]',
+  description: 'list, show, add, review, restore, promote, verify or retire the memories of this folder and of all folders',
   subcommands: [
     { name: 'list', description: 'list the memories of this folder and of all folders' },
     { name: 'open', description: 'open AGENTS.md in $EDITOR' },
@@ -49,6 +49,7 @@ export const memoryCommand: SlashCommand = {
     },
     { name: 'restore', usage: '<id>', description: 'restore a retired memory' },
     { name: 'promote', usage: '<id> --skill <name>', description: 'promote a memory into a skill' },
+    { name: 'verify', usage: '[--json]', description: 'verify memory authority chains and HMAC seals' },
     { name: 'auto', usage: '[on|off|model]', description: 'turn memory auto review on or off, or choose its model' },
   ],
   run: async (args, context) => {

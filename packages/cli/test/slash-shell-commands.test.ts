@@ -18,11 +18,14 @@ const spies = vi.hoisted(() => ({
   showStatus: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   listJobs: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   showTrace: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  verifyTraceLedger: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   mcpList: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   mcpLogin: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   memoryAdd: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   memoryReview: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  memoryVerify: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   ruleAdd: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  skillInspect: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   contextImprove: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   guidelineList: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   policyVerify: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
@@ -32,10 +35,11 @@ const spies = vi.hoisted(() => ({
 vi.mock('../src/commands/cost.ts', async (original) => ({ ...(await original<object>()), showCost: spies.showCost }));
 vi.mock('../src/commands/runs.ts', async (original) => ({ ...(await original<object>()), showStatus: spies.showStatus }));
 vi.mock('../src/commands/jobs.ts', async (original) => ({ ...(await original<object>()), listJobs: spies.listJobs }));
-vi.mock('../src/commands/trace.ts', async (original) => ({ ...(await original<object>()), showTrace: spies.showTrace }));
+vi.mock('../src/commands/trace.ts', async (original) => ({ ...(await original<object>()), showTrace: spies.showTrace, verifyTraceLedger: spies.verifyTraceLedger }));
 vi.mock('../src/commands/mcp.ts', async (original) => ({ ...(await original<object>()), mcpList: spies.mcpList, mcpLogin: spies.mcpLogin }));
-vi.mock('../src/commands/memory.ts', async (original) => ({ ...(await original<object>()), memoryAdd: spies.memoryAdd, memoryReview: spies.memoryReview }));
+vi.mock('../src/commands/memory.ts', async (original) => ({ ...(await original<object>()), memoryAdd: spies.memoryAdd, memoryReview: spies.memoryReview, memoryVerify: spies.memoryVerify }));
 vi.mock('../src/commands/rule.ts', async (original) => ({ ...(await original<object>()), ruleAdd: spies.ruleAdd }));
+vi.mock('../src/commands/skill.ts', async (original) => ({ ...(await original<object>()), skillInspect: spies.skillInspect }));
 vi.mock('../src/commands/context.ts', async (original) => ({ ...(await original<object>()), contextImprove: spies.contextImprove, guidelineList: spies.guidelineList }));
 vi.mock('../src/commands/policy.ts', async (original) => ({ ...(await original<object>()), policyVerify: spies.policyVerify }));
 vi.mock('../src/commands/gateway.ts', async (original) => ({ ...(await original<object>()), probeModel: spies.probeModel }));
@@ -105,10 +109,14 @@ const CASES: readonly Case[] = [
   { line: '/status run-1 --json', spy: 'showStatus', args: ['run-1', true], background: true },
   { line: '/jobs sess-1', spy: 'listJobs', args: ['sess-1', false], background: true },
   { line: '/trace run-2', spy: 'showTrace', args: ['run-2', expect.objectContaining({ json: false, content: false })], background: true },
+  { line: '/trace verify run-2 --json', spy: 'verifyTraceLedger', args: ['run-2', true], background: true },
   { line: '/mcp list --json', spy: 'mcpList', args: [true], background: true },
   { line: '/mcp login docs --no-browser', spy: 'mcpLogin', args: ['docs', expect.objectContaining({ openBrowser: false })], background: true },
   { line: '/memory add use pnpm --user', spy: 'memoryAdd', args: ['use pnpm', expect.objectContaining({ user: true })], background: true },
   { line: '/memory review', spy: 'memoryReview', args: [expect.objectContaining({ json: false })], background: true },
+  { line: '/memory verify --json', spy: 'memoryVerify', args: [true], background: true },
+  { line: '/skills inspect deploy-check --json', spy: 'skillInspect', args: [{ name: 'deploy-check', json: true }], background: true },
+  { line: '/skill inspect --json', spy: 'skillInspect', args: [{ json: true }], background: true },
   { line: '/rule add Bash no pushing --kind constraint --deny Bash(git:*)', spy: 'ruleAdd', args: ['Bash', 'no pushing', expect.objectContaining({ enforcement: { behavior: 'deny', rule: 'Bash(git:*)' } })], background: true },
   { line: '/context improve --dataset d.json --model a --token-cap 5 --outcome o.json --yes', spy: 'contextImprove', args: [expect.objectContaining({ dataset: 'd.json', model: 'a', tokenCap: 5, outcome: 'o.json', yes: true })], background: true },
   { line: '/context guideline list', spy: 'guidelineList', args: [], background: true },
@@ -224,7 +232,7 @@ describe('the shell commands that have a slash form', () => {
     expect(infos.join('\n')).toContain('/login');
   });
 
-  it.each(SHELL_SLASH_COMMANDS.filter((command) => command.subcommands !== undefined && !SCREEN_COMMAND_NAMES.includes(command.name)).map((command) => command.name))('/%s with no subcommand lists its subcommands with what each does, runs nothing and reports no failure', async (name) => {
+  it.each(SHELL_SLASH_COMMANDS.filter((command) => command.subcommands !== undefined && command.standalone !== true && !SCREEN_COMMAND_NAMES.includes(command.name)).map((command) => command.name))('/%s with no subcommand lists its subcommands with what each does, runs nothing and reports no failure', async (name) => {
     const seen: string[][] = [];
     const { context, infos, backgrounds } = slashContext();
     const shell = { run: async (argv: readonly string[]) => (seen.push([...argv]), 2) };
