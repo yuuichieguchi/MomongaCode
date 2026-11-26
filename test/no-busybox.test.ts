@@ -25,8 +25,8 @@ const scannedFiles = (): string[] => [
   ...packageSourceDirectories().flatMap(filesBelow),
   ...filesBelow(path.join(ROOT, 'scripts')).filter((file) => !file.endsWith('.test.ts')),
   ...filesBelow(path.join(ROOT, 'native')),
-  ...filesBelow(path.join(ROOT, 'docs')),
-  ...['THIRD-PARTY-NOTICES.md', 'README.md'].map((name) => path.join(ROOT, name)).filter((file) => fs.existsSync(file)),
+  ...filesBelow(path.join(ROOT, 'site', 'docs')),
+  ...['THIRD-PARTY-NOTICES.md', 'README.md', 'SECURITY.md'].map((name) => path.join(ROOT, name)).filter((file) => fs.existsSync(file)),
 ];
 
 const COMMAND_POLICY_FILES: ReadonlySet<string> = new Set(['packages/policy/src/command-specs.ts', 'packages/runtime/src/process/rule-verifier-thread-code.generated.ts']);
@@ -40,6 +40,8 @@ describe('BusyBox is not part of the product', () => {
     expect(scanned).toContain('scripts/sea.ts');
     expect(scanned).toContain('THIRD-PARTY-NOTICES.md');
     expect(scanned).toContain('README.md');
+    expect(scanned).toContain('SECURITY.md');
+    expect(scanned).toContain('site/docs/guide.md');
   });
 
   it('names BusyBox in no file of the product, in any letter case', () => {

@@ -2510,7 +2510,7 @@
         "the capability probe is one boolean per runtime (usable or not), chosen freely at each runtime start: the executor and its answer are not modelled",
         "the pins of a call are one boolean (held or not): paths, handles and NTFS are not modelled",
         "the tool (Bash or PowerShell) and the policy decision (deny, named hosts, ask, allow) are attributes of the call, chosen at the start; ask stands for every needs-approval case, allow for every free case",
-        "the tool value bash stands for every command-type tool that runs outside the sandbox and always asks a person (Bash and the git and pull-request tools GitStage, GitCommit, GitBranch, GitFetch, GitUpdate, GitPush, PullRequest*, Issue*); pwsh stands for PowerShell, the only tool that can run inside MXC",
+        "the tool value bash stands for every command-type tool that runs outside the sandbox and therefore always asks a person (Bash and the Git tools GitStage, GitCommit, GitBranch, GitFetch, GitUpdate, GitPush); pwsh stands for PowerShell, the only tool that can run inside MXC",
         "the state space is bounded by the constants of its configurations; the row WindowsSandbox sets Calls = {c1, c2}, MaxRestarts = 2, with symmetry over Calls; the row WindowsSandbox.liveness sets Calls = {c1}, MaxRestarts = 2, without symmetry"
       ],
       "notProved": [
