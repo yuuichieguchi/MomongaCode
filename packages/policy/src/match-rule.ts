@@ -4,7 +4,7 @@ import { commandMatchStrength, matchesCommand } from './command-match.ts';
 import type { MatchStrength } from './command-match.ts';
 import { wildcardMatches } from './wildcard.ts';
 import path from 'node:path';
-import { everyAsync, fileRuleBlocks, hostPatternCovers, parseHostPattern, someAsync } from '@momonga/foundation';
+import { everyAsync, fileRuleBlocks, hostPatternCovers, hostPatternMeets, parseHostPattern, someAsync } from '@momonga/foundation';
 import type { FileRuleSet, HostEntry, PathProbes } from '@momonga/foundation';
 import { foldedKey } from './fold.ts';
 import { absoluteFrom } from './path-match.ts';
@@ -102,9 +102,9 @@ export const matchStrength = async (rule: PermissionRule, subject: PermissionSub
 
 export const isNetworkRule = (rule: PermissionRule): boolean => rule.tool === NETWORK_RULE_SUBJECT;
 
-export const networkRuleCovers = (rule: PermissionRule, asked: HostEntry): boolean => {
+export const networkRuleMatches = (rule: PermissionRule, asked: HostEntry): boolean => {
   if (!isNetworkRule(rule)) return false;
   const pattern = rule.specifier === undefined ? undefined : parseHostPattern(rule.specifier);
   if (pattern === undefined) throw new Error(`the Network rule ${rule.text} was loaded without a host pattern`);
-  return hostPatternCovers(pattern, asked);
+  return rule.effect === 'allow' ? hostPatternCovers(pattern, asked) : hostPatternMeets(pattern, asked);
 };

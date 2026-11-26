@@ -595,6 +595,25 @@ describe('the product glob language', () => {
     expect([compiled('.*').matches('..'), compiled('x/.*').matches('x/..'), compiled('**').matches('a/../b'), compiled('?').matches('.')]).toEqual([false, false, false, true]);
   });
 
+  it.each([
+    ['[+--]', ['+', ',', '-'], ['.']],
+    ['[--c]', ['-', 'a', 'c'], ['d']],
+    ['[---]', ['-'], ['a', ',', '.']],
+    ['[a-c-]', ['b', '-'], ['d']],
+    ['[\\--c]', ['-', 'a', 'c'], ['d']],
+    ['[!+--]', ['.'], ['+', ',', '-']],
+    ['[a-]', ['a', '-'], ['b']],
+    ['[-a]', ['a', '-'], ['b']],
+  ] as const)('reads the - of the bracket class %s by its position', (pattern, matching, missing) => {
+    const glob = compiled(pattern);
+    expect(matching.map((input) => glob.matches(input))).toEqual(matching.map(() => true));
+    expect(missing.map((input) => glob.matches(input))).toEqual(missing.map(() => false));
+  });
+
+  it('keeps an unterminated class with a reversed range literal instead of refusing it', () => {
+    expect(compiled('[z-a').matches('[z-a')).toBe(true);
+  });
+
   const REFUSED: readonly (readonly [pattern: string, construct: GlobRefusal])[] = [
     ['+(a)+(a)+(a)', 'extglob'],
     ['+(a)+(a)+(a)+(a)+(a)+(a)+(a)+(a)+(a)+(a)+(a)+(a)b', 'extglob'],
@@ -618,6 +637,10 @@ describe('the product glob language', () => {
     ['{a,{b,{c,{d,{e,f}}}}}', 'braceDepth'],
     ['{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', 'expansions'],
     ['a'.repeat(MAX_GLOB_PATTERN_LENGTH + 1), 'length'],
+    ['[a-c-e]', 'rangeDash'],
+    ['[a--]', 'reversedRange'],
+    ['[z-a]', 'reversedRange'],
+    ['x/[b-a]*.ts', 'reversedRange'],
   ];
 
   it.each(REFUSED)('refuses %s naming the unsupported construct', (pattern, construct) => {

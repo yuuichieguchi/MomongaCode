@@ -10,7 +10,7 @@ import type { PolicyFilesystem, WritableCheck } from './filesystem.ts';
 import { suggestAllowRule, suggestNetworkRule } from './suggest-allow-rule.ts';
 import { supersededVerdictOf } from './superseded.ts';
 import type { CoveredProgram, SupersededForm } from './superseded.ts';
-import { isNetworkRule, matchPathlessStrength, matchRule, matchStrength, networkRuleCovers, ruleCoversSubject } from './match-rule.ts';
+import { isNetworkRule, matchPathlessStrength, matchRule, matchStrength, networkRuleMatches, ruleCoversSubject } from './match-rule.ts';
 import type { PathlessSubject, RuleResolution } from './match-rule.ts';
 import type { MatchStrength } from './command-match.ts';
 import { absoluteFrom } from './path-match.ts';
@@ -457,14 +457,14 @@ const restrictingNetworkRule = (input: DecideInput, scope: NetworkScope, effect:
   if (scope.kind === 'none') return undefined;
   if (scope.kind === 'open') return rules[0];
   const entries = requestedEntries(scope);
-  return rules.find((rule) => entries.some((entry) => networkRuleCovers(rule, entry)));
+  return rules.find((rule) => entries.some((entry) => networkRuleMatches(rule, entry)));
 };
 
 const allowedByNetworkRules = (input: DecideInput, scope: NetworkScope): boolean => {
   const rules = networkRulesOf(input, 'allow');
   if (scope.kind === 'none') return true;
   if (scope.kind === 'open') return false;
-  return requestedEntries(scope).every((entry) => rules.some((rule) => networkRuleCovers(rule, entry)));
+  return requestedEntries(scope).every((entry) => rules.some((rule) => networkRuleMatches(rule, entry)));
 };
 
 const withNetworkRequest = (input: DecideInput, decision: Decision): Decision => {

@@ -9,7 +9,7 @@ describe('the path scope of a governing fact', () => {
     expect(['/work/a/src/x/b.tsx', '/work/a/.github/workflows/ci.yml', '/work/a/src/d.ts', '/work/b/src/a.ts', '/work/a'].map(matches)).toEqual([true, true, false, false, false]);
   });
 
-  it.each([['+(a)+(a)+(a)'], ['((a)+)+b'], ['(a|a)+b'], ['{a,{a,b}+}+'], ['!src/**']])('never matches with the unsupported glob %s and does not throw', (glob) => {
+  it.each([['+(a)+(a)+(a)'], ['((a)+)+b'], ['(a|a)+b'], ['{a,{a,b}+}+'], ['!src/**'], ['src/[z-a]*'], ['src/[a-c-e]*']])('never matches with the unsupported glob %s and does not throw', (glob) => {
     const matches = pathScopeMatcherOf(PROJECT, [glob]);
     expect(['/work/a/aaa', '/work/a/ab', '/work/a/src/a.ts', '/work/a/x'].map(matches)).toEqual([false, false, false, false]);
   });
