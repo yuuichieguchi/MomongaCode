@@ -169,6 +169,35 @@ export const groupSources = (sources: readonly SourceSet[]): SidebarGroup[] => {
   return groups;
 };
 
+export const groupIndexUrl = (group: SidebarGroup): string | undefined =>
+  group.home.endsWith("/index.html") ? urlOfKey(group.home) : undefined;
+
+export const pageDescriptions = (
+  file: string,
+  parsed: unknown,
+  urls: readonly string[],
+): ReadonlyMap<string, string> => {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    throw new Error(`${file} is not an object of page addresses and sentences`);
+  const entries = Object.entries(parsed);
+  const unwritten = entries
+    .filter(([, sentence]) => typeof sentence !== "string" || sentence.trim() === "")
+    .map(([url]) => url);
+  if (unwritten.length > 0)
+    throw new Error(`${file} gives no sentence for ${unwritten.join(", ")}`);
+  const known = new Set(urls);
+  const missing = urls.filter((url) => !Object.hasOwn(parsed, url));
+  const extra = entries.map(([url]) => url).filter((url) => !known.has(url));
+  if (missing.length > 0 || extra.length > 0)
+    throw new Error(
+      [
+        ...(missing.length > 0 ? [`${file} describes no page ${missing.join(", ")}`] : []),
+        ...(extra.length > 0 ? [`${file} describes ${extra.join(", ")}, which is no page`] : []),
+      ].join("; "),
+    );
+  return new Map(urls.map((url) => [url, Reflect.get(parsed, url) as string]));
+};
+
 export const readSources = async (root: string): Promise<SourceSet[]> =>
   Promise.all(
     SOURCES.map(async (spec) =>

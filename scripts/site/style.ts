@@ -1,7 +1,7 @@
 import { TAIL_WAG_FRAMES, TAIL_WAG_MS } from '../../packages/cli/src/tui/figure.ts';
 import { STYLE } from '../../packages/cli/src/tui/screen/theme.ts';
 import type { Attrs, TokenStyle } from '../../packages/cli/src/tui/screen/theme.ts';
-import { FIGURE_TEXT_STYLE, ICON_TOKENS } from './figure.ts';
+import { FIGURE_TEXT_STYLE, ICON_TOKENS, tailEndShare } from './figure.ts';
 import { tokenClass } from './text.ts';
 
 type Scheme = 'dark' | 'light';
@@ -64,6 +64,8 @@ const figureRules = (): string =>
     wagKeyframes('tail-swing', true),
     `.figure [data-pose="rest"]{animation:tail-rest ${WAG_MS}ms step-end 1}`,
     `.figure [data-pose="swing"]{animation:tail-swing ${WAG_MS}ms step-end 1}`,
+    `.hub{--tail-x:${tailEndShare()}}`,
+    '.hub .figure [data-pose]{animation:none}',
     '@media (prefers-reduced-motion: reduce){.figure [data-pose]{animation:none}}',
   ].join('\n');
 

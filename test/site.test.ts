@@ -11,6 +11,8 @@ import type { Tokens } from 'marked';
 import { renderReference } from '../scripts/reference.ts';
 import { buildSite, llmsLinkText, siteOutput, writeSite } from '../scripts/site.ts';
 import { readDocument, renderBlocks } from '../scripts/site/markdown.ts';
+import { pageDescriptions } from '../scripts/site/pages.ts';
+import { landingFigure } from '../scripts/site/figure.ts';
 import { firstSentence, joinLastWords, joinLastWordsOfTokens, sentenceHtml } from '../scripts/site/sentence.ts';
 import { INSTALLERS, SITE_BRANCH, SITE_ORIGIN, SITE_OUTPUT, WORKER_NAME } from '../scripts/site-target.ts';
 import type { SearchRecord } from '../site/client/search.ts';
@@ -247,6 +249,14 @@ const pageOfHeading = (file: SourceFile, heading: Heading): string => {
   if (owner === undefined) throw new Error(`${file}:${heading.line} is before the first page of the file`);
   return owner.key;
 };
+
+const DESCRIPTIONS_FILE = 'site/docs/descriptions.json';
+const descriptionsOnDisk = (): Record<string, string> => JSON.parse(fs.readFileSync(path.join(repoRoot, DESCRIPTIONS_FILE), 'utf8')) as Record<string, string>;
+const descriptionTextOnDisk = (): string => Object.values(descriptionsOnDisk()).join(' ');
+type Leaf = { href: string; title: string; description: string };
+const LEAF = /<a class="leaf" href="([^"]*)"><span class="leaf-title" data-source>([\s\S]*?)<\/span><span class="leaf-text" data-source>([\s\S]*?)<\/span><\/a>/g;
+const leavesOf = (html: string): Leaf[] =>
+  [...html.matchAll(LEAF)].map((match) => ({ href: decode(match[1] as string), title: squash(stripTags(match[2] as string)), description: squash(stripTags(match[3] as string)) }));
 
 const urlOfKey = (key: string): string => {
   if (key === 'index.html') return '/';
@@ -838,6 +848,97 @@ describe('the website', () => {
     expect(seen).toEqual(order);
   });
 
+  const docUrls = (): string[] => [...guidePages(), ...referencePages()].map((page) => urlOfKey(page.key)).concat('/docs/threat-model');
+  const titleOfUrl = (url: string): string => {
+    if (url === '/docs/threat-model') return 'Threat model';
+    const found = [...guidePages(), ...referencePages()].find((page) => urlOfKey(page.key) === url);
+    if (found === undefined) throw new Error(`no page ${url}`);
+    return inlineText(shownTitleOf(found.title));
+  };
+  const sidebarOf = (html: string): string | undefined => /<nav id="sidebar"[\s\S]*?<\/nav>/.exec(html)?.[0];
+
+  it('shows /docs/ as a hub with no sidebar and no menu, the landing page figure and the heading Docs', () => {
+    const html = text('docs/index.html');
+    expect(html).not.toContain('id="sidebar"');
+    expect(html).not.toContain('data-menu');
+    expect(html).toMatch(/<main id="content" class="hub">/);
+    const svgs = [...html.matchAll(/<svg\b[^>]*\sclass="figure"[^>]*>[\s\S]*?<\/svg>/g)].map((match) => match[0]);
+    expect(svgs).toEqual([landingFigure()]);
+    expect(html).toContain(`<div class="hub-head"><div class="hub-figure">${landingFigure()}</div><h1 data-ui>Docs</h1></div>`);
+  });
+
+  it('shows on /docs/ every doc page once as a leaf with its description, in sidebar order, under the Guide and Reference branches and a solo Threat model branch', () => {
+    const html = text('docs/index.html');
+    const descriptions = descriptionsOnDisk();
+    expect(leavesOf(html)).toEqual(docUrls().map((url) => ({ href: url, title: titleOfUrl(url), description: descriptions[url] })));
+    expect(leavesOf(html)).toHaveLength(22);
+    const tree = /<div class="hub-tree">([\s\S]*?)<\/div>\s*<\/main>/.exec(html)?.[1] ?? '';
+    const branches = [...tree.matchAll(/<section class="([^"]*)">([\s\S]*?)<\/section>/g)].map((match) => ({ cls: match[1], inner: match[2] as string }));
+    expect(branches.map((branch) => branch.cls)).toEqual(['branch', 'branch', 'branch branch-solo']);
+    expect(branches[0]?.inner).toMatch(/^<h2 class="branch-name" data-ui>Guide<\/h2><ul class="leaves">/);
+    expect(branches[1]?.inner).toMatch(/^<h2 class="branch-name" data-ui>Reference<\/h2><ul class="leaves">/);
+    expect(leavesOf(branches[1]?.inner ?? '').map((leaf) => leaf.href)).toEqual(referencePages().map((page) => urlOfKey(page.key)));
+    const solo = branches[2]?.inner ?? '';
+    expect(solo).not.toMatch(/<h2|<ul/);
+    expect(solo).toBe(`<a class="leaf" href="/docs/threat-model"><span class="leaf-title" data-source>Threat model</span><span class="leaf-text" data-source>${solo.match(/leaf-text" data-source>([\s\S]*?)<\/span>/)?.[1]}</span></a>`);
+    expect(leavesOf(solo)).toEqual([{ href: '/docs/threat-model', title: 'Threat model', description: descriptions['/docs/threat-model'] }]);
+  });
+
+  it('shows /docs/reference/ with the sidebar, the heading Reference and one leaf with its description per reference page', () => {
+    const html = text('docs/reference/index.html');
+    expect(sidebarOf(html)).toBeDefined();
+    const main = /<main id="content" class="article">([\s\S]*?)<\/main>/.exec(html)?.[1] ?? '';
+    expect(main).toMatch(/^\s*<h1 data-ui>Reference<\/h1>\s*<ul class="leaves">(?:<li>[\s\S]*?<\/li>)+<\/ul>\s*$/);
+    const descriptions = descriptionsOnDisk();
+    expect(leavesOf(main)).toEqual(referencePages().map((page) => ({ href: urlOfKey(page.key), title: titleOfUrl(urlOfKey(page.key)), description: descriptions[urlOfKey(page.key)] })));
+    expect(leavesOf(main)).toHaveLength(8);
+  });
+
+  it('shows no description leaf on any doc article page', () => {
+    const articles = [...guidePages(), ...referencePages()].map((page) => page.key).concat('docs/threat-model.html');
+    const hubs = ['index.html', 'docs/index.html', 'docs/reference/index.html', '404.html'];
+    expect(pageKeys().filter((key) => !hubs.includes(key)).sort()).toEqual([...new Set(articles)].sort());
+    for (const key of articles) {
+      expect(text(key), key).not.toContain('class="leaf-text"');
+      expect(text(key), key).not.toContain('class="leaf"');
+    }
+  });
+
+  it('has no index list on any page', () => {
+    for (const key of pageKeys()) expect(text(key), key).not.toContain('class="index-list"');
+  });
+
+  it('shows in every sidebar Guide as a label, Reference as a link to /docs/reference/ and Threat model as a label over a one-link list', () => {
+    const withSidebar = pageKeys().filter((key) => sidebarOf(text(key)) !== undefined);
+    expect(withSidebar).toContain('docs/reference/index.html');
+    expect(withSidebar).toContain('docs/threat-model.html');
+    expect(withSidebar).not.toContain('docs/index.html');
+    for (const key of withSidebar) {
+      const nav = sidebarOf(text(key)) as string;
+      expect(nav, key).toContain('<p class="group" data-ui>Guide</p>');
+      expect(nav, key).toMatch(/<a class="group" href="\/docs\/reference\/"[^>]*>Reference<\/a>/);
+      const threat = /<div class="sidebar-group"><p class="group" data-ui>Threat model<\/p><ul>([\s\S]*?)<\/ul><\/div>/.exec(nav);
+      expect(threat, key).not.toBeNull();
+      const items = [...(threat?.[1] ?? '').matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1] as string);
+      expect(items, key).toHaveLength(1);
+      expect(hrefsOf(items[0] ?? ''), key).toEqual(['/docs/threat-model']);
+      expect(squash(stripTags(items[0] ?? '')), key).toBe('Threat model');
+      expect((items[0] ?? '').includes('aria-current="page"'), key).toBe(key === 'docs/threat-model.html');
+      expect(nav, key).not.toMatch(/<a class="group"[^>]*href="\/docs\/threat-model"/);
+    }
+  });
+
+  it('stops the tail wag of the hub figure in the built stylesheet', () => {
+    const css = [...site.keys()].filter((key) => /^assets\/site\..*\.css$/.test(key)).map(text).join('\n');
+    expect(css).toMatch(/\.hub\s+\.figure\s+\[data-pose\]\s*\{\s*animation\s*:\s*none\s*;?\s*\}/);
+  });
+
+  it('describes in site/docs/descriptions.json exactly every doc page in one sentence', () => {
+    const descriptions = descriptionsOnDisk();
+    expect(Object.keys(descriptions).sort()).toEqual(docUrls().sort());
+    for (const [url, sentence] of Object.entries(descriptions)) expect(typeof sentence === 'string' && sentence.trim() !== '', url).toBe(true);
+  });
+
   it('marks exactly the interface strings of the design with data-ui', () => {
     const strings = new Set<string>();
     for (const key of pageKeys()) {
@@ -861,7 +962,7 @@ describe('the website', () => {
   });
 
   it('marks as source text only text that a source holds', () => {
-    const sourceText = squash(SOURCE_FILES.map((file) => inlineText(sourceOf(file).replace(/\n/g, ' '))).join(' '));
+    const sourceText = squash([...SOURCE_FILES.map((file) => inlineText(sourceOf(file).replace(/\n/g, ' '))), descriptionTextOnDisk()].join(' '));
     for (const key of pageKeys()) {
       const html = text(key);
       for (const element of elementsWith(html, 'data-source')) {
@@ -1011,6 +1112,38 @@ describe('the website', () => {
     expect(() => renderBlocks(badDoc, badDoc.blocks, () => '/docs/bad.png', 2, '/docs/usage')).toThrow(
       'site/docs/guide.md: the image ../bad.png must resolve to a file in site/assets/',
     );
+  });
+});
+
+describe('pageDescriptions', () => {
+  const urls = ['/docs/installation', '/docs/reference/slash-commands', '/docs/threat-model'];
+  const matching = { '/docs/installation': 'Install it.', '/docs/reference/slash-commands': 'Every slash command.', '/docs/threat-model': 'What it defends.' };
+
+  it('returns each url with its sentence for an object that matches the urls', () => {
+    const map = pageDescriptions('site/docs/descriptions.json', matching, urls);
+    expect([...map.entries()].sort()).toEqual(Object.entries(matching).sort());
+  });
+
+  it('throws naming every url that has no entry', () => {
+    const run = () => pageDescriptions('d.json', { '/docs/installation': 'Install it.' }, urls);
+    expect(run).toThrow(/\/docs\/reference\/slash-commands/);
+    expect(run).toThrow(/\/docs\/threat-model/);
+  });
+
+  it('throws naming every key that is not a page url', () => {
+    const run = () => pageDescriptions('d.json', { ...matching, '/docs/gone': 'Old.', '/docs/also-gone': 'Older.' }, urls);
+    expect(run).toThrow(/\/docs\/gone/);
+    expect(run).toThrow(/\/docs\/also-gone/);
+  });
+
+  it('throws for a value that is not a non-empty string', () => {
+    expect(() => pageDescriptions('d.json', { ...matching, '/docs/installation': '' }, urls)).toThrow(Error);
+    expect(() => pageDescriptions('d.json', { ...matching, '/docs/installation': 3 }, urls)).toThrow(Error);
+  });
+
+  it('throws for something that is not a plain object', () => {
+    expect(() => pageDescriptions('d.json', [], [])).toThrow(Error);
+    expect(() => pageDescriptions('d.json', null, [])).toThrow(Error);
   });
 });
 

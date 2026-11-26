@@ -71,3 +71,22 @@ export const ICON_TOKENS: ReadonlySet<string> = new Set(iconCells().map((cell) =
 
 export const iconFigure = (style: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${iconViewBox()}"><style>${style}</style>${iconCells().join('')}</svg>\n`;
+
+const lastGlyphColumn = (parts: readonly ArtPart[]): number => {
+  let column = 0;
+  let last = -1;
+  for (const part of parts) {
+    for (const glyph of part.text) {
+      if (glyph !== ' ') last = column;
+      column += 1;
+    }
+  }
+  return last;
+};
+
+export const tailEndShare = (): number => {
+  const tail = FIGURE.at(-1);
+  const column = tail === undefined ? -1 : lastGlyphColumn(tail.rest);
+  if (column === -1) throw new Error('the figure has no resting tail in its last row');
+  return ((column + 0.5) * CELL_WIDTH) / (ART_WIDTH * CELL_WIDTH);
+};
