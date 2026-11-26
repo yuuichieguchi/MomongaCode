@@ -8,6 +8,9 @@ import {
   badgeForCondition,
   badgeForSeverity,
   badgeForToolStatus,
+  formatCacheBoundaryLines,
+  formatCacheDiffBadge,
+  formatCacheDiffSummaryRow,
   formatDuration,
   formatPercent,
   formatTimestamp,
@@ -51,7 +54,7 @@ const joinHints = (keys: KeyTable, actions: readonly Parameters<KeyTable['keyHin
 const hasDetailSupport = (ui: InspectorUiState): boolean =>
   (ui.tab === 'context' && (ui.contextSubView === 'explorer' || ui.contextSubView === 'compactions')) ||
   (ui.tab === 'memory' && (ui.memorySubView === 'active' || ui.memorySubView === 'all' || ui.memorySubView === 'trace')) ||
-  (ui.tab === 'usage' && ui.usageSubView === 'requests') ||
+  (ui.tab === 'usage' && (ui.usageSubView === 'requests' || ui.usageSubView === 'cache')) ||
   (ui.tab === 'execution' && ui.executionSubView === 'tools');
 
 export const inspectorFooterHints = (keys: KeyTable, ui: InspectorUiState): string => {
@@ -114,6 +117,7 @@ export const inspectorRowIdsFor = (snapshot: InspectorSnapshot, ui: InspectorUiS
       return filteredMemories(snapshot, ui).map((m) => m.id);
     case 'usage':
       if (ui.usageSubView === 'requests') return [...snapshot.usage.requests].reverse().map((r) => r.id);
+      if (ui.usageSubView === 'cache') return [...(snapshot.usage.cache.diffs ?? [])].reverse().map((d) => d.requestId);
       if (ui.usageSubView === 'cost') return snapshot.usage.cost.byModel.map((m) => `${m.provider}:${m.model}`);
       return [];
     case 'execution':
@@ -223,6 +227,25 @@ const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, in
       lines.push(`Cost     : ${formatUsd(req.costUsd, req.costEstimated)}`);
       if (req.unpricedReason !== undefined) lines.push(`Unpriced : ${req.unpricedReason}`);
       if (req.error !== undefined) lines.push(`Error    : ${req.error}`);
+      if (req.cacheDiff !== undefined) {
+        lines.push('');
+        lines.push(...formatCacheBoundaryLines(req.cacheDiff));
+      }
+    }
+  } else if (detail.kind === 'cache_diff') {
+    const req = snapshot.usage.requests.find((r) => r.id === detail.id);
+    const diff = (snapshot.usage.cache.diffs ?? []).find((d) => d.requestId === detail.id) ?? req?.cacheDiff;
+    if (diff === undefined) {
+      lines.push('Cache diff record not found.');
+    } else {
+      lines.push(`Request  : ${diff.requestId} (s${diff.step}.${diff.attempt})`);
+      if (diff.previousRequestId !== null) lines.push(`Previous : ${diff.previousRequestId}`);
+      if (req !== undefined) {
+        lines.push(`Model    : ${req.model} (${req.provider}) [${req.status}]`);
+        lines.push(`Tokens   : in ${formatTokens(req.inputTokens)}, out ${formatTokens(req.outputTokens)}`);
+      }
+      lines.push('');
+      lines.push(...formatCacheBoundaryLines(diff));
     }
   } else if (detail.kind === 'tool') {
     const call = snapshot.execution.toolCalls.find((c) => c.callId === detail.id);
@@ -631,6 +654,8 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
         `Cache breaks      : ${breaks}`,
         `Miss causes       : ${misses}`,
       ];
+      const diffsReversed = [...(cache.diffs ?? [])].reverse();
+      const win = visibleWindow(diffsReversed, selected, Math.max(3, listRows - lines.length - 1));
       return (
         <Box flexDirection="column">
           {renderSectionHeader(['tokens', 'cache', 'cost', 'requests'] as const, ui.usageSubView, usageExtra)}
@@ -639,6 +664,22 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
               {safe(line, innerWidth)}
             </Text>
           ))}
+          <Text {...styleOf(['bold'])}>Prompt-cache prefix diffs</Text>
+          {diffsReversed.length === 0 ? (
+            <Text {...styleOf(['dim'])}>  {requests.length === 0 ? 'No cache breaks recorded (0 requests)' : 'No cache diffs recorded yet.'}</Text>
+          ) : (
+            win.rows.map((diff, idx) => {
+              const absIdx = win.start + idx;
+              const isRowSelected = ui.focus === 'list' && absIdx === selected;
+              const prefix = isRowSelected ? '>' : ' ';
+              const line = `${prefix} s${diff.step}.${diff.attempt} ${formatCacheDiffSummaryRow(diff)}`;
+              return (
+                <Text key={diff.requestId} {...(isRowSelected ? styleOf(['choice.selected']) : {})} wrap="truncate">
+                  {safe(line, innerWidth)}
+                </Text>
+              );
+            })
+          )}
         </Box>
       );
     }
@@ -689,7 +730,8 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
             const absIdx = win.start + idx;
             const isRowSelected = ui.focus === 'list' && absIdx === selected;
             const prefix = isRowSelected ? '>' : ' ';
-            const line = `${prefix} s${req.step}.${req.attempt} ${req.status.padEnd(10)} ${req.model} in=${formatTokens(req.inputTokens)} out=${formatTokens(req.outputTokens)} ${formatDuration(req.latencyMs)} ${formatUsd(req.costUsd, req.costEstimated)}`;
+            const badge = formatCacheDiffBadge(req.cacheDiff);
+            const line = `${prefix} s${req.step}.${req.attempt} ${req.status.padEnd(10)} ${req.model} in=${formatTokens(req.inputTokens)} out=${formatTokens(req.outputTokens)} ${formatDuration(req.latencyMs)} ${formatUsd(req.costUsd, req.costEstimated)}${badge === '' ? '' : ` ${badge}`}`;
             return (
               <Text key={req.id} {...(isRowSelected ? styleOf(['choice.selected']) : {})} wrap="truncate">
                 {safe(line, innerWidth)}

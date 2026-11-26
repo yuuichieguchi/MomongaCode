@@ -23,6 +23,7 @@ import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs } from './jobs.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
+import { inspectSession } from './inspect.ts';
 import { policyVerify } from './policy.ts';
 import { sandboxCheck } from './sandbox.ts';
 import { DEFAULT_REPORT_DAYS, MAX_REPORT_DAYS, showReliability, showReliabilityVerification } from './reliability.ts';
@@ -784,7 +785,23 @@ const registerSandbox: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerTrust, registerProjectCheck];
+const registerInspect: CommandGroup = (program, deps) => {
+  program
+    .command('inspect [session-id]')
+    .description('show context layers, memory, cost and prompt-cache prefix diffs of a session')
+    .option('--cache-diff', 'print wire-level prompt-cache prefix diffs for each request')
+    .option('--json', 'print the snapshot as JSON')
+    .action(async (sessionId: string | undefined, options: { cacheDiff?: true; json?: true }) => {
+      deps.complete(
+        await inspectSession(deps.ports, await pathsOf(deps.ports), sessionId, {
+          cacheDiff: options.cacheDiff === true,
+          json: options.json === true,
+        }),
+      );
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

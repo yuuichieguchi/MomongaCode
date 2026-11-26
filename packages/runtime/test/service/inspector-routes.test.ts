@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { defineProductSchema } from '@momonga/foundation';
+import { RUN_API_SCHEMAS } from '@momonga/protocol';
 import type { InspectorSnapshot } from '@momonga/protocol';
 import { expectError, startService, toolCallPayload } from './helpers.ts';
 
@@ -135,5 +137,53 @@ describe('Agent Inspector & Memory PATCH HTTP routes', () => {
     expect(okPatch.json.memory.text).toContain('src/auth-v2.ts');
     const prevAfter = await env.http('GET', `/v1/memories/${memId}`);
     expect(prevAfter.json.memory.retiredAt).not.toBeNull();
+  });
+
+  it('populates redacted prompt-cache prefix diffs matching InspectorSnapshot schema across consecutive requests', async () => {
+    const env = await startService();
+    const secretVal = 'TOP_SECRET_ENV_VALUE_999';
+    const session = await env.createSession({ env: { PATH: '/usr/bin:/bin', APP_RUNTIME_VALUE: secretVal } });
+    const run = await env.createRun(session.id, { input: 'hello' });
+    const claim = env.claimRun(run.id);
+
+    const sysMsg = { type: 'message', role: 'system', content: 'sys' };
+    const usr1 = { type: 'message', role: 'user', content: `first with ${secretVal}` };
+    const usr2 = { type: 'message', role: 'user', content: `replaced with ${secretVal}` };
+    const toolA = { type: 'function', name: 'Read', description: 'read file', parameters: { type: 'object', properties: {} }, strict: true };
+    const toolB = { type: 'function', name: 'Bash', description: 'run bash', parameters: { type: 'object', properties: {} }, strict: true };
+
+    env.append(claim, [
+      { type: 'run.started', attempt: 1, now: env.clock.now(), pins: {} },
+      { type: 'model.requested', step: 1, attempt: 1, digest: 'd1', body: { input: [sysMsg, usr1], tools: [toolA] } },
+      { type: 'model.responded', step: 1, attempt: 1, response: { status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120, input_tokens_details: { cached_tokens: 0 } } } },
+      { type: 'model.requested', step: 2, attempt: 1, digest: 'd2', body: { input: [sysMsg, usr2], tools: [toolA] }, prefix: { preservedItems: 1, toolsChanged: false, causes: ['eviction'] } },
+      { type: 'model.responded', step: 2, attempt: 1, response: { status: 'completed', output: [], usage: { input_tokens: 120, output_tokens: 20, total_tokens: 140, input_tokens_details: { cached_tokens: 40 } } } },
+      { type: 'model.requested', step: 3, attempt: 1, digest: 'd3', body: { input: [sysMsg, usr2], tools: [toolA, toolB] }, prefix: { preservedItems: 0, toolsChanged: true, causes: ['tools_loaded'] } },
+      { type: 'model.responded', step: 3, attempt: 1, response: { status: 'completed', output: [], usage: { input_tokens: 150, output_tokens: 25, total_tokens: 175, input_tokens_details: { cached_tokens: 0 } } } },
+    ]);
+
+    const res = await env.http('GET', `/v1/sessions/${session.id}/inspector`);
+    expect(res.status).toBe(200);
+    const snap = res.json as InspectorSnapshot;
+    const validate = defineProductSchema<InspectorSnapshot>('InspectorSnapshot', RUN_API_SCHEMAS.InspectorSnapshot);
+    const checked = validate(snap);
+    expect(checked.valid, checked.valid ? '' : JSON.stringify(checked.errors)).toBe(true);
+
+    expect(JSON.stringify(snap)).not.toContain(secretVal);
+    expect(snap.usage.cache.diffs).toHaveLength(3);
+    expect(snap.usage.cache.diffs![0]!.kind).toBe('warmup');
+    expect(snap.usage.cache.diffs![1]).toMatchObject({
+      kind: 'item_changed',
+      causes: ['eviction'],
+      preservedItems: 1,
+      itemDiff: { index: 1, previousLabel: 'message:user', currentLabel: 'message:user' },
+    });
+    expect(snap.usage.cache.diffs![2]).toMatchObject({
+      kind: 'tools_changed',
+      causes: ['tools_loaded'],
+      toolDiff: { added: ['Bash'], removed: [], modified: [] },
+    });
+    expect(snap.usage.requests[1]!.cacheDiff?.kind).toBe('item_changed');
+    expect(snap.usage.requests[2]!.cacheDiff?.toolDiff?.added).toEqual(['Bash']);
   });
 });

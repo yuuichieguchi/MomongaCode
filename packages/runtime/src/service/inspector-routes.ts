@@ -45,6 +45,7 @@ import type { Handler, RouteRegistrar } from './app.ts';
 import { invalidRequest, notFound } from './errors.ts';
 import { JSON_MEDIA_TYPES, readJson } from './request.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
+import { computeRequestCacheDiffs } from './cache-diff.ts';
 
 export type InspectorRouteStore = Pick<
   RuntimeStore,
@@ -482,8 +483,11 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
           }
         : base.usage.totals;
 
-    const usageCache =
-      breakdown !== undefined && breakdown.calls > 0
+    const cacheDiffs = computeRequestCacheDiffs(allRunEvents, base.usage.requests, redact);
+    const diffByRequestId = new Map(cacheDiffs.map((entry) => [entry.requestId, entry]));
+
+    const usageCache = {
+      ...(breakdown !== undefined && breakdown.calls > 0
         ? {
             hitRatio: breakdown.cacheHitRatio ?? base.usage.cache.hitRatio,
             cacheReadNotReportedCalls: Math.max(base.usage.cache.cacheReadNotReportedCalls, breakdown.cacheReadNotReported),
@@ -493,7 +497,14 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
             estimatedSavingsUsd: base.usage.cache.estimatedSavingsUsd,
             savingsBasis: base.usage.cache.savingsBasis,
           }
-        : base.usage.cache;
+        : base.usage.cache),
+      diffs: cacheDiffs,
+    };
+
+    const requestsWithDiff = base.usage.requests.map((req) => {
+      const diff = diffByRequestId.get(req.id);
+      return diff === undefined ? req : { ...req, cacheDiff: diff };
+    });
 
     const usageCost =
       breakdown !== undefined && breakdown.calls > 0
@@ -548,7 +559,7 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
         totals: usageTotals,
         cache: usageCache,
         cost: usageCost,
-        requests: base.usage.requests,
+        requests: requestsWithDiff,
       },
       execution: {
         ...base.execution,
