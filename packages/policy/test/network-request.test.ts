@@ -154,4 +154,25 @@ describe('a Network rule of the user settings', () => {
     expect(decision.rule?.text).toBe('Network(registry.example.org)');
     expect(decision.reason).toContain('the command requests network access to registry.example.org only');
   });
+
+  it.each([
+    ['deny', 'open', 'deny'],
+    ['deny', { hosts: ['registry.example.org:443'] }, 'deny'],
+    ['deny', { hosts: ['registry.example.org'] }, 'deny'],
+    ['deny', { hosts: ['registry.example.org:80'] }, 'allow'],
+    ['ask', 'open', 'ask'],
+    ['ask', { hosts: ['registry.example.org:443'] }, 'ask'],
+    ['ask', { hosts: ['registry.example.org'] }, 'ask'],
+    ['ask', { hosts: ['registry.example.org:80'] }, 'allow'],
+  ] as const)('applies a %s rule with a port to a request %j that meets it, giving %s', async (effect, network, kind) => {
+    const rules = rulesOf(['allow', 'Network(registry.example.org)'], [effect, 'Network(registry.example.org:443)']);
+    const decision = await decideCall({ network, rules });
+    expect(decision.kind).toBe(kind);
+    if (kind !== 'allow') expect(decision.reason).toContain('Network(registry.example.org:443)');
+  });
+
+  it('never lets an allow rule with a port allow a request for every port of the host', async () => {
+    const decision = await decideCall({ network: { hosts: ['registry.example.org'] }, rules: rulesOf(['allow', 'Network(registry.example.org:443)']) });
+    expect(decision).toMatchObject({ kind: 'ask', source: 'mode' });
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NETWORK_SCOPE_KINDS, NO_NETWORK, OPEN_NETWORK, describeNetworkScope, enforcedNetworkScope, meetNetworkScopes, networkScopeOfRequest, networkScopeWithin, normalizedHosts, parseHostEntry, hostPatternCovers, parseHostPattern } from '@momonga/foundation';
+import { NETWORK_SCOPE_KINDS, NO_NETWORK, OPEN_NETWORK, describeNetworkScope, enforcedNetworkScope, meetNetworkScopes, networkScopeOfRequest, networkScopeWithin, normalizedHosts, parseHostEntry, hostPatternCovers, hostPatternMeets, parseHostPattern } from '@momonga/foundation';
 import type { NetworkScope, NetworkScopeKind } from '@momonga/foundation';
 
 const hosts = (...names: string[]): NetworkScope => ({ kind: 'hosts', hosts: names });
@@ -101,6 +101,30 @@ describe('a host pattern of a Network rule', () => {
     expect(covers('registry.test:443', 'registry.test', 80)).toBe(false);
     expect(covers('registry.test:443', 'registry.test')).toBe(false);
     expect(covers('10.0.0.5', '10.0.0.5', 22)).toBe(true);
+  });
+
+  const meets = (pattern: string, host: string, port?: number): boolean => {
+    const parsed = parseHostPattern(pattern);
+    if (parsed === undefined) throw new Error(`${pattern} is not a host pattern`);
+    return hostPatternMeets(parsed, { host, port });
+  };
+
+  it.each([
+    ['registry.test:443', 'registry.test', undefined, true],
+    ['registry.test:443', 'registry.test', 443, true],
+    ['registry.test:443', 'registry.test', 80, false],
+    ['registry.test', 'registry.test', 443, true],
+    ['registry.test', 'registry.test', undefined, true],
+    ['registry.test:443', 'other.test', undefined, false],
+    ['registry.test', 'other.test', 443, false],
+    ['*.example.org', 'a.example.org', undefined, true],
+    ['*.example.org', 'a.example.org', 443, true],
+    ['*.example.org', 'example.org', undefined, false],
+    ['*.0.0.5', '10.0.0.5', undefined, false],
+    ['Registry.Test:443', 'REGISTRY.test', undefined, true],
+    ['*.Example.ORG', 'A.example.org', 22, true],
+  ] as const)('meets: %s against %s port %s is %s', (pattern, host, port, expected) => {
+    expect(meets(pattern, host, port)).toBe(expected);
   });
 
   it('never lets a suffix cover an address, and reads no pattern that is not a host form', () => {

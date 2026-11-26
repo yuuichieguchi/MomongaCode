@@ -11,6 +11,8 @@ export const GLOB_REFUSALS = {
   negation: 'a leading ! negation',
   innerGlobstar: '** inside a path segment (** must be a whole segment)',
   braceRange: 'brace ranges such as {1..9}',
+  reversedRange: 'a range whose end comes before its start, such as [z-a]',
+  rangeDash: 'a - right after a range, such as [a-c-e]',
   className: 'named character classes such as [[:alpha:]]',
   braceDepth: `brace sets nested deeper than ${MAX_GLOB_BRACE_DEPTH}`,
   expansions: `brace sets that expand to more than ${MAX_GLOB_EXPANSIONS} alternatives`,
@@ -49,34 +51,46 @@ class Refused extends Error {
 
 const codePointOf = (char: string): number => char.codePointAt(0) as number;
 
+type ClassMember = { readonly kind: 'dash' } | { readonly kind: 'point'; readonly codePoint: number };
+
+const DASH_CODE_POINT = codePointOf('-');
+
+const pointOf = (member: ClassMember): number => (member.kind === 'dash' ? DASH_CODE_POINT : member.codePoint);
+
+const rangesOf = (members: readonly ClassMember[]): CodePointRange[] => {
+  const ranges: CodePointRange[] = [];
+  let index = 0;
+  while (index < members.length) {
+    const low = pointOf(members[index] as ClassMember);
+    if (members[index + 1]?.kind === 'dash' && index + 2 < members.length) {
+      const high = pointOf(members[index + 2] as ClassMember);
+      if (high < low) throw new Refused('reversedRange');
+      ranges.push([low, high]);
+      index += 3;
+      if (members[index]?.kind === 'dash' && index + 1 < members.length) throw new Refused('rangeDash');
+    } else {
+      ranges.push([low, low]);
+      index += 1;
+    }
+  }
+  return ranges;
+};
+
 const classAt = (chars: readonly string[], start: number): { element: ClassElement; end: number } | undefined => {
   let index = start + 1;
   const negated = chars[index] === '!' || chars[index] === '^';
   if (negated) index += 1;
-  const members: number[] = [];
+  const members: ClassMember[] = [];
   let first = true;
   for (; index < chars.length; index += 1) {
     const char = chars[index] as string;
-    if (char === ']' && !first) {
-      const ranges: CodePointRange[] = [];
-      for (let member = 0; member < members.length; member += 1) {
-        const low = members[member] as number;
-        if (low === -1) continue;
-        if (members[member + 1] === -1 && member + 2 < members.length) {
-          ranges.push([low, members[member + 2] as number]);
-          member += 2;
-        } else ranges.push([low, low]);
-      }
-      if (members[0] === -1) ranges.push([codePointOf('-'), codePointOf('-')]);
-      if (members.length > 1 && members[members.length - 1] === -1) ranges.push([codePointOf('-'), codePointOf('-')]);
-      return { element: { kind: 'class', negated, ranges }, end: index };
-    }
+    if (char === ']' && !first) return { element: { kind: 'class', negated, ranges: rangesOf(members) }, end: index };
     first = false;
     if (char === '[' && chars[index + 1] === ':') throw new Refused('className');
     if (char === '\\' && index + 1 < chars.length) {
       index += 1;
-      members.push(codePointOf(chars[index] as string));
-    } else members.push(char === '-' ? -1 : codePointOf(char));
+      members.push({ kind: 'point', codePoint: codePointOf(chars[index] as string) });
+    } else members.push(char === '-' ? { kind: 'dash' } : { kind: 'point', codePoint: codePointOf(char) });
   }
   return undefined;
 };

@@ -132,9 +132,16 @@ export const parseHostPattern = (text: string): HostPattern | undefined => {
   return { host: entry.host, port: entry.port, suffix };
 };
 
-export const hostPatternCovers = (pattern: HostPattern, asked: { readonly host: string; readonly port: number | undefined }): boolean => {
-  const host = asked.host.toLowerCase();
-  if (pattern.port !== undefined && pattern.port !== asked.port) return false;
+type AskedHost = { readonly host: string; readonly port: number | undefined };
+
+const patternNamesHost = (pattern: HostPattern, askedHost: string): boolean => {
+  const host = askedHost.toLowerCase();
   if (!pattern.suffix) return host === pattern.host;
   return net.isIP(host) === 0 && host.endsWith(`.${pattern.host}`);
 };
+
+export const hostPatternCovers = (pattern: HostPattern, asked: AskedHost): boolean =>
+  (pattern.port === undefined || pattern.port === asked.port) && patternNamesHost(pattern, asked.host);
+
+export const hostPatternMeets = (pattern: HostPattern, asked: AskedHost): boolean =>
+  (pattern.port === undefined || asked.port === undefined || pattern.port === asked.port) && patternNamesHost(pattern, asked.host);
