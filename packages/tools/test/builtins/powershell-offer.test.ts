@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
+import { createOperationTools } from '@momonga/tools';
 import { createBuiltinTools } from '../../src/builtins/index.ts';
+import { NO_FORGE, countingRunner } from '../operations/support.ts';
 import type { BuiltinToolOffer } from '../../src/builtins/shell-command.ts';
 import type { AnyTool } from '../../src/types.ts';
 import { toolSetOf } from '../harness.ts';
@@ -31,7 +33,7 @@ describe('(⑧B ⑰A B6) an offer without the powershell slot builds the same to
 
 describe('(⑧B ⑰A B6) an offer with the powershell slot adds PowerShell right after Bash', () => {
   for (const sandbox of ['mxc', 'none'] as const) {
-    it(`(⑧B ⑰A) ${sandbox} slot: PowerShell follows Bash and nothing else changes`, () => {
+    it(`(⑧B ${sandbox === 'mxc' ? '⑯A ' : ''}⑰A) ${sandbox} slot: PowerShell follows Bash and nothing else changes`, () => {
       expect(createBuiltinTools(withPowerShell(sandbox)).map((tool) => tool.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'PowerShell', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan']);
     });
 
@@ -39,4 +41,17 @@ describe('(⑧B ⑰A B6) an offer with the powershell slot adds PowerShell right
       expect(textsHashOf(createBuiltinTools(withPowerShell(sandbox)).filter((tool) => tool.name !== 'PowerShell'))).toBe(TODAY_TEXTS_SHA256);
     });
   }
+});
+
+describe('(⑯A ㉕B ㉖B) on a host whose powershell slot is mxc, only PowerShell is placed in the powershell slot', () => {
+  it('(⑯A ㉕B ㉖B) every built-in and every Git, pull request and issue tool but PowerShell has no sandbox slot, so it runs in the bound sandbox', () => {
+    const tools = [...createBuiltinTools(withPowerShell('mxc')), ...createOperationTools({ runArgv: countingRunner().run, forge: NO_FORGE, settings: {}, platform: process.platform })];
+    const slots = Object.fromEntries(tools.map((tool) => [tool.name, tool.sandboxSlot ?? null]));
+    expect(Object.keys(slots).sort()).toEqual([
+      'Bash', 'BashOutput', 'Edit', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush', 'GitStage', 'GitUpdate', 'Glob', 'Grep', 'IssueComment', 'IssueRead', 'KillBash', 'PowerShell',
+      'PullRequestComment', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestStatus', 'Read', 'ReadOutput', 'UpdatePlan', 'Write',
+    ]);
+    expect(slots['PowerShell']).toBe('powershell');
+    expect(Object.entries(slots).filter(([name, slot]) => name !== 'PowerShell' && slot !== null)).toEqual([]);
+  });
 });

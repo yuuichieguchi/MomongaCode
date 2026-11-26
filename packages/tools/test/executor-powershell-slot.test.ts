@@ -8,7 +8,7 @@ import { bashToolFor } from '../src/builtins/bash.ts';
 import type { AutoClassifierRequest, PostToolHookResult, PreToolHookVerdict, ToolHookCall, ToolHooks } from '@momonga/tools';
 import { call, makeHarness, toolSetOf } from './harness.ts';
 import { policyFor, ruleFor, sessionTmpDirOf } from './helpers.ts';
-import { COMMAND, commandSubject, execRecord, execTool, fakeShell, labelledSandbox, powershellTool, slotOf } from './powershell-slot-support.ts';
+import { COMMAND, commandSubject, execRecord, execTool, fakeShell, labelledSandbox, powershellTool, repoSubject, slotOf } from './powershell-slot-support.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -192,6 +192,56 @@ describe('one place per call, resolved once (plan §1, P1)', () => {
     const [outcome] = await harness.executor.runBatch(await harness.input(await toolSetOf(execTool('Bash', commandSubject(), record)), [call('c1', 'Bash')], { ...place.extra, sandbox: labelledSandbox('seatbelt', 'bound'), shell: boundShell, rules }));
     expect(outcome).toMatchObject({ kind: 'result', result: { status: 'completed' } });
     expect(record.ran.map((entry) => [entry.label, entry.kind, entry.shell === boundShell])).toEqual([['bound', 'seatbelt', true]]);
+  });
+});
+
+describe('beside a powershell slot of mxc, the other tools stay in the bound none sandbox (⑯A ㉕B ㉖B)', () => {
+  it('(⑯A) Bash asks the person at every call and runs in the bound none sandbox, never the mxc slot', async () => {
+    const harness = makeHarness();
+    const record = execRecord();
+    const place = confinedPlace();
+    const tools = await toolSetOf(execTool('Bash', commandSubject(), record), powershellTool(commandSubject(), record));
+    const [first] = await harness.executor.runBatch(await harness.input(tools, [call('c1', 'Bash')], place.extra));
+    expect(first).toMatchObject({ kind: 'needs_approval' });
+    const subjectDigest = first?.kind === 'needs_approval' ? first.subjectDigest : '';
+    const [ran] = await harness.executor.runBatch(await harness.input(tools, [call('c1', 'Bash', {}, { kind: 'allow_once', subjectDigest })], place.extra));
+    expect(ran).toMatchObject({ kind: 'result', result: { status: 'completed', output: 'Bash ran' } });
+    const [again] = await harness.executor.runBatch(await harness.input(tools, [call('c2', 'Bash')], place.extra));
+    expect(again).toMatchObject({ kind: 'needs_approval' });
+    expect(record.ran.map((entry) => [entry.label, entry.kind])).toEqual([['bound', 'none']]);
+    expect(place.asked()).toBe(0);
+  });
+
+  it('(㉕B) a Git operation tool asks the person and runs in the bound none sandbox, never the mxc slot', async () => {
+    const harness = makeHarness();
+    const record = execRecord();
+    const place = confinedPlace();
+    const tools = await toolSetOf(execTool('GitCommit', repoSubject(), record));
+    const [first] = await harness.executor.runBatch(await harness.input(tools, [call('c1', 'GitCommit')], place.extra));
+    expect(first).toMatchObject({ kind: 'needs_approval' });
+    const subjectDigest = first?.kind === 'needs_approval' ? first.subjectDigest : '';
+    const [ran] = await harness.executor.runBatch(await harness.input(tools, [call('c1', 'GitCommit', {}, { kind: 'allow_once', subjectDigest })], place.extra));
+    expect(ran).toMatchObject({ kind: 'result', result: { status: 'completed', output: 'GitCommit ran' } });
+    expect(record.ran.map((entry) => [entry.label, entry.kind])).toEqual([['bound', 'none']]);
+    expect(place.asked()).toBe(0);
+  });
+
+  it('(㉖B) Edit, Write and Grep get the bound none sandbox for their helper programs, never the mxc slot', async () => {
+    const harness = makeHarness();
+    const record = execRecord();
+    const place = confinedPlace();
+    const names = ['Edit', 'Write', 'Grep'];
+    const tools = await toolSetOf(...names.map((name) => execTool(name, commandSubject(), record)));
+    const statuses: string[] = [];
+    for (const name of names) {
+      const [first] = await harness.executor.runBatch(await harness.input(tools, [call(name, name)], place.extra));
+      const approval = first?.kind === 'needs_approval' ? { kind: 'allow_once' as const, subjectDigest: first.subjectDigest } : undefined;
+      const [last] = approval === undefined ? [first] : await harness.executor.runBatch(await harness.input(tools, [call(name, name, {}, approval)], place.extra));
+      statuses.push(last?.kind === 'result' ? last.result.status : String(last?.kind));
+    }
+    expect(statuses).toEqual(['completed', 'completed', 'completed']);
+    expect(record.ran.map((entry) => [entry.label, entry.kind])).toEqual([['bound', 'none'], ['bound', 'none'], ['bound', 'none']]);
+    expect(place.asked()).toBe(0);
   });
 });
 

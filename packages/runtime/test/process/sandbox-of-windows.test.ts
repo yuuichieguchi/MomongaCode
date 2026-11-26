@@ -548,6 +548,15 @@ describe('the binding the pinned derivation derives (W4)', () => {
     expect(binding['ruleEnforcement']).toBe(ruleEnforcementOf('none'));
   });
 
+  it('(㉞A) on a host that can use the sandbox, the bound sandbox the health reports stays none beside the mxc slot, so the sign-in still says The sandbox is off', async () => {
+    const sandboxBindingOf = await sandboxBindingOfModule();
+    const { probe } = await usableProbe();
+    const host = await windowsHost({ mxcProbe: probe });
+    const binding = await sandboxBindingOf((...args) => host.sandboxOf(...(args as Parameters<typeof host.sandboxOf>)))({ sandbox: 'none', sandboxWritten: false }, { sandbox: 'none', sandboxWritten: false }, signal());
+    expect((binding['sandbox'] as BindingParts['sandbox']).kind).toBe('none');
+    expect((binding['powershell'] as BindingParts['powershell'])?.sandbox.kind).toBe('mxc');
+  });
+
   it('has no powershell key when sandboxOf returns no slot', async () => {
     const sandboxBindingOf = await sandboxBindingOfModule();
     const binding = await sandboxBindingOf(async () => ({ sandbox: noneSandbox, shellOf }))({ sandbox: 'none', sandboxWritten: true }, { sandbox: 'mxc', sandboxWritten: true }, signal());
