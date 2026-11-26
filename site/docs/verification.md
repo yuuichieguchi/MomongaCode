@@ -1,6 +1,6 @@
 # Formal verification
 
-MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, 38 TLA+ specifications checked with TLC, and live operating-system sandbox checks.
+MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, 43 TLA+ specifications checked with TLC, and live operating-system sandbox checks.
 
 ## 1. Z3 permission verification
 
@@ -35,15 +35,15 @@ Every counterexample Z3 finds is replayed immediately against the real TypeScrip
 
 ## 2. TLA+ model checking
 
-Core daemon, model routing, supervisor, memory, and sandbox protocols are specified in TLA+ under `specs/tla/` and model-checked with TLC in the test suite (`38` TLA+ modules, `568` configurations—`188` `check` rows and `380` `evidence` rows—covering `282,468,692` distinct states).
+Core daemon, model routing, supervisor, memory, and sandbox protocols are specified in TLA+ under `specs/tla/` and model-checked with TLC in the test suite (`43` TLA+ modules, `577` configurations—`195` `check` rows and `382` `evidence` rows—covering `284,320,021` distinct states).
 
 | Area | Modules |
 | --- | --- |
 | Daemon lifecycle & updates | `Handover`, `UpdateSwitch`, `ManagedServer`, `RunLock`, `RunRecord`, `RunRecovery`, `StopProtocol` |
 | Policy, approvals & credentials | `CredentialKey`, `HeldApproval`, `PlanCredential`, `PlanSignIn`, `AutoProbe` |
-| Execution & completion | `BackgroundJob`, `CompletionGate`, `ObservedEffect`, `OutputDrain`, `ProcessMarker`, `ProcessStop`, `LeftoverCleanup` |
+| Execution & completion | `BackgroundJob`, `CompletionGate`, `ExecutionLedger`, `ObservedEffect`, `OutputDrain`, `ProcessMarker`, `ProcessStop`, `LeftoverCleanup` |
 | Model routing, budgets & resilience | `BudgetLedger`, `ModelRef`, `ModelResend`, `RequestBreaker`, `InheritRef`, `SettingsHealth`, `SettingsSwap` |
-| Context, memory & terminal UI | `CompactAt`, `DerivedRepair`, `FactsSweeper`, `FidelityMemo`, `GroupFollowers`, `MemoryAutoReview`, `RequestPrefix`, `Retention`, `RipgrepExtract`, `TerminalModes`, `TerminalPrepare` |
+| Context, memory & terminal UI | `CompactAt`, `DerivedRepair`, `FactsSweeper`, `FidelityMemo`, `GroupFollowers`, `MemoryAuthority`, `MemoryAutoReview`, `RequestPrefix`, `Retention`, `RipgrepExtract`, `TerminalModes`, `TerminalPrepare` |
 
 ### Real defects caught by verification
 

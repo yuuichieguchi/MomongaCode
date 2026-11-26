@@ -18,7 +18,7 @@ import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPort
 import { compareContext, evaluate, evaluateContext } from './evaluate.ts';
 import { evaluateYield } from './yield.ts';
 import { mcpList, mcpLogin } from './mcp.ts';
-import { memoryAccept, memoryAdd, memoryDelete, memoryHistory, memoryList, memoryPromote, memoryReject, memoryRestore, memoryReview, memoryShow } from './memory.ts';
+import { memoryAccept, memoryAdd, memoryDelete, memoryHistory, memoryList, memoryPromote, memoryReject, memoryRestore, memoryReview, memoryShow, memoryVerify } from './memory.ts';
 import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs } from './jobs.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
@@ -226,6 +226,13 @@ const registerMemory: CommandGroup = (program, deps) => {
     .requiredOption('--skill <name>', 'the name of the skill to write')
     .action(async (id: string, options: { skill: string }) => {
       deps.complete(await memoryPromote(deps.ports, await pathsOf(deps.ports), id, options.skill));
+    });
+  memory
+    .command('verify')
+    .description('verify memory authority chains and HMAC seals')
+    .option('--json', 'print the report as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await memoryVerify(deps.ports, await pathsOf(deps.ports), options.json === true));
     });
 };
 

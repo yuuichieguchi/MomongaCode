@@ -7,7 +7,7 @@ import { weightMeter, weightOf } from './weight-meter.ts';
 import type { UnderRule } from './weight-meter.ts';
 import { TEST_FENCE } from '@momonga/testkit';
 
-const WINDOW = 8192;
+const WINDOW = 12288;
 const OUTPUT = 1024;
 const NESTED_AGENTS = '/proj/src/AGENTS.md';
 

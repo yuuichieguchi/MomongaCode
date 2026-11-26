@@ -10,6 +10,11 @@ import {
   ABANDON_KILL_GRACE_MS,
   acquireProcessLock,
   announceReady,
+  createExecWithStdin,
+  createProvenanceKeyProvider,
+  givenCredentialSecretStore,
+  givenSecretStoreChildEnv,
+  minimalChildEnv,
   rotatedLogsPurge,
   startupSteps,
   createJsonLogger,
@@ -39,7 +44,7 @@ import {
   systemRandom,
   runtimeTeardownBudgetMs,
 } from '@momonga/foundation';
-import type { Clock, BoundedCommandRunner, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
+import type { Clock, BoundedCommandRunner, CredentialSecretStore, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
 import { createTelemetry, exportersFor, openTraceStore, pageRunBodies } from '@momonga/observability';
 import type { Telemetry, TraceStore } from '@momonga/observability';
 import { createPlaceholderJournal, createUnsandboxed, recoverPlaceholders } from '@momonga/sandbox';
@@ -169,6 +174,7 @@ export type StartRuntimeProcessOptions = {
   requestShutdown?: () => void;
   retentionCrashPoint?: () => void;
   createAdminPool?: ToolRuntimeOptions['createAdminPool'];
+  credentialSecretStore?: CredentialSecretStore;
 };
 
 export type BundledRipgrepSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => BundledRipgrepResolver;
@@ -507,6 +513,15 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       }
     });
 
+    const credentialSecretStore =
+      options.credentialSecretStore ??
+      givenCredentialSecretStore(createExecWithStdin({ ...minimalChildEnv(process.env), ...givenSecretStoreChildEnv(process.env) }), process.env);
+    const provenanceKeyProvider = createProvenanceKeyProvider({
+      stateDirectory: paths.state,
+      secretStore: credentialSecretStore,
+      lock: kernelLock,
+    });
+
     const { notifier, store, journalThread } = await step('store', async () => {
       migrateRuntimeDatabase(paths.databases.runtime, storeBusyWaitMs);
       const { dev, ino } = await fileSystem.stat(paths.databases.runtime);
@@ -529,9 +544,11 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           fileSystem: fileSystem,
           fileSystemSync: nodeFileSystemSync,
           random: systemRandom,
+          provenanceKeyProvider,
         });
         try {
           await opened.blobs.prepare();
+          await opened.warmProvenanceKeys(startDeadlineSignal(signal));
         } catch (error) {
           opened.close();
           throw error;
@@ -656,6 +673,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         heartbeatMs: heartbeatMsFor(leaseMs),
         ...(options.bundledRipgrep === undefined ? {} : { bundledRipgrep: options.bundledRipgrep(paths, options.locks) }),
         helperSelf: options.helperSelf,
+        credentialSecretStore,
       });
       const tracker: CancelUpstreamTracker = createCancelUpstream({ store, gatewayClient, timers });
       const skills = createSkillsPort({

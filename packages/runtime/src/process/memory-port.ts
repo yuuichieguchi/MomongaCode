@@ -2,9 +2,9 @@ import type { Clock } from '@momonga/foundation';
 import { ESTIMATED_ERROR_BOUND_RATIO, sizingRatioFor, tokensForText } from '@momonga/protocol';
 import type { InspectorMemoryRetrievalTrace, InspectorRetrievalCandidate, MemoryRecord, MemoryScope, MemoryView } from '@momonga/protocol';
 import { inputCeilingFor, memoryBudgetFor } from '@momonga/context';
-import { recallOrder } from '@momonga/memory';
+import { authorityTrustOf, recallOrder } from '@momonga/memory';
 import { MEMORY_MATCH_LIMIT } from '@momonga/store';
-import type { MemoryVisibility, RecallCursor, RuntimeStore } from '@momonga/store';
+import type { EvidenceReply, MemoryVisibility, RecallCursor, RuntimeStore } from '@momonga/store';
 import { ToolExecutionError, createMemoryTools } from '@momonga/tools';
 import type { MemoryStorePort } from '@momonga/tools';
 import { bindMemoryEvidence, createEvidencePorts, readGitHead, runFactsOf } from '../memory/evidence.ts';
@@ -18,7 +18,7 @@ import { MEMORY_PAGE_ROWS } from './constants.ts';
 
 export type MemoryPortOptions = {
   platform: NodeJS.Platform;
-  store: Pick<RuntimeStore, 'memories' | 'journalFacts' | 'trust'>;
+  store: Pick<RuntimeStore, 'memories' | 'journalFacts' | 'trust'> & Partial<Pick<RuntimeStore, 'readRunEventsOfTypes' | 'executionLedger' | 'warmProvenanceKeys'>>;
   settings: Pick<SettingsPort, 'trusted'>;
   evidenceRun: (project: string) => EvidenceRun;
   evidencePorts?: (options: EvidencePortsOptions) => EvidencePorts;
@@ -35,6 +35,7 @@ const visibleTo = (memory: MemoryRecord, visibility: MemoryVisibility): boolean 
 
 export const createMemoryPort = ({ platform, store, settings, evidenceRun, evidencePorts = createEvidencePorts, clock }: MemoryPortOptions): MemoryPort => ({
   load: async (session, signal) => {
+    await store.warmProvenanceKeys?.(signal);
     const trusted = await settings.trusted(session, signal);
     const visibility: MemoryVisibility = trusted ? { trusted: true, project: session.cwd } : { trusted: false };
     const run = evidenceRun(session.cwd);
@@ -75,18 +76,51 @@ export const createMemoryPort = ({ platform, store, settings, evidenceRun, evide
       });
       if (unknown.length > 0) throw new ToolExecutionError(`${unknown.join(', ')} ${unknown.length === 1 ? 'is not a saved memory' : 'are not saved memories'} you can replace`);
     };
+    const resolveProvenance = (
+      replyProvenance: EvidenceReply['provenance'],
+    ): { authority: 'trusted_run' | 'tainted'; reason: string | null } => {
+      if (replyProvenance === undefined) {
+        return trusted ? { authority: 'trusted_run', reason: null } : { authority: 'tainted', reason: 'untrusted_folder' };
+      }
+      if (replyProvenance.authority === 'tainted') {
+        return { authority: 'tainted', reason: replyProvenance.reason };
+      }
+      for (const id of replyProvenance.recalledMemoryIds) {
+        const record = store.memories.get(id);
+        if (record !== undefined && authorityTrustOf(record.origin, record.authority) !== 'trusted') {
+          return { authority: 'tainted', reason: `tainted_memory (${id})` };
+        }
+      }
+      return { authority: 'trusted_run', reason: null };
+    };
     const toolPort: MemoryStorePort = {
       save: async ({ scope, text, runId, step, callId, kind, paths, supersedes, signal: bound }) => {
+        await store.warmProvenanceKeys?.(bound);
         replaceable(supersedes ?? [], scope);
+        const provenanceRequest = { project: session.cwd, trusted, platform };
+        let replyProvenance: EvidenceReply['provenance'];
+        let calledFacts = false;
+        const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId);
+        const verifiedChecks = ledgerChecks?.ok ? ledgerChecks.checks : undefined;
         const evidence = await bindMemoryEvidence({
           platform,
           scope,
           paths: paths ?? [],
           project: scope === 'project' ? session.cwd : null,
           trusted,
-          facts: async (resolved) => runFactsOf(runId, await store.journalFacts.evidence({ runId, paths: resolved }, bound)),
+          facts: async (resolved) => {
+            calledFacts = true;
+            const reply = await store.journalFacts.evidence({ runId, paths: resolved, provenance: provenanceRequest }, bound);
+            replyProvenance = reply.provenance;
+            return runFactsOf(runId, reply, verifiedChecks);
+          },
           head: () => readGitHead(evidenceOptionsFor(bound)),
         });
+        if (!calledFacts) {
+          const reply = await store.journalFacts.evidence({ runId, paths: [], provenance: provenanceRequest }, bound);
+          replyProvenance = reply.provenance;
+        }
+        const provenance = resolveProvenance(replyProvenance);
         const saved = await store.memories.save({
           scope,
           origin: trusted ? 'trusted' : 'untrusted',
@@ -96,6 +130,8 @@ export const createMemoryPort = ({ platform, store, settings, evidenceRun, evide
           step,
           callId,
           evidence,
+          authority: provenance.authority,
+          taintReason: provenance.reason,
           ...(kind === undefined ? {} : { kind }),
           ...(supersedes === undefined ? {} : { supersedes }),
         });
@@ -104,6 +140,7 @@ export const createMemoryPort = ({ platform, store, settings, evidenceRun, evide
         return { memory: view, created: saved.created };
       },
       search: async (terms, { include, limit, signal: bound }) => {
+        await store.warmProvenanceKeys?.(bound);
         const views = await viewsOf(store.memories.search(visibility, terms, { include, limit }), bound);
         const ordered = recallOrder(views, new Set(views.map((memory) => memory.id)));
         return include === 'all' ? ordered.map((view) => withValidity(store, view)) : ordered;
@@ -117,6 +154,7 @@ export const createMemoryPort = ({ platform, store, settings, evidenceRun, evide
     let trace: InspectorMemoryRetrievalTrace | undefined;
     return {
       prepare: async ({ query, capacity, pinnedIds = [], excludeIds = [], prioritizeIds = [], touchedCap }) => {
+        await store.warmProvenanceKeys?.(signal);
         const startMs = clock?.now();
         const budget = recallPrefixBudgetOf(capacity);
         const terms = termsOfQuery(query);

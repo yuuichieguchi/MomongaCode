@@ -2568,6 +2568,34 @@
         "behaviour beyond the constants of its configuration",
         "that the code follows the model: no test of the code names this model"
       ]
+    },
+    {
+      "module": "MemoryAuthority",
+      "abstractions": [
+        "two runs and two candidates represent arbitrary untainted vs tainted runs and candidate lifecycle",
+        "HMAC cryptographic collision resistance is modelled as a valid vs tampered or key_missing seal state"
+      ],
+      "notProved": [
+        "SQLite transaction isolation beyond store single-writer immediateTx/joinedTx",
+        "cryptographic strength of HKDF-SHA256 and HMAC-SHA256"
+      ],
+      "header": [
+        "Model of TMA-NM memory authority provenance tracking, cross-run corroboration, fail-closed seal checking, and auto-review exclusion."
+      ]
+    },
+    {
+      "module": "ExecutionLedger",
+      "abstractions": [
+        "tool mutations and verification checks are modelled by monotonic mutation sequence numbers and latest passed check mutation sequence",
+        "HMAC chain verification is modelled by an explicit valid, tampered, or key_missing seal state"
+      ],
+      "notProved": [
+        "SHA-256 preimage resistance or HMAC unforgeability",
+        "OS keychain storage guarantees outside the key_missing state"
+      ],
+      "header": [
+        "Model of PoEM execution ledger integrity gating at completion and reflection."
+      ]
     }
   ],
   "entries": [
@@ -11828,6 +11856,64 @@
       "budgetCpuSeconds": 13,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 3.94 at start)",
       "identity": "354a99f6f1eb83073c56b5ea1a1098d886e8c9432cf8de8b4be6926cd4b11886"
+    },
+    {
+      "config": "MemoryAuthority",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 3970,
+      "measuredSeconds": 1.14,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 1.94,
+      "budgetCpuSeconds": 7,
+      "identity": "ab47bb4d757d2d0b09d31219de6ad40800d235009c1352a23aa3695f3faaaf08"
+    },
+    {
+      "config": "MemoryAuthority.ignoreTaint",
+      "role": "evidence",
+      "expect": {
+        "violates": "TaintedNeverActiveWithoutPerson",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 10,
+      "measuredSeconds": 1.04,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 1.55,
+      "budgetCpuSeconds": 7,
+      "identity": "1c47eaa17ad2781a5bd66334e4475141173f21de54a623eeb8083219bb50736a"
+    },
+    {
+      "config": "ExecutionLedger",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 70,
+      "measuredSeconds": 0.98,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 1.37,
+      "budgetCpuSeconds": 6,
+      "identity": "ec7469e87517e7027f6fb41c1ed4160e3b7759585484f8a60a7feb78ea991959"
+    },
+    {
+      "config": "ExecutionLedger.ignoreTamper",
+      "role": "evidence",
+      "expect": {
+        "violates": "CompletionRequiresValidLedger",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 32,
+      "measuredSeconds": 0.98,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 1.37,
+      "budgetCpuSeconds": 6,
+      "identity": "d10f2445503c908b45c70fdabcdce175f7919249c2a36788a1820c39d80c2b86"
     }
   ]
 }

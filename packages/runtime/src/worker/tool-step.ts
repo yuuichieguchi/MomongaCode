@@ -242,7 +242,9 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
     const inputResponses = call.inputResolution === undefined ? {} : { inputResponses: call.inputResolution.responses };
     calls.push({ callId, name: call.name, arguments: call.arguments, ...approval, ...inputResponses });
   }
-  if (rejected.length > 0) journal.append(rejected);
+  if (rejected.length > 0) {
+    journal.append(rejected);
+  }
   if (calls.length === 0) return 'continue';
 
   const step = journal.state.step;
@@ -398,7 +400,9 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
   const rejectedBefore = journal.state.rejectedCalls ?? [];
   const rejectedEarlier = (outcome: NeedsApprovalOutcome): boolean => rejectedBefore.includes(outcome.subjectDigest);
   const repeated = outcomes.filter((outcome): outcome is NeedsApprovalOutcome => outcome.kind === 'needs_approval' && rejectedEarlier(outcome));
-  if (repeated.length > 0) journal.append(repeated.map((outcome): RunEventPayload => ({ type: 'tool.completed', callId: outcome.callId, status: 'failed', output: REJECTED_AGAIN_OUTPUT })));
+  if (repeated.length > 0) {
+    journal.append(repeated.map((outcome): RunEventPayload => ({ type: 'tool.completed', callId: outcome.callId, status: 'failed', output: REJECTED_AGAIN_OUTPUT })));
+  }
   const asking = outcomes.filter((outcome): outcome is NeedsApprovalOutcome => outcome.kind === 'needs_approval' && !rejectedEarlier(outcome));
   const inputs = outcomes.filter((outcome): outcome is NeedsInputOutcome => outcome.kind === 'needs_input');
   if (ctx.delegation !== undefined && asking.length > 0) {

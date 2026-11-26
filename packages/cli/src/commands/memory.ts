@@ -6,7 +6,7 @@ import { displayMapOf } from '@momonga/protocol';
 import type { MemoryKind, MemoryScope, MemoryView } from '@momonga/protocol';
 import type { RuntimeClient } from '../client/runtime-client.ts';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
-import { formatMemory, formatMemoryHistory, formatMemoryList, formatReflection, shownModelIn } from '../memory/format.ts';
+import { formatMemory, formatMemoryHistory, formatMemoryList, formatMemoryVerification, formatReflection, shownModelIn } from '../memory/format.ts';
 import type { ShownModel } from '../memory/format.ts';
 import type { CliPorts } from '../ports.ts';
 import { connectRuntime } from '../run/open-session.ts';
@@ -135,6 +135,18 @@ export const memoryDelete = async (ports: CliPorts, paths: MomongaPaths, id: str
     await client.deleteMemory(id);
     ports.stdout.write(`retired memory ${id}; it stays in momonga memory history\n`);
     return 0;
+  } finally {
+    await client.close();
+  }
+};
+
+export const memoryVerify = async (ports: CliPorts, paths: MomongaPaths, json: boolean): Promise<number> => {
+  await ensureCurrentDaemon(ports, paths);
+  const client = connectRuntime(ports, paths);
+  try {
+    const report = await client.verifyMemories();
+    ports.stdout.write(`${json ? JSON.stringify(report) : formatMemoryVerification(report)}\n`);
+    return report.tampered === 0 && report.keyMissing === 0 ? 0 : 1;
   } finally {
     await client.close();
   }

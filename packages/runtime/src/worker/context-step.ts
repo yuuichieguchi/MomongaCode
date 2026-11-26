@@ -495,11 +495,22 @@ export const compactThrough = async (ctx: ClaimContext, plan: CompactionSource):
     ctx.control.signal,
   );
   options.store.recordFidelityVerdicts(ctx.run.id, sessionOf(ctx).cwd, recorded);
+  const ledgerChecks = await options.store.executionLedger?.verifiedChecksAfterLastMutation(ctx.run.id);
   const fidelity = checkSummary(summary, {
     attested: recorded.attested,
     pinned: plan.pinnedText,
     critical: criticalIdentifiersOf(projected.workingFacts),
     workingState: renderedFacts(ctx, projected, workingStateCapFor(ctx.capabilities)),
+    ...(ledgerChecks === undefined
+      ? {}
+      : {
+          verifiedLedgerChecks: ledgerChecks.checks.map((check) => ({
+            command: check.command,
+            outcome: check.outcome,
+            ...(check.exitCode === undefined ? {} : { exitCode: check.exitCode }),
+          })),
+          ledgerIntegrity: ledgerChecks.status,
+        }),
   });
   const charge: RunEventPayload = {
     type: 'usage.charged',
@@ -520,12 +531,34 @@ export const compactThrough = async (ctx: ClaimContext, plan: CompactionSource):
           ),
         ];
   const accepted = fidelity.fabricated.length === 0;
+  const ungrounded = fidelity.ungroundedChecks ?? [];
+  const ungroundedWarning =
+    accepted && ungrounded.length > 0
+      ? [
+          '[POEM WARNING: The summary below claims passed checks that are not backed by a verified execution ledger entry after the last workspace change:',
+          ...ungrounded.map((claim) => `  - ${claim}`),
+          'Treat those claims as unverified unless confirmed by working state or recorded events.]',
+        ].join('\n')
+      : undefined;
+  const finalSummary = ungroundedWarning === undefined ? summary : `${ungroundedWarning}\n\n${summary}`;
+  const finalItem: CompactionInputItem | MessageInputItem =
+    ungroundedWarning === undefined ? item : compactionSummaryMessage(finalSummary, 'model', sessionFenceOf(sessionOf(ctx)));
+  const ungroundedNotices =
+    ungroundedWarning === undefined
+      ? []
+      : [
+          noticeOf(
+            'compaction_ungrounded_checks',
+            `Compaction summary marked ${ungrounded.length} ungrounded execution check claim(s) not backed by the verified execution ledger`,
+          ),
+        ];
   const compacted: CompactedPayload = accepted
-    ? { type: 'context.compacted', item, summary, replacedThroughSeq: plan.throughSeq, source: 'model', fidelity, guidelineVersion, ...(await countsWith(ctx, plan, item)) }
+    ? { type: 'context.compacted', item: finalItem, summary: finalSummary, replacedThroughSeq: plan.throughSeq, source: 'model', fidelity, guidelineVersion, ...(await countsWith(ctx, plan, finalItem)) }
     : await deterministicCompaction(ctx, plan, guidelineVersion, fidelity);
   journal.append([
     charge,
     ...unreadableNotices,
+    ...ungroundedNotices,
     ...(accepted
       ? []
       : [noticeOf('compaction_rejected', `Compaction summary rejected: ${fidelity.fabricated.length} token(s) found nowhere in the replaced history or the pinned context (${fidelity.fabricated.slice(0, MAX_NAMED_TOKENS).join(', ')}); the deterministic summary was used`)]),

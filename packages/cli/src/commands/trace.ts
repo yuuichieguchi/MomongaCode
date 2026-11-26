@@ -5,6 +5,7 @@ import type { RunTraceCall, SpanFallbackCause, RunTraceEvent, RunTraceSpan, RunT
 import { createGatewayClient } from '../client/gateway-client.ts';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import type { CliPorts } from '../ports.ts';
+import { formatTraceLedgerVerification } from '../memory/format.ts';
 import { connectRuntime } from '../run/open-session.ts';
 import { escapedLines } from '../terminal-writer.ts';
 import { latestRunIdOf } from './targets.ts';
@@ -128,6 +129,19 @@ export const showTrace = async (ports: CliPorts, paths: MomongaPaths, runId: str
       await gateway.close();
     }
     return 0;
+  } finally {
+    await client.close();
+  }
+};
+
+export const verifyTraceLedger = async (ports: CliPorts, paths: MomongaPaths, runId: string | undefined, json: boolean): Promise<number> => {
+  await ensureCurrentDaemon(ports, paths);
+  const client = connectRuntime(ports, paths);
+  try {
+    const id = runId ?? (await latestRunIdOf(client, ports.cwd));
+    const report = await client.verifyTraceLedger(id);
+    ports.stdout.write(`${json ? JSON.stringify(report) : formatTraceLedgerVerification(report)}\n`);
+    return report.status === 'valid' || report.status === 'unsealed' || report.status === 'legacy' ? 0 : 1;
   } finally {
     await client.close();
   }

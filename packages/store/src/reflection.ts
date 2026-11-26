@@ -38,7 +38,7 @@ const decodeJob = (row: Row, context: DecodeContext): ReflectionJob => {
 export const createReflectionStore = (
   db: DatabaseSync,
   clock: Clock,
-  writers: { memories: Pick<MemoryStore, 'saveCandidate'>; endedRun: { append(runId: string, payloads: readonly RunEventPayload[]): void } },
+  writers: { memories: Pick<MemoryStore, 'saveCandidate' | 'corroborate'>; endedRun: { append(runId: string, payloads: readonly RunEventPayload[]): void } },
   context: DecodeContext,
 ): ReflectionStore => {
   const insert = db.prepare("INSERT OR IGNORE INTO reflection_jobs (run_id, state, attempts, created_at, updated_at) VALUES (:runId, 'pending', 0, :now, :now)");
@@ -108,10 +108,11 @@ export const createReflectionStore = (
       return required(runId);
     },
     finish: (runId, reason) => finishJob(runId, reason),
-    complete: ({ runId, charge, notice, candidates, dropped, reason }) =>
+    complete: ({ runId, charge, notice, candidates, corroborateIds = [], dropped, reason }) =>
       immediateTx(db, () => {
         writers.endedRun.append(runId, [...(charge === null ? [] : [charge.charged]), ...(notice === undefined ? [] : [notice])]);
         for (const candidate of candidates) writers.memories.saveCandidate(candidate);
+        for (const memoryId of corroborateIds) writers.memories.corroborate(memoryId, runId);
         return finishJob(runId, reason, dropped);
       }),
     fail: (runId, reason, charge, candidates = []) =>

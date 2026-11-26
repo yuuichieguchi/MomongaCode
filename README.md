@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is a coding agent for the terminal with a **built-in Z3 SMT solver**, **38 TLA+ specifications** (`282M+` TLC states checked), and an **OS-enforced sandbox + SNI-verifying egress proxy**. It works with local and hosted models, keeps its own evidence-backed memory of your repositories, and lets you inspect every token live with `/inspect`. The command is `momonga`.
+MomongaCode is a coding agent for the terminal with a **built-in Z3 SMT solver**, **43 TLA+ specifications** (`284M+` TLC states checked), and an **OS-enforced sandbox + SNI-verifying egress proxy**. It works with local and hosted models, keeps its own evidence-backed, provenance-sealed memory of your repositories, and lets you inspect every token live with `/inspect`. The command is `momonga`.
 
 ![MomongaCode demo](docs/assets/momongacode-demo.gif)
 
@@ -35,8 +35,8 @@ Open an interactive session in a repository with `momonga`, or run a one-shot pr
 
 ## Why MomongaCode?
 
-- **Formal Verification & Verifiable Isolation.** Built-in Z3 SMT proofs (`momonga policy verify`, including offline `--file` checks for external settings), `38` TLA+ specs (`568` configurations, `282,468,692` distinct states), live OS sandbox probes (`momonga sandbox check`), Seatbelt/bwrap isolation, MXC isolation for the `PowerShell` tool on Windows, an SNI-verifying egress proxy, choice-only judging models (`system-one`), and post-turn completion conditions.
-- **Adaptive Agent Memory & Context Orchestration.** Evidence-backed memories decay automatically, recall checks freshness against bound files and commits, and budgeted prompts with verified compaction keep long sessions accurate.
+- **Formal Verification & Verifiable Isolation.** Built-in Z3 SMT proofs (`momonga policy verify`, including offline `--file` checks for external settings), `43` TLA+ specs (`577` configurations, `284,320,021` distinct states), live OS sandbox probes (`momonga sandbox check`), HMAC-chained execution ledgers (`momonga trace verify`) and memory authority seals (`momonga memory verify`), Seatbelt/bwrap isolation, MXC isolation for the `PowerShell` tool on Windows, an SNI-verifying egress proxy, choice-only judging models (`system-one`), and post-turn completion conditions.
+- **Adaptive Agent Memory & Context Orchestration.** Taint-tracked, HMAC-sealed memories keep untrusted ingestions out of automatic review (`momonga memory verify`), decay automatically, check freshness against bound files and commits, and use budgeted prompts with grounded compaction checks to keep long sessions accurate.
 - **Agent Token Efficiency Engineering.** Prompt cache prefix stability, tool deferral, concise tool descriptions, output formatters, loop guidance, and observed capacity checks are on by default and measurable with `momonga eval`, or inspected live in the terminal UI with `/inspect` (`Ctrl+X i`) and from the shell with `momonga inspect --cache-diff` (wire-level prompt-cache prefix diffs).
 - **Capability-Aware System Prompt Architecture.** Deterministic, capability-driven prompts adapt to each server and model without model-name branches.
 - **Output Clarity Engineering.** Switch response density with `/style` or revise technical answers and files against the codebase with `/polish`.

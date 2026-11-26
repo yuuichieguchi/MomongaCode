@@ -72,7 +72,10 @@ describe('migration 58: memory judgements of auto mode', () => {
     }
     const migrated = rawDb(dbPath);
     expect(tableNames(migrated)).toContain('memory_judgements');
-    expect(columnsOf(migrated, 'memories').length).toBe(columnsBefore.length + 1);
+    const migratedCols = columnsOf(migrated, 'memories');
+    expect(migratedCols.length).toBe(columnsBefore.length + 8);
+    expect(migratedCols).toContain('kept_by_classifier');
+    expect(migratedCols).toContain('authority');
     expect(migrated.prepare('SELECT COUNT(*) AS rows FROM memory_judgements').get()?.['rows']).toBe(0);
     migrated.close();
   });

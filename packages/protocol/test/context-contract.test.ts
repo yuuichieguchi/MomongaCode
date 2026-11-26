@@ -68,7 +68,7 @@ describe('context types', () => {
     expectTypeOf<MemoryEvidence>().toEqualTypeOf<
       | { kind: 'file'; project: string; path: string; sha256: string }
       | { kind: 'commit'; sha: string }
-      | { kind: 'check'; runId: string; conditionId: string; seq: number; command: string; exitCode: number }
+      | { kind: 'check'; runId: string; conditionId: string; seq: number; command: string; exitCode: number; ledgerSeq?: number; ledgerMac?: string }
     >();
     expectTypeOf<MemoryView['evidence']>().toEqualTypeOf<(MemoryEvidence | { kind: 'check'; runId: string; modelCallId: string; seq: number; command: string; exitCode: number } | { kind: 'unknown' })[]>();
     expectTypeOf<MemoryView['state']>().toEqualTypeOf<MemoryState | 'unknown'>();

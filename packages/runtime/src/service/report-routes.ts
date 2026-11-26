@@ -8,7 +8,7 @@ import { JSON_MEDIA_TYPES, integerQueryOf, pageLimitOf, readJson } from './reque
 import type { Handler, RouteRegistrar } from './app.ts';
 
 export type ReportRouteDeps = {
-  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'>;
+  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger'>>;
   now: () => number;
   maxBodyBytes: number;
   reportCost: (runIds: readonly string[], signal: AbortSignal) => Promise<RunCostView[]>;
@@ -73,9 +73,17 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     return json(await deps.runTraceContent(id, after, limit, context.req.raw.signal));
   };
 
+  const verifyTraceLedger: Handler = async (context) => {
+    const id = context.req.param('id') ?? '';
+    if (deps.store.getRun(id) === undefined) throw notFound(`run ${id} does not exist`);
+    if (deps.store.executionLedger === undefined) return json({ runId: id, status: 'unsealed', entries: 0, findings: [] }, 200);
+    return json(await deps.store.executionLedger.verifyRun(id), 200);
+  };
+
   route('/v1/report/facts', { GET: facts });
   route('/v1/report/reviews', { GET: reviews, POST: storeReview });
   route('/v1/report/cost', { POST: cost });
   route('/v1/report/recompute', { POST: recompute });
   route('/v1/runs/:id/trace/content', { GET: traceContent });
+  route('/v1/runs/:id/ledger/verify', { GET: verifyTraceLedger });
 };

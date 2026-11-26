@@ -112,11 +112,21 @@ const isRecordedHash = (entry: unknown): entry is RecordedHash => isRecord(entry
 const isRecordedCheck = (entry: unknown): entry is RecordedCheck =>
   isRecord(entry) && typeof entry['conditionId'] === 'string' && typeof entry['seq'] === 'number' && typeof entry['command'] === 'string' && typeof entry['exitCode'] === 'number';
 
+const isProvenanceReply = (
+  entry: unknown,
+): entry is NonNullable<EvidenceReply['provenance']> =>
+  isRecord(entry) &&
+  (entry['authority'] === 'trusted_run' || entry['authority'] === 'tainted') &&
+  (entry['reason'] === null || typeof entry['reason'] === 'string') &&
+  Array.isArray(entry['recalledMemoryIds']) &&
+  entry['recalledMemoryIds'].every((id) => typeof id === 'string');
+
 const evidenceOf = (reply: JournalThreadReply): EvidenceReply => {
-  const { recorded, check } = reply;
+  const { recorded, check, provenance } = reply;
   if (!Array.isArray(recorded) || !recorded.every((entry) => entry === null || isRecordedHash(entry))) throw new JournalThreadError('journal thread evidence reply carries malformed recorded hashes');
   if (check !== null && !isRecordedCheck(check)) throw new JournalThreadError('journal thread evidence reply carries a malformed check');
-  return { lastSeq: lastSeqOf(reply, 'evidence'), recorded, check };
+  if (provenance !== undefined && !isProvenanceReply(provenance)) throw new JournalThreadError('journal thread evidence reply carries malformed provenance');
+  return { lastSeq: lastSeqOf(reply, 'evidence'), recorded, check, ...(provenance === undefined ? {} : { provenance }) };
 };
 
 const reflectionInputOf = (reply: JournalThreadReply): ReflectionInputReply => {
@@ -450,8 +460,13 @@ export const startJournalThread = async (options: JournalThreadOptions): Promise
 
   const verdict: JournalThreadClient['verdict'] = async ({ runId, commands, manifests }, signal) => verdictOf(await request({ kind: 'verdict', runId, commands, manifests }, signal));
 
-  const evidence: JournalThreadClient['evidence'] = async ({ runId, paths, onlyCommand }, signal) =>
-    evidenceOf(await request({ kind: 'evidence', runId, paths, ...(onlyCommand === undefined ? {} : { onlyCommand }) }, signal));
+  const evidence: JournalThreadClient['evidence'] = async ({ runId, paths, onlyCommand, provenance }, signal) =>
+    evidenceOf(
+      await request(
+        { kind: 'evidence', runId, paths, ...(onlyCommand === undefined ? {} : { onlyCommand }), ...(provenance === undefined ? {} : { provenance }) },
+        signal,
+      ),
+    );
 
   const reflectionInput: JournalThreadClient['reflectionInput'] = async ({ runId, project, capabilities }, signal) =>
     reflectionInputOf(await request({ kind: 'reflection_input', runId, project, capabilities }, signal));

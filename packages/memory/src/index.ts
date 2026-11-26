@@ -13,7 +13,9 @@ export type { DuplicateKeepers, DuplicateMark, DuplicateNote, ForgetWindow, Upke
 export { createCallRunTracker } from './call-ran.ts';
 export type { CallRunTracker } from './call-ran.ts';
 export { analyseVerifiedSuccess, isVerifiedSuccess } from './verified-success.ts';
-export type { PassingCheck, VerifiedSuccessAnalysis, VerifiedSuccessInput } from './verified-success.ts';
+export type { PassingCheck, VerifiedLedgerVerification, VerifiedSuccessAnalysis, VerifiedSuccessInput } from './verified-success.ts';
+export { RUN_PROVENANCE_EVENT_TYPES, authorityTrustOf, createRunProvenanceFold } from './run-provenance.ts';
+export type { MemoryTrustLookup, RunProvenanceFold, RunProvenanceInput, RunProvenanceResult } from './run-provenance.ts';
 export { REPOSITORY_FACTS_EVENT_TYPES, createRepositoryFactsFold, repositoryFactText, repositoryFactsOf } from './repository-facts.ts';
 export type { RepositoryFact, RepositoryFactsFold } from './repository-facts.ts';
 export { MIN_IDENTIFIER_BYTES, measureContribution } from './contribution.ts';

@@ -97,6 +97,13 @@ export const createMemoryTools = ({ port, trusted }: MemoryToolsOptions): AnyToo
         ...(input.paths === undefined ? {} : { paths: input.paths }),
         ...(input.supersedes === undefined ? {} : { supersedes: input.supersedes }),
       });
+      if (memory.state === 'candidate' && memory.authority === 'tainted') {
+        const reason = memory.taintReason ? ` (${memory.taintReason})` : '';
+        return {
+          status: 'completed',
+          output: `${created ? 'Saved' : 'Already saved'} ${memory.scope} memory ${memory.id} as a tainted candidate awaiting review${reason}.`,
+        };
+      }
       return { status: 'completed', output: `${created ? 'Saved' : 'Already saved'} ${memory.scope} memory ${memory.id}.` };
     },
   });

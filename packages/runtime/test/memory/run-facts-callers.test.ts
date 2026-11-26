@@ -91,7 +91,7 @@ describe('MemorySave binds its evidence through the journal thread (inventory ro
     expect(memory?.evidence).toEqual([
       { kind: 'file', project: env.project, path: 'src/a.ts', sha256: SHA },
       { kind: 'commit', sha: HEAD },
-      { kind: 'check', runId: run.id, conditionId: conditionIdOf('npm test'), seq: verdictSeqOf(events, 'npm test'), command: 'npm test', exitCode: 0 },
+      { kind: 'check', runId: run.id, conditionId: conditionIdOf('npm test'), seq: verdictSeqOf(events, 'npm test'), command: 'npm test', exitCode: 0, ledgerSeq: steps + 1 },
     ]);
     expect(rows).toBe(0);
   });

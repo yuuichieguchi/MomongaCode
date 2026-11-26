@@ -44,6 +44,7 @@ export type StoreOptions = {
   generation?: number;
   unaskedCommands?: RuntimeStoreOptions['unaskedCommands'];
   fileSystem?: RuntimeStoreOptions['fileSystem'];
+  provenanceKeyProvider?: RuntimeStoreOptions['provenanceKeyProvider'];
 };
 
 const unexercised = (): Promise<never> => Promise.reject(new JournalThreadError('this store test double answers no journal facts'));
@@ -109,6 +110,7 @@ export const openStoreAt =(dbPath: string, clock: FakeClock, options: StoreOptio
     ...(options.contribution === undefined ? {} : { preparer: hookPreparer(options.contribution, dbPath) }),
     ...(options.inheritance === true ? { preparer: inheritancePreparer(dbPath) } : {}),
     ...(options.preparer === undefined ? {} : { preparer: options.preparer }),
+    ...(options.provenanceKeyProvider === undefined ? {} : { provenanceKeyProvider: options.provenanceKeyProvider }),
   });
   databasePaths.set(store, dbPath);
   registerCleanup(() => store.close());

@@ -40,6 +40,13 @@ describe('memory store', () => {
       contributedAt: null,
       observedStatus: 'unbound',
       keptByClassifier: null,
+      authority: 'trusted_run',
+      seal: 'unsealed',
+      sealKeyId: null,
+      sealMac: null,
+      sealPrevMac: null,
+      taintReason: null,
+      corroboratedByRunId: null,
       evidence: [],
     });
     expect(store.memories.get(memory.id)).toEqual(memory);

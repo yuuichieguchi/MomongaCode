@@ -10,7 +10,8 @@ export type ObservingStore = Pick<RuntimeStore, 'memories'>;
 export const observedViewOf = async (store: ObservingStore, record: MemoryRecord, context: MemoryStatusContext): Promise<MemoryView> => {
   const status = await memoryStatus(record, context);
   store.memories.observe(record.id, status);
-  return { ...record, observedStatus: status, status };
+  const sealStatus = typeof store.memories.sealStatusSync === 'function' ? store.memories.sealStatusSync(record) : undefined;
+  return { ...record, observedStatus: status, status, ...(sealStatus === undefined ? {} : { sealStatus }) };
 };
 
 export const observedViewsOf = async (store: ObservingStore, records: readonly MemoryRecord[], contextOf: (record: MemoryRecord) => MemoryStatusContext | Promise<MemoryStatusContext>): Promise<MemoryView[]> => {

@@ -1,5 +1,7 @@
 import { describeMemoryValidity, describeValidity, escapeTerminalLine } from '@momonga/protocol';
-import type { MemoryJudgementView, MemoryView, ReflectionDrop, ReflectionJobView } from '@momonga/protocol';
+import type { MemoryJudgementView, MemoryVerificationReport, MemoryView, ReflectionDrop, ReflectionJobView, TraceLedgerVerificationReport } from '@momonga/protocol';
+
+const escapedLines = (lines: readonly string[]): string => lines.map(escapeTerminalLine).join('\n');
 
 const firstLine = (text: string): string => escapeTerminalLine(text.split('\n')[0] ?? '');
 
@@ -7,8 +9,18 @@ const placeOf = (memory: MemoryView): string => (memory.project === null ? memor
 
 const statusOf = (memory: MemoryView): string => (memory.status === 'unbound' ? '' : `${memory.status}  `);
 
+const listFlagsOf = (memory: MemoryView): string => {
+  const flags: string[] = [];
+  const seal = memory.sealStatus ?? memory.seal;
+  if (seal === 'tampered') flags.push('tampered');
+  else if (seal === 'key_missing') flags.push('key missing');
+  return flags.length === 0 ? '' : `[${flags.join(', ')}]  `;
+};
+
 export const formatMemoryList = (memories: readonly MemoryView[]): string =>
-  memories.length === 0 ? 'no memories' : memories.map((memory) => `${memory.id}  [${placeOf(memory)}]  ${statusOf(memory)}${firstLine(memory.text)}`).join('\n');
+  memories.length === 0
+    ? 'no memories'
+    : memories.map((memory) => `${memory.id}  [${placeOf(memory)}]  ${listFlagsOf(memory)}${statusOf(memory)}${firstLine(memory.text)}`).join('\n');
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -28,8 +40,10 @@ const evidenceLine = (entry: MemoryView['evidence'][number]): string => {
       return `evidence: file ${escapeTerminalLine(entry.path)} (${escapeTerminalLine(entry.sha256)})`;
     case 'commit':
       return `evidence: commit ${escapeTerminalLine(entry.sha)}`;
-    case 'check':
-      return `evidence: check ${escapeTerminalLine(entry.command)} exited ${entry.exitCode} (run ${entry.runId}, event ${entry.seq})`;
+    case 'check': {
+      const ledgerPart = 'ledgerSeq' in entry && entry.ledgerSeq !== undefined ? `, ledger #${entry.ledgerSeq}` : '';
+      return `evidence: check ${escapeTerminalLine(entry.command)} exited ${entry.exitCode} (run ${entry.runId}, event ${entry.seq}${ledgerPart})`;
+    }
     case 'unknown':
       return 'evidence: of a kind this version does not know';
   }
@@ -71,13 +85,18 @@ export const shownModelIn =
   (model) =>
     displays.get(model) ?? model;
 
-export const formatMemory = (memory: MemoryView, shownModel: ShownModel): string =>
-  [
+export const formatMemory = (memory: MemoryView, shownModel: ShownModel): string => {
+  const seal = memory.sealStatus ?? memory.seal;
+  return [
     `id: ${memory.id}`,
     `scope: ${memory.scope}`,
     `origin: ${memory.origin}`,
     `kind: ${memory.kind}`,
     `status: ${memory.status}`,
+    ...(memory.authority === undefined ? [] : [`authority: ${escapeTerminalLine(String(memory.authority))}`]),
+    ...(seal === undefined ? [] : [`seal: ${escapeTerminalLine(String(seal))}`]),
+    ...(memory.taintReason ? [`taint: ${escapeTerminalLine(memory.taintReason)}`] : []),
+    ...(memory.corroboratedByRunId ? [`corroborated by: run ${escapeTerminalLine(memory.corroboratedByRunId)}`] : []),
     ...(memory.project === null ? [] : [`project: ${escapeTerminalLine(memory.project)}`]),
     `created: ${iso(memory.createdAt)}`,
     `kept: ${iso(memory.keptAt)}`,
@@ -88,6 +107,7 @@ export const formatMemory = (memory: MemoryView, shownModel: ShownModel): string
     '',
     ...memory.text.split('\n').map((line) => `  ${escapeTerminalLine(line)}`),
   ].join('\n');
+};
 
 const judgedLine = (judgement: MemoryJudgementView, shownModel: ShownModel): string => {
   if (judgement.failure !== undefined) return escapeTerminalLine(judgement.failure);
@@ -111,3 +131,21 @@ export const memoryAutoReviewText = ({ on, model }: MemoryAutoReviewState, displ
   if (!on) return 'memory auto review is off';
   return model === undefined ? 'memory auto review is on' : `memory auto review is on, model ${shownModelIn(displays)(model)}`;
 };
+
+export const formatMemoryVerification = (report: MemoryVerificationReport): string =>
+  escapedLines([
+    `status: ${report.status}`,
+    `checked: ${report.total} (${report.valid} valid, ${report.unsealed} unsealed, ${report.legacy} legacy, ${report.keyMissing} key_missing, ${report.tampered} tampered)`,
+    ...report.findings.map((finding) => `  memory ${finding.memoryId} (${finding.status}): ${finding.reason}`),
+  ]);
+
+export const formatTraceLedgerVerification = (report: TraceLedgerVerificationReport): string =>
+  escapedLines([
+    `run: ${report.runId}`,
+    `status: ${report.status}`,
+    `entries: ${report.entries}`,
+    ...report.findings.map(
+      (finding) =>
+        `  ${finding.entrySeq === null ? 'event' : `entry #${finding.entrySeq}`} (event ${finding.eventSeq ?? 'none'}): ${finding.reason}`,
+    ),
+  ]);

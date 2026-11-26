@@ -1,13 +1,19 @@
 import path from 'node:path';
 import { isRecord, jsonValueOrText } from '@momonga/foundation';
 import { callInputTracker, completionMutates, conditionOwed, pinnedMandateOf, reconciliationMutates } from '@momonga/protocol';
-import type { ConditionResult, MutationFacts, PinnedCompletion, RunEvent, ToolFile } from '@momonga/protocol';
+import type { ConditionResult, LedgerVerificationStatus, MutationFacts, PinnedCompletion, RunEvent, ToolFile } from '@momonga/protocol';
+
+export type VerifiedLedgerVerification = {
+  status: LedgerVerificationStatus;
+  passingChecks: readonly { conditionId: string; command: string; eventSeq: number; ledgerSeq: number; ledgerMac: string | null }[];
+};
 
 export type VerifiedSuccessInput = {
   status: string;
   events: readonly RunEvent[];
   commands: readonly string[];
   manifests: readonly string[];
+  ledger?: VerifiedLedgerVerification;
 };
 
 type CallEvent = Extract<RunEvent, { type: 'tool.call' }>;
@@ -41,7 +47,7 @@ const observedPathsOf = (call: CallFacts, event: { files?: ToolFile[]; filesComp
   return changedPathsOf(event.files);
 };
 
-export type PassingCheck = { command: string; conditionId: string; seq: number };
+export type PassingCheck = { command: string; conditionId: string; seq: number; ledgerSeq?: number; ledgerMac?: string };
 
 export type VerifiedSuccessAnalysis = { verified: boolean; passingChecks: PassingCheck[] };
 
@@ -61,7 +67,7 @@ export type VerifiedSuccessFold = {
   finish(status: string): VerifiedSuccessAnalysis;
 };
 
-export const createVerifiedSuccessFold = (input: Pick<VerifiedSuccessInput, 'commands' | 'manifests'>): VerifiedSuccessFold => {
+export const createVerifiedSuccessFold = (input: Pick<VerifiedSuccessInput, 'commands' | 'manifests' | 'ledger'>): VerifiedSuccessFold => {
   const calls = new Map<string, CallFacts>();
   const approvals = new Map<string, { callId: string; rejecting: Set<string> }>();
   const manifests = new Set(input.manifests);
@@ -132,10 +138,25 @@ export const createVerifiedSuccessFold = (input: Pick<VerifiedSuccessInput, 'com
     }
   };
   const finish = (status: string): VerifiedSuccessAnalysis => {
+    if (input.ledger !== undefined && (input.ledger.status === 'tampered' || input.ledger.status === 'key_missing')) {
+      return { verified: false, passingChecks: [] };
+    }
     const declared = completion?.conditions ?? [];
     const passes = declared.flatMap((condition) => {
       const result = results.get(condition.id);
-      return result?.outcome === 'passed' && result.mutationSeq === lastMutationSeq ? [{ command: condition.command, conditionId: condition.id, seq: result.seq }] : [];
+      if (result?.outcome !== 'passed' || result.mutationSeq !== lastMutationSeq) return [];
+      if (input.ledger === undefined) return [{ command: condition.command, conditionId: condition.id, seq: result.seq }];
+      const ledgerEntry = input.ledger.passingChecks.find((entry) => entry.conditionId === condition.id && entry.eventSeq === result.seq);
+      if (ledgerEntry === undefined) return [];
+      return [
+        {
+          command: condition.command,
+          conditionId: condition.id,
+          seq: result.seq,
+          ledgerSeq: ledgerEntry.ledgerSeq,
+          ...(ledgerEntry.ledgerMac === null ? {} : { ledgerMac: ledgerEntry.ledgerMac }),
+        },
+      ];
     });
     const noneOwed = declared.every((condition) => !conditionOwed(condition, lastMutationSeq, results.get(condition.id)));
     const verified = status === 'COMPLETED' && !manifestWritten && noneOwed && passes.length > 0;

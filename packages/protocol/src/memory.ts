@@ -8,6 +8,30 @@ export const MEMORY_ORIGINS = ['trusted', 'untrusted'] as const;
 
 export type MemoryOrigin = (typeof MEMORY_ORIGINS)[number];
 
+export const MEMORY_AUTHORITIES = ['person', 'trusted_run', 'tainted', 'legacy'] as const;
+
+export type MemoryAuthority = (typeof MEMORY_AUTHORITIES)[number];
+
+export const PROVENANCE_SEALS = ['sealed', 'unsealed', 'legacy'] as const;
+
+export type ProvenanceSeal = (typeof PROVENANCE_SEALS)[number];
+
+export const TAINT_SOURCES = ['mcp', 'network_command', 'outside_project_read', 'tainted_memory', 'untrusted_folder'] as const;
+
+export type TaintSource = (typeof TAINT_SOURCES)[number];
+
+export const MEMORY_SEAL_STATUSES = ['valid', 'unsealed', 'legacy', 'tampered', 'key_missing'] as const;
+
+export type MemorySealStatus = (typeof MEMORY_SEAL_STATUSES)[number];
+
+export const LEDGER_ENTRY_KINDS = ['tool.completed', 'tool.reconciled', 'tool.permission.resolved', 'verification.completed'] as const;
+
+export type LedgerEntryKind = (typeof LEDGER_ENTRY_KINDS)[number];
+
+export const LEDGER_VERIFICATION_STATUSES = ['valid', 'unsealed', 'legacy', 'tampered', 'key_missing'] as const;
+
+export type LedgerVerificationStatus = (typeof LEDGER_VERIFICATION_STATUSES)[number];
+
 export type MemorySource =
   | { kind: 'tool'; sessionId: string; runId: string; step: number; callId: string; seq: number }
   | { kind: 'reflection'; sessionId: string; runId: string; ordinal: number }
@@ -34,7 +58,7 @@ export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
 export type MemoryEvidence =
   | { kind: 'file'; project: string; path: string; sha256: string }
   | { kind: 'commit'; sha: string }
-  | { kind: 'check'; runId: string; conditionId: string; seq: number; command: string; exitCode: number };
+  | { kind: 'check'; runId: string; conditionId: string; seq: number; command: string; exitCode: number; ledgerSeq?: number; ledgerMac?: string };
 
 export type StoredMemorySource = MemorySource | { kind: typeof UNKNOWN_VALUE };
 
@@ -61,6 +85,13 @@ export type MemoryRecord = {
   contributedAt: number | null;
   observedStatus: Stored<MemoryStatus> | null;
   keptByClassifier: string | null;
+  authority?: Stored<MemoryAuthority>;
+  seal?: Stored<ProvenanceSeal>;
+  sealKeyId?: string | null;
+  sealMac?: string | null;
+  sealPrevMac?: string | null;
+  taintReason?: string | null;
+  corroboratedByRunId?: string | null;
 };
 
 export const VALIDITY_CLOSERS = ['observation', 'successor', 'retirement'] as const;
@@ -73,7 +104,12 @@ export type ValidityChange = { from: Stored<MemoryStatus>; to: Stored<MemoryStat
 
 export type MemoryValidity = { intervals: ValidityInterval[]; changes: ValidityChange[] };
 
-export type MemoryView = Omit<MemoryRecord, 'observedStatus'> & { status: MemoryStatus; observedStatus?: Stored<MemoryStatus> | null; validity?: MemoryValidity };
+export type MemoryView = Omit<MemoryRecord, 'observedStatus'> & {
+  status: MemoryStatus;
+  observedStatus?: Stored<MemoryStatus> | null;
+  validity?: MemoryValidity;
+  sealStatus?: MemorySealStatus;
+};
 
 export type LoadedMemory = {
   id: string;
@@ -190,3 +226,33 @@ export type MemoryResponse = { memory: MemoryView };
 export type PromoteMemoryRequest = { skill: string };
 
 export type PromoteMemoryResponse = { path: string };
+
+export type MemoryVerificationFinding = {
+  memoryId: string;
+  status: Exclude<MemorySealStatus, 'valid' | 'unsealed' | 'legacy'>;
+  reason: string;
+};
+
+export type MemoryVerificationReport = {
+  status: MemorySealStatus;
+  total: number;
+  valid: number;
+  unsealed: number;
+  legacy: number;
+  tampered: number;
+  keyMissing: number;
+  findings: MemoryVerificationFinding[];
+};
+
+export type TraceLedgerVerificationFinding = {
+  entrySeq: number | null;
+  eventSeq: number | null;
+  reason: string;
+};
+
+export type TraceLedgerVerificationReport = {
+  runId: string;
+  status: LedgerVerificationStatus;
+  entries: number;
+  findings: TraceLedgerVerificationFinding[];
+};

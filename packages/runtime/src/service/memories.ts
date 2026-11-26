@@ -56,7 +56,8 @@ const decodeCursor = (raw: string | undefined): MemoryListCursor | null => {
 const projectOf = async (raw: string | undefined, signal: AbortSignal): Promise<string | undefined> => (raw === undefined ? undefined : canonicalProject(raw, 'project', signal));
 
 export type MemoryRoutesDeps = {
-  store: Pick<RuntimeStore, 'memories' | 'memoryJudgements' | 'reflection' | 'trust' | 'getRun' | 'getSession' | 'readRunEventsOfTypes'>;
+  store: Pick<RuntimeStore, 'memories' | 'memoryJudgements' | 'reflection' | 'trust' | 'getRun' | 'getSession' | 'readRunEventsOfTypes'> &
+    Partial<Pick<RuntimeStore, 'warmProvenanceKeys'>>;
   views: RecordViews;
   evidenceRun: (project: string) => EvidenceRun;
   skillFiles: SkillFileSystem;
@@ -80,6 +81,7 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
   };
 
   const listMemories: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
     const scope = scopeOf(context.req.query('scope'));
     const project = await projectOf(context.req.query('project'), context.req.raw.signal);
     if (project !== undefined && scope === 'user') throw invalidRequest('a project filter cannot be combined with the user scope', 'project');
@@ -111,7 +113,10 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
     return json({ memory: await views.viewOf(result.memory, boundOf(context)) }, 200);
   };
 
-  const acceptMemory: Handler = (context) => changed(context, memories.accept(context.req.param('id') ?? ''), 'accepted', 'a candidate', 'accepted');
+  const acceptMemory: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
+    return changed(context, memories.accept(context.req.param('id') ?? ''), 'accepted', 'a candidate', 'accepted');
+  };
 
   const rejectMemory: Handler = (context) => changed(context, memories.reject(context.req.param('id') ?? ''), 'rejected', 'a candidate', 'rejected');
 
@@ -134,6 +139,7 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
   };
 
   const addMemory: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
     const body = validateBody<AddMemoryRequest>('AddMemoryRequest', await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes));
     const request: AddMemoryRequest = body.project === undefined ? body : { ...body, project: await canonicalProject(body.project, 'project', context.req.raw.signal) };
     try {
@@ -157,15 +163,25 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
     }
   };
 
-  const getMemory: Handler = async (context) => json({ memory: await views.viewOf(requireMemory(context), boundOf(context)) }, 200);
+  const getMemory: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
+    return json({ memory: await views.viewOf(requireMemory(context), boundOf(context)) }, 200);
+  };
+
+  const verifyMemories: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
+    return json(await memories.verifyAll(), 200);
+  };
 
   const memoryHistory: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
     const memory = requireMemory(context);
     const chain = await views.viewsOf(memories.history(memory.id), boundOf(context));
     return json({ memories: chain.map((view) => withValidity(deps.store, view)) }, 200);
   };
 
   const editMemory: Handler = async (context) => {
+    await deps.store.warmProvenanceKeys?.(boundOf(context));
     const existing = requireMemory(context);
     if (existing.retiredAt !== null || existing.state !== 'active') {
       throw conflict('memory_state', `memory ${existing.id} cannot be edited (${existing.state})`);
@@ -293,6 +309,7 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
   route('/v1/reflection', { GET: latestReflection });
   route('/v1/runs/:id/reflection', { GET: reflectionOfRun });
   route('/v1/memories', { GET: listMemories, POST: addMemory }, { person: ['POST'] });
+  route('/v1/memories/verify', { GET: verifyMemories });
   route('/v1/memories/:id', { GET: getMemory, PATCH: editMemory, DELETE: deleteMemory }, { person: ['PATCH', 'DELETE'] });
   route('/v1/memories/:id/history', { GET: memoryHistory });
   route('/v1/memories/:id/accept', { POST: acceptMemory }, { person: ['POST'] });

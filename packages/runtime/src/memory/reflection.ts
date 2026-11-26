@@ -1,6 +1,6 @@
 import { computeBackoff, readJsonReply } from '@momonga/foundation';
 import type { Clock, RolePort } from '@momonga/foundation';
-import { normalizeMemoryText } from '@momonga/memory';
+import { RUN_PROVENANCE_EVENT_TYPES, authorityTrustOf, createRunProvenanceFold, normalizeMemoryText } from '@momonga/memory';
 import { LOWEST_REASONING_EFFORT, jsonReplyOf, summaryTokenCapFor } from '@momonga/protocol';
 import type { NewBilledDetail, CallTiming, CreateResponseBody, MomongaResponseExtension, ReflectionDrop, TextFormat, Usage } from '@momonga/protocol';
 import { memoryTextProblem } from '@momonga/tools';
@@ -27,7 +27,8 @@ import type { WorkerDefaults } from '../worker/types.ts';
 
 export type ReflectorOptions = {
   platform: NodeJS.Platform;
-  store: Pick<RuntimeStore, 'reflection' | 'memories' | 'chargeEndedRun' | 'getRun' | 'getSession' | 'readRunEventsOfTypes' | 'journalFacts' | 'treeSpend' | 'admitModelRequest'>;
+  store: Pick<RuntimeStore, 'reflection' | 'memories' | 'chargeEndedRun' | 'getRun' | 'getSession' | 'readRunEventsOfTypes' | 'journalFacts' | 'treeSpend' | 'admitModelRequest'> &
+    Partial<Pick<RuntimeStore, 'executionLedger' | 'warmProvenanceKeys'>>;
   gateway: Pick<GatewayPort, 'stream' | 'capabilities' | 'countTokens' | 'quote'>;
   defaults?: WorkerDefaults;
   settings: Pick<SettingsPort, 'trusted' | 'verification' | 'memory'>;
@@ -112,10 +113,44 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
       store.reflection.finish(runId, declinedEarly);
       return;
     }
+    await store.warmProvenanceKeys?.(signal);
     const verification = await settings.verification(session, signal);
     const verdict = await store.journalFacts.verdict({ runId, commands: verification.conditions, manifests: verification.manifests }, signal);
-    const { verified } = verdict;
+    const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId);
+    const verified = verdict.verified && (ledgerChecks === undefined || ledgerChecks.ok);
+    const verifiedChecks = ledgerChecks?.ok ? ledgerChecks.checks : undefined;
     const trusted = await settings.trusted(session, signal);
+    const provenanceFold = createRunProvenanceFold({
+      project,
+      trusted,
+      platform: options.platform,
+      memoryTrustOf: (id) => {
+        const record = store.memories.get(id);
+        return record === undefined ? undefined : authorityTrustOf(record.origin, record.authority);
+      },
+    });
+    for (const event of store.readRunEventsOfTypes(runId, RUN_PROVENANCE_EVENT_TYPES)) {
+      provenanceFold.add(event);
+    }
+    const provenance = provenanceFold.finish();
+    const corroborateIds: string[] = [];
+    const noteCorroboration = (normalized: string): void => {
+      if (!verified || provenance.authority !== 'trusted_run') return;
+      for (const candidate of store.memories.list({ project })) {
+        if (
+          candidate.origin === 'trusted' &&
+          candidate.state === 'candidate' &&
+          candidate.retiredAt === null &&
+          candidate.authority === 'tainted' &&
+          normalizeMemoryText(candidate.text) === normalized &&
+          (candidate.source.kind === 'tool' || candidate.source.kind === 'reflection') &&
+          candidate.source.runId !== runId &&
+          !corroborateIds.includes(candidate.id)
+        ) {
+          corroborateIds.push(candidate.id);
+        }
+      }
+    };
     const knownTexts = (): Set<string> =>
       new Set(
         store.memories
@@ -144,6 +179,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
         dropped.push({ ordinal, text: null, cause: 'text_rule', reason: problem.message });
         return undefined;
       }
+      noteCorroboration(normalized);
       if (known.has(normalized)) {
         dropped.push({ ordinal, text, cause: 'duplicate', reason: DUPLICATE_REASON });
         return undefined;
@@ -159,14 +195,26 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
             runFactsOf(
               runId,
               await store.journalFacts.evidence(
-              { runId, paths: resolved, ...(onlyCommand === undefined ? {} : { onlyCommand }) },
+                { runId, paths: resolved, ...(onlyCommand === undefined ? {} : { onlyCommand }) },
                 signal,
               ),
+              verifiedChecks,
             ),
           head: readHead,
         });
         known.add(normalized);
-        return { scope: 'project', origin: 'trusted', project, text, runId, ordinal, kind, evidence };
+        return {
+          scope: 'project',
+          origin: 'trusted',
+          project,
+          text,
+          runId,
+          ordinal,
+          kind,
+          evidence,
+          authority: provenance.authority,
+          taintReason: provenance.reason,
+        };
       } catch (error) {
         if (!(error instanceof MemoryEvidenceError)) throw error;
         dropped.push({ ordinal, text, cause: 'evidence', reason: error.message });
@@ -181,7 +229,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     }
     ledger.facts = keptFacts;
     if (!memorySettings.reflection.enabled) {
-      store.reflection.complete({ runId, charge: null, candidates: keptFacts, dropped, reason: 'reflection is off' });
+      store.reflection.complete({ runId, charge: null, candidates: keptFacts, corroborateIds, dropped, reason: 'reflection is off' });
       return;
     }
     if (!verified) {
@@ -233,6 +281,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
         charge: null,
         notice: { type: 'notice', level: 'warning', message: `The run was not reflected on, so nothing was learned from it: ${reason}`, code: 'budget_auxiliary_skipped' },
         candidates: keptFacts,
+        corroborateIds,
         dropped,
         reason,
       });
@@ -248,7 +297,14 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     if (terminal.kind === 'failed') throw new Error(`the reflection call of run ${runId} failed: ${terminal.code}: ${terminal.message}`);
     if (usage === null) throw new Error(`the reflection response of run ${runId} carries no usage`);
     const settle = (candidates: readonly SaveCandidateInput[], reason?: string): void => {
-      store.reflection.complete({ runId, charge: ledger.unrecorded ?? null, candidates: [...keptFacts, ...candidates], dropped, ...(reason === undefined ? {} : { reason }) });
+      store.reflection.complete({
+        runId,
+        charge: ledger.unrecorded ?? null,
+        candidates: [...keptFacts, ...candidates],
+        corroborateIds,
+        dropped,
+        ...(reason === undefined ? {} : { reason }),
+      });
       delete ledger.unrecorded;
     };
     const parsed = readJsonReply(validateReflectionReply, jsonReplyOf(terminal.response));
@@ -264,7 +320,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
       if (screened !== undefined) accepted.push(screened);
     }
     signal.throwIfAborted();
-    const nothingKept = keptFacts.length + accepted.length === 0;
+    const nothingKept = keptFacts.length + accepted.length + corroborateIds.length === 0;
     const reason = !nothingKept ? undefined : parsed.value.candidates.length === 0 ? NO_CANDIDATES_REASON : ALL_DROPPED_REASON;
     settle(accepted, reason);
   };

@@ -133,6 +133,13 @@ describe('migration v13', () => {
       source_kind: 'tool',
       observed_status: null,
       kept_by_classifier: null,
+      authority: 'legacy',
+      corroborated_by_run_id: null,
+      seal: 'legacy',
+      seal_key_id: null,
+      seal_mac: null,
+      seal_prev_mac: null,
+      taint_reason: null,
     });
   });
 
@@ -142,7 +149,7 @@ describe('migration v13', () => {
     expect(columnsOf(db, 'compaction_guidelines')).toEqual(['version', 'text', 'parent', 'created_at', 'adopted_at', 'report_json']);
     expect(columnsOf(db, 'search_docs')).toEqual(['id', 'level', 'session_id', 'run_id', 'step', 'project', 'origin', 'outcome', 'seq_from', 'seq_to', 'at', 'body', 'paths_json']);
     expect(columnsOf(db, 'runs')).toContain('origin');
-    expect(columnsOf(db, 'memory_evidence')).toEqual(['memory_id', 'ordinal', 'kind', 'project', 'path', 'sha256', 'sha', 'run_id', 'call_id', 'condition_id', 'seq', 'command', 'exit_code']);
+    expect(columnsOf(db, 'memory_evidence')).toEqual(['memory_id', 'ordinal', 'kind', 'project', 'path', 'sha256', 'sha', 'run_id', 'call_id', 'condition_id', 'seq', 'command', 'exit_code', 'ledger_seq', 'ledger_mac']);
     expect(columnsOf(db, 'governing_facts')).not.toContain('polarity');
   });
 

@@ -391,6 +391,7 @@ const driveClaim = async (
   memory: RunMemory,
 ): Promise<void> => {
   const { store, gateway, tools, clock } = options;
+  await store.warmProvenanceKeys?.(control.signal);
   const run = store.getRun(claim.runId);
   if (run === undefined) throw new Error(`unknown run ${claim.runId}`);
   const session = heldSessionOf(store, run.sessionId);
