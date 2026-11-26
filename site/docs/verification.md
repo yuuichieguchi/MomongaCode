@@ -53,7 +53,7 @@ Core daemon, model routing, supervisor, memory, and sandbox protocols are specif
 
 ## 3. Live OS sandbox check
 
-Run `momonga sandbox check` to verify the operating-system sandbox and egress proxy on the current machine with five live probes inside an isolated temporary workspace (never touching real credentials or `~/.momonga`):
+Run `momonga sandbox check` to verify the operating-system sandbox and egress proxy on the current machine inside an isolated temporary workspace (never touching real credentials or `~/.momonga`):
 
 ```sh
 momonga sandbox check
@@ -66,4 +66,4 @@ momonga sandbox check --json
 4. **Egress proxy & SNI enforcement.** Verifies that direct loopback bypass fails, an ungranted host `CONNECT` receives HTTP `403`, and a `CONNECT` tunnel carrying a mismatched TLS SNI (`evil.example`) is closed with `0` bytes forwarded upstream.
 5. **Unix domain socket access.** Attempts to connect to an ephemeral host Unix socket with `unixSocketAllow: []`, confirming `0` connections arrive.
 
-On Windows, where `Bash` has no OS sandbox, `momonga sandbox check` marks all five probes `[SKIPPED]` and exits non-zero rather than reporting an unverified pass. It does not check the Windows sandbox MXC that the `PowerShell` tool runs in.
+On macOS (`seatbelt`) and Linux (`bubblewrap`), all five probes run. On Windows (`mxc`), `momonga sandbox check` checks the `PowerShell` MXC sandbox (`scope: PowerShell only; Bash runs unsandboxed`): it probes MXC availability and runs probes 1–3 (`write-outside`, `read-denied`, and `network-deny`), while marking `egress-proxy` and `unix-socket` as `[N/A    ]` because MXC refuses named-host proxy policies fail-closed and does not restrict Unix domain sockets; it exits `0` when all three applicable boundaries are `[BLOCKED]`, and exits non-zero when MXC is unavailable or any applicable check fails. On other platforms with no OS sandbox, all five probes are marked `[SKIPPED]` and the command exits non-zero rather than reporting an unverified pass.

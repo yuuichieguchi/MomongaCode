@@ -127,4 +127,32 @@ describe('momonga sandbox check', () => {
     expect(await sandboxCheck(ports, true)).toBe(1);
     expect(JSON.parse(stdout.join(''))).toEqual(outcome.report);
   });
+
+  it('returns exit 0 and passes through MXC scope and not_applicable probes in --json output', async () => {
+    const mxcReport = {
+      platform: 'win32',
+      backend: 'mxc',
+      scope: 'PowerShell only; Bash runs unsandboxed',
+      launcher: 'C:\\mxc-executor.exe',
+      configuredSandbox: 'mxc',
+      probes: [
+        { id: 'write-outside', title: 'Write outside workspace', status: 'blocked', detail: 'denied', durationMs: 4 },
+        { id: 'read-denied', title: 'Read denied secret path', status: 'blocked', detail: 'denied', durationMs: 4 },
+        { id: 'network-deny', title: 'Direct outbound network (deny)', status: 'blocked', detail: 'refused', durationMs: 4 },
+        { id: 'egress-proxy', title: 'Egress proxy & SNI enforcement', status: 'not_applicable', detail: 'MXC does not support named-host egress proxies', durationMs: 0 },
+        { id: 'unix-socket', title: 'Unix domain socket access', status: 'not_applicable', detail: 'MXC does not restrict Unix domain sockets', durationMs: 0 },
+      ],
+      ok: true,
+      durationMs: 12,
+    };
+    const { ports, stdout } = portsOf({
+      sandboxCheck: vi.fn(async () => ({
+        report: mxcReport,
+        text: '3/3 applicable boundaries verified in 12 ms (2 not applicable on mxc)',
+        ok: true,
+      })),
+    });
+    expect(await sandboxCheck(ports, true)).toBe(0);
+    expect(JSON.parse(stdout.join(''))).toEqual(mxcReport);
+  });
 });

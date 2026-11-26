@@ -420,26 +420,35 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       const { runSandboxCheck, formatSandboxCheckReport } = await import('@momonga/tools');
       const { settings } = await loadSettings({ env: process.env, home, projectDir: process.cwd(), cli: {}, trust: { isTrusted: () => false }, signal });
       const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
+      const currentPlatform = hostPlatform();
+      const checkBackend = currentPlatform === 'win32' ? 'mxc' : defaultSandboxSetting(currentPlatform);
       const guardSource = hostSocketGuardSource();
+      const mxcSource = checkBackend === 'mxc' ? embeddedMxcExecutorSource() : undefined;
       const lockDir = await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-sbx-lock-'));
       const stagingDir = guardSource === undefined ? undefined : await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-sbx-guard-'));
+      const mxcStagingDir = mxcSource === undefined ? undefined : await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-sbx-mxc-'));
       try {
         const tempLocks = resolveLayoutLocks({ callLocks: lockDir, lockProof: lockDir });
         const socketGuard =
           guardSource === undefined || stagingDir === undefined
             ? undefined
             : guardSource({ executables: stagingDir }, tempLocks);
-        const currentPlatform = hostPlatform();
+        const mxcExecutable =
+          mxcSource === undefined || mxcStagingDir === undefined
+            ? undefined
+            : () => mxcSource({ executables: mxcStagingDir }, tempLocks);
         const report = await runSandboxCheck({
           helperSelf,
           tmpdir: os.tmpdir(),
           platform: currentPlatform,
-          backend: defaultSandboxSetting(currentPlatform),
+          backend: checkBackend,
           configuredSandbox: settings.sandbox,
+          sandboxWritten: settings.sandboxWritten,
           signal,
           kernelLock: tempLocks.mechanism,
           env: process.env,
           ...(socketGuard === undefined ? {} : { socketGuard }),
+          ...(mxcExecutable === undefined ? {} : { mxcExecutable }),
         });
         return {
           report: { ...report },
@@ -447,6 +456,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
           ok: report.ok,
         };
       } finally {
+        if (mxcStagingDir !== undefined) await nodeFileSystem.rm(mxcStagingDir, { recursive: true }).catch(() => undefined);
         if (stagingDir !== undefined) await nodeFileSystem.rm(stagingDir, { recursive: true }).catch(() => undefined);
         await nodeFileSystem.rm(lockDir, { recursive: true }).catch(() => undefined);
       }
