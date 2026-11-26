@@ -34,7 +34,7 @@ The risks that MomongaCode accepts by design, as the threat model and the docume
 - A model follows instructions written in untrusted text, or the classifier of `auto` mode is misled, and no bound above is crossed.
 - Another process of the same account reads the capability file or reaches the sockets or the Windows named pipes of MomongaCode.
 - A setting or an answer of yours lifts a bound: `"sandbox": "none"`, `sandboxNetwork: allow`, `bypassPermissions`, the network `open` given to a command, or an allow rule that is wider than you meant. A bound that the threat model says holds under that setting, such as the secret locations under `bypassPermissions`, is still a bound.
-- Windows has no sandbox in this release.
+- On Windows, what runs outside the sandbox (`Bash`, `PowerShell` without MXC, and the other paths the threat model lists under Windows), and the tradeoffs it accepts inside MXC (`registryRead` and `desktop` UI isolation).
 - The limits of the MCP credential redaction that the threat model lists.
 - A model request is sent twice.
 - What the model servers you configure do with the content MomongaCode sends them.
