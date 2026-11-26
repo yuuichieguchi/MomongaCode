@@ -29,3 +29,6 @@ export type { SocketFilterArchitecture, SocketFilterKind } from './seccomp.ts';
 export { NETWORK_RELAY_HELPER, RELAY_CHANNEL_SLOT, relayCommandOf, relayInside, runNetworkRelay, serveRelayChannel } from './relay.ts';
 export { noneSandboxLaunchOf } from './none-sandbox-launch.ts';
 export type { NoneSandboxLaunchInput } from './none-sandbox-launch.ts';
+export { SANDBOX_CHECK_HELPER, runSandboxCheckHelper } from './check-helper.ts';
+export { formatSandboxCheckReport, runSandboxCheck } from './check.ts';
+export type { SandboxCheckOptions, SandboxCheckReport, SandboxProbeId, SandboxProbeResult, SandboxProbeStatus } from './check.ts';

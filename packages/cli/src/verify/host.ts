@@ -1,6 +1,7 @@
 import { getRawAsset, isSea } from 'node:sea';
 import { systemRandom } from '@momonga/foundation';
 import type { KernelLockMechanism } from '@momonga/foundation';
+import type { VerifyPolicyFilesOutcome, VerifyPolicyFilesRequest } from '../ports.ts';
 
 type VerifyModule = typeof import('@momonga/verify');
 
@@ -20,6 +21,34 @@ const bundledZ3Of = (verifier: VerifyModule, executablesRoot: string, lock: Kern
 
 type RuntimeEntry = typeof import('@momonga/runtime/entry');
 type RuleSolverSource = NonNullable<Parameters<RuntimeEntry['runRuntimeEntry']>[1]['ruleSolver']>;
+
+export type OfflineZ3Recipe = { entry: string; wasmBinary?: Uint8Array };
+
+export const bundledZ3Recipe = async (
+  verifier: VerifyModule,
+  executablesRoot: string,
+  lock: KernelLockMechanism,
+): Promise<OfflineZ3Recipe | undefined> => {
+  if (!isSea()) return undefined;
+  const bundled = await bundledZ3Of(verifier, executablesRoot, lock, systemRandom.float);
+  return { entry: bundled.entry, wasmBinary: bundled.wasmBinary };
+};
+
+export const verifyPolicyFilesOffline = async (
+  options: VerifyPolicyFilesRequest & { readonly platform: NodeJS.Platform },
+  runtime: { readonly stagingDir?: string; readonly lock: () => KernelLockMechanism },
+): Promise<VerifyPolicyFilesOutcome> => {
+  const verifier = await import('@momonga/verify');
+  const solver = runtime.stagingDir === undefined ? undefined : await bundledZ3Recipe(verifier, runtime.stagingDir, runtime.lock());
+  const result = await verifier.verifyPolicyFiles({ ...options, ...(solver === undefined ? {} : { solver }) });
+  return {
+    format: result.format,
+    files: result.files,
+    report: { ...result.report },
+    text: result.text,
+    exitCode: result.exitCode,
+  };
+};
 
 export const embeddedRuleSolver = (): RuleSolverSource | undefined => {
   if (!isSea()) return undefined;

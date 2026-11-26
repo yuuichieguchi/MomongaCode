@@ -1,6 +1,35 @@
 import type { WorkspaceFiles, WorkspaceProbe } from '@momonga/eval';
 import type { ChildLaunch, FileSystem, HostExec, OpenUrl, ProcessPort, SecretStore, Timing, EndpointScope, MomongaPaths } from '@momonga/foundation';
+import type { PermissionMode } from '@momonga/protocol';
 import type { HandoverHost } from './handover/host.ts';
+
+export const POLICY_FILE_FORMATS = ['auto', 'settings-json', 'opencode-json'] as const;
+export type PolicyFileFormat = (typeof POLICY_FILE_FORMATS)[number];
+export type ResolvedPolicyFileFormat = Exclude<PolicyFileFormat, 'auto'>;
+
+export type VerifyPolicyFilesRequest = {
+  readonly files: readonly string[];
+  readonly format: PolicyFileFormat;
+  readonly home: string;
+  readonly cwd: string;
+  readonly secrets?: readonly string[];
+  readonly modeOverride?: PermissionMode;
+  readonly signal: AbortSignal;
+};
+
+export type VerifyPolicyFilesOutcome = {
+  readonly format: ResolvedPolicyFileFormat;
+  readonly files: readonly string[];
+  readonly report: Readonly<Record<string, unknown>>;
+  readonly text: string;
+  readonly exitCode: 0 | 1;
+};
+
+export type SandboxCheckOutcome = {
+  readonly report: Readonly<Record<string, unknown>>;
+  readonly text: string;
+  readonly ok: boolean;
+};
 
 export type CliClock = {
   now(): number;
@@ -77,6 +106,8 @@ export type CliPorts = {
   secretStore(): SecretStore;
   personCapability(home: string): Promise<string>;
   endpointScope(paths: Pick<MomongaPaths, 'run'>): Promise<EndpointScope>;
+  verifyPolicyFiles(options: VerifyPolicyFilesRequest): Promise<VerifyPolicyFilesOutcome>;
+  sandboxCheck(options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
   acpStdio?: () => AcpStdio;
   handover?: HandoverHost;
 };

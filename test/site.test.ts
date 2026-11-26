@@ -19,7 +19,7 @@ import { STYLE } from '../packages/cli/src/tui/screen/theme.ts';
 
 const VERSION = (JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/cli/package.json'), 'utf8')) as { version: string }).version;
 const REPO = readEmbeddedReleaseRepo(repoRoot);
-const DISK_SOURCE_FILES = ['site/docs/guide.md', 'site/docs/judging-models.md', 'site/docs/threat-model.md'] as const;
+const DISK_SOURCE_FILES = ['site/docs/guide.md', 'site/docs/verification.md', 'site/docs/judging-models.md', 'site/docs/threat-model.md'] as const;
 const REFERENCE_SOURCE = 'site/docs/reference.md' as const;
 const SOURCE_FILES = [...DISK_SOURCE_FILES, REFERENCE_SOURCE] as const;
 type SourceFile = (typeof SOURCE_FILES)[number];
@@ -225,6 +225,9 @@ const guideFilePages = (): { title: string; key: string; line: number }[] =>
     .map((heading) => ({ title: heading.text, key: `docs/${pageSlugOf(heading.text)}.html`, line: heading.line }));
 const guidePages = (): { title: string; key: string; line: number }[] => {
   const pages = [...guideFilePages()];
+  const whyIndex = pages.findIndex((page) => page.key === 'docs/why-momongacode.html');
+  if (whyIndex === -1) throw new Error('site/docs/guide.md has no Why MomongaCode section');
+  pages.splice(whyIndex + 1, 0, { title: 'Formal verification', key: 'docs/formal-verification.html', line: 1 });
   const configIndex = pages.findIndex((page) => page.key === 'docs/configuration.html');
   if (configIndex === -1) throw new Error('site/docs/guide.md has no Configuration section');
   pages.splice(configIndex + 1, 0, { title: 'Judging models', key: 'docs/judging-models.html', line: 1 });
@@ -237,6 +240,7 @@ const referencePages = (): { title: string; key: string; line: number }[] =>
 
 const pageOfHeading = (file: SourceFile, heading: Heading): string => {
   if (file === 'site/docs/threat-model.md') return 'docs/threat-model.html';
+  if (file === 'site/docs/verification.md') return 'docs/formal-verification.html';
   if (file === 'site/docs/judging-models.md') return 'docs/judging-models.html';
   const pages = file === 'site/docs/guide.md' ? guideFilePages() : referencePages();
   const owner = pages.filter((page) => page.line <= heading.line).at(-1);
@@ -388,8 +392,9 @@ describe('the website', () => {
 
   it('holds exactly the pages of its sources, the files served beside them and hashed assets', () => {
     const pages = ['index.html', 'docs/index.html', 'docs/reference/index.html', 'docs/threat-model.html', '404.html', ...guidePages().map((page) => page.key), ...referencePages().map((page) => page.key)].sort();
-    expect(guidePages()).toHaveLength(12);
+    expect(guidePages()).toHaveLength(13);
     expect(guidePages().map((page) => page.key)).toContain('docs/getting-started.html');
+    expect(guidePages().map((page) => page.key)).toContain('docs/formal-verification.html');
     expect(guidePages().map((page) => page.key)).toContain('docs/judging-models.html');
     expect(guidePages().map((page) => page.key)).toContain('docs/why-momongacode.html');
     expect(referencePages().map((page) => page.key)).toContain('docs/reference/root-options.html');

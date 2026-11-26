@@ -13,3 +13,5 @@ export { CREDENTIAL_PATHS, secretLocationsOf } from './secret-locations.ts';
 export { protectedSetOf, ruleVerifyInputOf, verdictOfReport } from './verdict.ts';
 export type { RuleVerifyInput } from './verdict.ts';
 export { nodeDistributionFiles } from './distribution-files.ts';
+export { POLICY_FILE_FORMATS, PolicyFileError, loadExternalPolicyFiles, stripJsonc, verifyPolicyFiles } from './external-policy.ts';
+export type { LoadExternalPolicyOptions, LoadedExternalPolicy, PolicyFileFormat, ResolvedPolicyFileFormat, VerifyPolicyFilesOptions, VerifyPolicyFilesResult } from './external-policy.ts';

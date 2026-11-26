@@ -189,3 +189,5 @@ export type { Footprint, HeldFootprint } from './footprint.ts';
 export { diffOfContents } from './builtins/applied-diff.ts';
 export { FILE_WRITER_HELPER, writeInWriterChild, writerLaunchOf } from './builtins/file-writer.ts';
 export type { WriterAnswer, WriterChild, WriterLaunch, WriterRequest } from './builtins/file-writer.ts';
+export { formatSandboxCheckReport, runSandboxCheck } from '@momonga/sandbox';
+export type { SandboxCheckOptions, SandboxCheckReport, SandboxProbeId, SandboxProbeResult, SandboxProbeStatus } from '@momonga/sandbox';

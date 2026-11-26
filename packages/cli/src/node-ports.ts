@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import type { Readable } from 'node:stream';
 import { isSea } from 'node:sea';
-import { loadSettings } from '@momonga/config';
+import { defaultSandboxSetting, loadSettings } from '@momonga/config';
 import type { CredentialRules, ResolvedModels, ResolvedSettings, SandboxSetting } from '@momonga/config';
 import { createWorkspaceProbe, nodeEvalFiles, nodeWorkspaceFiles } from '@momonga/eval';
 import type { CommandSandbox, WorkspaceProbe } from '@momonga/eval';
@@ -38,13 +38,15 @@ import {
   personCapabilityOf,
   endpointScopeOf,
 } from '@momonga/foundation';
-import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, ProcessGroupPort, SandboxNetworkSetting, ProcessPort, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
+import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, ProcessPort, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
 import { prebuiltLinuxSocketGuard, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
 import type { RecordFiles } from './handover/host.ts';
 import { HANDOVER_RECORD_MAX_BYTES } from './handover/record.ts';
 import type { AcpInput, CliClock, CliFiles, CliPorts, SelfExecutable, SpawnDetached } from './ports.ts';
+import { hostSocketGuardSource } from './socket-guard/host.ts';
+import { verifyPolicyFilesOffline } from './verify/host.ts';
 
 export const launchProgramThrough =
   (start: typeof launchApart): LaunchProgram =>
@@ -120,11 +122,12 @@ export const nodeProcess: ProcessPort = { pid: process.pid, uid: () => process.g
 
 export const nodeHelperHost = (): Omit<HelperHost, 'args'> => ({ env: process.env, stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
 
+type LayoutLockSource = () => LayoutLocks;
 type LockSource = () => KernelLockMechanism;
 
-const layoutLockOf = (home: string, platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>): LockSource => {
-  let resolved: KernelLockMechanism | undefined;
-  return () => (resolved ??= resolveLayoutLocks(momongaLayout(home, platform, env)).mechanism);
+const layoutLocksOf = (home: string, platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>): LayoutLockSource => {
+  let resolved: LayoutLocks | undefined;
+  return () => (resolved ??= resolveLayoutLocks(momongaLayout(home, platform, env)));
 };
 
 export const nodeFiles: Omit<CliFiles, 'writeTextAtomically'> = {
@@ -348,7 +351,8 @@ export const daemonFileSystem: FileSystem = nodeFileSystem;
 
 export const nodePorts = (version: string, interrupt: AbortSignal, home: string, streams: GuardedStandardStreams = guardStandardStreams(process)): CliPorts => {
   const self = nodeSelf(process.argv, isSea);
-  const lock = layoutLockOf(home, process.platform, process.env);
+  const locks = layoutLocksOf(home, process.platform, process.env);
+  const lock = (): KernelLockMechanism => locks().mechanism;
   const endpointScopes = new Map<string, Promise<EndpointScope>>();
   return {
     version,
@@ -386,6 +390,52 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       const read = endpointScopeOf(paths, process.platform, { files: nodeFileSystem, random: systemRandom, lock: lock() });
       endpointScopes.set(paths.run, read);
       return read;
+    },
+    verifyPolicyFiles: async (options) => {
+      const stagingDir = isSea() ? await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-z3-')) : undefined;
+      try {
+        return await verifyPolicyFilesOffline(
+          { ...options, platform: hostPlatform() },
+          { ...(stagingDir === undefined ? {} : { stagingDir }), lock },
+        );
+      } finally {
+        if (stagingDir !== undefined) await nodeFileSystem.rm(stagingDir, { recursive: true }).catch(() => undefined);
+      }
+    },
+    sandboxCheck: async ({ signal }) => {
+      const { runSandboxCheck, formatSandboxCheckReport } = await import('@momonga/tools');
+      const { settings } = await loadSettings({ env: process.env, home, projectDir: process.cwd(), cli: {}, trust: { isTrusted: () => false }, signal });
+      const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
+      const guardSource = hostSocketGuardSource();
+      const lockDir = await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-sbx-lock-'));
+      const stagingDir = guardSource === undefined ? undefined : await nodeFileSystem.mkdtemp(path.join(os.tmpdir(), 'momonga-sbx-guard-'));
+      try {
+        const tempLocks = resolveLayoutLocks({ callLocks: lockDir, lockProof: lockDir });
+        const socketGuard =
+          guardSource === undefined || stagingDir === undefined
+            ? undefined
+            : guardSource({ executables: stagingDir }, tempLocks);
+        const currentPlatform = hostPlatform();
+        const report = await runSandboxCheck({
+          helperSelf,
+          tmpdir: os.tmpdir(),
+          platform: currentPlatform,
+          backend: defaultSandboxSetting(currentPlatform),
+          configuredSandbox: settings.sandbox,
+          signal,
+          kernelLock: tempLocks.mechanism,
+          env: process.env,
+          ...(socketGuard === undefined ? {} : { socketGuard }),
+        });
+        return {
+          report: { ...report },
+          text: formatSandboxCheckReport(report),
+          ok: report.ok,
+        };
+      } finally {
+        if (stagingDir !== undefined) await nodeFileSystem.rm(stagingDir, { recursive: true }).catch(() => undefined);
+        await nodeFileSystem.rm(lockDir, { recursive: true }).catch(() => undefined);
+      }
     },
     acpStdio: () => ({ input: acpInputOf(process.stdin), output: Writable.toWeb(process.stdout) }),
   };

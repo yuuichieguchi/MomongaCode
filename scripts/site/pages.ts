@@ -25,6 +25,14 @@ const SOURCES: readonly SourceSpec[] = [
     home: "index.html",
   },
   {
+    file: "site/docs/verification.md",
+    group: "Guide",
+    splitDepth: 1,
+    keyPrefix: "docs/",
+    home: "docs/formal-verification.html",
+    afterPage: "docs/why-momongacode.html",
+  },
+  {
     file: "site/docs/judging-models.md",
     group: "Guide",
     splitDepth: 1,
