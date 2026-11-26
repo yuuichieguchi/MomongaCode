@@ -524,4 +524,88 @@ describe('Agent Inspector TUI', () => {
     started.app.stdin.write(KEYS.escape);
     await untilFrame(started.app, (frame) => !frame.includes('AGENT INSPECTOR') && frame.includes('> draft text'));
   });
+
+  it('shows prompt-cache prefix diffs under Usage > cache and wire boundaries in Detail View', async () => {
+    const base = richSnapshot();
+    const warmupDiff = {
+      requestId: 'run-1:1:1',
+      runId: 'run-1',
+      step: 1,
+      attempt: 1,
+      previousRequestId: null,
+      kind: 'warmup' as const,
+      causes: [],
+      preservedItems: 0,
+      previousTotalItems: 0,
+      currentTotalItems: 3,
+      currentToolCount: 2,
+      preservedEstimatedTokens: 0,
+      invalidatedEstimatedTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 1200,
+      uncachedInputTokens: 0,
+    };
+    const breakDiff = {
+      requestId: 'run-1:2:1',
+      runId: 'run-1',
+      step: 2,
+      attempt: 1,
+      previousRequestId: 'run-1:1:1',
+      kind: 'item_changed' as const,
+      causes: ['instructions_replaced' as const],
+      preservedItems: 2,
+      previousTotalItems: 4,
+      currentTotalItems: 5,
+      currentToolCount: 2,
+      preservedEstimatedTokens: 900,
+      invalidatedEstimatedTokens: 1800,
+      cachedInputTokens: 900,
+      cacheWriteInputTokens: 1800,
+      uncachedInputTokens: 100,
+      itemDiff: {
+        index: 2,
+        previousLabel: 'message:user',
+        currentLabel: 'message:user',
+        previousPreview: 'old AGENTS.md instruction text',
+        currentPreview: 'updated AGENTS.md instruction text',
+      },
+    };
+    const withDiffs: InspectorSnapshot = {
+      ...base,
+      usage: {
+        ...base.usage,
+        cache: { ...base.usage.cache, diffs: [warmupDiff, breakDiff] },
+        requests: [
+          { ...base.usage.requests[0]!, id: 'run-1:1:1', step: 1, cacheDiff: warmupDiff },
+          { ...base.usage.requests[0]!, id: 'run-1:2:1', step: 2, cacheDiff: breakDiff },
+        ],
+      },
+    };
+
+    const started = await start({ inspectorSnapshot: withDiffs }, {}, WIDE);
+    await untilFrame(started.app, READY);
+
+    await type(started.app, '/inspect usage', '> /inspect usage');
+    started.app.stdin.write(KEYS.enter);
+    await untilFrame(started.app, '[tokens]');
+    started.app.stdin.write(KEYS.down);
+    await untilFrame(started.app, '> Section:');
+    started.app.stdin.write(KEYS.right);
+    const cacheView = await untilFrame(started.app, 'Prompt-cache prefix diffs');
+    expect(cacheView).toContain('[BREAK] item #2');
+    expect(cacheView).toContain('[WARM ]');
+
+    started.app.stdin.write(KEYS.down);
+    await untilFrame(started.app, '> s2.1');
+    started.app.stdin.write(KEYS.enter);
+    const detail = await untilFrame(started.app, 'DIVERGED AT item #2');
+    expect(detail).toContain('preserved 2 item(s)');
+    expect(detail).toContain('old AGENTS.md instruction text');
+    expect(detail).toContain('updated AGENTS.md instruction text');
+
+    started.app.stdin.write(KEYS.backspace);
+    await untilFrame(started.app, 'Prompt-cache prefix diffs');
+    started.app.stdin.write(KEYS.escape);
+    await untilFrame(started.app, CLOSED);
+  });
 });

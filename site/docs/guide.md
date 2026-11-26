@@ -266,7 +266,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | Command | What it does |
 | --- | --- |
 | `/status`, `/jobs` | Show a run with its subagents and the approvals waiting in them, and the background jobs of the session. |
-| `/inspect [tab]` | Open the real-time Agent Inspector (`overview`, `context`, `memory`, `usage`, `execution`) to analyze context, memories, cache, cost and execution. |
+| `/inspect [tab]` | Open the real-time Agent Inspector (`overview`, `context`, `memory`, `usage`, `execution`) to analyze context, memories, cache diffs, cost and execution. |
 | `/report [run-id]` | Show the verification report of a run: what passed, failed or was not run. |
 | `/cost [--breakdown]` | Show the model cost of a run, a session or this folder. |
 | `/trace [run-id]` | Show the model and tool spans of a run. |
@@ -276,7 +276,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 ### Agent Inspector
 
-Run `/inspect` (or press `Ctrl+X i`) during an interactive session to open the live Agent Inspector without interrupting an active run. Switch tabs (`Overview`, `Context`, `Memory`, `Usage`, `Execution`) with `Left`/`Right` on the top bar, `1`–`5`, or `Tab`/`Shift+Tab`, press `Down`/`Up` to move between the tab bar, section bar (`Left`/`Right` switches sections), and list rows, and close with `Esc` or `q` to return to the session.
+Run `/inspect` (or press `Ctrl+X i`) during an interactive session to open the live Agent Inspector without interrupting an active run. Switch tabs (`Overview`, `Context`, `Memory`, `Usage`, `Execution`) with `Left`/`Right` on the top bar, `1`–`5`, or `Tab`/`Shift+Tab`, press `Down`/`Up` to move between the tab bar, section bar (`Left`/`Right` switches sections), and list rows, and close with `Esc` or `q` to return to the session. Under `Usage` -> `cache` and `requests` (and from the shell via `momonga inspect --cache-diff` or `momonga inspect --json`), MomongaCode diffs consecutive wire requests to pinpoint the first diverged tool or item, estimated invalidated tokens, and recorded causes.
 
 ![MomongaCode Agent Inspector overview showing model, status, context usage, cost, cache hit rate, completion conditions, and warnings](../assets/agent-inspector.png)
 

@@ -357,6 +357,8 @@ export const useInspector = (options: UseInspectorOptions): InspectorController 
       }
     } else if (cur.tab === 'usage' && cur.usageSubView === 'requests') {
       dispatch({ type: 'open_detail', target: { kind: 'request', id } });
+    } else if (cur.tab === 'usage' && cur.usageSubView === 'cache') {
+      dispatch({ type: 'open_detail', target: { kind: 'cache_diff', id } });
     } else if (cur.tab === 'execution' && cur.executionSubView === 'tools') {
       dispatch({ type: 'open_detail', target: { kind: 'tool', id } });
     }

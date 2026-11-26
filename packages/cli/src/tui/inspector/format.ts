@@ -1,4 +1,4 @@
-import type { InspectorContextCategory, InspectorDiagnosticSeverity, InspectorTab } from '@momonga/protocol';
+import type { InspectorContextCategory, InspectorDiagnosticSeverity, InspectorRequestCacheDiff, InspectorTab } from '@momonga/protocol';
 
 export const INSPECTOR_TAB_TITLES: Readonly<Record<InspectorTab, string>> = {
   overview: 'Overview',
@@ -131,4 +131,102 @@ export const visibleWindow = <T>(items: readonly T[], selected: number, maxRows:
   const clamped = Math.max(0, Math.min(selected, items.length - 1));
   const start = Math.max(0, Math.min(items.length - height, clamped - Math.floor(height / 2)));
   return { start, rows: items.slice(start, start + height) };
+};
+
+const cacheStatsText = (diff: InspectorRequestCacheDiff): string => {
+  if (diff.cachedInputTokens === null) return 'read=not reported';
+  const parts = [`read=${formatTokens(diff.cachedInputTokens)}`];
+  if (diff.cacheWriteInputTokens !== null) parts.push(`write=${formatTokens(diff.cacheWriteInputTokens)}`);
+  if (diff.uncachedInputTokens !== null) parts.push(`uncached=${formatTokens(diff.uncachedInputTokens)}`);
+  return parts.join(', ');
+};
+
+export const formatCacheDiffBadge = (diff: InspectorRequestCacheDiff | undefined): string => {
+  if (diff === undefined) return '';
+  switch (diff.kind) {
+    case 'warmup':
+      return '[WARM]';
+    case 'preserved':
+      return '[HIT]';
+    case 'tools_changed':
+      return '[BREAK:tools]';
+    case 'item_changed':
+      return `[BREAK:#${diff.itemDiff?.index ?? diff.preservedItems}]`;
+    case 'unavailable':
+      return '[N/A]';
+  }
+};
+
+export const formatCacheDiffSummaryRow = (diff: InspectorRequestCacheDiff): string => {
+  const cached = cacheStatsText(diff);
+  switch (diff.kind) {
+    case 'warmup':
+      return `[WARM ] items=${diff.currentTotalItems}, tools=${diff.currentToolCount}  (${cached})`;
+    case 'preserved':
+      return `[HIT  ] kept=${diff.preservedItems}/${diff.previousTotalItems} (~${formatTokens(diff.preservedEstimatedTokens)} tok)  (${cached})`;
+    case 'tools_changed': {
+      const td = diff.toolDiff;
+      const changed = [
+        ...(td?.added ?? []).map((n) => `+${n}`),
+        ...(td?.removed ?? []).map((n) => `-${n}`),
+        ...(td?.modified ?? []).map((n) => `~${n}`),
+      ];
+      const summary = changed.length === 0 ? 'tools changed' : changed.join(', ');
+      return `[BREAK] tools (${summary})  lost=~${formatTokens(diff.invalidatedEstimatedTokens)}t  (${diff.causes.join(',')})`;
+    }
+    case 'item_changed': {
+      const idx = diff.itemDiff?.index ?? diff.preservedItems;
+      const where = diff.itemDiff?.previousLabel ?? diff.itemDiff?.currentLabel ?? `item #${idx}`;
+      return `[BREAK] item #${idx} (${where})  kept=${diff.preservedItems}/${diff.previousTotalItems} lost=~${formatTokens(diff.invalidatedEstimatedTokens)}t  (${diff.causes.join(',')})`;
+    }
+    case 'unavailable':
+      return `[N/A  ] body not recorded${diff.causes.length > 0 ? ` (${diff.causes.join(',')})` : ''}`;
+  }
+};
+
+export const formatCacheBoundaryLines = (diff: InspectorRequestCacheDiff): string[] => {
+  const lines: string[] = [];
+  switch (diff.kind) {
+    case 'warmup':
+      lines.push(`--- warmup request (no previous request; ${diff.currentTotalItems} items, ${diff.currentToolCount} tools) ---`);
+      lines.push(`Cache    : ${cacheStatsText(diff)}`);
+      break;
+    case 'preserved':
+      lines.push(`--- cached prefix: preserved ${diff.preservedItems}/${diff.previousTotalItems} items (~${formatTokens(diff.preservedEstimatedTokens)} tok) ---`);
+      lines.push(`Appended : +${Math.max(0, diff.currentTotalItems - diff.preservedItems)} new item(s)`);
+      lines.push(`Cache    : ${cacheStatsText(diff)}`);
+      break;
+    case 'tools_changed': {
+      const td = diff.toolDiff;
+      lines.push(`--- DIVERGED AT TOOLS (before item #0) ---`);
+      lines.push(`Causes   : ${diff.causes.join(', ')}`);
+      if (td !== undefined) {
+        if (td.added.length > 0) lines.push(`Added    : ${td.added.join(', ')}`);
+        if (td.removed.length > 0) lines.push(`Removed  : ${td.removed.join(', ')}`);
+        if (td.modified.length > 0) lines.push(`Modified : ${td.modified.join(', ')}`);
+      }
+      lines.push(`Impact   : invalidated ~${formatTokens(diff.invalidatedEstimatedTokens)} est. tokens (${diff.previousTotalItems} items + tools)`);
+      lines.push(`Cache    : ${cacheStatsText(diff)}`);
+      break;
+    }
+    case 'item_changed': {
+      const idx = diff.itemDiff?.index ?? diff.preservedItems;
+      const prevLabel = diff.itemDiff?.previousLabel ?? '(missing)';
+      const currLabel = diff.itemDiff?.currentLabel ?? '(removed)';
+      lines.push(`--- cached prefix: preserved ${diff.preservedItems} item(s) 0..${Math.max(0, diff.preservedItems - 1)} (~${formatTokens(diff.preservedEstimatedTokens)} tok) ---`);
+      lines.push(`--- DIVERGED AT item #${idx} (${prevLabel} -> ${currLabel}) ---`);
+      lines.push(`Causes   : ${diff.causes.join(', ')}`);
+      lines.push(`Prev     : ${diff.itemDiff?.previousPreview ?? '(none)'}`);
+      lines.push(`Curr     : ${diff.itemDiff?.currentPreview ?? '(removed)'}`);
+      lines.push(`Impact   : kept ${diff.preservedItems}/${diff.previousTotalItems} items; invalidated ~${formatTokens(diff.invalidatedEstimatedTokens)} est. tokens`);
+      lines.push(`Cache    : ${cacheStatsText(diff)}`);
+      break;
+    }
+    case 'unavailable':
+      lines.push(`Wire boundary unavailable (request body not recorded)`);
+      if (diff.causes.length > 0) lines.push(`Causes   : ${diff.causes.join(', ')}`);
+      lines.push(`Cache    : ${cacheStatsText(diff)}`);
+      break;
+  }
+  return lines;
 };

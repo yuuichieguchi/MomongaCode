@@ -273,6 +273,43 @@ export type InspectorPurposeUsage = {
 
 export type InspectorRequestStatus = 'running' | 'completed' | 'incomplete' | 'failed' | 'cancelled' | 'rejected';
 
+export type InspectorCacheDiffKind = 'warmup' | 'preserved' | 'tools_changed' | 'item_changed' | 'unavailable';
+
+export type InspectorCacheToolDiff = {
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly modified: readonly string[];
+};
+
+export type InspectorCacheItemDiff = {
+  readonly index: number;
+  readonly previousLabel: string | null;
+  readonly currentLabel: string | null;
+  readonly previousPreview: string | null;
+  readonly currentPreview: string | null;
+};
+
+export type InspectorRequestCacheDiff = {
+  readonly requestId: string;
+  readonly runId: string;
+  readonly step: number;
+  readonly attempt: number;
+  readonly previousRequestId: string | null;
+  readonly kind: InspectorCacheDiffKind;
+  readonly causes: readonly CacheMissCause[];
+  readonly preservedItems: number;
+  readonly previousTotalItems: number;
+  readonly currentTotalItems: number;
+  readonly currentToolCount: number;
+  readonly preservedEstimatedTokens: number;
+  readonly invalidatedEstimatedTokens: number;
+  readonly cachedInputTokens: number | null;
+  readonly cacheWriteInputTokens: number | null;
+  readonly uncachedInputTokens: number | null;
+  readonly toolDiff?: InspectorCacheToolDiff;
+  readonly itemDiff?: InspectorCacheItemDiff;
+};
+
 export type InspectorRequestEntry = {
   readonly id: string;
   readonly runId: string;
@@ -295,6 +332,7 @@ export type InspectorRequestEntry = {
   readonly unpricedReason?: string;
   readonly status: InspectorRequestStatus;
   readonly error?: string;
+  readonly cacheDiff?: InspectorRequestCacheDiff;
 };
 
 export type InspectorUsageSnapshot = {
@@ -307,6 +345,7 @@ export type InspectorUsageSnapshot = {
     readonly cacheMissCauses: Partial<Record<CacheMissCause, number>>;
     readonly estimatedSavingsUsd: number | null;
     readonly savingsBasis: 'estimated_from_price_table' | 'unavailable';
+    readonly diffs?: readonly InspectorRequestCacheDiff[];
   };
   readonly cost: {
     readonly totalUsd: number | null;
@@ -775,6 +814,7 @@ export const emptyInspectorSnapshot = (options: {
         cacheMissCauses: {},
         estimatedSavingsUsd: null,
         savingsBasis: 'unavailable',
+        diffs: [],
       },
       cost: {
         totalUsd: null,

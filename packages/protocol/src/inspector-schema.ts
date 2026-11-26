@@ -34,6 +34,63 @@ const causeCountsSchema = closed(
   [],
 );
 
+const cacheDiffSchema = closed(
+  {
+    requestId: string,
+    runId: string,
+    step: nonNegativeInteger,
+    attempt: integer,
+    previousRequestId: nullable(string),
+    kind: enumOf(['warmup', 'preserved', 'tools_changed', 'item_changed', 'unavailable']),
+    causes: { type: 'array', items: enumOf(CACHE_MISS_CAUSES) },
+    preservedItems: nonNegativeInteger,
+    previousTotalItems: nonNegativeInteger,
+    currentTotalItems: nonNegativeInteger,
+    currentToolCount: nonNegativeInteger,
+    preservedEstimatedTokens: nonNegativeInteger,
+    invalidatedEstimatedTokens: nonNegativeInteger,
+    cachedInputTokens: nullableNonNegativeInteger,
+    cacheWriteInputTokens: nullableNonNegativeInteger,
+    uncachedInputTokens: nullableNonNegativeInteger,
+    toolDiff: closed(
+      {
+        added: { type: 'array', items: string },
+        removed: { type: 'array', items: string },
+        modified: { type: 'array', items: string },
+      },
+      ['added', 'removed', 'modified'],
+    ),
+    itemDiff: closed(
+      {
+        index: nonNegativeInteger,
+        previousLabel: nullable(string),
+        currentLabel: nullable(string),
+        previousPreview: nullable(string),
+        currentPreview: nullable(string),
+      },
+      ['index', 'previousLabel', 'currentLabel', 'previousPreview', 'currentPreview'],
+    ),
+  },
+  [
+    'requestId',
+    'runId',
+    'step',
+    'attempt',
+    'previousRequestId',
+    'kind',
+    'causes',
+    'preservedItems',
+    'previousTotalItems',
+    'currentTotalItems',
+    'currentToolCount',
+    'preservedEstimatedTokens',
+    'invalidatedEstimatedTokens',
+    'cachedInputTokens',
+    'cacheWriteInputTokens',
+    'uncachedInputTokens',
+  ],
+);
+
 export const INSPECTOR_REQUEST_SCHEMAS = {
   InspectorContextExcludeRequest: root(closed({ callId: { type: 'string', minLength: 1 }, excluded: boolean }, ['callId', 'excluded'])),
   InspectorMemoryControlRequest: root(
@@ -266,6 +323,7 @@ export const inspectorSnapshotSchema = (memoryViewSchema: JsonSchema, tokenAnato
                 cacheMissCauses: causeCountsSchema,
                 estimatedSavingsUsd: nullableNumber,
                 savingsBasis: enumOf(['estimated_from_price_table', 'unavailable']),
+                diffs: { type: 'array', items: cacheDiffSchema },
               },
               ['hitRatio', 'cacheReadNotReportedCalls', 'inconsistentUsageCalls', 'cacheBreaks', 'cacheMissCauses', 'estimatedSavingsUsd', 'savingsBasis'],
             ),
@@ -330,6 +388,7 @@ export const inspectorSnapshotSchema = (memoryViewSchema: JsonSchema, tokenAnato
                   unpricedReason: string,
                   status: enumOf(['running', 'completed', 'incomplete', 'failed', 'cancelled', 'rejected']),
                   error: string,
+                  cacheDiff: cacheDiffSchema,
                 },
                 ['id', 'runId', 'step', 'attempt', 'purpose', 'model', 'provider', 'startedAt', 'endedAt', 'latencyMs', 'firstEventMs', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'reasoningTokens', 'costUsd', 'costEstimated', 'status'],
               ),

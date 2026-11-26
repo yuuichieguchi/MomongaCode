@@ -15,6 +15,7 @@ export type InspectorDetailTarget =
   | { readonly kind: 'compaction'; readonly id: string }
   | { readonly kind: 'memory'; readonly id: string }
   | { readonly kind: 'request'; readonly id: string }
+  | { readonly kind: 'cache_diff'; readonly id: string }
   | { readonly kind: 'tool'; readonly id: string };
 
 export const tabHasSections = (tab: InspectorTab): boolean => tab !== 'overview';
