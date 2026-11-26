@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { MarkerOwners } from '@momonga/tools';
-import { ConfigError, assertSessionMcpServers, autoFitDirectoryOf, serverKeyOfLabel, stripCredentialEnv } from '@momonga/config';
+import { ConfigError, assertSessionMcpServers, autoFitDirectoryOf, defaultSecuritySettings, mergeSkillPolicySpec, serverKeyOfLabel, stripCredentialEnv } from '@momonga/config';
 import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
 import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
@@ -9,10 +9,10 @@ import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '
 import { DEFAULT_PERMISSION_MODE, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
-import type { IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, Surface } from '@momonga/protocol';
+import type { IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
 import { mentionsOf } from '@momonga/context';
 import type { AttachedMentions } from '@momonga/context';
-import { SkillActivationError, UnknownSkillError } from '@momonga/skills';
+import { SkillActivationError, UnknownSkillError, narrowingNotesOf } from '@momonga/skills';
 import { JournalThreadError, SESSION_PAGE_ROWS, inboxRowView, isStoreFullError, knownValue, sameRunRequest } from '@momonga/store';
 import type { ContextCharge, ListedSession, Run, RuntimeStore, Session } from '@momonga/store';
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
@@ -120,6 +120,11 @@ export type RunAppDeps = {
   sessionReadSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   autoModeKey: (model: string, signal: AbortSignal) => Promise<AutoFitKey | undefined>;
   skills: SkillsPort;
+  securitySettings?: (cwd: string, signal: AbortSignal) => Promise<{
+    security: ResolvedSecuritySettings;
+    skillPolicies: Readonly<Record<string, SkillPolicySpec>>;
+    tracePolicies: readonly VigilTraceCondition[];
+  }>;
   agents: AgentCatalogPort;
   permissionRules: (session: Session, signal: AbortSignal) => Promise<readonly PermissionRule[]>;
   policyVerification: PolicyVerification;
@@ -503,6 +508,51 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   const listSkills: Handler = async (context) => {
     const skills = await deps.skills.load(requireSession(context.req.param('id') ?? ''), context.req.raw.signal);
     return json({ skills: skills.skills.map(toSkillView), warnings: [...skills.warnings] });
+  };
+
+  const inspectSkills: Handler = async (context) => {
+    const url = new URL(context.req.url);
+    const rawProject = url.searchParams.get('project');
+    if (rawProject === null || rawProject === '') throw invalidRequest('the folder query parameter is required', 'project');
+    const signal = context.req.raw.signal;
+    const project = await canonicalProject(rawProject, 'project', signal);
+    const nameFilter = url.searchParams.get('name');
+    const skillSession = { cwd: project } as Session;
+    const skillSet = await deps.skills.load(skillSession, signal);
+    const securityConfig = (await deps.securitySettings?.(project, signal)) ?? {
+      security: defaultSecuritySettings(),
+      skillPolicies: {},
+      tracePolicies: [],
+    };
+    const rules = await deps.permissionRules(skillSession, signal);
+    const denyRules = rules.filter((rule) => rule.effect === 'deny');
+    const entries: SkillInspectEntry[] = skillSet.skills.map((skill) => {
+      const settingsPolicy = securityConfig.skillPolicies[skill.name];
+      const effectivePolicy = mergeSkillPolicySpec(skill.policy, settingsPolicy);
+      return {
+        name: skill.name,
+        description: skill.description,
+        scope: skill.scope,
+        location: skill.location,
+        hasPolicy: effectivePolicy !== undefined || skill.policyError !== undefined,
+        ...(skill.policy === undefined ? {} : { policy: skill.policy }),
+        ...(settingsPolicy === undefined ? {} : { settingsPolicy }),
+        warnings: [...(skill.policyWarnings ?? [])],
+        ...(skill.policyError === undefined ? {} : { policyError: skill.policyError }),
+        narrowingNotes: narrowingNotesOf(effectivePolicy, denyRules),
+      };
+    });
+    const filtered = nameFilter === null || nameFilter === '' ? entries : entries.filter((entry) => entry.name === nameFilter);
+    if (nameFilter !== null && nameFilter !== '' && filtered.length === 0) {
+      throw notFound(`skill ${nameFilter} does not exist`);
+    }
+    const response: SkillsInspectResponse = {
+      project,
+      security: securityConfig.security,
+      tracePolicies: [...securityConfig.tracePolicies],
+      skills: filtered,
+    };
+    return json(response);
   };
 
   const listAgents: Handler = async (context) => {
@@ -902,6 +952,7 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   route('/v1/sessions/:id/runs', { GET: listRuns, POST: createRun });
   route('/v1/sessions/:id/compact', { POST: compactSession });
   route('/v1/sessions/:id/skills', { GET: listSkills });
+  route('/v1/skills/inspect', { GET: inspectSkills });
   route('/v1/sessions/:id/agents', { GET: listAgents });
   route('/v1/sessions/:id/jobs', { GET: listJobs });
   route('/v1/sessions/:id/events', { GET: sessionEvents });

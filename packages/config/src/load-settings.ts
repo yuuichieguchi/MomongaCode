@@ -1,6 +1,6 @@
 import { approvalDigest } from './settings.ts';
 import path from 'node:path';
-import type { HooksSettings, PermissionMode } from '@momonga/protocol';
+import type { HooksSettings, PermissionMode, ResolvedSecuritySettings, SkillPolicySpec, VigilTraceCondition } from '@momonga/protocol';
 import { DEFAULT_SANDBOX_NETWORK, DEFAULT_STOP_VALUES, STARTUP_TIMEOUT_MS, answeredLater, askedPaths } from '@momonga/foundation';
 import type { FileSystem, LayoutEnvironment, PathAsking } from '@momonga/foundation';
 import { askerOf } from './asker.ts';
@@ -23,6 +23,7 @@ import {
   mergeVerificationSettings,
   withCompletionConditions,
 } from './context-settings.ts';
+import { defaultSecuritySettings, mergeSecuritySettings, mergeSkillPolicies, unionTraceConditions } from './security-settings.ts';
 import type { ResolvedContextSettings, ResolvedMemorySettings, ResolvedToolsSettings, ResolvedVerificationSettings } from './context-settings.ts';
 import { defaultOutputSettings, mergeOutputSettings } from './output-settings.ts';
 import type { ResolvedOutputSettings } from './output-settings.ts';
@@ -87,6 +88,9 @@ export type ResolvedSettings = {
   context: ResolvedContextSettings;
   tools: ResolvedToolsSettings;
   output: ResolvedOutputSettings;
+  security: ResolvedSecuritySettings;
+  skillPolicies: Record<string, SkillPolicySpec>;
+  tracePolicies: VigilTraceCondition[];
 };
 
 export type PendingHookGroup = { event: keyof HooksSettings; group: HookGroups[number]; digest: string; source: string };
@@ -264,6 +268,9 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     context: defaultContextSettings(),
     tools: defaultToolsSettings(),
     output: defaultOutputSettings(),
+    security: defaultSecuritySettings(),
+    skillPolicies: {},
+    tracePolicies: [],
   };
   let unixSockets: { source: string; allow: string[] } | undefined;
   let declaredCommands: string[] | undefined;
@@ -313,6 +320,9 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
       context,
       tools,
       output,
+      security,
+      skillPolicies,
+      tracePolicies,
     } = layer.settings;
     merged.memory = mergeMemorySettings(merged.memory, memory);
     merged.verification = mergeVerificationSettings(merged.verification, verification);
@@ -320,6 +330,11 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     merged.context = mergeContextSettings(merged.context, context);
     merged.tools = mergeToolsSettings(merged.tools, tools);
     merged.output = mergeOutputSettings(merged.output, output);
+    merged.security = mergeSecuritySettings(merged.security, security);
+    merged.skillPolicies = mergeSkillPolicies(merged.skillPolicies, skillPolicies);
+    if (tracePolicies !== undefined) {
+      merged.tracePolicies = unionTraceConditions(merged.tracePolicies, tracePolicies) ?? [];
+    }
     if (permissions?.defaultMode !== undefined) {
       merged.permissions.defaultMode = permissions.defaultMode;
       merged.permissions.defaultModeOrigin = layer.origin;

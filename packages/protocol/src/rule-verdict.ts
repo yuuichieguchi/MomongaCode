@@ -18,7 +18,7 @@ export const isFinalRuleVerdict = (verdict: { verdict: string }): boolean => FIN
 
 export type RuleRefutation = { property: string; subject: string; message: string; counterexample?: string };
 
-export const REFUSING_PROPERTIES = ['secret-reach', 'superseded-forms', 'mandate-holds'] as const;
+export const REFUSING_PROPERTIES = ['secret-reach', 'superseded-forms', 'mandate-holds', 'vigil-contracts', 'skill-guard-reach'] as const;
 
 export const RULE_NOTE_KINDS = ['duplicate', 'no-effect', 'never-matches', 'implied-by-mode', 'undecided'] as const;
 
@@ -96,6 +96,8 @@ const RULE_PROPERTY_WORDS: Readonly<Record<string, string>> = {
   'bash-admission': 'a command is admitted only as the rules say',
   'superseded-forms': 'a run under a mandate uses the dedicated operation instead of the command it replaces',
   'mandate-holds': 'a run under a mandate stays inside it',
+  'vigil-contracts': 'every skill and trace contract stays enforceable and narrows only',
+  'skill-guard-reach': 'a tainted run reaches no secret, protected, outside-folder, or unconfined egress sink',
 };
 
 export const rulePropertyInWords = (property: string): string => {

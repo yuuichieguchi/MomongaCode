@@ -15,3 +15,5 @@ export type { RuleVerifyInput } from './verdict.ts';
 export { nodeDistributionFiles } from './distribution-files.ts';
 export { POLICY_FILE_FORMATS, PolicyFileError, loadExternalPolicyFiles, stripJsonc, verifyPolicyFiles } from './external-policy.ts';
 export type { LoadExternalPolicyOptions, LoadedExternalPolicy, PolicyFileFormat, ResolvedPolicyFileFormat, VerifyPolicyFilesOptions, VerifyPolicyFilesResult } from './external-policy.ts';
+export { verifyVigilAndSkillGuard } from './vigil-verify.ts';
+export type { SkillVerificationEntry, VigilVerifyInput } from './vigil-verify.ts';

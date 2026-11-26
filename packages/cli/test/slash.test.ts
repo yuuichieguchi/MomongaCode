@@ -382,7 +382,7 @@ describe('/memory', () => {
     const { context, infos } = contextWith();
     await memory?.run('show', context);
     await memory?.run('forget mem-1', context);
-    expect(infos).toEqual(Array(2).fill('usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name> | /memory auto [on|off|model]'));
+    expect(infos).toEqual(Array(2).fill('usage: /memory [list] | /memory open (Open AGENTS.md in $EDITOR) | /memory show <id> | /memory delete <id> (retires the memory; it stays in /memory history) | /memory add <text> | /memory history <id> | /memory review | /memory restore <id> | /memory promote <id> --skill <name> | /memory verify [--json] | /memory auto [on|off|model]'));
   });
 });
 
@@ -393,6 +393,6 @@ describe('/memory delete', () => {
     const { context, infos } = contextWith({ memories: [MEMORY] });
     await memory?.run('delete mem-1', context);
     expect(infos.at(-1)).toBe('retired memory mem-1; it stays in /memory history');
-    expect(memory?.description).toBe('list, show, add, review, restore, promote or retire the memories of this folder and of all folders');
+    expect(memory?.description).toBe('list, show, add, review, restore, promote, verify or retire the memories of this folder and of all folders');
   });
 });

@@ -25,6 +25,7 @@ import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } f
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { inspectSession } from './inspect.ts';
 import { policyVerify } from './policy.ts';
+import { skillInspect } from './skill.ts';
 import { sandboxCheck } from './sandbox.ts';
 import { DEFAULT_REPORT_DAYS, MAX_REPORT_DAYS, showReliability, showReliabilityVerification } from './reliability.ts';
 import { evaluateBench } from './bench.ts';
@@ -808,7 +809,23 @@ const registerInspect: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const registerSkill: CommandGroup = (program, deps) => {
+  const skill = program.command('skill').description('inspect skills and policy contracts of this folder');
+  skill
+    .command('inspect [name]')
+    .description('show skill policy contracts, security settings, and narrowing notes of this folder')
+    .option('--json', 'print the inspection as JSON')
+    .action(async (name: string | undefined, options: { json?: true }) => {
+      deps.complete(
+        await skillInspect(deps.ports, await pathsOf(deps.ports), {
+          ...(name === undefined ? {} : { name }),
+          json: options.json === true,
+        }),
+      );
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

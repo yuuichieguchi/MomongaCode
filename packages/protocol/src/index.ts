@@ -1013,3 +1013,25 @@ export type {
   InspectorUsageTotals,
 } from './inspector.ts';
 export { INSPECTOR_MEMORY_CONTROL_ACTIONS, INSPECTOR_REQUEST_SCHEMAS } from './inspector-schema.ts';
+export {
+  SKILL_GUARD_MODES,
+  SKILL_GUARD_CONFINED_CODE,
+  SKILL_POLICY_NETWORK_MODES,
+  VIGIL_CONDITION_KINDS,
+  VIGIL_VIOLATION_CODE,
+} from './skill-policy.ts';
+export type {
+  ResolvedSecuritySettings,
+  SecuritySettings,
+  SkillGuardMode,
+  SkillInspectEntry,
+  SkillPolicyNetwork,
+  SkillPolicyPaths,
+  SkillPolicySpec,
+  SkillsInspectResponse,
+  VigilConditionKind,
+  VigilForbidFlowCondition,
+  VigilNeverAfterCondition,
+  VigilRequireBeforeCondition,
+  VigilTraceCondition,
+} from './skill-policy.ts';

@@ -3,7 +3,7 @@ import { defineProductSchema, productErrorsText } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { REPORT_SCHEMAS, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
 import type { ReportCostPage, ReviewPage, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
-import type { AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
+import type { AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
 import type { ApprovalView, ElicitationView, ErrorBody, RunView, SessionView, TrustView } from './views.ts';
 
 export class ContractViolation extends Error {
@@ -33,6 +33,7 @@ export const checkRunEvent = guard<PublicStreamEvent>(RUN_API_SCHEMAS.PublicRunE
 export const checkTrace = guard<RunTraceView>(RUN_API_SCHEMAS.RunTrace);
 export const checkToolResultPage = guard<ToolResultPage>(RUN_API_SCHEMAS.ToolResultPage);
 export const checkSkills = guard<SkillsResponse>(RUN_API_SCHEMAS.SkillsResponse);
+export const checkSkillsInspect = guard<SkillsInspectResponse>(RUN_API_SCHEMAS.SkillsInspectResponse);
 export const checkAgents = guard<AgentsResponse>(RUN_API_SCHEMAS.AgentsResponse);
 export const checkJobs = guard<JobsResponse>(RUN_API_SCHEMAS.JobsResponse);
 export const checkElicitation = guard<ElicitationView>(RUN_API_SCHEMAS.ElicitationView);

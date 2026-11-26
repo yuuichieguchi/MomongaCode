@@ -1,7 +1,8 @@
 import { DEFAULT_SANDBOX_NETWORK, MCP_CONNECT_TIMEOUT_LIMITS, MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TOTAL_TIMEOUT_MS, SANDBOX_NETWORK_SETTINGS, SECRET_NAME_PATTERN, SHUTDOWN_SETTING_LIMITS, STARTUP_TIMEOUT_MS } from '@momonga/foundation';
-import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, HOOK_COMMAND_TYPE, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS } from '@momonga/protocol';
+import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, HOOK_COMMAND_TYPE, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS } from '@momonga/protocol';
 import { APPROVAL_DIGEST_PATTERN } from './approval-digest.ts';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, defaultVerificationSettings } from './context-settings.ts';
+import { DEFAULT_SECURITY_SKILL_GUARD, DEFAULT_SECURITY_VIGIL } from './security-settings.ts';
 import { DEFAULT_AUTO_UPDATES, DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS, DEFAULT_NETWORK_ENVIRONMENT, DEFAULT_PLAINTEXT_TOKEN_FILES, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
 import type { ManagedDeclarableField } from '@momonga/protocol';
 
@@ -35,6 +36,66 @@ const withDefault = <S extends object, D>(schema: S, value: D) => ({ ...schema, 
 const STRING_ARRAY = { type: 'array', items: { type: 'string' } } as const;
 const NON_EMPTY_STRING_ARRAY = { type: 'array', items: { type: 'string', minLength: 1 } } as const;
 const STRING_MAP = { type: 'object', additionalProperties: { type: 'string' } } as const;
+
+export const VIGIL_TRACE_CONDITION_SCHEMA = {
+  oneOf: [
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'forbid_flow' },
+        from: { type: 'string', minLength: 1 },
+        to: { type: 'string', minLength: 1 },
+        id: { type: 'string', minLength: 1 },
+        reason: { type: 'string', minLength: 1 },
+      },
+      required: ['kind', 'from', 'to'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'never_after' },
+        trigger: { type: 'string', minLength: 1 },
+        forbid: { type: 'string', minLength: 1 },
+        id: { type: 'string', minLength: 1 },
+        reason: { type: 'string', minLength: 1 },
+      },
+      required: ['kind', 'trigger', 'forbid'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'require_before' },
+        action: { type: 'string', minLength: 1 },
+        required: { type: 'string', minLength: 1 },
+        id: { type: 'string', minLength: 1 },
+        reason: { type: 'string', minLength: 1 },
+      },
+      required: ['kind', 'action', 'required'],
+      additionalProperties: false,
+    },
+  ],
+} as const;
+
+export const SKILL_POLICY_SCHEMA = {
+  type: 'object',
+  properties: {
+    tools: NON_EMPTY_STRING_ARRAY,
+    deny: NON_EMPTY_STRING_ARRAY,
+    paths: {
+      type: 'object',
+      properties: {
+        read: NON_EMPTY_STRING_ARRAY,
+        write: NON_EMPTY_STRING_ARRAY,
+      },
+      additionalProperties: false,
+    },
+    network: { enum: [...SKILL_POLICY_NETWORK_MODES] },
+    trace: { type: 'array', items: VIGIL_TRACE_CONDITION_SCHEMA },
+  },
+  additionalProperties: false,
+} as const;
 
 export const ENV_NAME_PATTERN = '^[A-Za-z_][A-Za-z0-9_]*$';
 
@@ -889,6 +950,22 @@ export const SETTINGS_SCHEMA = {
       type: 'object',
       properties: { style: { enum: [...OUTPUT_STYLES], default: DEFAULT_OUTPUT_STYLE } },
       additionalProperties: false,
+    },
+    security: {
+      type: 'object',
+      properties: {
+        vigil: withDefault({ type: 'boolean' }, DEFAULT_SECURITY_VIGIL),
+        skillGuard: withDefault({ enum: [...SKILL_GUARD_MODES] }, DEFAULT_SECURITY_SKILL_GUARD),
+      },
+      additionalProperties: false,
+    },
+    skillPolicies: {
+      type: 'object',
+      additionalProperties: SKILL_POLICY_SCHEMA,
+    },
+    tracePolicies: {
+      type: 'array',
+      items: VIGIL_TRACE_CONDITION_SCHEMA,
     },
   },
 } as const;

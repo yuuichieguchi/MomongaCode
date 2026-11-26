@@ -495,6 +495,7 @@ export type ServiceOverrides = {
   retention?: () => protocol.RetentionStatusView;
   protectedRootAreas?: readonly string[];
   skills?: runtime.SkillsPort;
+  securitySettings?: Parameters<typeof runtime.createRunService>[0]['securitySettings'];
   agents?: runtime.AgentCatalogPort;
   skillsTrusted?: () => boolean;
   mcp?: McpAdminPort;
@@ -611,6 +612,7 @@ export const serviceOptions = (
   sessionReadSettings: base.ports.sessionReadSettings,
   autoModeKey: base.ports.autoModeKey,
   skills: overrides.skills ?? diskSkillsPort(base.home, overrides.skillsTrusted),
+  ...(overrides.securitySettings === undefined ? {} : { securitySettings: overrides.securitySettings }),
   agents: overrides.agents ?? diskAgentCatalog(base.home, overrides.skillsTrusted),
   permissionRules: overrides.permissionRules ?? (async () => []),
   policyVerification: overrides.policyVerification ?? unusedPolicyVerification,

@@ -43,3 +43,7 @@ export { ShellNotFoundError, resolveBashPath, resolveBashPathNow } from './bash-
 export type { ExecutableCheck, ShellPorts, ShellPortsNow } from './bash-path.ts';
 export { createHostFilesystem, createHostGlobExpander, nodeGlobPorts } from './host-filesystem.ts';
 export type { GlobChild, GlobEnvironment, GlobPorts } from './host-filesystem.ts';
+export { classifyCandidateCall, evaluateVigil } from './vigil-monitor.ts';
+export type { ActiveSkillPolicy, ClassifiedCandidateCall, ClassifyCandidateContext, VigilTraceEvent, VigilVerdict } from './vigil-monitor.ts';
+export { evaluateSkillGuard } from './skill-guard.ts';
+export type { SkillGuardCategory, SkillGuardVerdict } from './skill-guard.ts';

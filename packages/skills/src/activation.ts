@@ -5,6 +5,7 @@ import type { SkillLimits } from './constants.ts';
 import { attemptRead } from './file-system.ts';
 import type { SkillFileSystem } from './file-system.ts';
 import { parseSkillFile } from './frontmatter.ts';
+import { parseSkillPolicy } from './policy.ts';
 import { escapeText } from './xml.ts';
 import { SkillActivationError } from './types.ts';
 import type { Skill, SkillContent } from './types.ts';
@@ -55,6 +56,10 @@ export const activateSkill = async (skill: Skill, fileSystem: SkillFileSystem, l
   if (text === undefined) throw new SkillActivationError(`the SKILL.md of skill ${JSON.stringify(skill.name)} no longer exists at ${skill.location}`);
   const parsed = parseSkillFile(text);
   if (parsed.kind === 'invalid') throw new SkillActivationError(`the SKILL.md of skill ${JSON.stringify(skill.name)} at ${skill.location} can no longer be read: ${parsed.reason}`);
+  const parsedPolicy = parseSkillPolicy(parsed.fields['policy']);
+  if (parsedPolicy.kind === 'invalid') {
+    throw new SkillActivationError(`skill ${JSON.stringify(skill.name)} has an invalid policy contract at ${skill.location}: ${parsedPolicy.reason}`);
+  }
   const resources = await resourcesOf(skill, fileSystem, limits);
   const content = [
     skillContentOpenTag(skill.name),
@@ -65,5 +70,7 @@ export const activateSkill = async (skill: Skill, fileSystem: SkillFileSystem, l
     ...resourcesBlock(resources),
     SKILL_CONTENT_CLOSE_TAG,
   ].join('\n');
-  return { name: skill.name, content };
+  return parsedPolicy.kind === 'valid'
+    ? { name: skill.name, content, policy: parsedPolicy.policy }
+    : { name: skill.name, content };
 };

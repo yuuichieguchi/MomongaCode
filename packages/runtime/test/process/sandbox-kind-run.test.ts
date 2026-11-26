@@ -11,6 +11,8 @@ describe('sandbox kind through startRuntimeProcess (system timers, in-process ga
     expect(launched.handle.sandbox).toBe('none');
     const health = await launched.http('GET', '/v1/health');
     expect(health.json).toMatchObject({ status: 'ok', sandbox: 'none', state: 'running' });
+    const trusted = await launched.http('PUT', '/v1/trust', { body: { path: stack.temp.project, decision: 'trusted' } });
+    expect(trusted.status).toBe(200);
     const session = await launched.createSession({ permissionMode: 'bypassPermissions', bypassAllowed: true });
     const run = await launched.createRun(session.id, { input: 'Use the Bash tool' });
     expect(await waitForStatus(stack.temp, run.id, ['WAITING_HUMAN', 'COMPLETED', 'FAILED'])).toBe('WAITING_HUMAN');

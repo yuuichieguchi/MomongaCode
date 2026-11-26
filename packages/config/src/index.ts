@@ -191,3 +191,13 @@ export type {
 } from './settings.ts';
 export { DERIVED_OBJECTS, createPinnedDerivation, derivationFailureText, derivedInputsOf, settingsInputsDigest } from './derived.ts';
 export type { DerivedObjectDeclaration, DerivedObjectId, Lease, PinnedDerivation, PinnedDerivationOptions, SettingsKeyPath, SettingsSection } from './derived.ts';
+export {
+  DEFAULT_SECURITY_SKILL_GUARD,
+  DEFAULT_SECURITY_VIGIL,
+  defaultSecuritySettings,
+  mergeSecuritySettings,
+  mergeSkillPolicies,
+  mergeSkillPolicySpec,
+  unionTraceConditions,
+} from './security-settings.ts';
+export { SKILL_POLICY_SCHEMA, VIGIL_TRACE_CONDITION_SCHEMA } from './settings-schema.ts';

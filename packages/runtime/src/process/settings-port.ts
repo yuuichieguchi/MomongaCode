@@ -138,6 +138,14 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock }
     context: async (session, signal) => (await currentSessionSettings(session.cwd, signal)).settings.context,
     tools: async (session, signal) => (await currentSessionSettings(session.cwd, signal)).settings.tools,
     output: async (session, signal) => (await currentSessionSettings(session.cwd, signal)).settings.output,
+    security: async (session, signal) => {
+      const { settings: resolved } = await currentSessionSettings(session.cwd, signal);
+      return {
+        security: resolved.security,
+        skillPolicies: resolved.skillPolicies,
+        tracePolicies: resolved.tracePolicies,
+      };
+    },
     autoModeClassifier: () => {
       const written = takeUserSnapshot().settings.autoMode?.classifier;
       return written === INHERITED_CLASSIFIER ? undefined : written;

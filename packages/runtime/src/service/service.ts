@@ -21,7 +21,7 @@ import { createRunApp } from './app.ts';
 import type { IssuePort } from './issues.ts';
 import { createUserCommands } from './user-shell-routes.ts';
 import type { UserCommands } from './user-shell-routes.ts';
-import type { ModelListing, RunLimitDefaults, SessionCreateSettings } from './app.ts';
+import type { ModelListing, RunAppDeps, RunLimitDefaults, SessionCreateSettings } from './app.ts';
 import type { DelegationPort } from './delegation.ts';
 import type { McpAdminPort } from './input-routes.ts';
 import type { RunNotifier } from './notifier.ts';
@@ -62,6 +62,7 @@ export type RunServiceOptions = {
   sessionReadSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   autoModeKey: (model: string, signal: AbortSignal) => Promise<AutoFitKey | undefined>;
   skills: SkillsPort;
+  securitySettings?: RunAppDeps['securitySettings'];
   agents: AgentCatalogPort;
   permissionRules: (session: Session, signal: AbortSignal) => Promise<readonly PermissionRule[]>;
   inspectorState?: SessionInspectorState;
@@ -180,6 +181,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     sessionReadSettings: options.sessionReadSettings,
     autoModeKey: options.autoModeKey,
     skills: options.skills,
+    ...(options.securitySettings === undefined ? {} : { securitySettings: options.securitySettings }),
     agents: options.agents,
     permissionRules: options.permissionRules,
     policyVerification: options.policyVerification,

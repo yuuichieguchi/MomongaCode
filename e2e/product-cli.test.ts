@@ -71,6 +71,8 @@ describe('momonga models, cost and memory', () => {
       ['secret-reach', 'proved'],
       ['rule-consistency', 'proved'],
       ['bash-admission', 'proved'],
+      ['vigil-contracts', 'proved'],
+      ['skill-guard-reach', 'proved'],
     ]);
     expect(cleanJson.mismatches).toEqual([]);
     expect(cleanJson.exitCode).toBe(0);

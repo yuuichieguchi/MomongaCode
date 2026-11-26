@@ -1,6 +1,6 @@
 # Formal verification
 
-MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, 43 TLA+ specifications checked with TLC, and live operating-system sandbox checks.
+MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, skill contracts, and taint reachability, 44 TLA+ specifications checked with TLC, and live operating-system sandbox checks.
 
 ## 1. Z3 permission verification
 
@@ -30,17 +30,19 @@ momonga policy verify --file opencode.jsonc --format opencode-json
 | `bash-admission` | Modelled `Bash` allow and deny rules agree without unintended overlap. |
 | `superseded-forms` | With `--mandate`, flags `Bash` allow rules superseded by dedicated Git/forge operations. |
 | `mandate-holds` | With `--mandate`, checks that operations requiring a person remain gated. |
+| `vigil-contracts` | Checks that active skill `policy:` frontmatter and `tracePolicies` parse cleanly, narrow monotonically over existing `deny` rules, have feasible `require_before` prerequisites, and remain enforced under `security.vigil`. |
+| `skill-guard-reach` | Proves that under `security.skillGuard` (`fractional` or `binary`), tainted runs cannot reach secret reads, protected writes, outside-folder writes, or unconfined/bypassed network egress sinks. |
 
 Every counterexample Z3 finds is replayed immediately against the real TypeScript decision function (`decide`), reporting a model mismatch if the solver model and implementation ever disagree.
 
 ## 2. TLA+ model checking
 
-Core daemon, model routing, supervisor, memory, and sandbox protocols are specified in TLA+ under `specs/tla/` and model-checked with TLC in the test suite (`43` TLA+ modules, `577` configurations—`195` `check` rows and `382` `evidence` rows—covering `284,320,021` distinct states).
+Core daemon, model routing, supervisor, memory, and sandbox protocols are specified in TLA+ under `specs/tla/` and model-checked with TLC in the test suite (`44` TLA+ modules, `579` configurations—`196` `check` rows and `383` `evidence` rows—covering `284,320,150` distinct states).
 
 | Area | Modules |
 | --- | --- |
 | Daemon lifecycle & updates | `Handover`, `UpdateSwitch`, `ManagedServer`, `RunLock`, `RunRecord`, `RunRecovery`, `StopProtocol` |
-| Policy, approvals & credentials | `CredentialKey`, `HeldApproval`, `PlanCredential`, `PlanSignIn`, `AutoProbe` |
+| Policy, approvals & credentials | `CredentialKey`, `HeldApproval`, `PlanCredential`, `PlanSignIn`, `AutoProbe`, `VigilSkillGuard` |
 | Execution & completion | `BackgroundJob`, `CompletionGate`, `ExecutionLedger`, `ObservedEffect`, `OutputDrain`, `ProcessMarker`, `ProcessStop`, `LeftoverCleanup` |
 | Model routing, budgets & resilience | `BudgetLedger`, `ModelRef`, `ModelResend`, `RequestBreaker`, `InheritRef`, `SettingsHealth`, `SettingsSwap` |
 | Context, memory & terminal UI | `CompactAt`, `DerivedRepair`, `FactsSweeper`, `FidelityMemo`, `GroupFollowers`, `MemoryAuthority`, `MemoryAutoReview`, `RequestPrefix`, `Retention`, `RipgrepExtract`, `TerminalModes`, `TerminalPrepare` |
