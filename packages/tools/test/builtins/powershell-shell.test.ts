@@ -77,8 +77,8 @@ describe('resolvePowerShell searches pwsh first, then powershell.exe, by Windows
     }
   });
 
-  it('(⑱) R8 uses the first PATH-named key in the order of the object', async () => {
-    expect(await resolve({ 'C:\\A\\pwsh.exe': FILE, 'C:\\B\\pwsh.exe': FILE }, { Path: 'C:\\B', PATH: 'C:\\A' })).toEqual({ path: 'C:\\B\\pwsh.exe', edition: 'core' });
+  it('(⑱) R1 uses the PATH-named key Node keeps on Windows, the first in sorted order, so PATH wins over Path', async () => {
+    expect(await resolve({ 'C:\\A\\pwsh.exe': FILE, 'C:\\B\\pwsh.exe': FILE }, { Path: 'C:\\B', PATH: 'C:\\A' })).toEqual({ path: 'C:\\A\\pwsh.exe', edition: 'core' });
   });
 
   it('(⑱) R9 never probes a relative PATH entry or a rooted entry without a drive', async () => {

@@ -5,7 +5,8 @@ import { ruleEnforcementOf } from '@momonga/foundation';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { CommandShell, Sandbox } from '@momonga/sandbox';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED } from '@momonga/testkit';
-import type { BatchInput } from '@momonga/tools';
+import { defineTool } from '@momonga/tools';
+import type { AnyTool, BatchInput } from '@momonga/tools';
 import type { SandboxBindings } from '../../src/ports.ts';
 import { makeEnv } from './harness.ts';
 import type { Env } from './harness.ts';
@@ -85,5 +86,89 @@ describe('the tool step hands the held powershell place to the executor (plan §
     const late = executionBatches(env, from).find((batch) => batch.calls.some((entry) => entry.callId === held.callId));
     expect(late === undefined).toBe(false);
     await expectPlace(late, world);
+  });
+});
+
+const boundShellWorld = (shellOf: () => CommandShell) => {
+  const bound = createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 });
+  let asked = 0;
+  const bindings = {
+    acquire: async () => ({
+      value: {
+        sandbox: { ...bound, kind: 'seatbelt' },
+        ruleEnforcement: ruleEnforcementOf('seatbelt'),
+        shellOf: () => {
+          asked += 1;
+          return shellOf();
+        },
+      },
+      release: () => undefined,
+    }),
+  } as unknown as SandboxBindings;
+  return { bindings, asked: () => asked };
+};
+
+const shellReadingBash = (): AnyTool =>
+  defineTool<Record<string, unknown>>({
+    name: 'Bash',
+    description: 'Resolve the bound shell and run nothing',
+    kind: 'execute',
+    output: 'harness',
+    sideEffect: 'exec',
+    subjectKind: 'command',
+    inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    timeoutMs: 60_000,
+    title: (input) => String(input['command']),
+    subject: (input) => ({ kind: 'command', tool: 'Bash', command: String(input['command']) }),
+    execute: async (input, ctx) => {
+      const shell = await ctx.shell();
+      return { status: 'completed', output: `${shell.description} ran ${String(input['command'])}` };
+    },
+  });
+
+const withShellReadingBash = (env: Env) => (): AnyTool[] => [...env.toolbox.tools().filter((tool) => tool.name !== 'Bash'), shellReadingBash()];
+
+describe('(R8) the tool step resolves the bound shell only for a call that needs it', () => {
+  it('(R8) a batch of only file-tool calls (Write) never asks the binding for its shell', async () => {
+    const env = await makeEnv();
+    const first = path.join(env.project, 'one.txt');
+    const second = path.join(env.project, 'two.txt');
+    const world = boundShellWorld(() => {
+      throw new Error('the bound shell was asked for');
+    });
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'call_w_1', name: 'Write', args: { file_path: first, content: 'one' } },
+        { callId: 'call_w_2', name: 'Write', args: { file_path: second, content: 'two' } },
+      ]),
+      textStep('Written.'),
+    );
+    const run = await env.enqueue('write both', { mandate: { scope: { allow: [`Write(/${first})`, `Write(/${second})`] } } });
+    await env.runOnce(env.worker('worker-1', { tools: { sandboxes: world.bindings }, toolList: withShellReadingBash(env) }));
+    expect(env.ofType(run.id, 'tool.completed').map((entry) => entry.status)).toEqual(['completed', 'completed']);
+    expect([fs.readFileSync(first, 'utf8'), fs.readFileSync(second, 'utf8')]).toEqual(['one', 'two']);
+    expect(world.asked()).toBe(0);
+  });
+
+  it('(R8) a Bash call whose shell cannot be resolved fails that call only, and the Write beside it completes', async () => {
+    const env = await makeEnv();
+    const target = path.join(env.project, 'kept.txt');
+    const world = boundShellWorld(() => {
+      throw new Error('EACCES: /locked on PATH');
+    });
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'call_b', name: 'Bash', args: { command: 'ls' } },
+        { callId: 'call_w', name: 'Write', args: { file_path: target, content: 'kept' } },
+      ]),
+      textStep('One failed.'),
+    );
+    const run = await env.enqueue('list and write', { mandate: { scope: { allow: ['Bash(ls:*)', `Write(/${target})`] } } });
+    await env.runOnce(env.worker('worker-1', { tools: { sandboxes: world.bindings }, toolList: withShellReadingBash(env) }));
+    const completed = env.ofType(run.id, 'tool.completed');
+    expect(completed.find((entry) => entry.callId === env.gateway.callId('call_b'))).toMatchObject({ status: 'failed', output: expect.stringContaining('EACCES: /locked on PATH') });
+    expect(completed.find((entry) => entry.callId === env.gateway.callId('call_w'))).toMatchObject({ status: 'completed' });
+    expect(fs.readFileSync(target, 'utf8')).toBe('kept');
+    expect(world.asked()).toBe(1);
   });
 });

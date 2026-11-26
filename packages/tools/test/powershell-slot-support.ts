@@ -68,7 +68,7 @@ export const execTool = (name: string, subject: PermissionSubject, record: ExecR
         }
       : {}),
     execute: async (_input: unknown, ctx: ToolContext) => {
-      record.ran.push({ label: labelOf(ctx.sandbox), kind: ctx.sandbox.kind, shell: ctx.shell });
+      record.ran.push({ label: labelOf(ctx.sandbox), kind: ctx.sandbox.kind, shell: await ctx.shell() });
       return { status: 'completed', output: `${name} ran` };
     },
   } as never);

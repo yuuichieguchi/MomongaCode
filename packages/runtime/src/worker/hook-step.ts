@@ -64,7 +64,7 @@ export const withSessionCommands = async <T>(ctx: ClaimContext, work: (commands:
     const session = sessionOf(ctx);
     const rules: PermissionRule[] = await permissionRulesFor(ctx.options, session, ctx.control.signal);
     const policy = await ctx.options.tools.policyFor(session, { env: ctx.env, rules, readableDirectories: ctx.skills.readDirectories, ruleEnforcement: held.ruleEnforcement, signal: ctx.control.signal, discoverGitConfig: true });
-    return await work({ session, policy, sandbox: held.sandbox, shell: held.shell });
+    return await work({ session, policy, sandbox: held.sandbox, shell: await held.shell() });
   } finally {
     held.done();
   }

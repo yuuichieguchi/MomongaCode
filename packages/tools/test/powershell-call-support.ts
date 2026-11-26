@@ -59,13 +59,14 @@ export const placeFor = async (harness: Harness, rules: PermissionRule[], option
   const spawned: Spawn[] = [];
   const syntax = options.syntax === 'absent' ? undefined : (options.syntax ?? 'powershell-core');
   const powershellShell = fakeShellOf('/fake/powershell', syntax);
+  const boundShell = fakeShellOf('/fake/bound');
   const slot = slotOf(spawningSandbox(options.powershellKind ?? 'mxc', 'powershell', spawned), powershellShell);
   const extra = {
     env: BUILTIN_ENV,
     tmpDir,
     sandboxPolicy: await policyFor({ layout: harness.layout, rules, tmpDir }),
     sandbox: spawningSandbox(options.boundKind ?? 'none', 'bound', spawned),
-    shell: fakeShellOf('/fake/bound'),
+    shell: async () => boundShell,
     powershell: slot.slot,
     rules,
   };
@@ -90,7 +91,7 @@ export const runOne = async (harness: Harness, tools: ToolSet, name: string, arg
 
 export const expectedDigestAt = async (tool: AnyTool, input: Record<string, unknown>, harness: Harness, shell: CommandShell, folder: string): Promise<string> => {
   const subjectContext = { cwd: harness.session.cwd, workingDirectory: harness.session.workingDirectory, home: harness.layout.home, roots: [harness.layout.project], paths: testPaths() };
-  const facts = tool.gateFacts === undefined ? undefined : await tool.gateFacts(input, subjectContext, { signal: new AbortController().signal, env: BUILTIN_ENV, context: { shell } as never });
+  const facts = tool.gateFacts === undefined ? undefined : await tool.gateFacts(input, subjectContext, { signal: new AbortController().signal, env: BUILTIN_ENV, context: { shell: async () => shell } as never });
   const described = await approvalDescriptionOf(tool, input, subjectContext, { ...subjectContext, files: nodeFileSystem, session: harness.session, signal: new AbortController().signal }, facts);
   return subjectDigestOf(tool.subject(input, subjectContext, facts), described, folder, syncPaths.resolveCanonicalPath);
 };

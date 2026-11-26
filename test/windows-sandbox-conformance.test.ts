@@ -165,7 +165,7 @@ describe('WindowsSandbox.tla and the executor agree', () => {
                 mode,
                 rules: rulesFor(decision, harness, tool.repo),
                 sandbox: bound,
-                shell: fakeShell('bound-shell'),
+                shell: async () => fakeShell('bound-shell'),
                 powershell: slot,
                 ...(mode === 'auto' ? { classifier: allowingClassifier } : {}),
                 ...(hook === 'no hook' ? {} : { hooks: allowingHooks() }),

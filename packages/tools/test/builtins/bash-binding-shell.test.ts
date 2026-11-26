@@ -101,7 +101,7 @@ describe('the Bash tool runs the shell its sandbox binding declares', () => {
     const { shell, calls } = fakeShellOf();
     const spawned: Spawned[] = [];
     const asked: string[] = [];
-    const ctx = contextOf({ shell, sandbox: recordingSandbox(spawned), shellHost: askedHost(asked) });
+    const ctx = contextOf({ shell: async () => shell, sandbox: recordingSandbox(spawned), shellHost: askedHost(asked) });
     await expect(bashTool().execute({ command: 'echo from-the-model' }, ctx, { waitUntil: 0 })).rejects.toThrow();
     expect(calls).toHaveLength(1);
     expect(calls[0]?.script.endsWith('\necho from-the-model')).toBe(true);
@@ -114,7 +114,7 @@ describe('the Bash tool runs the shell its sandbox binding declares', () => {
     const asked: string[] = [];
     const started: BackgroundJobStart[] = [];
     const jobs = { start: async (request: BackgroundJobStart) => (started.push(request), { jobId: 'bash_aaaaaaaaaaaa' }) } as unknown as BackgroundJobs;
-    const ctx = contextOf({ shell, jobs, sandbox: recordingSandbox(spawned), shellHost: askedHost(asked) });
+    const ctx = contextOf({ shell: async () => shell, jobs, sandbox: recordingSandbox(spawned), shellHost: askedHost(asked) });
     const result = await bashTool().execute({ command: 'sleep 1', run_in_background: true }, ctx, { waitUntil: 0 });
     expect(result).toMatchObject({ status: 'completed', detached: true });
     expect(started).toHaveLength(1);
@@ -128,7 +128,7 @@ describe('the Bash tool runs the shell its sandbox binding declares', () => {
     const { shell } = fakeShellOf();
     const spawned: Spawned[] = [];
     const tools = await makeBuiltins({ sandbox: recordingSandbox(spawned) });
-    await tools.run('Bash', { command: 'echo through-the-executor' }, { mode: 'bypassPermissions', env: ENV, shell } as Record<string, unknown>);
+    await tools.run('Bash', { command: 'echo through-the-executor' }, { mode: 'bypassPermissions', env: ENV, shell: async () => shell } as Record<string, unknown>);
     const ours = spawned.filter((entry) => entry.argv[0] === '/fake/sh');
     expect(ours).toHaveLength(1);
     expect(ours[0]?.argv[2]?.endsWith('\necho through-the-executor')).toBe(true);

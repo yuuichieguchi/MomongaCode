@@ -19,7 +19,7 @@ describe('the PowerShell subject carries the edition of the place shell (plan §
       const tool = await powerShellTool();
       const input = { command: 'Get-ChildItem' };
       const context = subjectContext('/work');
-      const facts = await tool.gateFacts!(input, context, { signal: new AbortController().signal, env: BUILTIN_ENV, context: { shell: fakeShellOf('/fake/powershell', syntax) } as never });
+      const facts = await tool.gateFacts!(input, context, { signal: new AbortController().signal, env: BUILTIN_ENV, context: { shell: async () => fakeShellOf('/fake/powershell', syntax) } as never });
       expect(tool.subject(input, context, facts)).toMatchObject({ kind: 'command', tool: 'Bash', command: 'Get-ChildItem', syntax });
     });
   }
@@ -35,8 +35,8 @@ describe('the PowerShell subject carries the edition of the place shell (plan §
       policyName: 'Bash',
       sandboxSlot: 'powershell',
       subject: () => ({ kind: 'command', tool: 'Bash', command: 'make build' }),
-      gateFacts: async (_input: unknown, _ctx: unknown, gateCall: { context: { shell?: CommandShell } }) => {
-        if (gateCall.context.shell !== undefined) seen.push(gateCall.context.shell);
+      gateFacts: async (_input: unknown, _ctx: unknown, gateCall: { context: { shell?: () => Promise<CommandShell> } }) => {
+        if (gateCall.context.shell !== undefined) seen.push(await gateCall.context.shell());
         return {};
       },
       execute: async () => ({ status: 'completed', output: 'ran' }),

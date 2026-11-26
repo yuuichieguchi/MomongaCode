@@ -253,7 +253,7 @@ export const makeExecutor = (clock: FakeClock = createFakeClock(1_000_000), onWa
       env: {},
       session: { cwd: project, workingDirectory: project, readLedger: new Map() },
       sandbox: unusedSandbox,
-      shell: await hostBashShell(nodeShellHost(), process.env),
+      shell: async () => hostBashShell(nodeShellHost(), process.env),
       ripgrep: { locate: () => Promise.reject(new Error('the MCP harness runs no Grep')) },
       sandboxPolicy: { writableRoots: [project], writeDenied: [], protectedSet: EMPTY_PROTECTED_SET, writeDeniedLiterals: [], fileRules: await compileFileRuleSet([], [project], null, syncPaths.resolveCanonicalPath, syncPaths.volumeIsCaseInsensitive, HOST_FLAVOUR, ruleEnforcementOf('none')), readDenied: [], network: 'deny' },
       deadlineAt: clock.now() + 600_000,

@@ -171,7 +171,7 @@ describe('the powershell shell of a hold is resolved on demand, once (P6)', () =
     const held = await holdSandbox(bindings, ENV, new AbortController().signal);
     expect((held as PowershellHeld).powershell).toBeUndefined();
     expect(held.sandbox.kind).toBe('seatbelt');
-    expect(held.shell.description).toBe('bound-shell');
+    expect((await held.shell()).description).toBe('bound-shell');
     held.done();
     await releasedOnce;
     expect(released).toBe(1);

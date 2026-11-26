@@ -39,7 +39,7 @@ import {
   systemRandom,
   runtimeTeardownBudgetMs,
 } from '@momonga/foundation';
-import type { Clock, CommandRunner, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
+import type { Clock, BoundedCommandRunner, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
 import { createTelemetry, exportersFor, openTraceStore, pageRunBodies } from '@momonga/observability';
 import type { Telemetry, TraceStore } from '@momonga/observability';
 import { createPlaceholderJournal, createUnsandboxed, recoverPlaceholders } from '@momonga/sandbox';
@@ -163,7 +163,7 @@ export type StartRuntimeProcessOptions = {
   ruleSolver?: RuleSolverSource;
   socketGuard?: SocketGuardSource;
   mxcExecutor?: MxcExecutorSource;
-  mxcProbeRunner?: CommandRunner;
+  mxcProbeRunner?: BoundedCommandRunner;
   powerShellGrammar?: PowerShellGrammarSource;
   role?: RolePort;
   requestShutdown?: () => void;

@@ -56,7 +56,11 @@ describe('powerShellProbeOn examines a candidate through the file-system port', 
         return Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
       },
       realpath: (file: string) => Promise.resolve(file),
-    } as unknown as Pick<FileSystem, 'lstat' | 'realpath'>;
+      stat: (file: string) => {
+        asked.push(file);
+        return Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+      },
+    } as unknown as Pick<FileSystem, 'lstat' | 'realpath' | 'stat'>;
     expect(await powerShellProbeOn(files)('C:\\Locked\\pwsh.exe')).toBe('absent');
     expect(asked).toEqual(['C:\\Locked\\pwsh.exe']);
   });

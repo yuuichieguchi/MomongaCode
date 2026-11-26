@@ -1,5 +1,5 @@
 import { canonicalHomeOf, ensureSessionTmpDir, hostPaths, momongaPaths, nodeFileSystem, releaseSessionScratch, resolveLayoutLocks, ruleEnforcementOf, systemRandom } from '@momonga/foundation';
-import type { CommandRunner, LayoutEnvironment, SandboxNetworkSetting } from '@momonga/foundation';
+import type { BoundedCommandRunner, LayoutEnvironment, SandboxNetworkSetting } from '@momonga/foundation';
 import { DEFAULT_BWRAP_PATH, bubblewrapPresent, childProtectionFor } from '@momonga/sandbox';
 import type { SandboxSetting } from '@momonga/sandbox';
 import { createPolicyFilesystem, nodeShellHost } from '@momonga/tools';
@@ -19,7 +19,7 @@ export type WorkspaceCommandSandboxInput = {
   warn(text: string): void;
   credentialNaming: ToolCommandCredentials;
   mxcExecutor?: MxcExecutorSource;
-  mxcProbeRunner?: CommandRunner;
+  mxcProbeRunner?: BoundedCommandRunner;
 };
 
 export type WorkspaceCommandRun = { pgid: number; exited: Promise<{ code: number | null }> };

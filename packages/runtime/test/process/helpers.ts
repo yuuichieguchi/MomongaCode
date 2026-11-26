@@ -369,7 +369,7 @@ export const runBashThroughPort = async (
     env: policy.env,
     session: port.sessionState(session),
     sandbox: binding.sandbox,
-    shell: await binding.shellOf(policy.env),
+    shell: async () => binding.shellOf(policy.env),
     sandboxPolicy: policy.sandboxPolicy,
     ripgrep: port.ripgrepLocator(policy.env),
     deadlineAt: f.clock.now() + 120_000,

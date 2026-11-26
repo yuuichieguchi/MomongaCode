@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { childEnvironmentOn } from '@momonga/foundation';
 import type { Awaitable, CommandSyntax, FileSystem } from '@momonga/foundation';
 import type { CommandShell } from '@momonga/sandbox';
 import { ToolExecutionError } from '../types.ts';
@@ -15,7 +16,7 @@ export type ResolvedPowerShell = { readonly path: string; readonly edition: Powe
 
 export class PowerShellNotFoundError extends ToolExecutionError {
   constructor() {
-    super('PowerShell was not found: neither pwsh.exe nor powershell.exe is on PATH or in its usual folder');
+    super('PowerShell was not found: neither pwsh.exe nor powershell.exe is on PATH or in its usual folder', { workspaceUnchanged: true });
     this.name = 'PowerShellNotFoundError';
   }
 }
@@ -25,7 +26,8 @@ const DESKTOP_FILE = 'powershell.exe';
 const STORE_FOLDER = 'windowsapps';
 const STORE_PACKAGE_PREFIX = 'microsoft.powershell';
 
-const envValue = (env: PowerShellPorts['env'], name: string): string | undefined => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+const envValue = (env: PowerShellPorts['env'], name: string): string | undefined =>
+  Object.entries(childEnvironmentOn('win32', env)).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
 
 const isDrivedAbsolute = (folder: string): boolean => {
   if (!path.win32.isAbsolute(folder)) return false;
@@ -71,15 +73,23 @@ const accepted = (candidate: string, answer: PowerShellProbe, place: PowerShellP
 
 const editionOf = (candidate: string): PowerShellEdition => (path.win32.basename(candidate).toLowerCase() === CORE_FILE ? 'core' : 'desktop');
 
+const probedOrAbsent = async (probe: PowerShellPorts['probe'], candidate: string): Promise<PowerShellProbe> => {
+  try {
+    return await probe(candidate);
+  } catch {
+    return 'absent';
+  }
+};
+
 export const resolvePowerShell = async (ports: PowerShellPorts, place: PowerShellPlace): Promise<ResolvedPowerShell> => {
   for (const candidate of candidatesOf(ports.env)) {
-    if (accepted(candidate, await ports.probe(candidate), place)) return { path: candidate, edition: editionOf(candidate) };
+    if (accepted(candidate, await probedOrAbsent(ports.probe, candidate), place)) return { path: candidate, edition: editionOf(candidate) };
   }
   throw new PowerShellNotFoundError();
 };
 
 export const powerShellProbeOn =
-  (files: Pick<FileSystem, 'lstat' | 'realpath'>): PowerShellPorts['probe'] =>
+  (files: Pick<FileSystem, 'lstat' | 'realpath' | 'stat'>): PowerShellPorts['probe'] =>
   async (file) => {
     let stats: Awaited<ReturnType<FileSystem['lstat']>>;
     try {
@@ -88,11 +98,13 @@ export const powerShellProbeOn =
       return 'absent';
     }
     if (stats.isSymbolicLink()) {
+      let target: string;
       try {
-        return { kind: 'link', target: await files.realpath(file) };
+        target = await files.realpath(file);
       } catch {
         return { kind: 'link' };
       }
+      return (await files.stat(file)).isFile() ? { kind: 'link', target } : 'absent';
     }
     return stats.isFile() ? { kind: 'file' } : 'absent';
   };

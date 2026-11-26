@@ -98,7 +98,7 @@ export type ToolContext = ReconcileContext & {
   markerSettle?: MarkerSettle;
   spawnMarker?(): Promise<SpawnMarker>;
   sandbox: Sandbox;
-  shell: CommandShell;
+  shell(): Promise<CommandShell>;
   sandboxPolicy: SandboxPolicy;
   network?: NetworkScope;
   outboundNetwork: OutboundNetwork;
@@ -236,7 +236,7 @@ export const startsProcesses = (tool: AnyTool): boolean => tool.sideEffect === '
 
 export { policyNameOf } from '@momonga/policy';
 
-export type ToolPlace = { readonly sandbox: Sandbox; readonly shell: CommandShell };
+export type ToolPlace = { readonly sandbox: Sandbox; shell(): Promise<CommandShell> };
 
 export type ToolSlot = { readonly sandbox: Sandbox; shell(): Promise<CommandShell> };
 

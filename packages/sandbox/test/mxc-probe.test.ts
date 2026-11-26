@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandOptions, CommandResult, CommandRunner } from '@momonga/foundation';
+import type { CommandResult, BoundedCommandRunner } from '@momonga/foundation';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, createTempDir, waitForFile } from '@momonga/testkit';
-import { MXC_PROBE_OUTPUT_MAX_CHARS, mxcProbeResultOf, probeMxc } from '../src/mxc-probe.ts';
+import { MXC_PROBE_OUTPUT_MAX_CHARS, MXC_PROBE_TIMEOUT_MS, mxcProbeResultOf, probeMxc } from '../src/mxc-probe.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -116,8 +116,8 @@ describe('the answer of wxc-exec --probe', () => {
 describe('probeMxc with an injected runner', () => {
   it('(⑩A) runs the program once with exactly --probe under the signal of the caller', async () => {
     const signal = neverAborted();
-    const calls: Array<{ file: string; args: readonly string[]; options: CommandOptions }> = [];
-    const run: CommandRunner = async (file, args, options) => {
+    const calls: Array<{ file: string; args: readonly string[]; options: Parameters<BoundedCommandRunner>[2] }> = [];
+    const run: BoundedCommandRunner = async (file, args, options) => {
       calls.push({ file, args, options });
       return answered(0, USABLE_ANSWER);
     };
@@ -126,7 +126,12 @@ describe('probeMxc with an injected runner', () => {
     expect(calls[0]?.file).toBe('C:\\cache\\mxc-executor-ab\\wxc-exec.exe');
     expect(calls[0]?.args).toStrictEqual(['--probe']);
     expect(calls[0]?.options.signal).toBe(signal);
-    expect(calls[0]?.options.timeoutMs).toBeUndefined();
+    expect(calls[0]?.options.timeoutMs).toBe(MXC_PROBE_TIMEOUT_MS);
+  });
+
+  it('(R2) is not usable, naming the 5 second bound, when the runner reports that the probe timed out', async () => {
+    const run: BoundedCommandRunner = async (_file, _args, options) => ({ timedOut: true, timeoutMs: options.timeoutMs, stdout: '', stderr: '' });
+    expect(await probeMxc('/x', { signal: neverAborted(), run })).toStrictEqual({ usable: false, reason: 'the Windows sandbox did not answer within 5 seconds' });
   });
 
   it('(⑩A) maps the answer of the runner through the probe table', async () => {
@@ -136,7 +141,7 @@ describe('probeMxc with an injected runner', () => {
   it('(㊱l) rethrows the reason of the signal when the caller aborts, and gives no result', async () => {
     const controller = new AbortController();
     const reason = new Error('the runtime is stopping');
-    const run: CommandRunner = (_file, _args, options) =>
+    const run: BoundedCommandRunner = (_file, _args, options) =>
       new Promise((_resolve, reject) => {
         options.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
         controller.abort(reason);
@@ -145,7 +150,7 @@ describe('probeMxc with an injected runner', () => {
   });
 
   it('says the program could not be run, with the message of the error, when the runner fails for another reason', async () => {
-    const run: CommandRunner = async () => {
+    const run: BoundedCommandRunner = async () => {
       throw new Error('spawn C:\\cache\\wxc-exec.exe EACCES');
     };
     expect(await probeMxc('C:\\cache\\wxc-exec.exe', { signal: neverAborted(), run })).toStrictEqual({ usable: false, reason: `${NOT_RUN}spawn C:\\cache\\wxc-exec.exe EACCES` });
@@ -154,7 +159,7 @@ describe('probeMxc with an injected runner', () => {
   it('cuts the message of the error one character over the bound to exactly the bound, and keeps a message at the bound whole', async () => {
     const atBound = 'm'.repeat(MXC_PROBE_OUTPUT_MAX_CHARS);
     const failing =
-      (message: string): CommandRunner =>
+      (message: string): BoundedCommandRunner =>
       async () => {
         throw new Error(message);
       };
@@ -163,7 +168,7 @@ describe('probeMxc with an injected runner', () => {
   });
 
   it('says the program could not be run when the keeper refuses to start it', async () => {
-    const run: CommandRunner = async () => {
+    const run: BoundedCommandRunner = async () => {
       throw new Error('the command was not started: the keeper refused (Windows error 5)');
     };
     expect(await probeMxc('C:\\x.exe', { signal: neverAborted(), run })).toStrictEqual({ usable: false, reason: `${NOT_RUN}the command was not started: the keeper refused (Windows error 5)` });

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { ensureMomongaDirs, momongaLayout, momongaPaths, nodeFileSystem } from '@momonga/foundation';
-import type { CommandOptions, CommandResult, CommandRunner, FileSystem, MomongaPaths } from '@momonga/foundation';
+import type { CommandResult, BoundedCommandRunner, FileSystem, MomongaPaths } from '@momonga/foundation';
 import { childProtectionFor, nodeFilesystemPort } from '@momonga/sandbox';
 import type { CommandShell, MxcFilesystemPort, Sandbox } from '@momonga/sandbox';
 import { createTempDir, removeTempDir, testKernelLock } from '@momonga/testkit';
@@ -33,7 +33,7 @@ export type MxcAvailability = { usable: true; executable: () => string } | { usa
 
 export type MxcProbeOnce = () => Promise<MxcAvailability>;
 
-export type MxcProbeOnceInput = { executable?: () => Promise<() => string>; signal: AbortSignal; run?: CommandRunner };
+export type MxcProbeOnceInput = { executable?: () => Promise<() => string>; signal: AbortSignal; run?: BoundedCommandRunner };
 
 export type SandboxSlotParts = { readonly sandbox: Sandbox; shellOf(env: Readonly<Record<string, string | undefined>>): Promise<CommandShell> | CommandShell };
 
@@ -43,12 +43,12 @@ export type WindowsSandboxOf = (kind: 'none' | 'mxc' | 'seatbelt' | 'bubblewrap'
 
 export type RecordedRun = { file: string; args: readonly string[]; signal: AbortSignal | undefined };
 
-export const recordingRunner = (answer: (file: string) => CommandResult | Promise<CommandResult>): { run: CommandRunner; runs: RecordedRun[] } => {
+export const recordingRunner = (answer: (file: string) => CommandResult | Promise<CommandResult>): { run: BoundedCommandRunner; runs: RecordedRun[] } => {
   const runs: RecordedRun[] = [];
-  const run = (async (file: string, args: readonly string[], options?: CommandOptions) => {
+  const run = (async (file: string, args: readonly string[], options?: Parameters<BoundedCommandRunner>[2]) => {
     runs.push({ file, args, signal: options?.signal });
     return answer(file);
-  }) as CommandRunner;
+  }) as BoundedCommandRunner;
   return { run, runs };
 };
 

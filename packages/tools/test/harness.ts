@@ -176,7 +176,7 @@ export const makeHarness = (options: HarnessOptions = {}) => {
     env: { LANG: 'C' },
     session,
     sandbox: fakeSandbox,
-    shell: await hostBashShell(nodeShellHost(), process.env),
+    shell: async () => hostBashShell(nodeShellHost(), process.env),
     deadlineAt: clock.now() + 600_000,
     outputFit: charFit(options.outputLimitChars ?? DEFAULT_OUTPUT_LIMIT_CHARS),
     reconcileFit: charFit(options.outputLimitChars ?? DEFAULT_OUTPUT_LIMIT_CHARS),

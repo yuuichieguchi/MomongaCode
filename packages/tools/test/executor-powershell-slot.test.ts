@@ -34,7 +34,7 @@ const namedHooks = (matcher: string, verdict: PreToolHookVerdict | undefined, po
 const confinedPlace = () => {
   const powershellShell = fakeShell('powershell-shell');
   const counting = slotOf(labelledSandbox('mxc', 'powershell'), powershellShell);
-  return { ...counting, powershellShell, extra: { sandbox: labelledSandbox('none', 'bound'), shell: fakeShell('bound-shell'), powershell: counting.slot } };
+  return { ...counting, powershellShell, extra: { sandbox: labelledSandbox('none', 'bound'), shell: async () => fakeShell('bound-shell'), powershell: counting.slot } };
 };
 
 describe('hooks see the powershell-slot tool by its policy name (㉔B)', () => {
@@ -189,7 +189,7 @@ describe('one place per call, resolved once (plan §1, P1)', () => {
     const place = confinedPlace();
     const boundShell = fakeShell('bound-shell');
     const rules = [ruleFor(harness.layout)('allow', ALLOW_RULE)];
-    const [outcome] = await harness.executor.runBatch(await harness.input(await toolSetOf(execTool('Bash', commandSubject(), record)), [call('c1', 'Bash')], { ...place.extra, sandbox: labelledSandbox('seatbelt', 'bound'), shell: boundShell, rules }));
+    const [outcome] = await harness.executor.runBatch(await harness.input(await toolSetOf(execTool('Bash', commandSubject(), record)), [call('c1', 'Bash')], { ...place.extra, sandbox: labelledSandbox('seatbelt', 'bound'), shell: async () => boundShell, rules }));
     expect(outcome).toMatchObject({ kind: 'result', result: { status: 'completed' } });
     expect(record.ran.map((entry) => [entry.label, entry.kind, entry.shell === boundShell])).toEqual([['bound', 'seatbelt', true]]);
   });
@@ -285,7 +285,7 @@ describe('the Bash builtin and its powershell-slot copy spawn in the sandbox Bac
           tmpDir,
           sandboxPolicy: await policyFor({ layout: harness.layout, tmpDir }),
           sandbox: recordingSandbox('none', 'bound', spawned),
-          shell: markedShell('/fake/bound'),
+          shell: async () => markedShell('/fake/bound'),
           powershell: slot.slot,
           rules: [ruleFor(harness.layout)('allow', 'Bash(true)')],
         };

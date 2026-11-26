@@ -56,7 +56,7 @@ export const powerShellToolFor = (offer: BuiltinToolOffer): AnyTool => {
     ...powerShellDescriptionOf(slot),
     parameters: { workdir: { type: 'string', description: WORKDIR_SENTENCE, concise: WORKDIR_SENTENCE } },
     gateFacts: async (_input, _ctx, call) => {
-      const part = commandSyntaxPartOf(call.context.shell);
+      const part = commandSyntaxPartOf(await call.context.shell?.());
       if (part === undefined) throw new Error(MISSING_EDITION);
       return part;
     },

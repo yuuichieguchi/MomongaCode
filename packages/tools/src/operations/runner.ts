@@ -395,8 +395,11 @@ const prePushLine = (hook: PrePushHook, scope: Scope, remoteSha: string): string
 
 type HookLaunch = { readonly argv: readonly string[]; readonly env: Record<string, string> };
 
-const hookLaunchOf = async (deps: Pick<OperationDeps, 'platform'>, ctx: ToolContext, env: Record<string, string>, program: string, operands: readonly string[]): Promise<HookLaunch> =>
-  deps.platform === 'win32' ? { argv: await ctx.shell.argvOf('"$0" "$@"', env, [program, ...operands]), env: ctx.shell.envOf(env) } : { argv: [program, ...operands], env };
+const hookLaunchOf = async (deps: Pick<OperationDeps, 'platform'>, ctx: ToolContext, env: Record<string, string>, program: string, operands: readonly string[]): Promise<HookLaunch> => {
+  if (deps.platform !== 'win32') return { argv: [program, ...operands], env };
+  const shell = await ctx.shell();
+  return { argv: await shell.argvOf('"$0" "$@"', env, [program, ...operands]), env: shell.envOf(env) };
+};
 
 const runPrePushHook = async (runtime: Runtime, hook: PrePushHook, ctx: ToolContext, scope: Scope, repoRoot: string): Promise<string | undefined> => {
   const step = { cwd: repoRoot, env: gitEnvironment(ctx.env, { mode: 'local' }), signal: ctx.signal, network: 'none' as const, context: ctx, effect: false };

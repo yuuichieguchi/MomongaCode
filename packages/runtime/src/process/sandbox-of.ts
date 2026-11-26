@@ -2,7 +2,7 @@ import path from 'node:path';
 import { ConfigError, SANDBOX_LAUNCHERS_LOOKED_FOR } from '@momonga/config';
 import type { ResolvedSettings } from '@momonga/config';
 import { helperCommandLine, nodeFileSystem, ruleEnforcementOf, settledOrAborted } from '@momonga/foundation';
-import type { ChildProtection, CommandRunner, FileSystem, HelperSelf, KernelLockMechanism, MomongaPaths } from '@momonga/foundation';
+import type { ChildProtection, BoundedCommandRunner, FileSystem, HelperSelf, KernelLockMechanism, MomongaPaths } from '@momonga/foundation';
 import {
   DEFAULT_BWRAP_PATH,
   DEFAULT_SANDBOX_EXEC_PATH,
@@ -41,7 +41,7 @@ const mxcRefusal = (reason: string, settingsFile: string): ConfigError => new Co
 
 export type MxcAvailability = { usable: true; executable: () => string } | { usable: false; reason: string };
 
-export type MxcProbeOnceInput = { executable?: () => Promise<() => string>; signal: AbortSignal; run?: CommandRunner };
+export type MxcProbeOnceInput = { executable?: () => Promise<() => string>; signal: AbortSignal; run?: BoundedCommandRunner };
 
 const mxcAvailabilityOf = async ({ executable, signal, run }: MxcProbeOnceInput): Promise<MxcAvailability> => {
   if (executable === undefined) return { usable: false, reason: MXC_UNAVAILABLE_REASON };
@@ -78,13 +78,13 @@ export type SandboxOfHost = {
   socketGuard?: () => Promise<string>;
   helperSelf?: HelperSelf;
   mxcProbe?: () => Promise<MxcAvailability>;
-  powerShellFiles?: Pick<FileSystem, 'lstat' | 'realpath'>;
+  powerShellFiles?: Pick<FileSystem, 'lstat' | 'realpath' | 'stat'>;
   mxcFilesystem?: MxcFilesystemPort;
 };
 
 export type BoundSandbox = { readonly sandbox: Sandbox; shellOf(env: Readonly<Record<string, string | undefined>>): Promise<CommandShell>; readonly powershell?: SandboxSlot };
 
-type PowerShellFiles = Pick<FileSystem, 'lstat' | 'realpath'>;
+type PowerShellFiles = Pick<FileSystem, 'lstat' | 'realpath' | 'stat'>;
 
 const powerShellSlotOf = (files: PowerShellFiles, sandbox: Sandbox, place: PowerShellPlace): SandboxSlot => ({
   sandbox,

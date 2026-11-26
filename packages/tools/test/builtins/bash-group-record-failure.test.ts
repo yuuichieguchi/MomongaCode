@@ -51,7 +51,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('B
       signal: new AbortController().signal,
       deadlineAt: Number.MAX_SAFE_INTEGER,
       clock: makeClock(),
-      shell: await hostBashShell(nodeShellHost(), process.env),
+      shell: async () => hostBashShell(nodeShellHost(), process.env),
       shellHost: nodeShellHost(),
       random: systemRandom,
       session: { cwd: layout.project },

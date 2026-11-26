@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { HOST_FLAVOUR, JsonDepthError, createOwnedDirectory, hostPaths, nodeFileSystem, parseOutsideJson, settledOrAborted, systemRandom } from '@momonga/foundation';
+import { HOST_FLAVOUR, JsonDepthError, childEnvironmentOn, createOwnedDirectory, hostPaths, nodeFileSystem, parseOutsideJson, settledOrAborted, systemRandom } from '@momonga/foundation';
 import type { Awaitable, KernelLockMechanism, OwnedDirectory, PathFlavour, ProcessGroupPort, Random, Timing } from '@momonga/foundation';
 import { nodeFilesystemPort } from './bubblewrap.ts';
 import { attemptAll, throwAll } from './every-step.ts';
@@ -97,7 +97,7 @@ export type MxcSandboxOptions = {
 export const mxcArgumentsOf = (configFile: string): string[] => ['--config', configFile];
 
 export const mxcEnvironmentOf = (env: Readonly<Record<string, string>>, tmpDir: string): Record<string, string> => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name]) => !TEMPORARY_VARIABLES.has(name.toUpperCase()))),
+  ...Object.fromEntries(Object.entries(childEnvironmentOn('win32', env)).filter(([name]) => !TEMPORARY_VARIABLES.has(name.toUpperCase()))),
   TEMP: tmpDir,
   TMP: tmpDir,
 });

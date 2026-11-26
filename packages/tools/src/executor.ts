@@ -109,7 +109,7 @@ type BatchCore = BatchCallbacks & {
 export type ExecutionBatchInput = BatchCore & {
   rules: PermissionRule[];
   sandbox: Sandbox;
-  shell: CommandShell;
+  shell(): Promise<CommandShell>;
   powershell?: ToolSlot;
   sandboxPolicy: SandboxPolicy;
   ripgrep: RipgrepLocator;
@@ -436,7 +436,8 @@ const displayContextOf = (batch: BatchCore): DisplayContext => ({ cwd: batch.ses
 const placeOf = async (batch: ExecutionBatchInput, tool: AnyTool): Promise<ToolPlace> => {
   if (tool.sandboxSlot !== 'powershell') return { sandbox: batch.sandbox, shell: batch.shell };
   if (batch.powershell === undefined) throw new Error(`${tool.name} runs in the powershell sandbox slot, which this batch does not have`);
-  return { sandbox: batch.powershell.sandbox, shell: await batch.powershell.shell() };
+  const resolved = await batch.powershell.shell();
+  return { ...batch.powershell, shell: async () => resolved };
 };
 
 const subjectOfTool = async (tool: AnyTool, input: unknown, batch: BatchCore, probe: () => ProbeContext): Promise<{ subject: PermissionSubject; facts?: GateFacts }> => {
@@ -533,6 +534,12 @@ const failedOutcome = (callId: string, output: string): ResultOutcome => ({
   callId,
   kind: 'result',
   result: { status: 'failed', output },
+});
+
+const notStartedOutcome = (callId: string, output: string): ResultOutcome => ({
+  callId,
+  kind: 'result',
+  result: { status: 'failed', output, workspaceUnchanged: true },
 });
 
 const deniedOutcome = (callId: string, denial: PermissionDenial): ResultOutcome => ({
@@ -1045,6 +1052,10 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     let facts: GateFacts | undefined;
     try {
       place = await placeOf(batch, tool);
+    } catch (error) {
+      return outcome((recovered === undefined ? notStartedOutcome : failedOutcome)(call.callId, describeThrown(tool.name, error)));
+    }
+    try {
       ({ subject, facts } = await subjectOfTool(tool, input, batch, () => probeContextOf(batch, key, place)));
     } catch (error) {
       return outcome(failedOutcome(call.callId, describeThrown(tool.name, error)));

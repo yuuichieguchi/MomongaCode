@@ -131,11 +131,8 @@ export const walkArea = async (entries: readonly RuleEntry[], areas: readonly st
     if (visited.has(key)) return;
     visited.add(key);
     for (const child of await once.children(directory)) {
-      if (await port.isSymbolicLink(child.path)) {
-        links.push(child.path);
-        continue;
-      }
       if (child.kind === 'directory') await visit(child.path);
+      else if (child.kind === 'other' && (await port.isSymbolicLink(child.path))) links.push(child.path);
     }
   };
   for (const area of areas) if ((await port.kindOf(area)) === 'directory') await visit(area);

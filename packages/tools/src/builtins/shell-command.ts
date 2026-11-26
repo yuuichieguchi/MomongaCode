@@ -124,7 +124,8 @@ const movedText = (jobId: string, timeoutMs: number): string =>
 const startBackgroundJob = async (input: ShellCommandInput, folder: () => string, ctx: ToolContext, spawnRefusalOf: ShellCommandSpec<ShellCommandInput>['spawnRefusalOf']): Promise<ToolResult> => {
   const jobs = requireJobs(ctx);
   const timeout = backgroundTimeoutOf(input, ctx.limits.bash);
-  const argv = await ctx.shell.argvOf(input.command, ctx.env);
+  const shell = await ctx.shell();
+  const argv = await shell.argvOf(input.command, ctx.env);
   const network = await openGrantedNetwork(ctx);
   let jobId: string;
   try {
@@ -140,7 +141,7 @@ const startBackgroundJob = async (input: ShellCommandInput, folder: () => string
           {
             argv,
             cwd: folder(),
-            env: ctx.shell.envOf(bashEnvOf(network.env)),
+            env: shell.envOf(bashEnvOf(network.env)),
             markerFile,
             ...(ctx.tmpDir === undefined ? {} : { tmpDir: ctx.tmpDir }),
           },
@@ -288,6 +289,7 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
         return await started;
       }
       const timeout = foregroundTimeoutOf(input, ctx.limits.bash);
+      const shell = await ctx.shell();
       const { file: marker, fd: markerFd, mode: markerMode, settle } = await requireSpawnMarker(ctx, spec.name);
       const foreground = spec.foregroundOf(input, ctx);
       const network = await openGrantedNetwork(ctx);
@@ -295,9 +297,9 @@ export const shellCommandToolFor = <I extends ShellCommandInput>(spec: ShellComm
       try {
         child = await ctx.sandbox.spawn(
           {
-            argv: await ctx.shell.argvOf(foreground.script, ctx.env),
+            argv: await shell.argvOf(foreground.script, ctx.env),
             cwd: spec.folderOf(input, ctx),
-            env: ctx.shell.envOf(bashEnvOf(network.env)),
+            env: shell.envOf(bashEnvOf(network.env)),
             markerFile: marker,
             ...(ctx.tmpDir === undefined ? {} : { tmpDir: ctx.tmpDir }),
           },

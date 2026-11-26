@@ -258,7 +258,7 @@ describe('the pre-push hook of a repository', () => {
       hookArgvs.push([...argv]);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
-    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform: 'win32' }), PUSH, { ...contextFor(world.work, world.env), shell } as CallContext);
+    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform: 'win32' }), PUSH, { ...contextFor(world.work, world.env), shell: async () => shell } as CallContext);
     await parts.execute(await parts.prepare());
     expect(hookArgvs).toHaveLength(1);
     expect(hookArgvs[0]?.slice(0, 3)).toEqual(['/fake/sh', '-c', '"$0" "$@"']);
@@ -301,7 +301,7 @@ describe('the pre-push hook of a repository', () => {
       hookEnvironments.push(options.env);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
-    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform }), PUSH, { ...contextFor(world.work, world.env), shell } as CallContext);
+    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform }), PUSH, { ...contextFor(world.work, world.env), shell: async () => shell } as CallContext);
     await parts.execute(await parts.prepare());
     expect(hookEnvironments).toHaveLength(1);
     if (throughShell) {

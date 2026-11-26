@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigError } from '@momonga/config';
 import { ensureMomongaDirs, momongaPaths } from '@momonga/foundation';
-import type { CommandResult, CommandRunner, LayoutLocks, MomongaPaths } from '@momonga/foundation';
+import type { CommandResult, LayoutLocks, MomongaPaths } from '@momonga/foundation';
 import { workspaceCommandSandbox } from '@momonga/runtime';
 import { childProtectionFor } from '@momonga/sandbox';
 import { createTempDir, removeTempDir } from '@momonga/testkit';
@@ -43,7 +43,7 @@ const oracle = async ({ platform, setting, answer, sandboxExecPath }: OracleCase
     return () => FAKE_EXECUTOR;
   };
   await ensureMomongaDirs(momongaPaths(home, process.platform, env));
-  const input = { home, platform: process.platform, env, signal: new AbortController().signal, sandbox: setting, network: 'deny' as const, warn: (text: string) => warnings.push(text), credentialNaming: NO_DECLARED_CREDENTIALS, mxcExecutor, mxcProbeRunner: run as CommandRunner };
+  const input = { home, platform: process.platform, env, signal: new AbortController().signal, sandbox: setting, network: 'deny' as const, warn: (text: string) => warnings.push(text), credentialNaming: NO_DECLARED_CREDENTIALS, mxcExecutor, mxcProbeRunner: run };
   const built = await failureOf(workspaceCommandSandbox(input as Parameters<typeof workspaceCommandSandbox>[0], onHostPlatform(platform, home, sandboxExecPath)));
   return { built, warnings, runs, sources, paths: momongaPaths(home, process.platform, env), home };
 };

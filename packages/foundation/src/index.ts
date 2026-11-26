@@ -447,6 +447,7 @@ export type {
   KeptGroup,
   KeptLaunch,
 } from './platform/windows-keeper.ts';
+export { childEnvironmentOn } from './platform/child-environment.ts';
 export { WindowsCommandLineError, windowsCommandLineOf } from './platform/windows-command-line.ts';
 export { createNodeKeeperHost, hostCheckedWindowsKeeper, provideWindowsKeeper } from './platform/windows-keeper-host.ts';
 export type { KeeperPreparation } from './platform/windows-keeper-host.ts';
