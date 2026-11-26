@@ -2,7 +2,8 @@ import type { CommandSyntax } from '@momonga/foundation';
 import type { CommandSpecs } from './command-specs.ts';
 import { analyzeCommand, looseRedirectTargets, readPathsOfAnalysis, unanalysedPartOf, unanalysedSegmentOf } from './shell.ts';
 import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts';
-import { barewordOf, continuesAfterLeadingQuote } from './powershell-words.ts';
+import { barewordOf, continuesAfterLeadingQuote, leadingQuotedPartOf, powerShellQuoteOf } from './powershell-words.ts';
+import type { PowerShellQuote } from './powershell-words.ts';
 import type { Target } from './targets.ts';
 
 export type { CommandReading, Joint, Word } from './shell.ts';
@@ -61,28 +62,28 @@ export const unanalysedPartOfSource = (source: CommandSource, specs?: CommandSpe
 const POWERSHELL_REDIRECT_OPERATOR = />>?\s*/g;
 const WORD_END = /[\s;&|<>(){}]/;
 const SINGLE_QUOTE = "'";
-const DOUBLE_QUOTE = '"';
 const BACKTICK = '`';
 const ARRAY_SEPARATOR = ',';
 
 const redirectWordAt = (command: string, start: number): { word: string; array: boolean } => {
   let array = false;
-  let quote: string | null = null;
+  let quote: PowerShellQuote | null = null;
   let index = start;
   while (index < command.length) {
     const character = command.charAt(index);
+    const quoteHere = powerShellQuoteOf(character);
     if (character === BACKTICK && quote !== SINGLE_QUOTE) index += 2;
     else if (quote === null && WORD_END.test(character)) break;
     else if (quote === null && character === ARRAY_SEPARATOR) {
       array = true;
       index += 1;
     }
-    else if (quote === null && (character === SINGLE_QUOTE || character === DOUBLE_QUOTE)) {
-      quote = character;
+    else if (quote === null && quoteHere !== null) {
+      quote = quoteHere;
       index += 1;
-    } else if (quote !== null && character === quote && command.charAt(index + 1) === quote) index += 2;
+    } else if (quote !== null && quoteHere === quote && powerShellQuoteOf(command.charAt(index + 1)) === quote) index += 2;
     else {
-      if (character === quote) quote = null;
+      if (quoteHere === quote) quote = null;
       index += 1;
     }
   }
@@ -92,9 +93,11 @@ const redirectWordAt = (command: string, start: number): { word: string; array: 
 const powerShellLooseRedirectTargets = (command: string, syntax: CommandSyntax): string[] =>
   Array.from(command.matchAll(POWERSHELL_REDIRECT_OPERATOR)).flatMap((match) => {
     const { word, array } = redirectWordAt(command, match.index + match[0].length);
-    if (word === '' || array || continuesAfterLeadingQuote(word)) return [];
-    const decoded = barewordOf(word, syntax === 'powershell-core' ? 'core' : 'desktop');
-    return decoded.literal ? [decoded.value] : [];
+    if (word === '' || array) return [];
+    const edition = syntax === 'powershell-core' ? 'core' : 'desktop';
+    const forms = continuesAfterLeadingQuote(word) ? [leadingQuotedPartOf(word), word] : [word];
+    const decoded = forms.map((form) => barewordOf(form, edition));
+    return decoded.every((each) => each.literal) ? decoded.map((each) => each.value) : [];
   });
 
 export const looseRedirectsOf = (source: CommandSource): { targets: string[]; writes: boolean; reads: boolean } => ({

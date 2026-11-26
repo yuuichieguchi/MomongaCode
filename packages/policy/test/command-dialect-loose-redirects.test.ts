@@ -23,7 +23,6 @@ const DECODED_ROWS: ReadonlyArray<readonly [command: string, targets: readonly s
   ['echo hi --% > .e`nv', ['.e\nv']],
   ['echo hi --% > C:\\x\\.e"n"v', ['C:\\x\\.env']],
   ['echo hi --% > "a$b"', []],
-  ["echo hi --% > 'a'b", []],
 ];
 
 const COMMA_ROWS: ReadonlyArray<readonly [command: string, targets: readonly string[]]> = [
@@ -32,6 +31,18 @@ const COMMA_ROWS: ReadonlyArray<readonly [command: string, targets: readonly str
   ['echo hi --% >a,b', []],
   ['echo hi --% > "a,b"', ['a,b']],
   ["echo hi --% > 'C:\\x\\a,b'", ['C:\\x\\a,b']],
+];
+
+const GLUED_AFTER_QUOTE_ROWS: ReadonlyArray<readonly [tag: string, command: string, targets: readonly string[]]> = [
+  ['(S1)', "x > '.git/config'y", ['.git/config', '.git/configy']],
+  ['(S1)', 'x > ".env"z', ['.env', '.envz']],
+  ['(R3e ⑮B ㊱a) (S1)', "echo hi --% > 'a'b", ['a', 'ab']],
+];
+
+const TYPOGRAPHIC_QUOTE_ROWS: ReadonlyArray<readonly [command: string, targets: readonly string[]]> = [
+  ['x > “.git/config”', ['.git/config']],
+  ['x > ‘.env’', ['.env']],
+  ['x > ‘it’’s’', ["it's"]],
 ];
 
 const BASH_ROWS: ReadonlyArray<readonly [command: string, targets: readonly string[]]> = [
@@ -59,6 +70,20 @@ describe('(R3e ⑮B ㊱a) the redirect targets of a command that cannot be read'
 
   it.each(POWERSHELL.flatMap((syntax) => COMMA_ROWS.map(([command, targets]) => [syntax, command, targets] as const)))(
     '(R3e ⑮B ㊱a) a redirect target with an unquoted comma is an array, as the reader reads it: no target; under %s %j are %j',
+    (syntax, command, targets) => {
+      expect(looseRedirectsOf({ command, syntax }).targets).toEqual(targets);
+    },
+  );
+
+  it.each(POWERSHELL.flatMap((syntax) => GLUED_AFTER_QUOTE_ROWS.map(([tag, command, targets]) => [tag, syntax, command, targets] as const)))(
+    '%s under %s %j are candidates %j: PowerShell ends an argument that starts with a quote at its closing quote, so both the leading quoted part and the whole word are targets',
+    (_tag, syntax, command, targets) => {
+      expect(looseRedirectsOf({ command, syntax }).targets).toEqual(expect.arrayContaining([...targets]));
+    },
+  );
+
+  it.each(POWERSHELL.flatMap((syntax) => TYPOGRAPHIC_QUOTE_ROWS.map(([command, targets]) => [syntax, command, targets] as const)))(
+    '(S2) under %s %j are %j: PowerShell reads typographic quotes as quotes',
     (syntax, command, targets) => {
       expect(looseRedirectsOf({ command, syntax }).targets).toEqual(targets);
     },

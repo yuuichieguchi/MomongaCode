@@ -86,6 +86,7 @@ const END_OF_PARAMETERS = '--';
 const ARRAY_SEPARATOR = ',';
 const DOT_SOURCE = '.';
 const STATEMENT_NODES: ReadonlySet<string> = new Set(['pipeline', 'pipeline_chain']);
+const SINGLE_BARE_WORD = /^[^\s;|&<>(){},'"\u2018-\u201e]+$/;
 const PIPELINE_ELEMENTS: ReadonlySet<string> = new Set(['command', 'redirections']);
 const BEFORE_BINDING = 0.5;
 const DEFERRING: ReadonlySet<string> = new Set(['function_statement', 'script_block_expression', 'trap_statement']);
@@ -565,7 +566,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       const host = identity !== null && PAYLOAD_HOSTS.has(identity);
       const payload = host ? readPayload(identity, built, frame) : null;
       const unreadable = host && payload === null;
-      segments.push({ text: built.written === null ? slice(node).trim() : `${built.written.name}${command.slice(built.written.end, node.end)}`.trim(), words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
+      segments.push({ text: built.written === null || !SINGLE_BARE_WORD.test(built.written.name) ? slice(node).trim() : `${built.written.name}${command.slice(built.written.end, node.end)}`.trim(), words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
       for (const target of built.redirects) propose(at, 'redirect', target, true, frame);
       if (!built.nameIsStatic || (nameWord !== undefined && LOCATION_FUNCTIONS.has(nameWord.value.toLowerCase())) || (identity !== null && (LOCATION_COMMANDS.has(identity) || identity.endsWith(SCRIPT_SUFFIX)))) markMoved(frame);
       if (unreadable && identity === INVOKE_EXPRESSION) markMoved(frame);

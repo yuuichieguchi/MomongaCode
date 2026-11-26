@@ -188,6 +188,38 @@ describe('(R3e ⑮B ㊱a) the redirect target of an unreadable PowerShell comman
   it.each(crossed(['echo hi --% > "~/.ssh/authorized_keys"', "echo hi --% > '~/.ssh/authorized_keys'"]))('(R3e ⑮B ㊱a) under %s %j is decided as the unquoted target is, in bypassPermissions', async (syntax, command) => {
     expect(await decidedAs(command, syntax, 'bypassPermissions', [])).toEqual(await decidedAs('echo hi --% > ~/.ssh/authorized_keys', syntax, 'bypassPermissions', []));
   });
+
+  const SECRET_WRITE_DENY = (): Picked => ({
+    kind: 'deny',
+    source: 'protected',
+    denial: 'mode',
+    reason: `writing to ${path.join(home, '.ssh', 'authorized_keys')} is denied in every permission mode: it is inside ~/.ssh, a secret location`,
+  });
+
+  const QUOTED_ABSOLUTE_FORMS: ReadonlyArray<readonly [tag: string, form: string]> = [
+    ['(S1)', "echo hi --% > '<path>'y"],
+    ['(S2)', 'echo x > “<path>”'],
+    ['(S2)', 'echo x > ‘<path>’'],
+  ];
+
+  it.each(BOTH.flatMap((syntax) => QUOTED_ABSOLUTE_FORMS.map(([tag, form]) => [tag, syntax, form] as const)))('%s under %s %j with the absolute ~/.ssh/authorized_keys path is the secret-location deny in manual, auto and bypassPermissions', async (_tag, syntax, form) => {
+    const command = form.replace('<path>', path.join(home, '.ssh', 'authorized_keys'));
+    for (const mode of MODES) {
+      expect({ mode, decision: await decidedAs(command, syntax, mode, []) }).toEqual({ mode, decision: SECRET_WRITE_DENY() });
+    }
+  });
+
+  it.each(BOTH.flatMap((syntax) => QUOTED_ABSOLUTE_FORMS.map(([tag, form]) => [tag, syntax, form] as const)))('%s under %s %j with the absolute path of protected.txt is the protected ask in manual, auto and bypassPermissions', async (_tag, syntax, form) => {
+    const command = form.replace('<path>', path.join(project, 'protected.txt'));
+    for (const mode of MODES) {
+      expect({ mode, decision: await decidedAs(command, syntax, mode, [], guarded) }).toEqual({ mode, decision: PROTECTED_ASK() });
+    }
+  });
+
+  it.each(BOTH)('(S1 ㉗A) under %s "echo hi --% > protected.txt" keeps no relative target of an unreadable command, so it is the ordinary unreadable ask in manual and the bypassPermissions allow', async (syntax) => {
+    expect(await decidedAs('echo hi --% > protected.txt', syntax, 'manual', [], guarded)).toEqual({ kind: 'ask', source: 'mode', reason: 'shell commands require approval' });
+    expect(await decidedAs('echo hi --% > protected.txt', syntax, 'bypassPermissions', [], guarded)).toEqual({ kind: 'allow', source: 'mode', reason: 'bypassPermissions mode allows everything not explicitly denied' });
+  });
 });
 
 describe('(R3c ⑮B ㉗A) a moving or unreadable statement redirecting into a protected file carries the protected finding', () => {

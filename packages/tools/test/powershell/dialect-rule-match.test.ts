@@ -275,6 +275,14 @@ describe('design G.2 rows kept in stage 5b', () => {
     await expectDenied('Bash(rm*)', "& 'rm' x", syntax);
   });
 
+  it.each(BOTH)("(S3) under %s allow Bash(git push:*) does not cover \"& 'git push' origin\": it runs one command named git push", async (syntax) => {
+    await expectNotCovered(['Bash(git push:*)'], "& 'git push' origin", syntax);
+  });
+
+  it.each(BOTH)("(S3) under %s deny Bash(git push:*) does not deny \"& 'git push' origin\": it runs one command named git push", async (syntax) => {
+    await expectNotMatched('Bash(git push:*)', "& 'git push' origin", syntax);
+  });
+
   it.each(crossed(BOTH, [['ls.exe x'], ['C:\\tools\\ls x'], ['C:\\tools\\ls.exe x']] as const))('(⑭B) (㊱p) under %s glob deny Bash(get-childitem*) does not match %j: a name with .exe or a path names the program, never the alias', async (syntax, command) => {
     await expectNotMatched('Bash(get-childitem*)', command, syntax);
   });

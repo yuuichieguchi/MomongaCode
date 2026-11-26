@@ -18,7 +18,7 @@ const NAMES: readonly Row[] = [
   ['(R10a ⑭B)', '&git push', [seg('git push', [w('git'), w('push')])]],
   ['(R10a ⑭B)', "&'git' push", [seg('git push', [w('git'), w('push')])]],
   ['(R10a ⑭B)', '& "git" push', [seg('git push', [w('git'), w('push')])]],
-  ['(R10a ⑭B)', "& 'C:\\Program Files\\Git\\bin\\git.exe' push", [seg('C:\\Program Files\\Git\\bin\\git.exe push', [w('c:/program files/git/bin/git'), w('push')])]],
+  ['(R10a ⑭B) (S3)', "& 'C:\\Program Files\\Git\\bin\\git.exe' push", [seg("& 'C:\\Program Files\\Git\\bin\\git.exe' push", [w('c:/program files/git/bin/git'), w('push')])]],
   ['(⑭B) (㊱p)', '.\\build.ps1 -Fast', [seg('.\\build.ps1 -Fast', [w('./build.ps1'), w('-Fast')])]],
   ['(⑭B)', 'C:\\tools\\x.exe a', [seg('C:\\tools\\x.exe a', [w('c:/tools/x'), w('a')])]],
   ['(R10a ⑭B) (㊱p)', '. .\\script.ps1', [seg('.\\script.ps1', [w('./script.ps1')])]],
