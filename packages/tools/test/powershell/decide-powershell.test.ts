@@ -286,6 +286,21 @@ describe('M1-M4: under a mandate a PowerShell command is decided as today', () =
     await expectRow(command, syntax, [], { asking: outside(undefined), bypass: bypassAllow }, { mandate: true });
   });
 
+  it.each(crossed([['iex $x'], ['cmd /c "git push"'], ['pwsh -EncodedCommand AAAA']] as const))('(4) M4 under %s %j with no rule under a mandate is outside the mandate and denied', async (syntax, command) => {
+    await expectRow(command, syntax, [], { asking: outside(undefined), bypass: bypassAllow }, { mandate: true });
+  });
+
+  it.each(crossed([['iex $x'], ['cmd /c "git push"'], ['pwsh -EncodedCommand AAAA']] as const))('(4) M3 under %s %j with no rule under a mandate with superseded forms and covered programs is outside the mandate and denied', async (syntax, command) => {
+    await expectRow(command, syntax, [], { asking: outside(undefined), bypass: bypassAllow }, { mandate: true, supersededForms: FORMS, coveredPrograms: COVERED_GIT });
+  });
+
+  it.each(BOTH)('(4) M3 under %s "echo (", whose syntax cannot be read, under a mandate with superseded forms asks only a person', async (syntax) => {
+    const asked: Picked = { kind: 'ask', source: 'operation', humanOnly: true, reason: 'this run has a mandate, and the command could be a form that a dedicated operation replaces (git): the whole command is not one that is known to only read, so a person decides' };
+    for (const mode of ASKING_MODES) {
+      expect(pick(await decideWith('echo (', syntax, mode, [], { mandate: true, supersededForms: FORMS }))).toEqual(canonical(asked));
+    }
+  });
+
   it.each(BOTH)('(policy 3) MandateContract: under %s the network open ask of the analysed "Get-ChildItem" with no rule under a mandate is the mandate deny; bypass allows it', async (syntax) => {
     const extra: Extra = { mandate: true, network: 'open', sandboxNetwork: 'ask' };
     for (const mode of ASKING_MODES) {
