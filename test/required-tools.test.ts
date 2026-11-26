@@ -4,7 +4,7 @@ import { RIPGREP_TARGETS, ripgrepCacheDir } from '../scripts/ripgrep-release.ts'
 import { SEA_TARGETS, archiveNameOf, nodeArchiveCacheDir } from '../scripts/node-runtime.ts';
 import { TEST_SETUP_COMMAND } from '../scripts/fetch-tla.ts';
 import { MXC_TARGETS, mxcCacheDir } from '../scripts/mxc-release.ts';
-import { BUN_VERSION, REQUIRED_TOOLS, checkRequiredTools, missingToolsOf, requires } from './support/required-tools.ts';
+import { BUN_VERSION, REQUIRED_TOOLS, checkRequiredTools, isOnPath, missingToolsOf, requires } from './support/required-tools.ts';
 import type { ToolHost } from './support/required-tools.ts';
 
 type DigestAlgorithm = 'sha256' | 'sha512';
@@ -105,5 +105,35 @@ describe('the required tools of a run', () => {
   it('names one preparation command for everything a run can fetch, and a system install for the rest', () => {
     const fetched = REQUIRED_TOOLS.filter((tool) => tool.setup === TEST_SETUP_COMMAND).map((tool) => tool.name);
     expect(fetched).toEqual(expect.arrayContaining(['bun', 'tla2tools.jar', ...Object.values(RIPGREP_TARGETS).map((row) => row.archiveName), ...SANDBOX_FILES.map((pinned) => pinned.name)]));
+  });
+  it('finds a program on a Windows PATH under each PATHEXT extension, as Windows does, and only under its bare name elsewhere', () => {
+    const zigExe = 'C:\\tools\\zig\\zig.exe';
+    const windowsEnv = { PATH: 'C:\\Windows;C:\\tools\\zig', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    expect(isOnPath('zig', { platform: 'win32', env: windowsEnv, exists: (file) => file === zigExe })).toBe(true);
+    expect(isOnPath('zig', { platform: 'win32', env: { PATH: windowsEnv.PATH }, exists: (file) => file === zigExe })).toBe(true);
+    expect(isOnPath('zig', { platform: 'win32', env: windowsEnv, exists: () => false })).toBe(false);
+    expect(isOnPath('zig', { platform: 'linux', env: { PATH: '/usr/bin:/opt/zig' }, exists: (file) => file === '/opt/zig/zig.exe' })).toBe(false);
+    expect(isOnPath('zig', { platform: 'linux', env: { PATH: '/usr/bin:/opt/zig' }, exists: (file) => file === '/opt/zig/zig' })).toBe(true);
+  });
+
+  it('asks a Windows run for nothing project-wide: zig and the MXC tarball are asked for by the Windows host tests that use them', () => {
+    const nothing: ToolHost = { ...everythingPresent('win32', 'x64'), exists: () => false, digestOf: () => undefined, onPath: () => false };
+    for (const project of ['unit', 'e2e', 'packaging', 'calibration'] as const) expect(namesOf(project, nothing)).toEqual([]);
+    expect(() => requires('zig', everythingPresent('win32', 'x64'))).not.toThrow();
+    for (const pinned of SANDBOX_FILES) {
+      expect(() => requires(pinned.name, nothing)).toThrow(`${pinned.name} is required on win32 and is missing or unusable at ${pinned.file}; run: ${TEST_SETUP_COMMAND}`);
+      expect(() => requires(pinned.name, everythingPresent('win32', 'x64'))).not.toThrow();
+    }
+  });
+
+  it('refuses a Windows host test without zig with the standard sentence, and finds zig.exe through PATHEXT', () => {
+    expect(() => requires('zig', { ...everythingPresent('win32', 'x64'), onPath: () => false })).toThrow(/^zig is required on win32 and is missing or unusable at zig on PATH; run: install zig \(https:\/\/ziglang\.org\/download\/\) and put it on PATH/);
+    const zigExe = 'C:\\tools\\zig\\zig.exe';
+    const host: ToolHost = { ...everythingPresent('win32', 'x64'), onPath: (program) => isOnPath(program, { platform: 'win32', env: { PATH: 'C:\\tools\\zig' }, exists: (file) => file === zigExe }) };
+    expect(() => requires('zig', host)).not.toThrow();
+  });
+
+  it('keeps asking a POSIX run that builds the single executables for zig', () => {
+    expect(() => requires('zig', { ...everythingPresent('darwin'), onPath: () => false })).toThrow(/^zig is required on darwin/);
   });
 });

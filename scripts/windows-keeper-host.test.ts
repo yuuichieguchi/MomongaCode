@@ -12,6 +12,7 @@ import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
 import { WINDOWS_KEEPER_SOURCE, compileWindowsProgram } from './windows-keeper.ts';
+import { requires } from '../test/support/required-tools.ts';
 import { pollUntil, TEST_CHILD_UNPROTECTED } from '@momonga/testkit';
 
 const ZIG_TARGET = 'x86_64-windows-gnu';
@@ -42,6 +43,10 @@ const isAlive = (pid: number): boolean => {
 };
 
 describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () => {
+  beforeAll(() => {
+    requires('zig');
+  });
+
   let root = '';
   let keeper = '';
   let probe = '';

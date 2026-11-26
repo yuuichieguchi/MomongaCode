@@ -1,5 +1,7 @@
 import { spawnSync } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
+import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TestContext } from 'vitest';
@@ -11,12 +13,14 @@ import { powerShellProbeOn, powerShellShellOf } from '@momonga/tools';
 import { pollUntil, testKernelLock } from '@momonga/testkit';
 import { mxcArgumentsOf, mxcContainerIdOf, mxcEnvironmentOf } from '../packages/sandbox/src/mxc.ts';
 import { repoRoot } from './bundle.ts';
-import { buildMxcAssets } from './mxc-release.ts';
+import { MXC_TARGETS, buildMxcAssets } from './mxc-release.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
 import { WINDOWS_KEEPER_SOURCE, compileWindowsProgram } from './windows-keeper.ts';
+import { requires } from '../test/support/required-tools.ts';
 
 const ZIG_TARGET = 'x86_64-windows-gnu';
+const MXC_SDK_TARBALL = MXC_TARGETS['win-x64']?.tarballName ?? 'the win-x64 MXC SDK tarball';
 const WAIT_MS = 60_000;
 const ROW_TIMEOUT_MS = 300_000;
 const STARTUP_RUNS = 10;
@@ -43,7 +47,36 @@ const linesOf = (text: string): string[] => text.split(/\r?\n/).filter((line) =>
 
 const quoted = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
+type CountingListener = { readonly port: number; readonly connections: () => number; readonly close: () => Promise<void> };
+
+const countingLoopbackListener = async (): Promise<CountingListener> => {
+  let accepted = 0;
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    accepted += 1;
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.destroy();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const { port } = server.address() as AddressInfo;
+  const close = (): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      for (const socket of sockets) socket.destroy();
+      server.close((error) => (error === undefined ? resolve() : reject(error)));
+    });
+  return { port, connections: () => accepted, close };
+};
+
 describe.runIf(process.platform === 'win32')('MXC on a Windows host', () => {
+  beforeAll(() => {
+    requires('zig');
+    requires(MXC_SDK_TARBALL);
+  });
+
   let root = '';
   let wxc = '';
   let keeper = '';
@@ -197,8 +230,14 @@ describe.runIf(process.platform === 'win32')('MXC on a Windows host', () => {
       const temporary = await runInside('[Console]::Out.WriteLine($env:TEMP); [Console]::Out.WriteLine($env:TMP)');
       expect(temporary.code).toBe(0);
       expect(linesOf(temporary.stdout)).toEqual([sessionTmp, sessionTmp]);
-      const network = await runInside("Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri 'https://example.com/' | Out-Null");
-      expect(network.code).not.toBe(0);
+      const listener = await countingLoopbackListener();
+      try {
+        const network = await runInside(`Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${listener.port}/' | Out-Null`);
+        expect(network.code).not.toBe(0);
+        expect(listener.connections()).toBe(0);
+      } finally {
+        await listener.close();
+      }
     },
     ROW_TIMEOUT_MS,
   );
