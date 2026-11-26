@@ -19,6 +19,7 @@ export type {
   NeedsInputOutcome,
   ReleaseTarget,
   ResultOutcome,
+  RuntimeGuardVerdict,
   ToolCall,
   ToolExecutor,
   ToolExecutorOptions,

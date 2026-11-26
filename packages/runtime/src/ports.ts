@@ -10,9 +10,18 @@ import type {
   HeaderRole,
   HooksSettings,
   InspectorMemoryRetrievalTrace,
+  ResolvedSecuritySettings,
+  SkillPolicySpec,
   StreamEvent,
+  VigilTraceCondition,
 } from '@momonga/protocol';
 import type { MemoryView, ModelQuote, PermissionMode, RuleVerdict, TargetAnswers } from '@momonga/protocol';
+
+export type SkillVerificationEntry = {
+  readonly name: string;
+  readonly policy?: SkillPolicySpec;
+  readonly policyError?: string;
+};
 import type { GatewayListing, GatewayModel } from './gateway-client.ts';
 import type { AgentSet, ChildRuns } from '@momonga/agents';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
@@ -57,9 +66,14 @@ export type SettingsPort = {
   context(session: Session, signal: AbortSignal): Promise<ResolvedContextSettings>;
   tools(session: Session, signal: AbortSignal): Promise<ResolvedToolsSettings>;
   output?(session: Session, signal: AbortSignal): Promise<ResolvedOutputSettings>;
+  security?(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<{
+    security: ResolvedSecuritySettings;
+    skillPolicies: Readonly<Record<string, SkillPolicySpec>>;
+    tracePolicies: readonly VigilTraceCondition[];
+  }>;
   autoModeClassifier(): string | undefined;
   appendRule(session: Session, entry: AppendedRule, signal: AbortSignal): Promise<void>;
-  trusted(session: Session, signal: AbortSignal): Promise<boolean>;
+  trusted(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<boolean>;
   approvedProjectAgents(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<Pick<ReadonlySet<string>, 'has'>>;
 };
 
@@ -73,7 +87,7 @@ export type UserInputPort = {
 };
 
 export type SkillsPort = {
-  load(session: Session, signal: AbortSignal): Promise<SkillSet>;
+  load(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<SkillSet>;
 };
 
 export type RecallCapacity = { capabilities: Capabilities; memoryShare?: number | undefined };
@@ -145,6 +159,11 @@ export type RuleVerifyRequest = {
   enforcement: RuleEnforcement;
   secrets: readonly string[];
   mandateChecks?: OperationCatalogueFacts;
+  vigilChecks?: {
+    skills?: readonly SkillVerificationEntry[];
+    tracePolicies?: readonly VigilTraceCondition[];
+    security?: ResolvedSecuritySettings;
+  };
   unixSockets: UnixSocketPolicy;
 };
 

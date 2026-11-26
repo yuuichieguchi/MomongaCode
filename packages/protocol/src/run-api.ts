@@ -46,6 +46,7 @@ import type { ImageMediaType, InboxDelivery, InboxRowView, MessageAttachment, Us
 import type { ReflectionJobView } from './memory.ts';
 import { UNPRICED_CODES } from './token-anatomy.ts';
 import type { BilledDetail, NewBilledDetail, TokenAnatomy, UnpricedCode } from './token-anatomy.ts';
+import { SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES } from './skill-policy.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -350,6 +351,41 @@ const jobView = closed(
 const skillView = closed(
   { name: string, description: string, scope: enumOf(SKILL_SCOPES), location: string },
   ['name', 'description', 'scope', 'location'],
+);
+
+const vigilTraceConditionSchema: JsonSchema = {
+  oneOf: [
+    closed({ kind: constant('forbid_flow'), from: string, to: string, id: string, reason: string }, ['kind', 'from', 'to']),
+    closed({ kind: constant('never_after'), trigger: string, forbid: string, id: string, reason: string }, ['kind', 'trigger', 'forbid']),
+    closed({ kind: constant('require_before'), action: string, required: string, id: string, reason: string }, ['kind', 'action', 'required']),
+  ],
+};
+
+const skillPolicySchema: JsonSchema = closed(
+  {
+    tools: { type: 'array', items: string },
+    deny: { type: 'array', items: string },
+    paths: closed({ read: { type: 'array', items: string }, write: { type: 'array', items: string } }, []),
+    network: enumOf(SKILL_POLICY_NETWORK_MODES),
+    trace: { type: 'array', items: vigilTraceConditionSchema },
+  },
+  [],
+);
+
+const skillInspectEntrySchema: JsonSchema = closed(
+  {
+    name: string,
+    description: string,
+    scope: enumOf(SKILL_SCOPES),
+    location: string,
+    hasPolicy: boolean,
+    policy: skillPolicySchema,
+    settingsPolicy: skillPolicySchema,
+    warnings: { type: 'array', items: string },
+    policyError: string,
+    narrowingNotes: { type: 'array', items: string },
+  },
+  ['name', 'description', 'scope', 'location', 'hasPolicy', 'warnings', 'narrowingNotes'],
 );
 
 const agentView: JsonSchema = {
@@ -1791,6 +1827,17 @@ export const RUN_API_SCHEMAS = {
   ToolResultPage: root(closed({ text: string, offset: nonNegativeInteger, next: nullable(nonNegativeInteger), totalBytes: nonNegativeInteger }, ['text', 'offset', 'next', 'totalBytes'])),
   ChildRunsResponse: root(closed({ runs: { type: 'array', items: runView } }, ['runs'])),
   SkillsResponse: root(closed({ skills: { type: 'array', items: skillView }, warnings: { type: 'array', items: string } }, ['skills', 'warnings'])),
+  SkillsInspectResponse: root(
+    closed(
+      {
+        project: string,
+        security: closed({ vigil: boolean, skillGuard: enumOf(SKILL_GUARD_MODES) }, ['vigil', 'skillGuard']),
+        tracePolicies: { type: 'array', items: vigilTraceConditionSchema },
+        skills: { type: 'array', items: skillInspectEntrySchema },
+      },
+      ['project', 'security', 'tracePolicies', 'skills'],
+    ),
+  ),
   AgentsResponse: root(closed({ agents: { type: 'array', items: agentView }, warnings: { type: 'array', items: string } }, ['agents', 'warnings'])),
   RunTrace: root(
     closed(

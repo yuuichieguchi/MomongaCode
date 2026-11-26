@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { defineProductSchema, mcpConnectTimeoutProblem, stopValueProblem, transportUrlMessage, transportUrlProblem, isRecord } from '@momonga/foundation';
 import type { ProductValidator, SandboxNetworkSetting, StopValueName } from '@momonga/foundation';
-import type { AnthropicApiVersion, CapabilitiesCore, ManagedEndpointForm, DialectDefinition, HooksSettings, ImageCapability, ImageTokenModel, OutputBoundField, OutputFormatterName, ReasoningEffort, TargetAnswers, TargetBilling, PermissionMode } from '@momonga/protocol';
+import type { AnthropicApiVersion, CapabilitiesCore, ManagedEndpointForm, DialectDefinition, HooksSettings, ImageCapability, ImageTokenModel, OutputBoundField, OutputFormatterName, ReasoningEffort, SecuritySettings, SkillPolicySpec, TargetAnswers, TargetBilling, PermissionMode, VigilTraceCondition } from '@momonga/protocol';
 import { OPERATION_RULE_TOOLS, priceTableProblem } from '@momonga/protocol';
 import { ConfigError } from './config-error.ts';
 import { escapePointerSegment } from './json-file.ts';
@@ -518,6 +518,9 @@ export type Settings = {
   context?: ContextSettings;
   tools?: ToolsSettings;
   output?: OutputSettings;
+  security?: SecuritySettings;
+  skillPolicies?: Record<string, SkillPolicySpec>;
+  tracePolicies?: VigilTraceCondition[];
 };
 
 export type TuiTheme = (typeof TUI_THEMES)[number];

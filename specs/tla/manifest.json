@@ -2318,7 +2318,8 @@
         "      takeUserSnapshot, userSnapshot and loadSessionSettings of the",
         "      settings composition or the settings port it hands the worker:",
         "      the claim packages/runtime/src/worker/claim-runner.ts (context, verification)",
-        "      the steps packages/runtime/src/worker/tool-step.ts (appendRule, hooks, tools, trusted)",
+        "      the steps packages/runtime/src/worker/tool-step.ts (appendRule, hooks, security, tools, trusted)",
+        "      the skills packages/runtime/src/worker/skill-admission.ts (rules)",
         "      packages/runtime/src/worker/context-step.ts (trusted)",
         "      packages/runtime/src/worker/hook-step.ts (hooks, tools)",
         "      packages/runtime/src/worker/verification-step.ts (tools)",
@@ -2595,6 +2596,20 @@
       ],
       "header": [
         "Model of PoEM execution ledger integrity gating at completion and reflection."
+      ]
+    },
+    {
+      "module": "VigilSkillGuard",
+      "abstractions": [
+        "tool sequence and taint/secret state transitions are abstracted to monotonic booleans over a finite run",
+        "path globbing and rule compilation are abstracted to userDenied vs guardEnabled boolean gates"
+      ],
+      "notProved": [
+        "Z3 SMT string/glob decision replay equivalence (checked separately by packages/verify)",
+        "OS sandbox kernel confinement of arbitrary child processes"
+      ],
+      "header": [
+        "Model of VIGIL trace-contract enforcement, SkillGuard dynamic reachability confinement on tainted runs, and monotonic narrowing over user deny rules."
       ]
     }
   ],
@@ -11914,6 +11929,35 @@
       "measuredCpuSeconds": 1.37,
       "budgetCpuSeconds": 6,
       "identity": "d10f2445503c908b45c70fdabcdce175f7919249c2a36788a1820c39d80c2b86"
+    },
+    {
+      "config": "VigilSkillGuard",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 72,
+      "measuredSeconds": 0.68,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 0.82,
+      "budgetCpuSeconds": 5,
+      "identity": "bc9696f676be7f1a38e79357f65cf4adc4dd38fc99f7eb0541fdb830ad2d6956"
+    },
+    {
+      "config": "VigilSkillGuard.ignoreGuard",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoTaintedSecretExfiltration",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 57,
+      "measuredSeconds": 0.66,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 0.75,
+      "budgetCpuSeconds": 5,
+      "identity": "db792a972f14dc9a50adbbcc50eaaf37079698c7cb60b9ad2393336298961b46"
     }
   ]
 }

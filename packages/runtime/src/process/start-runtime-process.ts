@@ -815,10 +815,16 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         sessionReadSettings: settingsComposition.sessionReadSettings,
         autoModeKey: settingsComposition.autoModeKey,
         skills: skillsPort,
+        securitySettings: (cwd: string, requestSignal: AbortSignal) => settingsComposition.settings.security!({ cwd }, requestSignal),
         agents: agentsPort,
         permissionRules: (session, requestSignal) => permissionRulesFor({ store, settings: settingsComposition.settings, clock, home: canonicalHome }, session, requestSignal),
         gatewayStanding: supervisedGatewayStanding(fixedSocket(own.sockets.supervisor)),
-        policyVerification: folderPolicyVerification({ ...verificationSources, mandates: async (requestSignal) => (await settingsComposition.userSnapshot(requestSignal)).settings.mandates }),
+        policyVerification: folderPolicyVerification({
+          ...verificationSources,
+          mandates: async (requestSignal) => (await settingsComposition.userSnapshot(requestSignal)).settings.mandates,
+          security: (cwd: string, requestSignal: AbortSignal) => settingsComposition.settings.security!({ cwd }, requestSignal),
+          skills: (cwd: string, requestSignal: AbortSignal) => skillsPort.load({ cwd }, requestSignal),
+        }),
         mandateVerification,
         userInput: createUserInputPort({
           childLaunch,

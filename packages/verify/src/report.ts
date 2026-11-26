@@ -3,7 +3,7 @@ import type { PermissionMode, RuleNote, RuleVerdictPhase } from '@momonga/protoc
 import type { UnixSocketPolicy } from '@momonga/foundation';
 import type { Witness } from './decision-model.ts';
 
-export const PROPERTY_IDS = ['deny-precedence', 'secret-reach', 'rule-consistency', 'bash-admission', 'superseded-forms', 'mandate-holds'] as const;
+export const PROPERTY_IDS = ['deny-precedence', 'secret-reach', 'rule-consistency', 'bash-admission', 'superseded-forms', 'mandate-holds', 'vigil-contracts', 'skill-guard-reach'] as const;
 export type PropertyId = (typeof PROPERTY_IDS)[number];
 
 export type Replay =

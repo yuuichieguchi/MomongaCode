@@ -898,6 +898,8 @@ describe('every row of the settings screen shows the value the loader has in for
     mandates: [{ triage: { ask: ['Bash'], steps: 20 } }],
     projectChecks: [{ '/opt/fake/project': { commands: ['npm test'] } }],
     projectApprovals: [{ '/opt/fake/project': { hooks: [] } }],
+    skillPolicies: [{ deploy: { network: 'deny' } }],
+    tracePolicies: [[{ kind: 'forbid_flow', from: 'secret', to: 'network' }]],
     'operations.approval': [{ PullRequestMerge: 'always' }],
   };
 

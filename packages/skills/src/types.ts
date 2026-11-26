@@ -1,4 +1,4 @@
-import type { SkillScope } from '@momonga/protocol';
+import type { SkillPolicySpec, SkillScope } from '@momonga/protocol';
 import type { AnyTool } from '@momonga/tools';
 
 export type Skill = {
@@ -8,9 +8,12 @@ export type Skill = {
   location: string;
   directory: string;
   realDirectory: string;
+  policy?: SkillPolicySpec;
+  policyWarnings?: readonly string[];
+  policyError?: string;
 };
 
-export type SkillContent = { name: string; content: string };
+export type SkillContent = { name: string; content: string; policy?: SkillPolicySpec };
 
 export type SkillAdmission = { admitted: true } | { admitted: false; reason: string };
 

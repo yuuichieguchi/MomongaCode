@@ -10,7 +10,7 @@ import type { Awaitable, Clock, FileRuleProvenance, FileSystem, KernelLockMechan
 import { absoluteFrom, askedBy, createGlobDeadline, decide, fileRuleSpecsOf, globBudgetMs, prepareGlobs, settleGlobs, suggestAllowRule, suggestNetworkRule } from '@momonga/policy';
 import type { Decision, PermissionRule, PermissionSubject, PolicyHostFilesystem, PolicyTool, CoveredProgram, SupersededForm } from '@momonga/policy';
 import { MAX_RUN_TIMEOUT_MS, diffFieldsOf, permissionDeniedOutput } from '@momonga/protocol';
-import type { ApprovalBasis, ApprovalShown, ElicitationRequestView, PermissionDenial, PermissionMode, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
+import type { ApprovalBasis, ApprovalShown, ElicitationRequestView, PermissionDenial, PermissionDenialSource, PermissionMode, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import { SANDBOX_STOP_BOUND_MS, SandboxPolicyError, canonicalParentForm } from '@momonga/sandbox';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
@@ -65,6 +65,7 @@ type BatchCallbacks = {
   onLeaseLost?(): void;
   onOutcome?(outcome: ResultOutcome): void;
   onWarning?(message: string, toolKey: string): void;
+  onNotice?(notice: { level: 'warning' | 'info'; code: string; message: string }): void;
   toolUnavailable?(toolKey: string): boolean;
   traceparentFor?(callId: string): { traceparent: string; tracestate?: string } | undefined;
   onStarted?(callId: string, idemKey: string, basis: ApprovalBasis): void | Promise<void>;
@@ -76,6 +77,11 @@ export type BatchOutputFormatter = (input: {
   status: 'completed' | 'failed';
   tool: { name: string; kind: ToolKind };
 }) => { output: string; formatter: string; version: number; header: (handle: string) => string } | undefined;
+
+export type RuntimeGuardVerdict =
+  | { readonly kind: 'allow' }
+  | { readonly kind: 'deny'; readonly source: PermissionDenialSource; readonly reason: string; readonly notice?: { readonly level?: 'warning' | 'info'; readonly code: string; readonly message: string } }
+  | { readonly kind: 'ask'; readonly humanOnly: true; readonly reason: string; readonly notice?: { readonly level?: 'warning' | 'info'; readonly code: string; readonly message: string } };
 
 type BatchCore = BatchCallbacks & {
   calls: readonly ToolCall[];
@@ -96,6 +102,14 @@ type BatchCore = BatchCallbacks & {
   reconcileFit: OutputFit;
   hooks?: ToolHooks;
   classifier?: AutoClassifier;
+  runtimeGuard?(input: {
+    callId: string;
+    tool: AnyTool;
+    subject: PermissionSubject;
+    input: unknown;
+    cwd: string;
+    decision: Decision;
+  }): Promise<RuntimeGuardVerdict> | RuntimeGuardVerdict;
   onHalt?(reason: string, hookEvent: 'PreToolUse' | 'PostToolUse'): void;
   formatOutput?: BatchOutputFormatter;
   workTreeObserver?: WorkTreeObserver;
@@ -932,6 +946,21 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           : { kind: 'ask', source: 'mode', humanOnly: true, reason: NO_SANDBOX_REASON };
     }
     const { approval } = call;
+    if (batch.runtimeGuard !== undefined) {
+      const guard = await batch.runtimeGuard({ callId: call.callId, tool, subject, input, cwd, decision });
+      if (guard.kind === 'deny') {
+        if (guard.notice !== undefined) {
+          batch.onNotice?.({ level: guard.notice.level ?? 'warning', code: guard.notice.code, message: guard.notice.message });
+        }
+        return deniedOutcome(call.callId, { source: guard.source, reason: guard.reason });
+      }
+      if (guard.kind === 'ask') {
+        if (guard.notice !== undefined && approval === undefined) {
+          batch.onNotice?.({ level: guard.notice.level ?? 'warning', code: guard.notice.code, message: guard.notice.message });
+        }
+        decision = { kind: 'ask', source: 'rule', humanOnly: true, reason: guard.reason };
+      }
+    }
     if (decision.kind === 'ask') {
       const preconditionContext = preconditionContextOf(batch);
       let described: ApprovalDescription;
@@ -965,7 +994,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         }
         if (hooks !== undefined) rememberVerdict(key, verdict);
         const suggestedRule =
-          unsandboxedExec || decision.source === 'protected' || decision.source === 'hook' || decision.rule?.layer === 'governance'
+          unsandboxedExec || decision.humanOnly === true || decision.source === 'protected' || decision.source === 'hook' || decision.rule?.layer === 'governance'
             ? undefined
             : decision.network === true
               ? suggestNetworkRule(subject)

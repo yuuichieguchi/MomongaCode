@@ -13,6 +13,7 @@ import type { SkillLimits } from './constants.ts';
 import { attemptRead, describeUnreadable } from './file-system.ts';
 import type { SkillFileSystem } from './file-system.ts';
 import { parseSkillFile } from './frontmatter.ts';
+import { parseSkillPolicy } from './policy.ts';
 import type { Skill } from './types.ts';
 
 export type ScanRequest = { home: string; projectRoot: string; trusted: boolean };
@@ -132,6 +133,24 @@ const skillOf = async (
   if (realDirectory === undefined) {
     warnings.push(`Skill at ${location} was skipped: the directory disappeared while scanning`);
     return undefined;
+  }
+  const parsedPolicy = parseSkillPolicy(parsed.fields['policy']);
+  if (parsedPolicy.kind === 'invalid') {
+    warnings.push(`${location}: invalid policy frontmatter: ${parsedPolicy.reason}`);
+    return { name, description: trimmedDescription, scope, location, directory, realDirectory, policyError: parsedPolicy.reason };
+  }
+  if (parsedPolicy.kind === 'valid') {
+    for (const warning of parsedPolicy.warnings) warnings.push(`${location}: ${warning}`);
+    return {
+      name,
+      description: trimmedDescription,
+      scope,
+      location,
+      directory,
+      realDirectory,
+      policy: parsedPolicy.policy,
+      ...(parsedPolicy.warnings.length > 0 ? { policyWarnings: parsedPolicy.warnings } : {}),
+    };
   }
   return { name, description: trimmedDescription, scope, location, directory, realDirectory };
 };

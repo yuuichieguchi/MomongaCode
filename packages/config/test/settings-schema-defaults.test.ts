@@ -80,6 +80,8 @@ const DEFAULTS: readonly [string, unknown][] = [
   ['gateway.managedServerStopGraceMs', SHUTDOWN_SETTING_LIMITS.managedServerStopGraceMs.default],
   ['runtime.drainTimeoutMs', SHUTDOWN_SETTING_LIMITS.drainTimeoutMs.default],
   ['hooks.<name>.[].hooks.[].timeout', HOOK_DEFAULT_TIMEOUT_SECONDS.default],
+  ['security.vigil', true],
+  ['security.skillGuard', 'fractional'],
 ];
 
 const UNITS: readonly [string, string][] = [

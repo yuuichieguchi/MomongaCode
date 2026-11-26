@@ -13,7 +13,9 @@ import { verifyInThread } from './rule-verifier-thread-client.ts';
 import type { RuleSolverRecipe } from './rule-verifier-thread.ts';
 
 type VerifyModule = typeof import('@momonga/verify');
+type VerifyRequest = Parameters<VerifyModule['verifyPermissions']>[1];
 type RuleVerifyInput = Parameters<VerifyModule['ruleVerifyInputOf']>[0];
+type VigilExtras = Pick<VerifyRequest, 'skills' | 'tracePolicies' | 'security'>;
 
 export type RuleSolverHost = {
   solverVersion(): Promise<string>;
@@ -64,29 +66,39 @@ export const createRuleVerifier = ({ host, fs: policyFilesystem, paths, timers, 
       throw error;
     }
   };
-  const prepared = new WeakMap<object, UnixSocketPolicy>();
+  const prepared = new WeakMap<object, { readonly unixSockets: UnixSocketPolicy; readonly vigilChecks?: VigilExtras }>();
   const preparedInput = (input: VerdictSubject): RuleVerifyInput => {
     if (!prepared.has(input)) throw new Error('the rule verifier was given an input it did not prepare');
     return input as RuleVerifyInput;
   };
-  const socketsOf = (input: VerdictSubject): UnixSocketPolicy => {
-    const sockets = prepared.get(input);
-    if (sockets === undefined) throw new Error('the rule verifier was given an input it did not prepare');
-    return sockets;
+  const preparedExtrasOf = (input: VerdictSubject): { readonly unixSockets: UnixSocketPolicy; readonly vigilChecks?: VigilExtras } => {
+    const extras = prepared.get(input);
+    if (extras === undefined) throw new Error('the rule verifier was given an input it did not prepare');
+    return extras;
   };
   const report = async (input: VerdictSubject, signal: AbortSignal): Promise<RuleVerification> => {
     const request = preparedInput(input);
+    const extras = preparedExtrasOf(input);
     signal.throwIfAborted();
     const verifier = await host.loadVerifier();
     return verifyInThread(
       { code: host.threadCode ?? RULE_VERIFIER_THREAD_CODE, timers, startBoundMs },
-      { input: request, unixSockets: socketsOf(input), solver: await host.recipe(verifier), solverVersion: await host.solverVersion(), budgetMs, askedAtMs: clock.now(), platform: policyFilesystem.platform, bashPath: await foundBashPath() },
+      {
+        input: extras.vigilChecks === undefined ? request : ({ ...request, ...extras.vigilChecks } as RuleVerifyInput),
+        unixSockets: extras.unixSockets,
+        solver: await host.recipe(verifier),
+        solverVersion: await host.solverVersion(),
+        budgetMs,
+        askedAtMs: clock.now(),
+        platform: policyFilesystem.platform,
+        bashPath: await foundBashPath(),
+      },
       signal,
     );
   };
   return {
     solverVersion: host.solverVersion,
-    inputOf: async ({ secrets, mandateChecks, ...request }, signal) => {
+    inputOf: async ({ secrets, mandateChecks, vigilChecks, ...request }, signal) => {
       const verifier = await host.loadVerifier();
       const subject = verifier.ruleVerifyInputOf({
         ...request,
@@ -95,7 +107,10 @@ export const createRuleVerifier = ({ host, fs: policyFilesystem, paths, timers, 
         deniedLocations: verifier.secretLocationsOf(paths, []),
       });
       const input = mandateChecks === undefined ? subject : { ...subject, ...mandateChecks };
-      prepared.set(input, request.unixSockets);
+      prepared.set(input, {
+        unixSockets: request.unixSockets,
+        ...(vigilChecks === undefined ? {} : { vigilChecks }),
+      });
       return input;
     },
     needsVerdict: async (input) => (await host.loadVerifier()).needsVerdict(preparedInput(input)),

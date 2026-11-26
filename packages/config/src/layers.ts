@@ -92,6 +92,7 @@ const USER_ONLY_KEYS = [
   'runtime',
   'daemon',
   'autoMode',
+  'security',
 ] as const satisfies readonly (keyof Settings)[];
 
 export const USER_LAYER_ONLY_SETTINGS: readonly string[] = ['models', 'credentials', 'mcp', 'mcpServers', 'sandboxNetwork', ...USER_ONLY_KEYS];

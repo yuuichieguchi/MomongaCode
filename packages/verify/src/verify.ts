@@ -3,7 +3,7 @@ import { systemTiming } from '@momonga/foundation';
 import type { Clock, ProtectedSet, RuleEnforcement, SecretLocation } from '@momonga/foundation';
 import { askedBy, computeFileRules } from '@momonga/policy';
 import type { PermissionRule, PolicyHostFilesystem, SupersededForm } from '@momonga/policy';
-import type { PermissionMode, RuleVerdictPhase } from '@momonga/protocol';
+import type { PermissionMode, ResolvedSecuritySettings, RuleVerdictPhase, VigilTraceCondition } from '@momonga/protocol';
 import { startBudget } from './budget.ts';
 import type { BudgetTiming } from './budget.ts';
 import { alphabetFor } from './char-set.ts';
@@ -16,6 +16,8 @@ import { exitCodeOf } from './report.ts';
 import type { PropertyResult, VerificationReport } from './report.ts';
 import { createSmt } from './smt.ts';
 import type { Z3Api } from './smt.ts';
+import { verifyVigilAndSkillGuard } from './vigil-verify.ts';
+import type { SkillVerificationEntry } from './vigil-verify.ts';
 
 export type VerifyRequest = {
   rules: readonly PermissionRule[];
@@ -36,6 +38,9 @@ export type VerifyRequest = {
   supersededForms?: readonly SupersededForm[];
   alwaysOperations?: readonly string[];
   unixSockets: UnixSocketPolicy;
+  skills?: readonly SkillVerificationEntry[];
+  tracePolicies?: readonly VigilTraceCondition[];
+  security?: ResolvedSecuritySettings;
 };
 
 const STATIC_OUTSIDE_PROOF: readonly string[] = [
@@ -125,6 +130,23 @@ export const verifyPermissions = async (api: Z3Api, request: VerifyRequest): Pro
   }
   if (request.supersededForms !== undefined) results.push(checkSupersededForms(context, request.supersededForms));
   if (request.alwaysOperations !== undefined) results.push(checkMandateHolds(context, request.alwaysOperations));
+  if (request.skills !== undefined || request.tracePolicies !== undefined || request.security !== undefined) {
+    const startedAt = clock.now();
+    const remainingBudget = Math.max(200, Math.min(request.budgetMs, 5_000));
+    const vigilResults = await verifyVigilAndSkillGuard(api, {
+      rules,
+      ...(request.skills === undefined ? {} : { skills: request.skills }),
+      ...(request.tracePolicies === undefined ? {} : { tracePolicies: request.tracePolicies }),
+      ...(request.security === undefined ? {} : { security: request.security }),
+      budgetMs: remainingBudget,
+      signal: request.signal,
+    });
+    const elapsed = clock.now() - startedAt;
+    for (const entry of vigilResults) {
+      results.push(entry);
+      timings.push({ phase: entry.id, ms: elapsed });
+    }
+  }
   return {
     mode,
     ruleCount: rules.length,

@@ -1,4 +1,4 @@
-import { settingsLayerOfRule } from '@momonga/config';
+import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import { diffFieldsOf, termsOf } from '@momonga/protocol';
@@ -21,6 +21,7 @@ import type { HeldSession } from './known.ts';
 import { holdSandbox } from './held-sandbox.ts';
 import { laterVerdictNotice, mandateRefusal, policyRefusal, ruleVerdictFor, runRulesFor } from './rule-verdict.ts';
 import type { HeldSandbox } from './held-sandbox.ts';
+import { buildLiveTraceAndTaint, collectActiveSkillPolicies, createRuntimeGuard } from './vigil-guard.ts';
 
 export { REJECTED_OUTPUT } from './held-calls.ts';
 
@@ -319,6 +320,36 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
   const halt: { reason?: string; hookEvent?: string } = {};
   const formatOutput = batchFormatterOf(ctx);
   const offered = late ? undefined : offeredOfRequest(options.store, run.id, journal.state.lastSeq);
+  const trusted = await options.settings.trusted(session, ctx.control.signal);
+  const securityConfig = (await options.settings.security?.(session, ctx.control.signal)) ?? {
+    security: defaultSecuritySettings(),
+    skillPolicies: {},
+    tracePolicies: [],
+  };
+  const liveState = buildLiveTraceAndTaint({
+    store: options.store,
+    runId: run.id,
+    cwd: session.cwd,
+    roots: policy.roots,
+    home: options.home,
+    trusted,
+    platform: options.tools.shellHost.platform,
+  });
+  const activePolicies = collectActiveSkillPolicies({
+    activatedSkillNames: journal.state.activatedSkills.map((entry) => entry.name),
+    skills: ctx.skills,
+    settingsSkillPolicies: securityConfig.skillPolicies,
+  });
+  const runtimeGuard = createRuntimeGuard({
+    security: securityConfig.security,
+    activePolicies,
+    tracePolicies: securityConfig.tracePolicies,
+    liveState,
+    cwd: session.cwd,
+    roots: policy.roots,
+    home: options.home,
+    permissionMode: session.permissionMode,
+  });
   let outcomes: CallOutcome[];
   try {
     outcomes = await options.tools.executor.runBatch({
@@ -344,13 +375,15 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       sandboxPolicy: policy.sandboxPolicy,
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),
-      workTreeObserver: options.tools.workTreeObserver(session, await options.settings.trusted(session, ctx.control.signal), (await options.settings.verification(session, ctx.control.signal)).manifests),
+      workTreeObserver: options.tools.workTreeObserver(session, trusted, (await options.settings.verification(session, ctx.control.signal)).manifests),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,
       ...(toolHooks === undefined ? {} : { hooks: toolHooks }),
       ...(classifier === undefined ? {} : { classifier }),
       ...(formatOutput === undefined ? {} : { formatOutput }),
+      runtimeGuard,
+      onNotice: ({ level, code, message }) => journal.append([{ type: 'notice', level, code, message }]),
       onHalt: (reason, hookEvent) => {
         halt.reason = reason;
         halt.hookEvent = hookEvent;
