@@ -58,7 +58,16 @@ const printedPrompt = async (given: string | true, stdin: StandardInput, signal:
 
 const startsInteractiveSession = (program: Command, action: Command): boolean => action === program && action.opts<RootOptions>().print === undefined;
 
-const isBackgroundCheckExempt = (commandName: string): boolean => commandName.startsWith('__') || commandName === 'update';
+const isBackgroundCheckExempt = (action: Command): boolean => {
+  const name = action.name();
+  if (name.startsWith('__') || name === 'update') return true;
+  if (name === 'check' && action.parent?.name() === 'sandbox') return true;
+  if (name === 'verify' && action.parent?.name() === 'policy') {
+    const file = action.opts<{ file?: string[] }>().file;
+    if (Array.isArray(file) && file.length > 0) return true;
+  }
+  return false;
+};
 
 type RootOptions = {
   print?: string | true;
@@ -180,7 +189,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
 
   program.hook('preAction', async (_program, action) => {
     backgroundCheck = undefined;
-    if (options.embedded === true || isBackgroundCheckExempt(action.name())) return;
+    if (options.embedded === true || isBackgroundCheckExempt(action)) return;
     const wiring = await deps.update();
     try {
       if (!startsInteractiveSession(program, action)) {

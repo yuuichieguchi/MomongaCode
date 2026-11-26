@@ -6,6 +6,8 @@ import type { GroupKey, RunGroupKey } from '@momonga/reliability';
 import { GOVERNING_KINDS, MEMORY_KINDS, MEMORY_SCOPES, PERMISSION_MODES, REVIEW_LABELS, REVIEW_SAMPLE_SIZE } from '@momonga/protocol';
 import type { GoverningEnforcement, GoverningKind, MemoryKind, MemoryScope, PermissionMode } from '@momonga/protocol';
 import { pathsOf } from '../paths.ts';
+import { POLICY_FILE_FORMATS } from '../ports.ts';
+import type { PolicyFileFormat } from '../ports.ts';
 import type { ProgramDeps } from '../program-deps.ts';
 import { UsageError } from '../usage-error.ts';
 import { runAuthLogin, runAuthLogout, runAuthResetHost, runAuthResume, runAuthStatus, runModelsCatalog } from './auth-wiring.ts';
@@ -22,6 +24,7 @@ import { listJobs } from './jobs.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { policyVerify } from './policy.ts';
+import { sandboxCheck } from './sandbox.ts';
 import { DEFAULT_REPORT_DAYS, MAX_REPORT_DAYS, showReliability, showReliabilityVerification } from './reliability.ts';
 import { evaluateBench } from './bench.ts';
 import { reviewPermissions } from './review.ts';
@@ -736,13 +739,18 @@ const registerPolicy: CommandGroup = (program, deps) => {
     .addOption(new Option('--mode <mode>', 'the permission mode to check; the starting mode of the settings when omitted').choices(PERMISSION_MODES))
     .option('--secret <path>', 'a further secret location to keep out of reach; repeat for several', collect, [])
     .option('--mandate <name>', 'check the rules as a run under this mandate of the user settings would have them, and report an allow rule that admits a Bash form a dedicated operation replaces or names an operation that always needs a person')
-    .action(async (options: { json?: true; mode?: PermissionMode; secret: string[]; mandate?: string }) => {
+    .option('--file <path>', 'verify a standalone settings file offline without starting the daemon; repeat to merge layers', collect, [])
+    .addOption(new Option('--format <format>', 'format of --file input (auto detects settings-json or opencode-json)').choices(POLICY_FILE_FORMATS))
+    .action(async (options: { json?: true; mode?: PermissionMode; secret: string[]; mandate?: string; file: string[]; format?: PolicyFileFormat }) => {
+      const paths = options.file.length > 0 ? undefined : await pathsOf(deps.ports);
       deps.complete(
-        await policyVerify(deps.ports, await pathsOf(deps.ports), {
+        await policyVerify(deps.ports, paths, {
           json: options.json === true,
           secrets: options.secret,
           ...(options.mode === undefined ? {} : { mode: options.mode }),
           ...(options.mandate === undefined ? {} : { mandate: options.mandate }),
+          ...(options.file.length === 0 ? {} : { files: options.file }),
+          ...(options.format === undefined ? {} : { format: options.format }),
         }),
       );
     });
@@ -765,7 +773,18 @@ const registerRunTree: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerTrust, registerProjectCheck];
+const registerSandbox: CommandGroup = (program, deps) => {
+  const sandbox = program.command('sandbox').description('check the operating-system sandbox boundaries on this host');
+  sandbox
+    .command('check')
+    .description('run live boundary checks inside the operating-system sandbox without a model or daemon')
+    .option('--json', 'print the report as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await sandboxCheck(deps.ports, options.json === true));
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

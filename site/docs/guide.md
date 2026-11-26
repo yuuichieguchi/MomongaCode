@@ -21,12 +21,17 @@ Then add a model and run a first prompt, as [Getting Started](#3-getting-started
 
 ## 2. Why MomongaCode?
 
-MomongaCode focuses deeply on four engineering problems that decide whether a terminal coding agent stays accurate, clear, and affordable over long sessions:
+MomongaCode is built around formal verification and verifiable runtime guarantees that keep a terminal coding agent provably bounded, inspectable, and affordable over long sessions:
 
+- **Formal Verification & Verifiable Isolation**
 - **Adaptive Agent Memory & Context Orchestration**
 - **Agent Token Efficiency Engineering**
 - **Capability-Aware System Prompt Architecture**
 - **Output Clarity Engineering**
+
+### Formal Verification & Verifiable Isolation
+
+MomongaCode embeds a Z3 SMT solver, checks core state machines against 38 TLA+ specifications, and tests its own Seatbelt and bubblewrap boundaries live on the host. Every permission rule is verified against secret reachability and deny precedence with counterexamples replayed against the real decision function, while `momonga policy verify --file` checks standalone `settings.json` or `opencode.json` files offline and `momonga sandbox check` exercises five live isolation boundaries without a model or daemon. See [Formal verification](verification.md) for proved properties and TLA+ details.
 
 ### Adaptive Agent Memory & Context Orchestration
 
@@ -188,10 +193,10 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | `auto` | Classifier decides | Classifier decides | Hands-off work with classifier guardrails |
 | `bypassPermissions` | Auto-allowed | Auto-allowed | Isolated sandboxes only (deny rules still hold) |
 
-- **Policy verification.** Run `/policy verify` in the session or `momonga policy verify` from the shell to have the daemon formally check your folder's rules: ensuring no allow rule bypasses a deny rule, no rule exposes secret paths, and every rule is reachable. It reports what is proved and what is not, and lists redundant, shadowed, or unreachable rules as non-blocking notes. The verdict is stored with the folder's rules and reused by subsequent runs until a rule changes.
+- **Policy verification.** Run `/policy verify` in the session or `momonga policy verify` from the shell to have the daemon formally check your folder's rules: ensuring no allow rule bypasses a deny rule, no rule exposes secret paths, and every rule is reachable. Pass `--file <path>` (`--format auto|settings-json|opencode-json`) to verify standalone MomongaCode, Claude Code, or OpenCode policy files offline without starting the daemon or touching `~/.momonga`. It reports what is proved and what is not, and lists redundant, shadowed, or unreachable rules as non-blocking notes. The verdict is stored with the folder's rules and reused by subsequent runs until a rule changes.
 - **Verifiable completion.** Attach shell-command completion conditions that MomongaCode runs itself after the model finishes, inside the sandbox on macOS and Linux and outside it on Windows. A run reaches `COMPLETED` only if every required condition passes on the final workspace state; otherwise failures are sent back to the model, and stopping again without changes ends as `STOPPED` (`conditions_unmet`). Inspect results with `/report` or `momonga report` (see [Usage](#5-usage)).
 - **Auto mode.** By default, the session's model judges approvals in `auto` mode. Choose another classifier model with `/auto-mode` or `autoMode.classifier` in the user settings; `"inherit"` names the default explicitly. Evaluate how reliably a classifier model judges approvals with `/auto-mode check` or `momonga auto-mode`. Auto mode can only be made the start mode from user settings or CLI flags—never from project settings. See [Judging models](judging-models.md) for choice-only classifier setup.
-- **Sandbox.** `Bash` commands run inside Seatbelt on macOS and bubblewrap on Linux. On Windows, the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; `Bash` (Git Bash) runs without a sandbox and prompts before every command there. See [Windows](#windows-sandbox-and-powershell) below.
+- **Sandbox.** `Bash` commands run inside Seatbelt on macOS and bubblewrap on Linux, with a per-command egress proxy enforcing granted hosts and TLS SNI. Run `momonga sandbox check` (`--json`) to verify all five kernel and proxy boundaries live on the current host without a model or daemon; it checks the sandbox of `Bash`, so on Windows it reports that `Bash` has none. On Windows, the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; `Bash` (Git Bash) runs without a sandbox and prompts before every command there. See [Windows](#windows-sandbox-and-powershell) below.
 
 ### Memory, extensions & editor integration
 
