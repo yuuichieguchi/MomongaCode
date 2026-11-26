@@ -19,7 +19,21 @@ import type { PrefixEvent } from './prefix-events.ts';
 import { BILLING_CHANGE_REASONS } from './fallback-cause.ts';
 import type { FallbackCause, SpanFallbackCause } from './fallback-cause.ts';
 import { TARGET_BILLINGS } from './capabilities.ts';
-import { MEMORY_JUDGEMENT_OUTCOMES, MEMORY_KINDS, MEMORY_ORIGINS, MEMORY_SCOPES, MEMORY_STATES, MEMORY_STATUSES, REFLECTION_DROP_CAUSES, REFLECTION_JOB_STATES, VALIDITY_CLOSERS } from './memory.ts';
+import {
+  LEDGER_VERIFICATION_STATUSES,
+  MEMORY_AUTHORITIES,
+  MEMORY_JUDGEMENT_OUTCOMES,
+  MEMORY_KINDS,
+  MEMORY_ORIGINS,
+  MEMORY_SCOPES,
+  MEMORY_SEAL_STATUSES,
+  MEMORY_STATES,
+  MEMORY_STATUSES,
+  PROVENANCE_SEALS,
+  REFLECTION_DROP_CAUSES,
+  REFLECTION_JOB_STATES,
+  VALIDITY_CLOSERS,
+} from './memory.ts';
 import type { ChargeViewPurpose, SummaryFidelity, SummarySource } from './context-record.ts';
 import { AUTO_FIT_FAILED_BOUNDS, AUTO_FIT_MEASUREMENTS } from './auto-mode-gate.ts';
 import { CLASSIFIER_CONFIDENCES, CLASSIFIER_VERDICTS } from './auto-mode.ts';
@@ -351,6 +365,7 @@ const summaryFidelity = closed(
     identifiers: nonNegativeInteger,
     retained: nonNegativeInteger,
     sections: enumOf(SUMMARY_SECTION_COVERAGES),
+    ungroundedChecks: { type: 'array', items: string },
   },
   ['fabricated', 'identifiers', 'retained', 'sections'],
 );
@@ -1130,6 +1145,8 @@ const memoryEvidence: JsonSchema = {
         seq: nonNegativeInteger,
         command: string,
         exitCode: integer,
+        ledgerSeq: nonNegativeInteger,
+        ledgerMac: string,
       },
       ['kind', 'runId', 'conditionId', 'seq', 'command', 'exitCode'],
     ),
@@ -1231,6 +1248,14 @@ const memoryView = closed(
     keptByClassifier: nullable(string),
     observedStatus: nullable(storedEnumOf(MEMORY_STATUSES)),
     validity: memoryValidity,
+    authority: storedEnumOf(MEMORY_AUTHORITIES),
+    seal: storedEnumOf(PROVENANCE_SEALS),
+    sealKeyId: nullable(string),
+    sealMac: nullable(string),
+    sealPrevMac: nullable(string),
+    taintReason: nullable(string),
+    corroboratedByRunId: nullable(string),
+    sealStatus: enumOf(MEMORY_SEAL_STATUSES),
   },
   [
     'id',
@@ -1829,6 +1854,38 @@ export const RUN_API_SCHEMAS = {
   MemoryView: root(memoryView),
   MemoriesResponse: root(closed({ memories: { type: 'array', items: memoryView }, next: nullable(string) }, ['memories'])),
   MemoryResponse: root(closed({ memory: memoryView }, ['memory'])),
+  MemoryVerificationReport: root(
+    closed(
+      {
+        status: enumOf(MEMORY_SEAL_STATUSES),
+        total: nonNegativeInteger,
+        valid: nonNegativeInteger,
+        unsealed: nonNegativeInteger,
+        legacy: nonNegativeInteger,
+        tampered: nonNegativeInteger,
+        keyMissing: nonNegativeInteger,
+        findings: {
+          type: 'array',
+          items: closed({ memoryId: string, status: enumOf(['tampered', 'key_missing']), reason: string }, ['memoryId', 'status', 'reason']),
+        },
+      },
+      ['status', 'total', 'valid', 'unsealed', 'legacy', 'tampered', 'keyMissing', 'findings'],
+    ),
+  ),
+  TraceLedgerVerificationReport: root(
+    closed(
+      {
+        runId: string,
+        status: enumOf(LEDGER_VERIFICATION_STATUSES),
+        entries: nonNegativeInteger,
+        findings: {
+          type: 'array',
+          items: closed({ entrySeq: nullable(integer), eventSeq: nullable(integer), reason: string }, ['entrySeq', 'eventSeq', 'reason']),
+        },
+      },
+      ['runId', 'status', 'entries', 'findings'],
+    ),
+  ),
   ReflectionResponse: root(closed({ job: nullable(reflectionJobView) }, ['job'])),
   RunAnsweredBy: root(
     closed(

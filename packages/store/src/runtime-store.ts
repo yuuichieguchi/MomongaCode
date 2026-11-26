@@ -1,9 +1,52 @@
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { canonicalJson, immediateTx, isTransientErrno, jsonValueOrText, migrate, openDatabase, openDatabaseWithIdentity, readTx, sha256Hex, uuidv7 } from '@momonga/foundation';
+import { canonicalJson, createUnsealedProvenanceKeyProvider, immediateTx, isTransientErrno, jsonValueOrText, migrate, openDatabase, openDatabaseWithIdentity, readTx, sha256Hex, uuidv7 } from '@momonga/foundation';
 import type { DatabaseFileIdentity } from '@momonga/foundation';
-import { FIDELITY_FOLD_VERSION, INBOX_MAX_PENDING, REPORT_PAGE_ROWS, MEMORY_ORIGINS, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, TERMINAL_STATUSES, TOOL_KINDS, admitRequest, isApprovalShown, unknownEffectLines, unknownEffectOptions } from '@momonga/protocol';
-import type { Admission, ApprovalShown, Surface, CallTiming, InputItem, MemoryOrigin, ElicitationAnswerRecord, ElicitationRequestView, InboxDelivery, OpaqueEvent, PermissionMode, RunEvent, SessionEvent, TokenAnatomy, RunTracePrefix, RunEventPayload, RunState, TreeSpend, RunStatus, SessionEventPayload, TerminalStatus, UserShellRecord } from '@momonga/protocol';
+import { createExecutionLedgerStore } from './execution-ledger.ts';
+import {
+  FIDELITY_FOLD_VERSION,
+  INBOX_MAX_PENDING,
+  REPORT_PAGE_ROWS,
+  MEMORY_ORIGINS,
+  PERMISSION_MODES,
+  RUN_STATUSES,
+  STOP_REASONS,
+  TERMINAL_STATUSES,
+  TOOL_KINDS,
+  admitRequest,
+  completionMutates,
+  isApprovalShown,
+  reconciliationMutates,
+  unknownEffectLines,
+  unknownEffectOptions,
+} from '@momonga/protocol';
+import type {
+  Admission,
+  ApprovalBasis,
+  ApprovalShown,
+  Surface,
+  CallTiming,
+  InputItem,
+  LedgerEntryKind,
+  MemoryOrigin,
+  ElicitationAnswerRecord,
+  ElicitationRequestView,
+  InboxDelivery,
+  OpaqueEvent,
+  PermissionMode,
+  RunEvent,
+  SessionEvent,
+  SideEffect,
+  TokenAnatomy,
+  RunTracePrefix,
+  RunEventPayload,
+  RunState,
+  TreeSpend,
+  RunStatus,
+  SessionEventPayload,
+  TerminalStatus,
+  UserShellRecord,
+} from '@momonga/protocol';
 import { createAppendRecords, columnsOf } from './append-records.ts';
 import { createVerdictWriter } from './fidelity-verdicts.ts';
 import { createApprovalStore } from './approvals.ts';
@@ -11,7 +54,7 @@ import { blobDirectoryOf, createBlobStore } from './blobs.ts';
 import { retentionSweep } from './retention.ts';
 import { addUsage, foldRunState, initialRunState, spendOf } from './fold.ts';
 import { HISTORY_MODES, decodeContextOf, decodeKnownEvent, decodeRun, decodeRunEvents, decodeSession, decodeStoredEvent, userShellRecordOf } from './codec.ts';
-import { createDerivedReads, createDerivedRepair } from './derived-repair.ts';
+import { createDerivedReads, createDerivedRepair, createDerivedSnapshot } from './derived-repair.ts';
 import type { DerivedScope } from './derived-repair.ts';
 import { JournalThreadError, StalePreparation } from './journal-port.ts';
 import { createJournalReader, payloadStep } from './journal-reader.ts';
@@ -429,6 +472,9 @@ const prepareStatements = (db: DatabaseSync) => ({
      WHERE id = :runId AND lease_token = :leaseToken AND lease_owner = :workerId`,
   ),
   inheritedEvent: db.prepare("SELECT 1 AS present FROM events WHERE run_id = :runId AND type = 'context.inherited' LIMIT 1"),
+  resolvedApprovalOfCall: db.prepare(
+    "SELECT option_id FROM approvals WHERE run_id = :runId AND call_id = :callId AND status = 'resolved' ORDER BY COALESCE(resolved_at, created_at) DESC, rowid DESC",
+  ),
 });
 
 type Statements = ReturnType<typeof prepareStatements>;
@@ -501,7 +547,9 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   const blobs = createBlobStore(db, clock, blobDirectoryOf(options.path), { fileSystem, fileSystemSync: options.fileSystemSync, random, lock: options.lock });
   const decodeContext = decodeContextOf(db);
   const approvalOps = createApprovalStore(db, clock, random, decodeContext);
-  const { keepByClassifier, ...memories } = createMemoryStore(db, clock, random, decodeContext);
+  const provenanceKeyProvider = options.provenanceKeyProvider ?? createUnsealedProvenanceKeyProvider();
+  const { keepByClassifier, ...memories } = createMemoryStore(db, clock, random, decodeContext, provenanceKeyProvider);
+  const executionLedger = createExecutionLedgerStore(db, clock, provenanceKeyProvider);
   const contextCharges = createContextChargeStore(db, clock, decodeContext);
   const reflection = createReflectionStore(db, clock, { memories, endedRun: { append: (runId, payloads) => appendToEndedRun(runId, payloads) } }, decodeContext);
   const governing = createGoverningFactStore(db, clock, random, decodeContext);
@@ -542,6 +590,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   };
   const derivedReads = createDerivedReads(db, derived, records, transaction);
   const derivedView = derivedReads.view;
+  const derivedSnapshot = createDerivedSnapshot(db, decodeContext);
 
 
   const observeDecode = (rows: readonly Row[]): void => {
@@ -671,6 +720,50 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     if (Number(result.changes) !== 1) throw new Error(`run ${run.id} could not be written`);
   };
 
+  const callMutationFacts = (runId: string, callId: string): { rejected: boolean; sideEffect?: SideEffect; basis?: ApprovalBasis } => {
+    const { sideEffect, basis } = derivedSnapshot.read((view) => view.toolCallContextOf(runId, callId));
+    const approvalRow = sql.resolvedApprovalOfCall.get({ runId, callId });
+    const optionId = approvalRow === undefined ? null : readerFor('approvals', callId, approvalRow).nullableString('option_id');
+    const rejected = typeof optionId === 'string' && optionId.startsWith('reject');
+    return { rejected, ...(sideEffect === undefined ? {} : { sideEffect }), ...(basis === undefined ? {} : { basis }) };
+  };
+
+  const ledgerPayloadOf = (runId: string, payload: Extract<RunEventPayload, { type: LedgerEntryKind }>): Record<string, unknown> => {
+    switch (payload.type) {
+      case 'tool.completed':
+        return {
+          callId: payload.callId,
+          status: payload.status,
+          mutates: completionMutates(callMutationFacts(runId, payload.callId), payload),
+          ...(payload.command === undefined ? {} : { command: payload.command }),
+          ...(payload.exitCode === undefined ? {} : { exitCode: payload.exitCode }),
+        };
+      case 'tool.reconciled':
+        return {
+          callId: payload.callId,
+          outcome: payload.outcome,
+          mutates: reconciliationMutates(callMutationFacts(runId, payload.callId), payload.outcome),
+          ...(payload.command === undefined ? {} : { command: payload.command }),
+        };
+      case 'tool.permission.resolved':
+        return {
+          ...(payload.approvalId === undefined ? {} : { approvalId: payload.approvalId }),
+          ...(payload.optionId === undefined ? {} : { optionId: payload.optionId }),
+          ...(payload.rulePersisted === undefined ? {} : { rulePersisted: payload.rulePersisted }),
+          ...(payload.resolvedBy === undefined ? {} : { resolvedBy: payload.resolvedBy }),
+        };
+      case 'verification.completed':
+        return {
+          ...(payload.round === undefined ? {} : { round: payload.round }),
+          ...(payload.conditionId === undefined ? {} : { conditionId: payload.conditionId }),
+          ...(payload.command === undefined ? {} : { command: payload.command }),
+          ...(payload.outcome === undefined ? {} : { outcome: payload.outcome }),
+          ...(payload.mutationSeq === undefined ? {} : { mutationSeq: payload.mutationSeq }),
+          ...(payload.exitCode === undefined ? {} : { exitCode: payload.exitCode }),
+        };
+    }
+  };
+
   const appendPayloads = (run: Run, payloads: readonly RunEventPayload[]): Run => {
     let current = run;
     const createdAt = clock.now();
@@ -678,6 +771,14 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       const step = Math.max(current.step, payloadStep(payload));
       const seq = current.lastSeq + 1;
       insertEvent({ runId: run.id, sessionId: run.sessionId, seq, step, leaseToken: run.leaseToken, createdAt, payload });
+      if (
+        payload.type === 'tool.completed' ||
+        payload.type === 'tool.reconciled' ||
+        payload.type === 'tool.permission.resolved' ||
+        payload.type === 'verification.completed'
+      ) {
+        executionLedger.appendSync(run.id, { eventSeq: seq, kind: payload.type, payload: ledgerPayloadOf(run.id, payload) });
+      }
       const spend = spendOf(payload);
       if (spend !== undefined) sql.reserveBudget.run({ id: run.id, tokens: 0, nano: 0 });
       const usage = spend === undefined ? current.usage : addUsage(current.usage, spend);
@@ -2082,7 +2183,15 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     ruleVerdicts,
     inbox,
     userShell,
-    memories: { ...memories, save: (input) => derivedReads.write({ runId: input.runId }, () => memories.save(input)) },
+    memories: {
+      ...memories,
+      save: async (input) => {
+        await provenanceKeyProvider.resolve();
+        return derivedReads.write({ runId: input.runId }, () => memories.save(input));
+      },
+    },
+    executionLedger,
+    warmProvenanceKeys: (signal) => provenanceKeyProvider.resolve(signal),
     sessionTouched: {
       after: (sessionId, afterEventId, limit, afterPath) => derivedReads.read({ sessionId }, (view) => view.touchedAfter(sessionId, afterEventId, limit, afterPath)),
       newest: (sessionId, limit) => derivedReads.read({ sessionId }, (view) => view.touchedNewest(sessionId, limit)),

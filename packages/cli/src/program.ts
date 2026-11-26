@@ -13,7 +13,7 @@ import { UPDATE_CHECK_COMMAND, announceUpdate, runBackgroundCheck, startBackgrou
 import type { BackgroundCheckHandle } from './update/background.ts';
 import { probeModel } from './commands/gateway.ts';
 import { approve, attachRun, cancelRun } from './commands/runs.ts';
-import { showTrace } from './commands/trace.ts';
+import { showTrace, verifyTraceLedger } from './commands/trace.ts';
 import { showReport } from './commands/report.ts';
 import { sessionSocketResolver } from './daemon/generations.ts';
 import { INTERNAL_COMMANDS } from './daemon/launcher.ts';
@@ -310,8 +310,9 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
       deps.complete(await showReport(ports, await pathsOf(ports), runId, options.json === true));
     });
 
-  program
+  const trace = program
     .command('trace [run-id]')
+    .enablePositionalOptions()
     .description('show the model and tool spans of a run; the latest run of this directory when no id is given')
     .option('--json', 'print the trace as JSON')
     .option('--content', 'print the stored message content of the run that has not expired, instead of the trace; with --json one JSON object per line')
@@ -324,6 +325,13 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .action(async (runId: string | undefined, options: { json?: true; content?: true; pageSize: number }, command: Command) => {
       if (options.content !== true && command.getOptionValueSource('pageSize') === 'cli') throw new UsageError(`${TRACE_CONTENT_PAGE_OPTION.flag} sets how many stored bodies --content reads per request, so it needs --content`);
       deps.complete(await showTrace(ports, await pathsOf(ports), runId, { json: options.json === true, content: options.content === true, pageSize: options.pageSize }));
+    });
+  trace
+    .command('verify [run-id]')
+    .description('verify the PoEM execution ledger of a run; the latest run of this folder when no id is given')
+    .option('--json', 'print the report as JSON')
+    .action(async (runId: string | undefined, options: { json?: true }) => {
+      deps.complete(await verifyTraceLedger(ports, await pathsOf(ports), runId, options.json === true));
     });
 
   program

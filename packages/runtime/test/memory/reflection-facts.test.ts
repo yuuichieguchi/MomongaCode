@@ -142,12 +142,12 @@ describe('repository facts with reflection off', () => {
     expect(evidence[NPM_TEST_FACT]).toEqual([
       { kind: 'file', project: env.project, path: 'package.json', sha256: MANIFEST_SHA },
       { kind: 'commit', sha: HEAD },
-      { kind: 'check', runId: (await run).id, conditionId: conditionIdOf('npm test'), seq: seqOf(env.store, (await run).id, 'npm test'), command: 'npm test', exitCode: 0 },
+      { kind: 'check', runId: (await run).id, conditionId: conditionIdOf('npm test'), seq: seqOf(env.store, (await run).id, 'npm test'), command: 'npm test', exitCode: 0, ledgerSeq: 3 },
     ]);
     expect(evidence[LINT_FACT]).toEqual([
       { kind: 'file', project: env.project, path: 'package.json', sha256: MANIFEST_SHA },
       { kind: 'commit', sha: HEAD },
-      { kind: 'check', runId: (await run).id, conditionId: conditionIdOf('npm run lint'), seq: seqOf(env.store, (await run).id, 'npm run lint'), command: 'npm run lint', exitCode: 0 },
+      { kind: 'check', runId: (await run).id, conditionId: conditionIdOf('npm run lint'), seq: seqOf(env.store, (await run).id, 'npm run lint'), command: 'npm run lint', exitCode: 0, ledgerSeq: 4 },
     ]);
   });
 

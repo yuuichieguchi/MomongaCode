@@ -1,6 +1,7 @@
 import type { RuleVerdictStore } from './rule-verdicts.ts';
 import type { Stored, UNKNOWN_VALUE } from './rows.ts';
-import type { Clock, FileSystem, FileSystemSync, Random, Redactor, KernelLockMechanism, SandboxNetworkSetting } from '@momonga/foundation';
+import type { Clock, FileSystem, FileSystemSync, ProvenanceKeyProvider, ProvenanceKeyStatus, Random, Redactor, KernelLockMechanism, SandboxNetworkSetting } from '@momonga/foundation';
+import type { ExecutionLedgerStore } from './execution-ledger.ts';
 import type { RetentionStore } from './retention.ts';
 import type { CANCEL_ORIGINS } from './transitions.ts';
 import type { PermissionReviewsStore } from './permission-reviews.ts';
@@ -40,13 +41,16 @@ import type {
   GoverningEnforcement,
   GoverningFactView,
   GoverningKind,
+  MemoryAuthority,
   MemoryEvidence,
   MemoryKind,
   MemoryOrigin,
   MemoryRecord,
   MemoryScope,
+  MemorySealStatus,
   MemoryState,
   MemoryStatus,
+  MemoryVerificationReport,
   ReflectionDrop,
   ReportPage, RunCallView,
   RunFactsView,
@@ -407,6 +411,8 @@ export type SaveMemoryInput = {
   kind?: MemoryKind;
   supersedes?: readonly string[];
   evidence?: readonly MemoryEvidence[];
+  authority?: Extract<MemoryAuthority, 'trusted_run' | 'tainted'>;
+  taintReason?: string | null;
 };
 
 export type AddMemoryByCommandInput = {
@@ -430,6 +436,8 @@ export type SaveCandidateInput = {
   ordinal: number;
   kind: MemoryKind;
   evidence: readonly MemoryEvidence[];
+  authority?: Extract<MemoryAuthority, 'trusted_run' | 'tainted'>;
+  taintReason?: string | null;
 };
 
 export type MemoryChange<Done extends string, Refused extends string> =
@@ -467,6 +475,10 @@ export type MemoryStore = {
   supersededIds(): Set<string>;
   activePage(after: { createdAt: number; id: string } | null, limit: number): MemoryRecord[];
   accept(id: string): MemoryChange<'accepted', 'not_candidate'>;
+  corroborate(id: string, corroboratingRunId: string): MemoryChange<'corroborated', 'refused'>;
+  verifyOne(id: string): Promise<MemorySealStatus | undefined>;
+  verifyAll(): Promise<MemoryVerificationReport>;
+  sealStatusSync(memory: MemoryRecord): MemorySealStatus;
   reject(id: string): MemoryChange<'rejected', 'not_candidate'>;
   markDuplicate(id: string, of: string): MemoryChange<'marked', 'not_active'>;
   archive(id: string): MemoryChange<'archived', 'not_active'>;
@@ -606,6 +618,7 @@ export type ReflectionCompletion = {
   charge: RunCharge | null;
   notice?: Extract<RunEventPayload, { type: 'notice' }>;
   candidates: readonly SaveCandidateInput[];
+  corroborateIds?: readonly string[];
   dropped?: readonly ReflectionDrop[];
   reason?: string;
 };
@@ -751,6 +764,8 @@ export type RuntimeStore = {
   inbox: InboxStore;
   userShell: UserShellStore;
   memories: RuntimeMemoryStore;
+  executionLedger: ExecutionLedgerStore;
+  warmProvenanceKeys(signal?: AbortSignal): Promise<ProvenanceKeyStatus>;
   sessionTouched: SessionTouchedStore;
   reflection: ReflectionStore;
   memoryJudgements: MemoryJudgementsStore;
@@ -790,6 +805,7 @@ export type RuntimeStoreOptions = {
   unaskedCommands: UnaskedCommands;
   onDecode?: (rows: number, bytes: number) => void;
   onEncode?: (kind: string, bytes: number) => void;
+  provenanceKeyProvider?: ProvenanceKeyProvider;
 };
 
 export type SweepErrorSink = (error: unknown, runId: string) => void;
@@ -810,13 +826,23 @@ export type VerdictFact = {
 
 export type VerdictReply = { lastSeq: number; verified: boolean; facts: VerdictFact[] };
 
-export type EvidenceRequest = { runId: string; paths: readonly string[]; onlyCommand?: string };
+export type EvidenceRequest = {
+  runId: string;
+  paths: readonly string[];
+  onlyCommand?: string;
+  provenance?: { project: string | null; trusted: boolean; platform: NodeJS.Platform };
+};
 
 export type RecordedHash = { sha256: string; seq: number };
 
 export type RecordedCheck = { conditionId: string; seq: number; command: string; exitCode: number };
 
-export type EvidenceReply = { lastSeq: number; recorded: (RecordedHash | null)[]; check: RecordedCheck | null };
+export type EvidenceReply = {
+  lastSeq: number;
+  recorded: (RecordedHash | null)[];
+  check: RecordedCheck | null;
+  provenance?: { authority: 'trusted_run' | 'tainted'; reason: string | null; recalledMemoryIds: string[] };
+};
 
 export type ReflectionInputRequest = { runId: string; project: string; capabilities: Capabilities };
 

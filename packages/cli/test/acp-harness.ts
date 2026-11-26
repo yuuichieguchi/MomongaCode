@@ -391,6 +391,8 @@ export const fakeRuntime = (): FakeRuntime => {
     rejectMemory: unexpected('rejectMemory'),
     restoreMemory: unexpected('restoreMemory'),
     promoteMemory: unexpected('promoteMemory'),
+    verifyMemories: unexpected('verifyMemories'),
+    verifyTraceLedger: unexpected('verifyTraceLedger'),
     rules: unexpected('rules'),
     addRule: unexpected('addRule'),
     retireRule: unexpected('retireRule'),

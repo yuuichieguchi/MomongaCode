@@ -116,10 +116,28 @@ type CheckEvidence = Extract<MemoryEvidence, { kind: 'check' }>;
 
 export type BoundFacts = { recorded: ({ sha256: string } | null)[]; check: CheckEvidence | null };
 
-export const runFactsOf = (runId: string, reply: EvidenceReply): BoundFacts => ({
-  recorded: reply.recorded,
-  check: reply.check === null ? null : { kind: 'check', runId, ...reply.check },
-});
+export type VerifiedCheckRef = {
+  conditionId: string;
+  eventSeq: number;
+  ledgerSeq: number;
+  ledgerMac: string | null;
+};
+
+export const runFactsOf = (runId: string, reply: EvidenceReply, verifiedChecks?: readonly VerifiedCheckRef[]): BoundFacts => {
+  if (reply.check === null) return { recorded: reply.recorded, check: null };
+  const match =
+    verifiedChecks?.find((entry) => entry.eventSeq === reply.check!.seq && entry.conditionId === reply.check!.conditionId) ??
+    verifiedChecks?.find((entry) => entry.eventSeq === reply.check!.seq);
+  return {
+    recorded: reply.recorded,
+    check: {
+      kind: 'check',
+      runId,
+      ...reply.check,
+      ...(match === undefined ? {} : { ledgerSeq: match.ledgerSeq, ...(match.ledgerMac === null ? {} : { ledgerMac: match.ledgerMac }) }),
+    },
+  };
+};
 
 export const memoryPathsOf = (platform: NodeJS.Platform): path.PlatformPath => (platform === 'win32' ? path.win32 : path.posix);
 

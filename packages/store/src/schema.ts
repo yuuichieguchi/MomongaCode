@@ -1289,6 +1289,51 @@ const SESSION_OUTPUT_STYLE = `
 ALTER TABLE sessions ADD COLUMN output_style TEXT;
 `;
 
+const POEM_AND_TMA_NM = `
+ALTER TABLE memories ADD COLUMN authority TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE memories ADD COLUMN seal TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE memories ADD COLUMN seal_key_id TEXT;
+ALTER TABLE memories ADD COLUMN seal_mac TEXT;
+ALTER TABLE memories ADD COLUMN seal_prev_mac TEXT;
+ALTER TABLE memories ADD COLUMN taint_reason TEXT;
+ALTER TABLE memories ADD COLUMN corroborated_by_run_id TEXT;
+ALTER TABLE memory_evidence ADD COLUMN ledger_seq INTEGER;
+ALTER TABLE memory_evidence ADD COLUMN ledger_mac TEXT;
+CREATE TABLE execution_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  entry_seq INTEGER NOT NULL,
+  event_seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  payload_sha256 TEXT NOT NULL,
+  seal TEXT NOT NULL CHECK (seal IN ('sealed', 'unsealed')),
+  key_id TEXT,
+  prev_mac TEXT,
+  mac TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (run_id, entry_seq)
+);
+CREATE INDEX execution_ledger_by_run ON execution_ledger (run_id, entry_seq);
+CREATE TABLE memory_authority_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  from_authority TEXT,
+  to_authority TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  reason TEXT,
+  run_id TEXT,
+  seal TEXT NOT NULL CHECK (seal IN ('sealed', 'unsealed')),
+  key_id TEXT,
+  prev_mac TEXT,
+  mac TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (memory_id, ordinal)
+);
+CREATE INDEX memory_authority_events_by_memory ON memory_authority_events (memory_id, ordinal);
+`;
+
 const EVENT_SHOWN_FLAG = `
 ALTER TABLE events ADD COLUMN shown INTEGER;
 UPDATE events SET shown = 1 WHERE type = 'tool.permission.requested' AND json_extract(payload_json, '$.shown') IS NOT NULL;
@@ -1628,5 +1673,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 58,
     name: 'record what auto mode judged of a memory candidate in memory_judgements, one row per memory with the time a terminal showed it and the time a person closed it, and keep on a memory the classifier that kept it; and record that this build writes the session event type memory.judged and the charge purpose memory_classifier, so that a build without this migration reads them with tolerance',
     sql: MEMORY_JUDGEMENTS,
+  },
+  {
+    version: 59,
+    name: 'record execution ledger entries in execution_ledger, memory authority transitions in memory_authority_events, and write-time authority and HMAC seal columns on memories and memory_evidence',
+    sql: POEM_AND_TMA_NM,
   },
 ];

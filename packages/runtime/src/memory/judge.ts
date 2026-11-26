@@ -44,7 +44,7 @@ const MEMORY_CHOICE_QUESTIONS: ChoiceQuestionSpec = {
 };
 
 export type MemoryJudgeOptions = {
-  store: Pick<RuntimeStore, 'memoryJudgements' | 'memories' | 'getRun' | 'getSession' | 'treeSpend' | 'admitModelRequest'>;
+  store: Pick<RuntimeStore, 'memoryJudgements' | 'memories' | 'getRun' | 'getSession' | 'treeSpend' | 'admitModelRequest'> & Partial<Pick<RuntimeStore, 'warmProvenanceKeys'>>;
   gateway: Pick<GatewayPort, 'listing' | 'capabilities' | 'countTokens' | 'stream' | 'quote'>;
   settings: Pick<SettingsPort, 'trusted'>;
   autoReview(): MemoryAutoReview;
@@ -155,6 +155,7 @@ export const createMemoryJudge = (options: MemoryJudgeOptions): MemoryJudge => {
       if (!options.isIdle()) return 'busy';
       const { enabled, model } = options.autoReview();
       if (!enabled || model === undefined) return 'idle';
+      await store.warmProvenanceKeys?.(signal);
       running = true;
       const deadline = new AbortController();
       const timer = options.timers.setTimeout(() => deadline.abort(new Error(`the memory judgement passed its deadline of ${options.attemptTimeoutMs} ms`)), options.attemptTimeoutMs);

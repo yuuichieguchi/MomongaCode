@@ -11,7 +11,7 @@ import { expectError, expectSchema, startService } from './helpers.ts';
 import type { ServiceEnv } from './helpers.ts';
 import { fixedSandboxBindings } from '@momonga/runtime';
 
-const viewed = <M extends object>(memory: M) => ({ ...memory, status: 'unbound' as const });
+const viewed = <M extends object>(memory: M) => ({ ...memory, sealStatus: 'unsealed' as const, status: 'unbound' as const });
 
 const seedCalls = async (env: ServiceEnv) => {
   const session = await env.createSession();

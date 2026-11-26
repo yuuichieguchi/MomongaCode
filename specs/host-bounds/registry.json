@@ -94,6 +94,8 @@
     {"name":"NONCE_BYTES","file":"packages/foundation/src/process-lock.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"MARKER_READ_MAX_BYTES","file":"packages/foundation/src/process-markers.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"MAX_POINTER_FILE_BYTES","file":"packages/foundation/src/protected-set.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
+    {"name":"KEY_BYTES","file":"packages/foundation/src/provenance-key.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
+    {"name":"KEY_NAME_BYTES","file":"packages/foundation/src/provenance-key.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"NAME_SUFFIX_BYTES","file":"packages/foundation/src/random.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"MAX_REDACTED_CHARS","file":"packages/foundation/src/redaction.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"MIN_CREDENTIAL_CHARS","file":"packages/foundation/src/redaction.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate as eventLoopTurn } from 'node:timers/promises';
 import { readTx } from '@momonga/foundation/sqlite';
-import type { RunEvent, RunEventPayload, SessionEventPayload } from '@momonga/protocol';
+import type { ApprovalBasis, RunEvent, RunEventPayload, SessionEventPayload, SideEffect } from '@momonga/protocol';
 import { APPEND_TIME_RECORDS_DERIVATION, INDEXED_CHARS_DERIVATION, RECORD_DERIVATIONS, RUN_ANSWERERS_DERIVATION, SEARCH_DRAFT_DERIVATION, SESSION_TOUCHED_DERIVATION, columnsOf } from './append-records.ts';
 import type { AppendRecordReaders, AppendRecords, RecordDerivation, RecordedEvent } from './append-records.ts';
 import { decodeRunEvents } from './codec.ts';
@@ -222,6 +222,7 @@ export type DerivedSnapshotView = {
   pinnedDigestsOf(runId: string): { seq: number; pinnedDigest: string | null }[];
   callOwnersOf(sessionId: string, callId: string): string[];
   toolCallOf(runId: string, callId: string): RunEvent | undefined;
+  toolCallContextOf(runId: string, callId: string): { sideEffect?: SideEffect; basis?: ApprovalBasis };
 };
 
 export type DerivedSnapshot = {
@@ -243,6 +244,11 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
     toolCall: db.prepare(
       `SELECT e.*, ${pastMark(APPEND_TIME_RECORDS_DERIVATION)} AS past FROM events e
        WHERE e.run_id = :runId AND e.type = 'tool.call' AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
+       ORDER BY e.seq`,
+    ),
+    toolCallContext: db.prepare(
+      `SELECT e.*, ${pastMark(APPEND_TIME_RECORDS_DERIVATION)} AS past FROM events e
+       WHERE e.run_id = :runId AND e.type IN ('tool.call', 'tool.started') AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
        ORDER BY e.seq`,
     ),
   };
@@ -269,6 +275,17 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
     toolCallOf: (runId, callId) => {
       const row = sql.toolCall.all({ runId, callId }).find((candidate) => isCall(runId, callId, candidate));
       return row === undefined ? undefined : derivedEventOf(row);
+    },
+    toolCallContextOf: (runId, callId) => {
+      let sideEffect: SideEffect | undefined;
+      let basis: ApprovalBasis | undefined;
+      for (const row of sql.toolCallContext.all({ runId, callId })) {
+        if (!isCall(runId, callId, row)) continue;
+        const event = derivedEventOf(row);
+        if (event.type === 'tool.call' && event.sideEffect !== undefined) sideEffect = event.sideEffect;
+        if (event.type === 'tool.started' && event.basis !== undefined) basis = event.basis;
+      }
+      return { ...(sideEffect === undefined ? {} : { sideEffect }), ...(basis === undefined ? {} : { basis }) };
     },
   };
 

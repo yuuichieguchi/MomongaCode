@@ -64,7 +64,7 @@ const judgementOf = (row: Row, context: DecodeContext): StoredMemoryJudgement =>
 
 export const createMemoryJudgementsStore = (db: DatabaseSync, clock: Clock, context: DecodeContext, writers: MemoryJudgementWriters): MemoryJudgementsStore => {
   const waiting = db.prepare(
-    "SELECT 1 AS found FROM memories m WHERE m.id = :id AND m.state = 'candidate' AND m.retired_at IS NULL AND NOT EXISTS (SELECT 1 FROM memory_judgements j WHERE j.memory_id = m.id)",
+    "SELECT 1 AS found FROM memories m WHERE m.id = :id AND m.state = 'candidate' AND m.retired_at IS NULL AND m.authority <> 'tainted' AND NOT EXISTS (SELECT 1 FROM memory_judgements j WHERE j.memory_id = m.id)",
   );
   const sourceRun = db.prepare('SELECT source_run_id FROM memories WHERE id = :id');
   const insert = db.prepare(
@@ -87,7 +87,8 @@ export const createMemoryJudgementsStore = (db: DatabaseSync, clock: Clock, cont
     return runId;
   };
 
-  const unjudged = (memory: MemoryRecord): boolean => memory.retiredAt === null && byId.get({ memoryId: memory.id }) === undefined;
+  const unjudged = (memory: MemoryRecord): boolean =>
+    memory.retiredAt === null && memory.authority !== 'tainted' && byId.get({ memoryId: memory.id }) === undefined;
 
   return {
     waiting: () => writers.memories.candidates().filter(unjudged),

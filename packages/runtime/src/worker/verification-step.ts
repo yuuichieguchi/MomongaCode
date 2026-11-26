@@ -156,6 +156,18 @@ const NO_CHECK_DECLARED_NOTICE =
 type Decision = 'proceed' | 'timeout' | 'unmet' | 'continue';
 
 const verifyCompletion = async (ctx: ClaimContext): Promise<'proceed' | Flow> => {
+  const ledgerReport = await ctx.options.store.executionLedger?.verifyRun(ctx.run.id);
+  if (ledgerReport !== undefined && (ledgerReport.status === 'tampered' || ledgerReport.status === 'key_missing')) {
+    ctx.journal.append([
+      {
+        type: 'notice',
+        level: 'warning',
+        message: `Execution ledger verification failed (${ledgerReport.status}), so the run cannot be treated as complete.`,
+        code: 'ledger_tampered',
+      },
+    ]);
+    return stopped(ctx, 'conditions_unmet');
+  }
   const { conditions, required } = ctx.completion;
   const { lastMutationSeq } = ctx.journal.state;
   if (conditions.length === 0) {

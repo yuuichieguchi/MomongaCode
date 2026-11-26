@@ -46,6 +46,13 @@ export {
   createEncryptedCredentialStore,
 } from './encrypted-credential-store.ts';
 export type { CredentialSecretStore } from './encrypted-credential-store.ts';
+export {
+  computeChainMac,
+  createProvenanceKeyProvider,
+  createUnsealedProvenanceKeyProvider,
+  verifyChainMac,
+} from './provenance-key.ts';
+export type { ProvenanceKeyProvider, ProvenanceKeyStatus } from './provenance-key.ts';
 export { AUTHORIZATION_WAIT_MS } from './authorization-wait.ts';
 export { OAuthAuthorizationError } from './oauth-authorization-error.ts';
 export type { AuthorizationFailure } from './oauth-authorization-error.ts';

@@ -112,6 +112,10 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`
 - `PUT /v1/trust`, `DELETE /v1/trust`
 
+## Provenance verification routes
+
+Read-only integrity routes (`GET /v1/memories/verify` and `GET /v1/runs/:id/ledger/verify`) inspect HMAC-SHA256 provenance chains derived via HKDF-SHA256 from the OS credential store key (`momonga/tma-nm-authority/v1` and `momonga/poem-ledger/v1`). When no OS credential store exists, new records record `seal = 'unsealed'` with no plaintext key fallback; tampered or `key_missing` ledgers fail closed at completion and reflection gates, and tampered memories are excluded from recall and search.
+
 ## Other processes of the same account
 
 The capability isolates processes **started by MomongaCode**, not arbitrary software running under your OS user account. Any other process running as your user can read `person-capability`, connect to MomongaCode's sockets, and perform any user action (creating sessions, approving calls, modifying trust, rules, or memories, and reading sessions). The same applies to commands run with `"sandbox": "none"` on platforms without an OS sandbox. Keep untrusted software out of your user account.

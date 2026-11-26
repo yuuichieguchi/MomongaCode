@@ -30,6 +30,8 @@ export { JOURNAL_SCAN_RANGE_ROWS, createJournalReader } from './journal-reader.t
 export { blobDirectoryOf, createBlobStore, prepareBlobDirectory } from './blobs.ts';
 export type { BlobCollector, BlobFileSystem, BlobFileSystemSync, BlobPorts } from './blobs.ts';
 export { RETENTION_BLOBS_PER_SWEEP, RETENTION_CLOSURES_PER_SWEEP, RETENTION_SESSIONS_PER_PAGE, RETENTION_TABLES, retentionSweep } from './retention.ts';
+export { createExecutionLedgerStore } from './execution-ledger.ts';
+export type { ExecutionLedgerEntry, ExecutionLedgerStore, LedgerAppendInput, LedgerAppendResult, VerifiedLedgerCheck, VerifiedLedgerChecksResult } from './execution-ledger.ts';
 export type { RetentionPurge, RetentionRule, RetentionStore, RetentionSweepPorts, RetentionSweepReport, RetentionSweepRequest, RetentionTable } from './retention.ts';
 export type { JournalReader, JournalReaderOptions, RunStatePaging } from './journal-reader.ts';
 export type { RecordVisit, WalkUnits } from './record-walk.ts';

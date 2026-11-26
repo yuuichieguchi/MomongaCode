@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { MessagePort, isMainThread, parentPort, threadId, workerData } from 'node:worker_threads';
 import { nodeFileSystem, nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import { openDatabase } from '@momonga/foundation/sqlite';
-import { REPOSITORY_FACTS_EVENT_TYPES, createRepositoryFactsFold } from '@momonga/memory';
+import { REPOSITORY_FACTS_EVENT_TYPES, RUN_PROVENANCE_EVENT_TYPES, createRepositoryFactsFold, createRunProvenanceFold } from '@momonga/memory';
 import { RUN_REPORT_EVENT_TYPES, createRunReportFold } from '@momonga/observability/run-report';
 import { FactsRefusedError, UnknownValueError, createBlobStore, createJournalReader, encodeRunState, knownValue } from '@momonga/store';
 import { FACTS_SKIPPED_CANCELLED_BEFORE_START, FIDELITY_CLAIMS, MAIN_AGENT, PERMISSION_MODES, STORED_MODEL_KEYS, TERMINAL_STATUSES, decodeStoredModel, nanoOfAmount } from '@momonga/protocol';
@@ -148,13 +148,64 @@ export const verdictHandler = (reader: VisitingReader): JournalHandler => (reque
   return { lastSeq: run.lastSeq, verified, facts };
 };
 
+const EVIDENCE_AND_PROVENANCE_TYPES: readonly RunEvent['type'][] = [
+  ...new Set<RunEvent['type']>([...EVIDENCE_EVENT_TYPES, ...RUN_PROVENANCE_EVENT_TYPES]),
+];
+const EVIDENCE_TYPE_SET = new Set<string>(EVIDENCE_EVENT_TYPES);
+const PROVENANCE_TYPE_SET = new Set<string>(RUN_PROVENANCE_EVENT_TYPES);
+
+const provenanceRequestOf = (
+  value: unknown,
+): { project: string | null; trusted: boolean; platform: NodeJS.Platform } | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError('an evidence request provenance option must be an object');
+  }
+  const record = value as Record<string, unknown>;
+  const { project, trusted, platform } = record;
+  if (project !== null && typeof project !== 'string') {
+    throw new TypeError('an evidence request provenance folder must be a string or null');
+  }
+  if (typeof trusted !== 'boolean') {
+    throw new TypeError('an evidence request provenance.trusted must be a boolean');
+  }
+  if (typeof platform !== 'string') {
+    throw new TypeError('an evidence request provenance.platform must be a string');
+  }
+  return { project, trusted, platform: platform as NodeJS.Platform };
+};
+
 export const evidenceHandler = (reader: VisitingReader): JournalHandler => (request) => {
   const runId = textOf(request, 'runId', 'evidence');
   const { onlyCommand } = request;
   if (onlyCommand !== undefined && typeof onlyCommand !== 'string') throw new TypeError('an evidence request must carry onlyCommand as a string when it carries one');
   const fold = createEvidenceFold({ paths: textsOf(request, 'paths', 'evidence'), onlyCommand });
-  const run = reader.visitRun(runId, EVIDENCE_EVENT_TYPES, fold.add);
-  return { lastSeq: run.lastSeq, ...fold.finish() };
+  const provenanceInput = provenanceRequestOf(request['provenance']);
+  if (provenanceInput === undefined) {
+    const run = reader.visitRun(runId, EVIDENCE_EVENT_TYPES, fold.add);
+    return { lastSeq: run.lastSeq, ...fold.finish() };
+  }
+  const provenanceFold = createRunProvenanceFold({ ...provenanceInput, memoryTrustOf: () => 'trusted' });
+  const recalledMemoryIds: string[] = [];
+  const run = reader.visitRun(runId, EVIDENCE_AND_PROVENANCE_TYPES, (event) => {
+    if (EVIDENCE_TYPE_SET.has(event.type)) fold.add(event);
+    if (PROVENANCE_TYPE_SET.has(event.type)) provenanceFold.add(event);
+    if (event.type === 'context.memories_loaded') {
+      recalledMemoryIds.push(...event.memories.map((memory) => memory.id));
+    } else if (event.type === 'tool.completed' && event.denial === undefined && event.memories !== undefined) {
+      recalledMemoryIds.push(...event.memories);
+    }
+  });
+  const finishedProvenance = provenanceFold.finish();
+  return {
+    lastSeq: run.lastSeq,
+    ...fold.finish(),
+    provenance: {
+      authority: finishedProvenance.authority,
+      reason: finishedProvenance.reason,
+      recalledMemoryIds,
+    },
+  };
 };
 
 export const reflectionInputHandler = (reader: VisitingReader): JournalHandler => (request) => {

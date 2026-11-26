@@ -11,6 +11,7 @@ export type SummaryFidelity = {
   identifiers: number;
   retained: number;
   sections: SummarySectionCoverage;
+  ungroundedChecks?: string[];
 };
 
 export const CONTEXT_CHARGE_PURPOSES = ['guideline'] as const;
