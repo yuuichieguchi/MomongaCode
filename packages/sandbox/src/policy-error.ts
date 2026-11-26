@@ -17,7 +17,11 @@ export type SandboxPolicyErrorCode =
   | 'network_relay_missing'
   | 'socket_filter_unsupported'
   | 'socket_guard_missing'
-  | 'deny_set_exceeds_argument_ceiling';
+  | 'deny_set_exceeds_argument_ceiling'
+  | 'named_hosts_unsupported'
+  | 'mxc_paths_conflict'
+  | 'mxc_grant_path_missing'
+  | 'mxc_request_invalid';
 
 export class SandboxPolicyError extends Error {
   readonly code: SandboxPolicyErrorCode;

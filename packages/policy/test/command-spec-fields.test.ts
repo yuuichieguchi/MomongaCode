@@ -84,8 +84,8 @@ describe.each(PLATFORMS)('the spec table on %s declares what the shared extracto
 
   it('does not let printf rm -rf / match a Bash(rm:*) deny rule incidentally, because printf is in the table by property', () => {
     expect(specOf(platform, 'printf').operandsAreData).toBe(true);
-    expect(commandMatchStrength(rmDeny, 'printf rm -rf /')).toBeNull();
-    expect(commandMatchStrength(rmDeny, 'rm -rf /')).toBe('position');
+    expect(commandMatchStrength(rmDeny, { command: 'printf rm -rf /' })).toBeNull();
+    expect(commandMatchStrength(rmDeny, { command: 'rm -rf /' })).toBe('position');
   });
 });
 

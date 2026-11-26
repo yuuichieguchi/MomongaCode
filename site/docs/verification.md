@@ -66,4 +66,4 @@ momonga sandbox check --json
 4. **Egress proxy & SNI enforcement.** Verifies that direct loopback bypass fails, an ungranted host `CONNECT` receives HTTP `403`, and a `CONNECT` tunnel carrying a mismatched TLS SNI (`evil.example`) is closed with `0` bytes forwarded upstream.
 5. **Unix domain socket access.** Attempts to connect to an ephemeral host Unix socket with `unixSocketAllow: []`, confirming `0` connections arrive.
 
-On Windows, where this release has no OS sandbox, `momonga sandbox check` marks all five probes `[SKIPPED]` and exits non-zero rather than reporting an unverified pass.
+On Windows, where `Bash` has no OS sandbox, `momonga sandbox check` marks all five probes `[SKIPPED]` and exits non-zero rather than reporting an unverified pass. It does not check the Windows sandbox MXC that the `PowerShell` tool runs in.

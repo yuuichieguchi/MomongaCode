@@ -484,6 +484,36 @@ describe('architecture: the Z3 solver is loaded only through the verify engine',
   });
 });
 
+const POWERSHELL_PARSER_MODULE = /^(?:web-tree-sitter|tree-sitter-powershell)(?:\/|$)/;
+
+const importsPowerShellParser = (file: string): boolean => moduleSpecifiersOf(file).some((specifier) => POWERSHELL_PARSER_MODULE.test(specifier));
+
+const scriptSourceFiles = (): string[] => listSourceFiles(path.join(root, 'scripts')).filter((file) => !file.endsWith('.test.ts'));
+
+describe('architecture: the PowerShell parser is loaded only through the grammar module of the tools package', () => {
+  it('only packages/tools/src/powershell/grammar.ts imports web-tree-sitter or tree-sitter-powershell', () => {
+    const importers = [...packageNames.flatMap((name) => listSourceFiles(path.join(packagesDir, name, 'src'))), ...scriptSourceFiles()]
+      .filter(importsPowerShellParser)
+      .map((file) => path.relative(root, file))
+      .sort();
+    expect(importers).toEqual(['packages/tools/src/powershell/grammar.ts']);
+  });
+
+  it('(⑦) the grammar module imports only web-tree-sitter and the foundation package: no node: module, so it reads nothing from disk', () => {
+    const specifiers = [...new Set(moduleSpecifiersOf(path.join(packagesDir, 'tools', 'src', 'powershell', 'grammar.ts')))].sort();
+    expect(specifiers).toEqual(['@momonga/foundation', 'web-tree-sitter']);
+  });
+
+  it('the matcher finds static, dynamic and subpath imports of either package and nothing else', () => {
+    expect(POWERSHELL_PARSER_MODULE.test('web-tree-sitter')).toBe(true);
+    expect(POWERSHELL_PARSER_MODULE.test('web-tree-sitter/web-tree-sitter.wasm')).toBe(true);
+    expect(POWERSHELL_PARSER_MODULE.test('tree-sitter-powershell')).toBe(true);
+    expect(POWERSHELL_PARSER_MODULE.test('tree-sitter')).toBe(false);
+    expect(POWERSHELL_PARSER_MODULE.test('web-tree-sitter-extra')).toBe(false);
+    expect(POWERSHELL_PARSER_MODULE.test('./powershell/grammar.ts')).toBe(false);
+  });
+});
+
 const UNKNOWN_WRITER_CALL =/\b(markUnknown|markUnknownIfPending)\s*\((?![^()]*\)\s*[:{])/g;
 const UNKNOWN_WRITER_ALLOWLIST = ['packages/tools/src/executor.ts'];
 

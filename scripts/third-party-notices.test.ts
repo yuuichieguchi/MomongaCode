@@ -6,7 +6,8 @@ import { SEA_NODE_VERSION } from './node-runtime.ts';
 import { RIPGREP_VERSION } from './ripgrep-release.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
-import { componentOfPackage, generateNotices, hostNoticeSources, thirdPartyPackagesOf } from './third-party-notices.ts';
+import { componentOfPackage, generateNotices, hostNoticeSources, nativeComponents, renderNotices, thirdPartyPackagesOf } from './third-party-notices.ts';
+import { MXC_VERSION } from './mxc-release.ts';
 import type { BundleInputs } from './bundle.ts';
 
 const read = (file: string): string => fs.readFileSync(`${repoRoot}${file}`, 'utf8');
@@ -78,6 +79,50 @@ describe('the third-party notices generator, on fixtures', () => {
   });
 });
 
+describe('the notices of the MXC executor, on fixtures', () => {
+  let root = '';
+  let components: ReturnType<typeof nativeComponents> = [];
+  const MXC_LICENCE = 'MIT License\n\nCopyright (c) Microsoft Corporation.\n\nPermission is hereby granted, free of charge, to any person.\n';
+
+  beforeAll(() => {
+    root = createTempRoot();
+    const write = (relative: string, text: string): string => {
+      const file = path.join(root, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      return path.dirname(file);
+    };
+    components = nativeComponents({
+      root,
+      bundleEntries: [],
+      z3Entry: '',
+      recordedLicences: '',
+      nodeDirectory: write('node/LICENSE', 'node licence\n'),
+      ripgrepDirectory: write('rg/COPYING', 'copying\n') && write('rg/UNLICENSE', 'unlicense\n') && write('rg/LICENSE-MIT', 'mit\n'),
+      mingwDirectory: write('mingw/COPYING', 'mingw\n'),
+      zigVersion: '0.0.0',
+      mxcDirectory: write('mxc/package/LICENSE.md', MXC_LICENCE),
+    });
+  });
+
+  afterAll(async () => {
+    await removeTempRoot(root);
+  });
+
+  it('names the MXC executor 1.1.0 under MIT with the LICENSE.md of the package', () => {
+    expect(MXC_VERSION).toBe('1.1.0');
+    expect(components.find((component) => component.name === 'MXC executor')).toMatchObject({ version: '1.1.0', licence: 'MIT', texts: [{ file: 'LICENSE.md', text: MXC_LICENCE }] });
+  });
+
+  it('renders the MXC executor with its version, licence and the whole licence text, and no BusyBox', () => {
+    const rendered = renderNotices(components);
+    expect(rendered).toContain('## MXC executor 1.1.0');
+    expect(rendered).toContain(MXC_LICENCE.trimEnd());
+    expect(components.map((component) => component.name)).not.toContain('BusyBox');
+    expect(rendered).not.toMatch(/busybox/i);
+  });
+});
+
 describe('the third-party notices of the released executable', () => {
   let generated = '';
   let packages: readonly string[] = [];
@@ -103,6 +148,22 @@ describe('the third-party notices of the released executable', () => {
     expect(generated).toContain(`## ripgrep ${RIPGREP_VERSION}`);
     expect(generated).toContain('NOTICE.txt');
     expect(generated).toContain('## mingw-w64 runtime');
+  });
+
+  it.each([
+    ['web-tree-sitter', '0.27.2'],
+    ['tree-sitter-powershell', '0.26.6'],
+  ])('names the PowerShell parser component %s %s under MIT with its licence text', (name, version) => {
+    const heading = `## ${name} ${version}`;
+    expect(generated).toContain(heading);
+    const section = generated.slice(generated.indexOf(heading) + heading.length).split(/^## /m)[0] ?? '';
+    expect(section).toContain('MIT');
+    expect(section).toContain('Permission is hereby granted, free of charge');
+  });
+
+  it('names the MXC executor of the Windows executable and no BusyBox', () => {
+    expect(generated).toContain('## MXC executor 1.1.0');
+    expect(generated).not.toMatch(/busybox/i);
   });
 
   it('takes the yoga-layout licence as its upstream LICENSE at v3.2.1 has it, with Facebook, Inc. as the copyright holder', () => {

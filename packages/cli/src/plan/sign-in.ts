@@ -16,7 +16,7 @@ export type SignInListener = {
 
 export type StartSignInListener = (path: string, port?: number) => Promise<SignInListener>;
 
-export type SandboxKind = 'seatbelt' | 'bubblewrap' | 'none';
+export type SandboxKind = 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
 
 export const loopbackSignInListener =
   (timers: LoopbackRedirectOptions['timers'], signal: AbortSignal): StartSignInListener =>

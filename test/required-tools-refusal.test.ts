@@ -20,7 +20,7 @@ beforeEach(() => {
     `import { setupWith } from '${REQUIRED_TOOLS}';`,
     'export default (project) => setupWith(project, {',
     "  platform: 'linux', arch: 'x64',",
-    '  exists: () => false, versionOf: () => undefined, sha256Of: () => undefined, onPath: () => false,',
+    '  exists: () => false, versionOf: () => undefined, digestOf: () => undefined, onPath: () => false,',
     '});',
     '',
   ].join('\n');

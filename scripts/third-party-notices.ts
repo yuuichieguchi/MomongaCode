@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { bundleInputsOf, defaultEntry, journalThreadEntry, repoRoot, ruleVerifierThreadEntry } from './bundle.ts';
 import type { BundleInputs } from './bundle.ts';
+import { MXC_LICENCE_MEMBER, MXC_VERSION, mxcLicenceDirectory } from './mxc-release.ts';
 import { SEA_NODE_VERSION } from './node-runtime.ts';
 import { RIPGREP_LICENCE_FILES, RIPGREP_TARGETS, RIPGREP_VERSION, ripgrepCacheDir } from './ripgrep-release.ts';
 import { hostSeaTarget, nodeCacheDir } from './sea.ts';
@@ -29,6 +30,7 @@ export type NoticeSources = {
   readonly ripgrepDirectory: string;
   readonly mingwDirectory: string;
   readonly zigVersion: string;
+  readonly mxcDirectory: string;
 };
 
 export const NOTICES_FILE = `${repoRoot}THIRD-PARTY-NOTICES.md`;
@@ -108,7 +110,7 @@ const z3BundleInputsOf = async (z3Entry: string, root: string): Promise<BundleIn
 
 const textsOf = (directory: string, files: readonly string[]): NoticeText[] => files.map((file) => ({ file, text: fs.readFileSync(path.join(directory, file), 'utf8') }));
 
-const nativeComponents = (sources: NoticeSources): NoticeComponent[] => [
+export const nativeComponents = (sources: NoticeSources): NoticeComponent[] => [
   {
     name: 'Node.js',
     version: SEA_NODE_VERSION,
@@ -130,6 +132,12 @@ const nativeComponents = (sources: NoticeSources): NoticeComponent[] => [
     licence: 'Zope Public License 2.1, with the parts its COPYING marks as public domain, BSD or LGPL',
     texts: textsOf(sources.mingwDirectory, ['COPYING']),
     where: 'Linked by `zig cc` into `momonga-keeper.exe`, which only the Windows executable contains.',
+  },
+  {
+    name: 'MXC executor',
+    version: MXC_VERSION,
+    licence: 'MIT',
+    texts: textsOf(sources.mxcDirectory, [path.posix.basename(MXC_LICENCE_MEMBER)]),
   },
 ];
 
@@ -154,13 +162,16 @@ export const renderNotices = (components: readonly NoticeComponent[]): string =>
     '',
   ].join('\n');
 
+const ASSET_PACKAGES: readonly string[] = ['tree-sitter-powershell', 'web-tree-sitter'];
+
 const packageKey = (component: NoticeComponent): string => `${component.name}@${component.version}`;
 
 export const generateNotices = async (sources: NoticeSources): Promise<string> => {
   const inputs = await Promise.all(sources.bundleEntries.map((entry) => bundleInputsOf(entry)));
   inputs.push(await z3BundleInputsOf(sources.z3Entry, sources.root));
   const packages = new Map<string, NoticeComponent>();
-  for (const directory of thirdPartyPackagesOf(inputs, sources.root)) {
+  const assetPackageDirectories = ASSET_PACKAGES.map((name) => path.join(sources.root, 'node_modules', name));
+  for (const directory of [...thirdPartyPackagesOf(inputs, sources.root), ...assetPackageDirectories]) {
     const component = componentOfPackage(directory, sources.recordedLicences);
     if (!packages.has(packageKey(component))) packages.set(packageKey(component), component);
   }
@@ -186,6 +197,7 @@ export const hostNoticeSources = (): NoticeSources => {
     ripgrepDirectory: path.join(ripgrepCacheDir, path.dirname(RIPGREP_TARGETS[target].memberPath)),
     mingwDirectory: path.join(zigEnvironmentField(zigEnvironment, 'lib_dir'), 'libc', 'mingw'),
     zigVersion: zigEnvironmentField(zigEnvironment, 'version'),
+    mxcDirectory: mxcLicenceDirectory(),
   };
 };
 

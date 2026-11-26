@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { UNMEASURED_CAPABILITY, createMarker, hostProcessInspector, hostInspectorPorts, recordMarkerGroup, systemRandom } from '@momonga/foundation';
 import { createUnsandboxed } from '@momonga/sandbox';
 import { TEST_BUILTIN_TOOL_OFFER, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_TOOL_LIMITS, testPaths, testLocks, TEST_CHILD_UNPROTECTED } from '@momonga/testkit';
-import { createMarkerSettle, nodeShellHost } from '@momonga/tools';
+import { createMarkerSettle, hostBashShell, nodeShellHost } from '@momonga/tools';
 import type { ToolContext } from '@momonga/tools';
 import { bashToolFor } from '../../src/builtins/bash.ts';
 import { makeClock, makeLayout } from '../helpers.ts';
@@ -51,6 +51,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('B
       signal: new AbortController().signal,
       deadlineAt: Number.MAX_SAFE_INTEGER,
       clock: makeClock(),
+      shell: async () => hostBashShell(nodeShellHost(), process.env),
       shellHost: nodeShellHost(),
       random: systemRandom,
       session: { cwd: layout.project },

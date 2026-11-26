@@ -1,16 +1,15 @@
 import path from 'node:path';
 import { UNMEASURED_CAPABILITY, canonicalJson, createMarker, groupRecordOutcome, recordMarkerGroup, sha256Hex } from '@momonga/foundation';
 import type { Clock, ProcessGroupPort, ProcessInspector } from '@momonga/foundation';
-import type { Sandbox, SandboxExit, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxExit, SandboxPolicy } from '@momonga/sandbox';
 import { createCapture, pumpOutput } from './capture.ts';
 import type { Drained } from './capture.ts';
-import { resolveBashPath } from './builtins/shell.ts';
 import type { ShellHost } from './builtins/shell.ts';
 import { createMarkerSettle, settleFinishedCommand } from './marker-settle.ts';
 import type { MarkerOwners } from './marker-owners.ts';
 import { cancellableTimer } from './timers.ts';
 
-export type SandboxedCommandLine = { command: string } | { argv: readonly string[] };
+export type SandboxedCommandLine = { command: string; shell: CommandShell } | { argv: readonly string[] };
 
 export type SandboxedCommandRequest = SandboxedCommandLine & {
   sandbox: Sandbox;
@@ -69,9 +68,8 @@ export const runSandboxedCommand = async (request: SandboxedCommandRequest): Pro
     try {
       child = await sandbox.spawn(
         {
-          argv: 'argv' in request ? [...request.argv] : [await resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env }), '-c', request.command],
+          ...('argv' in request ? { argv: [...request.argv], env: { ...env } } : { argv: await request.shell.argvOf(request.command, env), env: request.shell.envOf(env) }),
           cwd,
-          env: { ...env },
           ...(stdin === undefined ? {} : { stdin }),
           markerFile,
           ...(tmpDir === undefined ? {} : { tmpDir }),

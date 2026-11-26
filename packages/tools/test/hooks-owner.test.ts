@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET } from '@momonga/foundation';
 import type { HookExecution } from '@momonga/protocol';
 import { createUnsandboxed } from '@momonga/sandbox';
-import { createMarkerOwners, createToolHooks, nodeShellHost, unsettledKeys } from '@momonga/tools';
+import { createMarkerOwners, createToolHooks, hostBashShell, nodeShellHost, unsettledKeys } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import { createTempDir, pollUntil, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testProcessInspector } from '@momonga/testkit';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -31,6 +33,7 @@ describe('T16 (c) a hook run in flight owns its marker', () => {
       sandbox: createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 }),
       sandboxPolicy: { writableRoots: [dir], writeDenied: [], writeDeniedLiterals: [], readDenied: [], network: 'deny', fileRules: EMPTY_FILE_RULES, protectedSet: EMPTY_PROTECTED_SET },
       env: { PATH: '/usr/bin:/bin' },
+      shell: HOST_BASH,
       shellHost: nodeShellHost(),
       cwd: dir,
       projectDir: dir,

@@ -16,8 +16,8 @@ const LIVE = { signal: new AbortController().signal };
 
 const portOf = (kept: KeptGroupControl): ProcessGroupPort => createProcessGroupPort('win32', { run: nodeCommandRunner, env: {}, kept });
 
-const opened = (fake: FakeKeeperHost, kept: KeptGroupControl, marker?: string) =>
-  kept.open({ command: { file: 'C:\\Windows\\System32\\where.exe', args: ['/c', 'echo'] }, marker, descriptors: [], start: (executable, args) => ({ ...fake.start(executable, args), pid: KEEPER_PID }) });
+const opened = (fake: FakeKeeperHost, kept: KeptGroupControl, marker?: string, pins: readonly string[] = []) =>
+  kept.open({ command: { file: 'C:\\Windows\\System32\\where.exe', args: ['/c', 'echo'] }, marker, descriptors: [], pins, start: (executable, args) => ({ ...fake.start(executable, args), pid: KEEPER_PID }) });
 
 const launchThen =
   (members: () => readonly number[], rest: (keeper: FakeKeeper, index: number) => void = () => undefined) =>
@@ -60,7 +60,7 @@ describe('a group launched through the keeper is the group of the keeper pid', (
     expect(args[2]).toMatch(/^Local\\momonga-[0-9a-f]{32}$/);
     expect(args[3]).toBe('terminate');
     expect(args[4]).toBe(Buffer.from('C:\\m\\marker', 'utf8').toString('hex'));
-    expect(args.slice(5)).toEqual(['-', '--', 'C:\\Windows\\System32\\where.exe', '/c', 'echo']);
+    expect(args.slice(5)).toEqual(['-', '-', '--', 'C:\\Windows\\System32\\where.exe', '/c', 'echo']);
     expect(`${KEEPER_JOB_PREFIX}${kept.nameOf(KEEPER_PID)}`).toBe(args[2]);
   });
 
@@ -295,5 +295,68 @@ describe('a group read back from a record is proved by its name', () => {
     const launchedName = port.names?.nameOf(KEEPER_PID);
     port.names?.recall(KEEPER_PID, NAME);
     expect(port.names?.nameOf(KEEPER_PID)).toBe(launchedName);
+  });
+});
+
+describe('a pin the keeper could not open refuses the launch with the path the caller named', () => {
+  const PINS = ['C:\\data\\repo', 'C:\\data\\repo\\.git\\objects'];
+
+  const refusalFor = async (line: string, pins: readonly string[] = PINS): Promise<unknown> => {
+    const fake = fakeKeeperHost((keeper) => keeper.say(line));
+    const opening = await opened(fake, portOf(createKeptGroupControl(fake.host)).keeper as KeptGroupControl, undefined, pins);
+    return opening.commandExit.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  };
+
+  it('names the cause in words for Windows errors 32, 5 and 2, and only the number for any other', async () => {
+    const texts: Record<string, string> = {};
+    for (const code of [32, 5, 2, 1920]) {
+      const refusal = await refusalFor(`failed pin-unavailable ${code} 1\n`);
+      expect(refusal).toBeInstanceOf(GroupContainmentError);
+      expect(refusal).toMatchObject({ reason: 'pin-unavailable', systemError: code, pin: 'C:\\data\\repo\\.git\\objects' });
+      texts[code] = (refusal as Error).message;
+    }
+    expect(texts).toEqual({
+      32: 'the command was not started: C:\\data\\repo\\.git\\objects could not be opened to keep it in place while the command runs (Windows error 32: another program has it open)',
+      5: 'the command was not started: C:\\data\\repo\\.git\\objects could not be opened to keep it in place while the command runs (Windows error 5: access was refused)',
+      2: 'the command was not started: C:\\data\\repo\\.git\\objects could not be opened to keep it in place while the command runs (Windows error 2: it no longer exists)',
+      1920: 'the command was not started: C:\\data\\repo\\.git\\objects could not be opened to keep it in place while the command runs (Windows error 1920)',
+    });
+  });
+
+  it('names the first pin by the path given, never its extended-length form', async () => {
+    const refusal = await refusalFor('failed pin-unavailable 2 0\n');
+    expect((refusal as Error).message).toBe('the command was not started: C:\\data\\repo could not be opened to keep it in place while the command runs (Windows error 2: it no longer exists)');
+    expect((refusal as Error).message).not.toContain('\\\\?\\');
+  });
+
+  it('adds the words for the pin reason only: the other refusals keep their texts for the same codes', async () => {
+    expect(((await refusalFor('failed pin-unavailable 5 0\n')) as Error).message).toContain('(Windows error 5: access was refused)');
+    const texts: string[] = [];
+    for (const line of ['failed marker-unavailable 2\n', 'failed marker-unavailable 32\n', 'failed launch-failed 5\n', 'failed containment-unavailable 5\n', 'failed name-taken 32\n']) {
+      const refusal = await refusalFor(line, []);
+      expect(refusal).toBeInstanceOf(GroupContainmentError);
+      expect((refusal as GroupContainmentError & { pin?: string }).pin).toBeUndefined();
+      texts.push((refusal as Error).message);
+    }
+    expect(texts).toEqual([
+      'the command was not started: its marker file could not be opened (Windows error 2)',
+      'the command was not started: its marker file could not be opened (Windows error 32)',
+      'the command was not started: Windows refused to start it (Windows error 5)',
+      'the command was not started: Windows refused to hold its processes in a group that can be ended as one (Windows error 5)',
+      'the command was not started: the name chosen for its group is already taken (Windows error 32)',
+    ]);
+  });
+
+  it('passes the pins to the keeper: their byte length in the words and the block on the pipe', async () => {
+    const fake = fakeKeeperHost(launchThen(() => [COMMAND_PID]));
+    await opened(fake, createKeptGroupControl(fake.host), undefined, ['C:\\p']);
+    await settle();
+    expect(fake.keepers[0]?.args.slice(5, 8)).toEqual(['-', '9', '--']);
+    const written = fake.keepers[0]?.written ?? [];
+    expect(written).toHaveLength(1);
+    expect(Array.from(written[0] as Uint8Array)).toEqual([...new TextEncoder().encode('\\\\?\\C:\\p'), 0]);
   });
 });

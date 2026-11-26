@@ -2,7 +2,9 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { loadProjectMandate, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings } from '@momonga/config';
 import type { ResolvedSettings, StopValuesReader } from '@momonga/config';
-import { createSandboxOf, placeholderJournalDirectoryOf } from './sandbox-of.ts';
+import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf, sandboxBindingOf } from './sandbox-of.ts';
+import { installPowerShellGrammarAtStart } from './powershell-grammar-start.ts';
+import type { PowerShellGrammarSource } from './powershell-grammar-start.ts';
 import { canonicalHomeOf, installTrust, settledOrAborted, layoutProcessInspector, busyTimeoutMs, unixSocketPolicyOf } from '@momonga/foundation';
 import {
   ABANDON_KILL_GRACE_MS,
@@ -29,7 +31,6 @@ import {
   ProcessLockHeldError,
   markerReapClockBoundMs,
   reapMarkerDirectory,
-  ruleEnforcementOf,
   hostPaths,
   startDeadlineSignal,
   SETTINGS_APPLIED_ENV,
@@ -38,7 +39,7 @@ import {
   systemRandom,
   runtimeTeardownBudgetMs,
 } from '@momonga/foundation';
-import type { Clock, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
+import type { Clock, BoundedCommandRunner, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
 import { createTelemetry, exportersFor, openTraceStore, pageRunBodies } from '@momonga/observability';
 import type { Telemetry, TraceStore } from '@momonga/observability';
 import { createPlaceholderJournal, createUnsandboxed, recoverPlaceholders } from '@momonga/sandbox';
@@ -161,6 +162,9 @@ export type StartRuntimeProcessOptions = {
   fileSystem: FileSystem;
   ruleSolver?: RuleSolverSource;
   socketGuard?: SocketGuardSource;
+  mxcExecutor?: MxcExecutorSource;
+  mxcProbeRunner?: BoundedCommandRunner;
+  powerShellGrammar?: PowerShellGrammarSource;
   role?: RolePort;
   requestShutdown?: () => void;
   retentionCrashPoint?: () => void;
@@ -170,6 +174,8 @@ export type StartRuntimeProcessOptions = {
 export type BundledRipgrepSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => BundledRipgrepResolver;
 
 export type SocketGuardSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
+
+export type MxcExecutorSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => Promise<() => string>;
 
 export type RuntimeCloseResult = {
   clean: boolean;
@@ -453,7 +459,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       reportRecoveredPlaceholders(await recover());
       return 'done';
     };
-    const { helperSelf } = options;
+    const { helperSelf, mxcExecutor } = options;
     const childLaunch: ChildLaunch = await hostNoneSandboxLaunch({ home: canonicalHome, platform, env: process.env }, startDeadlineSignal(signal));
     const noneProtection = childLaunch.protection;
     const sandboxOf = createSandboxOf({
@@ -468,19 +474,23 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       ...(sandboxExecPath === undefined ? {} : { sandboxExecPath }),
       ...(options.socketGuard === undefined ? {} : { socketGuard: options.socketGuard(paths, options.locks) }),
       helperSelf,
+      mxcProbe: mxcProbeOnce({
+        ...(mxcExecutor === undefined ? {} : { executable: () => mxcExecutor(paths, options.locks) }),
+        signal: lifetime.signal,
+        ...(options.mxcProbeRunner === undefined ? {} : { run: options.mxcProbeRunner }),
+      }),
+      powerShellFiles: fileSystem,
     });
     const sandboxes = createPinnedDerivation<SandboxBinding>({
       cache,
       signal: lifetime.signal,
       inputsOf: derivedInputsOf('D3'),
-      derive: async (current, _previous, deriveSignal) => {
-        const sandbox = await sandboxOf(current.sandbox, deriveSignal);
-        return { sandbox, ruleEnforcement: ruleEnforcementOf(sandbox.kind) };
-      },
+      derive: sandboxBindingOf(sandboxOf),
       retire: (binding) => binding.sandbox.sweep?.(),
       onWarning,
     });
     cleanups.push({ name: 'sandbox', run: () => sandboxes.retireAll() });
+    await installPowerShellGrammarAtStart({ platform, ...(options.powerShellGrammar === undefined ? {} : { grammar: options.powerShellGrammar }), warn: onWarning, signal: startDeadlineSignal(signal) });
     await step('sandbox', async () => {
       await recoverLeftoverPlaceholders(() => recoverPlaceholders(createPlaceholderJournal(journalDirectory)));
       (await sandboxes.admit(startDeadlineSignal(signal))).release();

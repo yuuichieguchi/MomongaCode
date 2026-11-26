@@ -60,6 +60,31 @@ describe('the evidence runner', () => {
     expect(spawned[0]?.policy.readAllowed ?? []).toEqual([]);
   });
 
+  it('(㉖B) runs the memory evidence check in the bound none sandbox of a binding whose powershell slot is mxc, never in that slot', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, process.env);
+    await ensureMomongaDirs(paths);
+    const project = fs.realpathSync(withTempDir(context));
+    const { sandbox, spawned } = sandboxAnswering('abc\n', 0);
+    const mxcSlot: Sandbox = {
+      kind: 'mxc',
+      spawn: () => {
+        throw new Error('the mxc slot was asked to spawn the evidence check');
+      },
+    };
+    const bound = fixedSandboxBindings(sandbox);
+    const sandboxes: typeof bound = {
+      acquire: async (signal) => {
+        const lease = await bound.acquire(signal);
+        return { ...lease, value: { ...lease.value, powershell: { sandbox: mxcSlot, shellOf: () => Promise.reject(new Error('unused')) } } };
+      },
+    };
+    const run = createEvidenceRunner({ reap: { inspector: testProcessInspector() }, paths, home, fs: fakePolicyFilesystem(), sandboxes, env: { PATH: '/usr/bin' } })(project);
+    const result = await run({ argv: ['git', 'rev-parse', 'HEAD'], cwd: project, env: {}, network: 'deny' }, new AbortController().signal);
+    expect(result).toEqual({ exitCode: 0, stdout: 'abc\n' });
+    expect(spawned.map((entry) => entry.command.argv)).toEqual([['git', 'rev-parse', 'HEAD']]);
+  });
+
   it('clears the git variables that name a program or a repository, whatever the daemon environment holds', async (context) => {
     const home = withTempDir(context, { asHome: true });
     const paths = momongaPaths(home, process.platform, process.env);

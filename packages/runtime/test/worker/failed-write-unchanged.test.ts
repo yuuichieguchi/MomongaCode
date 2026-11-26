@@ -13,7 +13,7 @@ const REAL_FILE_TOOLS = new Set(['Read', 'Write', 'Edit']);
 
 const withRealFileTools = (env: Env): (() => AnyTool[]) => () => [
   ...env.toolbox.tools().filter((tool) => !REAL_FILE_TOOLS.has(tool.name)),
-  ...createBuiltinTools({ sandbox: 'seatbelt', sandboxNetwork: 'deny', bash: { kind: 'resolved', path: '/bin/bash' } }).filter((tool) => REAL_FILE_TOOLS.has(tool.name)),
+  ...createBuiltinTools({ sandbox: 'seatbelt', sandboxNetwork: 'deny', shell: { description: '/bin/bash' } }).filter((tool) => REAL_FILE_TOOLS.has(tool.name)),
 ];
 
 const lockedFolders: string[] = [];

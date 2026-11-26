@@ -365,9 +365,10 @@ export { EMPTY_PROTECTED_SET, GIT_DIRECTORY_ENTRIES, MAX_POINTER_FILE_BYTES, WOR
 export type { EntryRead, PlaceholderForm, ProtectedSet, ProtectedSetPorts } from './protected-set.ts';
 export { anchorFormOf, checkExceptionGrammar, checkFilePatternGrammar, componentCountOf, fileMatcherOf, matchDepthOf, parseFilePattern, testFileMatcher } from './file-pattern.ts';
 export type { Expression, FileMatcher, FilePatternContext } from './file-pattern.ts';
-export { HOST_FLAVOUR, nativePathOf, patternPathOf, specifierOf } from './path-flavour.ts';
+export { HOST_FLAVOUR, candidatePathOf, comparablePathOf, isPathBelow, isSamePath, nativePathOf, patternPathOf, specifierOf } from './path-flavour.ts';
 export type { PathFlavour } from './path-flavour.ts';
 export { DEFAULT_SANDBOX_NETWORK, NETWORK_SCOPE_KINDS, NO_NETWORK, OPEN_NETWORK, SANDBOX_NETWORK_SETTINGS, describeNetworkScope, enforcedNetworkScope, formatHostEntry, hostEntryCovers, hostEntryProblem, HOST_SUFFIX_PREFIX, hostPatternCovers, parseHostPattern, meetNetworkScopes, networkScopeOfRequest, networkScopeWithin, normalizedHosts, parseHostEntry } from './network-scope.ts';
+export type { CommandSyntax } from './command-syntax.ts';
 export type { HostEntry, NetworkRequest, NetworkScope, NetworkScopeKind, SandboxNetworkSetting } from './network-scope.ts';
 export type { RuleEnforcement } from './file-rules.ts';
 export { EMPTY_FILE_RULES, FileRuleError, ruleEnforcementOf, compileFileRuleSet, inWritableArea, lexicallyWithin, writableAreaOf, writableCheckOf, fileRuleBlocks, fileRuleBlockingForm, fileRuleFingerprint } from './file-rules.ts';
@@ -434,6 +435,9 @@ export {
 } from './platform/linux-socket-guard-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
+export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, MxcExecutorDistributionError, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';
+export type { MxcExecutorManifest } from './platform/mxc-executor-asset.ts';
+export { hostCheckedMxcExecutor } from './platform/sandbox-executables-host.ts';
 export { KEEPER_EXIT_CODES, KEEPER_JOB_PREFIX } from './process-contract.ts';
 export { KeeperProtocolError, attachKept, confirmByAttach, launchKept, stopKeptGroup } from './platform/windows-keeper.ts';
 export type {
@@ -443,6 +447,8 @@ export type {
   KeptGroup,
   KeptLaunch,
 } from './platform/windows-keeper.ts';
+export { childEnvironmentOn } from './platform/child-environment.ts';
+export { WindowsCommandLineError, windowsCommandLineOf } from './platform/windows-command-line.ts';
 export { createNodeKeeperHost, hostCheckedWindowsKeeper, provideWindowsKeeper } from './platform/windows-keeper-host.ts';
 export type { KeeperPreparation } from './platform/windows-keeper-host.ts';
 export { CONTROL_PLANE_LAUNCH } from './child-protection.ts';

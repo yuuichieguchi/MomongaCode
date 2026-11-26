@@ -11,6 +11,7 @@
 #define EXIT_JOB_ABSENT 0x4D4B0007u
 #define EXIT_OWNER_LOST 0x4D4B0008u
 #define EXIT_TERMINATED 0x4D4B0009u
+#define EXIT_PIN_UNAVAILABLE 0x4D4B000Au
 
 #define KEY_JOB 1
 #define KEY_MEMBERS 2
@@ -24,6 +25,7 @@
 #define STANDARD_DESCRIPTORS 3
 #define DESCRIPTOR_OPEN 0x01
 #define RESERVED_SIZE_LIMIT 0xFFFFu
+#define PIN_BLOCK_LIMIT 0x1000000u
 
 typedef struct {
   DWORD count;
@@ -124,17 +126,30 @@ static void say_started(DWORD pid, const DWORD *descriptors, DWORD count) {
   release(line);
 }
 
-static DECLSPEC_NORETURN void fail(const char *reason, DWORD exit_code, DWORD system_error) {
+static DECLSPEC_NORETURN void fail_line(const char *reason, DWORD exit_code, DWORD system_error, const DWORD *index) {
   char line[REQUEST_LINE_LIMIT * 2];
   DWORD length = put_text(line, "failed ");
   length += put_text(line + length, reason);
   line[length] = ' ';
   length += 1;
   length += put_number(line + length, system_error);
+  if (index != NULL) {
+    line[length] = ' ';
+    length += 1;
+    length += put_number(line + length, *index);
+  }
   line[length] = '\n';
   pipe_write(line, length + 1);
   if (g_pipe_open) FlushFileBuffers(g_pipe);
   ExitProcess(exit_code);
+}
+
+static DECLSPEC_NORETURN void fail(const char *reason, DWORD exit_code, DWORD system_error) {
+  fail_line(reason, exit_code, system_error, NULL);
+}
+
+static DECLSPEC_NORETURN void fail_pin(DWORD system_error, DWORD index) {
+  fail_line("pin-unavailable", EXIT_PIN_UNAVAILABLE, system_error, &index);
 }
 
 static JOBOBJECT_BASIC_PROCESS_ID_LIST *list_members(void) {
@@ -322,6 +337,20 @@ static BOOL same(const WCHAR *left, const WCHAR *right) {
   return lstrcmpW(left, right) == 0;
 }
 
+static BOOL parse_pin_length(const WCHAR *word, DWORD *length) {
+  DWORD value = 0;
+  *length = 0;
+  if (same(word, L"-")) return TRUE;
+  if (*word == L'0') return FALSE;
+  for (; *word != 0; word += 1) {
+    if (*word < L'0' || *word > L'9') return FALSE;
+    value = value * 10 + (DWORD)(*word - L'0');
+    if (value > PIN_BLOCK_LIMIT) return FALSE;
+  }
+  *length = value;
+  return TRUE;
+}
+
 static void connect_pipe(const WCHAR *name) {
   g_pipe = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
   if (g_pipe == INVALID_HANDLE_VALUE) ExitProcess(EXIT_PIPE_UNAVAILABLE);
@@ -353,6 +382,56 @@ static PSECURITY_DESCRIPTOR owner_only_descriptor(void) {
   release(user);
   CloseHandle(token);
   return descriptor;
+}
+
+static void read_exactly(BYTE *bytes, DWORD length) {
+  OVERLAPPED overlapped;
+  DWORD received = 0;
+  ZeroMemory(&overlapped, sizeof overlapped);
+  overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if (overlapped.hEvent == NULL) fail("launch-failed", EXIT_LAUNCH_FAILED, GetLastError());
+  while (received < length) {
+    DWORD got = 0;
+    ResetEvent(overlapped.hEvent);
+    if (!ReadFile(g_pipe, bytes + received, length - received, &got, &overlapped)) {
+      if (GetLastError() != ERROR_IO_PENDING || !GetOverlappedResult(g_pipe, &overlapped, &got, TRUE)) ExitProcess(EXIT_OWNER_LOST);
+    }
+    if (got == 0) ExitProcess(EXIT_OWNER_LOST);
+    received += got;
+  }
+  CloseHandle(overlapped.hEvent);
+}
+
+static void open_pin(const BYTE *utf8, DWORD bytes, DWORD index) {
+  int wide;
+  WCHAR *path;
+  HANDLE pin;
+  if (bytes == 0) fail_pin(ERROR_INVALID_DATA, index);
+  wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)utf8, (int)bytes, NULL, 0);
+  if (wide <= 0) fail_pin(ERROR_INVALID_DATA, index);
+  path = allocate(((SIZE_T)wide + 1) * sizeof(WCHAR));
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)utf8, (int)bytes, path, wide);
+  pin = CreateFileW(path, FILE_READ_DATA | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (pin == INVALID_HANDLE_VALUE) fail_pin(GetLastError(), index);
+  release(path);
+}
+
+static void hold_pins(DWORD length) {
+  BYTE *block;
+  DWORD start = 0;
+  DWORD index = 0;
+  DWORD position;
+  if (length == 0) return;
+  block = allocate(length);
+  read_exactly(block, length);
+  for (position = 0; position < length; position += 1) {
+    if (block[position] != 0) continue;
+    open_pin(block + start, position - start, index);
+    index += 1;
+    start = position + 1;
+  }
+  if (start < length) fail_pin(ERROR_INVALID_DATA, index);
+  release(block);
 }
 
 static void create_job(const WCHAR *name) {
@@ -594,18 +673,22 @@ static DWORD launch(WCHAR *cursor) {
   WCHAR *owner_loss = take_word(&cursor);
   WCHAR *marker_word = take_word(&cursor);
   WCHAR *descriptor_word = take_word(&cursor);
+  WCHAR *pin_word = take_word(&cursor);
   WCHAR *separator = take_word(&cursor);
   WCHAR *command_line = after_blanks(cursor);
   BOOL terminate_on_owner_loss = same(owner_loss, L"terminate");
   DWORD *descriptors = allocate(((SIZE_T)lstrlenW(descriptor_word) + 1) * sizeof(DWORD));
   DWORD descriptor_count = 0;
+  DWORD pin_length = 0;
   HANDLE marker = NULL;
   HANDLE command;
   DWORD pid = 0;
   if (!terminate_on_owner_loss && !same(owner_loss, L"persist")) return EXIT_USAGE;
   if (!same(separator, L"--") || *command_line == 0) return EXIT_USAGE;
   if (!parse_descriptors(descriptor_word, descriptors, &descriptor_count)) return EXIT_USAGE;
+  if (!parse_pin_length(pin_word, &pin_length)) return EXIT_USAGE;
   connect_pipe(pipe);
+  hold_pins(pin_length);
   create_job(job);
   if (!same(marker_word, L"-")) marker = open_marker(marker_word);
   command = start_command(command_line, marker, descriptors, descriptor_count, &pid);

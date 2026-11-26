@@ -1,4 +1,4 @@
-import { spawn } from '@momonga/testkit/child-process';
+import { spawn, spawnSync } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +12,7 @@ import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
 import { WINDOWS_KEEPER_SOURCE, compileWindowsProgram } from './windows-keeper.ts';
+import { requires } from '../test/support/required-tools.ts';
 import { pollUntil, TEST_CHILD_UNPROTECTED } from '@momonga/testkit';
 
 const ZIG_TARGET = 'x86_64-windows-gnu';
@@ -42,10 +43,15 @@ const isAlive = (pid: number): boolean => {
 };
 
 describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () => {
+  beforeAll(() => {
+    requires('zig');
+  });
+
   let root = '';
   let keeper = '';
   let probe = '';
   let uiLimitedRun = '';
+  let renameProbe = '';
   const groups: KeptGroup[] = [];
 
   const hostWith = (names: string[] = []): KeeperHost =>
@@ -81,13 +87,14 @@ describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () 
 
   const launch = async (
     command: KeptCommand,
-    options: { host?: KeeperHost; marker?: string; wrapper?: string; descriptors?: readonly number[]; extraSlots?: readonly 'pipe'[] } = {},
+    options: { host?: KeeperHost; marker?: string; wrapper?: string; descriptors?: readonly number[]; extraSlots?: readonly 'pipe'[]; pins?: readonly string[] } = {},
   ): Promise<KeptLaunch<Started>> => {
     const launched = await launchKept(options.host ?? hostWith(), {
       command,
       onOwnerLoss: 'terminate',
       marker: options.marker,
       descriptors: options.descriptors ?? [],
+      pins: options.pins ?? [],
       start: startThrough(options.wrapper, options.extraSlots),
       signal: bounded(),
     });
@@ -95,7 +102,7 @@ describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () 
     return launched;
   };
 
-  const started = async (command: KeptCommand, options: { host?: KeeperHost; marker?: string } = {}): Promise<Extract<KeptLaunch<Started>, { kind: 'started' }>> => {
+  const started = async (command: KeptCommand, options: { host?: KeeperHost; marker?: string; pins?: readonly string[] } = {}): Promise<Extract<KeptLaunch<Started>, { kind: 'started' }>> => {
     const launched = await launch(command, options);
     if (launched.kind !== 'started') throw new Error(`the keeper refused: ${launched.reason} (${launched.systemError})`);
     return launched;
@@ -121,9 +128,11 @@ describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () 
     keeper = path.join(root, 'bin', 'momonga-keeper.exe');
     probe = path.join(root, 'bin', 'job-probe.exe');
     uiLimitedRun = path.join(root, 'bin', 'ui-limited-run.exe');
+    renameProbe = path.join(root, 'bin', 'rename-probe.exe');
     compileWindowsProgram(WINDOWS_KEEPER_SOURCE, keeper, ZIG_TARGET);
     compileWindowsProgram(`${repoRoot}native/windows-keeper/test/job-probe.c`, probe, ZIG_TARGET);
     compileWindowsProgram(`${repoRoot}native/windows-keeper/test/ui-limited-run.c`, uiLimitedRun, ZIG_TARGET);
+    compileWindowsProgram(`${repoRoot}native/windows-keeper/test/rename-probe.c`, renameProbe, ZIG_TARGET);
   }, UNBOUNDED_BUILD_WAIT_MS);
 
   afterAll(async () => {
@@ -260,5 +269,118 @@ describe.runIf(process.platform === 'win32')('the keeper on a Windows host', () 
     expect(failure).toBeInstanceOf(GroupContainmentError);
     expect(failure).toMatchObject({ reason: 'containment-unavailable' });
     expect(fs.existsSync(ran)).toBe(false);
+  });
+
+  const RENAME_FORMS = ['classic', 'posix'] as const;
+
+  const extended = (file: string): string => `\\\\?\\${file}`;
+
+  const renameError = (form: (typeof RENAME_FORMS)[number], from: string, to: string): number => {
+    const ran = spawnSync(renameProbe, [form, extended(from), extended(to)], { timeout: WAIT_MS, windowsHide: true });
+    if (ran.error !== undefined) throw ran.error;
+    if (ran.status === null) throw new Error(`the rename probe did not end within ${WAIT_MS} ms`);
+    return ran.status;
+  };
+
+  const renamesBothWays = (from: string, to: string): Record<string, number> => {
+    const errors: Record<string, number> = {};
+    for (const form of RENAME_FORMS) {
+      const error = renameError(form, from, to);
+      errors[form] = error;
+      if (error === 0) expect(renameError('classic', to, from)).toBe(0);
+    }
+    return errors;
+  };
+
+  const endedGroup = async (group: KeptGroup, keeperPid: number): Promise<void> => {
+    expect(await stop(group)).toBe('terminated');
+    await eventually(() => !isAlive(keeperPid), 'the keeper that held the pins ended');
+  };
+
+  it('T-JO-10 M-ancestor: an ancestor of a pinned folder cannot be renamed by either rename form while the command lives, and can after the group ended', async () => {
+    const ancestor = path.join(root, 'jo10-ancestor');
+    const pin = path.join(ancestor, 'middle', 'pinned');
+    fs.mkdirSync(pin, { recursive: true });
+    const moved = path.join(root, 'jo10-ancestor-moved');
+    const { group, process: keeperProcess } = await started(node(LONG_SLEEP), { pins: [pin] });
+    const held = renamesBothWays(ancestor, moved);
+    expect(held.classic).not.toBe(0);
+    expect(held.posix).not.toBe(0);
+    expect(fs.existsSync(pin)).toBe(true);
+    await endedGroup(group, keeperProcess.pid);
+    expect(renamesBothWays(ancestor, moved)).toEqual({ classic: 0, posix: 0 });
+  });
+
+  it('T-JO-10 M-self: the pinned folder itself cannot be renamed by either rename form nor deleted while the command lives, and can after the group ended', async () => {
+    const pin = path.join(root, 'jo10-self', 'objects');
+    fs.mkdirSync(pin, { recursive: true });
+    const moved = path.join(root, 'jo10-self', 'objects-moved');
+    const { group, process: keeperProcess } = await started(node(LONG_SLEEP), { pins: [pin] });
+    const held = renamesBothWays(pin, moved);
+    expect(held.classic).not.toBe(0);
+    expect(held.posix).not.toBe(0);
+    expect(() => fs.rmdirSync(pin)).toThrow();
+    expect(fs.existsSync(pin)).toBe(true);
+    await endedGroup(group, keeperProcess.pid);
+    expect(renamesBothWays(pin, moved)).toEqual({ classic: 0, posix: 0 });
+    fs.rmdirSync(pin);
+    expect(fs.existsSync(pin)).toBe(false);
+  });
+
+  it('T-JO-11: a missing pin fails the launch with pin-unavailable and its index, and the command does not run', async () => {
+    const present = path.join(root, 'jo11-present');
+    fs.mkdirSync(present, { recursive: true });
+    const missing = path.join(present, 'absent');
+    const ran = path.join(root, 'jo11.ran');
+    const launched = await launch(node(`require('node:fs').writeFileSync(${JSON.stringify(ran)}, 'ran');`), { pins: [present, missing] });
+    expect(launched).toMatchObject({ kind: 'refused', reason: 'pin-unavailable', systemError: 2, pin: missing });
+    const signal = bounded();
+    const exitCode = await Promise.race([
+      launched.process.exited,
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(`the refusing keeper did not end within ${WAIT_MS} ms`)), { once: true })),
+    ]);
+    expect(exitCode).toBe(0x4d4b000a);
+    expect(fs.existsSync(ran)).toBe(false);
+  });
+
+  it('T-JO-12: a pin that is a junction holds the junction, not its target', async () => {
+    const target = path.join(root, 'jo12-target');
+    const junction = path.join(root, 'jo12-junction');
+    fs.mkdirSync(target, { recursive: true });
+    fs.symlinkSync(target, junction, 'junction');
+    const { group, process: keeperProcess } = await started(node(LONG_SLEEP), { pins: [junction] });
+    expect(renamesBothWays(target, path.join(root, 'jo12-target-moved'))).toEqual({ classic: 0, posix: 0 });
+    const held = renamesBothWays(junction, path.join(root, 'jo12-junction-moved'));
+    expect(held.classic).not.toBe(0);
+    expect(held.posix).not.toBe(0);
+    await endedGroup(group, keeperProcess.pid);
+  });
+
+  it('T-JO-13: 9000 pins are held, the last one as surely as the first', async () => {
+    const folder = path.join(root, 'jo13');
+    fs.mkdirSync(folder, { recursive: true });
+    const pins = Array.from({ length: 9000 }, (_, index) => path.join(folder, `pin-${index}`));
+    for (const pin of pins) fs.writeFileSync(pin, '');
+    const { group, process: keeperProcess } = await started(node(LONG_SLEEP), { pins });
+    for (const pin of [pins[0] ?? '', pins[8999] ?? '']) {
+      const held = renamesBothWays(pin, `${pin}-moved`);
+      expect(held.classic).not.toBe(0);
+      expect(held.posix).not.toBe(0);
+    }
+    await endedGroup(group, keeperProcess.pid);
+  });
+
+  it('T-JO-14: the command does not inherit a pin handle: the keeper holds the pinned file and the command does not', async () => {
+    const pin = path.join(root, 'jo14.pinned');
+    fs.writeFileSync(pin, '');
+    const { group, commandPid, process: keeperProcess } = await started(node(LONG_SLEEP), { pins: [pin] });
+    const inspector = createWindowsInspector({ timing: systemWaitTiming, run: nodeCommandRunner, env: process.env, groups: createKeptGroupControl(hostWith()), alive: isAlive });
+    const holders = await inspector.holdersOf(pin, { signal: bounded() });
+    expect(holders.kind).toBe('value');
+    if (holders.kind === 'value') {
+      expect(holders.value).toContain(keeperProcess.pid);
+      expect(holders.value).not.toContain(commandPid);
+    }
+    await endedGroup(group, keeperProcess.pid);
   });
 });

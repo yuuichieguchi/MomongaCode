@@ -8,6 +8,8 @@ import type { UpdateSourceInputs } from './bundle.ts';
 import { SEA_TARGETS, ensureSeaNode, isSeaTargetName, nodeArchiveCacheDir } from './node-runtime.ts';
 import type { SeaTargetName } from './node-runtime.ts';
 import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
+import { buildMxcAssets } from './mxc-release.ts';
+import { buildPowerShellGrammarAssets } from './powershell-grammar-assets.ts';
 import { buildRipgrepAssets } from './ripgrep-release.ts';
 import { buildWindowsKeeperAssets } from './windows-keeper.ts';
 import { buildZ3Assets } from './z3-assets.ts';
@@ -15,15 +17,24 @@ import { buildZ3Assets } from './z3-assets.ts';
 export const nodeCacheDir = nodeArchiveCacheDir;
 export const entitlementsPath = `${repoRoot}scripts/sea-entitlements.plist`;
 
+export const SEA_ASSET_BUILDERS: ReadonlyArray<(workDir: string, target: SeaTargetName) => Promise<Record<string, string>>> = [
+  buildRipgrepAssets,
+  buildWindowsKeeperAssets,
+  buildLinuxSocketGuardAssets,
+  buildMxcAssets,
+  buildPowerShellGrammarAssets,
+];
+
 export type SeaOptions = UpdateSourceInputs & {
   readonly entry: string;
   readonly output: string;
   readonly workDir: string;
   readonly target?: SeaTargetName;
   readonly journalThreadModule?: string;
+  readonly extraAssets?: Readonly<Record<string, string>>;
 };
 
-export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwin-arm64', releaseRepo, teamId, releasePublicKey, journalThreadModule }: SeaOptions): Promise<void> => {
+export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwin-arm64', releaseRepo, teamId, releasePublicKey, journalThreadModule, extraAssets }: SeaOptions): Promise<void> => {
   const nodeBinary = await ensureSeaNode(nodeCacheDir, target);
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.mkdirSync(workDir, { recursive: true });
@@ -37,12 +48,9 @@ export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwi
     ...(teamId === undefined ? {} : { teamId }),
     ...(releasePublicKey === undefined ? {} : { releasePublicKey }),
   });
-  const assets = {
-    ...(await buildZ3Assets(workDir, import.meta.url)),
-    ...(await buildRipgrepAssets(workDir, target)),
-    ...(await buildWindowsKeeperAssets(workDir, target)),
-    ...(await buildLinuxSocketGuardAssets(workDir, target)),
-  };
+  const assets = { ...(await buildZ3Assets(workDir, import.meta.url)) };
+  for (const build of SEA_ASSET_BUILDERS) Object.assign(assets, await build(workDir, target));
+  if (extraAssets !== undefined) Object.assign(assets, extraAssets);
   const configPath = path.join(workDir, 'sea-config.json');
   fs.writeFileSync(
     configPath,

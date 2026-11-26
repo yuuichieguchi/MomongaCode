@@ -6,7 +6,9 @@ import { isOptionWord, parseOptionAt } from './argv.ts';
 import { inertPrinterSet } from './command-specs.ts';
 import type { CommandSpec } from './command-specs.ts';
 import { gitSubcommandSpec } from './git-subcommands.ts';
-import { STRUCTURAL_SPECS, analyzeCommand } from './shell.ts';
+import { analyzeSource, powerShellDialect } from './command-dialect.ts';
+import type { CommandSource } from './command-dialect.ts';
+import { STRUCTURAL_SPECS } from './shell.ts';
 import { wildcardMatches } from './wildcard.ts';
 import type { Analysis, Segment, Word } from './shell.ts';
 
@@ -71,9 +73,68 @@ export const comparesByAdjacency = (rule: PermissionRule): boolean => {
   return words.length > 1 && optionTableOf(words[0] as string) === undefined;
 };
 
-const strictSegmentMatches = (pattern: CommandPattern, segment: Segment): boolean => {
-  if (pattern.kind === 'exact') return segment.text === pattern.text;
-  if (pattern.kind === 'glob') return segment.prefixEligible && wildcardMatches(pattern.text, segment.text);
+declare const nameFormBrand: unique symbol;
+declare const writtenPatternBrand: unique symbol;
+declare const comparableTextBrand: unique symbol;
+
+type ComparedWith = 'canonical' | 'every';
+
+type NameForm = { readonly [nameFormBrand]: true; readonly pattern: CommandPattern; readonly comparedWith: ComparedWith };
+
+type WrittenPattern = { readonly [writtenPatternBrand]: true; readonly pattern: CommandPattern };
+
+type ComparableText = { readonly [comparableTextBrand]: true; readonly canonical: string; readonly every: readonly string[] };
+
+type RuleForms = { readonly names: readonly NameForm[]; readonly written: WrittenPattern };
+
+type ComparableOf = (rawText: string) => ComparableText;
+
+const FIRST_TOKEN = /^\S+/;
+
+const withFirstToken = (text: string, replace: (token: string) => string): string => text.replace(FIRST_TOKEN, replace);
+
+const lowerFirstToken = (text: string): string => withFirstToken(text, (token) => token.toLowerCase());
+
+const ruleFormsOf = (rule: PermissionRule, source: CommandSource): RuleForms => {
+  const pattern = commandPatternOf(rule);
+  const written = { pattern } as WrittenPattern;
+  const nameForm = (named: CommandPattern, comparedWith: ComparedWith): NameForm => ({ pattern: named, comparedWith }) as NameForm;
+  const syntax = source.syntax;
+  if (syntax === undefined) return { names: [nameForm(pattern, 'canonical')], written };
+  const dialect = powerShellDialect();
+  if (pattern.kind === 'prefix') {
+    const [first, ...rest] = pattern.words;
+    return { names: dialect.ruleNames(first as string, syntax).map((name) => nameForm({ kind: 'prefix', words: [name, ...rest] }, 'canonical')), written };
+  }
+  const first = FIRST_TOKEN.exec(pattern.text)?.[0];
+  if (first === undefined) return { names: [nameForm(pattern, 'canonical')], written };
+  if (pattern.kind === 'glob' && first.includes(COMMAND_GLOB)) return { names: [nameForm({ kind: 'glob', text: lowerFirstToken(pattern.text) }, 'every')], written };
+  return { names: dialect.ruleNames(first, syntax).map((name) => nameForm({ kind: pattern.kind, text: withFirstToken(pattern.text, () => name) }, 'canonical')), written };
+};
+
+const comparableTextOf = (source: CommandSource, rawText: string): ComparableText => {
+  const comparable = (canonical: string, every: readonly string[]): ComparableText => ({ canonical, every }) as ComparableText;
+  const syntax = source.syntax;
+  if (syntax === undefined) return comparable(rawText, [rawText]);
+  const dialect = powerShellDialect();
+  const canonical = withFirstToken(rawText, (token) => dialect.commandName(token, syntax));
+  return comparable(canonical, [canonical, lowerFirstToken(rawText)]);
+};
+
+const candidatesMatch = (pattern: CommandPattern, candidates: readonly string[]): boolean => {
+  if (pattern.kind === 'exact') return candidates.includes(pattern.text);
+  if (pattern.kind === 'glob') return candidates.some((candidate) => wildcardMatches(pattern.text, candidate));
+  return false;
+};
+
+const textMatches = (form: NameForm, text: ComparableText): boolean => candidatesMatch(form.pattern, form.comparedWith === 'every' ? text.every : [text.canonical]);
+
+const builtCandidatesMatch = (form: NameForm, built: readonly string[]): boolean => candidatesMatch(form.pattern, built);
+
+const strictSegmentMatches = (form: NameForm, segment: Segment, text: ComparableText): boolean => {
+  const { pattern } = form;
+  if (pattern.kind === 'exact') return textMatches(form, text);
+  if (pattern.kind === 'glob') return segment.prefixEligible && textMatches(form, text);
   return segment.prefixEligible && prefixMatchesAt(segment.words, pattern.words, segment.commandIndex > 0 ? 0 : segment.strictIndex, false);
 };
 
@@ -94,28 +155,35 @@ const commandTextsFrom = (segment: Segment, offset: number): string[] => {
   return [words.join(' '), [path.basename(program), ...words.slice(1)].join(' ')];
 };
 
-const globSegmentStrength = (text: string, segment: Segment): MatchStrength | null => {
+const globSegmentStrength = (form: NameForm, segment: Segment, text: ComparableText): MatchStrength | null => {
   const offsets = [0, segment.commandIndex, segment.effectiveIndex].filter((offset) => offset >= 0);
-  const candidates = [segment.text, ...offsets.flatMap((offset) => commandTextsFrom(segment, offset))];
-  if (candidates.some((candidate) => wildcardMatches(text, candidate))) return 'position';
+  const built = offsets.flatMap((offset) => commandTextsFrom(segment, offset));
+  if (textMatches(form, text) || builtCandidatesMatch(form, built)) return 'position';
   return segment.unanalyzable ? 'unanalysable' : null;
 };
 
-const conservativeSegmentStrength = (pattern: CommandPattern, segment: Segment): MatchStrength | null => {
-  if (pattern.kind === 'glob') return globSegmentStrength(pattern.text, segment);
-  if (pattern.kind === 'exact' && segment.text === pattern.text) return 'position';
+const namedSegmentStrength = (form: NameForm, segment: Segment, text: ComparableText): MatchStrength | null => {
+  const { pattern } = form;
+  if (pattern.kind === 'glob') return globSegmentStrength(form, segment, text);
+  if (pattern.kind === 'exact' && textMatches(form, text)) return 'position';
   const expected = patternWords(pattern);
-  const coversWholeCommand = (offset: number, length: number): boolean => pattern.kind === 'prefix' || offset + expected.length === length;
   const positionOffsets = [0, segment.commandIndex, segment.effectiveIndex].filter((offset) => offset >= 0);
   const inPosition = (offset: number): boolean => {
     const end = matchSkippingOptions(segment.words, expected, offset);
     return end !== null && (pattern.kind === 'prefix' || end === segment.words.length);
   };
   if (positionOffsets.some(inPosition)) return 'position';
-  if (segment.unanalyzable) return 'unanalysable';
+  return segment.unanalyzable ? 'unanalysable' : null;
+};
+
+const argumentScanStrength = (written: WrittenPattern, segment: Segment): MatchStrength | null => {
+  const { pattern } = written;
+  if (pattern.kind === 'glob' || segment.unanalyzable) return null;
   const first = segment.words[0];
   const startsWithPrinter = first !== undefined && first.literal && INERT_PRINTERS.has(path.basename(first.value));
   if (startsWithPrinter) return null;
+  const expected = patternWords(pattern);
+  const coversWholeCommand = (offset: number, length: number): boolean => pattern.kind === 'prefix' || offset + expected.length === length;
   const words = expandWordPieces(segment.words);
   const incidental = words.some((_word, offset) => prefixMatchesAt(words, expected, offset, true) && coversWholeCommand(offset, words.length));
   return incidental ? 'incidental' : null;
@@ -124,42 +192,70 @@ const conservativeSegmentStrength = (pattern: CommandPattern, segment: Segment):
 const strongest = (strengths: Array<MatchStrength | null>): MatchStrength | null =>
   strengths.includes('position') ? 'position' : strengths.includes('unanalysable') ? 'unanalysable' : strengths.includes('incidental') ? 'incidental' : null;
 
-const conservativeAnalysisStrength = (pattern: CommandPattern, analysis: Analysis): MatchStrength | null =>
+const NAME_SPACE = /\s+/;
+
+const decodedSegmentOf = (segment: Segment, decodedText: string): Segment => {
+  const [name, ...rest] = segment.words;
+  const nameWords = name === undefined ? [] : name.value.split(NAME_SPACE).filter((piece) => piece !== '').map((piece): Word => ({ value: piece, literal: true, plain: true, glob: null, staticValue: piece }));
+  return { ...segment, text: decodedText, words: [...nameWords, ...rest] };
+};
+
+const writtenSegmentStrength = (forms: RuleForms, segment: Segment, comparableOf: ComparableOf): MatchStrength | null => {
+  const text = comparableOf(segment.text);
+  return strongest([...forms.names.map((form) => namedSegmentStrength(form, segment, text)), argumentScanStrength(forms.written, segment)]);
+};
+
+const conservativeSegmentStrength = (forms: RuleForms, segment: Segment, comparableOf: ComparableOf): MatchStrength | null =>
   strongest([
-    ...analysis.segments.map((segment) => conservativeSegmentStrength(pattern, segment)),
-    ...analysis.nested.map((inner) => conservativeAnalysisStrength(pattern, inner)),
+    writtenSegmentStrength(forms, segment, comparableOf),
+    segment.decodedText === undefined ? null : writtenSegmentStrength(forms, decodedSegmentOf(segment, segment.decodedText), comparableOf),
   ]);
 
-export const matchesSegment = (rule: PermissionRule, segment: Segment): boolean =>
-  rule.specifier === undefined || strictSegmentMatches(commandPatternOf(rule), segment);
+const conservativeAnalysisStrength = (forms: RuleForms, analysis: Analysis, comparableOf: ComparableOf): MatchStrength | null =>
+  strongest([
+    ...analysis.segments.map((segment) => conservativeSegmentStrength(forms, segment, comparableOf)),
+    ...analysis.nested.map((inner) => conservativeAnalysisStrength(forms, inner, comparableOf)),
+  ]);
 
-export const commandMatchStrength = (rule: PermissionRule, command: string): MatchStrength | null => {
+const segmentCovered = (names: readonly NameForm[], segment: Segment, comparableOf: ComparableOf): boolean => {
+  const text = comparableOf(segment.text);
+  return names.some((form) => strictSegmentMatches(form, segment, text));
+};
+
+export const commandMatchStrength = (rule: PermissionRule, source: CommandSource): MatchStrength | null => {
   if (rule.specifier === undefined) return 'position';
-  const pattern = commandPatternOf(rule);
-  if (pattern.kind === 'exact' && command.trim() === pattern.text) return 'position';
-  const analysis = analyzeCommand(command);
-  if (pattern.kind === 'glob' && rule.effect !== 'allow' && wildcardMatches(pattern.text, command.trim())) return 'position';
+  const forms = ruleFormsOf(rule, source);
+  const comparableOf: ComparableOf = (rawText) => comparableTextOf(source, rawText);
+  const kind = forms.written.pattern.kind;
+  const wholeMatches = (): boolean => {
+    const whole = comparableOf(source.command.trim());
+    return forms.names.some((form) => textMatches(form, whole));
+  };
+  if (kind === 'exact' && wholeMatches()) return 'position';
+  const analysis = analyzeSource(source);
+  if (kind === 'glob' && rule.effect !== 'allow' && wholeMatches()) return 'position';
   if (rule.effect === 'allow') {
-    const covered = analysis !== null && analysis.segments.length > 0 && analysis.segments.every((segment) => strictSegmentMatches(pattern, segment));
+    const covered = analysis !== null && analysis.segments.length > 0 && analysis.segments.every((segment) => segmentCovered(forms.names, segment, comparableOf));
     return covered ? 'position' : null;
   }
   if (analysis === null) return 'unanalysable';
-  return conservativeAnalysisStrength(pattern, analysis);
+  return conservativeAnalysisStrength(forms, analysis, comparableOf);
 };
 
-export const matchesCommand = (rule: PermissionRule, command: string): boolean => {
-  const strength = commandMatchStrength(rule, command);
+export const matchesCommand = (rule: PermissionRule, source: CommandSource): boolean => {
+  const strength = commandMatchStrength(rule, source);
   return strength === 'position' || strength === 'incidental';
 };
 
-export const commandCoveredByAllowRules = (rules: PermissionRule[], command: string): PermissionRule | undefined => {
-  const whole = rules.find((rule) => matchesCommand(rule, command));
+export const commandCoveredByAllowRules = (rules: PermissionRule[], source: CommandSource): PermissionRule | undefined => {
+  const whole = rules.find((rule) => matchesCommand(rule, source));
   if (whole !== undefined) return whole;
-  const analysis = analyzeCommand(command);
+  const analysis = analyzeSource(source);
   if (analysis === null || analysis.segments.length === 0) return undefined;
+  const comparableOf: ComparableOf = (rawText) => comparableTextOf(source, rawText);
   const covering: PermissionRule[] = [];
   for (const segment of analysis.segments) {
-    const rule = rules.find((candidate) => matchesSegment(candidate, segment));
+    const rule = rules.find((candidate) => candidate.specifier === undefined || segmentCovered(ruleFormsOf(candidate, source).names, segment, comparableOf));
     if (rule === undefined) return undefined;
     covering.push(rule);
   }

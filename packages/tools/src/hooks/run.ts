@@ -3,7 +3,7 @@ import { HOOK_BLOCKING_EXIT_CODE, hookMatcherMatches, hookTimeoutMs, HOOK_MATCHE
 import type { HookCommand, HookEvent, HookExecution, HookStart, HooksSettings, PermissionMode } from '@momonga/protocol';
 import { HOOK_FOLDER_ENV, canonicalJson, sha256Hex } from '@momonga/foundation';
 import type { Clock, ProcessGroupPort, ProcessInspector } from '@momonga/foundation';
-import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { ShellHost } from '../builtins/shell.ts';
 import type { MarkerOwners } from '../marker-owners.ts';
 import { runSandboxedCommand } from '../sandboxed-command.ts';
@@ -15,6 +15,7 @@ const BLOCKING_EVENTS: ReadonlySet<HookEvent> = new Set(['PreToolUse', 'UserProm
 export type HookRunContext = {
   hooks: HooksSettings;
   sandbox: Sandbox;
+  shell: CommandShell;
   sandboxPolicy: SandboxPolicy;
   env: Readonly<Record<string, string>>;
   shellHost: ShellHost;
@@ -83,6 +84,7 @@ const executeHook = async (
   });
   const result = await runSandboxedCommand({
     command: command.command,
+    shell: ctx.shell,
     sandbox: ctx.sandbox,
     sandboxPolicy: ctx.sandboxPolicy,
     env: { ...ctx.env, [HOOK_FOLDER_ENV]: ctx.projectDir },

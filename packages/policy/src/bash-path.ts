@@ -25,34 +25,61 @@ const pathEntries = (env: ShellPorts['env']): string[] => {
   return raw === undefined ? [] : raw.split(';').filter((entry) => entry !== '');
 };
 
-function* bashPathAsking(platform: NodeJS.Platform, env: ShellPorts['env']): Generator<string, string, boolean> {
+type CheckAnswer = { checked: boolean } | { thrown: unknown };
+
+const candidateFound = (platform: NodeJS.Platform, answer: CheckAnswer): boolean => {
+  if ('checked' in answer) return answer.checked;
+  if (platform === 'win32') return false;
+  throw answer.thrown;
+};
+
+function* bashPathAsking(platform: NodeJS.Platform, env: ShellPorts['env']): Generator<string, string, CheckAnswer> {
+  const found = function* (candidate: string): Generator<string, boolean, CheckAnswer> {
+    return candidateFound(platform, yield candidate);
+  };
   if (platform === 'darwin') return '/bin/bash';
   if (platform === 'win32') {
     for (const directory of pathEntries(env)) {
-      if (!(yield path.win32.join(directory, 'git.exe'))) continue;
+      if (!(yield* found(path.win32.join(directory, 'git.exe')))) continue;
       let ancestor = directory;
       for (let level = 0; level < GIT_ANCESTOR_LEVELS; level += 1) {
         const bash = path.win32.join(ancestor, 'bin', 'bash.exe');
-        if (yield bash) return bash;
+        if (yield* found(bash)) return bash;
         ancestor = path.win32.dirname(ancestor);
       }
     }
     throw new ShellNotFoundError('Bash needs Git for Windows: no bin\\bash.exe was found next to a git.exe on PATH; install Git for Windows and put git.exe on PATH');
   }
-  for (const candidate of POSIX_BASH_CANDIDATES) if (yield candidate) return candidate;
+  for (const candidate of POSIX_BASH_CANDIDATES) if (yield* found(candidate)) return candidate;
   throw new ShellNotFoundError(`Bash needs bash at ${POSIX_BASH_CANDIDATES.join(' or ')}; install bash`);
 }
+
+const checkedAsync = async (isExecutable: ExecutableCheck, file: string): Promise<CheckAnswer> => {
+  try {
+    return { checked: await isExecutable(file) };
+  } catch (thrown) {
+    return { thrown };
+  }
+};
+
+const checkedNow = (isExecutable: ShellPortsNow['isExecutable'], file: string): CheckAnswer => {
+  try {
+    return { checked: isExecutable(file) };
+  } catch (thrown) {
+    return { thrown };
+  }
+};
 
 export const resolveBashPath = async (platform: NodeJS.Platform, ports: ShellPorts): Promise<string> => {
   const asking = bashPathAsking(platform, ports.env);
   let turn = asking.next();
-  while (turn.done !== true) turn = asking.next(await ports.isExecutable(turn.value));
+  while (turn.done !== true) turn = asking.next(await checkedAsync(ports.isExecutable, turn.value));
   return turn.value;
 };
 
 export const resolveBashPathNow = (platform: NodeJS.Platform, ports: ShellPortsNow): string => {
   const asking = bashPathAsking(platform, ports.env);
   let turn = asking.next();
-  while (turn.done !== true) turn = asking.next(ports.isExecutable(turn.value));
+  while (turn.done !== true) turn = asking.next(checkedNow(ports.isExecutable, turn.value));
   return turn.value;
 };

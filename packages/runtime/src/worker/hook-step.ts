@@ -10,7 +10,7 @@ import type { ClaimContext, Flow } from './claim-context.ts';
 import { heldSessionOf } from './known.ts';
 import type { HeldSession } from './known.ts';
 import { holdSandbox } from './held-sandbox.ts';
-import type { Sandbox } from '@momonga/sandbox';
+import type { CommandShell, Sandbox } from '@momonga/sandbox';
 
 export const HOOK_CONTEXT_PREFIX = 'hook context';
 
@@ -27,12 +27,14 @@ export const hookRunContextFor = (
   hooks: HooksSettings,
   policy: ToolPolicy,
   sandbox: Sandbox,
+  shell: CommandShell,
   drainIdleMs: number,
   report: (execution: HookExecution) => void,
 ): HookRunContext => ({
   hooks,
   drainIdleMs,
   sandbox,
+  shell,
   sandboxPolicy: policy.sandboxPolicy,
   env: policy.env,
   shellHost: ctx.options.tools.shellHost,
@@ -54,25 +56,25 @@ export const hookRunContextFor = (
 
 type LifecycleHooks = { context: HookRunContext; executions: HookExecution[]; session: HeldSession };
 
-export type SessionCommands = { session: HeldSession; policy: ToolPolicy; sandbox: Sandbox };
+export type SessionCommands = { session: HeldSession; policy: ToolPolicy; sandbox: Sandbox; shell: CommandShell };
 
 export const withSessionCommands = async <T>(ctx: ClaimContext, work: (commands: SessionCommands) => Promise<T>): Promise<T> => {
-  const held = await holdSandbox(ctx.options.tools.sandboxes, ctx.control.signal);
+  const held = await holdSandbox(ctx.options.tools.sandboxes, ctx.env, ctx.control.signal);
   try {
     const session = sessionOf(ctx);
     const rules: PermissionRule[] = await permissionRulesFor(ctx.options, session, ctx.control.signal);
     const policy = await ctx.options.tools.policyFor(session, { env: ctx.env, rules, readableDirectories: ctx.skills.readDirectories, ruleEnforcement: held.ruleEnforcement, signal: ctx.control.signal, discoverGitConfig: true });
-    return await work({ session, policy, sandbox: held.sandbox });
+    return await work({ session, policy, sandbox: held.sandbox, shell: await held.shell() });
   } finally {
     held.done();
   }
 };
 
 const withLifecycleHooks = <T>(ctx: ClaimContext, hooks: HooksSettings, work: (lifecycle: LifecycleHooks) => Promise<T>): Promise<T> =>
-  withSessionCommands(ctx, async ({ session, policy, sandbox }) => {
+  withSessionCommands(ctx, async ({ session, policy, sandbox, shell }) => {
     const executions: HookExecution[] = [];
     const { bash } = await ctx.options.settings.tools(session, ctx.control.signal);
-    return work({ context: hookRunContextFor(ctx, session, hooks, policy, sandbox, bash.drainIdleMs, (execution) => executions.push(execution)), executions, session });
+    return work({ context: hookRunContextFor(ctx, session, hooks, policy, sandbox, shell, bash.drainIdleMs, (execution) => executions.push(execution)), executions, session });
   });
 
 const alreadyRan = (ctx: ClaimContext, event: HookExecution['hookEvent']): boolean => (ctx.journal.state.hookCompletions[event] ?? 0) > 0;

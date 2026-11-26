@@ -200,7 +200,7 @@ const oneWrites = (): readonly OneWrite[] => {
         await filterTo(driver, 'Sandbox');
       },
       previous: SETTINGS,
-      opened: (frame: string) => frame.includes('1. seatbelt') && frame.includes('3. none'),
+      opened: (frame: string) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
       row: 'Sandbox',
       untouched: () => !fs.existsSync(sandbox.userFile),
     },

@@ -393,7 +393,7 @@ export const transitions: readonly Transition[] = [
       await filterTo(driver, 'Sandbox');
     },
     previous: SETTINGS,
-    next: (frame) => frame.includes('1. seatbelt') && frame.includes('3. none'),
+    next: (frame) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
     row: 'Sandbox',
   },
   {
@@ -403,10 +403,10 @@ export const transitions: readonly Transition[] = [
     reach: async (driver) => {
       await opened(driver, '/config', SETTINGS);
       await filterTo(driver, 'Sandbox');
-      await driver.step(KEYS.enter, '3. none');
+      await driver.step(KEYS.enter, '4. none');
       await toRow(driver, 'none');
     },
-    previous: (frame) => frame.includes('1. seatbelt') && frame.includes('3. none'),
+    previous: (frame) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
     next: 'Run commands without a sandbox?',
     row: 'none',
   },

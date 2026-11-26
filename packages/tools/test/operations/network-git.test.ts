@@ -8,7 +8,7 @@ import { REAL_PROCESS_TEST_TIMEOUT_MS } from '@momonga/testkit';
 import type { ArgvRunner, ForgeAccess } from '@momonga/tools';
 import { gitEnvironment, gitProxyEnvironment } from '@momonga/tools';
 import { contextFor, countingRunner, makeGitWorld, onCleanup, operationTool, partsOf, settle, shaOfRemote } from './support.ts';
-import type { GitWorld } from './support.ts';
+import type { CallContext, GitWorld } from './support.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -238,21 +238,81 @@ describe('the pre-push hook of a repository', () => {
     expect(effective(world, runner.environments[pushCall] ?? {}, 'core.hooksPath')).toBe('/dev/null');
   });
 
-  it('runs the hook through the shell on win32, with the hook file as the first operand after the shell', async () => {
+  it('runs the hook on win32 through the shell of the sandbox binding, with the hook file as the first operand after the script', async () => {
     const { world, write } = hookWorld();
     write(recording(path.join(world.base, 'hook-ran')));
     const real = countingRunner();
     const hookArgvs: string[][] = [];
+    const scripts: { script: string; positional: readonly string[] }[] = [];
+    const shell = {
+      description: 'fake-shell',
+      argvOf: async (script: string, _env: Readonly<Record<string, string | undefined>>, positional?: readonly string[]) => {
+        scripts.push({ script, positional: positional ?? [] });
+        return ['/fake/sh', '-c', script, ...(positional ?? [])];
+      },
+      envOf: (env: Readonly<Record<string, string>>) => ({ ...env }),
+      builtins: new Set<string>(),
+    };
     const run: ArgvRunner = async (argv, options) => {
-      if (argv[0] !== 'fake-sh') return real.run(argv, options);
+      if (argv[0] !== '/fake/sh') return real.run(argv, options);
       hookArgvs.push([...argv]);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
-    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform: 'win32', shell: async () => 'fake-sh' }), PUSH, contextFor(world.work, world.env));
+    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform: 'win32' }), PUSH, { ...contextFor(world.work, world.env), shell: async () => shell } as CallContext);
     await parts.execute(await parts.prepare());
     expect(hookArgvs).toHaveLength(1);
-    expect(hookArgvs[0]?.slice(0, 3)).toEqual(['fake-sh', '-c', '"$0" "$@"']);
+    expect(hookArgvs[0]?.slice(0, 3)).toEqual(['/fake/sh', '-c', '"$0" "$@"']);
     expect(hookArgvs[0]?.[3]).toMatch(/pre-push$/);
+    expect(hookArgvs[0]?.slice(4)).toEqual(['origin', `file://${world.bare}`]);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]?.script).toBe('"$0" "$@"');
+    expect(scripts[0]?.positional[0]).toMatch(/pre-push$/);
+  });
+
+  const markingShell = () => {
+    const given: Readonly<Record<string, string>>[] = [];
+    return {
+      given,
+      shell: {
+        description: 'fake-shell',
+        argvOf: async (script: string, _env: Readonly<Record<string, string | undefined>>, positional?: readonly string[]) => ['/fake/sh', '-c', script, ...(positional ?? [])],
+        envOf: (env: Readonly<Record<string, string>>) => {
+          given.push(env);
+          const { PATH: _dropped, ...rest } = env;
+          return { ...rest, FAKE_SHELL_MARK: '1' };
+        },
+        builtins: new Set<string>(),
+      },
+    };
+  };
+
+  it.each([
+    { platform: 'win32' as const, throughShell: true },
+    { platform: 'linux' as const, throughShell: false },
+  ])('gives the hook the environment of the shell only when it runs through the shell ($platform)', async ({ platform, throughShell }) => {
+    const { world, write } = hookWorld();
+    write('exit 0');
+    const real = countingRunner();
+    const { given, shell } = markingShell();
+    const hookEnvironments: Readonly<Record<string, string>>[] = [];
+    const run: ArgvRunner = async (argv, options) => {
+      const isHook = argv[0] === '/fake/sh' || argv[0]?.endsWith('pre-push') === true;
+      if (!isHook) return real.run(argv, options);
+      hookEnvironments.push(options.env);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+    const parts = partsOf(operationTool('GitPush', { runArgv: run, platform }), PUSH, { ...contextFor(world.work, world.env), shell: async () => shell } as CallContext);
+    await parts.execute(await parts.prepare());
+    expect(hookEnvironments).toHaveLength(1);
+    if (throughShell) {
+      expect(given).toHaveLength(1);
+      expect(hookEnvironments[0]?.['FAKE_SHELL_MARK']).toBe('1');
+      expect(hookEnvironments[0]).not.toHaveProperty('PATH');
+    } else {
+      expect(given).toHaveLength(0);
+      expect(hookEnvironments[0]).not.toHaveProperty('FAKE_SHELL_MARK');
+      expect(hookEnvironments[0]?.['PATH']).toBe(world.env['PATH']);
+    }
   });
 
   it('gives the hook the value of the remote branch when the branch exists, and the delete line for a delete', async () => {

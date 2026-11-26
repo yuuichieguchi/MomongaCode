@@ -180,6 +180,8 @@ describe('response schemas', () => {
     expect(accepts('Health', { status: 'ok', version: '0.0.0', apiVersion: 1 })).toBe(false);
     expect(accepts('Health', { ...health, extra: true })).toBe(false);
     expect(accepts('Health', { ...health, state: 'tearingDown' })).toBe(false);
+    expect(accepts('Health', { ...health, sandbox: 'bubblewrap' })).toBe(true);
+    expect(accepts('Health', { ...health, sandbox: 'mxc' })).toBe(true);
     expect(accepts('Health', { ...health, sandbox: 'docker' })).toBe(false);
     expect(accepts('Health', { ...health, pid: 1.5 })).toBe(false);
     expect(accepts('Health', { ...health, startedAt: 1_800_000_000_000 })).toBe(false);

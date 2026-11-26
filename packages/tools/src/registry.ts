@@ -4,7 +4,7 @@ import type { PermissionRule, PermissionSubject } from '@momonga/policy';
 import { TOOL_NAME_PATTERN } from '@momonga/protocol';
 import type { FitRankedFunctionTool, PermissionMode, ReferenceKind } from '@momonga/protocol';
 import { compileToolSchemas } from './validate.ts';
-import { TOOL_TIERS } from './types.ts';
+import { policyNameOf, TOOL_TIERS } from './types.ts';
 import type { AnyTool } from './types.ts';
 
 export type ToolSourceListing = { tools: AnyTool[]; notices: string[]; authorizationRequired?: string[] };
@@ -215,7 +215,7 @@ export const createToolRegistry = (): ToolRegistry => {
       const unresolved = only.filter((name) => !tools.some((tool) => tool.name === name));
       if (unresolved.length > 0) notices.push(`Tools ${unresolved.map((name) => JSON.stringify(name)).join(', ')} are not available and were left out`);
       return buildToolSet(
-        tools.filter((tool) => allowed.has(tool.name)),
+        tools.filter((tool) => allowed.has(tool.name) || allowed.has(policyNameOf(tool))),
         notices,
         authorizationRequired,
       );

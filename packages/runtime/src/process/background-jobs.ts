@@ -3,8 +3,8 @@ import { POLL_INTERVAL_MS, sleep, canonicalJson, claimRetry, commandMayStillRun,
 import type { Clock, FileSystem, MarkerMode, MarkerState, ProcessGroupPort, Timing, RolePort, UninspectableProcess, UninspectableRegistry, ProcessInspector } from '@momonga/foundation';
 import type { SandboxedProcess } from '@momonga/sandbox';
 import type { Job, JobResult, RuntimeStore } from '@momonga/store';
-import { RetiringYield, ToolExecutionError, createMarkerOwners, pumpOutput, unnamedLivenessNotes } from '@momonga/tools';
-import type { BackgroundJobs, JobOutputReader, LineFilter, MarkerOwners } from '@momonga/tools';
+import { RetiringYield, ToolExecutionError, createMarkerOwners, launchFailureAfterDrain, pumpOutput, unnamedLivenessNotes } from '@momonga/tools';
+import type { BackgroundJobs, Drained, JobOutputReader, LineFilter, MarkerOwners } from '@momonga/tools';
 import { toJobView as viewOf } from '../service/views.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { asError } from './as-error.ts';
@@ -115,7 +115,7 @@ export const createBackgroundJobs = (options: BackgroundJobsOptions): Background
     if (lookup !== undefined && lookup.s !== 'COMPLETED') store.idempotency.complete(job.idemKey, result);
   };
 
-  const drain = async (entry: LiveJob, reader: JobOutputReader, drainIdleMs: number): Promise<boolean> => {
+  const drain = async (entry: LiveJob, reader: JobOutputReader, drainIdleMs: number): Promise<Drained> => {
     let drained;
     try {
       drained = await reader.drainAfterExit(drainIdleMs, AbortSignal.any([entry.timeEnded.signal, entry.controller.signal, lifecycle]));
@@ -124,9 +124,8 @@ export const createBackgroundJobs = (options: BackgroundJobsOptions): Background
     }
     const failure = reader.failure();
     if (failure !== undefined) throw failure.error;
-    if (drained.complete) return false;
-    entry.output.push(Buffer.from(`\n${drained.note}\n`));
-    return true;
+    if (!drained.complete) entry.output.push(Buffer.from(`\n${drained.note}\n`));
+    return drained;
   };
 
   const discardOutputFile = async (file: JobOutputFile, jobId: string): Promise<void> => {
@@ -201,7 +200,10 @@ export const createBackgroundJobs = (options: BackgroundJobsOptions): Background
         }
       }
       const inspected = ended !== undefined && ended.uninspectable.length === 0 && exit.stop === 'confirmed';
-      const incomplete = await drain(entry, reader, drainIdleMs);
+      const drained = await drain(entry, reader, drainIdleMs);
+      const incomplete = !drained.complete;
+      const launchFailure = launchFailureAfterDrain(process, exit, drained, reader);
+      if (launchFailure !== undefined) entry.output.push(Buffer.from(`\n${launchFailure.message}\n`));
       const window = entry.output.window();
       const stored = window.bytes.length === 0 ? undefined : await store.blobs.put(window.bytes, { mediaType: 'text/plain', runId: job.runId });
       const result: JobResult = {

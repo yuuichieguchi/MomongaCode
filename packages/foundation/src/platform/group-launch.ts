@@ -17,6 +17,7 @@ export type GroupLaunchRequest = {
   env?: Readonly<Record<string, string>>;
   stdio: readonly LaunchSlot[];
   marker?: GroupLaunchMarker;
+  pins?: readonly string[];
   port?: ProcessGroupPort;
   spawnProcess?: typeof spawn;
   protection: LaunchProtection;
@@ -58,6 +59,7 @@ const launchKept = async (keeper: GroupKeeper, request: GroupLaunchRequest, spaw
     command: { file: request.file, args: request.args },
     marker: marker?.file,
     descriptors: descriptorsBeyondStandard(stdio),
+    pins: request.pins ?? [],
     start: (executable, args, verbatim) => {
       const verbatimForm = verbatim === true ? { windowsVerbatimArguments: true, argv0: `"${executable}"` } : {};
       const child = spawnProcess(executable, [...args], { ...placeOf(request), ...verbatimForm, detached: true, windowsHide: true, stdio });
@@ -116,6 +118,7 @@ export const launchGroupLeader = async (request: GroupLaunchRequest): Promise<Gr
   const spawnProcess = request.spawnProcess ?? spawn;
   const { keeper } = request.port ?? hostProcessGroupPort();
   if (keeper !== undefined) return launchKept(keeper, request, spawnProcess);
+  if (request.pins !== undefined && request.pins.length > 0) throw new Error(`the launch of ${request.file} names pins, and a port with no keeper cannot hold them`);
   // Node emits a spawn error on process.nextTick; started inside a promise job, it waits until the awaiting caller has attached its listener.
   await insidePromiseJob();
   return launchDirect(request, spawnProcess);

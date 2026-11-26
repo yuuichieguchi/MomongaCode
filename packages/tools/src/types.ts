@@ -6,7 +6,7 @@ import type { MarkerSettle } from './marker-settle.ts';
 import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
 import type { AppliedDiffFields, ElicitationRequestView, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
-import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
 
@@ -89,6 +89,7 @@ export type ToolLimits = { bash: BashLimits; search: { timeoutMs: number }; oper
 
 export type ToolContext = ReconcileContext & {
   decidedPaths?: readonly string[];
+  decidedCwd?: string;
   writerLaunch: WriterLaunch;
   limits: ToolLimits;
   expired: AbortSignal;
@@ -97,6 +98,7 @@ export type ToolContext = ReconcileContext & {
   markerSettle?: MarkerSettle;
   spawnMarker?(): Promise<SpawnMarker>;
   sandbox: Sandbox;
+  shell(): Promise<CommandShell>;
   sandboxPolicy: SandboxPolicy;
   network?: NetworkScope;
   outboundNetwork: OutboundNetwork;
@@ -156,7 +158,7 @@ export type OperationEffectOutcome = (typeof OPERATION_EFFECT_OUTCOMES)[number];
 
 export type GateFacts = Record<string, unknown>;
 
-export type ProbeContext = Pick<ReconcileContext, 'idemKey' | 'clock' | 'deadlineAt' | 'tmpDir' | 'signal' | 'roots' | 'random' | 'files' | 'sandboxNetwork'> & Partial<Pick<ToolContext, 'sandbox' | 'sandboxPolicy'>>;
+export type ProbeContext = Pick<ReconcileContext, 'idemKey' | 'clock' | 'deadlineAt' | 'tmpDir' | 'signal' | 'roots' | 'random' | 'files' | 'sandboxNetwork'> & Partial<Pick<ToolContext, 'sandbox' | 'sandboxPolicy' | 'shell'>>;
 
 export type GateCall = { signal: AbortSignal; env: Readonly<Record<string, string>>; context: ProbeContext };
 
@@ -194,6 +196,8 @@ export type ToolDefinition<Input> = SideEffectBinding<Input> & ToolBody<Input>;
 
 export type ToolBody<Input> = {
   name: string;
+  policyName?: string;
+  sandboxSlot?: 'powershell';
   description: string;
   conciseDescription?: string;
   conciseParameterDescriptions?: Readonly<Record<string, string>>;
@@ -229,6 +233,12 @@ export type AnyTool = ToolDefinition<unknown>;
 export const outputOriginOf = (tool: AnyTool): ToolOutputOrigin => (tool.server === undefined ? (tool.output ?? 'external') : 'external');
 
 export const startsProcesses = (tool: AnyTool): boolean => tool.sideEffect === 'exec' || tool.startsProcesses === true;
+
+export { policyNameOf } from '@momonga/policy';
+
+export type ToolPlace = { readonly sandbox: Sandbox; shell(): Promise<CommandShell> };
+
+export type ToolSlot = { readonly sandbox: Sandbox; shell(): Promise<CommandShell> };
 
 export const harnessOutputToolsOf = (tools: readonly AnyTool[]): string[] => tools.filter((tool) => outputOriginOf(tool) === 'harness').map((tool) => tool.name);
 

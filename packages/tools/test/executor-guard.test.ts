@@ -156,7 +156,7 @@ describe('T14 the ledger row carries the marker state, written once by scope.com
 });
 
 describe('T8 / T17 one removal source: MarkerSettle.remove', () => {
-  it.for(['packages/tools/src/executor.ts', 'packages/tools/src/hooks/run.ts', 'packages/runtime/src/process/job-marker-files.ts', 'packages/tools/src/builtins/bash.ts', 'packages/runtime/src/process/background-jobs.ts'])('%s removes no marker itself', (relative) => {
+  it.for(['packages/tools/src/executor.ts', 'packages/tools/src/hooks/run.ts', 'packages/runtime/src/process/job-marker-files.ts', 'packages/tools/src/builtins/bash.ts', 'packages/tools/src/builtins/shell-command.ts', 'packages/runtime/src/process/background-jobs.ts'])('%s removes no marker itself', (relative) => {
     const text = fs.readFileSync(path.join(ROOT, relative), 'utf8');
     expect(text.split('\n').filter((line) => /\b(rmSync|unlinkSync|promises\.rm|promises\.unlink|fs\.rm|fs\.unlink)\b/.test(line) && /marker/i.test(line))).toEqual([]);
   });

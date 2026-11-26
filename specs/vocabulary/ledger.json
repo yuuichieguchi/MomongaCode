@@ -734,11 +734,6 @@
       "packages/supervisor/src/shutdown.ts": {
         "gateway": 1
       },
-      "packages/tools/src/builtins/bash.ts": {
-        "directory": 2,
-        "job": 8,
-        "limit": 1
-      },
       "packages/tools/src/builtins/edit.ts": {
         "directory": 5
       },
@@ -754,12 +749,20 @@
       "packages/tools/src/builtins/jobs.ts": {
         "job": 11
       },
+      "packages/tools/src/builtins/powershell.ts": {
+        "directory": 1
+      },
       "packages/tools/src/builtins/read-output.ts": {
         "limit": 2
       },
       "packages/tools/src/builtins/read.ts": {
         "directory": 5,
         "limit": 2
+      },
+      "packages/tools/src/builtins/shell-command.ts": {
+        "directory": 2,
+        "job": 8,
+        "limit": 1
       },
       "packages/tools/src/builtins/update-plan.ts": {
         "task": 2

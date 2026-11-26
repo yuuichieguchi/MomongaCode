@@ -5,7 +5,12 @@ import path from 'node:path';
 import { DEFAULT_BWRAP_PATH, DEFAULT_SANDBOX_EXEC_PATH } from '@momonga/sandbox';
 import { TEST_SETUP_COMMAND, tlaJarPathOf } from '../../scripts/fetch-tla.ts';
 import { SEA_TARGETS, archiveNameOf, nodeArchiveCacheDir } from '../../scripts/node-runtime.ts';
+import { MXC_TARGETS, mxcCacheDir } from '../../scripts/mxc-release.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../../scripts/ripgrep-release.ts';
+
+export type DigestAlgorithm = 'sha256' | 'sha512';
+
+export type PinnedDigest = { readonly algorithm: DigestAlgorithm; readonly hex: string };
 
 export type TestProject = 'unit' | 'e2e' | 'packaging' | 'calibration';
 
@@ -14,7 +19,7 @@ export type ToolHost = {
   readonly arch: string;
   readonly exists: (file: string) => boolean;
   readonly versionOf: (file: string) => string | undefined;
-  readonly sha256Of: (file: string) => string | undefined;
+  readonly digestOf: (file: string, algorithm: DigestAlgorithm) => string | undefined;
   readonly onPath: (program: string) => boolean;
 };
 
@@ -45,13 +50,28 @@ const POSIX: readonly NodeJS.Platform[] = ['darwin', 'linux'];
 
 const file = (name: string, location: string, rest: Omit<RequiredTool, 'name' | 'path' | 'present'>): RequiredTool => ({ name, path: location, ...rest, present: (host) => host.exists(location) });
 
-const pinnedArchive = (name: string, location: string, sha256: string, appliesTo?: (host: ToolHost) => boolean): RequiredTool => ({
+const sha256Pin = (hex: string): PinnedDigest => ({ algorithm: 'sha256', hex });
+
+const SHA512_INTEGRITY_PREFIX = 'sha512-';
+
+const sha512PinOfIntegrity = (integrity: string): PinnedDigest => {
+  if (!integrity.startsWith(SHA512_INTEGRITY_PREFIX)) throw new Error(`${integrity} is not a sha512 integrity`);
+  return { algorithm: 'sha512', hex: Buffer.from(integrity.slice(SHA512_INTEGRITY_PREFIX.length), 'base64').toString('hex') };
+};
+
+type ArchiveScope = { readonly platforms: readonly NodeJS.Platform[]; readonly projects: readonly TestProject[] };
+
+const PACKAGING_ON_POSIX: ArchiveScope = { platforms: POSIX, projects: ['packaging'] };
+
+const REQUESTED_BY_A_FILE_ON_WINDOWS: ArchiveScope = { platforms: ['win32'], projects: [] };
+
+const pinnedArchive = (name: string, location: string, pin: PinnedDigest, appliesTo?: (host: ToolHost) => boolean, { platforms, projects }: ArchiveScope = PACKAGING_ON_POSIX): RequiredTool => ({
   name,
   path: location,
-  platforms: POSIX,
-  projects: ['packaging'],
+  platforms,
+  projects,
   setup: TEST_SETUP_COMMAND,
-  present: (host) => host.sha256Of(location) === sha256,
+  present: (host) => host.digestOf(location, pin.algorithm) === pin.hex,
   ...(appliesTo === undefined ? {} : { appliesTo }),
 });
 
@@ -76,8 +96,11 @@ export const REQUIRED_TOOLS: readonly RequiredTool[] = [
   file('sandbox-exec', DEFAULT_SANDBOX_EXEC_PATH, { platforms: ['darwin'], projects: ['unit', 'e2e'], setup: 'macOS ships sandbox-exec; a host without it cannot run these tests' }),
   file('tla2tools.jar', tlaJarPathOf(ROOT), { platforms: POSIX, projects: ['packaging'], setup: TEST_SETUP_COMMAND }),
   { name: 'zig', path: 'zig on PATH', platforms: POSIX, projects: ['packaging'], setup: 'install zig (https://ziglang.org/download/) and put it on PATH', present: (host) => host.onPath('zig'), appliesTo: buildsSingleExecutables },
-  ...Object.values(SEA_TARGETS).map((target) => pinnedArchive(archiveNameOf(target), path.join(nodeArchiveCacheDir, archiveNameOf(target)), target.archiveSha256, buildsSingleExecutables)),
-  ...Object.values(RIPGREP_TARGETS).map((row) => pinnedArchive(row.archiveName, path.join(ripgrepCacheDir, row.archiveName), row.archiveSha256)),
+  { name: 'zig', path: 'zig on PATH', platforms: ['win32'], projects: [], setup: 'install zig (https://ziglang.org/download/) and put it on PATH; the Windows host tests compile the keeper and its probes with it', present: (host) => host.onPath('zig') },
+  ...Object.values(SEA_TARGETS).map((target) => pinnedArchive(archiveNameOf(target), path.join(nodeArchiveCacheDir, archiveNameOf(target)), sha256Pin(target.archiveSha256), buildsSingleExecutables)),
+  ...Object.values(RIPGREP_TARGETS).map((row) => pinnedArchive(row.archiveName, path.join(ripgrepCacheDir, row.archiveName), sha256Pin(row.archiveSha256))),
+  ...Object.values(MXC_TARGETS).map((row) => pinnedArchive(row.tarballName, path.join(mxcCacheDir, row.tarballName), sha512PinOfIntegrity(row.integrity))),
+  ...Object.values(MXC_TARGETS).map((row) => pinnedArchive(row.tarballName, path.join(mxcCacheDir, row.tarballName), sha512PinOfIntegrity(row.integrity), undefined, REQUESTED_BY_A_FILE_ON_WINDOWS)),
 ];
 
 const versionOf = (program: string): string | undefined => {
@@ -88,18 +111,33 @@ const versionOf = (program: string): string | undefined => {
   }
 };
 
-const sha256Of = (location: string): string | undefined => (fs.existsSync(location) ? createHash('sha256').update(fs.readFileSync(location)).digest('hex') : undefined);
+const digestOf = (location: string, algorithm: DigestAlgorithm): string | undefined => (fs.existsSync(location) ? createHash(algorithm).update(fs.readFileSync(location)).digest('hex') : undefined);
 
-const onPath = (program: string): boolean =>
-  (process.env['PATH'] ?? '').split(path.delimiter).some((directory) => directory !== '' && fs.existsSync(path.join(directory, program)));
+export type PathLookup = { readonly platform: NodeJS.Platform; readonly env: NodeJS.ProcessEnv; readonly exists: (file: string) => boolean };
 
-export const HOST: ToolHost = { platform: process.platform, arch: process.arch, exists: (location) => fs.existsSync(location), versionOf, sha256Of, onPath };
+const WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 
-const toolNamed = (name: string): RequiredTool => {
-  const tool = REQUIRED_TOOLS.find((candidate) => candidate.name === name);
-  if (tool === undefined) throw new Error(`no required tool is named ${name}`);
-  return tool;
+const candidateNamesOf = (program: string, { platform, env }: PathLookup): string[] =>
+  platform === 'win32' ? [program, ...(env['PATHEXT'] ?? WINDOWS_DEFAULT_PATHEXT).split(';').filter((extension) => extension !== '').map((extension) => `${program}${extension.toLowerCase()}`)] : [program];
+
+export const isOnPath = (program: string, lookup: PathLookup): boolean => {
+  const join = lookup.platform === 'win32' ? path.win32.join : path.posix.join;
+  const delimiter = lookup.platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+  const names = candidateNamesOf(program, lookup);
+  return (lookup.env['PATH'] ?? '').split(delimiter).some((directory) => directory !== '' && names.some((name) => lookup.exists(join(directory, name))));
 };
+
+const onPath = (program: string): boolean => isOnPath(program, { platform: process.platform, env: process.env, exists: (file) => fs.existsSync(file) });
+
+export const HOST: ToolHost = { platform: process.platform, arch: process.arch, exists: (location) => fs.existsSync(location), versionOf, digestOf, onPath };
+
+const toolsNamed = (name: string): RequiredTool[] => {
+  const tools = REQUIRED_TOOLS.filter((candidate) => candidate.name === name);
+  if (tools.length === 0) throw new Error(`no required tool is named ${name}`);
+  return tools;
+};
+
+const toolNamed = (name: string): RequiredTool => toolsNamed(name)[0] as RequiredTool;
 
 const missingMessage = (tool: RequiredTool, platform: NodeJS.Platform): string => `${tool.name} is required on ${platform} and is missing or unusable at ${tool.path}; run: ${tool.setup}`;
 
@@ -108,8 +146,8 @@ const applies = (tool: RequiredTool, host: ToolHost): boolean => tool.platforms.
 export const requiredToolPath = (name: string): string => toolNamed(name).path;
 
 export const requires = (name: string, host: ToolHost = HOST): void => {
-  const tool = toolNamed(name);
-  if (applies(tool, host) && !tool.present(host)) throw new Error(missingMessage(tool, host.platform));
+  const missing = toolsNamed(name).find((tool) => applies(tool, host) && !tool.present(host));
+  if (missing !== undefined) throw new Error(missingMessage(missing, host.platform));
 };
 
 export const missingToolsOf = (project: TestProject, host: ToolHost = HOST): RequiredTool[] =>

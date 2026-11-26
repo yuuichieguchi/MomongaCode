@@ -47,6 +47,7 @@ const C8_OWNERS: readonly string[] = [
   'packages/eval/src/bench-grade.ts',
   'packages/sandbox/src/seatbelt.ts',
   'packages/sandbox/src/bubblewrap.ts',
+  'packages/sandbox/src/mxc.ts',
 ];
 
 const C5_WRITERS: readonly string[] = [

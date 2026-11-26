@@ -4,7 +4,7 @@ export type FakeKeeper = {
   readonly args: readonly string[];
   readonly mode: string;
   readonly job: string;
-  readonly written: string[];
+  readonly written: Array<string | Uint8Array>;
   readonly exited: Promise<number | undefined>;
   onRequest: (line: string) => void;
   say(text: string): void;
@@ -35,7 +35,7 @@ export const fakeKeeperHost = (script: (keeper: FakeKeeper, index: number) => vo
   const start = (_executable: string, args: readonly string[]): KeeperRun => {
     const data: Array<(chunk: Uint8Array) => void> = [];
     const closed: Array<() => void> = [];
-    const written: string[] = [];
+    const written: Array<string | Uint8Array> = [];
     const unread: string[] = [];
     let clientClosed = false;
     let ended = false;
@@ -63,7 +63,7 @@ export const fakeKeeperHost = (script: (keeper: FakeKeeper, index: number) => vo
     const connection: KeeperConnection = {
       write: (text) => {
         written.push(text);
-        keeper.onRequest(text.trimEnd());
+        if (typeof text === 'string') keeper.onRequest(text.trimEnd());
       },
       close: () => {
         clientClosed = true;

@@ -1,12 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET } from '@momonga/foundation';
+import { LINUX_SOCKET_GUARD_BINARY_ASSET, WINDOWS_KEEPER_BINARY_ASSET, sha256Hex } from '@momonga/foundation';
+import {
+  POWERSHELL_GRAMMAR_MANIFEST_ASSET,
+  POWERSHELL_GRAMMAR_WASM_ASSET,
+  POWERSHELL_RUNTIME_WASM_ASSET,
+  parsePowerShellGrammarManifest,
+} from '../packages/tools/src/powershell/grammar.ts';
+import { buildPowerShellGrammarAssets } from './powershell-grammar-assets.ts';
 import { SEA_NODE_VERSION, SEA_TARGETS, extractCommand, isSeaTargetName } from './node-runtime.ts';
-import { buildSea, hostSeaTarget } from './sea.ts';
+import { SEA_ASSET_BUILDERS, buildSea, hostSeaTarget } from './sea.ts';
+import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
+import { buildMxcAssets } from './mxc-release.ts';
+import { buildRipgrepAssets } from './ripgrep-release.ts';
+import { buildWindowsKeeperAssets } from './windows-keeper.ts';
 import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
+
+const WEB_TREE_SITTER_0_27_2_WASM_SHA256 = '488beeff7adb7fd7e21e97cc29a43dc6d031977755eda892d6d96c7f456cfdec';
+const TREE_SITTER_POWERSHELL_0_26_6_WASM_SHA256 = '9b95cfc95825e2c0a8f764bfeb030318c8a258165f41c413585e29ee3b6c1e19';
 
 describe('SEA targets', () => {
   it('pins one sha256 per target for the pinned node version', () => {
@@ -42,6 +56,58 @@ describe('SEA targets', () => {
     expect(() => hostSeaTarget('linux', 'riscv64')).toThrow('no pinned node runtime');
     expect(isSeaTargetName('win-x64')).toBe(true);
     expect(isSeaTargetName('freebsd-x64')).toBe(false);
+  });
+});
+
+describe('the assets of the single executable', () => {
+  it('are built by one list of builders, the MXC executor and the PowerShell grammar among them, each building nothing for a target it has no row for', () => {
+    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildMxcAssets, buildPowerShellGrammarAssets]);
+  });
+
+  it('(⑦) builds the PowerShell grammar for a Windows target as a manifest and the two wasm files of the pinned web-tree-sitter and tree-sitter-powershell versions, whose checksums it records', async () => {
+    const root = createTempRoot();
+    try {
+      const assets = await buildPowerShellGrammarAssets(path.join(root, 'win-x64'), 'win-x64');
+      expect(Object.keys(assets).sort()).toEqual([POWERSHELL_GRAMMAR_MANIFEST_ASSET, POWERSHELL_GRAMMAR_WASM_ASSET, POWERSHELL_RUNTIME_WASM_ASSET].sort());
+      const manifest = parsePowerShellGrammarManifest(fs.readFileSync(assets[POWERSHELL_GRAMMAR_MANIFEST_ASSET] as string, 'utf8'));
+      expect(manifest.runtime.asset).toBe(POWERSHELL_RUNTIME_WASM_ASSET);
+      expect(manifest.grammar.asset).toBe(POWERSHELL_GRAMMAR_WASM_ASSET);
+      const runtime = fs.readFileSync(assets[POWERSHELL_RUNTIME_WASM_ASSET] as string);
+      const grammar = fs.readFileSync(assets[POWERSHELL_GRAMMAR_WASM_ASSET] as string);
+      expect(manifest.runtime.sha256).toBe(sha256Hex(runtime));
+      expect(manifest.grammar.sha256).toBe(sha256Hex(grammar));
+      expect(sha256Hex(runtime)).toBe(WEB_TREE_SITTER_0_27_2_WASM_SHA256);
+      expect(sha256Hex(grammar)).toBe(TREE_SITTER_POWERSHELL_0_26_6_WASM_SHA256);
+    } finally {
+      await removeTempRoot(root);
+    }
+  });
+
+  it('builds no PowerShell grammar for a target that does not run Windows', async () => {
+    const root = createTempRoot();
+    try {
+      for (const target of ['linux-x64', 'linux-arm64', 'darwin-arm64'] as const) {
+        expect(await buildPowerShellGrammarAssets(path.join(root, target), target)).toEqual({});
+      }
+    } finally {
+      await removeTempRoot(root);
+    }
+  });
+
+  it('builds no MXC executor for a target that does not run Windows, without a download', async () => {
+    const root = createTempRoot();
+    try {
+      for (const target of ['linux-x64', 'linux-arm64', 'darwin-arm64'] as const) {
+        expect(await buildMxcAssets(path.join(root, target), target)).toEqual({});
+      }
+    } finally {
+      await removeTempRoot(root);
+    }
+  });
+
+  it('builds the assets of every builder into the one SEA config', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'scripts', 'sea.ts'), 'utf8');
+    expect(source).toMatch(/SEA_ASSET_BUILDERS\b[\s\S]*\(workDir, target\)/);
   });
 });
 

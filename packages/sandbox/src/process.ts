@@ -27,6 +27,7 @@ export interface LaunchOptions {
   protection: LaunchProtection;
   markerFile?: string;
   markerFd?: number;
+  pins?: readonly string[];
   stdin?: string;
   socketFilter?: Uint8Array;
   channel?: { slot: number; serve: (stream: Duplex) => void };
@@ -69,6 +70,7 @@ export async function launch(options: LaunchOptions): Promise<SandboxedProcess> 
       env: options.env,
       stdio: stdioOf(stdinMode, options),
       ...(marker === undefined ? {} : { marker }),
+      ...(options.pins === undefined ? {} : { pins: options.pins }),
       port: groupPort,
       ...(options.spawnProcess === undefined ? {} : { spawnProcess: options.spawnProcess }),
     });

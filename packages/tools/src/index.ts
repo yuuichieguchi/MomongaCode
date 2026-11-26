@@ -32,7 +32,7 @@ export type { HookReply, HookRunContext } from './hooks/run.ts';
 export { selectHookCommands } from './hooks/run.ts';
 export { runSandboxedCommand, verificationMarkerName } from './sandboxed-command.ts';
 export type { SandboxedCommandRequest, SandboxedCommandResult } from './sandboxed-command.ts';
-export { pumpOutput } from './capture.ts';
+export { launchFailureAfterDrain, pumpOutput } from './capture.ts';
 export type { Drained, PumpedOutput } from './capture.ts';
 export type {
   AdoptedOutput,
@@ -57,7 +57,7 @@ export type { GitWorkTreeObserverOptions, ObservedFile, ObservedWindow, Observer
 export { createToolRegistry, extendToolSet } from './registry.ts';
 export { pageToFit } from './paging.ts';
 export type { SnapshotOptions, ToolListOptions, ToolRegistry, ToolSet, ToolSource, ToolSourceListing } from './registry.ts';
-export { OPERATION_RECONCILE_OUTCOMES, TOOL_TIERS, defineTool, harnessOutputToolsOf, outputOriginOf, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
+export { OPERATION_RECONCILE_OUTCOMES, TOOL_TIERS, defineTool, harnessOutputToolsOf, outputOriginOf, policyNameOf, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
 export type {
   AnyTool,
   CallOutputFit,
@@ -87,8 +87,8 @@ export type {
 export { TOOL_VALIDATOR_FAILED_CODE, schemaIdentity, toolRefusalKey, validateToolInput } from './validate.ts';
 export type { ValidationResult } from './validate.ts';
 export { buildSandboxPolicy, createBuiltinTools } from './builtins/index.ts';
-export type { BuiltinToolOffer, OfferedBash } from './builtins/index.ts';
-export { offeredBashOf } from './builtins/shell.ts';
+export type { BuiltinToolOffer } from './builtins/index.ts';
+export { hostBashShell } from './builtins/shell.ts';
 export { bashEnvOf, runUserCommand, shellCommandSubject } from './builtins/bash.ts';
 export type { UserCommandHost, UserCommandOutcome } from './builtins/bash.ts';
 export type { PolicyFacts, UserPolicy, UserPolicyFacts, UserSubject } from './executor.ts';
@@ -101,6 +101,13 @@ export type { FileListingOptions, FileListingPorts } from './file-listing.ts';
 export type { SandboxPolicyOptions } from './builtins/index.ts';
 export { ShellNotFoundError, executableCheckNowOn, executableCheckOn, resolveBashPath, resolveBashPathNow } from './builtins/shell.ts';
 export type { ExecutableCheck, ShellHost, ShellPorts, ShellPortsNow } from './builtins/shell.ts';
+export { powerShellArgvOf, powerShellEnvOf, powerShellProbeOn, powerShellShellOf, resolvePowerShell } from './builtins/powershell-shell.ts';
+export { POWERSHELL_GRAMMAR_WASM_ASSET, POWERSHELL_RUNTIME_WASM_ASSET, embeddedPowerShellGrammarBytes, loadPowerShellGrammar } from './powershell/grammar.ts';
+export type { PowerShellGrammarBytes } from './powershell/grammar.ts';
+export { installedPowerShellGrammarFiles } from './powershell/installed-files.ts';
+export type { PowerShellPlace, PowerShellPorts, PowerShellProbe, ResolvedPowerShell } from './builtins/powershell-shell.ts';
+export type { PowerShellEdition } from './powershell/edition.ts';
+export { installPowerShellAnalysis } from './powershell/install.ts';
 export { createGlobExpander, policyFilesystemOn } from './policy-filesystem.ts';
 export {
   createGitWorkTreeObserver,
@@ -167,7 +174,7 @@ export { COVERED_PROGRAMS, OPERATION_SPECS, operationCatalogueFacts } from './op
 export type { OperationCatalogueFacts } from './operations/catalogue.ts';
 export { OPERATION_CRASH_POINTS, OPERATION_GUARDS, OperationSpecError, describeClause, evaluateClauses, failedClauses, parseOperationSpec, supersededForms } from './operations/spec.ts';
 export type { Clause, ClauseItem, Guard, OperationSpec } from './operations/spec.ts';
-export type { GateCall, GateFacts, OperationEffect, ProbeContext } from './types.ts';
+export type { GateCall, GateFacts, OperationEffect, ProbeContext, ToolPlace, ToolSlot } from './types.ts';
 export { openGitCredentialChannel } from './operations/git-credential.ts';
 export type { GitCredentialChannel, GitCredentialChannelOptions, GitOriginCredential } from './operations/git-credential.ts';
 export { createOperationTools } from './operations/runner.ts';

@@ -5,8 +5,10 @@ import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, findHolders } from '@momonga/fou
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import * as tools from '@momonga/tools';
-import { nodeShellHost } from '@momonga/tools';
+import { hostBashShell, nodeShellHost } from '@momonga/tools';
 import { createTempDir, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testProcessInspector } from '@momonga/testkit';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -61,6 +63,7 @@ const request = (command: string, extra: Record<string, unknown> = {}) => ({
   sandbox: recording(createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 })),
   sandboxPolicy: policy(),
   env: { PATH: '/usr/bin:/bin' },
+  shell: HOST_BASH,
   shellHost: nodeShellHost(),
   cwd: dir,
   markerFile: path.join(dir, 'markers', 'verify-1'),
@@ -115,5 +118,38 @@ describe('runSandboxedCommand', () => {
     const given = request('true');
     await runSandboxedCommand(given);
     expect(fs.existsSync(given.markerFile)).toBe(false);
+  });
+});
+
+describe('runSandboxedCommand runs a command with the shell its sandbox binding declares', () => {
+  it('spawns the argv of request.shell with the env passed through shell.envOf, and looks up no host bash', async () => {
+    const calls: { script: string; positional: readonly string[] | undefined }[] = [];
+    const shell = {
+      description: 'fake-shell',
+      argvOf: async (script: string, _env: Readonly<Record<string, string | undefined>>, positional?: readonly string[]) => {
+        calls.push({ script, positional: positional ?? [] });
+        return ['/fake/sh', '-c', script, ...(positional ?? [])];
+      },
+      envOf: (env: Readonly<Record<string, string>>) => {
+        const { DROPPED_BY_SHELL: _dropped, ...rest } = env;
+        return { ...rest, FAKE_SHELL_MARK: '1' };
+      },
+      builtins: new Set<string>(),
+    };
+    const seen: { argv: readonly string[]; env: Readonly<Record<string, string>> }[] = [];
+    const refusing: Sandbox = {
+      kind: 'seatbelt',
+      spawn: (spec) => {
+        seen.push({ argv: [...spec.argv], env: { ...spec.env } });
+        return Promise.reject(new Error('the recording sandbox runs nothing'));
+      },
+    };
+    const asked: string[] = [];
+    const host = { ...nodeShellHost(), platform: 'linux' as const, isExecutable: (file: string) => (asked.push(file), true) };
+    const result = await runSandboxedCommand(request('echo from-a-hook', { shell, sandbox: refusing, shellHost: host, env: { PATH: '/usr/bin:/bin', DROPPED_BY_SHELL: 'x' } }));
+    expect(result.kind).toBe('spawn_error');
+    expect(calls).toEqual([{ script: 'echo from-a-hook', positional: [] }]);
+    expect(seen).toEqual([{ argv: ['/fake/sh', '-c', 'echo from-a-hook'], env: { PATH: '/usr/bin:/bin', FAKE_SHELL_MARK: '1' } }]);
+    expect(asked).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { absoluteFrom } from '@momonga/policy';
 import { TEST_TOOL_LIMITS, unconfiguredNetworkOf, FAKE_LEASE, createFakeKernelLock, driveFakeTime, fakePolicyFilesystem, hostFilesystemOf, testPaths, testProcessInspector } from '@momonga/testkit';
 import type { FakeTimers } from '@momonga/testkit';
 import type { PermissionSubject } from '@momonga/policy';
-import { approvalDescriptionOf, createHostRipgrepLocator, createToolExecutor, subjectDigestOf, createToolRegistry, defineTool, nodeShellHost, schemaIdentity } from '@momonga/tools';
+import { approvalDescriptionOf, createHostRipgrepLocator, createToolExecutor, subjectDigestOf, createToolRegistry, defineTool, hostBashShell, nodeShellHost, schemaIdentity } from '@momonga/tools';
 import { pinnedRipgrepPath } from '../../../test/support/pinned-ripgrep.ts';
 import type { AnyTool, ToolSessionState, CallOutputFit, ExecutionBatchInput, OutputCall, OutputFit, ShellHost, SideEffectBinding, ToolBody, ToolCall, ToolContext, ToolDefinition, ToolExecutorOptions, ToolSet, WorkTreeObserver } from '@momonga/tools';
 import type { PermissionRule } from '@momonga/policy';
@@ -176,6 +176,7 @@ export const makeHarness = (options: HarnessOptions = {}) => {
     env: { LANG: 'C' },
     session,
     sandbox: fakeSandbox,
+    shell: async () => hostBashShell(nodeShellHost(), process.env),
     deadlineAt: clock.now() + 600_000,
     outputFit: charFit(options.outputLimitChars ?? DEFAULT_OUTPUT_LIMIT_CHARS),
     reconcileFit: charFit(options.outputLimitChars ?? DEFAULT_OUTPUT_LIMIT_CHARS),

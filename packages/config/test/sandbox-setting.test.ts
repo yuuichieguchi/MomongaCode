@@ -3,9 +3,17 @@ import { SANDBOX_LAUNCHERS, SANDBOX_MECHANISM_OF_OS, SETTINGS_SCHEMA, defaultSan
 import { localSettingsPath, makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
 
 describe('sandbox setting', () => {
-  it('is declared in the settings schema as seatbelt, bubblewrap or none', () => {
+  it('is declared in the settings schema as seatbelt, bubblewrap, mxc or none', () => {
     const properties = SETTINGS_SCHEMA.properties as Record<string, unknown>;
-    expect(properties['sandbox']).toEqual({ enum: ['seatbelt', 'bubblewrap', 'none'] });
+    expect(properties['sandbox']).toEqual({ enum: ['seatbelt', 'bubblewrap', 'mxc', 'none'] });
+  });
+
+  it('resolves mxc from user settings without a warning', async () => {
+    const tree = makeTree();
+    writeJson(userSettingsPath(tree), { sandbox: 'mxc' });
+    const result = await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    expect(result.settings.sandbox).toBe('mxc');
+    expect(result.warnings).toEqual([]);
   });
 
   it.each([

@@ -13,7 +13,9 @@
     "@momonga/policy": "*",
     "@momonga/protocol": "*",
     "@momonga/sandbox": "*",
-    "ignore": "7.0.14"
+    "ignore": "7.0.14",
+    "tree-sitter-powershell": "0.26.6",
+    "web-tree-sitter": "0.27.2"
   },
   "devDependencies": {
     "ajv": "8.20.0"

@@ -7,7 +7,7 @@ export const TEST_TOOL_LIMITS = {
 export const TEST_BUILTIN_TOOL_OFFER = {
   sandbox: 'seatbelt',
   sandboxNetwork: 'ask',
-  bash: { kind: 'resolved', path: '/bin/bash' },
+  shell: { description: '/bin/bash' },
 } as const;
 
 export const BUILTIN_OFFER_ORDER = ['Glob', 'Grep', 'Read', 'Edit', 'Write', 'ReadOutput', 'Bash', 'BashOutput', 'KillBash', 'UpdatePlan'] as const;

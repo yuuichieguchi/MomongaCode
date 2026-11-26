@@ -10,6 +10,7 @@ export type KeptOpenRequest<P extends KeptProcess> = {
   command: KeptCommand;
   marker: string | undefined;
   descriptors: readonly number[];
+  pins: readonly string[];
   start: KeeperStart<P>;
 };
 
@@ -17,7 +18,7 @@ export type KeptExit = { kind: 'exit'; code: number } | { kind: 'lost' };
 
 export type KeptOpening<P extends KeptProcess> = { process: P; commandPid: Promise<number>; commandExit: Promise<KeptExit> };
 
-const REFUSAL_TEXT: Readonly<Record<KeeperFailureReason, string>> = {
+const REFUSAL_TEXT: Readonly<Record<Exclude<KeeperFailureReason, 'pin-unavailable'>, string>> = {
   'containment-unavailable': 'Windows refused to hold its processes in a group that can be ended as one',
   'launch-failed': 'Windows refused to start it',
   'marker-unavailable': 'its marker file could not be opened',
@@ -25,15 +26,31 @@ const REFUSAL_TEXT: Readonly<Record<KeeperFailureReason, string>> = {
   'job-absent': 'the group it was to join no longer exists',
 };
 
+const PIN_ERROR_CAUSES: ReadonlyMap<number, string> = new Map([
+  [32, 'another program has it open'],
+  [5, 'access was refused'],
+  [2, 'it no longer exists'],
+]);
+
+export type KeeperRefusal = { reason: Exclude<KeeperFailureReason, 'pin-unavailable'>; systemError: number } | { reason: 'pin-unavailable'; systemError: number; pin: string };
+
+const refusalTextOf = (refusal: KeeperRefusal): string => {
+  if (refusal.reason !== 'pin-unavailable') return `${REFUSAL_TEXT[refusal.reason]} (Windows error ${refusal.systemError})`;
+  const cause = PIN_ERROR_CAUSES.get(refusal.systemError);
+  return `${refusal.pin} could not be opened to keep it in place while the command runs (Windows error ${refusal.systemError}${cause === undefined ? '' : `: ${cause}`})`;
+};
+
 export class GroupContainmentError extends Error {
   readonly reason: KeeperFailureReason;
   readonly systemError: number;
+  readonly pin?: string;
 
-  constructor(reason: KeeperFailureReason, systemError: number) {
-    super(`the command was not started: ${REFUSAL_TEXT[reason]} (Windows error ${systemError})`);
+  constructor(refusal: KeeperRefusal) {
+    super(`the command was not started: ${refusalTextOf(refusal)}`);
     this.name = 'GroupContainmentError';
-    this.reason = reason;
-    this.systemError = systemError;
+    this.reason = refusal.reason;
+    this.systemError = refusal.systemError;
+    if (refusal.reason === 'pin-unavailable') this.pin = refusal.pin;
   }
 }
 
@@ -114,12 +131,12 @@ export const createKeptGroupControl = (host: KeeperHost): KeptGroupControl => {
     });
 
   return {
-    open: async <P extends KeptProcess>({ command, marker, descriptors, start }: KeptOpenRequest<P>): Promise<KeptOpening<P>> => {
+    open: async <P extends KeptProcess>({ command, marker, descriptors, pins, start }: KeptOpenRequest<P>): Promise<KeptOpening<P>> => {
       const lifetime = new AbortController();
-      const opened = await openKeptLaunch(host, { command, onOwnerLoss: 'terminate', marker, descriptors, start, signal: lifetime.signal });
+      const opened = await openKeptLaunch(host, { command, onOwnerLoss: 'terminate', marker, descriptors, pins, start, signal: lifetime.signal });
       const entry: Entry = { job: opened.job, live: undefined, gone: false };
       const launchedCommand = opened.launched.then((launch) => {
-        if (launch.kind === 'refused') throw new GroupContainmentError(launch.reason, launch.systemError);
+        if (launch.kind === 'refused') throw new GroupContainmentError(launch);
         return launch;
       });
       const started = launchedCommand.then((launch) => launch.group);

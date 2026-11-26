@@ -107,6 +107,7 @@ const runHeldCheck = async (
   ctx.journal.append([{ type: 'verification.started', round, conditionId: condition.id, command: condition.command, mutationSeq, attempt }]);
   const result = await runSandboxedCommand({
     command: condition.command,
+    shell: commands.shell,
     sandbox: commands.sandbox,
     sandboxPolicy: commands.policy.sandboxPolicy,
     env: commands.policy.env,

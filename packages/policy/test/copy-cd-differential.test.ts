@@ -101,6 +101,6 @@ describe.each(PLATFORMS)('the copy and directory effects on %s are those of the 
   });
 
   it.each(PRINTER_CORPUS)('matches %s against Bash(rm:*) with the strength of the old printer exemption', (command) => {
-    expect(commandMatchStrength(rmDeny, command)).toBe(oldStrength(command));
+    expect(commandMatchStrength(rmDeny, { command })).toBe(oldStrength(command));
   });
 });

@@ -1,7 +1,7 @@
 import { COMMAND_PREFIX_SUFFIX, NETWORK_RULE_SUBJECT, hasBalancedParentheses } from '@momonga/config';
 import { normalizedHosts } from '@momonga/foundation';
 import type { PathProbes } from '@momonga/foundation';
-import { analyzeCommand } from './shell.ts';
+import { analyzeSource } from './command-dialect.ts';
 import { absoluteFrom } from './path-match.ts';
 import type { PermissionSubject, PolicyTool } from './types.ts';
 
@@ -9,10 +9,10 @@ const UNMATCHABLE_PATH_CHARACTERS = /[*?[\]{}!+@()\\\0]/;
 
 const UNMATCHABLE_AGENT_CHARACTERS = /[*()\0]/;
 
-const suggestForCommand = (command: string): string | undefined => {
-  const text = command.trim();
+const suggestForCommand = (subject: Extract<PermissionSubject, { kind: 'command' }>): string | undefined => {
+  const text = subject.command.trim();
   if (text === '' || text.endsWith(COMMAND_PREFIX_SUFFIX) || !hasBalancedParentheses(text)) return undefined;
-  const analysis = analyzeCommand(text);
+  const analysis = analyzeSource({ ...subject, command: text });
   if (analysis === null || analysis.nested.length > 0 || analysis.redirects.length > 0 || analysis.reads.length > 0) return undefined;
   const [segment] = analysis.segments;
   if (analysis.segments.length !== 1 || segment === undefined || segment.opaque || segment.unanalyzable || segment.text !== text) return undefined;
@@ -35,7 +35,7 @@ export const suggestAllowRule = async (
 ): Promise<string | undefined> => {
   switch (subject.kind) {
     case 'command':
-      return suggestForCommand(subject.command);
+      return suggestForCommand(subject);
     case 'path':
       return suggestForPath(tool, subject, cwd, canonicalise);
     case 'mcp':

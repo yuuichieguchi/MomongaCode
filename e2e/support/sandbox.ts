@@ -1,7 +1,7 @@
 import { spawnSync } from '@momonga/testkit/child-process';
 import path from 'node:path';
 import { defaultSandboxSetting } from '@momonga/config';
-import type { SandboxSetting } from '@momonga/config';
+import type { MechanismSandbox, SandboxSetting } from '@momonga/config';
 import { nodeFileSystemSync } from '@momonga/foundation';
 import { DEFAULT_BWRAP_PATH, SANDBOX_STOP_BOUND_MS, bwrapProbeArguments } from '@momonga/sandbox';
 import { executableCheckNowOn, resolveBashPathNow } from '@momonga/tools';
@@ -12,7 +12,7 @@ export const SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec';
 export const SANDBOX_PROBE_ARGS = ['-p', '(version 1)(allow default)', '/usr/bin/true'] as const;
 export const SANDBOX_PROBE_TIMEOUT_MS = SANDBOX_STOP_BOUND_MS;
 
-export type ProductSandbox = Exclude<SandboxSetting, 'none'>;
+export type ProductSandbox = MechanismSandbox;
 
 export const LAUNCHER_PATH: Readonly<Record<ProductSandbox, string>> = { seatbelt: SANDBOX_EXEC_PATH, bubblewrap: DEFAULT_BWRAP_PATH };
 
@@ -35,7 +35,7 @@ export type SandboxResolution = { kind: ProductSandbox } | { kind: 'none'; sandb
 
 const noSandboxOn = (platform: NodeJS.Platform): string => `the product has no sandbox on ${platform}`;
 
-export const platformSandbox = (platform: NodeJS.Platform = process.platform): SandboxSetting => defaultSandboxSetting(platform);
+export const platformSandbox = (platform: NodeJS.Platform = process.platform): ProductSandbox | 'none' => defaultSandboxSetting(platform);
 
 export const productSandbox = (platform: NodeJS.Platform = process.platform): ProductSandbox => {
   const kind = platformSandbox(platform);

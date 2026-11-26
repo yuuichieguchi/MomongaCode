@@ -73,6 +73,7 @@ const CLI_PRESENT_BYPASSES: Readonly<Record<string, Counts>> = {
   'packages/cli/src/eval/context-effects.ts': { 'createHostExec': 1 },
   'packages/cli/src/keeper/host.ts': { 'nodeFileSystem': 1 },
   'packages/cli/src/ripgrep/host.ts': { 'nodeFileSystem': 1 },
+  'packages/cli/src/sandbox-executables/host.ts': { 'nodeFileSystem': 1 },
 };
 
 const SYNCHRONOUS_FILE_CALLS: Readonly<Record<string, Counts>> = {

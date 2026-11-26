@@ -52,3 +52,15 @@ export const specifierOf = (flavour: PathFlavour, specifier: string): string => 
   if (DRIVE.test(specifier) || (specifier.startsWith('\\\\') && UNC.test(specifier))) return `/${patternPathOf(flavour, specifier)}`;
   return specifier;
 };
+
+export const comparablePathOf = (flavour: PathFlavour, native: string): string => {
+  const resolved = path[flavour].resolve(native);
+  return flavour === 'posix' ? resolved : resolved.toLowerCase();
+};
+
+export const isPathBelow = (flavour: PathFlavour, candidate: string, ancestor: string): boolean => {
+  const relative = path[flavour].relative(ancestor, candidate);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path[flavour].sep}`) && !path[flavour].isAbsolute(relative);
+};
+
+export const isSamePath = (flavour: PathFlavour, left: string, right: string): boolean => comparablePathOf(flavour, left) === comparablePathOf(flavour, right);

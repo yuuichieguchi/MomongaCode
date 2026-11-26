@@ -89,7 +89,7 @@ export type BackgroundJobStart = {
   spawn(markerFile: string, signal: AbortSignal, markerFd?: number): SandboxedProcess | Promise<SandboxedProcess>;
 };
 
-export type JobOutputReader = Pick<PumpedOutput, 'drainAfterExit' | 'close' | 'failure'>;
+export type JobOutputReader = Pick<PumpedOutput, 'drainAfterExit' | 'close' | 'failure' | 'stderrTail'>;
 
 export type AdoptedOutput = JobOutputReader & { seen: Uint8Array; follow(sink: (chunk: Buffer) => void): void };
 

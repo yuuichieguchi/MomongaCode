@@ -5,9 +5,11 @@ import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, hostProcessInspector, hostInspec
 import type { CommandOptions, CommandRunner } from '@momonga/foundation';
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
 import { createUnsandboxed } from '@momonga/sandbox';
-import { createToolHooks, nodeShellHost } from '@momonga/tools';
+import { createToolHooks, hostBashShell, nodeShellHost } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import { createTempDir, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testLocks } from '@momonga/testkit';
+
+const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -43,6 +45,7 @@ const contextWith = (command: string, run: CommandRunner) => {
     sandbox: createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 }),
     sandboxPolicy: { writableRoots: [dir], writeDenied: [], writeDeniedLiterals: [], readDenied: [], network: 'deny', fileRules: EMPTY_FILE_RULES, protectedSet: EMPTY_PROTECTED_SET },
     env: { PATH: '/usr/bin:/bin' },
+    shell: HOST_BASH,
     shellHost: nodeShellHost(),
     cwd: dir,
     projectDir: dir,

@@ -4,7 +4,8 @@ import { CHILD_ENTRY_FLAGS, generationLayout, momongaPaths, runDaemonEntry, runt
 import type { EntryIo, FileSystem, FlagSpec, HelperSelf, JsonLogger } from '@momonga/foundation';
 import { installOtelErrorHandler } from '@momonga/observability';
 import { startRuntimeProcess } from './start-runtime-process.ts';
-import type { BundledRipgrepSource, SocketGuardSource, StartRuntimeProcessOptions } from './start-runtime-process.ts';
+import type { BundledRipgrepSource, MxcExecutorSource, SocketGuardSource, StartRuntimeProcessOptions } from './start-runtime-process.ts';
+import type { PowerShellGrammarSource } from './powershell-grammar-start.ts';
 import type { RuleSolverSource } from './rule-verifier.ts';
 
 export const RUNTIME_ENTRY_FLAGS = {
@@ -14,7 +15,7 @@ export const RUNTIME_ENTRY_FLAGS = {
   'sandbox-exec-path': { kind: 'string' },
 } as const satisfies FlagSpec;
 
-export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource };
+export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource };
 
 export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<number> => {
   let stopValues: StopValuesReader | undefined;
@@ -53,6 +54,8 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
         ...(deps.bundledRipgrep === undefined ? {} : { bundledRipgrep: deps.bundledRipgrep }),
         ...(deps.ruleSolver === undefined ? {} : { ruleSolver: deps.ruleSolver }),
         ...(deps.socketGuard === undefined ? {} : { socketGuard: deps.socketGuard }),
+        ...(deps.mxcExecutor === undefined ? {} : { mxcExecutor: deps.mxcExecutor }),
+        ...(deps.powerShellGrammar === undefined ? {} : { powerShellGrammar: deps.powerShellGrammar }),
         ...(deps.retentionCrashPoint === undefined ? {} : { retentionCrashPoint: deps.retentionCrashPoint }),
         helperSelf: deps.helperSelf,
         fileSystem: deps.fileSystem,
@@ -62,4 +65,4 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
   });
 };
 
-export { RIPGREP_MANIFEST_ASSET, ensureBundledRipgrep } from '@momonga/tools';
+export { POWERSHELL_GRAMMAR_WASM_ASSET, POWERSHELL_RUNTIME_WASM_ASSET, RIPGREP_MANIFEST_ASSET, embeddedPowerShellGrammarBytes, ensureBundledRipgrep } from '@momonga/tools';

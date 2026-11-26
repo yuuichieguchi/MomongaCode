@@ -58,7 +58,7 @@ const setup = async () => {
       readCredential: async () => CREDENTIAL,
     }),
     settings: {},
-    platform: process.platform, shell: async () => '/bin/sh',
+    platform: process.platform,
   });
   const toolSet = await toolSetOf(...tools);
   const harness = makeHarness();
@@ -141,6 +141,6 @@ describe('a run under a mandate does the whole job through operations, with no p
     ['gh pr view 1', 'PullRequestStatus'],
     ['gh pr checks 1', 'PullRequestStatus'],
   ])('names the operation that replaces the Bash form %s', (command, operation) => {
-    expect(supersededVerdictOf(command, FORMS, undefined, COVERED_PROGRAMS)).toMatchObject({ kind: 'superseded', form: { operation } });
+    expect(supersededVerdictOf({ command }, FORMS, undefined, COVERED_PROGRAMS)).toMatchObject({ kind: 'superseded', form: { operation } });
   });
 });

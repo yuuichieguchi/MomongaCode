@@ -9,8 +9,9 @@ export const KEEPER_NO_MARKER = '-';
 export const KEEPER_NO_DESCRIPTORS = '-';
 export const KEEPER_DESCRIPTOR_SEPARATOR = ',';
 export const KEEPER_COMMAND_SEPARATOR = '--';
+export const KEEPER_NO_PINS = '-';
 
-export const KEEPER_FAILURE_REASONS = ['name-taken', 'containment-unavailable', 'marker-unavailable', 'launch-failed', 'job-absent'] as const satisfies readonly KeeperExitName[];
+export const KEEPER_FAILURE_REASONS = ['name-taken', 'containment-unavailable', 'marker-unavailable', 'launch-failed', 'job-absent', 'pin-unavailable'] as const satisfies readonly KeeperExitName[];
 
 export type KeeperFailureReason = (typeof KEEPER_FAILURE_REASONS)[number];
 
@@ -21,7 +22,7 @@ export type KeeperOwnerLoss = (typeof KEEPER_OWNER_LOSS)[number];
 export type KeeperMessage =
   | { kind: 'started'; pid: number; descriptors: number[] }
   | { kind: 'attached' }
-  | { kind: 'failed'; reason: KeeperFailureReason; systemError: number }
+  | { kind: 'failed'; reason: KeeperFailureReason; systemError: number; pin?: number }
   | { kind: 'exit'; code: number }
   | { kind: 'members'; id: number; pids: number[] }
   | { kind: 'empty' };
@@ -65,9 +66,13 @@ export const parseKeeperLine = (line: string): KeeperMessage => {
       wordCount(words, 1, line);
       return { kind: 'attached' };
     case 'failed': {
-      wordCount(words, 3, line);
       const reason = words[1];
       if (!isFailureReason(reason)) throw new KeeperProtocolError(`the keeper failed for a reason outside the protocol: ${JSON.stringify(line)}`);
+      if (reason === 'pin-unavailable') {
+        wordCount(words, 4, line);
+        return { kind: 'failed', reason, systemError: numberOf(words[2], line), pin: numberOf(words[3], line) };
+      }
+      wordCount(words, 3, line);
       return { kind: 'failed', reason, systemError: numberOf(words[2], line) };
     }
     case 'exit':
@@ -121,6 +126,8 @@ const INTERPRETER_CHANGES = /["\r\n%!^&|<>()]/;
 
 const ABSOLUTE_WINDOWS_PATH = /^(?:[A-Za-z]:\\|\\\\)/;
 
+const PINNABLE_WINDOWS_PATH = /^(?:[A-Za-z]:\\|\\\\\?\\|\\\\(?![.?]\\)[^\\]+\\[^\\]+)/;
+
 export type KeptCommandLine = { readonly command: KeptCommand; readonly verbatim: boolean };
 
 const quoted = (word: string): string => `"${word}"`;
@@ -142,15 +149,43 @@ export const keptCommandLineOf = (command: KeptCommand, interpreter: string): Ke
   return { command: { file: quoted(interpreter), args: ['/d', '/s', '/c', quoted([command.file, ...command.args].map(quoted).join(' '))] }, verbatim: true };
 };
 
-export type KeeperLaunchWords = { pipe: string; job: string; onOwnerLoss: KeeperOwnerLoss; marker: string | undefined; descriptors: readonly number[]; command: KeptCommand };
+const EXTENDED_LENGTH_PREFIX = '\\\\?\\';
 
-export const keeperLaunchArguments = ({ pipe, job, onOwnerLoss, marker, descriptors, command }: KeeperLaunchWords): string[] => [
+const UNC_PREFIX = '\\\\';
+
+const extendedLengthOf = (path: string): string => {
+  if (path.startsWith(EXTENDED_LENGTH_PREFIX)) return path;
+  if (path.startsWith(UNC_PREFIX)) return `${EXTENDED_LENGTH_PREFIX}UNC\\${path.slice(UNC_PREFIX.length)}`;
+  return `${EXTENDED_LENGTH_PREFIX}${path}`;
+};
+
+export const keeperPinBlock = (pins: readonly string[]): Uint8Array => {
+  const encoder = new TextEncoder();
+  const parts = pins.map((pin) => {
+    if (pin === '') throw new Error('a pin of a kept launch is empty');
+    if (pin.includes('\0')) throw new Error(`the pin ${JSON.stringify(pin)} of a kept launch holds NUL`);
+    if (!PINNABLE_WINDOWS_PATH.test(pin)) throw new Error(`the pin ${JSON.stringify(pin)} of a kept launch is not a drive, UNC or extended-length Windows path`);
+    return encoder.encode(`${extendedLengthOf(pin)}\0`);
+  });
+  const block = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    block.set(part, offset);
+    offset += part.length;
+  }
+  return block;
+};
+
+export type KeeperLaunchWords = { pipe: string; job: string; onOwnerLoss: KeeperOwnerLoss; marker: string | undefined; descriptors: readonly number[]; pins: number; command: KeptCommand };
+
+export const keeperLaunchArguments = ({ pipe, job, onOwnerLoss, marker, descriptors, pins, command }: KeeperLaunchWords): string[] => [
   'launch',
   pipe,
   job,
   onOwnerLoss,
   marker === undefined ? KEEPER_NO_MARKER : Buffer.from(marker, 'utf8').toString('hex'),
   descriptors.length === 0 ? KEEPER_NO_DESCRIPTORS : descriptors.join(KEEPER_DESCRIPTOR_SEPARATOR),
+  pins === 0 ? KEEPER_NO_PINS : String(pins),
   KEEPER_COMMAND_SEPARATOR,
   command.file,
   ...command.args,
@@ -159,7 +194,7 @@ export const keeperLaunchArguments = ({ pipe, job, onOwnerLoss, marker, descript
 export const keeperAttachArguments = ({ pipe, job }: { pipe: string; job: string }): string[] => ['attach', pipe, job];
 
 export type KeeperConnection = {
-  write(text: string): void;
+  write(text: string | Uint8Array): void;
   close(): void;
   onData(listener: (chunk: Uint8Array) => void): void;
   onClosed(listener: () => void): void;
@@ -328,7 +363,9 @@ type Connected = { session: Session; first: FirstWord };
 
 type Connecting<P extends KeeperRun> = { process: P; connected: Promise<Connected> };
 
-const connectKeeper = async <P extends KeeperRun>(host: KeeperHost, wordsFor: (pipe: string) => string[], start: KeeperStart<P>, signal: AbortSignal, verbatim = false): Promise<Connecting<P>> => {
+const NO_PIN_BLOCK = new Uint8Array(0);
+
+const connectKeeper = async <P extends KeeperRun>(host: KeeperHost, wordsFor: (pipe: string) => string[], start: KeeperStart<P>, signal: AbortSignal, pinBlock: Uint8Array, verbatim = false): Promise<Connecting<P>> => {
   const executable = await host.executable();
   signal.throwIfAborted();
   const pipe = keeperPipeName(host.random);
@@ -353,6 +390,7 @@ const connectKeeper = async <P extends KeeperRun>(host: KeeperHost, wordsFor: (p
       listener.close();
     }
     const session = createSession(connection);
+    if (pinBlock.length > 0) connection.write(pinBlock);
     try {
       return { session, first: await session.firstWord(signal) };
     } catch (error) {
@@ -368,24 +406,28 @@ export type KeptLaunchRequest<P extends KeeperRun> = {
   onOwnerLoss: KeeperOwnerLoss;
   marker: string | undefined;
   descriptors: readonly number[];
+  pins: readonly string[];
   start: KeeperStart<P>;
   signal: AbortSignal;
 };
 
 export type KeptLaunch<P extends KeeperRun> =
   | { kind: 'started'; group: KeptGroup; commandPid: number; process: P }
-  | { kind: 'refused'; reason: Exclude<KeeperFailureReason, 'job-absent'>; systemError: number; process: P };
+  | { kind: 'refused'; reason: Exclude<KeeperFailureReason, 'job-absent' | 'pin-unavailable'>; systemError: number; process: P }
+  | { kind: 'refused'; reason: 'pin-unavailable'; systemError: number; pin: string; process: P };
 
 export type OpenedLaunch<P extends KeeperRun> = { job: string; process: P; launched: Promise<KeptLaunch<P>> };
 
 export const openKeptLaunch = async <P extends KeeperRun>(host: KeeperHost, request: KeptLaunchRequest<P>): Promise<OpenedLaunch<P>> => {
   const line = keptCommandLineOf(request.command, host.commandInterpreter());
+  const pinBlock = keeperPinBlock(request.pins);
   const job = keeperJobName(host.random);
   const { process, connected } = await connectKeeper(
     host,
-    (pipe) => keeperLaunchArguments({ pipe, job, onOwnerLoss: request.onOwnerLoss, marker: request.marker, descriptors: request.descriptors, command: line.command }),
+    (pipe) => keeperLaunchArguments({ pipe, job, onOwnerLoss: request.onOwnerLoss, marker: request.marker, descriptors: request.descriptors, pins: pinBlock.length, command: line.command }),
     request.start,
     request.signal,
+    pinBlock,
     line.verbatim,
   );
   const launched = connected.then(({ session, first }): KeptLaunch<P> => {
@@ -396,7 +438,15 @@ export const openKeptLaunch = async <P extends KeeperRun>(host: KeeperHost, requ
       throw new KeeperProtocolError(`the keeper started command ${first.pid} without descriptor ${dropped.join(', ')}, which the launch named`);
     }
     session.close();
-    if (first.kind === 'failed' && first.reason !== 'job-absent') return { kind: 'refused', reason: first.reason, systemError: first.systemError, process };
+    if (first.kind === 'failed') {
+      const { reason, systemError } = first;
+      if (reason === 'pin-unavailable') {
+        const pin = first.pin === undefined ? undefined : request.pins[first.pin];
+        if (pin === undefined) throw new KeeperProtocolError(`the keeper could not open pin ${first.pin ?? 'with no index'}, and the launch named ${request.pins.length} pins`);
+        return { kind: 'refused', reason, systemError, pin, process };
+      }
+      if (reason !== 'job-absent') return { kind: 'refused', reason, systemError, process };
+    }
     throw new KeeperProtocolError(`a launching keeper answered ${first.kind === 'failed' ? first.reason : first.kind}`);
   });
   return { job, process, launched };
@@ -407,7 +457,7 @@ export const launchKept = async <P extends KeeperRun>(host: KeeperHost, request:
 export type KeptAttach = { kind: 'attached'; group: KeptGroup } | { kind: 'absent' };
 
 export const attachKept = async (host: KeeperHost, job: string, signal: AbortSignal): Promise<KeptAttach> => {
-  const { session, first } = await (await connectKeeper(host, (pipe) => keeperAttachArguments({ pipe, job }), host.start, signal)).connected;
+  const { session, first } = await (await connectKeeper(host, (pipe) => keeperAttachArguments({ pipe, job }), host.start, signal, NO_PIN_BLOCK)).connected;
   if (first.kind === 'attached') return { kind: 'attached', group: session.group(job) };
   session.close();
   if (first.kind === 'failed' && first.reason === 'job-absent') return { kind: 'absent' };
