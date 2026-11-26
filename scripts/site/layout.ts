@@ -1,4 +1,5 @@
-import { urlOfKey } from './pages.ts';
+import { landingFigure } from './figure.ts';
+import { groupIndexUrl } from './pages.ts';
 import type { DocPage, SidebarGroup } from './pages.ts';
 import { escapeHtml } from './text.ts';
 import type { TocEntry } from './markdown.ts';
@@ -103,27 +104,15 @@ const current = (url: string, here: string): string => (url === here ? ' aria-cu
 const groupList = (pages: readonly DocPage[], here: string): string =>
   `<ul>${pages.map((each) => `<li><a href="${escapeHtml(each.url)}"${current(each.url, here)} data-source>${escapeHtml(each.title)}</a></li>`).join('')}</ul>`;
 
-const groupUrl = (group: SidebarGroup): string | undefined => {
-  if (group.pages.length === 1) return group.pages[0]?.url;
-  return group.home === 'index.html' ? undefined : urlOfKey(group.home);
-};
-
 const groupLabel = (group: SidebarGroup, here: string): string => {
-  const url = groupUrl(group);
+  const url = groupIndexUrl(group);
   return url === undefined ? ui('p', group.group, ' class="group"') : ui('a', group.group, ` class="group" href="${escapeHtml(url)}"${current(url, here)}`);
 };
-
-export const groupHeading = (group: SidebarGroup): string => {
-  const url = groupUrl(group);
-  return url === undefined ? ui('h2', group.group) : `<h2>${ui('a', group.group, ` href="${escapeHtml(url)}"`)}</h2>`;
-};
-
-export const hasGroupList = (group: SidebarGroup): boolean => group.pages.length !== 1;
 
 const sidebar = (chrome: Chrome, here: string): string =>
   [
     '<nav id="sidebar" class="sidebar">',
-    ...chrome.groups.map((group) => `<div class="sidebar-group">${groupLabel(group, here)}${hasGroupList(group) ? groupList(group.pages, here) : ''}</div>`),
+    ...chrome.groups.map((group) => `<div class="sidebar-group">${groupLabel(group, here)}${groupList(group.pages, here)}</div>`),
     '</nav>',
   ].join('\n');
 
@@ -134,3 +123,24 @@ const toc = (entries: readonly TocEntry[]): string =>
 
 export const docsLayout = (chrome: Chrome, here: string, article: string, entries: readonly TocEntry[]): string =>
   ['<div class="docs">', sidebar(chrome, here), `<main id="content" class="article">${article}</main>`, toc(entries), '</div>'].join('\n');
+
+const describedAs = (descriptions: ReadonlyMap<string, string>, each: DocPage): string => {
+  const sentence = descriptions.get(each.url);
+  if (sentence === undefined) throw new Error(`the page ${each.url} has no description`);
+  return sentence;
+};
+
+const leaf = (each: DocPage, descriptions: ReadonlyMap<string, string>): string =>
+  `<a class="leaf" href="${escapeHtml(each.url)}"><span class="leaf-title" data-source>${escapeHtml(each.title)}</span><span class="leaf-text" data-source>${escapeHtml(describedAs(descriptions, each))}</span></a>`;
+
+export const leafList = (pages: readonly DocPage[], descriptions: ReadonlyMap<string, string>): string => `<ul class="leaves">${pages.map((each) => `<li>${leaf(each, descriptions)}</li>`).join('')}</ul>`;
+
+const branch = (group: SidebarGroup, descriptions: ReadonlyMap<string, string>): string => {
+  const [only, ...rest] = group.pages;
+  return only !== undefined && rest.length === 0
+    ? `<section class="branch branch-solo">${leaf(only, descriptions)}</section>`
+    : `<section class="branch">${ui('h2', group.group, ' class="branch-name"')}${leafList(group.pages, descriptions)}</section>`;
+};
+
+export const docsHub = (chrome: Chrome, descriptions: ReadonlyMap<string, string>): string =>
+  ['<main id="content" class="hub">', `<div class="hub-head"><div class="hub-figure">${landingFigure()}</div>${ui('h1', 'Docs')}</div>`, '<div class="hub-tree">', ...chrome.groups.map((group) => branch(group, descriptions)), '</div>', '</main>'].join('\n');

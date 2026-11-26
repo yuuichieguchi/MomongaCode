@@ -5,11 +5,11 @@ import { readEmbeddedReleaseRepo } from './release-key.ts';
 import { INSTALLERS, INSTALLER_CONTENT_TYPE, SITE_ORIGIN, SITE_OUTPUT } from './site-target.ts';
 import { architectureDiagram, daemonHandoverDiagram, memoryLoopDiagram, verificationLoopDiagram } from './site/diagrams.ts';
 import { iconFigure, landingFigure } from './site/figure.ts';
-import { docsLayout, groupHeading, hasGroupList, page } from './site/layout.ts';
+import { docsHub, docsLayout, leafList, page } from './site/layout.ts';
 import type { Assets, Chrome } from './site/layout.ts';
 import { codeBlock, marked, plainText, renderBlocks, sourceText, squash } from './site/markdown.ts';
 import type { Block } from './site/markdown.ts';
-import { assertDistinctAddresses, groupSources, linkResolver, readSources, urlOfKey } from './site/pages.ts';
+import { assertDistinctAddresses, groupIndexUrl, groupSources, linkResolver, pageDescriptions, readSources, urlOfKey } from './site/pages.ts';
 import type { DocPage, SidebarGroup, SiteFacts, SourceSet } from './site/pages.ts';
 import { iconCss, themeCss } from './site/style.ts';
 import { firstSentence, joinLastWords, joinLastWordsOfTokens, sentenceHtml } from './site/sentence.ts';
@@ -17,6 +17,7 @@ import type { Segment } from './site/sentence.ts';
 import { contentHash, escapeHtml, shownTitle } from './site/text.ts';
 
 const FOOTER_SECTIONS = ['Contributing', 'License', 'Disclaimer'] as const;
+const DESCRIPTIONS_FILE = 'site/docs/descriptions.json';
 const IMAGE_EXTENSIONS = new Set(['.png', '.webp', '.jpg', '.jpeg', '.gif', '.svg', '.avif']);
 
 type SiteAssets = {
@@ -220,8 +221,6 @@ const landing = (chrome: Chrome, guide: SourceSet, front: Front, facts: SiteFact
 
 const indexHeading = (heading: string): string => `<h1 data-ui>${escapeHtml(heading)}</h1>`;
 
-const titleList = (pages: readonly DocPage[]): string => `<ul class="index-list">${pages.map((each) => `<li><a href="${escapeHtml(each.url)}" data-source>${escapeHtml(each.title)}</a></li>`).join('')}</ul>`;
-
 const sitemap = (urls: readonly string[]): string =>
   ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls.map((url) => `<url><loc>${escapeHtml(`${SITE_ORIGIN}${url}`)}</loc></url>`), '</urlset>', ''].join('\n');
 
@@ -239,7 +238,7 @@ const llms = (name: string, description: string, groups: readonly SidebarGroup[]
       '',
       `## ${group.group}`,
       '',
-      ...(group.home.endsWith('/index.html') ? [`- [${llmsLinkText(group.group)}](${SITE_ORIGIN}${urlOfKey(group.home)})`] : []),
+      ...[groupIndexUrl(group)].flatMap((url) => (url === undefined ? [] : [`- [${llmsLinkText(group.group)}](${SITE_ORIGIN}${url})`])),
       ...group.pages.map((each) => `- [${llmsLinkText(each.title)}](${SITE_ORIGIN}${each.url})`),
     ]),
     '',
@@ -265,6 +264,7 @@ export const buildSite = async (root: string): Promise<ReadonlyMap<string, Uint8
     { key: '404.html', name: 'the page not found' },
   ]);
   const docPages = sources.flatMap((source) => source.pages);
+  const descriptions = pageDescriptions(DESCRIPTIONS_FILE, JSON.parse(fs.readFileSync(path.join(root, DESCRIPTIONS_FILE), 'utf8')), docPages.map((each) => each.url));
   const footer = FOOTER_SECTIONS.map((label) => {
     const found = docPages.filter((each) => each.title === label);
     if (found.length !== 1) throw new Error(`the footer link ${label} names ${found.length} pages`);
@@ -287,8 +287,8 @@ export const buildSite = async (root: string): Promise<ReadonlyMap<string, Uint8
     'docs/index.html',
     page(chrome, {
       title: 'Docs',
-      body: docsLayout(chrome, '/docs/', [indexHeading('Docs'), ...groups.map((group) => (hasGroupList(group) ? `${groupHeading(group)}\n${titleList(group.pages)}` : groupHeading(group)))].join('\n'), []),
-      menu: true,
+      body: docsHub(chrome, descriptions),
+      menu: false,
       className: 'page-docs',
       meta: { canonical: `${SITE_ORIGIN}/docs/`, ogTitle: `Docs — ${front.name}`, description: front.description, type: 'website' },
     }),
@@ -298,7 +298,7 @@ export const buildSite = async (root: string): Promise<ReadonlyMap<string, Uint8
     reference.spec.home,
     page(chrome, {
       title: reference.spec.group,
-      body: docsLayout(chrome, referenceUrl, `${indexHeading(reference.spec.group)}\n${titleList(reference.pages)}`, []),
+      body: docsLayout(chrome, referenceUrl, `${indexHeading(reference.spec.group)}\n${leafList(reference.pages, descriptions)}`, []),
       menu: true,
       className: 'page-docs',
       meta: { canonical: `${SITE_ORIGIN}${referenceUrl}`, ogTitle: `${reference.spec.group} — ${front.name}`, description: front.description, type: 'website' },
