@@ -10,6 +10,8 @@ const CLASSES: readonly ClassRow[] = [
   ['(⑮B) (W5 absolute)', 'C:\\x\\a.txt', 'C:\\x\\a.txt', 'C:\\x\\a.txt'],
   ['(⑮B) (W5 absolute)', 'C:/x/a.txt', 'C:/x/a.txt', 'C:/x/a.txt'],
   ['(⑮B) (W5 unc)', '\\\\srv\\s\\f', '\\\\srv\\s\\f', '\\\\srv\\s\\f'],
+  ['(R-L2 ⑮B) (W5 unc)', '\\\\server\\share\\x', '\\\\server\\share\\x', '\\\\server\\share\\x'],
+  ['(R-L2 ⑮B) (W5 unc)', '//server/share/x', '\\\\server/share/x', '\\\\server/share/x'],
   ['(⑮B) (W5 homeBackslash)', '~', '~', '~'],
   ['(⑮B) (W5 homeBackslash)', '~\\x', '~/x', '~/x'],
   ['(⑮B) (W5 homeSlash)', '~/x', '~/x', '~/x'],
@@ -35,6 +37,14 @@ const CLASSES: readonly ClassRow[] = [
   ['(⑮B) (W5 device)', 'sub\\con', null, null],
   ['(⑮B) (W5 device)', '\\\\?\\C:\\x', null, null],
   ['(⑮B) (W5 device)', '\\\\.\\CON', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '\\\\.\\PhysicalDrive0', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '//./PhysicalDrive0', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '\\/.\\PhysicalDrive0', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '//.\\PhysicalDrive0', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '\\\\./PhysicalDrive0', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '\\\\./pipe/x', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '//?/C:/x', null, null],
+  ['(R-L2 ⑮B) (W5 device)', '\\\\?/C:/x', null, null],
   ['(⑮B) (W5 wildcard)', 'a*.txt', null, 'a*.txt'],
   ['(⑮B) (W5 wildcard)', 'a?.txt', null, 'a?.txt'],
 ];
@@ -53,7 +63,11 @@ const BINDINGS: readonly Binding[] = [
   ['(⑮B) (㉗A) Positions 0 and 1', 'Set-Content a.txt x', [w('set-content'), w('a.txt'), w('x')], [], ['a.txt']],
   ['(⑮B) (㉗A) Positions 0 and 1', 'Add-Content a.txt x', [w('add-content'), w('a.txt'), w('x')], [], ['a.txt']],
   ['(⑮B) (㉗A) Position 1', 'Select-String foo a.txt', [w('select-string'), w('foo'), w('a.txt')], ['a.txt'], []],
-  ['(⑮B) (㉗A) Position 0 named', 'Select-String -Pattern foo a.txt', [w('select-string'), w('-Pattern'), w('foo'), w('a.txt')], [], []],
+  ['(R3b ⑮B) (㉗A) Position 0 named, the next positional is Path', 'Select-String -Pattern foo a.txt', [w('select-string'), w('-Pattern'), w('foo'), w('a.txt')], ['a.txt'], []],
+  ['(R3b ⑮B) (㉗A) Position 0 named after the positional', 'Select-String a.txt -Pattern foo', [w('select-string'), w('a.txt'), w('-Pattern'), w('foo')], ['a.txt'], []],
+  ['(R3b ⑮B) (㉗A) Position 0 named by colon', 'Select-String -Pattern:foo a.txt', [w('select-string'), w('-Pattern:foo'), w('a.txt')], ['a.txt'], []],
+  ['(R3b ⑮B) (㉗A) Position 0 named, two positionals left', 'Set-Content -Path a.txt x', [w('set-content'), w('-Path'), w('a.txt'), w('x')], [], ['a.txt']],
+  ['(R3b ⑮B) (㉗A) Position 1 named before Position 0', 'Add-Content -Value x a.txt', [w('add-content'), w('-Value'), w('x'), w('a.txt')], [], ['a.txt']],
   ['(⑮B) (㉗A) named', 'Select-String -Path a.txt foo', [w('select-string'), w('-Path'), w('a.txt'), w('foo')], ['a.txt'], []],
   ['(⑮B) (㉗A) value parameter of Position 1', 'Out-File -Encoding utf8 a.txt', [w('out-file'), w('-Encoding'), w('utf8'), w('a.txt')], [], ['a.txt']],
   ['(⑮B) (㉗A) switch', 'Out-File -Append a.txt', [w('out-file'), w('-Append'), w('a.txt')], [], ['a.txt']],
@@ -100,6 +114,10 @@ const BINDINGS: readonly Binding[] = [
   ['(⑮B) (㉗A) (W4 (3)) Out-File -LiteralPath and a positional Encoding', 'Out-File -LiteralPath a utf8', [w('out-file'), w('-LiteralPath'), w('a'), w('utf8')], [], ['a']],
   ['(⑮B) (㉗A) (W4) a switch of some parameter sets', 'Select-String -Quiet foo a.txt', [w('select-string'), w('-Quiet'), w('foo'), w('a.txt')], ['a.txt'], []],
   ['(⑮B) a command that is none of the six', 'Remove-Item a.txt', [w('remove-item'), w('a.txt')], [], []],
+  ['(10c ⑮B) the paths of other commands are not read', 'Copy-Item a .git/config', [w('copy-item'), w('a'), w('.git/config')], [], []],
+  ['(10c ⑮B) the paths of other commands are not read', 'Move-Item a .git/config', [w('move-item'), w('a'), w('.git/config')], [], []],
+  ['(10c ⑮B) the paths of other commands are not read', 'Remove-Item .git/config', [w('remove-item'), w('.git/config')], [], []],
+  ['(10c ⑮B) the paths of other commands are not read', 'New-Item .git/config', [w('new-item'), w('.git/config')], [], []],
 ];
 
 type EditionBinding = readonly [tag: string, command: string, words: readonly ExpectedWord[], core: { reads?: string[]; writes?: string[] }, desktop: { reads?: string[]; writes?: string[] }];
@@ -206,9 +224,8 @@ const REDIRECTS: readonly RedirectRow[] = [
   ['(⑮B) (W3)', "a >'out.txt'", [seg("a >'out.txt'", [w('a')])], [['out.txt', 0]]],
   ['(⑮B) (W3)', 'a 2>".env"', [seg('a 2>".env"', [w('a')])], [['.env', 0]]],
   ['(⑮B) (W3)', "a *>>'it''s.txt'", [seg("a *>>'it''s.txt'", [w('a')])], [["it's.txt", 0]]],
-  ['(⑮B) (W3)', "a >'a'b", [seg("a >'a'b", [w('a')])], []],
   ['(⑮B) (W3)', 'a >"$x"', [seg('a >"$x"', [w('a')])], []],
-  ['(⑮B) (W3)', 'a >"a`tb"', [seg('a >"a`tb"', [w('a')])], []],
+  ['(R3a ⑫B ⑮B) (W3)', 'a >"a`tb"', [seg('a >"a`tb"', [w('a')])], [['a\tb', 0]]],
   ['(⑮B) (W3) (P10)', 'a >x,y', [seg('a >x,y', [w('a')])], []],
   ['(⑮B) (W3) (P10)', 'a > x,y', [seg('a > x,y', [w('a')])], []],
   ['(⑮B) (W3) (P10)', 'Get-Content a.txt >C:\\o,C:\\secret', [paths(seg('Get-Content a.txt >C:\\o,C:\\secret', [w('get-content'), w('a.txt')]), { reads: ['a.txt'] })], []],
@@ -227,6 +244,8 @@ const UNSUPPORTED_REDIRECTS: ReadonlyArray<readonly [tag: string, command: strin
   ['(⑫B) (W4)', 'Get-Content -x.txt'],
 ];
 
+const QUOTED_THEN_GLUED_REDIRECTS: readonly string[] = ["a >'a'b", 'a >"a"b'];
+
 describe('stage 6: redirection targets, with the real grammar', () => {
   let core: (command: string) => CommandReading;
 
@@ -239,6 +258,10 @@ describe('stage 6: redirection targets, with the real grammar', () => {
   });
 
   it.each(UNSUPPORTED_REDIRECTS)('%s %j: a compact redirect whose target holds > or < makes the whole statement unsupported', (_tag, command) => {
+    expectUnsupported(core(command), command);
+  });
+
+  it.each(QUOTED_THEN_GLUED_REDIRECTS)('(⑫B unsupported) %j: a redirect target that starts with a quoted string and continues without whitespace makes the whole statement unsupported', (command) => {
     expectUnsupported(core(command), command);
   });
 });

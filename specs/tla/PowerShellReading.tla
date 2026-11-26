@@ -22,7 +22,7 @@ Payloads == UnreadablePayloads \cup {"readable", "none"}
 Origins == {"own", "nested"}
 SegKinds == {"ordinary", "location", "dotSource", "dynamicName", "script", "pathCmdlet",
              "redirect", "wordless", "payloadHost", "startProcess"}
-Kinds == PlainKinds \cup PathForms \cup {"payload", "none"}
+Kinds == PlainKinds \cup PathForms \cup {"payload", "loop", "none"}
 
 InnerStmts ==
     {[kind |-> k, cls |-> "none"] : k \in PlainKinds}
@@ -33,26 +33,31 @@ InnerSeqs == UNION {[1..k -> InnerStmts] : k \in 0..L}
 
 NoInner == <<>>
 
-Stmt(k, c, h, p, i, a, d) ==
-    [kind |-> k, cls |-> c, host |-> h, payload |-> p, inner |-> i, alsoMoves |-> a, deferred |-> d]
+Stmt(k, c, h, p, i, a, g, d) ==
+    [kind |-> k, cls |-> c, host |-> h, payload |-> p, inner |-> i, alsoMoves |-> a,
+     argMoves |-> g, deferred |-> d]
 
-PlainStmts == {Stmt(k, "none", "none", "none", NoInner, FALSE, FALSE) : k \in PlainKinds}
+RedirectMoves == {<<FALSE, FALSE>>, <<TRUE, FALSE>>, <<FALSE, TRUE>>}
+
+PlainStmts == {Stmt(k, "none", "none", "none", NoInner, FALSE, FALSE, FALSE) : k \in PlainKinds}
 
 PathStmts ==
-    {Stmt("pathCmdlet", c, "none", "none", NoInner, a, d) :
+    {Stmt("pathCmdlet", c, "none", "none", NoInner, a, FALSE, d) :
         c \in PathClasses, a \in BOOLEAN, d \in BOOLEAN}
-    \cup {Stmt(k, c, "none", "none", NoInner, a, d) :
-        k \in {"redirect", "redirectNoCmd"}, c \in RedirectClasses, a \in BOOLEAN, d \in BOOLEAN}
+    \cup {Stmt(k, c, "none", "none", NoInner, mv[1], mv[2], d) :
+        k \in {"redirect", "redirectNoCmd"}, c \in RedirectClasses, mv \in RedirectMoves, d \in BOOLEAN}
 
 PayloadStmts ==
-    {Stmt("payload", "none", h, "readable", i, a, d) :
+    {Stmt("payload", "none", h, "readable", i, a, FALSE, d) :
         h \in Hosts, i \in InnerSeqs, a \in BOOLEAN, d \in BOOLEAN}
-    \cup {Stmt("payload", "none", h, p, NoInner, a, d) :
+    \cup {Stmt("payload", "none", h, p, NoInner, a, FALSE, d) :
         h \in Hosts, p \in UnreadablePayloads, a \in BOOLEAN, d \in BOOLEAN}
 
-Statements == PlainStmts \cup PathStmts \cup PayloadStmts
+LoopStmts == {Stmt("loop", "none", "none", "none", i, FALSE, FALSE, FALSE) : i \in InnerSeqs}
 
-NoStmt == Stmt("none", "none", "none", "none", NoInner, FALSE, FALSE)
+Statements == PlainStmts \cup PathStmts \cup PayloadStmts \cup LoopStmts
+
+NoStmt == Stmt("none", "none", "none", "none", NoInner, FALSE, FALSE, FALSE)
 
 Segs == [origin : Origins, kind : SegKinds]
 Targets == [origin : Origins, cls : TargetClasses, idx : 0..L]
@@ -77,18 +82,25 @@ InnerIdx(s) == DOMAIN s.inner
 StatementMoves(s) ==
     \/ s.kind \in Moving \cup InvisibleMoving
     \/ s.alsoMoves
+    \/ s.argMoves
     \/ /\ s.kind = "payload"
        /\ s.host = "iex"
        /\ \/ s.payload # "readable"
           \/ \E i \in InnerIdx(s) : s.inner[i].kind \in Moving \cup InvisibleMoving
+    \/ s.kind = "loop" /\ \E i \in InnerIdx(s) : s.inner[i].kind \in Moving \cup InvisibleMoving
 
 EarlierInnerMove(s, i) ==
     s.host # "iex" /\ \E j \in InnerIdx(s) : j < i /\ s.inner[j].kind \in Moving \cup InvisibleMoving
 
 DynamicMarks(s) ==
     IF \/ s.kind = "dynamicName"
-       \/ Reads(s) /\ \E i \in InnerIdx(s) : s.inner[i].kind = "dynamicName"
+       \/ (Reads(s) \/ s.kind = "loop") /\ \E i \in InnerIdx(s) : s.inner[i].kind = "dynamicName"
     THEN {"dynamicName"} ELSE {}
+
+ArgumentForms == {"pathCmdlet"}
+RedirectForms == {"redirect", "redirectNoCmd"}
+
+OwnBlocked(s, m) == m \/ s.deferred \/ (s.kind \in ArgumentForms /\ s.alsoMoves) \/ s.argMoves
 
 NestedBlocked(s, m, i) == m \/ StatementMoves(s) \/ s.deferred \/ EarlierInnerMove(s, i)
 
@@ -97,11 +109,23 @@ NestedTargets(s, m) ==
         i \in {j \in InnerIdx(s) : s.inner[j].kind \in PathForms
                                    /\ Resolvable(s.inner[j].cls, NestedBlocked(s, m, j))}}
 
+BodyBlocked(s, m, i) ==
+    m \/ IF s.inner[i].kind \in RedirectForms THEN EarlierInnerMove(s, i) ELSE StatementMoves(s)
+
+BodyTargets(s, m) ==
+    {[origin |-> "nested", cls |-> s.inner[i].cls, idx |-> i] :
+        i \in {j \in InnerIdx(s) : s.inner[j].kind \in PathForms
+                                   /\ Resolvable(s.inner[j].cls, BodyBlocked(s, m, j))}}
+
 Read(s, m) ==
-    CASE s.kind \in PlainKinds \cup PathForms ->
+    CASE s.kind = "loop" ->
+           [segs |-> {[origin |-> "nested", kind |-> SegKindOf(s.inner[i].kind)] : i \in InnerIdx(s)},
+            nested |-> {}, unanalysable |-> DynamicMarks(s),
+            targets |-> BodyTargets(s, m)]
+      [] s.kind \in PlainKinds \cup PathForms ->
            [segs |-> {[origin |-> "own", kind |-> SegKindOf(s.kind)]}, nested |-> {},
             unanalysable |-> DynamicMarks(s),
-            targets |-> IF s.kind \in PathForms /\ Resolvable(s.cls, m \/ s.alsoMoves \/ s.deferred)
+            targets |-> IF s.kind \in PathForms /\ Resolvable(s.cls, OwnBlocked(s, m))
                         THEN {[origin |-> "own", cls |-> s.cls, idx |-> 0]} ELSE {}]
       [] s.host = "startProcess" ->
            [segs |-> {[origin |-> "own", kind |-> "startProcess"]}, nested |-> {},
@@ -128,10 +152,14 @@ HeldBy(s, p) ==
 ChangesLocation(s) ==
     \/ s.kind \in {"location", "dotSource", "dynamicName", "script"}
     \/ s.kind \in {"pathCmdlet", "redirect", "redirectNoCmd", "payload"} /\ s.alsoMoves
+    \/ s.kind \in {"redirect", "redirectNoCmd"} /\ s.argMoves
     \/ s.kind = "payload" /\ s.host = "iex" /\ s.payload \in UnreadablePayloads
     \/ /\ s.kind = "payload"
        /\ s.host = "iex"
        /\ s.payload = "readable"
+       /\ \E i \in DOMAIN s.inner :
+            s.inner[i].kind \in {"location", "dotSource", "dynamicName", "script"}
+    \/ /\ s.kind = "loop"
        /\ \E i \in DOMAIN s.inner :
             s.inner[i].kind \in {"location", "dotSource", "dynamicName", "script"}
 
@@ -199,6 +227,7 @@ TypeOK ==
     /\ stmt.payload \in Payloads
     /\ stmt.inner \in InnerSeqs
     /\ stmt.alsoMoves \in BOOLEAN
+    /\ stmt.argMoves \in BOOLEAN
     /\ stmt.deferred \in BOOLEAN
     /\ out \in [segs : SUBSET Segs, nested : SUBSET InnerStmts,
                 unanalysable : SUBSET (Hosts \cup {"dynamicName"}), targets : SUBSET Targets]
@@ -218,6 +247,31 @@ Unresolvable == {"variable", "wildcard", "device", "provider",
 ReadNest(s) ==
     s.kind = "payload" /\ s.host \in {"iex", "powershell", "pwsh"} /\ s.payload = "readable"
 
+IsLoop(s) == s.kind = "loop"
+
+Passes == {1, 2}
+
+PassMovedBefore(s, b, i, p) ==
+    \/ b
+    \/ \E j \in DOMAIN s.inner :
+         /\ s.inner[j].kind \in {"location", "dotSource", "dynamicName", "script"}
+         /\ (p >= 2 \/ j < i)
+
+PassTargets(s, b, p) ==
+    {[origin |-> "nested", cls |-> s.inner[i].cls, idx |-> i] :
+        i \in {j \in DOMAIN s.inner :
+                 /\ IsLoop(s)
+                 /\ s.inner[j].kind \in {"pathCmdlet", "redirect", "redirectNoCmd"}
+                 /\ \/ s.inner[j].cls \in {"absolute", "homeBackslash", "homeSlash", "unc"}
+                    \/ s.inner[j].cls \in {"relative", "literalWithWildcardChars"}
+                       /\ ~PassMovedBefore(s, b, j, p)}}
+
+LoopArgumentStatementRule(s, i) == s.inner[i].kind = "pathCmdlet" /\ ChangesLocation(s)
+
+LoopExpected(s, b) ==
+    {t \in UNION {PassTargets(s, b, p) : p \in Passes} :
+        ~(t.cls \in {"relative", "literalWithWildcardChars"} /\ LoopArgumentStatementRule(s, t.idx))}
+
 Unreadable(s) ==
     /\ s.kind = "payload"
     /\ \/ s.host = "cmd"
@@ -225,7 +279,7 @@ Unreadable(s) ==
 
 HasDynamicName(s) ==
     \/ s.kind = "dynamicName"
-    \/ ReadNest(s) /\ \E i \in DOMAIN s.inner : s.inner[i].kind = "dynamicName"
+    \/ (ReadNest(s) \/ IsLoop(s)) /\ \E i \in DOMAIN s.inner : s.inner[i].kind = "dynamicName"
 
 InnerKind(i) == IF i.kind = "redirectNoCmd" THEN "wordless" ELSE i.kind
 
@@ -235,9 +289,14 @@ OwnKind(s) ==
       [] s.kind = "payload" -> "payloadHost"
       [] OTHER -> s.kind
 
-OwnRelativeAllowed(s, b) == ~b /\ ~ChangesLocation(s) /\ ~s.deferred
+ArgumentRelativeAllowed(s, b) == ~b /\ ~ChangesLocation(s) /\ ~s.deferred
 
-NestedRelativeAllowed(s, b, i) == OwnRelativeAllowed(s, b) /\ ~InnerMovedBefore(s, i)
+RedirectRelativeAllowed(s, b) == ~b /\ ~s.deferred /\ ~s.argMoves
+
+OwnRelativeAllowed(s, b) ==
+    IF s.kind \in RedirectForms THEN RedirectRelativeAllowed(s, b) ELSE ArgumentRelativeAllowed(s, b)
+
+NestedRelativeAllowed(s, b, i) == ArgumentRelativeAllowed(s, b) /\ ~InnerMovedBefore(s, i)
 
 ExpectedTargets(s, b) ==
     (IF /\ s.kind \in {"pathCmdlet", "redirect", "redirectNoCmd"}
@@ -252,12 +311,41 @@ ExpectedTargets(s, b) ==
                  /\ \/ s.inner[j].cls \in {"absolute", "homeBackslash", "homeSlash", "unc"}
                     \/ s.inner[j].cls \in {"relative", "literalWithWildcardChars"}
                        /\ NestedRelativeAllowed(s, b, j)}}
+    \cup
+    LoopExpected(s, b)
 
 UnresolvableNeverEmitted ==
     \A t \in out.targets : t.cls \notin Unresolvable
 
+IsRedirectTarget(t) == t.origin = "own" /\ stmt.kind \in RedirectForms
+
 RelativeOnlyBeforeLocationChange ==
-    \A t \in out.targets : t.cls \in {"relative", "literalWithWildcardChars"} => ~before
+    \A t \in out.targets :
+        t.cls \in RelativeClasses =>
+            CASE IsRedirectTarget(t) -> ~before /\ ~stmt.deferred /\ ~stmt.argMoves
+              [] IsLoop(stmt) -> ~PassMovedBefore(stmt, before, t.idx, 1)
+                                 /\ ~LoopArgumentStatementRule(stmt, t.idx)
+              [] OTHER -> ~before /\ ~ChangesLocation(stmt) /\ ~stmt.deferred
+
+RedirectOfStatementBoundBeforeItRuns ==
+    Fresh /\ stmt.kind \in RedirectForms /\ stmt.cls \in RelativeClasses
+          /\ ~before /\ ~stmt.deferred /\ ~stmt.argMoves =>
+        [origin |-> "own", cls |-> stmt.cls, idx |-> 0] \in out.targets
+
+ArgumentEvaluationMoveBlocksRedirect ==
+    /\ \A t \in out.targets : t.cls \in RelativeClasses /\ IsRedirectTarget(t) => ~stmt.argMoves
+    /\ Fresh /\ stmt.argMoves => moved /\ seen
+
+LoopRelativeFromFirstPass ==
+    Fresh /\ IsLoop(stmt) =>
+        \A t \in out.targets :
+            t.cls \in RelativeClasses => t \in PassTargets(stmt, before, 1)
+
+LoopEmitsResolvableOfEveryPass ==
+    Fresh /\ IsLoop(stmt) => out.targets = LoopExpected(stmt, before)
+
+LoopMoveCountsForLater ==
+    Fresh /\ IsLoop(stmt) /\ ChangesLocation(stmt) => moved /\ seen
 
 ReadablePayloadFlattened ==
     /\ out.nested = {}
@@ -294,18 +382,20 @@ RedirectWithoutCommandKept ==
         /\ ExpectedTargets(stmt, before) \subseteq out.targets
 
 EveryStatementSegmented ==
-    Fresh => [origin |-> "own", kind |-> OwnKind(stmt)] \in out.segs
+    /\ Fresh /\ ~IsLoop(stmt) => [origin |-> "own", kind |-> OwnKind(stmt)] \in out.segs
+    /\ Fresh /\ IsLoop(stmt) =>
+         \A i \in DOMAIN stmt.inner : [origin |-> "nested", kind |-> InnerKind(stmt.inner[i])] \in out.segs
 
 NoGuess ==
     /\ Fresh =>
         /\ \A g \in out.segs :
-             \/ g = [origin |-> "own", kind |-> OwnKind(stmt)]
-             \/ /\ g.origin = "nested" /\ ReadNest(stmt)
+             \/ g = [origin |-> "own", kind |-> OwnKind(stmt)] /\ ~IsLoop(stmt)
+             \/ /\ g.origin = "nested" /\ (ReadNest(stmt) \/ IsLoop(stmt))
                 /\ \E i \in DOMAIN stmt.inner : g.kind = InnerKind(stmt.inner[i])
         /\ \A t \in out.targets :
              \/ /\ t.origin = "own" /\ t.idx = 0
                 /\ stmt.kind \in {"pathCmdlet", "redirect", "redirectNoCmd"} /\ t.cls = stmt.cls
-             \/ /\ t.origin = "nested" /\ ReadNest(stmt) /\ t.idx \in DOMAIN stmt.inner
+             \/ /\ t.origin = "nested" /\ (ReadNest(stmt) \/ IsLoop(stmt)) /\ t.idx \in DOMAIN stmt.inner
                 /\ stmt.inner[t.idx].kind \in {"pathCmdlet", "redirect", "redirectNoCmd"}
                 /\ t.cls = stmt.inner[t.idx].cls
         /\ \A h \in out.unanalysable :
@@ -321,7 +411,12 @@ DeferredRelativeOnlyWithoutAnyMove ==
     /\ finished /\ emitted # {} => ~seen
 
 CompoundStatementRelativeOmitted ==
-    /\ \A t \in out.targets : t.cls \in {"relative", "literalWithWildcardChars"} => ~ChangesLocation(stmt)
+    /\ \A t \in out.targets :
+         t.cls \in RelativeClasses =>
+             \/ ~ChangesLocation(stmt)
+             \/ IsRedirectTarget(t) /\ ~stmt.argMoves
+             \/ /\ IsLoop(stmt) /\ stmt.inner[t.idx].kind \in RedirectForms
+                /\ ~PassMovedBefore(stmt, before, t.idx, 1)
     /\ finished /\ emitted # {} => ~seen
 
 EveryDocumentedTargetEmitted ==

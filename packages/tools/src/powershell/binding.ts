@@ -60,10 +60,12 @@ const boundOf = (cmdlet: CmdletParameters, args: readonly CommandArgument[]): Bo
     index += 1;
   }
   if (unknown) return bound;
-  unnamed.forEach((elements, position) => {
-    if (named.some((row) => row.position !== null && row.position <= position)) return;
-    const row = rows.find((candidate) => candidate.position === position);
-    if (row !== undefined && sharesSet(rows, row, named)) bind(row, elements);
+  const open = rows.filter((row) => row.position !== null && !named.includes(row) && sharesSet(rows, row, named));
+  const positions = [...new Set(open.map((row) => row.position as number))].sort((left, right) => left - right);
+  unnamed.forEach((elements, index) => {
+    const position = positions[index];
+    const row = open.find((candidate) => candidate.position === position);
+    if (row !== undefined) bind(row, elements);
   });
   return bound;
 };

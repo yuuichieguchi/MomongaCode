@@ -13,6 +13,8 @@ export { inertPrinterSet } from './command-specs.ts';
 export type { CommandPattern } from './command-match.ts';
 export { RESERVED_WORDS, allWriteTargets, analyzeCommand, programNameOf } from './shell.ts';
 export { commandSyntaxPartOf, installPowerShellParser, makeAnalysis, makeSegment, makeWord, readPathsOfSource } from './command-dialect.ts';
+export { barewordOf, continuesAfterLeadingQuote, hereStringValueOf } from './powershell-words.ts';
+export type { DecodedWord, PowerShellWordEdition } from './powershell-words.ts';
 export type { CommandReading, CommandSource, CommandSyntax, Joint, PowerShellDialect, ReaderPath, ReaderRedirect, Word, WordParts } from './command-dialect.ts';
 export { GIT_OPTION_TABLES } from './git-option-tables.ts';
 export { GIT_APPROVED_SUBCOMMANDS, GIT_LISTING_SPECS } from './git-subcommands.ts';

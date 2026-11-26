@@ -251,8 +251,12 @@ describe('design G.2 rows kept in stage 5b', () => {
     await expectNotCovered(['Bash(npm run build)'], 'npm.cmd run build', syntax);
   });
 
-  it.each(crossed(BOTH, [['npm run build x'], ['& npm run build']] as const))('(⑥) under %s exact allow Bash(npm run build) does not cover %j', async (syntax, command) => {
+  it.each(crossed(BOTH, [['npm run build x']] as const))('(⑥) under %s exact allow Bash(npm run build) does not cover %j', async (syntax, command) => {
     await expectNotCovered(['Bash(npm run build)'], command, syntax);
+  });
+
+  it.each(BOTH)('(R10a ⑥ ⑭B) under %s exact allow Bash(npm run build) covers "& npm run build"', async (syntax) => {
+    await expectCovered(['Bash(npm run build)'], '& npm run build', syntax);
   });
 
   it.each(BOTH)('(⑭B) under %s glob deny Bash(git push*) denies "GIT push origin"', async (syntax) => {
@@ -261,6 +265,14 @@ describe('design G.2 rows kept in stage 5b', () => {
 
   it.each(crossed(BOTH, [['rm x'], ['RM x']] as const))('(⑭B) under %s glob deny Bash(rm*), whose first token holds *, denies %j', async (syntax, command) => {
     await expectDenied('Bash(rm*)', command, syntax);
+  });
+
+  it.each(crossed(BOTH, [['Remove-Item x'], ['ri x'], ['del x']] as const))('(10a ⑭B) under %s glob deny Bash(rm*) does not match %j', async (syntax, command) => {
+    await expectNotMatched('Bash(rm*)', command, syntax);
+  });
+
+  it.each(BOTH)("(10a ⑭B) under %s glob deny Bash(rm*) denies \"& 'rm' x\"", async (syntax) => {
+    await expectDenied('Bash(rm*)', "& 'rm' x", syntax);
   });
 
   it.each(crossed(BOTH, [['ls.exe x'], ['C:\\tools\\ls x'], ['C:\\tools\\ls.exe x']] as const))('(⑭B) (㊱p) under %s glob deny Bash(get-childitem*) does not match %j: a name with .exe or a path names the program, never the alias', async (syntax, command) => {

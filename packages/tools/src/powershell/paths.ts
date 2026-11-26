@@ -7,6 +7,7 @@ const WILDCARD = /[*?[\]`]/;
 const SEPARATOR = /[\\/]/;
 const DRIVE = /^[A-Za-z]:/;
 const HOME = '~';
+const UNC = '\\\\';
 
 const emitted = (literal: string, relative: boolean): ClassifiedPath => ({ target: { literal } as ReaderPath, relative });
 
@@ -24,10 +25,11 @@ const holdsProviderColon = (text: string): boolean => {
 export const classifyPath = (text: string, wildcards: boolean): ClassifiedPath | null => {
   if (text === '') return null;
   if (wildcards && WILDCARD.test(text)) return null;
-  if (DEVICE_NAMESPACE_PREFIXES.some((prefix) => text.startsWith(prefix))) return null;
+  const windows = text.replaceAll('/', '\\');
+  if (DEVICE_NAMESPACE_PREFIXES.some((prefix) => windows.startsWith(prefix))) return null;
   if (namesDevice(text)) return null;
   if (holdsProviderColon(text)) return null;
-  if (text.startsWith('\\\\')) return emitted(text, false);
+  if (windows.startsWith(UNC)) return emitted(`${UNC}${text.slice(UNC.length)}`, false);
   if (text.startsWith(HOME)) {
     if (text === HOME) return emitted(HOME, false);
     return SEPARATOR.test(text.charAt(1)) ? emitted(`${HOME}/${text.slice(2)}`, false) : null;

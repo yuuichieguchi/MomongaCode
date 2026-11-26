@@ -1,4 +1,4 @@
-import { makeAnalysis, makeSegment, makeWord } from '@momonga/policy';
+import { barewordOf, continuesAfterLeadingQuote, hereStringValueOf, makeAnalysis, makeSegment, makeWord } from '@momonga/policy';
 import type { CommandReading, Joint, ReaderPath, ReaderRedirect, Word, WordParts } from '@momonga/policy';
 import { boundPathsOf } from './binding.ts';
 import type { ArgumentElement, CommandArgument } from './binding.ts';
@@ -54,6 +54,7 @@ const UNWRAPPED: ReadonlySet<string> = new Set([
 const NUMBERS: ReadonlySet<string> = new Set(['integer_literal', 'real_literal']);
 const SIGNS: ReadonlySet<string> = new Set(['-', '+']);
 const BARE_NAME_TOKENS: ReadonlySet<string> = new Set(['command_name', 'path_command_name_token']);
+const CONCATENATED: ReadonlySet<string> = new Set(['generic_token', 'string_literal']);
 const BARE_TOKENS: ReadonlySet<string> = new Set(['generic_token', 'command_parameter', ...BARE_NAME_TOKENS]);
 
 const NON_ASCII = 'non-ASCII character';
@@ -63,7 +64,6 @@ const TYPOGRAPHIC = /[\u2013-\u2015\u2018-\u201e]/;
 const GROUPING = /[(){}]/;
 const ANGLE = /[<>]/;
 const QUOTE = /['"]/;
-const EXPANDING = /[$`]/;
 const COMPACT_REDIRECTION = /^[*1-6]?(>>|>)([\s\S]*)$/;
 
 const MAX_PAYLOAD_DEPTH = 8;
@@ -85,6 +85,9 @@ const CLI_PARAMETER_START = /^[\s\u0085/-]/;
 const END_OF_PARAMETERS = '--';
 const ARRAY_SEPARATOR = ',';
 const DOT_SOURCE = '.';
+const STATEMENT_NODES: ReadonlySet<string> = new Set(['pipeline', 'pipeline_chain']);
+const PIPELINE_ELEMENTS: ReadonlySet<string> = new Set(['command', 'redirections']);
+const BEFORE_BINDING = 0.5;
 const DEFERRING: ReadonlySet<string> = new Set(['function_statement', 'script_block_expression', 'trap_statement']);
 
 type PowerShellReaderOptions = { readonly grammar: PowerShellGrammar; readonly commandName: (text: string) => string; readonly edition: PowerShellEdition };
@@ -93,7 +96,7 @@ type Refusal = { readonly refused: 'statement' };
 
 const REFUSED_STATEMENT: Refusal = { refused: 'statement' };
 
-type TokenClass = 'literal' | 'dynamic' | 'redirection' | Refusal;
+type TokenClass = 'word' | 'redirection' | Refusal;
 
 type Chain = { readonly andOr: boolean; readonly background: boolean; readonly members: number[] };
 
@@ -110,9 +113,9 @@ type PendingSegment = Omit<LevelSegment, 'joint'> & { readonly place: Chain | Jo
 
 type Channel = 'reads' | 'writes' | 'redirect';
 
-type Candidate = { readonly at: number; readonly channel: Channel; readonly path: ClassifiedPath; readonly statement: number; readonly deferred: boolean };
+type Candidate = { readonly at: number; readonly channel: Channel; readonly path: ClassifiedPath; readonly statement: number; readonly deferred: boolean; readonly bound: number | null };
 
-type Level = { readonly segments: readonly LevelSegment[]; readonly candidates: readonly Candidate[]; readonly moved: ReadonlySet<number> };
+type Level = { readonly segments: readonly LevelSegment[]; readonly candidates: readonly Candidate[]; readonly moved: ReadonlySet<number>; readonly moves: readonly number[] };
 
 type LevelReading = { readonly level: Level } | { readonly unsupported: string };
 
@@ -124,6 +127,8 @@ type Frame = {
   readonly chain: Chain | null;
   readonly deferred: boolean;
   readonly leadStart: number | null;
+  readonly statementStart: number;
+  readonly evaluatedBefore: number | null;
 };
 
 type Item = { readonly node: PowerShellNode; readonly words: readonly WordParts[]; readonly redirection: boolean; readonly target: ArgumentElement | null };
@@ -134,6 +139,7 @@ type Built = {
   readonly words: readonly Word[];
   readonly nameIsStatic: boolean;
   readonly block: boolean;
+  readonly written: { readonly name: string; readonly end: number } | null;
   readonly args: readonly CommandArgument[];
   readonly redirects: readonly ArgumentElement[];
 };
@@ -164,9 +170,9 @@ const classOfBareToken = (token: string, asName: boolean): TokenClass => {
     const target = compact?.[2];
     return target !== undefined && target !== '' && !target.startsWith('&') ? 'redirection' : REFUSED_STATEMENT;
   }
-  if (QUOTE.test(token)) return quotesClose(token) ? 'dynamic' : REFUSED_STATEMENT;
-  if (EXPANDING.test(token)) return 'dynamic';
-  return 'literal';
+  if (QUOTE.test(token) && !quotesClose(token)) return REFUSED_STATEMENT;
+  if (continuesAfterLeadingQuote(token)) return REFUSED_STATEMENT;
+  return 'word';
 };
 
 const isRefusal = (value: unknown): value is Refusal => typeof value === 'object' && value !== null && 'refused' in value;
@@ -217,10 +223,16 @@ const payloadFormOf = (identity: string, args: readonly CommandArgument[], editi
   return UNREADABLE_PAYLOAD;
 };
 
-const locationFilterOf = (moved: ReadonlySet<number>): ((candidate: Candidate) => boolean) => {
+const locationFilterOf = ({ moved, moves }: Pick<Level, 'moved' | 'moves'>): ((candidate: Candidate) => boolean) => {
   let earliest = Number.POSITIVE_INFINITY;
   for (const statement of moved) earliest = Math.min(earliest, statement);
-  return (candidate) => !candidate.path.relative || moved.size === 0 || (!candidate.deferred && candidate.statement < earliest);
+  let firstMove = Number.POSITIVE_INFINITY;
+  for (const move of moves) firstMove = Math.min(firstMove, move);
+  return (candidate) => {
+    if (!candidate.path.relative || moved.size === 0) return true;
+    if (candidate.deferred) return false;
+    return candidate.bound === null ? candidate.statement < earliest : candidate.bound <= firstMove;
+  };
 };
 
 const hereStringBody = (slice: string): string => {
@@ -231,12 +243,7 @@ const hereStringBody = (slice: string): string => {
   return body.endsWith('\r') ? body.slice(0, -1) : body;
 };
 
-const WHOLE_VERBATIM = /^'(?:[^']|'')*'$/;
-const WHOLE_EXPANDABLE = /^"(?:[^"]|"")*"$/;
-
 const verbatimValue = (text: string): string => text.slice(1, -1).replaceAll("''", "'");
-
-const expandableValue = (text: string): string | null => (EXPANDING.test(text) ? null : text.slice(1, -1).replaceAll('""', '"'));
 
 const leadStartOf = (parent: PowerShellNode, index: number): number | null => {
   for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
@@ -246,16 +253,9 @@ const leadStartOf = (parent: PowerShellNode, index: number): number | null => {
   return null;
 };
 
-const bareTarget = (text: string): ArgumentElement | Refusal => {
+const bareTarget = (text: string, edition: PowerShellEdition): ArgumentElement | Refusal => {
   const tokenClass = ANGLE.test(text) ? REFUSED_STATEMENT : classOfBareToken(text, false);
-  return isRefusal(tokenClass) ? tokenClass : { value: text, literal: tokenClass === 'literal' };
-};
-
-const quotedTarget = (text: string): ArgumentElement | Refusal => {
-  if (WHOLE_VERBATIM.test(text)) return { value: verbatimValue(text), literal: true };
-  const expanded = WHOLE_EXPANDABLE.test(text) ? expandableValue(text) : null;
-  if (expanded !== null) return { value: expanded, literal: true };
-  return bareTarget(text);
+  return isRefusal(tokenClass) ? tokenClass : barewordOf(text, edition);
 };
 
 export const createPowerShellReader = ({ grammar, commandName, edition }: PowerShellReaderOptions): ((command: string) => CommandReading) => {
@@ -270,7 +270,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
 
   const readLevel = (command: string, depth: number): LevelReading => {
     const whole = command.trim();
-    if (whole === '') return { level: { segments: [], candidates: [], moved: new Set() } };
+    if (whole === '') return { level: { segments: [], candidates: [], moved: new Set(), moves: [] } };
     if (TYPOGRAPHIC.test(command)) return { unsupported: NON_ASCII };
     const tree = parsed(command);
     if (tree === null) return { unsupported: TOO_DEEP };
@@ -287,13 +287,13 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
     };
 
     if (tree.hasError) {
-      const scanned: Frame[] = [{ node: tree.root, top: null, topList: false, backgrounded: false, chain: null, deferred: false, leadStart: null }];
+      const scanned: Frame[] = [{ node: tree.root, top: null, topList: false, backgrounded: false, chain: null, deferred: false, leadStart: null, statementStart: 0, evaluatedBefore: null }];
       for (let frame = scanned.pop(); frame !== undefined; frame = scanned.pop()) {
         const { node } = frame;
         if (node.type === 'ERROR' || node.missing) return { unsupported: node === tree.root ? whole : statementPart(frame.top) };
         for (let index = node.children.length - 1; index >= 0; index -= 1) {
           const child = node.children[index] as PowerShellNode;
-          scanned.push({ node: child, ...rootTopList(frame, child), backgrounded: false, chain: null, deferred: false, leadStart: null });
+          scanned.push({ node: child, ...rootTopList(frame, child), backgrounded: false, chain: null, deferred: false, leadStart: null, statementStart: 0, evaluatedBefore: null });
         }
       }
       return { unsupported: whole };
@@ -308,13 +308,16 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
         case 'verbatim_string_characters':
           return { value: verbatimValue(text), literal: true, plain: false };
         case 'expandable_string_literal': {
-          const value = expandableValue(text);
-          return value === null ? { value: source, literal: false, plain: false } : { value, literal: true, plain: false };
+          const decoded = barewordOf(text, edition);
+          return decoded.literal ? { value: decoded.value, literal: true, plain: false } : { value: source, literal: false, plain: false };
         }
         case 'verbatim_here_string_characters':
           return { value: hereStringBody(text), literal: true, plain: false };
         case 'expandable_here_string_literal':
-          return EXPANDING.test(text) ? { value: source, literal: false, plain: false } : { value: hereStringBody(text), literal: true, plain: false };
+        {
+          const decoded = hereStringValueOf(hereStringBody(text), edition);
+          return decoded.literal ? { value: decoded.value, literal: true, plain: false } : { value: source, literal: false, plain: false };
+        }
         default:
           return { value: source, literal: false, plain: false };
       }
@@ -354,7 +357,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       const values = name === undefined ? [] : namedChildrenOf(name).filter((child) => child.type !== 'command_argument_sep');
       const only = values[0];
       if (values.length !== 1 || only === undefined) return { value: '', literal: false };
-      if (only.type === 'generic_token') return bareTarget(slice(only));
+      if (only.type === 'generic_token') return bareTarget(slice(only), edition);
       const words = expressionWords(only);
       const word = words[0];
       return words.length === 1 && word !== undefined ? { value: word.value, literal: word.literal } : { value: slice(only), literal: false };
@@ -366,10 +369,10 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
         const tokenClass = classOfBareToken(token, false);
         if (isRefusal(tokenClass)) return tokenClass;
         if (tokenClass === 'redirection') {
-          const target = quotedTarget(COMPACT_REDIRECTION.exec(token)?.[2] as string);
+          const target = bareTarget(COMPACT_REDIRECTION.exec(token)?.[2] as string, edition);
           return isRefusal(target) ? target : { node, words: [], redirection: true, target };
         }
-        return { node, words: [{ value: token, literal: tokenClass === 'literal', plain: true }], redirection: false, target: null };
+        return { node, words: [{ ...barewordOf(token, edition), plain: true }], redirection: false, target: null };
       }
       if (node.type === 'redirection') {
         const target = fileTargetOf(node);
@@ -378,24 +381,25 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       return { node, words: expressionWords(node), redirection: false, target: null };
     };
 
-    const nameItem = (commandNode: PowerShellNode): { item: Item; nameIsStatic: boolean; block: boolean } | Refusal => {
+    const nameItem = (commandNode: PowerShellNode): { item: Item; nameIsStatic: boolean; block: boolean; written: string | null } | Refusal => {
       const nameNode = commandNode.children.find((child) => child.field === 'command_name');
       if (nameNode === undefined) return REFUSED_STATEMENT;
-      const dynamicName = { item: { node: nameNode, words: [{ value: slice(nameNode), literal: false, plain: false }], redirection: false, target: null }, nameIsStatic: false, block: false };
+      const dynamicName = { item: { node: nameNode, words: [{ value: slice(nameNode), literal: false, plain: false }], redirection: false, target: null }, nameIsStatic: false, block: false, written: null };
       const named = nameNode.type === 'command_name_expr' ? namedChildrenOf(nameNode) : [nameNode];
       const inner = named.length === 1 ? named[0] : undefined;
       if (inner === undefined) return dynamicName;
       if (inner.type === 'command_name') {
         const tokenClass = classOfBareToken(slice(inner), true);
         if (isRefusal(tokenClass)) return tokenClass;
-        if (tokenClass !== 'literal') return dynamicName;
-        return { item: { node: nameNode, words: [{ value: commandName(slice(inner)), literal: true, plain: true }], redirection: false, target: null }, nameIsStatic: true, block: false };
+        const decoded = barewordOf(slice(inner), edition);
+        if (!decoded.literal) return dynamicName;
+        return { item: { node: nameNode, words: [{ value: commandName(decoded.value), literal: true, plain: true }], redirection: false, target: null }, nameIsStatic: true, block: false, written: decoded.value };
       }
       if (inner.type === 'script_block_expression' && nameNode.type === 'command_name_expr') return { ...dynamicName, block: true };
       if (inner.type === 'string_literal') {
         const word = stringWord(inner);
         if (!word.literal) return dynamicName;
-        return { item: { node: nameNode, words: [{ value: commandName(word.value), literal: true, plain: false }], redirection: false, target: null }, nameIsStatic: true, block: false };
+        return { item: { node: nameNode, words: [{ value: commandName(word.value), literal: true, plain: false }], redirection: false, target: null }, nameIsStatic: true, block: false, written: word.value };
       }
       return dynamicName;
     };
@@ -408,7 +412,10 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       if (first === undefined || last === undefined) return REFUSED_STATEMENT;
       if (group.length === 1) return [...first.words];
       if (group.some((item) => item.redirection)) return REFUSED_STATEMENT;
-      return [{ value: command.slice(first.node.start, last.node.end), literal: false, plain: false }];
+      if (unwrapped(first.node).type === 'string_literal') return REFUSED_STATEMENT;
+      const joined = command.slice(first.node.start, last.node.end);
+      if (group.every((item) => CONCATENATED.has(unwrapped(item.node).type))) return [{ ...barewordOf(joined, edition), plain: false }];
+      return [{ value: joined, literal: false, plain: false }];
     };
 
     const elementsOf = (group: Group, words: readonly WordParts[]): ArgumentElement[] =>
@@ -451,7 +458,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
           return;
         }
         if (!ended && group.items.length === 1 && first.node.type === 'command_parameter') {
-          const token = slice(first.node);
+          const token = (first.words[0] as WordParts).value;
           if (token === END_OF_PARAMETERS) {
             ended = true;
             args.push({ kind: 'end' });
@@ -518,30 +525,35 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
         } else parts.push(...words);
       }
       const nameIsStatic = name.nameIsStatic && (groups[0]?.items.length ?? 0) === 1;
-      return { words: parts.map(makeWord), nameIsStatic, block: name.block, ...argumentsOf(groups, wordsOfGroups) };
+      return { words: parts.map(makeWord), nameIsStatic, block: name.block, written: nameIsStatic && name.written !== null ? { name: name.written, end: name.item.node.end } : null, ...argumentsOf(groups, wordsOfGroups) };
     };
 
     const segments: PendingSegment[] = [];
     const candidates: Candidate[] = [];
     const moved = new Set<number>();
+    const moves: number[] = [];
+    const markMoved = (frame: Frame): void => {
+      moved.add(statementOf(frame));
+      moves.push(frame.evaluatedBefore ?? frame.statementStart);
+    };
 
     const statementOf = (frame: Frame): number => (frame.top === null ? -1 : frame.top.start);
 
     const propose = (at: number, channel: Channel, element: ArgumentElement, wildcards: boolean, frame: Frame): void => {
       if (!element.literal) return;
       const path = classifyPath(element.value, wildcards);
-      if (path !== null) candidates.push({ at, channel, path, statement: statementOf(frame), deferred: frame.deferred });
+      if (path !== null) candidates.push({ at, channel, path, statement: statementOf(frame), deferred: frame.deferred, bound: channel === 'redirect' ? frame.statementStart : null });
     };
 
     const readPayload = (identity: string, built: Built, frame: Frame): Level | null => {
       const form = payloadFormOf(identity, built.args, edition);
-      if (form.payload === null) return form.readable ? { segments: [], candidates: [], moved: new Set() } : null;
+      if (form.payload === null) return form.readable ? { segments: [], candidates: [], moved: new Set(), moves: [] } : null;
       if (depth + 1 > MAX_PAYLOAD_DEPTH) return null;
       const inner = readLevel(form.payload, depth + 1);
       if ('unsupported' in inner) return null;
       if (identity === INVOKE_EXPRESSION) return inner.level;
-      const kept = inner.level.candidates.filter(locationFilterOf(inner.level.moved));
-      return { ...inner.level, candidates: kept.map((candidate) => ({ ...candidate, statement: statementOf(frame), deferred: frame.deferred })), moved: new Set() };
+      const kept = inner.level.candidates.filter(locationFilterOf(inner.level));
+      return { ...inner.level, candidates: kept.map((candidate) => ({ ...candidate, statement: statementOf(frame), deferred: frame.deferred, bound: null })), moved: new Set(), moves: [] };
     };
 
     const pushCommand = (node: PowerShellNode, built: Built, frame: Frame, chain: Chain): void => {
@@ -553,17 +565,17 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       const host = identity !== null && PAYLOAD_HOSTS.has(identity);
       const payload = host ? readPayload(identity, built, frame) : null;
       const unreadable = host && payload === null;
-      segments.push({ text: slice(node).trim(), words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
+      segments.push({ text: built.written === null ? slice(node).trim() : `${built.written.name}${command.slice(built.written.end, node.end)}`.trim(), words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
       for (const target of built.redirects) propose(at, 'redirect', target, true, frame);
-      if (!built.nameIsStatic || (nameWord !== undefined && LOCATION_FUNCTIONS.has(nameWord.value.toLowerCase())) || (identity !== null && (LOCATION_COMMANDS.has(identity) || identity.endsWith(SCRIPT_SUFFIX)))) moved.add(statement);
-      if (unreadable && identity === INVOKE_EXPRESSION) moved.add(statement);
+      if (!built.nameIsStatic || (nameWord !== undefined && LOCATION_FUNCTIONS.has(nameWord.value.toLowerCase())) || (identity !== null && (LOCATION_COMMANDS.has(identity) || identity.endsWith(SCRIPT_SUFFIX)))) markMoved(frame);
+      if (unreadable && identity === INVOKE_EXPRESSION) markMoved(frame);
       if (payload !== null) {
         const offset = segments.length;
         for (const segment of payload.segments) segments.push({ ...segment, place: segment.joint });
         for (const candidate of payload.candidates) {
-          candidates.push(identity === INVOKE_EXPRESSION ? { ...candidate, at: candidate.at + offset, statement, deferred: candidate.deferred || frame.deferred } : { ...candidate, at: candidate.at + offset });
+          candidates.push(identity === INVOKE_EXPRESSION ? { ...candidate, at: candidate.at + offset, statement, deferred: candidate.deferred || frame.deferred, bound: null } : { ...candidate, at: candidate.at + offset });
         }
-        if (payload.moved.size > 0) moved.add(statement);
+        if (payload.moved.size > 0) markMoved(frame);
       }
       if (identity === null) return;
       const bound = boundPathsOf(edition, identity, built.args);
@@ -590,7 +602,13 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       return targets;
     };
 
-    const pending: Frame[] = [{ node: tree.root, top: null, topList: false, backgrounded: false, chain: null, deferred: false, leadStart: null }];
+    const evaluatedAtBinding = (parent: PowerShellNode, child: PowerShellNode): boolean => {
+      if (!child.named) return false;
+      if (parent.type === 'command_elements') return unwrapped(child).type !== 'script_block_expression';
+      return parent.type === 'pipeline_chain' && !PIPELINE_ELEMENTS.has(child.type);
+    };
+
+    const pending: Frame[] = [{ node: tree.root, top: null, topList: false, backgrounded: false, chain: null, deferred: false, leadStart: null, statementStart: 0, evaluatedBefore: null }];
     for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
       const { node } = frame;
       if (!node.named) continue;
@@ -607,7 +625,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       if (node.type === 'command') {
         const built = buildCommand(node);
         if (isRefusal(built)) return { unsupported: statementPart(frame.top) };
-        if (!built.block && node.children.some((child) => child.type === 'command_invokation_operator' && slice(child) === DOT_SOURCE)) moved.add(statementOf(frame));
+        if (!built.block && node.children.some((child) => child.type === 'command_invokation_operator' && slice(child) === DOT_SOURCE)) markMoved(frame);
         if (chain === null) chain = { andOr: false, background: false, members: [] };
         if (built.block) pushWordless(slice(node).trim(), built.redirects, frame, chain);
         else pushCommand(node, built, frame, chain);
@@ -632,7 +650,9 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
           lastChainMet = true;
         }
         const leadStart = child.type === 'redirections' ? leadStartOf(node, index) : null;
-        pending.push({ node: child, ...placement, backgrounded, chain: childChain, deferred, leadStart });
+        const statementStart = listed || STATEMENT_NODES.has(child.type) ? child.start : frame.statementStart;
+        const evaluatedBefore = frame.evaluatedBefore ?? (evaluatedAtBinding(node, child) ? frame.statementStart - BEFORE_BINDING : null);
+        pending.push({ node: child, ...placement, backgrounded, chain: childChain, deferred, leadStart, statementStart, evaluatedBefore });
         if (child.named && child.type !== 'comment') following = child;
       }
     }
@@ -650,6 +670,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
         segments: segments.map(({ place, ...segment }, index) => ({ ...segment, joint: jointOf(index, place) })),
         candidates,
         moved,
+        moves,
       },
     };
   };
@@ -657,11 +678,11 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
   return (command: string): CommandReading => {
     const reading = readLevel(command, 0);
     if ('unsupported' in reading) return reading;
-    const { segments, candidates, moved } = reading.level;
+    const { segments, candidates } = reading.level;
     const reads: ReaderPath[][] = segments.map(() => []);
     const writes: ReaderPath[][] = segments.map(() => []);
     const redirects: ReaderRedirect[] = [];
-    const located = locationFilterOf(moved);
+    const located = locationFilterOf(reading.level);
     for (const candidate of candidates) {
       if (!located(candidate)) continue;
       if (candidate.channel === 'redirect') redirects.push({ target: candidate.path.target, at: candidate.at });

@@ -1,9 +1,9 @@
-import { beforeAll, describe, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { CommandReading } from '@momonga/policy';
 import { createPowerShellReader } from '../../src/powershell/analysis.ts';
 import type { PowerShellGrammar } from '../../src/powershell/grammar.ts';
 import { commandNameOf } from '../../src/powershell/names.ts';
-import { coreReaderOf, dynamic, expectPaths, expectReading, n, paths, seg, w, wordless } from './reading-view.ts';
+import { coreReaderOf, dynamic, expectPaths, expectReading, n, paths, seg, viewOf, w, wordless } from './reading-view.ts';
 import type { ExpectedSegment } from './reading-view.ts';
 
 type Row = readonly [tag: string, command: string, expected: readonly ExpectedSegment[]];
@@ -14,14 +14,14 @@ const NAMES: readonly Row[] = [
   ['(⑭B)', 'git.exe push', [seg('git.exe push', [w('git'), w('push')])]],
   ['(⑭B)', 'GIT push', [seg('GIT push', [w('git'), w('push')])]],
   ['(⑭B)', 'git.EXE push', [seg('git.EXE push', [w('git'), w('push')])]],
-  ['(⑭B)', '& git push', [seg('& git push', [w('git'), w('push')])]],
-  ['(⑭B)', '&git push', [seg('&git push', [w('git'), w('push')])]],
-  ['(⑭B)', "&'git' push", [seg("&'git' push", [w('git'), w('push')])]],
-  ['(⑭B)', '& "git" push', [seg('& "git" push', [w('git'), w('push')])]],
-  ['(⑭B)', "& 'C:\\Program Files\\Git\\bin\\git.exe' push", [seg("& 'C:\\Program Files\\Git\\bin\\git.exe' push", [w('c:/program files/git/bin/git'), w('push')])]],
+  ['(R10a ⑭B)', '& git push', [seg('git push', [w('git'), w('push')])]],
+  ['(R10a ⑭B)', '&git push', [seg('git push', [w('git'), w('push')])]],
+  ['(R10a ⑭B)', "&'git' push", [seg('git push', [w('git'), w('push')])]],
+  ['(R10a ⑭B)', '& "git" push', [seg('git push', [w('git'), w('push')])]],
+  ['(R10a ⑭B)', "& 'C:\\Program Files\\Git\\bin\\git.exe' push", [seg('C:\\Program Files\\Git\\bin\\git.exe push', [w('c:/program files/git/bin/git'), w('push')])]],
   ['(⑭B) (㊱p)', '.\\build.ps1 -Fast', [seg('.\\build.ps1 -Fast', [w('./build.ps1'), w('-Fast')])]],
   ['(⑭B)', 'C:\\tools\\x.exe a', [seg('C:\\tools\\x.exe a', [w('c:/tools/x'), w('a')])]],
-  ['(⑭B) (㊱p)', '. .\\script.ps1', [seg('. .\\script.ps1', [w('./script.ps1')])]],
+  ['(R10a ⑭B) (㊱p)', '. .\\script.ps1', [seg('.\\script.ps1', [w('./script.ps1')])]],
   ['(⑭B)', 'node ./scripts/build.js', [seg('node ./scripts/build.js', [w('node'), w('./scripts/build.js')])]],
   ['(⑭B)', 'rm x', [seg('rm x', [w('remove-item'), w('x')])]],
   ['(⑭B) (㊱d)', 'curl x', [seg('curl x', [w('curl'), w('x')])]],
@@ -30,8 +30,6 @@ const NAMES: readonly Row[] = [
   ['(⑫B)', '& "$x" push', [dynamic('& "$x" push', [n('"$x"'), w('push')])]],
   ['(⑫B)', 'git$x push', [dynamic('git$x push', [n('git$x'), w('push')])]],
   ['(⑫B)', "& 'git'.exe", [dynamic("& 'git'.exe", [n("'git'.exe")])]],
-  ['(⑫B)', 'g"i"t push', [dynamic('g"i"t push', [n('g"i"t'), w('push')])]],
-  ['(⑫B)', 'g`it push', [dynamic('g`it push', [n('g`it'), w('push')])]],
   ['(⑫B)', '& "$env:ProgramFiles\\Git\\bin\\git.exe" status', [dynamic('& "$env:ProgramFiles\\Git\\bin\\git.exe" status', [n('"$env:ProgramFiles\\Git\\bin\\git.exe"'), w('status')])]],
   [
     '(⑫B)',
@@ -208,10 +206,10 @@ describe('the PowerShell reader: command names and segments, with the real gramm
     expectReading(read(pipeline(60)), expected);
   });
 
-  it('(⑭B) the command name goes through the injected function, the text stays raw', () => {
+  it('(R10a ⑭B) the command name goes through the injected function, the text starts at the name as written without & and quotes', () => {
     const marked = createPowerShellReader({ grammar, commandName: (text) => `<${text}>`, edition: 'core' });
     expectReading(marked('GIT push'), [seg('GIT push', [w('<GIT>'), w('push')])]);
-    expectReading(marked('& "x.EXE" a'), [seg('& "x.EXE" a', [w('<x.EXE>'), w('a')])]);
+    expectReading(marked('& "x.EXE" a'), [seg('x.EXE a', [w('<x.EXE>'), w('a')])]);
   });
 
   it('(㊱d) the alias table is the one of the edition given to the reader', () => {
@@ -225,5 +223,18 @@ describe('the PowerShell reader: command names and segments, with the real gramm
 
   it.each(CONTROL_FLOW)('%s %j: every command of a condition, a body, a block or a subexpression is a segment of the one analysis, with its joint', (_tag, command, expected) => {
     expectReading(read(command), expected);
+  });
+});
+
+describe('(R3a ⑫B) a command name with quoted parts or backticks is the static name PowerShell runs', () => {
+  let read: (command: string) => CommandReading;
+
+  beforeAll(async () => {
+    ({ read } = await coreReaderOf());
+  });
+
+  it.each(['g"i"t push', "g'i't push", 'g`it push'])('(R3a ⑫B) %j is the analysable command git with the argument push', (command) => {
+    const view = viewOf(read(command));
+    expect(view.map(({ words, unanalyzable, prefixEligible, joint }) => ({ words, unanalyzable, prefixEligible, joint }))).toEqual([{ words: [w('git'), w('push')], unanalyzable: false, prefixEligible: true, joint: 'terminator' }]);
   });
 });
