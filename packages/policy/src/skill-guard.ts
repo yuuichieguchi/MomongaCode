@@ -51,6 +51,8 @@ export const evaluateSkillGuard = ({
 
   const summary = taintSummaryOf(taintSources, causeSeq);
   const seqField = causeSeq === undefined ? {} : { causeSeq };
+  const hasRuntimeTaint = taintSources.some((source) => source !== 'untrusted_folder');
+  const confineWrites = mode === 'binary' || hasRuntimeTaint || permissionMode === 'bypassPermissions';
 
   if (candidate.isSecretRead) {
     return {
@@ -62,7 +64,7 @@ export const evaluateSkillGuard = ({
     };
   }
 
-  if (candidate.isProtectedWrite) {
+  if (confineWrites && candidate.isProtectedWrite) {
     return {
       kind: 'deny',
       category: 'protected_write',
@@ -72,7 +74,7 @@ export const evaluateSkillGuard = ({
     };
   }
 
-  if (candidate.isOutsideProjectWrite) {
+  if (confineWrites && candidate.isOutsideProjectWrite) {
     return {
       kind: 'deny',
       category: 'outside_project_write',

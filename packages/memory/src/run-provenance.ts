@@ -33,17 +33,12 @@ export type RunProvenanceFold = {
   finish(): RunProvenanceResult;
 };
 
-const REMOTE_NETWORK_TOOLS: ReadonlySet<string> = new Set([
+const INBOUND_NETWORK_TOOLS: ReadonlySet<string> = new Set([
   'GitFetch',
   'GitUpdate',
-  'GitPush',
   'PullRequestStatus',
   'PullRequestComments',
-  'PullRequestCreate',
-  'PullRequestMerge',
-  'PullRequestComment',
   'IssueRead',
-  'IssueComment',
   'WebFetch',
   'WebSearch',
 ]);
@@ -53,7 +48,7 @@ const defaultIsNetworkCall = (
   event: Extract<RunEvent, { type: 'tool.completed' | 'tool.reconciled' }>,
   input: unknown,
 ): boolean => {
-  if (REMOTE_NETWORK_TOOLS.has(toolName)) return true;
+  if (INBOUND_NETWORK_TOOLS.has(toolName)) return true;
   if (isRecord(input) && input['network'] !== undefined && input['network'] !== 'deny') return true;
   if (event.type === 'tool.completed' && event.effect?.operation === 'network') return true;
   return false;

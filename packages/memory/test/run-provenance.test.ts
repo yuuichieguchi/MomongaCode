@@ -80,6 +80,22 @@ describe('run provenance fold (TMA-NM)', () => {
     expect(authorityTrustOf('trusted', 'tainted')).toBe('tainted');
     expect(authorityTrustOf('trusted', 'person')).toBe('trusted');
   });
+
+  it('does not self-taint with network_command on outbound writes like GitPush or PullRequestCreate', () => {
+    const fold = createRunProvenanceFold({ project: '/work/app', trusted: true, platform: 'linux' });
+    const outboundTools = ['GitPush', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestComment', 'IssueComment'] as const;
+    let seq = 1;
+    for (const tool of outboundTools) {
+      const callId = `out-${seq}`;
+      fold.add({ ...baseEvent(seq++), type: 'tool.call', callId, providerCallId: callId, name: tool, kind: 'other', title: tool });
+      fold.add({ ...baseEvent(seq++), type: 'tool.completed', callId, status: 'completed', output: 'ok' });
+    }
+    expect(fold.finish()).toEqual({ authority: 'trusted_run', sources: [], reason: null });
+
+    fold.add({ ...baseEvent(seq++), type: 'tool.call', callId: 'in-1', providerCallId: 'in-1', name: 'GitFetch', kind: 'other', title: 'GitFetch' });
+    fold.add({ ...baseEvent(seq++), type: 'tool.completed', callId: 'in-1', status: 'completed', output: 'fetched' });
+    expect(fold.finish().sources).toEqual(['network_command']);
+  });
 });
 
 describe('isVerifiedSuccess with PoEM ledger', () => {

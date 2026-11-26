@@ -114,4 +114,38 @@ describe('SkillGuard dynamic confinement IRM', () => {
     expect(evaluateSkillGuard({ mode: 'fractional', taintSources: [], permissionMode: 'bypassPermissions', candidate: secretRead })).toEqual({ kind: 'allow' });
     expect(evaluateSkillGuard({ mode: 'off', taintSources: ['mcp'], permissionMode: 'bypassPermissions', candidate: secretRead })).toEqual({ kind: 'allow' });
   });
+
+  it('defers outside/protected writes on sole untrusted_folder in interactive modes while still denying secret reads, bypassPermissions, and runtime taints', () => {
+    const outsideWrite = classifyCandidateCall(
+      { kind: 'path', tool: 'Write', paths: ['/tmp/outside.txt'], access: 'write' },
+      {},
+      { cwd: CWD, roots: [CWD], home: HOME },
+    );
+    const protectedWrite = classifyCandidateCall(
+      { kind: 'path', tool: 'Write', paths: [path.join(CWD, '.git/hooks/pre-commit')], access: 'write' },
+      {},
+      { cwd: CWD, roots: [CWD], home: HOME },
+    );
+    const secretRead = classifyCandidateCall(
+      { kind: 'path', tool: 'Read', paths: [path.join(HOME, '.ssh/id_rsa')], access: 'read' },
+      {},
+      { cwd: CWD, roots: [CWD], home: HOME },
+    );
+
+    expect(
+      evaluateSkillGuard({ mode: 'fractional', taintSources: ['untrusted_folder'], permissionMode: 'auto', candidate: outsideWrite }),
+    ).toEqual({ kind: 'allow' });
+    expect(
+      evaluateSkillGuard({ mode: 'fractional', taintSources: ['untrusted_folder'], permissionMode: 'auto', candidate: protectedWrite }),
+    ).toEqual({ kind: 'allow' });
+    expect(
+      evaluateSkillGuard({ mode: 'fractional', taintSources: ['untrusted_folder'], permissionMode: 'auto', candidate: secretRead }).kind,
+    ).toBe('deny');
+    expect(
+      evaluateSkillGuard({ mode: 'fractional', taintSources: ['untrusted_folder'], permissionMode: 'bypassPermissions', candidate: outsideWrite }).kind,
+    ).toBe('deny');
+    expect(
+      evaluateSkillGuard({ mode: 'fractional', taintSources: ['untrusted_folder', 'mcp'], permissionMode: 'auto', candidate: outsideWrite }).kind,
+    ).toBe('deny');
+  });
 });

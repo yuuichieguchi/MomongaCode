@@ -144,7 +144,7 @@ export const buildLiveTraceAndTaint = ({
           foldSources.includes('outside_project_read');
         if (outsideReadHit) extraTaints.add('outside_project_read');
         if (classified.isMcp) extraTaints.add('mcp');
-        if (classified.isNetwork || event.effect?.operation === 'network') extraTaints.add('network_command');
+        if (classified.isNetworkTaint || event.effect?.operation === 'network') extraTaints.add('network_command');
 
         const mergedSources = Array.from(new Set([...foldSources, ...extraTaints]));
         if (causeSeq === undefined && beforeCount === 0 && mergedSources.length > 0) {

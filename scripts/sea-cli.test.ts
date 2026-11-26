@@ -123,7 +123,15 @@ describe.skipIf(!RUNS_MACOS_ARM64_ARTIFACTS)('single executable built from the r
       expect(first.status).toBe(0);
       const report = JSON.parse(first.stdout) as { solver: string; results: { id: string; verdict: { status: string } }[]; outsideProof: string[] };
       expect(report.solver).toMatch(/^Z3 \d+\.\d+\.\d+/);
-      expect(report.results.map((result) => result.verdict.status)).toEqual(['proved', 'proved', 'proved', 'proved']);
+      expect(report.results.map((result) => result.id)).toEqual([
+        'deny-precedence',
+        'secret-reach',
+        'rule-consistency',
+        'bash-admission',
+        'vigil-contracts',
+        'skill-guard-reach',
+      ]);
+      expect(report.results.map((result) => result.verdict.status)).toEqual(['proved', 'proved', 'proved', 'proved', 'proved', 'proved']);
       expect(report.outsideProof.length).toBeGreaterThan(0);
       const extracted = fs.readdirSync(paths.executables).filter((name) => name.startsWith('z3-'));
       expect(extracted).toHaveLength(1);

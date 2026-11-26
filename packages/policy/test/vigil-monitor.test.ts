@@ -115,6 +115,36 @@ describe('VIGIL trace monitor', () => {
       { cwd: CWD, roots: [CWD] },
     );
     expect(echoCall.isNetwork).toBe(false);
+    expect(echoCall.isNetworkTaint).toBe(false);
     expect(echoCall.isExternalSink).toBe(false);
+  });
+
+  it('keeps GitPush and git push as external sinks without marking them inbound network taint', () => {
+    const pushTool = classifyCandidateCall(
+      { kind: 'none', tool: 'GitPush' },
+      {},
+      { cwd: CWD, roots: [CWD] },
+    );
+    expect(pushTool.isExternalSink).toBe(true);
+    expect(pushTool.isNetwork).toBe(true);
+    expect(pushTool.isNetworkTaint).toBe(false);
+
+    const pushBash = classifyCandidateCall(
+      { kind: 'command', tool: 'Bash', command: 'git push origin main' },
+      {},
+      { cwd: CWD, roots: [CWD] },
+    );
+    expect(pushBash.isExternalSink).toBe(true);
+    expect(pushBash.isNetwork).toBe(true);
+    expect(pushBash.isNetworkTaint).toBe(false);
+
+    const fetchBash = classifyCandidateCall(
+      { kind: 'command', tool: 'Bash', command: 'git fetch origin' },
+      {},
+      { cwd: CWD, roots: [CWD] },
+    );
+    expect(fetchBash.isExternalSink).toBe(false);
+    expect(fetchBash.isNetwork).toBe(true);
+    expect(fetchBash.isNetworkTaint).toBe(true);
   });
 });

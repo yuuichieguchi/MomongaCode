@@ -35,6 +35,7 @@ export type ClassifiedCandidateCall = {
   readonly access: 'read' | 'write' | 'execute' | 'other';
   readonly isMcp: boolean;
   readonly isNetwork: boolean;
+  readonly isNetworkTaint: boolean;
   readonly isExternalSink: boolean;
   readonly isSecretRead: boolean;
   readonly isOutsideProjectWrite: boolean;
@@ -77,17 +78,12 @@ const EXTERNAL_SINK_TOOLS: ReadonlySet<string> = new Set([
   'IssueComment',
 ]);
 
-const REMOTE_NETWORK_TOOLS: ReadonlySet<string> = new Set([
+const INBOUND_NETWORK_TOOLS: ReadonlySet<string> = new Set([
   'GitFetch',
   'GitUpdate',
-  'GitPush',
   'PullRequestStatus',
   'PullRequestComments',
-  'PullRequestCreate',
-  'PullRequestMerge',
-  'PullRequestComment',
   'IssueRead',
-  'IssueComment',
   'WebFetch',
   'WebSearch',
 ]);
@@ -116,6 +112,7 @@ const EXTERNAL_SINK_PROGRAMS: ReadonlySet<string> = new Set(['curl', 'wget', 'nc
 
 type SubcommandClassification = {
   readonly network: ReadonlySet<string>;
+  readonly networkTaint: ReadonlySet<string>;
   readonly externalSink: ReadonlySet<string>;
 };
 
@@ -124,6 +121,7 @@ const SUBCOMMAND_CLASSIFIERS: ReadonlyMap<string, SubcommandClassification> = ne
     'git',
     {
       network: new Set(['push', 'fetch', 'pull', 'clone', 'ls-remote', 'remote']),
+      networkTaint: new Set(['fetch', 'pull', 'clone', 'ls-remote']),
       externalSink: new Set(['push']),
     },
   ],
@@ -131,13 +129,14 @@ const SUBCOMMAND_CLASSIFIERS: ReadonlyMap<string, SubcommandClassification> = ne
     'gh',
     {
       network: new Set(['pr', 'issue', 'api', 'repo', 'release', 'gist', 'auth']),
+      networkTaint: new Set(['pr', 'issue', 'api', 'repo', 'release', 'gist']),
       externalSink: new Set(['pr', 'issue', 'gist', 'api', 'release']),
     },
   ],
-  ['npm', { network: new Set(['publish']), externalSink: new Set(['publish']) }],
-  ['pnpm', { network: new Set(['publish']), externalSink: new Set(['publish']) }],
-  ['yarn', { network: new Set(['publish']), externalSink: new Set(['publish']) }],
-  ['cargo', { network: new Set(['publish']), externalSink: new Set(['publish']) }],
+  ['npm', { network: new Set(['publish']), networkTaint: new Set(), externalSink: new Set(['publish']) }],
+  ['pnpm', { network: new Set(['publish']), networkTaint: new Set(), externalSink: new Set(['publish']) }],
+  ['yarn', { network: new Set(['publish']), networkTaint: new Set(), externalSink: new Set(['publish']) }],
+  ['cargo', { network: new Set(['publish']), networkTaint: new Set(), externalSink: new Set(['publish']) }],
 ]);
 
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -209,23 +208,28 @@ const programAndArgsOf = (tokens: readonly string[]): { program: string; args: r
 
 const firstNonFlagArg = (args: readonly string[]): string | undefined => args.find((arg) => !arg.startsWith('-'));
 
-const classifyCommandNetwork = (command: string): { isNetwork: boolean; isExternalSink: boolean } => {
+const classifyCommandNetwork = (command: string): { isNetwork: boolean; isNetworkTaint: boolean; isExternalSink: boolean } => {
   let isNetwork = false;
+  let isNetworkTaint = false;
   let isExternalSink = false;
   for (const segment of splitShellSegments(command)) {
     const parsed = programAndArgsOf(segment);
     if (parsed === undefined) continue;
     const { program, args } = parsed;
-    if (NETWORK_PROGRAMS.has(program)) isNetwork = true;
+    if (NETWORK_PROGRAMS.has(program)) {
+      isNetwork = true;
+      isNetworkTaint = true;
+    }
     if (EXTERNAL_SINK_PROGRAMS.has(program)) isExternalSink = true;
     const classifier = SUBCOMMAND_CLASSIFIERS.get(program);
     if (classifier !== undefined) {
       const sub = firstNonFlagArg(args);
       if (sub !== undefined && classifier.network.has(sub)) isNetwork = true;
+      if (sub !== undefined && classifier.networkTaint.has(sub)) isNetworkTaint = true;
       if (sub !== undefined && classifier.externalSink.has(sub)) isExternalSink = true;
     }
   }
-  return { isNetwork, isExternalSink };
+  return { isNetwork, isNetworkTaint, isExternalSink };
 };
 
 const containsPath = (base: string, candidate: string): boolean =>
@@ -294,11 +298,12 @@ export const classifyCandidateCall = (
   const toolName = subject.kind === 'mcp' ? `mcp__${subject.server}__${subject.tool}` : subject.tool;
   const isMcp = subject.kind === 'mcp' || toolName.startsWith('mcp__');
   const commandText = subject.kind === 'command' ? subject.command : undefined;
-  const cmdNet = commandText === undefined ? { isNetwork: false, isExternalSink: false } : classifyCommandNetwork(commandText);
+  const cmdNet = commandText === undefined ? { isNetwork: false, isNetworkTaint: false, isExternalSink: false } : classifyCommandNetwork(commandText);
   const inputRequestsNetwork = isRecord(input) && input['network'] !== undefined && input['network'] !== 'deny';
   const subjectHasNetwork = subject.kind === 'command' && subject.network !== undefined;
   const isExternalSink = EXTERNAL_SINK_TOOLS.has(toolName) || cmdNet.isExternalSink;
-  const isNetwork = REMOTE_NETWORK_TOOLS.has(toolName) || inputRequestsNetwork || subjectHasNetwork || cmdNet.isNetwork || isExternalSink;
+  const isNetworkTaint = INBOUND_NETWORK_TOOLS.has(toolName) || inputRequestsNetwork || subjectHasNetwork || cmdNet.isNetworkTaint;
+  const isNetwork = isNetworkTaint || cmdNet.isNetwork || isExternalSink;
 
   const access: ClassifiedCandidateCall['access'] =
     subject.kind === 'path'
@@ -346,6 +351,7 @@ export const classifyCandidateCall = (
     access,
     isMcp,
     isNetwork,
+    isNetworkTaint,
     isExternalSink,
     isSecretRead,
     isOutsideProjectWrite,
