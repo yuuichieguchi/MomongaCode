@@ -192,10 +192,24 @@ const argumentScanStrength = (written: WrittenPattern, segment: Segment): MatchS
 const strongest = (strengths: Array<MatchStrength | null>): MatchStrength | null =>
   strengths.includes('position') ? 'position' : strengths.includes('unanalysable') ? 'unanalysable' : strengths.includes('incidental') ? 'incidental' : null;
 
-const conservativeSegmentStrength = (forms: RuleForms, segment: Segment, comparableOf: ComparableOf): MatchStrength | null => {
+const NAME_SPACE = /\s+/;
+
+const decodedSegmentOf = (segment: Segment, decodedText: string): Segment => {
+  const [name, ...rest] = segment.words;
+  const nameWords = name === undefined ? [] : name.value.split(NAME_SPACE).filter((piece) => piece !== '').map((piece): Word => ({ value: piece, literal: true, plain: true, glob: null, staticValue: piece }));
+  return { ...segment, text: decodedText, words: [...nameWords, ...rest] };
+};
+
+const writtenSegmentStrength = (forms: RuleForms, segment: Segment, comparableOf: ComparableOf): MatchStrength | null => {
   const text = comparableOf(segment.text);
   return strongest([...forms.names.map((form) => namedSegmentStrength(form, segment, text)), argumentScanStrength(forms.written, segment)]);
 };
+
+const conservativeSegmentStrength = (forms: RuleForms, segment: Segment, comparableOf: ComparableOf): MatchStrength | null =>
+  strongest([
+    writtenSegmentStrength(forms, segment, comparableOf),
+    segment.decodedText === undefined ? null : writtenSegmentStrength(forms, decodedSegmentOf(segment, segment.decodedText), comparableOf),
+  ]);
 
 const conservativeAnalysisStrength = (forms: RuleForms, analysis: Analysis, comparableOf: ComparableOf): MatchStrength | null =>
   strongest([

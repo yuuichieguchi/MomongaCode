@@ -279,8 +279,16 @@ describe('design G.2 rows kept in stage 5b', () => {
     await expectNotCovered(['Bash(git push:*)'], "& 'git push' origin", syntax);
   });
 
-  it.each(BOTH)("(S3) under %s deny Bash(git push:*) does not deny \"& 'git push' origin\": it runs one command named git push", async (syntax) => {
-    await expectNotMatched('Bash(git push:*)', "& 'git push' origin", syntax);
+  it.each(BOTH)("(S3) (S4) under %s deny Bash(git push:*) denies \"& 'git push' origin\": deny rules also see the decoded name", async (syntax) => {
+    await expectDenied('Bash(git push:*)', "& 'git push' origin", syntax);
+  });
+
+  it.each(BOTH)("(S4) under %s ask Bash(git push:*) asks about \"& 'git push' origin\": ask rules also see the decoded name", async (syntax) => {
+    await expectAskedByRule('Bash(git push:*)', "& 'git push' origin", syntax);
+  });
+
+  it.each(BOTH)("(S4) under %s exact deny Bash(C:\\Program Files\\Git\\bin\\git.exe push) denies \"& 'C:\\Program Files\\Git\\bin\\git.exe' push\"", async (syntax) => {
+    await expectDenied('Bash(C:\\Program Files\\Git\\bin\\git.exe push)', "& 'C:\\Program Files\\Git\\bin\\git.exe' push", syntax);
   });
 
   it.each(crossed(BOTH, [['ls.exe x'], ['C:\\tools\\ls x'], ['C:\\tools\\ls.exe x']] as const))('(⑭B) (㊱p) under %s glob deny Bash(get-childitem*) does not match %j: a name with .exe or a path names the program, never the alias', async (syntax, command) => {

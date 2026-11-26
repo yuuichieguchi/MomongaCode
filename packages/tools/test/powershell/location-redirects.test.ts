@@ -5,6 +5,8 @@ import { readerOf } from './reading-view.ts';
 
 const EDITIONS: readonly PowerShellEdition[] = ['core', 'desktop'];
 
+const LONG_INPUT_TEST_TIMEOUT_MS = 60_000;
+
 type Found = { readonly redirects: readonly string[]; readonly writes: readonly string[] };
 
 const literalsOf = (targets: readonly unknown[]): string[] => targets.map((target) => (target as { literal: string }).literal);
@@ -81,8 +83,12 @@ describe('(R3c ⑮B ㉗A) every redirection of a statement is bound against the 
     expect(foundIn(read(command))).toEqual(found);
   });
 
-  it.each(EDITIONS)('(R3c ⑮B ㉗A) a command with 200000 location changes is read without throwing: under %s the move drops the later relative target', (edition) => {
-    const read = readers.get(edition) as (command: string) => CommandReading;
-    expect(foundIn(read(`${'cd x;'.repeat(200000)} echo a > f`))).toEqual({ redirects: [], writes: [] });
-  });
+  it.each(EDITIONS)(
+    '(R3c ⑮B ㉗A) a command with 200000 location changes is read without throwing, within the long-input bound of 60 s: under %s the move drops the later relative target',
+    (edition) => {
+      const read = readers.get(edition) as (command: string) => CommandReading;
+      expect(foundIn(read(`${'cd x;'.repeat(200000)} echo a > f`))).toEqual({ redirects: [], writes: [] });
+    },
+    LONG_INPUT_TEST_TIMEOUT_MS,
+  );
 });

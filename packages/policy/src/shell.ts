@@ -20,6 +20,7 @@ export type Joint = 'pipe' | 'and-or' | 'background' | 'terminator';
 
 export type Segment = {
   text: string;
+  decodedText?: string;
   words: Word[];
   joint: Joint;
   opaque: boolean;

@@ -103,6 +103,7 @@ type Chain = { readonly andOr: boolean; readonly background: boolean; readonly m
 
 type LevelSegment = {
   readonly text: string;
+  readonly decodedText: string | null;
   readonly words: readonly Word[];
   readonly joint: Joint;
   readonly unanalysable: boolean;
@@ -566,7 +567,9 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       const host = identity !== null && PAYLOAD_HOSTS.has(identity);
       const payload = host ? readPayload(identity, built, frame) : null;
       const unreadable = host && payload === null;
-      segments.push({ text: built.written === null || !SINGLE_BARE_WORD.test(built.written.name) ? slice(node).trim() : `${built.written.name}${command.slice(built.written.end, node.end)}`.trim(), words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
+      const decoded = built.written === null ? null : `${built.written.name}${command.slice(built.written.end, node.end)}`.trim();
+      const singleBareName = built.written !== null && SINGLE_BARE_WORD.test(built.written.name);
+      segments.push({ text: decoded !== null && singleBareName ? decoded : slice(node).trim(), decodedText: singleBareName ? null : decoded, words: built.words, nameIsStatic: built.nameIsStatic, unanalysable: !built.nameIsStatic || unreadable, neverPrefix: host, place: chain });
       for (const target of built.redirects) propose(at, 'redirect', target, true, frame);
       if (!built.nameIsStatic || (nameWord !== undefined && LOCATION_FUNCTIONS.has(nameWord.value.toLowerCase())) || (identity !== null && (LOCATION_COMMANDS.has(identity) || identity.endsWith(SCRIPT_SUFFIX)))) markMoved(frame);
       if (unreadable && identity === INVOKE_EXPRESSION) markMoved(frame);
@@ -588,7 +591,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
       if (targets.length === 0) return;
       const at = segments.length;
       chain.members.push(at);
-      segments.push({ text, words: [], nameIsStatic: false, unanalysable: false, neverPrefix: true, place: chain });
+      segments.push({ text, decodedText: null, words: [], nameIsStatic: false, unanalysable: false, neverPrefix: true, place: chain });
       for (const target of targets) propose(at, 'redirect', target, true, frame);
     };
 
@@ -694,6 +697,7 @@ export const createPowerShellReader = ({ grammar, commandName, edition }: PowerS
         segments.map((segment, index) =>
           makeSegment({
             text: segment.text,
+            decodedText: segment.decodedText,
             words: segment.words,
             joint: segment.joint,
             unanalysable: segment.unanalysable,

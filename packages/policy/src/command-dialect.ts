@@ -128,6 +128,7 @@ export type ReaderPath = { readonly literal: string; readonly [READER_PATH]: tru
 
 type SegmentParts = {
   readonly text: string;
+  readonly decodedText?: string | null;
   readonly words: readonly Word[];
   readonly joint: Joint;
   readonly unanalysable: boolean;
@@ -160,6 +161,7 @@ export const makeSegment = (parts: SegmentParts): Segment => {
     cwdBefore: 'none',
     cwdTrail: [],
     effects: { writes: (parts.writes ?? []).map(targetOfPath), reads: (parts.reads ?? []).map(targetOfPath), opaque: false },
+    ...(parts.decodedText === undefined || parts.decodedText === null ? {} : { decodedText: parts.decodedText }),
   };
 };
 
