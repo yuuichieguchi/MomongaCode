@@ -138,7 +138,9 @@ describe('count_tokens uses the breaker and admission gate', () => {
         resolved = true;
         return res;
       });
-      await new Promise((r) => setTimeout(r, 20));
+      await waitFor(() => resolved || timers.pending().some((timer) => timer.delayMs === 500), {
+        description: 'count_tokens resolves or queues behind admission timer',
+      });
       if (!resolved) timers.advance(500);
       const response = await readJson(await counting);
       expect(response.status).toBe(200);
