@@ -94,7 +94,7 @@ export type FakeBackend = TuiBackend & {
   following(): FollowHandlers;
   finish(run: RunView): void;
   emitPeerMessageHeld(event: PeerMessageHeldNotice): void;
-  addExternalRun(run: RunView): void;
+  addExternalRun(run: RunView, frames?: readonly RunEventFrame[]): void;
   readonly inboxRows: InboxRowView[];
   deliverInbox(id: string): void;
   addFromAnotherClient(text: string): void;
@@ -417,6 +417,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   };
   const peerMessagesList: PeerMessageView[] = [...(options.peerMessages ?? [])];
   const externalRuns: RunView[] = [];
+  const externalRunFrames = new Map<string, readonly RunEventFrame[]>();
   const connectSessionStream = (): void => {
     const latest = sessionStreams.at(-1);
     const handlers = latestSessionStream();
@@ -674,12 +675,16 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     follow: (runId, followHandlers) => {
       followed.push(runId);
       const kept = startedHere ? undefined : conversationRun(runId);
+      const extRun = kept === undefined ? externalRuns.find((run) => run.id === runId) : undefined;
+      const extFrames = extRun === undefined ? undefined : externalRunFrames.get(runId);
       startedHere = false;
       const prompt = startedPrompt;
       startedPrompt = undefined;
       if (prompt !== undefined) followHandlers.onEvent(promptFrame(runId, session.id, prompt));
       if (kept !== undefined) for (const frame of kept.run.frames) followHandlers.onEvent(frame);
+      if (extFrames !== undefined) for (const frame of extFrames) followHandlers.onEvent(frame);
       if (kept !== undefined && isTerminalStatus(kept.view.status)) return Promise.resolve(kept.view);
+      if (extRun !== undefined && isTerminalStatus(extRun.status)) return Promise.resolve(extRun);
       return new Promise<RunView>((resolve) => {
         handlers = followHandlers;
         finishRun = resolve;
@@ -696,8 +701,9 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     judgements,
     connectSessionStream,
     emitPeerMessageHeld: (event) => latestSessionStream().peerMessageHeld?.(event),
-    addExternalRun: (run) => {
+    addExternalRun: (run, frames) => {
       externalRuns.push(run);
+      if (frames !== undefined) externalRunFrames.set(run.id, frames);
       for (const listener of inboxListeners) listener();
     },
     judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),

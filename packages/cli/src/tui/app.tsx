@@ -670,6 +670,8 @@ export function App(props: AppProps) {
     const fresh = createAgentViews();
     agentsRef.current = fresh;
     setAgents(fresh);
+    seenRootRuns.current.clear();
+    externalWakePending.current = false;
     chooseRow(undefined);
     store.reset();
     renewHistory();
@@ -1183,6 +1185,7 @@ export function App(props: AppProps) {
     try {
       let before = 0;
       for (const run of runs) {
+        if (run.parentRunId === null) seenRootRuns.current.add(run.id);
         if (isTerminalStatus(run.status)) {
           const ended = await follow(run.id, { queue, before, notes });
           queue.push(() => {
@@ -1206,6 +1209,7 @@ export function App(props: AppProps) {
       if (!exiting.current) reportError(error);
     } finally {
       endReading();
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
     }
   };
 
@@ -1311,6 +1315,7 @@ export function App(props: AppProps) {
         const next = await backend.inbox.successor(ended);
         betweenRuns.current = false;
         if (next === undefined) return;
+        if (next.parentRunId === null) seenRootRuns.current.add(next.id);
         runLeft(store);
         runCreated(store, next.id, now());
         opSeq.current += 1;
@@ -1419,6 +1424,7 @@ export function App(props: AppProps) {
     const { start, resubmit } = prepare();
     try {
       const started = await start();
+      if (started.parentRunId === null) seenRootRuns.current.add(started.id);
       if (cancelPendingRun.current) {
         cancelPendingRun.current = false;
         backend.cancel(started.id).catch(reportError);
@@ -1436,6 +1442,7 @@ export function App(props: AppProps) {
       setReconnectingSince(undefined);
       runLeft(store);
       setBusyState(false);
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
     }
   };
 
@@ -1675,15 +1682,27 @@ export function App(props: AppProps) {
     };
   }, [store, backend, agents]);
 
+  const seenRootRuns = useRef(new Set<string>());
+  const externalWakePending = useRef(false);
   const externalWakeRunning = useRef(false);
   const wakeIdleFromInbox = useEffectEvent(async (): Promise<void> => {
-    if (busyRef.current || readingRef.current || switchingRef.current || externalWakeRunning.current) return;
+    if (busyRef.current || readingRef.current || switchingRef.current || externalWakeRunning.current) {
+      externalWakePending.current = true;
+      return;
+    }
     externalWakeRunning.current = true;
     try {
-      const runs = await backend.runs();
-      const live = runs.findLast((run) => run.parentRunId === null && !isTerminalStatus(run.status));
-      if (live === undefined || live.id === runIdRef.current || busyRef.current || readingRef.current || switchingRef.current) return;
-      await runStarted(() => ({ start: async () => live, resubmit: undefined }));
+      while (!exiting.current && !busyRef.current && !readingRef.current && !switchingRef.current) {
+        externalWakePending.current = false;
+        const runs = await backend.runs();
+        const unseen = runs.find((run) => run.parentRunId === null && !seenRootRuns.current.has(run.id));
+        if (unseen === undefined) {
+          if (!externalWakePending.current) break;
+          continue;
+        }
+        seenRootRuns.current.add(unseen.id);
+        await runStarted(() => ({ start: async () => unseen, resubmit: undefined }));
+      }
     } catch (error) {
       if (!exiting.current) reportError(error);
     } finally {
@@ -1692,6 +1711,10 @@ export function App(props: AppProps) {
   });
   const inboxChanged = useEffectEvent((): void => {
     refreshInbox().catch(reportError);
+    if (busyRef.current || readingRef.current || switchingRef.current || externalWakeRunning.current) {
+      externalWakePending.current = true;
+      return;
+    }
     void wakeIdleFromInbox();
   });
   const inboxStreamLost = useEffectEvent((error: unknown): void => reportError(error));

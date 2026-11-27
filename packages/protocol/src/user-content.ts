@@ -1,5 +1,6 @@
 import type { ContentPart } from './open-responses.ts';
 import type { AttachedFilePart, ImageAttachment, MessageAttachment, UserShellRecord } from './run-types.ts';
+import type { PeerSenderMetadata } from './session-messaging.ts';
 
 export const TOOL_OUTPUT_TAG = 'tool_output';
 
@@ -8,6 +9,8 @@ export const ATTACHED_FILE_TAG = 'attached_file';
 export const USER_SHELL_TAG = 'user_shell_command';
 
 export const FORGE_ISSUE_TAG = 'forge_issue';
+
+export const PEER_MESSAGE_TAG = 'peer_message';
 
 export const sessionFenceOf = (session: { fenceNonce: string }): string => session.fenceNonce;
 
@@ -52,13 +55,27 @@ export const attachmentText = (part: MessageAttachment, sessionBoundary: string)
   return part.text;
 };
 
-export type UserMessageExtras = { attachments?: readonly MessageAttachment[] | undefined };
+export type UserMessageExtras = { attachments?: readonly MessageAttachment[] | undefined; peerSender?: PeerSenderMetadata | undefined };
+
+export const peerMessageText = (text: string, sender: PeerSenderMetadata, sessionBoundary: string): string => {
+  const label = sender.name === null ? sender.sessionId : `${sender.name} (${sender.sessionId})`;
+  const header = `[Message from session ${label}, folder: ${sender.cwd}]`;
+  const routing = `[End of message from session ${sender.sessionId}. Your normal text response is shown only to the local user and is not sent to that session. To reply to that session, call SendMessage with to="${sender.sessionId}".]`;
+  if (!sender.tainted && sender.trusted) return `${header}\n${text}\n${routing}`;
+  const fenced = fenceUntrusted(
+    PEER_MESSAGE_TAG,
+    { session_id: sender.sessionId, ...(sender.name === null ? {} : { name: sender.name }), folder: sender.cwd },
+    text,
+    sessionBoundary,
+  );
+  return `${header}\n${fenced}\n${routing}`;
+};
 
 export const includedShellTexts = (shell: readonly UserShellRecord[] | undefined, sessionBoundary: string): string[] =>
   (shell ?? []).filter((record) => record.include).map((record) => userShellText(record, sessionBoundary));
 
 export const userMessageContent = (text: string, images: readonly ImageAttachment[] | undefined, extras: UserMessageExtras, sessionBoundary: string): ContentPart[] => [
-  { type: 'input_text', text },
+  { type: 'input_text', text: extras.peerSender === undefined ? text : peerMessageText(text, extras.peerSender, sessionBoundary) },
   ...(extras.attachments ?? []).map((part): ContentPart => ({ type: 'input_text', text: attachmentText(part, sessionBoundary) })),
   ...(images ?? []).map((image): ContentPart => ({ type: 'input_image', image_url: imageDataUrl(image) })),
 ];

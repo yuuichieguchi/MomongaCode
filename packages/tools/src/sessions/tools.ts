@@ -26,9 +26,9 @@ const formatSendResult = (result: SendSessionMessageResult): string => {
   const target = result.toName === null ? result.toSessionId : `${result.toName} (${result.toSessionId})`;
   switch (result.outcome) {
     case 'delivered':
-      return `Message delivered to ${target} (id=${result.id}).`;
+      return `Message delivered to ${target} (id=${result.id}). Any reply sent via SendMessage will arrive here automatically; end your turn if you are waiting for a reply.`;
     case 'queued':
-      return `Message queued for ${target} (id=${result.id}); it will run after the current run completes.`;
+      return `Message queued for ${target} (id=${result.id}); it will run after the current run finishes. Any reply sent via SendMessage will arrive here automatically.`;
     case 'held':
       return `Message held for approval by ${target} (messageId=${result.id})${result.reason === undefined ? '.' : `: ${result.reason}.`}`;
     case 'refused':
@@ -77,9 +77,9 @@ export const createSessionMessagingTools = ({ port, self }: SessionMessagingTool
     tier: 'optional',
     output: 'harness',
     description:
-      'Sends an asynchronous plain-text message to another live session identified by id or exact name. Returns immediately once delivered, queued, held for receiver approval, or refused; never blocks waiting for a reply. Delivery "steer" (default) injects at the receiver\'s next step boundary or wakes an idle root session. Delivery "queue" schedules a follow-up run after the current run finishes. Running subagent sessions only accept "steer".',
+      'Sends an asynchronous plain-text message to another live session identified by id or exact name. Returns immediately once delivered, queued, held for receiver approval, or refused; never blocks waiting for a reply. There is no inbox-reading or polling tool: when the other session replies with SendMessage, its reply is delivered automatically into this session (waking this session for a new turn if idle, or injecting at the next step if running). To wait for a reply, send your message and end your turn. Delivery "steer" (default) injects at the receiver\'s next step boundary or wakes an idle root session. Delivery "queue" schedules a follow-up run after the current run finishes. Running subagent sessions only accept "steer".',
     conciseDescription:
-      'Sends an async plain-text message to another live session by id or name without waiting for a reply. delivery: steer (default, wakes idle root) or queue (root only).',
+      'Sends an async plain-text message to another live session by id or name. No inbox/wait tool exists: replies via SendMessage arrive automatically (waking this session when idle); end your turn to receive a reply. delivery: steer (default) or queue (root only).',
     kind: 'other',
     sideEffect: 'read_only',
     inputSchema: {

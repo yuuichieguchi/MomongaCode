@@ -154,6 +154,7 @@ describe('peer messages store & session metadata', () => {
     const trustedText = JSON.stringify(trusted[0]);
     expect(trustedText).toContain('[Message from session alice (s-1), folder: /work/a]');
     expect(trustedText).toContain('hello peer');
+    expect(trustedText).toContain('[End of message from session s-1. Your normal text response is shown only to the local user and is not sent to that session. To reply to that session, call SendMessage with to=\\"s-1\\".]');
     expect(trustedText).not.toContain('FENCE_XYZ');
 
     const tainted = itemsOfEvent(
@@ -168,5 +169,6 @@ describe('peer messages store & session metadata', () => {
     expect(taintedText).toContain('[Message from session s-2, folder: /work/untrusted]');
     expect(taintedText).toContain('FENCE_XYZ');
     expect(taintedText).toContain('peer_message');
+    expect(taintedText).toContain('[End of message from session s-2. Your normal text response is shown only to the local user and is not sent to that session. To reply to that session, call SendMessage with to=\\"s-2\\".]');
   });
 });

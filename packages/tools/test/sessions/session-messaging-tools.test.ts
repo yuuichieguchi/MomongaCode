@@ -93,9 +93,15 @@ describe('ListSessions & SendMessage tools', () => {
     };
     const [, sendTool] = createSessionMessagingTools({ port });
     expect(sendTool?.name).toBe(SEND_MESSAGE_TOOL_NAME);
+    expect(sendTool?.description).toContain('No inbox-reading'.replace('No ', 'no '));
+    expect(sendTool?.conciseDescription).toContain('No inbox/wait tool exists');
 
-    expect(completedOutput(await sendTool!.execute({ to: 'worker', text: 'hi' }, ctx, undefined))).toContain('Message delivered to worker (sess-2) (id=m1).');
-    expect(completedOutput(await sendTool!.execute({ to: 'worker', text: 'later', delivery: 'queue' }, ctx, undefined))).toContain('Message queued for worker (sess-2)');
+    const deliveredOutput = completedOutput(await sendTool!.execute({ to: 'worker', text: 'hi' }, ctx, undefined));
+    expect(deliveredOutput).toContain('Message delivered to worker (sess-2) (id=m1).');
+    expect(deliveredOutput).toContain('arrive here automatically');
+    const queuedOutput = completedOutput(await sendTool!.execute({ to: 'worker', text: 'later', delivery: 'queue' }, ctx, undefined));
+    expect(queuedOutput).toContain('Message queued for worker (sess-2)');
+    expect(queuedOutput).toContain('arrive here automatically');
     expect(completedOutput(await sendTool!.execute({ to: 'sess-3', text: 'cross' }, ctx, undefined))).toContain('Message held for approval by sess-3 (messageId=m3): sender folder differs.');
     expect(completedOutput(await sendTool!.execute({ to: 'blocked', text: 'nope' }, ctx, undefined))).toContain('Message refused by blocked (sess-4)');
   });
