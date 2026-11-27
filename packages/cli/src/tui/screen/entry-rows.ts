@@ -12,8 +12,8 @@ import { openThoughtRows, thoughtRows } from './thought.ts';
 import type { ThoughtEntry, ThoughtWrap } from './thought.ts';
 import { runningToolText, toolBlockRows } from './tool-view.ts';
 import type { RowFacts } from './tool-view.ts';
-import { inertText, withoutTabs, wrapText } from './wrap.ts';
-import type { Row } from './wrap.ts';
+import { inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
+import type { Row, Span } from './wrap.ts';
 
 export const shown = inertText;
 
@@ -43,6 +43,97 @@ const errorLineToken = (line: string, index: number): StyleToken => {
 };
 
 const errorRows = (text: string, width: number): Row[] => text.split('\n').flatMap((line, index) => wrapText(shown(line), width, { token: errorLineToken(line, index) }));
+
+const STATUS_BADGE_TOKENS: Readonly<Record<string, StyleToken>> = {
+  '[BLOCKED]': 'success',
+  '[PROVED ]': 'success',
+  '[VALID]': 'success',
+  '[PASS]': 'success',
+  '[OK  ]': 'success',
+  '[contracted]': 'success',
+  '[REFUTED]': 'error',
+  '[LEAKED ]': 'error',
+  '[ERROR  ]': 'error',
+  '[FAIL]': 'error',
+  '[DENY]': 'error',
+  '[TAMPERED]': 'error',
+  '[tampered]': 'error',
+  '[NOTES  ]': 'warning',
+  '[SKIPPED]': 'warning',
+  '[N/A    ]': 'warning',
+  '[UNKNOWN]': 'warning',
+  '[WARN]': 'warning',
+  '[key missing]': 'warning',
+  '[plain]': 'dim',
+};
+
+const STATUS_BADGE_PATTERN = /\[(?:BLOCKED|PROVED |VALID|PASS|OK  |contracted|REFUTED|LEAKED |ERROR  |FAIL|DENY|TAMPERED|tampered|NOTES  |SKIPPED|N\/A    |UNKNOWN|WARN|key missing|plain)\]/g;
+const COMMAND_ERROR_LINE = /^(?:Refuted:|sandbox check failed\b|MODEL MISMATCH:|\/[a-z0-9-]+ (?:exited with code [1-9]\d*|stopped:|was not run:)|error:|\s*policyError:)/i;
+const COMMAND_SUCCESS_LINE = /^(?:No rule is refuted|\d+\/\d+ (?:applicable )?boundaries verified in )/;
+const COMMAND_WARNING_LINE = /^(?:Unknown:|\s*warning:)/i;
+const COMMAND_SECTION_LINE = /^(?:Outside the proof:|Commands|Keys|Mouse|Status|(?:skills|tracePolicies) \(\d+\):)$/;
+const COMMAND_TITLE_LINE = /^(?:policy verification of |sandbox check on )/;
+const KEY_VALUE_LINE = /^(\s*)(status|counterexample|replay|proves|does not prove|note|model|folder|security|run|entries|checked|usage|time per phase|Unix sockets|description|location|policy|settingsPolicy|authority|seal|taint)(:\s*)(.*)$/;
+
+const wrapLineWithSpans = (line: string, width: number, lineSpans: readonly Span[]): Row[] => {
+  const rows = wrapLine(line, width);
+  if (lineSpans.length === 0) return rows;
+  let offset = 0;
+  return rows.map((row) => {
+    const rowStart = offset;
+    const rowEnd = offset + row.text.length;
+    offset = rowEnd;
+    const mapped: Span[] = [];
+    for (const [start, end, token] of lineSpans) {
+      if (start < rowEnd && end > rowStart) {
+        mapped.push([Math.max(start, rowStart) - rowStart, Math.min(end, rowEnd) - rowStart, token]);
+      }
+    }
+    return mapped.length === 0 ? row : { ...row, spans: [...row.spans, ...mapped] };
+  });
+};
+
+const statusValueSpans = (key: string, valueStart: number, value: string): Span[] => {
+  if (value === '') return [];
+  const end = valueStart + value.length;
+  if (key === 'counterexample') return [[valueStart, end, 'error'], [valueStart, end, 'bold']];
+  if (key === 'replay') return value.startsWith('MODEL MISMATCH:') ? [[valueStart, end, 'error'], [valueStart, end, 'bold']] : [[valueStart, end, 'warning']];
+  if (key === 'status') {
+    if (/^valid\b/.test(value)) return [[valueStart, end, 'success'], [valueStart, end, 'bold']];
+    if (/^(?:tampered|key_missing)\b/.test(value)) return [[valueStart, end, 'error'], [valueStart, end, 'bold']];
+    if (/^(?:unsealed|legacy)\b/.test(value)) return [[valueStart, end, 'warning']];
+  }
+  return [];
+};
+
+const commandOutputLineRows = (line: string, width: number): Row[] => {
+  if (COMMAND_ERROR_LINE.test(line)) return wrapLineWithSpans(line, width, [[0, line.length, 'error'], [0, line.length, 'bold']]);
+  if (COMMAND_SUCCESS_LINE.test(line)) return wrapLineWithSpans(line, width, [[0, line.length, 'success'], [0, line.length, 'bold']]);
+  if (COMMAND_WARNING_LINE.test(line)) return wrapLine(line, width, { token: 'warning' });
+  if (COMMAND_SECTION_LINE.test(line)) return wrapLineWithSpans(line, width, [[0, line.length, 'accent'], [0, line.length, 'bold']]);
+  if (COMMAND_TITLE_LINE.test(line)) return wrapLine(line, width, { token: 'bold' });
+
+  const spans: Span[] = [];
+  for (const match of line.matchAll(STATUS_BADGE_PATTERN)) {
+    const token = STATUS_BADGE_TOKENS[match[0]];
+    if (token === undefined) continue;
+    const start = match.index;
+    const end = start + match[0].length;
+    spans.push([start, end, token]);
+    if (token !== 'dim') spans.push([start, end, 'bold']);
+  }
+  const kv = KEY_VALUE_LINE.exec(line);
+  if (kv !== null) {
+    const labelStart = kv[1]?.length ?? 0;
+    const labelEnd = labelStart + (kv[2]?.length ?? 0) + 1;
+    spans.push([labelStart, labelEnd, 'accent']);
+    const valueStart = labelStart + (kv[2]?.length ?? 0) + (kv[3]?.length ?? 0);
+    spans.push(...statusValueSpans(kv[2] ?? '', valueStart, kv[4] ?? ''));
+  }
+  return wrapLineWithSpans(line, width, spans);
+};
+
+const commandOutputRows = (text: string, width: number): Row[] => shown(text).split('\n').flatMap((line) => commandOutputLineRows(line, width));
 
 const ENDED: readonly ToolEntry['status'][] = ['completed', 'failed', 'unknown'];
 
@@ -93,7 +184,7 @@ export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[]
     case 'error':
       return errorRows(entry.text, width);
     case 'info':
-      return wrapText(shown(entry.text), width, { token: 'dim' });
+      return entry.tone === 'output' ? commandOutputRows(entry.text, width) : wrapText(shown(entry.text), width, { token: 'dim' });
     case 'retired':
       return [];
   }

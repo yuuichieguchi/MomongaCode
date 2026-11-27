@@ -135,6 +135,7 @@ const commandOf = (entry: ShellSlash): SlashCommand => ({
   needsSession: false,
   usage: entry.usage,
   description: entry.description,
+  ...(entry.standalone === undefined ? {} : { standalone: entry.standalone }),
   ...(entry.subcommands === undefined ? {} : { subcommands: entry.subcommands }),
   run: (args, context) => runShellCommand(entry.name, args, context),
 });

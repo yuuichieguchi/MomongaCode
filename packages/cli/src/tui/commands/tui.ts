@@ -30,6 +30,7 @@ export const tuiCommand: SlashCommand = {
   name: 'tui',
   description: 'show or switch the screen mode (fullscreen, or scrollback: the terminal\'s own history), and turn the mouse or copy on select on or off',
   usage: `[${SCREEN_MODES.join('|')}|mouse on|off|copy-on-select on|off]`,
+  standalone: true,
   subcommands: [
     ...SCREEN_MODES.map((mode) => ({ name: mode, description: `switch screen mode to ${mode}` })),
     {

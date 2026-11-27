@@ -96,6 +96,38 @@ describe('slashMenuEntries after a space', () => {
       expect(slashMenuEntries(prefix, DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toContain(expected);
     }
   });
+
+  it('requires Enter to stage subcommands for non-standalone top-level commands while allowing Enter to run standalone commands directly', () => {
+    for (const [typed, expectedComplete] of [
+      ['/sand', '/sandbox check '],
+      ['/polic', '/policy verify '],
+      ['/gate', '/gateway probe '],
+      ['/mark', '/markers ignore '],
+      ['/delegate', '/delegate '],
+      ['/auth', '/auth '],
+      ['/context', '/context '],
+    ] as const) {
+      expect(slashMenuEntries(typed, DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({
+        completeText: expectedComplete,
+        continueOnEnter: true,
+      });
+    }
+    for (const [typed, expectedComplete] of [
+      ['/auth l', '/auth logout '],
+      ['/network c', '/network check '],
+      ['/memory s', '/memory show '],
+    ] as const) {
+      expect(slashMenuEntries(typed, DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({
+        completeText: expectedComplete,
+        continueOnEnter: true,
+      });
+    }
+    for (const typed of ['/memory', '/skills', '/trace', '/mode', '/config', '/tui', '/mcp', '/rule', '/auto-mode', '/network', '/effort', '/style', '/theme'] as const) {
+      expect(slashMenuEntries(typed, DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({
+        continueOnEnter: false,
+      });
+    }
+  });
 });
 
 describe('staged slash subcommand completion in the terminal UI', () => {
@@ -157,6 +189,34 @@ describe('staged slash subcommand completion in the terminal UI', () => {
     expect(saved).toEqual([['mouse', false]]);
     await app.type('/context imp', (lines) => lines.some((line) => line.includes('› /context improve')), 'prefix filters /context improve');
     await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('> /context improve ')) && !lines.some((line) => line.includes('› /context improve')), 'Tab on leaf subcommand completes with space and closes menu');
+    app.close();
+  });
+
+  it('stages single-leaf /sandbox check and multi-subcommand /auth on Enter instead of executing invalid bare commands', async () => {
+    const place = freshPlace();
+    const ran: (readonly string[])[] = [];
+    const app = await startOnTerminal(
+      SIZE,
+      { settingsPlace: { home: place.home, projectDir: place.project } },
+      {
+        shell: {
+          run: async (argv, io) => {
+            ran.push(argv);
+            io.write('[BLOCKED] Write outside workspace (12 ms)\n');
+            return 0;
+          },
+        },
+      },
+    );
+    await app.type('/sand', (lines) => lines.some((line) => line.includes('› /sandbox ')), 'top-level /sandbox menu is shown');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('> /sandbox check ')) && !lines.some((line) => line.includes('has these subcommands')), 'Enter stages single-leaf /sandbox check without executing invalid bare /sandbox');
+    expect(ran).toEqual([]);
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('[BLOCKED] Write outside workspace')), 'second Enter executes /sandbox check');
+    expect(ran).toEqual([['sandbox', 'check']]);
+
+    await app.type('/auth', (lines) => lines.some((line) => line.includes('› /auth ')), 'top-level /auth menu is shown');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('/auth status')) && lines.some((line) => line.includes('/auth logout')), 'Enter on /auth opens subcommand menu');
+    expect(ran).toEqual([['sandbox', 'check']]);
     app.close();
   });
 });

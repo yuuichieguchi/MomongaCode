@@ -67,7 +67,15 @@ export const noCommandsMatch = (text: string): string => `No commands match "${t
 
 const labelOf = (command: SlashCommand): string => `/${command.name}${command.usage === undefined ? '' : ` ${command.usage}`}  ${command.description}`;
 
-const completedOf = (command: SlashCommand): string => `/${command.name} `;
+const requiresArg = (usage: string | undefined): boolean => usage !== undefined && usage.trimStart().startsWith('<');
+
+const completedOf = (command: SlashCommand): string => {
+  const subs = command.subcommands;
+  if (command.standalone !== true && subs?.length === 1 && (subs[0]?.subcommands?.length ?? 0) === 0) {
+    return `/${command.name} ${subs[0]!.name} `;
+  }
+  return `/${command.name} `;
+};
 
 const subcommandEntryOf = (prefix: readonly string[], subcommand: SlashSubcommand): SlashMenuEntry => {
   const full = `/${[...prefix, subcommand.name].join(' ')}`;
@@ -76,7 +84,7 @@ const subcommandEntryOf = (prefix: readonly string[], subcommand: SlashSubcomman
     label: `${full}${subcommand.usage === undefined ? '' : ` ${subcommand.usage}`}  ${subcommand.description}`,
     completeText: `${full} `,
     runText: full,
-    continueOnEnter: (subcommand.subcommands?.length ?? 0) > 0 && subcommand.standalone !== true,
+    continueOnEnter: ((subcommand.subcommands?.length ?? 0) > 0 && subcommand.standalone !== true) || requiresArg(subcommand.usage),
   };
 };
 
@@ -88,7 +96,7 @@ export const slashMenuEntries = (text: string, commands: readonly SlashCommand[]
       label: labelOf(command),
       completeText: completedOf(command),
       runText: `/${command.name}`,
-      continueOnEnter: false,
+      continueOnEnter: ((command.subcommands?.length ?? 0) > 0 && command.standalone !== true) || requiresArg(command.usage),
     }));
   }
   const spaced = WITH_SPACE.exec(text);

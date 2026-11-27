@@ -10,6 +10,7 @@ export const ruleCommand: SlashCommand = {
   name: 'rule',
   usage: '[list|add <target> <text>|retire <id>|history <id>]',
   description: 'list, add, retire or show the history of the standing rules of this folder',
+  standalone: true,
   subcommands: [
     { name: 'list', description: 'list the standing rules of this folder' },
     { name: 'add', usage: '<target> <text>', description: 'add a standing rule to this folder' },

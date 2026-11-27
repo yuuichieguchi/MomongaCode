@@ -88,6 +88,7 @@ export const styleCommand: SlashCommand = {
   name: 'style',
   description: 'choose the output style (standard, concise, or explanatory), saved or for this session only; reset restores standard',
   usage: `[${OUTPUT_STYLES.join('|')}] [${STYLE_SESSION_FLAG}] | ${STYLE_RESET_WORD}`,
+  standalone: true,
   subcommands: [
     ...OUTPUT_STYLES.map((style) => ({ name: style, description: STYLE_DESCRIPTIONS[style] })),
     { name: STYLE_RESET_WORD, description: 'remove the saved output style and restore standard' },

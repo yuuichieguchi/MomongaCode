@@ -498,6 +498,10 @@ export function App(props: AppProps) {
     append({ kind: 'info', text });
   };
 
+  const commandOutput = (text: string): void => {
+    append({ kind: 'info', text, tone: 'output' });
+  };
+
   const warningNote = (text: string): void => {
     append({ kind: 'notice', level: 'warning', text });
   };
@@ -1471,11 +1475,11 @@ export function App(props: AppProps) {
     if (parsed === undefined) return false;
     const command = slash.find(parsed.name);
     if (command === undefined) {
-      note(`unknown command /${parsed.name}; /help lists the commands`);
+      commandOutput(`unknown command /${parsed.name}; /help lists the commands`);
       return true;
     }
     if (sessionModel === undefined && command.needsSession !== false) {
-      note(NEEDS_SESSION_NOTE);
+      commandOutput(NEEDS_SESSION_NOTE);
       return true;
     }
     const ran = command.run(parsed.args, {
@@ -1493,7 +1497,7 @@ export function App(props: AppProps) {
       bypassAllowed,
       commands: slash.list(),
       backend,
-      info: note,
+      info: commandOutput,
       startRun: async (task, runOptions) => {
         if (busyRef.current) {
           setHint(taskRunningHint(keys));

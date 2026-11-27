@@ -114,6 +114,7 @@ export const skillsCommand: SlashCommand = {
   otherNames: ['skill'],
   usage: '[inspect [name] [--json]]',
   description: 'list the skill files, open one in $EDITOR, create one from a template, or inspect skill policy contracts',
+  standalone: true,
   subcommands: [
     { name: 'inspect', usage: '[name] [--json]', description: 'show skill policy contracts, security settings, and narrowing notes of this folder' },
   ],

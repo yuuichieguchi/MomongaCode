@@ -90,6 +90,7 @@ export type SlashCommand = {
   readonly description: string;
   readonly usage?: string;
   readonly subcommands?: readonly SlashSubcommand[];
+  readonly standalone?: true;
   readonly needsSession?: boolean;
   run(args: string, context: SlashContext): Promise<void>;
 };
@@ -204,6 +205,7 @@ const mode: SlashCommand = {
   name: 'mode',
   usage: `[mode] [${START_FLAG}]`,
   description: 'choose the permission mode from a list, or set it; with --start also start sessions in it',
+  standalone: true,
   subcommands: PERMISSION_MODES.map((candidate) => ({ name: candidate, description: PERMISSION_MODE_DESCRIPTIONS[candidate] })),
   run: async (args, context) => {
     const available = selectableModes(context);

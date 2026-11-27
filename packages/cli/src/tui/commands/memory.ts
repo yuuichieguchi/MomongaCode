@@ -30,6 +30,7 @@ export const memoryCommand: SlashCommand = {
   name: 'memory',
   usage: '[list|open|show <id>|delete <id>|add <text>|history <id>|review|restore <id>|promote <id> --skill <name>|verify [--json]|auto [on|off|model]]',
   description: 'list, show, add, review, restore, promote, verify or retire the memories of this folder and of all folders',
+  standalone: true,
   subcommands: [
     { name: 'list', description: 'list the memories of this folder and of all folders' },
     { name: 'open', description: 'open AGENTS.md in $EDITOR' },

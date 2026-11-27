@@ -52,7 +52,7 @@ export type Entry =
   | { kind: 'plan'; entries: readonly PlanEntry[] }
   | { kind: 'notice'; level: 'info' | 'warning' | 'error'; text: string }
   | { kind: 'error'; text: string }
-  | { kind: 'info'; text: string }
+  | { kind: 'info'; text: string; tone?: 'dim' | 'output' }
   | { kind: 'retired' };
 
 export type ToolEntry = Extract<Entry, { kind: 'tool' }>;
