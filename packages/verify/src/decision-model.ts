@@ -36,6 +36,7 @@ export type SubjectModel = {
   tool: SubjectTool;
   kind: 'path' | 'command' | 'mcp';
   domain: readonly Bool[];
+  domainNegatives: readonly Bool[];
   terms: readonly RuleTerms[];
   guard: Bool;
   planDeny: Bool;
@@ -90,7 +91,8 @@ export const createSubject = (models: DecisionModels, tool: SubjectTool, name: s
     return {
       tool,
       kind: 'command',
-      domain: [readsGoverned ? ctx.Or(commands.domain(command), dynamicRead) : commands.domain(command), ...terms.map((term) => ctx.Not(commands.optionGap(command, term.rule)))],
+      domain: [readsGoverned ? ctx.Or(commands.domain(command), dynamicRead) : commands.domain(command)],
+      domainNegatives: terms.map((term) => commands.optionGap(command, term.rule)).filter((term) => !ctx.isFalse(term)),
       terms,
       guard: no,
       planDeny: no,
@@ -123,6 +125,7 @@ export const createSubject = (models: DecisionModels, tool: SubjectTool, name: s
       tool,
       kind: 'mcp',
       domain: [smt.member(full, smt.concat(smt.text(MCP_PREFIX), server, smt.text(MCP_SEPARATOR), toolName))],
+      domainNegatives: [],
       terms,
       guard: no,
       planDeny: mode === 'plan' ? ctx.Not(readOnly) : no,
@@ -163,6 +166,7 @@ export const createSubject = (models: DecisionModels, tool: SubjectTool, name: s
     tool,
     kind: 'path',
     domain: vars.domain,
+    domainNegatives: vars.domainNegatives,
     terms,
     guard: access === 'write' ? paths.protectedWrite(vars.resolved) : no,
     planDeny: mode === 'plan' && access === 'write' ? yes : no,
@@ -177,34 +181,38 @@ export const createSubject = (models: DecisionModels, tool: SubjectTool, name: s
   };
 };
 
-export type RuleEffectCases = { cases: Bool[]; unlessDefaultAllows: boolean };
+export type RuleEffectCase = { readonly base: Bool; readonly negatives: readonly Bool[] };
+export type RuleEffectCases = { cases: RuleEffectCase[]; unlessDefaultAllows: boolean };
 
 export const ruleEffectCases = (models: DecisionModels, subject: SubjectModel, term: RuleTerms): RuleEffectCases => {
   const { smt } = models;
   const ctx = smt.ctx;
   const others = subject.terms.filter((other) => other.index !== term.index);
   const ofEffect = (effect: PermissionRule['effect']): RuleTerms[] => others.filter((other) => other.rule.effect === effect);
-  const denyPosition = anyOf(smt, ofEffect('deny').map((other) => other.position));
-  const denyIncidental = anyOf(smt, ofEffect('deny').map((other) => ctx.And(ctx.Not(other.position), other.incidental)));
-  const askMatch = anyOf(smt, ofEffect('ask').map((other) => ctx.Or(other.position, other.incidental)));
-  const allowMatch = anyOf(smt, ofEffect('allow').map((other) => other.strict));
-  const undenied = ctx.Not(denyPosition);
-  const undecided = ctx.And(undenied, ctx.Not(subject.guard), ctx.Not(subject.dynamicAsk), ctx.Not(askMatch), ctx.Not(denyIncidental));
+  const denyPositions = ofEffect('deny').map((other) => other.position);
+  const denyIncidentals = ofEffect('deny').map((other) => other.incidental);
+  const askMatches = ofEffect('ask').flatMap((other) => [other.position, other.incidental]);
+  const allowMatches = ofEffect('allow').map((other) => other.strict);
+  const guards = [subject.guard, subject.dynamicAsk];
   switch (term.rule.effect) {
     case 'allow':
-      return { cases: [ctx.And(term.strict, undecided, ctx.Not(allowMatch))], unlessDefaultAllows: true };
-    case 'deny':
-      return { cases: [ctx.And(term.position, undenied), ctx.And(ctx.Not(term.position), term.incidental, undecided)], unlessDefaultAllows: false };
+      return { cases: [{ base: term.strict, negatives: [...guards, ...denyPositions, ...denyIncidentals, ...askMatches, ...allowMatches] }], unlessDefaultAllows: true };
+    case 'deny': {
+      const cases: RuleEffectCase[] = [{ base: term.position, negatives: denyPositions }];
+      if (!ctx.isFalse(term.incidental)) cases.push({ base: term.incidental, negatives: [term.position, ...guards, ...denyPositions, ...denyIncidentals, ...askMatches] });
+      return { cases, unlessDefaultAllows: false };
+    }
     case 'ask':
-      return { cases: [ctx.And(ctx.Or(term.position, term.incidental), undecided)], unlessDefaultAllows: false };
+      return { cases: [{ base: ctx.Or(term.position, term.incidental), negatives: [...guards, ...denyPositions, ...denyIncidentals, ...askMatches] }], unlessDefaultAllows: false };
   }
 };
 
-export const outcomeOf = (models: DecisionModels, subject: SubjectModel, excluded: ReadonlySet<number> = new Set()): Outcome => {
+type OutcomeGuards = { readonly guard: Bool; readonly secret: Bool; readonly dynamicAsk: Bool; readonly defaultAllow: Bool };
+
+const outcomeFrom = (models: DecisionModels, subject: SubjectModel, live: readonly RuleTerms[], guards: OutcomeGuards): Outcome => {
   const { smt, mode } = models;
   const ctx = smt.ctx;
   const bypass = mode === 'bypassPermissions';
-  const live = subject.terms.filter((term) => !excluded.has(term.index));
   const ofEffect = (effect: PermissionRule['effect']): RuleTerms[] => live.filter((term) => term.rule.effect === effect);
 
   const denyPosition = anyOf(smt, ofEffect('deny').map((term) => term.position));
@@ -216,8 +224,8 @@ export const outcomeOf = (models: DecisionModels, subject: SubjectModel, exclude
   const denied = bypass ? ctx.Or(denyPosition, denyIncidental) : denyPosition;
   const refused = ctx.Or(denied, subject.planDeny);
   const open = ctx.Not(refused);
-  const guarded = ctx.And(open, subject.guard);
-  const afterGuard = ctx.And(open, ctx.Not(subject.guard));
+  const guarded = ctx.And(open, guards.guard);
+  const afterGuard = ctx.And(open, ctx.Not(guards.guard));
   const asked = ctx.And(afterGuard, askMatch);
   const afterAsk = ctx.And(afterGuard, ctx.Not(askMatch));
   const incidentalAsk = ctx.And(afterAsk, denyIncidental);
@@ -225,13 +233,13 @@ export const outcomeOf = (models: DecisionModels, subject: SubjectModel, exclude
   const allowedByRule = ctx.And(afterIncidental, allowMatch);
   const leftToDefault = ctx.And(afterIncidental, ctx.Not(allowMatch));
   const overridable = bypass ? ctx.And(asked, ctx.Not(governingAskMatch)) : ctx.Bool.val(false);
-  const secretDenied = ctx.And(ctx.Or(leftToDefault, overridable), subject.secret);
+  const secretDenied = ctx.And(ctx.Or(leftToDefault, overridable), guards.secret);
   const deny = ctx.Or(refused, secretDenied);
-  const allowedByDefault = ctx.And(leftToDefault, ctx.Not(subject.secret), subject.defaultAllow);
-  const askedByDefault = ctx.And(leftToDefault, ctx.Not(subject.secret), ctx.Not(subject.defaultAllow));
-  const askOverridden = ctx.And(overridable, ctx.Not(subject.secret));
+  const allowedByDefault = ctx.And(leftToDefault, ctx.Not(guards.secret), guards.defaultAllow);
+  const askedByDefault = ctx.And(leftToDefault, ctx.Not(guards.secret), ctx.Not(guards.defaultAllow));
+  const askOverridden = ctx.And(overridable, ctx.Not(guards.secret));
   const askHeld = bypass ? ctx.And(asked, governingAskMatch) : asked;
-  const dynamicAsk = ctx.And(open, subject.dynamicAsk);
+  const dynamicAsk = ctx.And(open, guards.dynamicAsk);
   const allow = ctx.And(ctx.Or(allowedByRule, allowedByDefault, askOverridden), ctx.Not(dynamicAsk));
   const ask = ctx.Or(guarded, askHeld, incidentalAsk, askedByDefault, dynamicAsk);
   return {
@@ -248,4 +256,117 @@ export const outcomeOf = (models: DecisionModels, subject: SubjectModel, exclude
     viaPaths: dynamicAsk,
     undecidedByDenyOrAsk: afterIncidental,
   };
+};
+
+export type EvaluatedOutcome = {
+  readonly deny: boolean;
+  readonly ask: boolean;
+  readonly allow: boolean;
+  readonly allowedByRule: boolean;
+  readonly allowedByDefault: boolean;
+  readonly secretDenied: boolean;
+  readonly byDefault: boolean;
+  readonly guarded: boolean;
+  readonly asked: boolean;
+  readonly incidentalAsk: boolean;
+  readonly viaPaths: boolean;
+  readonly undecidedByDenyOrAsk: boolean;
+};
+
+/**
+ * Evaluate a subject's outcome in pure JS booleans with short-circuiting so
+ * Z3 only evaluates the atomic predicates actually needed for the witness.
+ */
+export const evaluateOutcome = (
+  models: DecisionModels,
+  subject: SubjectModel,
+  evalAtom: (term: Bool) => boolean,
+  excluded: ReadonlySet<number> = new Set(),
+): EvaluatedOutcome => {
+  const bypass = models.mode === 'bypassPermissions';
+  const live = subject.terms.filter((term) => !excluded.has(term.index));
+  const ofEffect = (effect: PermissionRule['effect']): RuleTerms[] => live.filter((term) => term.rule.effect === effect);
+
+  const denyTerms = ofEffect('deny');
+  const askTerms = ofEffect('ask');
+  const allowTerms = ofEffect('allow');
+
+  let cachedDenyIncidental: boolean | undefined;
+  const getDenyIncidental = (): boolean => (cachedDenyIncidental ??= denyTerms.some((term) => !evalAtom(term.position) && evalAtom(term.incidental)));
+
+  const denyPosition = denyTerms.some((term) => evalAtom(term.position));
+  const denied = bypass ? denyPosition || getDenyIncidental() : denyPosition;
+  const refused = denied || evalAtom(subject.planDeny);
+  const open = !refused;
+  const guarded = open && evalAtom(subject.guard);
+  const afterGuard = open && !guarded;
+  const asked = afterGuard && askTerms.some((term) => evalAtom(term.position) || evalAtom(term.incidental));
+  const afterAsk = afterGuard && !asked;
+  const incidentalAsk = afterAsk && getDenyIncidental();
+  const afterIncidental = afterAsk && !incidentalAsk;
+  const allowedByRule = afterIncidental && allowTerms.some((term) => evalAtom(term.strict));
+  const leftToDefault = afterIncidental && !allowedByRule;
+  const governingAskMatch = bypass && asked && askTerms.some((term) => isGoverning(term.rule) && (evalAtom(term.position) || evalAtom(term.incidental)));
+  const overridable = bypass && asked && !governingAskMatch;
+  const secretDenied = (leftToDefault || overridable) && evalAtom(subject.secret);
+  const deny = refused || secretDenied;
+  const allowedByDefault = leftToDefault && !secretDenied && evalAtom(subject.defaultAllow);
+  const askedByDefault = leftToDefault && !secretDenied && !allowedByDefault;
+  const askOverridden = overridable && !secretDenied;
+  const askHeld = bypass ? asked && governingAskMatch : asked;
+  const dynamicAsk = open && evalAtom(subject.dynamicAsk);
+  const allow = (allowedByRule || allowedByDefault || askOverridden) && !dynamicAsk;
+  const ask = guarded || askHeld || incidentalAsk || askedByDefault || dynamicAsk;
+  return {
+    deny,
+    ask,
+    allow,
+    allowedByRule,
+    allowedByDefault,
+    secretDenied,
+    byDefault: (allowedByDefault || askedByDefault) && !dynamicAsk,
+    guarded,
+    asked,
+    incidentalAsk,
+    viaPaths: dynamicAsk,
+    undecidedByDenyOrAsk: afterIncidental,
+  };
+};
+
+export const outcomeOf = (models: DecisionModels, subject: SubjectModel, excluded: ReadonlySet<number> = new Set()): Outcome =>
+  outcomeFrom(models, subject, subject.terms.filter((term) => !excluded.has(term.index)), subject);
+
+export type TseitinOutcome = { readonly defs: readonly Bool[]; readonly terms: readonly RuleTerms[]; readonly outcome: Outcome };
+
+let tseitinId = 0;
+
+/**
+ * Bind Boolean proxy variables to each rule/guard membership expression so Z3's
+ * CDCL solver can reason propositionally before rewriting string regexes.
+ */
+export const tseitinOutcome = (models: DecisionModels, subject: SubjectModel, excluded: ReadonlySet<number> = new Set()): TseitinOutcome => {
+  const ctx = models.smt.ctx;
+  const runId = (tseitinId += 1);
+  const defs: Bool[] = [];
+  const proxy = (name: string, expr: Bool): Bool => {
+    if (ctx.isTrue(expr) || ctx.isFalse(expr)) return expr;
+    const variable = ctx.Bool.const(`ts_${runId}_${name}`);
+    defs.push(variable.eq(expr));
+    return variable;
+  };
+  const live = subject.terms
+    .filter((term) => !excluded.has(term.index))
+    .map((term): RuleTerms => {
+      const position = proxy(`p_${term.index}`, term.position);
+      const incidental = term.incidental === term.position ? position : proxy(`i_${term.index}`, term.incidental);
+      const strict = term.strict === term.position ? position : proxy(`s_${term.index}`, term.strict);
+      return { index: term.index, rule: term.rule, position, incidental, strict };
+    });
+  const guards: OutcomeGuards = {
+    guard: proxy('guard', subject.guard),
+    secret: proxy('secret', subject.secret),
+    dynamicAsk: proxy('dynamicAsk', subject.dynamicAsk),
+    defaultAllow: proxy('defaultAllow', subject.defaultAllow),
+  };
+  return { defs, terms: live, outcome: outcomeFrom(models, subject, live, guards) };
 };

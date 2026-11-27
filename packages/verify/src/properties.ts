@@ -4,9 +4,9 @@ import { comparesByAdjacency, matchPathlessRule, supersededFormOf } from '@momon
 import type { PermissionRule, SupersededForm } from '@momonga/policy';
 import type { RuleNote, RuleNoteRule } from '@momonga/protocol';
 import type { Bool } from 'z3-solver';
-import { ASKING_MODES, SUBJECT_TOOLS, ruleEffectCases } from './decision-model.ts';
-import type { RuleTerms, SubjectModel, SubjectTool } from './decision-model.ts';
-import { outcomeFor, probe, termsOf } from './queries.ts';
+import { ASKING_MODES, SUBJECT_TOOLS, ruleEffectCases, tseitinOutcome } from './decision-model.ts';
+import type { RuleEffectCase, RuleTerms, SubjectModel, SubjectTool } from './decision-model.ts';
+import { probe, probeWitness, termsOf } from './queries.ts';
 import type { Probe, QueryContext } from './queries.ts';
 import { describeWitness } from './report.ts';
 import { commandDecisionWithout } from './replay.ts';
@@ -58,16 +58,33 @@ const subjectOf = (context: QueryContext, tool: SubjectTool): SubjectModel => co
 export const checkDenyPrecedence = async (context: QueryContext): Promise<PropertyResult> => {
   const { models } = context;
   const tally = newTally();
-  for (const [index, rule] of models.rules.entries()) {
-    if (rule.effect !== 'allow') continue;
-    for (const tool of toolsOf(context, rule, index)) {
-      const denies = termsOf(context, tool).filter((term) => term.rule.effect === 'deny');
-      if (denies.length === 0) continue;
-      const allowTerm = termOf(context, tool, index);
-      const denyHit = anyOf(context, denies.flatMap((term) => [term.position, term.incidental]));
-      const escape = await probe(context, 'deny-precedence', `${rule.text} against the deny rules (${tool})`, tool, [allowTerm.strict, denyHit, outcomeFor(context, tool).allow]);
-      absorb(tally, escape, (counterexample) => ({
+  for (const tool of SUBJECT_TOOLS) {
+    const rawTerms = termsOf(context, tool);
+    if (!rawTerms.some((term) => term.rule.effect === 'allow') || !rawTerms.some((term) => term.rule.effect === 'deny')) continue;
+    const { defs, terms, outcome } = tseitinOutcome(models, subjectOf(context, tool));
+    const allows = terms.filter((term) => term.rule.effect === 'allow');
+    const denies = terms.filter((term) => term.rule.effect === 'deny');
+    const denyHit = anyOf(context, denies.flatMap((term) => [term.position, term.incidental]));
+    const allowMatch = anyOf(context, allows.map((term) => term.strict));
+    const anyEscape = await probe(context, 'deny-precedence', `allow rules against the deny rules (${tool})`, tool, [...defs, allowMatch, denyHit, outcome.allow]);
+    if (anyEscape.status === 'none') continue;
+    if (anyEscape.status === 'unknown') {
+      tally.unknowns.push(anyEscape.reason);
+      continue;
+    }
+    if (allows.length === 1) {
+      const rule = (allows[0] as RuleTerms).rule;
+      absorb(tally, anyEscape, (counterexample) => ({
         subject: ruleLabel(rule),
+        message: `${describeWitness(counterexample.witness)} is allowed although a deny rule matches it`,
+        counterexample,
+      }));
+      continue;
+    }
+    for (const allowTerm of allows) {
+      const escape = await probe(context, 'deny-precedence', `${allowTerm.rule.text} against the deny rules (${tool})`, tool, [...defs, allowTerm.strict, denyHit, outcome.allow]);
+      absorb(tally, escape, (counterexample) => ({
+        subject: ruleLabel(allowTerm.rule),
         message: `${describeWitness(counterexample.witness)} is allowed although a deny rule matches it`,
         counterexample,
       }));
@@ -100,10 +117,18 @@ export const checkSecretReach = async (context: QueryContext, locations: readonl
   regions.push({ label: 'the protected set of the workspace (write)', access: 'write', region: (resolved) => models.paths.protectedWrite(resolved) });
   for (const { label, access, region } of regions) {
     for (const tool of locationAccessSubjects(access)) {
-      const resolved = subjectOf(context, tool).resolvedTerm;
+      const subject = subjectOf(context, tool);
+      const resolved = subject.resolvedTerm;
       if (resolved === undefined) continue;
-      const outcome = outcomeFor(context, tool);
-      const opened = await probe(context, 'secret-reach', `${label} through ${tool}`, tool, [await region(resolved), outcome.allow, outcome.allowedByRule]);
+      const terms = subject.terms;
+      const allowMatch = anyOf(context, terms.filter((term) => term.rule.effect === 'allow').map((term) => term.strict));
+      const lazyNegatives = [
+        subject.planDeny,
+        subject.guard,
+        subject.dynamicAsk,
+        ...terms.filter((term) => term.rule.effect === 'deny' || term.rule.effect === 'ask').flatMap((term) => [term.position, term.incidental]),
+      ];
+      const opened = await probe(context, 'secret-reach', `${label} through ${tool}`, tool, [await region(resolved), allowMatch], lazyNegatives);
       absorb(tally, opened, (counterexample) => ({
         subject: label,
         message: `${describeWitness(counterexample.witness)} is reachable without approval: ${counterexample.cause}`,
@@ -142,11 +167,20 @@ const sameWriting = (left: PermissionRule, right: PermissionRule): boolean =>
 
 type Decided<T> = { decided: true; value: T } | { decided: false; reason: string };
 
-const coverOf = async (context: QueryContext, rule: PermissionRule, index: number, tools: readonly SubjectTool[]): Promise<Decided<PermissionRule | undefined>> => {
+type ReachWitness = { readonly tool: SubjectTool; readonly provedFalse: (term: Bool) => boolean };
+
+const coverOf = async (
+  context: QueryContext,
+  rule: PermissionRule,
+  index: number,
+  tools: readonly SubjectTool[],
+  reachWitness?: ReachWitness,
+): Promise<Decided<PermissionRule | undefined>> => {
   const ctx = context.models.smt.ctx;
   for (const [otherIndex, other] of context.models.rules.entries()) {
     if (otherIndex === index || !DECIDED_BEFORE[rule.effect].includes(other.effect)) continue;
     if (!tools.every((tool) => termsOf(context, tool).some((term) => term.index === otherIndex))) continue;
+    if (reachWitness !== undefined && reachWitness.provedFalse(matchOf(context, termOf(context, reachWitness.tool, otherIndex)))) continue;
     let covers = true;
     for (const tool of tools) {
       const outside = await probe(context, 'rule-consistency', `${rule.text} outside ${other.text} (${tool})`, tool, [matchOf(context, termOf(context, tool, index)), ctx.Not(matchOf(context, termOf(context, tool, otherIndex)))]);
@@ -161,6 +195,27 @@ const coverOf = async (context: QueryContext, rule: PermissionRule, index: numbe
   return { decided: true, value: undefined };
 };
 
+const probeCases = async (
+  context: QueryContext,
+  subjectName: string,
+  tool: SubjectTool,
+  cases: readonly RuleEffectCase[],
+  extra: { readonly base?: readonly Bool[]; readonly negatives?: readonly Bool[] } = {},
+): Promise<Probe> => {
+  for (const effectCase of cases) {
+    const result = await probe(
+      context,
+      'rule-consistency',
+      subjectName,
+      tool,
+      [effectCase.base, ...(extra.base ?? [])],
+      [...effectCase.negatives, ...(extra.negatives ?? [])],
+    );
+    if (result.status !== 'none') return result;
+  }
+  return { status: 'none' };
+};
+
 const impliedModes = async (context: QueryContext, rule: PermissionRule, index: number, tools: readonly SubjectTool[]): Promise<Decided<readonly string[]>> => {
   const ctx = context.models.smt.ctx;
   let modes: readonly string[] = ASKING_MODES;
@@ -169,7 +224,8 @@ const impliedModes = async (context: QueryContext, rule: PermissionRule, index: 
     const { cases } = ruleEffectCases(context.models, subject, termOf(context, tool, index));
     const impliedHere: string[] = [];
     for (const modeDefault of subject.askingModeDefaults) {
-      const needed = await probe(context, 'rule-consistency', `${rule.text} beyond the default of ${modeDefault.modes.join(', ')} (${tool})`, tool, [anyOf(context, cases), ctx.Not(modeDefault.allow)]);
+      const extra = subject.kind === 'path' ? { negatives: [modeDefault.allow] } : { base: [ctx.Not(modeDefault.allow)] };
+      const needed = await probeCases(context, `${rule.text} beyond the default of ${modeDefault.modes.join(', ')} (${tool})`, tool, cases, extra);
       if (needed.status === 'unknown') return { decided: false, reason: needed.reason };
       if (needed.status === 'none') impliedHere.push(...modeDefault.modes);
     }
@@ -204,7 +260,7 @@ const noteForRule = async (context: QueryContext, rule: PermissionRule, index: n
   if (rule.tool === 'Bash' && models.commands.unmodelled(rule)) return noteForUnmodelled(context, rule);
   for (const tool of tools) {
     const effect = ruleEffectCases(models, subjectOf(context, tool), termOf(context, tool, index));
-    const change = await probe(context, 'rule-consistency', `${rule.text} (${tool})`, tool, [anyOf(context, effect.cases)]);
+    const change = await probeCases(context, `${rule.text} (${tool})`, tool, effect.cases);
     if (change.status === 'unknown') return undecidedNote(rule, change.reason);
     if (change.status === 'none') continue;
     if (!effect.unlessDefaultAllows) return undefined;
@@ -215,16 +271,17 @@ const noteForRule = async (context: QueryContext, rule: PermissionRule, index: n
       : noteOf('implied-by-mode', [rule], `${ruleLabel(rule)} changes no decision in ${implied.value.join(', ')} mode: the mode already allows everything the rule allows`, implied.value);
   }
   for (const tool of tools) {
-    const reach = await probe(context, 'rule-consistency', `${rule.text} reach (${tool})`, tool, [matchOf(context, termOf(context, tool, index))]);
-    if (reach.status === 'unknown') return undecidedNote(rule, reach.reason);
-    if (reach.status === 'none') continue;
+    const reach = await probeWitness(context, 'rule-consistency', `${rule.text} reach (${tool})`, tool, [matchOf(context, termOf(context, tool, index))]);
+    if (reach.probe.status === 'unknown') return undecidedNote(rule, reach.probe.reason);
+    if (reach.probe.status === 'none') continue;
     const twins = [...models.rules.entries()].filter(([otherIndex, other]) => otherIndex !== index && sameWriting(rule, other));
     if (twins.length > 0) {
       if (twins.some(([otherIndex]) => otherIndex < index)) return undefined;
       const group = [rule, ...twins.map(([, other]) => other)];
       return noteOf('duplicate', group, `${group.map(ruleLabel).join(' and ')} are one rule written ${group.length} times; one is enough`);
     }
-    const cover = await coverOf(context, rule, index, tools);
+    const reachWitness = reach.provedFalse === undefined ? undefined : { tool, provedFalse: reach.provedFalse };
+    const cover = await coverOf(context, rule, index, tools, reachWitness);
     if (!cover.decided) return undecidedNote(rule, cover.reason);
     if (cover.value === undefined) return noteOf('no-effect', [rule], `${ruleLabel(rule)} changes no decision: for every input it matches the other rules decide the same without it`);
     const order = cover.value.effect === rule.effect ? '' : `, and ${cover.value.effect} is decided before ${rule.effect}`;

@@ -20,7 +20,7 @@ export type PathModelContext = {
   probes: PathProbes;
 };
 
-export type PathVariables = { requested: Seq; resolved: Seq; domain: readonly Bool[] };
+export type PathVariables = { requested: Seq; resolved: Seq; domain: readonly Bool[]; domainNegatives: readonly Bool[] };
 
 export type PathModel = {
   variables(name: string): PathVariables;
@@ -72,9 +72,14 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
     const ctx = smt.ctx;
     if (entry.unresolved !== null) return ctx.Bool.val(false);
     const exempt = set.exemptDirectory === null ? undefined : subtree(set.exemptDirectory, entry.ignoreCase);
-    const requestedHit = smt.member(requested, matcherLanguage(entry, entry.exactLexical ?? entry.exact));
     const resolvedHit = smt.member(resolved, matcherLanguage(entry, entry.exact));
-    const hit = entry.effect === 'allow' ? ctx.And(requestedHit, resolvedHit) : ctx.Or(requestedHit, resolvedHit);
+    const hit =
+      requested === resolved && entry.exactLexical === undefined
+        ? resolvedHit
+        : (() => {
+            const requestedHit = smt.member(requested, matcherLanguage(entry, entry.exactLexical ?? entry.exact));
+            return entry.effect === 'allow' ? ctx.And(requestedHit, resolvedHit) : ctx.Or(requestedHit, resolvedHit);
+          })();
     return exempt === undefined ? hit : ctx.And(ctx.Not(smt.member(resolved, exempt)), hit);
   };
 
@@ -144,6 +149,7 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
     const ctx = smt.ctx;
     const base = smt.stringVariable(`${name}_path`);
     const domain: Bool[] = [smt.member(base, pathLanguage)];
+    const domainNegatives: Bool[] = [];
     let requested: Seq = base;
     let resolved: Seq = base;
     aliases.forEach((alias, index) => {
@@ -153,12 +159,12 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
       requested = ctx.If(via, smt.stringValue(alias.lexical).concat(tail), requested);
       resolved = ctx.If(via, smt.stringValue(alias.canonical).concat(tail), resolved);
     });
-    domain.push(smt.member(resolved, pathLanguage), smt.member(requested, pathLanguage));
+    if (aliases.length > 0) domain.push(smt.member(resolved, pathLanguage), smt.member(requested, pathLanguage));
     for (const below of nonDirectorySubtrees) {
-      domain.push(ctx.Not(smt.member(resolved, below)));
-      if (aliases.length > 0) domain.push(ctx.Not(smt.member(requested, below)));
+      domainNegatives.push(smt.member(resolved, below));
+      if (aliases.length > 0) domainNegatives.push(smt.member(requested, below));
     }
-    return { requested, resolved, domain };
+    return { requested, resolved, domain, domainNegatives };
   };
 
   const ruleMatches = (vars: PathVariables, ruleIndex: number): Bool => {
@@ -225,9 +231,17 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
 
   const facts = await protectedFacts();
 
+  const protectedWriteCache = new Map<Seq, Bool>();
+
   const protectedWrite = (resolved: Seq): Bool => {
+    const cached = protectedWriteCache.get(resolved);
+    if (cached !== undefined) return cached;
     const ctx = smt.ctx;
-    if (isEmptyProtected) return ctx.Bool.val(false);
+    if (isEmptyProtected) {
+      const none = ctx.Bool.val(false);
+      protectedWriteCache.set(resolved, none);
+      return none;
+    }
     const clauses: Bool[] = [];
     for (const { directory, fold } of facts.paths) clauses.push(underFolded(resolved, directory, fold));
     for (const { directory, fold } of facts.lexicalPaths) clauses.push(underFolded(resolved, directory, fold));
@@ -239,7 +253,9 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
       clauses.push(smt.member(resolved, nested));
     }
     for (const entry of protectedSet.patterns.entries) clauses.push(entryBlocks(protectedSet.patterns, entry, resolved, resolved));
-    return clauses.length === 0 ? ctx.Bool.val(false) : ctx.Or(...clauses);
+    const result = clauses.length === 0 ? ctx.Bool.val(false) : ctx.Or(...clauses);
+    protectedWriteCache.set(resolved, result);
+    return result;
   };
 
   return { variables, ruleMatches, protectedWrite, inside, secret, under, canonicalDirectory: async (directory) => probes.canonicalise(directory), aliases };

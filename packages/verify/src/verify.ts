@@ -114,17 +114,20 @@ export const verifyPermissions = async (api: Z3Api, request: VerifyRequest): Pro
   const context = await buildQueryContext(api, request);
   const { mismatches } = context;
   const checks = [
-    (scoped: QueryContext) => checkDenyPrecedence(scoped),
-    (scoped: QueryContext) => checkSecretReach(scoped, secretLocations),
-    (scoped: QueryContext) => checkRuleConsistency(scoped),
-    (scoped: QueryContext) => checkBashAdmission(scoped),
+    { usesSmt: true, run: (scoped: QueryContext) => checkDenyPrecedence(scoped) },
+    { usesSmt: true, run: (scoped: QueryContext) => checkSecretReach(scoped, secretLocations) },
+    { usesSmt: true, run: (scoped: QueryContext) => checkRuleConsistency(scoped) },
+    { usesSmt: false, run: (scoped: QueryContext) => checkBashAdmission(scoped) },
   ];
   const clock = request.clock ?? systemTiming;
   const results: PropertyResult[] = [];
   const timings: RuleVerdictPhase[] = [...(request.hostPhases ?? [])];
-  for (const [index, check] of checks.entries()) {
+  let smtLeft = checks.filter((check) => check.usesSmt).length;
+  for (const check of checks) {
     const startedAt = clock.now();
-    const result = await check({ ...context, budget: context.budget.share(checks.length - index) });
+    const budget = check.usesSmt ? context.budget.share(smtLeft) : context.budget;
+    if (check.usesSmt) smtLeft -= 1;
+    const result = await check.run({ ...context, budget });
     results.push(result);
     timings.push({ phase: result.id, ms: clock.now() - startedAt });
   }

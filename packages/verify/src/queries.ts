@@ -1,8 +1,8 @@
 import type { DecisionKind } from '@momonga/policy';
 import type { SolveBudget } from './budget.ts';
 import type { Bool } from 'z3-solver';
-import { SUBJECT_TOOLS, createSubject, outcomeOf } from './decision-model.ts';
-import type { DecisionModels, Outcome, RuleTerms, SubjectModel, SubjectTool, Witness } from './decision-model.ts';
+import { SUBJECT_TOOLS, createSubject, evaluateOutcome, outcomeOf } from './decision-model.ts';
+import type { DecisionModels, EvaluatedOutcome, Outcome, RuleTerms, SubjectModel, SubjectTool, Witness } from './decision-model.ts';
 import type { SolveResult } from './smt.ts';
 import { isMismatch } from './report.ts';
 import type { Counterexample, ModelMismatch, PropertyId } from './report.ts';
@@ -27,29 +27,29 @@ export const buildSubjects = (models: DecisionModels): Map<SubjectTool, SubjectM
 
 const describeRule = (term: RuleTerms): string => `${term.rule.text} (${term.rule.origin}: ${term.rule.source})`;
 
-const kindOf = (readBool: (term: Bool) => boolean, outcome: Outcome): DecisionKind => (readBool(outcome.deny) ? 'deny' : readBool(outcome.allow) ? 'allow' : 'ask');
+const kindOf = (outcome: EvaluatedOutcome): DecisionKind => (outcome.deny ? 'deny' : outcome.allow ? 'allow' : 'ask');
 
-const causeOf = (subject: SubjectModel, outcome: Outcome, kind: DecisionKind, readBool: (term: Bool) => boolean, mode: string): string => {
+const causeOf = (subject: SubjectModel, outcome: EvaluatedOutcome, kind: DecisionKind, evalAtom: (term: Bool) => boolean, mode: string): string => {
   const matching = (effect: string, pick: (term: RuleTerms) => Bool): RuleTerms | undefined =>
-    subject.terms.find((term) => term.rule.effect === effect && readBool(pick(term)));
+    subject.terms.find((term) => term.rule.effect === effect && evalAtom(pick(term)));
   if (kind === 'deny') {
     const hit = matching('deny', (term) => term.position) ?? matching('deny', (term) => term.incidental);
     if (hit !== undefined) return `denied by ${describeRule(hit)}`;
-    return readBool(outcome.secretDenied) ? 'a secret location is denied in every permission mode' : `${mode} mode refuses this tool`;
+    return outcome.secretDenied ? 'a secret location is denied in every permission mode' : `${mode} mode refuses this tool`;
   }
   if (kind === 'allow') {
-    if (readBool(outcome.allowedByRule)) {
+    if (outcome.allowedByRule) {
       const hit = matching('allow', (term) => term.strict);
       if (hit !== undefined) return `allowed by ${describeRule(hit)}`;
     }
-    if (readBool(outcome.allowedByDefault)) return `allowed by the ${mode} mode default, no rule is involved`;
+    if (outcome.allowedByDefault) return `allowed by the ${mode} mode default, no rule is involved`;
     const asked = matching('ask', (term) => term.position);
     return asked === undefined ? `allowed in ${mode} mode` : `allowed because ${mode} mode overrides ${describeRule(asked)}`;
   }
-  if (readBool(outcome.guarded)) return 'a protected path always asks';
+  if (outcome.guarded) return 'a protected path always asks';
   const asked = matching('ask', (term) => term.position) ?? matching('ask', (term) => term.incidental);
-  if (readBool(outcome.asked) && asked !== undefined) return `asks by ${describeRule(asked)}`;
-  if (readBool(outcome.incidentalAsk)) return 'a deny rule appears only as an argument, which asks';
+  if (outcome.asked && asked !== undefined) return `asks by ${describeRule(asked)}`;
+  if (outcome.incidentalAsk) return 'a deny rule appears only as an argument, which asks';
   return `no rule decides; the ${mode} mode default asks`;
 };
 
@@ -63,16 +63,91 @@ const solveForWitness = async (
   context: QueryContext,
   subject: SubjectModel,
   constraints: readonly Bool[],
-): Promise<{ result: SolveResult; witness: Witness | undefined }> => {
-  const exclusions: Bool[] = [];
+  lazyNegatives: readonly Bool[] = [],
+): Promise<{ result: SolveResult; witness: Witness | undefined; knownFalse: ReadonlySet<Bool> }> => {
+  const ctx = context.models.smt.ctx;
+  const combined = [...subject.domainNegatives, ...lazyNegatives];
+  const constraintSet = new Set(constraints);
+  const alwaysTrue = combined.some((neg) => ctx.isTrue(neg) || constraintSet.has(neg));
+  const knownFalse = new Set<Bool>(combined.filter((neg) => ctx.isFalse(neg)));
+  const candidates = combined.filter((neg) => !ctx.isFalse(neg) && !ctx.isTrue(neg));
+  const base = alwaysTrue ? [...constraints, ctx.Bool.val(false)] : constraints;
+  const added = new Set<number>();
+  const extra: Bool[] = [];
   for (;;) {
-    const result = await solveWithinBudget(context, [...constraints, ...exclusions]);
-    if (result.status !== 'sat') return { result, witness: undefined };
+    const result = await solveWithinBudget(context, [...base, ...extra]);
+    if (result.status !== 'sat') return { result, witness: undefined, knownFalse };
+    let refined = false;
+    const roundFalse = new Set<Bool>();
+    const pendingIndices = candidates.map((_neg, index) => index).filter((index) => !added.has(index));
+    if (pendingIndices.length > 1 && result.isFalse !== undefined && result.isFalse(ctx.Or(...pendingIndices.map((index) => candidates[index] as Bool)))) {
+      for (const index of pendingIndices) roundFalse.add(candidates[index] as Bool);
+    } else {
+      for (const index of pendingIndices) {
+        const neg = candidates[index] as Bool;
+        // Only skip Not(neg) when the model strictly proved neg === false; unevaluated regexes must still be refuted.
+        const provedFalse = result.isFalse !== undefined ? result.isFalse(neg) : !result.readBool(neg);
+        if (provedFalse) {
+          roundFalse.add(neg);
+        } else {
+          added.add(index);
+          knownFalse.add(neg);
+          extra.push(ctx.Not(neg));
+          refined = true;
+        }
+      }
+    }
+    if (refined) continue;
     const witness = subject.witness(result.read, result.readBool);
     const exclusion = subject.exclusion?.(witness);
-    if (exclusion === undefined) return { result, witness };
-    exclusions.push(exclusion);
+    if (exclusion === undefined) {
+      for (const term of roundFalse) knownFalse.add(term);
+      return { result, witness, knownFalse };
+    }
+    extra.push(exclusion);
   }
+};
+
+const atomEvaluator = (context: QueryContext, result: Extract<SolveResult, { status: 'sat' }>, knownFalse: ReadonlySet<Bool>): ((term: Bool) => boolean) => {
+  const ctx = context.models.smt.ctx;
+  const cache = new Map<Bool, boolean>();
+  return (term: Bool): boolean => {
+    if (ctx.isTrue(term)) return true;
+    if (ctx.isFalse(term) || knownFalse.has(term)) return false;
+    const cached = cache.get(term);
+    if (cached !== undefined) return cached;
+    const value = result.readBool(term);
+    cache.set(term, value);
+    return value;
+  };
+};
+
+export type ProbeMatch = { readonly probe: Probe; readonly provedFalse?: (term: Bool) => boolean };
+
+const runProbe = async (
+  context: QueryContext,
+  property: PropertyId,
+  subjectName: string,
+  tool: SubjectTool,
+  constraints: readonly Bool[],
+  lazyNegatives: readonly Bool[] = [],
+  excluded: ReadonlySet<number> = new Set(),
+): Promise<ProbeMatch> => {
+  const { models, env, subjects, mismatches } = context;
+  const ctx = models.smt.ctx;
+  const subject = subjects.get(tool) as SubjectModel;
+  const { result, witness, knownFalse } = await solveForWitness(context, subject, [...subject.domain, ...constraints], lazyNegatives);
+  if (result.status === 'unsat') return { probe: { status: 'none' } };
+  if (result.status === 'unknown') return { probe: { status: 'unknown', reason: result.reason } };
+  if (witness === undefined) throw new Error('the solver found a model without a witness');
+  const evalAtom = atomEvaluator(context, result, knownFalse);
+  const outcome = evaluateOutcome(models, subject, evalAtom, excluded);
+  const predicted = kindOf(outcome);
+  const replay = await replayWitness(env, tool, witness, { kind: predicted, dependsOnDefault: outcome.byDefault, viaPaths: outcome.viaPaths });
+  const counterexample: Counterexample = { witness, predicted, cause: causeOf(subject, outcome, predicted, evalAtom, env.mode), replay };
+  if (isMismatch(replay)) mismatches.push({ property, subject: subjectName, counterexample });
+  const provedFalse = (term: Bool): boolean => ctx.isFalse(term) || knownFalse.has(term) || (result.isFalse !== undefined && result.isFalse(term));
+  return { probe: { status: 'found', counterexample }, provedFalse };
 };
 
 export const probe = async (
@@ -81,30 +156,28 @@ export const probe = async (
   subjectName: string,
   tool: SubjectTool,
   constraints: readonly Bool[],
+  lazyNegatives: readonly Bool[] = [],
   excluded: ReadonlySet<number> = new Set(),
-): Promise<Probe> => {
-  const { models, env, subjects, mismatches } = context;
-  const subject = subjects.get(tool) as SubjectModel;
-  const outcome = outcomeOf(models, subject, excluded);
-  const { result, witness } = await solveForWitness(context, subject, [...subject.domain, ...constraints]);
-  if (result.status === 'unsat') return { status: 'none' };
-  if (result.status === 'unknown') return { status: 'unknown', reason: result.reason };
-  if (witness === undefined) throw new Error('the solver found a model without a witness');
-  const predicted = kindOf(result.readBool, outcome);
-  const replay = await replayWitness(env, tool, witness, { kind: predicted, dependsOnDefault: result.readBool(outcome.byDefault), viaPaths: result.readBool(outcome.viaPaths) });
-  const counterexample: Counterexample = { witness, predicted, cause: causeOf(subject, outcome, predicted, result.readBool, env.mode), replay };
-  if (isMismatch(replay)) mismatches.push({ property, subject: subjectName, counterexample });
-  return { status: 'found', counterexample };
-};
+): Promise<Probe> => (await runProbe(context, property, subjectName, tool, constraints, lazyNegatives, excluded)).probe;
+
+export const probeWitness = (
+  context: QueryContext,
+  property: PropertyId,
+  subjectName: string,
+  tool: SubjectTool,
+  constraints: readonly Bool[],
+  lazyNegatives: readonly Bool[] = [],
+  excluded: ReadonlySet<number> = new Set(),
+): Promise<ProbeMatch> => runProbe(context, property, subjectName, tool, constraints, lazyNegatives, excluded);
 
 export const predictDecision = async (context: QueryContext, tool: SubjectTool, witness: Witness): Promise<Prediction | undefined> => {
   const subject = context.subjects.get(tool) as SubjectModel;
-  const outcome = outcomeOf(context.models, subject);
   if (subject.exclusion?.(witness) !== undefined) return undefined;
-  const result = await solveWithinBudget(context, [...subject.domain, ...subject.bind(witness)]);
+  const { result, knownFalse } = await solveForWitness(context, subject, [...subject.domain, ...subject.bind(witness)]);
   if (result.status === 'unsat') return undefined;
   if (result.status === 'unknown') throw new Error(`the solver could not evaluate the model: ${result.reason}`);
-  return { kind: kindOf(result.readBool, outcome), dependsOnDefault: result.readBool(outcome.byDefault), viaPaths: result.readBool(outcome.viaPaths) };
+  const outcome = evaluateOutcome(context.models, subject, atomEvaluator(context, result, knownFalse));
+  return { kind: kindOf(outcome), dependsOnDefault: outcome.byDefault, viaPaths: outcome.viaPaths };
 };
 
 export const termsOf = (context: QueryContext, tool: SubjectTool): readonly RuleTerms[] => (context.subjects.get(tool) as SubjectModel).terms;

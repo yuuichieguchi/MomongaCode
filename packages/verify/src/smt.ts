@@ -5,7 +5,7 @@ import type { RegexNode } from './regex-source.ts';
 export type Z3Api = Awaited<ReturnType<typeof init>>;
 
 export type SolveResult =
-  | { status: 'sat'; read: (term: Seq) => string; readBool: (term: Bool) => boolean }
+  | { status: 'sat'; read: (term: Seq) => string; readBool: (term: Bool) => boolean; isFalse?: (term: Bool) => boolean }
   | { status: 'unsat' }
   | { status: 'unknown'; reason: string };
 
@@ -92,6 +92,7 @@ export const createSmt = (api: Z3Api, alphabet: CharSet): Smt => {
         return decodeFromZ3(value.asString());
       },
       readBool: (term) => ctx.isTrue(model.eval(term, true)),
+      isFalse: (term) => ctx.isFalse(model.eval(term, true)),
     };
   };
 
