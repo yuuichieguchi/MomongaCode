@@ -220,3 +220,39 @@ describe('staged slash subcommand completion in the terminal UI', () => {
     app.close();
   });
 });
+
+describe('history recall vs. slash completion menu', () => {
+  it('walks up through /exit and back down without opening the slash menu, even under rapid key bursts, and reopens completion upon editing', async () => {
+    const place = freshPlace();
+    const ran: (readonly string[])[] = [];
+    const app = await startOnTerminal(
+      SIZE,
+      { settingsPlace: { home: place.home, projectDir: place.project }, history: ['/exit', '/sandbox check', 'plain prompt'] },
+      {
+        shell: {
+          run: async (argv, io) => {
+            ran.push(argv);
+            io.write('[BLOCKED] Write outside workspace (12 ms)\n');
+            return 0;
+          },
+        },
+      },
+    );
+    await app.type('draft note', (lines) => lines.some((line) => line.includes('> draft note')), 'draft is entered');
+    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> plain prompt')), 'first Up recalls newest history');
+    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> /sandbox check')) && !lines.some((line) => line.includes('› /sandbox')), 'second Up recalls /sandbox check without opening slash menu');
+    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> /exit')) && !lines.some((line) => line.includes('› /exit')), 'oldest Up recalls /exit without opening slash menu');
+
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> /sandbox check')), 'Down from /exit returns to /sandbox check');
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> plain prompt')), 'Down returns to plain prompt');
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> draft note')), 'Down restores original draft');
+
+    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.down}`, (lines) => lines.some((line) => line.includes('> /sandbox check')), 'rapid burst reaching /exit and stepping down lands on /sandbox check');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('[BLOCKED] Write outside workspace')), 'Enter executes recalled /sandbox check directly');
+    expect(ran).toEqual([['sandbox', 'check']]);
+
+    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.up}`, (lines) => lines.some((line) => line.includes('> /exit')), 'Up recalls oldest /exit again');
+    await app.type(KEYS.backspace, (lines) => lines.some((line) => line.includes('> /exi')) && lines.some((line) => line.includes('› /exit ')), 'editing recalled /exit opens the slash menu');
+    app.close();
+  });
+});

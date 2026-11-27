@@ -1743,7 +1743,7 @@ export function App(props: AppProps) {
 
   const imageInput = capabilities?.imageInput === true;
 
-  const slashMenu = useSlashMenu({ text: editor.text, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: rows });
+  const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: rows });
   const shellDraft = editor.shell;
   const atMenu = useAtMenu({
     editor,
@@ -1989,7 +1989,7 @@ export function App(props: AppProps) {
     prompt: prompts.promptStage(),
     detail: prompts.detailShown(panelFacts),
     shellDraft: editorRef.current.shell,
-    menuOpen: slashMenu.isOpen(editorRef.current.text) || atMenu.open,
+    menuOpen: slashMenu.isOpen(editorRef.current) || atMenu.isOpen(editorRef.current),
     agentsChosen: listFocusRef.current !== undefined && listRows().length > 0,
     fullscreen,
   });
@@ -2009,7 +2009,7 @@ export function App(props: AppProps) {
         applyAtAct(atAct);
         return;
       }
-      const menuAct = isMenuAction(menuAction) ? slashMenu.act(editorRef.current.text, menuAction) : undefined;
+      const menuAct = isMenuAction(menuAction) ? slashMenu.act(editorRef.current, menuAction) : undefined;
       if (menuAct?.kind === 'handled') return;
       if (menuAct !== undefined) placeMenuText(menuAct.text);
       if (menuAct?.kind === 'complete') return;
@@ -2363,7 +2363,7 @@ export function App(props: AppProps) {
       else backend.openUrl(url, untilNextKey(terminal.input), onFailure);
     },
     reportError,
-    keyFacts: () => ({ panelOpen: panel !== undefined || toolView.shown || inspector.shown, menuOpen: slashMenu.isOpen(editorRef.current.text) || atMenu.open, inputEmpty: editorRef.current.text === '' }),
+    keyFacts: () => ({ panelOpen: panel !== undefined || toolView.shown || inspector.shown, menuOpen: slashMenu.isOpen(editorRef.current) || atMenu.isOpen(editorRef.current), inputEmpty: editorRef.current.text === '' }),
     keys,
     a11y,
     bannerFigure: figureFits,

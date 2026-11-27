@@ -2,6 +2,7 @@ import { useReducer, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Box, Text } from 'ink';
 import type { PlanProfileView } from '@momonga/protocol';
+import type { EditorState } from '../editor.ts';
 import type { KeyTable } from '../keys/table.ts';
 import { ChoiceRow, MoreRow, spanAt, topFor } from '../select.tsx';
 import { namesOf } from '../slash.ts';
@@ -131,11 +132,13 @@ export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export const isMenuAction = (action: string | undefined): action is MenuAction => MENU_ACTIONS.some((known) => known === action);
 
+export type SlashMenuEditor = Pick<EditorState, 'text' | 'historyIndex'>;
+
 export type SlashMenu = {
   open: boolean;
-  isOpen(text: string): boolean;
+  isOpen(editor: SlashMenuEditor): boolean;
   rows: number;
-  act(text: string, action: MenuAction): SlashMenuAct | undefined;
+  act(editor: SlashMenuEditor, action: MenuAction): SlashMenuAct | undefined;
   hover(row: number, rows: number): boolean;
   press(row: number, rows: number): SlashMenuAct | undefined;
   wheel(rows: number): void;
@@ -144,7 +147,7 @@ export type SlashMenu = {
 
 type MenuState = { text: string; index: number; top: number; closed: boolean };
 
-export const useSlashMenu = (host: { text: string; commands: readonly SlashCommand[]; active: boolean; height: number }): SlashMenu => {
+export const useSlashMenu = (host: { editor: SlashMenuEditor; commands: readonly SlashCommand[]; active: boolean; height: number }): SlashMenu => {
   const held = useRef<MenuState>({ text: '', index: 0, top: 0, closed: false });
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const cap = Math.max(MENU_FLOOR_ROWS, menuRowsCap(host.height));
@@ -156,11 +159,11 @@ export const useSlashMenu = (host: { text: string; commands: readonly SlashComma
     redraw();
   };
 
-  const matchesFor = (text: string): SlashMenuEntry[] | undefined => (host.active && !stateFor(text).closed ? slashMenuEntries(text, host.commands) : undefined);
+  const matchesFor = (editor: SlashMenuEditor): SlashMenuEntry[] | undefined => (host.active && editor.historyIndex === undefined && !stateFor(editor.text).closed ? slashMenuEntries(editor.text, host.commands) : undefined);
 
-  if (held.current.text !== host.text) held.current = stateFor(host.text);
-  const shown = matchesFor(host.text);
-  const state = stateFor(host.text);
+  if (held.current.text !== host.editor.text) held.current = stateFor(host.editor.text);
+  const shown = matchesFor(host.editor);
+  const state = stateFor(host.editor.text);
 
   const commandIndexAt = (count: number, row: number, rows: number): number | undefined => {
     const span = spanAt(count, state.top, windowRows(rows));
@@ -173,19 +176,19 @@ export const useSlashMenu = (host: { text: string; commands: readonly SlashComma
 
   return {
     open: shown !== undefined,
-    isOpen: (text) => matchesFor(text) !== undefined,
+    isOpen: (editor) => matchesFor(editor) !== undefined,
     rows: shown === undefined ? 0 : Math.max(1, Math.min(shown.length, cap)),
-    act: (text, action) => {
-      const matches = matchesFor(text);
+    act: (editor, action) => {
+      const matches = matchesFor(editor);
       if (matches === undefined) return undefined;
-      const current = stateFor(text);
+      const current = stateFor(editor.text);
       const entry = matches[current.index];
       if (action === 'menu.close') {
         keep({ ...current, closed: true });
         return { kind: 'handled' };
       }
       if (action === 'menu.up' || action === 'menu.down') {
-        if (matches.length > 0) moveTo(text, (current.index + (action === 'menu.up' ? matches.length - 1 : 1)) % matches.length, matches.length);
+        if (matches.length > 0) moveTo(editor.text, (current.index + (action === 'menu.up' ? matches.length - 1 : 1)) % matches.length, matches.length);
         return { kind: 'handled' };
       }
       if (action === 'menu.complete') return entry === undefined ? { kind: 'handled' } : { kind: 'complete', text: entry.completeText };
@@ -210,7 +213,7 @@ export const useSlashMenu = (host: { text: string; commands: readonly SlashComma
     },
     view: (rows) => {
       if (shown === undefined) return null;
-      if (shown.length === 0) return <Text dimColor wrap="truncate">{noCommandsMatch(inertText(host.text))}</Text>;
+      if (shown.length === 0) return <Text dimColor wrap="truncate">{noCommandsMatch(inertText(host.editor.text))}</Text>;
       const span = spanAt(shown.length, state.top, windowRows(rows));
       return (
         <Box flexDirection="column">

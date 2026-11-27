@@ -106,6 +106,7 @@ export type AtAct = { readonly kind: 'handled' } | { readonly kind: 'place'; rea
 
 export type AtMenu = {
   open: boolean;
+  isOpen(editor: EditorState): boolean;
   rows: number;
   labels: readonly string[];
   index: number;
@@ -130,7 +131,7 @@ type Listed = { key: string; paths: readonly string[] };
 const keyOf = (token: MentionToken): string => `${token.start}:${token.query}`;
 
 export const useAtMenu = (host: AtMenuHost): AtMenu => {
-  const token = host.active ? mentionTokenAt(host.editor.text, host.editor.cursor) : undefined;
+  const token = host.active && host.editor.historyIndex === undefined ? mentionTokenAt(host.editor.text, host.editor.cursor) : undefined;
   const key = token === undefined ? undefined : keyOf(token);
   const listed = useRef<Listed | undefined>(undefined);
   const held = useRef<{ key: string | undefined; index: number; closed: string | undefined }>({ key: undefined, index: 0, closed: undefined });
@@ -164,7 +165,7 @@ export const useAtMenu = (host: AtMenuHost): AtMenu => {
   type Shown = { token: MentionToken; key: string; paths: readonly string[]; index: number; labels: readonly string[] };
 
   const shownFor = (editor: EditorState): Shown | undefined => {
-    const at = host.active ? mentionTokenAt(editor.text, editor.cursor) : undefined;
+    const at = host.active && editor.historyIndex === undefined ? mentionTokenAt(editor.text, editor.cursor) : undefined;
     if (at === undefined) return undefined;
     const atKey = keyOf(at);
     const found = listed.current;
@@ -183,13 +184,14 @@ export const useAtMenu = (host: AtMenuHost): AtMenu => {
     return path === undefined ? { kind: 'toggle' } : { kind: 'place', ...completedMention(editor.text, editor.cursor, shown.token, path) };
   };
 
-  const tokenKey = host.active ? mentionTokenAt(host.editor.text, host.editor.cursor) : undefined;
+  const tokenKey = host.active && host.editor.historyIndex === undefined ? mentionTokenAt(host.editor.text, host.editor.cursor) : undefined;
   const shownKey = tokenKey === undefined ? '' : keyOf(tokenKey);
   if (held.current.key !== shownKey) held.current = { key: shownKey, index: 0, closed: undefined };
   const shown = shownFor(host.editor);
 
   return {
     open: shown !== undefined,
+    isOpen: (editor) => shownFor(editor) !== undefined,
     rows: shown === undefined ? 0 : shown.labels.length,
     labels: shown === undefined ? [] : shown.labels,
     index: shown === undefined ? 0 : shown.index,

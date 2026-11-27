@@ -208,6 +208,35 @@ describe('@ attach (design 5.8)', () => {
     expect(backend.started).toEqual([{ text: '@READ' }]);
     app.unmount();
   });
+
+  it('does not open the @ list when browsing history even with warm candidates, and opens it once edited', async () => {
+    const { app } = await ready({ history: ['older prompt', 'see @ap'] });
+    await type(app, 'see @ap', '> see @ap');
+    await untilFrame(app, '@src/app.tsx');
+    app.stdin.write(KEYS.escape);
+    await untilFrame(app, (now) => !now.includes(SWITCH_ON));
+    app.stdin.write(KEYS.ctrlC);
+    await untilFrame(app, (now) => inputLines(now)[0] === '>');
+
+    app.stdin.write(KEYS.up);
+    const recalledMention = await untilFrame(app, (now) => inputLines(now)[0] === '> see @ap');
+    expect(recalledMention).not.toContain(SWITCH_ON);
+
+    app.stdin.write(KEYS.up);
+    await untilFrame(app, (now) => inputLines(now)[0] === '> older prompt');
+
+    app.stdin.write(KEYS.down);
+    const backToMention = await untilFrame(app, (now) => inputLines(now)[0] === '> see @ap');
+    expect(backToMention).not.toContain(SWITCH_ON);
+
+    app.stdin.write(KEYS.down);
+    await untilFrame(app, (now) => inputLines(now)[0] === '>');
+
+    app.stdin.write(`${KEYS.up}${KEYS.backspace}`);
+    const edited = await untilFrame(app, (now) => inputLines(now)[0] === '> see @a' && now.includes('@src/app.tsx'));
+    expect(edited).toContain(SWITCH_ON);
+    app.unmount();
+  });
 });
 
 describe('image paste (design 5.7)', () => {
