@@ -47,26 +47,36 @@ const completedOutput = (res: ToolResult | ToolPending): string => {
 };
 
 describe('ListSessions & SendMessage tools', () => {
-  it('lists visible live sessions including inbound=refuse', async () => {
+  it('lists visible live sessions including inbound=refuse and clarifies self-exclusion', async () => {
     const port: SessionMessagingToolPort = {
       listActive: async () => sampleSessions,
       send: async () => {
         throw new Error('unused');
       },
     };
-    const [listTool] = createSessionMessagingTools({ port });
+    const [listTool] = createSessionMessagingTools({ port, self: { id: 'sess-1', name: 'lead' } });
     expect(listTool?.name).toBe(LIST_SESSIONS_TOOL_NAME);
+    expect(listTool?.description).toContain('excluding this session');
+    expect(listTool?.conciseDescription).toContain('excluding this session');
 
     const output = completedOutput(await listTool!.execute({}, ctx, undefined));
+    expect(output.startsWith('Other live sessions (excluding this session id=sess-1, name=lead):\n')).toBe(true);
     expect(output).toContain('id=sess-2');
     expect(output).toContain('name=worker');
     expect(output).toContain('id=sess-3');
     expect(output).toContain('inbound=refuse');
 
     const emptyPort: SessionMessagingToolPort = { listActive: async () => [], send: port.send };
-    const [emptyListTool] = createSessionMessagingTools({ port: emptyPort });
-    const emptyOutput = completedOutput(await emptyListTool!.execute({}, ctx, undefined));
-    expect(emptyOutput).toContain('No other live sessions');
+    const [emptyWithSelf] = createSessionMessagingTools({ port: emptyPort, self: { id: 'sess-1', name: null } });
+    expect(completedOutput(await emptyWithSelf!.execute({}, ctx, undefined))).toBe(
+      'No other live sessions are currently open (this session: id=sess-1, name=(unnamed)).',
+    );
+
+    const [withoutSelf] = createSessionMessagingTools({ port });
+    expect(completedOutput(await withoutSelf!.execute({}, ctx, undefined)).startsWith('Other live sessions (excluding this session):\n')).toBe(true);
+
+    const [emptyWithoutSelf] = createSessionMessagingTools({ port: emptyPort });
+    expect(completedOutput(await emptyWithoutSelf!.execute({}, ctx, undefined))).toBe('No other live sessions are currently open.');
   });
 
   it('sends async messages and formats delivered, queued, held, and refused outcomes', async () => {

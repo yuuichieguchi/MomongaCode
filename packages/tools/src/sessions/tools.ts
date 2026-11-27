@@ -8,10 +8,13 @@ import {
   SEND_MESSAGE_TOOL_NAME,
   SESSION_MESSAGING_TOOL_TIMEOUT_MS,
 } from './constants.ts';
-import type { SessionMessagingToolsOptions } from './port.ts';
+import type { SessionMessagingSelf, SessionMessagingToolsOptions } from './port.ts';
 
 type ListInput = Record<string, never>;
 type SendInput = { to: string; text: string; delivery?: InboxDelivery };
+
+const formatSelfLabel = (self: SessionMessagingSelf): string =>
+  `id=${self.id}, name=${self.name === null ? '(unnamed)' : self.name}`;
 
 const formatActiveSession = (session: ActiveSessionView): string => {
   const label = session.name === null ? '(unnamed)' : session.name;
@@ -33,15 +36,15 @@ const formatSendResult = (result: SendSessionMessageResult): string => {
   }
 };
 
-export const createSessionMessagingTools = ({ port }: SessionMessagingToolsOptions): AnyTool[] => {
+export const createSessionMessagingTools = ({ port, self }: SessionMessagingToolsOptions): AnyTool[] => {
   const listSessions = defineTool<ListInput>({
     name: LIST_SESSIONS_TOOL_NAME,
     tier: 'optional',
     output: 'harness',
     description:
-      'Lists all currently live sessions visible to this session, including other active root sessions and live subagent sessions in the same root session tree (never subagents of other root sessions). Shows session id, optional name, state, relation (peer, child, parent, sibling), inbound policy (including sessions set to refuse), permissionMode, cwd, and summary.',
+      'Lists all other currently live sessions visible to this session (excluding this session itself), including other active root sessions and live subagent sessions in the same root session tree (never subagents of other root sessions). Shows session id, optional name, state, relation (peer, child, parent, sibling), inbound policy (including sessions set to refuse), permissionMode, cwd, and summary.',
     conciseDescription:
-      'Lists live visible sessions (root peers and own live subagents) with id, name, state, relation, inbound policy, permissionMode, cwd, and summary.',
+      'Lists other live visible sessions (excluding this session: root peers and own live subagents) with id, name, state, relation, inbound policy, permissionMode, cwd, and summary.',
     kind: 'other',
     sideEffect: 'read_only',
     inputSchema: {
@@ -54,8 +57,18 @@ export const createSessionMessagingTools = ({ port }: SessionMessagingToolsOptio
     subject: () => ({ kind: 'none', tool: LIST_SESSIONS_TOOL_NAME }),
     execute: async (_input, ctx) => {
       const sessions = await port.listActive(ctx.signal);
-      if (sessions.length === 0) return { status: 'completed', output: 'No other live sessions are currently open.' };
-      return { status: 'completed', output: sessions.map(formatActiveSession).join('\n') };
+      if (sessions.length === 0) {
+        const output =
+          self === undefined
+            ? 'No other live sessions are currently open.'
+            : `No other live sessions are currently open (this session: ${formatSelfLabel(self)}).`;
+        return { status: 'completed', output };
+      }
+      const header =
+        self === undefined
+          ? 'Other live sessions (excluding this session):'
+          : `Other live sessions (excluding this session ${formatSelfLabel(self)}):`;
+      return { status: 'completed', output: `${header}\n${sessions.map(formatActiveSession).join('\n')}` };
     },
   });
 

@@ -18,6 +18,6 @@ export const createSessionMessagingPort = (service: SessionMessagingService): Se
           signal,
         }),
     };
-    return { tools: createSessionMessagingTools({ port }) };
+    return { tools: createSessionMessagingTools({ port, self: { id: session.id, name: session.name } }) };
   },
 });

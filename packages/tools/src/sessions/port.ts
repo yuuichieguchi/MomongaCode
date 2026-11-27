@@ -11,6 +11,12 @@ export type SessionMessagingToolPort = {
   send(input: SessionMessagingToolSendInput, signal: AbortSignal): Promise<SendSessionMessageResult>;
 };
 
+export type SessionMessagingSelf = {
+  id: string;
+  name: string | null;
+};
+
 export type SessionMessagingToolsOptions = {
   port: SessionMessagingToolPort;
+  self?: SessionMessagingSelf;
 };
