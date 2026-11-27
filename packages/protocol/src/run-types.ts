@@ -5,6 +5,7 @@ import type { HookExecution, HookStart } from './hooks.ts';
 import type { PrefixEvent } from './prefix-events.ts';
 import type { FallbackNotice } from './fallback-cause.ts';
 import type { LoadedMemory } from './memory.ts';
+import type { PeerSenderMetadata, SessionInboundPolicy } from './session-messaging.ts';
 import type { Stored } from './stored-value.ts';
 import type { Surface } from './vocabulary.ts';
 import type { CompactionInputItem, InputItem, MessageInputItem } from './open-responses.ts';
@@ -265,7 +266,7 @@ export type InheritedCopyPayload = {
 };
 
 export type RunEventPayload =
-  | { type: 'user.message'; text: string; images?: ImageAttachment[]; source?: InboxDelivery; attachments?: MessageAttachment[]; shell?: UserShellRecord[] }
+  | { type: 'user.message'; text: string; images?: ImageAttachment[]; source?: InboxDelivery; attachments?: MessageAttachment[]; shell?: UserShellRecord[]; peerSender?: PeerSenderMetadata }
   | { type: 'run.started'; attempt: number; now: number; pins: Record<string, unknown>; mode?: PermissionMode }
   | { type: 'attempt.failed'; attempt: number; code: string; retryAt: number; limit: number }
   | { type: 'attempt.lost'; lastLiveAt: number }
@@ -464,7 +465,10 @@ export type SessionEventPayload =
   | { type: 'model.changed'; model: string; previousModel: string }
   | { type: 'inbox.changed'; pending: InboxChangeRow[] }
   | ({ type: 'user_shell' } & UserShellRecord)
-  | { type: 'memory.judged'; memoryId: string };
+  | { type: 'memory.judged'; memoryId: string }
+  | { type: 'peer.message.held'; messageId: string; fromSessionId: string; fromName: string | null; fromCwd: string; preview: string; reason: string }
+  | { type: 'peer.message.resolved'; messageId: string; decision: 'accept' | 'reject' }
+  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null };
 
 export type SessionEvent = SessionEventPayload & { id: number; sessionId: string; createdAt: number };
 

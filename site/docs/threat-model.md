@@ -99,7 +99,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 
 **Routes requiring this capability:**
 
-- `POST /v1/sessions`, `PATCH /v1/sessions/:id`
+- `POST /v1/sessions`, `PATCH /v1/sessions/:id`, `POST /v1/sessions/messages`, `POST /v1/sessions/:id/messages/:messageId/resolve`
 - `POST /v1/sessions/:id/inspector/context/exclude`, `POST /v1/sessions/:id/inspector/memory/control`
 - `POST /v1/approvals/:id`
 - `POST /v1/sessions/:id/user-shell`, `DELETE /v1/sessions/:id/user-shell`

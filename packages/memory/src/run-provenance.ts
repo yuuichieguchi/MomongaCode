@@ -4,6 +4,7 @@ import { callInputTracker } from '@momonga/protocol';
 import type { MemoryAuthority, RunEvent, TaintSource } from '@momonga/protocol';
 
 export const RUN_PROVENANCE_EVENT_TYPES = [
+  'user.message',
   'model.responded',
   'tool.call',
   'tool.completed',
@@ -112,6 +113,13 @@ export const createRunProvenanceFold = ({
   const add = (event: RunEvent): void => {
     inputs.observe(event);
     switch (event.type) {
+      case 'user.message': {
+        const sender = event.peerSender;
+        if (sender !== undefined && (sender.tainted || !sender.trusted || (project !== null && sender.cwd !== project))) {
+          taint('peer_message', `peer_message (${sender.sessionId})`);
+        }
+        return;
+      }
       case 'tool.call':
         calls.set(event.callId, { name: event.name, input: inputs.inputOf(event) });
         return;

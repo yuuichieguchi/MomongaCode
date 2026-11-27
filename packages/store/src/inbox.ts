@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson } from '@momonga/foundation';
 import type { Clock } from '@momonga/foundation';
 import { IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_STATES, MEMORY_ORIGINS, TERMINAL_STATUSES, base64ByteLength } from '@momonga/protocol';
-import type { ImageAttachment, InboxChangeRow, MessageAttachment, InboxDelivery, InboxRowView, InboxState, Mandate, MemoryOrigin, Stored } from '@momonga/protocol';
+import type { ImageAttachment, InboxChangeRow, MessageAttachment, InboxDelivery, InboxRowView, InboxState, Mandate, MemoryOrigin, PeerSenderMetadata, Stored } from '@momonga/protocol';
 import type { DecodeContext } from './decode-context.ts';
 import { corrupt, isRecord, readerFor, storedOneOf } from './rows.ts';
 import type { Row } from './rows.ts';
@@ -60,6 +60,29 @@ const queuedOf = (context: DecodeContext, identity: string, reader: ReturnType<t
   return { terms: termsOf(identity, reader.json('run_terms_json')), origin: stored };
 };
 
+const peerSenderOf = (identity: string, value: unknown): PeerSenderMetadata | undefined => {
+  if (value === null) return undefined;
+  if (!isRecord(value)) throw corrupt(TABLE, identity, 'peer_sender_json must be an object');
+  if (
+    typeof value['sessionId'] !== 'string' ||
+    !(value['name'] === null || typeof value['name'] === 'string') ||
+    typeof value['cwd'] !== 'string' ||
+    typeof value['tainted'] !== 'boolean' ||
+    typeof value['trusted'] !== 'boolean' ||
+    (value['runId'] !== undefined && typeof value['runId'] !== 'string')
+  ) {
+    throw corrupt(TABLE, identity, 'peer_sender_json has invalid PeerSenderMetadata fields');
+  }
+  return {
+    sessionId: value['sessionId'],
+    name: value['name'],
+    cwd: value['cwd'],
+    ...(value['runId'] === undefined ? {} : { runId: value['runId'] }),
+    tainted: value['tainted'],
+    trusted: value['trusted'],
+  };
+};
+
 const decodeRow = (row: Row, context: DecodeContext): InboxRow => {
   const identity = String(row['id']);
   const reader = readerFor(TABLE, identity, row);
@@ -67,6 +90,7 @@ const decodeRow = (row: Row, context: DecodeContext): InboxRow => {
   if (!Array.isArray(attachments)) throw corrupt(TABLE, identity, 'attachments must be a list');
   const mentioned = reader.json('mention_attachments');
   if (!Array.isArray(mentioned)) throw corrupt(TABLE, identity, 'mention_attachments must be a list');
+  const peerSender = peerSenderOf(identity, reader.nullableJson('peer_sender_json'));
   return {
     id: reader.string('id'),
     sessionId: reader.string('session_id'),
@@ -74,6 +98,7 @@ const decodeRow = (row: Row, context: DecodeContext): InboxRow => {
     text: reader.string('text'),
     ...(attachments.length === 0 ? {} : { images: attachments.map((entry) => imageOf(identity, entry)) }),
     ...(mentioned.length === 0 ? {} : { attachments: mentioned.map((entry) => mentionAttachmentOf(identity, entry)) }),
+    ...(peerSender === undefined ? {} : { peerSender }),
     seq: reader.number('seq'),
     state: storedOneOf(context, TABLE, identity, 'state', INBOX_STATES, reader.string('state')),
     createdAt: reader.number('created_at'),
@@ -83,14 +108,14 @@ const decodeRow = (row: Row, context: DecodeContext): InboxRow => {
 };
 
 export const inboxRowView = (row: InboxRow): InboxRowView => {
-  const { images, attachments: _attachments, queued: _queued, ...rest } = row;
+  const { images, attachments: _attachments, queued: _queued, peerSender: _peerSender, ...rest } = row;
   return { ...rest, ...(images === undefined ? {} : { images: images.map((image) => ({ mediaType: image.mediaType, byteLength: base64ByteLength(image.data) })) }) };
 };
 
 export const inboxChangeRow = ({ id, delivery, state, seq }: InboxRow): InboxChangeRow => ({ id, delivery, state, seq });
 
 export type InboxTable = {
-  insert(input: { id: string; sessionId: string; delivery: InboxDelivery; text: string; images: readonly ImageAttachment[] | undefined; attachments: readonly MessageAttachment[] | undefined; terms: QueuedRunTerms; origin: MemoryOrigin }): InboxRow;
+  insert(input: { id: string; sessionId: string; delivery: InboxDelivery; text: string; images: readonly ImageAttachment[] | undefined; attachments: readonly MessageAttachment[] | undefined; peerSender?: PeerSenderMetadata; terms: QueuedRunTerms; origin: MemoryOrigin }): InboxRow;
   get(id: string): InboxRow | undefined;
   pending(sessionId: string): InboxRow[];
   pendingCount(sessionId: string): number;
@@ -106,8 +131,8 @@ export const createInboxTable = (db: DatabaseSync, clock: Clock, context: Decode
   const sql = {
     nextSeq: db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM ${TABLE} WHERE session_id = :sessionId`),
     insert: db.prepare(
-      `INSERT INTO ${TABLE} (id, session_id, delivery, text, attachments, mention_attachments, seq, state, created_at, settled_at, run_terms_json, origin)
-       VALUES (:id, :sessionId, :delivery, :text, :attachments, :mentioned, :seq, 'pending', :createdAt, NULL, :terms, :origin)`,
+      `INSERT INTO ${TABLE} (id, session_id, delivery, text, attachments, mention_attachments, peer_sender_json, seq, state, created_at, settled_at, run_terms_json, origin)
+       VALUES (:id, :sessionId, :delivery, :text, :attachments, :mentioned, :peerSender, :seq, 'pending', :createdAt, NULL, :terms, :origin)`,
     ),
     byId: db.prepare(`SELECT * FROM ${TABLE} WHERE id = :id`),
     pending: db.prepare(`SELECT * FROM ${TABLE} WHERE session_id = :sessionId AND state = 'pending' ORDER BY seq`),
@@ -142,6 +167,7 @@ export const createInboxTable = (db: DatabaseSync, clock: Clock, context: Decode
         text: input.text,
         attachments: canonicalJson(input.images ?? []),
         mentioned: canonicalJson(input.attachments ?? []),
+        peerSender: input.peerSender === undefined ? null : canonicalJson(input.peerSender),
         seq: numberOf(sql.nextSeq.get({ sessionId: input.sessionId }), input.sessionId, 'next'),
         createdAt: clock.now(),
         terms: canonicalJson(input.terms),

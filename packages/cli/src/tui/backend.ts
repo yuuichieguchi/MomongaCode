@@ -6,7 +6,7 @@ import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
 import { isOpaqueEvent } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, TrustItemsView } from '@momonga/protocol';
-import type { AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PermissionMode, RuleAddResponse, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
+import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
@@ -95,6 +95,12 @@ export type TuiBackend = {
   setModel(model: string, effort?: ReasoningEffort): Promise<SessionView>;
   setEffort(effort: ReasoningEffort | null): Promise<SessionView>;
   setOutputStyle?(outputStyle: OutputStyle | null): Promise<SessionView>;
+  activeSessions?(): Promise<ActiveSessionView[]>;
+  sendSessionMessage?(to: string, text: string, delivery?: InboxDelivery): Promise<SendSessionMessageResult>;
+  peerMessages?(state?: PeerMessageState): Promise<PeerMessageView[]>;
+  resolvePeerMessage?(messageId: string, decision: PeerMessageDecision): Promise<PeerMessageView>;
+  renameSession?(name: string | null): Promise<SessionView>;
+  setSessionInbound?(inbound: SessionInboundPolicy | null): Promise<SessionView>;
   startRun(text: string, options?: StartRunOptions): Promise<RunView>;
   compact(instructions?: string): Promise<RunView>;
   follow(runId: string, handlers: FollowHandlers): Promise<RunView>;
@@ -332,6 +338,12 @@ export const createTuiBackend = (
       session = await runtime().setOutputStyle(current().id, outputStyle);
       return session;
     },
+    activeSessions: () => runtime().activeSessions({ callerSessionId: current().id }),
+    sendSessionMessage: (to, text, delivery) => runtime().sendSessionMessage({ to, text, ...(delivery === undefined ? {} : { delivery }), fromSessionId: current().id }),
+    peerMessages: (state) => runtime().peerMessages(current().id, state),
+    resolvePeerMessage: (messageId, decision) => runtime().resolvePeerMessage(current().id, messageId, decision),
+    renameSession: async (name) => adopt(await runtime().renameSession(current().id, name)),
+    setSessionInbound: async (inbound) => adopt(await runtime().setSessionInbound(current().id, inbound)),
     startRun: async (text, runOptions = {}) => (await runtime().createRun(current().id, text, { history: 'inherit', ...runBoundsOf(options), ...runOptions })).run,
     compact: (instructions) => runtime().compact(current().id, instructions),
     follow: async (runId, handlers) =>
@@ -370,7 +382,17 @@ export const createTuiBackend = (
           onOpen: handlers.opened,
           onEvent: (frame) => {
             if (frame.data.type === 'inbox.changed') handlers.changed();
-            if (!isOpaqueEvent(frame.data) && frame.data.type === 'memory.judged') handlers.memoryJudged(frame.data.memoryId);
+            if (!isOpaqueEvent(frame.data)) {
+              if (frame.data.type === 'memory.judged') handlers.memoryJudged(frame.data.memoryId);
+              else if (frame.data.type === 'peer.message.held') handlers.peerMessageHeld?.(frame.data);
+              else if (frame.data.type === 'peer.message.resolved') handlers.peerMessageResolved?.(frame.data.messageId, frame.data.decision);
+              else if (frame.data.type === 'session.updated') {
+                handlers.sessionUpdated?.({
+                  ...(frame.data.name === undefined ? {} : { name: frame.data.name }),
+                  ...(frame.data.inbound === undefined ? {} : { inbound: frame.data.inbound }),
+                });
+              }
+            }
           },
           onDaemonStopping: () => undefined,
           signal,

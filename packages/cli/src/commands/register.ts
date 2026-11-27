@@ -3,8 +3,8 @@ import { InvalidArgumentError, Option } from 'commander';
 import { DEFAULT_DATASET_SEED, GATE_NAMES, MAX_DATASET_SEED } from '@momonga/eval';
 import { GROUP_KEYS, RUN_GROUP_KEYS } from '@momonga/reliability';
 import type { GroupKey, RunGroupKey } from '@momonga/reliability';
-import { GOVERNING_KINDS, MEMORY_KINDS, MEMORY_SCOPES, PERMISSION_MODES, REVIEW_LABELS, REVIEW_SAMPLE_SIZE } from '@momonga/protocol';
-import type { GoverningEnforcement, GoverningKind, MemoryKind, MemoryScope, PermissionMode } from '@momonga/protocol';
+import { GOVERNING_KINDS, INBOX_DELIVERIES, MEMORY_KINDS, MEMORY_SCOPES, PEER_MESSAGE_STATES, PERMISSION_MODES, REVIEW_LABELS, REVIEW_SAMPLE_SIZE, SESSION_INBOUND_POLICIES } from '@momonga/protocol';
+import type { GoverningEnforcement, GoverningKind, InboxDelivery, MemoryKind, MemoryScope, PeerMessageState, PermissionMode } from '@momonga/protocol';
 import { pathsOf } from '../paths.ts';
 import { POLICY_FILE_FORMATS } from '../ports.ts';
 import type { PolicyFileFormat } from '../ports.ts';
@@ -35,6 +35,7 @@ import { showStatus } from './runs.ts';
 import { projectCheckClear, projectCheckSet, projectCheckShow } from './project-check.ts';
 import { secretSet } from './secret.ts';
 import { TRUST_DECISIONS, trustFolder } from './trust.ts';
+import { sessionsApprove, sessionsInbound, sessionsList, sessionsMessages, sessionsReject, sessionsRename, sessionsSend } from './sessions.ts';
 import { exitOfMeasurement } from '../measurement-exit.ts';
 
 export type CommandGroup = (program: Command, deps: ProgramDeps) => void;
@@ -825,7 +826,88 @@ const registerSkill: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const registerSessions: CommandGroup = (program, deps) => {
+  const sessions = program.command('sessions').description('list live sessions, send messages between sessions, and approve held messages');
+  sessions
+    .command('list')
+    .description('list live sessions, including sessions that refuse incoming messages')
+    .option('--from <session-id>', 'show relations and own subagents from this session')
+    .option('--include-self', 'include --from session itself')
+    .option('--json', 'print the sessions as JSON')
+    .action(async (options: { from?: string; includeSelf?: true; json?: true }) => {
+      deps.complete(
+        await sessionsList(deps.ports, await pathsOf(deps.ports), {
+          ...(options.from === undefined ? {} : { from: options.from }),
+          ...(options.includeSelf === true ? { includeSelf: true } : {}),
+          json: options.json === true,
+        }),
+      );
+    });
+  sessions
+    .command('send <session> <text...>')
+    .description('send an asynchronous plain-text message to a live session by id or name')
+    .addOption(new Option('--delivery <mode>', 'delivery timing').choices(INBOX_DELIVERIES))
+    .option('--from <session-id>', 'attribute the message to this sender session')
+    .option('--json', 'print the result as JSON')
+    .action(async (session: string, text: string[], options: { delivery?: InboxDelivery; from?: string; json?: true }) => {
+      deps.complete(
+        await sessionsSend(deps.ports, await pathsOf(deps.ports), session, text.join(' '), {
+          ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
+          ...(options.from === undefined ? {} : { from: options.from }),
+          json: options.json === true,
+        }),
+      );
+    });
+  sessions
+    .command('inbound <session-id> <policy>')
+    .description(`set the inbound message policy of a session (${[...SESSION_INBOUND_POLICIES, 'default'].join(', ')})`)
+    .option('--json', 'print the session as JSON')
+    .action(async (sessionId: string, policy: string, options: { json?: true }) => {
+      deps.complete(await sessionsInbound(deps.ports, await pathsOf(deps.ports), sessionId, policy, options.json === true));
+    });
+  sessions
+    .command('rename <session-id> [name...]')
+    .description('set or clear the label name of a session')
+    .option('--clear', 'clear the session name')
+    .option('--json', 'print the session as JSON')
+    .action(async (sessionId: string, name: string[], options: { clear?: true; json?: true }) => {
+      deps.complete(
+        await sessionsRename(deps.ports, await pathsOf(deps.ports), sessionId, name.join(' '), {
+          clear: options.clear === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  sessions
+    .command('messages <session-id>')
+    .description('list held and settled incoming messages of a session')
+    .addOption(new Option('--state <state>', 'filter by message state').choices(PEER_MESSAGE_STATES))
+    .option('--json', 'print the messages as JSON')
+    .action(async (sessionId: string, options: { state?: PeerMessageState; json?: true }) => {
+      deps.complete(
+        await sessionsMessages(deps.ports, await pathsOf(deps.ports), sessionId, {
+          ...(options.state === undefined ? {} : { state: options.state }),
+          json: options.json === true,
+        }),
+      );
+    });
+  sessions
+    .command('approve <session-id> <message-id>')
+    .description('approve a held message and deliver it into the receiving session')
+    .option('--json', 'print the message as JSON')
+    .action(async (sessionId: string, messageId: string, options: { json?: true }) => {
+      deps.complete(await sessionsApprove(deps.ports, await pathsOf(deps.ports), sessionId, messageId, options.json === true));
+    });
+  sessions
+    .command('reject <session-id> <message-id>')
+    .description('reject a held message')
+    .option('--json', 'print the message as JSON')
+    .action(async (sessionId: string, messageId: string, options: { json?: true }) => {
+      deps.complete(await sessionsReject(deps.ports, await pathsOf(deps.ports), sessionId, messageId, options.json === true));
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

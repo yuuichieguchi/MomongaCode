@@ -1,7 +1,16 @@
-import { COMPACT_AT_PERCENT, OUTPUT_FORMATTERS } from '@momonga/protocol';
-import type { OutputFormatterName } from '@momonga/protocol';
+import { COMPACT_AT_PERCENT, DEFAULT_SESSION_INBOUND_POLICY, OUTPUT_FORMATTERS } from '@momonga/protocol';
+import type { OutputFormatterName, SessionInboundPolicy } from '@momonga/protocol';
 import type { AcceptedCheck } from './declared-checks.ts';
-import type { BashOnTimeout, ContextSettings, MemorySettings, RipgrepSetting, ToolsSettings, VerificationSettings } from './settings.ts';
+import type { BashOnTimeout, ContextSettings, MemorySettings, RipgrepSetting, SessionsSettings, ToolsSettings, VerificationSettings } from './settings.ts';
+
+export type ResolvedSessionsSettings = { inbound: SessionInboundPolicy };
+
+export const defaultSessionsSettings = (): ResolvedSessionsSettings => ({ inbound: DEFAULT_SESSION_INBOUND_POLICY });
+
+export const mergeSessionsSettings = (base: ResolvedSessionsSettings, layer: SessionsSettings | undefined): ResolvedSessionsSettings => {
+  if (layer === undefined) return base;
+  return { inbound: layer.inbound ?? base.inbound };
+};
 
 export type ResolvedMemorySettings = { reflection: { enabled: boolean; maxTokens?: number }; forgetAfterDays: number; repositoryFacts: boolean; autoReview: boolean; autoReviewModel?: string };
 

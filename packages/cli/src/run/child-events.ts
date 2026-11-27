@@ -59,6 +59,9 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'model.changed':
     case 'inbox.changed':
     case 'memory.judged':
+    case 'peer.message.held':
+    case 'peer.message.resolved':
+    case 'session.updated':
     case 'user_shell':
     case 'usage.updated':
     case 'usage.charged':

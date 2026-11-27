@@ -133,6 +133,8 @@ export {
 export type { MemoryTextProblem, MemoryStorePort, MemorySaveRequest, MemorySearchOptions, MemoryToolsOptions } from './memory/index.ts';
 export { RULE_PROPOSE_TARGET_MAX_CHARS, RULE_PROPOSE_TEXT_MAX_CHARS, RULE_PROPOSE_TOOL_NAME, createGovernanceTools } from './governance/index.ts';
 export type { GovernancePort, GovernanceToolsOptions, RuleProposalInput, RuleProposalRequest } from './governance/index.ts';
+export { LIST_SESSIONS_TOOL_NAME, PEER_MESSAGE_MAX_BYTES, SEND_MESSAGE_TOOL_NAME, createSessionMessagingTools } from './sessions/index.ts';
+export type { SessionMessagingToolPort, SessionMessagingToolSendInput, SessionMessagingToolsOptions } from './sessions/index.ts';
 export { HISTORY_QUERY_MAX_CHARS, HISTORY_READ_TOOL_NAME, HISTORY_SEARCH_TOOL_NAME, createHistoryTools, createReadDenial } from './history/index.ts';
 export type {
   HistoryAnchor,

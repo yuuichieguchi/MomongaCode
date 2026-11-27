@@ -321,6 +321,9 @@
       {"name":"USER_SHELL_HEAD_BYTES","file":"packages/protocol/src/run-types.ts","lacks":["row"]},
       {"name":"USER_SHELL_TAIL_BYTES","file":"packages/protocol/src/run-types.ts","lacks":["row"]},
       {"name":"MIN_INDEXED_TERM_CHARS","file":"packages/protocol/src/search-terms.ts","lacks":["row"]},
+      {"name":"PEER_MESSAGE_MAX_BYTES","file":"packages/protocol/src/session-messaging.ts","lacks":["row"]},
+      {"name":"PEER_MESSAGE_PREVIEW_CHARS","file":"packages/protocol/src/session-messaging.ts","lacks":["row"]},
+      {"name":"SESSION_NAME_MAX_CHARS","file":"packages/protocol/src/session-messaging.ts","lacks":["row"]},
       {"name":"MAX_TOOL_PARAMETERS_BYTES","file":"packages/protocol/src/tool-parameters.ts","lacks":["row"]},
       {"name":"DEFAULT_CANCEL_TIMEOUT_MS","file":"packages/runtime/src/gateway-client.ts","lacks":["kind","row"]},
       {"name":"TIMER_CEILING_MS","file":"packages/runtime/src/memory/deadline-signal.ts","lacks":["kind","row"]},
@@ -358,7 +361,8 @@
       {"name":"MEMORY_TEXT_MAX_CHARS","file":"packages/tools/src/memory/constants.ts","lacks":["row"]},
       {"name":"MEMORY_TOOL_TIMEOUT_MS","file":"packages/tools/src/memory/constants.ts","lacks":["kind","row"]},
       {"name":"MAX_ASK_BYTES","file":"packages/tools/src/operations/git-credential.ts","lacks":["row"]},
-      {"name":"FIRST_BUDGET_CHARS","file":"packages/tools/src/paging.ts","lacks":["row"]}
+      {"name":"FIRST_BUDGET_CHARS","file":"packages/tools/src/paging.ts","lacks":["row"]},
+      {"name":"SESSION_MESSAGING_TOOL_TIMEOUT_MS","file":"packages/tools/src/sessions/constants.ts","lacks":["kind","row"]}
     ],
     "literalBounds": {
       "packages/gateway/src/defaults.ts": 7,

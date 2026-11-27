@@ -162,6 +162,15 @@ const foldEventsIntoState = (
     const foldSources = fold.finish().sources;
 
     switch (event.type) {
+      case 'user.message': {
+        const sender = event.peerSender;
+        if (sender !== undefined && (sender.tainted || !sender.trusted || sender.cwd !== cwd)) {
+          extraTaints.add('peer_message');
+          if (state.causeSeq === undefined) state.causeSeq = event.seq;
+          trace.push({ seq: event.seq, kind: 'taint_observed', taintSources: ['peer_message'] });
+        }
+        break;
+      }
       case 'tool.call':
         calls.set(event.callId, {
           name: event.name,

@@ -42,6 +42,7 @@ Open an interactive session in a repository with `momonga`, or run a one-shot pr
 - **Adaptive Agent Memory & Context Orchestration.** Taint-tracked, HMAC-sealed memories keep untrusted ingestions out of automatic review (`/memory verify`), decay automatically, check freshness against bound files and commits, and use budgeted prompts with grounded compaction checks to keep long sessions accurate.
 - **Agent Token Efficiency Engineering.** Prompt cache prefix stability, tool deferral, concise tool descriptions, output formatters, loop guidance, and observed capacity checks are on by default and measurable with `momonga eval`, or inspected live in the terminal UI with `/inspect` (`Ctrl+X i`) (wire-level prompt-cache prefix diffs).
 - **Capability-Aware System Prompt Architecture.** Deterministic, capability-driven prompts adapt to each server and model without model-name branches.
+- **Native Inter-Session Messaging.** Discover live peer sessions and same-tree subagents (`/sessions`, `ListSessions`), label sessions (`/rename`), and exchange asynchronous plain-text messages (`SendMessage`, `/sessions send`) governed by `sessions.inbound` approval rules and automatic taint propagation.
 - **Output Clarity Engineering.** Switch response density with `/style` or revise technical answers and files against the codebase with `/polish`.
 
 ## Documentation

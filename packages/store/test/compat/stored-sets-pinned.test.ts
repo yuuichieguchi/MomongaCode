@@ -3,7 +3,7 @@ import { EVENT_TYPES, INBOX_DELIVERIES, INBOX_STATES } from '@momonga/protocol';
 import { MIGRATIONS } from '../../src/schema.ts';
 
 const RECORDED = {
-  migration: 58,
+  migration: 60,
   eventTypes: [
     'agent.message.delta',
     'agent.thought.delta',
@@ -36,10 +36,13 @@ const RECORDED = {
     'model.responded',
     'model.stream.restarted',
     'notice',
+    'peer.message.held',
+    'peer.message.resolved',
     'plan.updated',
     'run.quiescent',
     'run.started',
     'run.status',
+    'session.updated',
     'skill.activated',
     'tool.call',
     'tool.completed',
@@ -87,6 +90,8 @@ describe('the stored closed sets are recorded with the migration that carries th
 
   it('has the migration the sets are recorded with, and its name says what it records', () => {
     const migration = MIGRATIONS.find((candidate) => candidate.version === RECORDED.migration);
-    expect(migration?.name).toMatch(/memory\.judged/);
+    expect(migration?.name).toMatch(/peer\.message\.held/);
+    expect(migration?.name).toMatch(/peer\.message\.resolved/);
+    expect(migration?.name).toMatch(/session\.updated/);
   });
 });

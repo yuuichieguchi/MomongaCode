@@ -44,6 +44,7 @@ describe('SETTINGS_SCHEMA', () => {
         'sandboxNetwork',
         'sandboxUnixSockets',
         'security',
+        'sessions',
         'skillPolicies',
         'telemetry',
         'tools',

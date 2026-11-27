@@ -275,6 +275,12 @@ export const fakeRuntime = (): FakeRuntime => {
       runtime.session = outputStyle === null ? rest : { ...rest, outputStyle };
       return runtime.session;
     },
+    renameSession: unexpected('renameSession'),
+    setSessionInbound: unexpected('setSessionInbound'),
+    activeSessions: unexpected('activeSessions'),
+    sendSessionMessage: unexpected('sendSessionMessage'),
+    peerMessages: unexpected('peerMessages'),
+    resolvePeerMessage: unexpected('resolvePeerMessage'),
     setModel: async (id, model) => {
       record(`setModel ${id} ${model}`);
       const failure = runtime.failures.get('setModel');

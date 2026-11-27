@@ -104,13 +104,15 @@ export {
   DEFAULT_VERIFICATION_MANIFESTS,
   defaultContextSettings,
   defaultMemorySettings,
+  defaultSessionsSettings,
   defaultToolsSettings,
   defaultVerificationSettings,
   mergeContextSettings,
   mergeMemorySettings,
+  mergeSessionsSettings,
   mergeToolsSettings,
 } from './context-settings.ts';
-export type { ResolvedContextSettings, ResolvedMemorySettings, ResolvedToolsSettings, ResolvedVerificationSettings } from './context-settings.ts';
+export type { ResolvedContextSettings, ResolvedMemorySettings, ResolvedSessionsSettings, ResolvedToolsSettings, ResolvedVerificationSettings } from './context-settings.ts';
 export type { RipgrepSetting, HookApproval, MandateApproval } from './settings.ts';
 export { UnreadableKeptCopyError, createKeptSettings, diskKeptRecords, keptSettingsDirectory, noKeptRecords } from './kept-settings.ts';
 export type { KeptProblem, KeptRecords, KeptSettings } from './kept-settings.ts';
@@ -161,6 +163,7 @@ export type {
   VerificationSettings,
   OtlpSettings,
   PermissionsSettings,
+  SessionsSettings,
   Settings,
   PriceEntrySettings,
   CeilingsSettings,

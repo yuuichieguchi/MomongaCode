@@ -279,7 +279,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
   switch (event.type) {
     case 'user.message':
-      if (event.source !== undefined) appendEntry(store, { kind: 'user', text: event.text });
+      if (event.source !== undefined) appendEntry(store, { kind: 'user', text: promptDisplayText(event) });
       appendAttachments(store, event);
       return;
     case 'agent.thought.delta': {
@@ -567,8 +567,14 @@ const appendAttachments = (store: TranscriptStore, event: PromptEvent): void => 
   }
 };
 
+export const promptDisplayText = (event: Pick<PromptEvent, 'text' | 'peerSender'>): string => {
+  if (event.peerSender === undefined) return event.text;
+  const sender = escapeTerminalLine(event.peerSender.name ?? event.peerSender.sessionId.slice(0, 8));
+  return `[from ${sender} · ${escapeTerminalLine(event.peerSender.cwd)}] ${event.text}`;
+};
+
 const foldPrompt = (store: TranscriptStore, event: PromptEvent): void => {
-  appendEntry(store, { kind: 'user', text: event.text });
+  appendEntry(store, { kind: 'user', text: promptDisplayText(event) });
   appendAttachments(store, event);
 };
 

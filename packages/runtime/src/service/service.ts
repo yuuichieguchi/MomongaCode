@@ -33,6 +33,7 @@ import { systemTimers } from './timers.ts';
 import type { ServiceTimers } from './timers.ts';
 import type { ReportRouteDeps } from './report-routes.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
+import type { SessionMessagingService } from './session-messaging.ts';
 
 export { SWEEP_INTERVAL_MS };
 
@@ -69,6 +70,7 @@ export type RunServiceOptions = {
   policyVerification: PolicyVerification;
   mandateVerification: MandateRunVerification;
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
+  sessionMessaging?: SessionMessagingService;
   userInput: UserInputPort;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
@@ -221,6 +223,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     onError: report,
     redactor: options.redactor,
     ...(options.inspectorState === undefined ? {} : { inspectorState: options.inspectorState }),
+    ...(options.sessionMessaging === undefined ? {} : { sessionMessaging: options.sessionMessaging }),
   });
   const listener = getRequestListener((request, env) => app.fetch(request, env));
   let openRequests = 0;

@@ -36,6 +36,7 @@ const EXPECTED_TABLES = [
   'memory_observations',
   'memory_replacements',
   'meter_records',
+  'peer_messages',
   'permission_reviews',
   'reflection_jobs',
   'retention_sweeps',

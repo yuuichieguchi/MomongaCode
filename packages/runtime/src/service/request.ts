@@ -1,7 +1,7 @@
 import { JsonDepthError, defineProductSchema, parseOutsideJson } from '@momonga/foundation';
 import type { ProductValidator, SandboxNetworkSetting, UntrustedError } from '@momonga/foundation';
 import { PATTERN_RULES, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
-import type { ImageAttachment, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, ReasoningEffort } from '@momonga/protocol';
+import type { ImageAttachment, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, ReasoningEffort, SessionInboundPolicy } from '@momonga/protocol';
 import { bodyTooLarge, invalidRequest, unsupportedMediaType } from './errors.ts';
 
 export type CreateSessionBody = {
@@ -17,7 +17,7 @@ export type CreateSessionBody = {
   outputStyle?: OutputStyle;
 };
 
-export type PatchSessionBody = { permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null };
+export type PatchSessionBody = { permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type CreateRunBody = {
   input: string;
@@ -58,7 +58,9 @@ type RequestSchemaName =
   | 'MarkMemoryJudgementsShownRequest'
   | 'AddMemoryRequest'
   | 'AdoptGuidelineRequest'
-  | 'RecordContextChargeRequest';
+  | 'RecordContextChargeRequest'
+  | 'SendSessionMessageRequest'
+  | 'ResolvePeerMessageRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -80,6 +82,8 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   AddMemoryRequest: requestValidator(RUN_API_SCHEMAS.AddMemoryRequest),
   AdoptGuidelineRequest: requestValidator(RUN_API_SCHEMAS.AdoptGuidelineRequest),
   RecordContextChargeRequest: requestValidator(RUN_API_SCHEMAS.RecordContextChargeRequest),
+  SendSessionMessageRequest: requestValidator(RUN_API_SCHEMAS.SendSessionMessageRequest),
+  ResolvePeerMessageRequest: requestValidator(RUN_API_SCHEMAS.ResolvePeerMessageRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

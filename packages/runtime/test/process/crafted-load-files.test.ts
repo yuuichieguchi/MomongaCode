@@ -37,6 +37,8 @@ const ALIAS_BOMB = [
 
 const sessionAt = (cwd: string): Session => ({
   id: 'session',
+  name: null,
+  inboundPolicy: null,
   fenceNonce: TEST_FENCE,
   cwd,
   env: {},

@@ -134,6 +134,7 @@ export const SETTING_ROWS: Readonly<Record<string, SettingPresentation>> = {
   'security.skillGuard': { label: 'SkillGuard confinement', section: 'Permissions', confirm: { value: 'off', question: 'Turn off SkillGuard confinement?' } },
   skillPolicies: { label: 'Skill policies by name', section: 'Permissions' },
   tracePolicies: { label: 'Trace policy conditions', section: 'Permissions' },
+  'sessions.inbound': { label: 'Inbound session messages', section: 'Permissions' },
   enableAllProjectMcpServers: { label: 'Enable every server of .mcp.json', section: 'MCP' },
   'mcp.toolIdleTimeoutNetworkMs': { label: 'Tool idle timeout of URL servers (ms)', section: 'MCP' },
   'mcp.toolIdleTimeoutStdioMs': { label: 'Tool idle timeout of command servers (ms)', section: 'MCP' },

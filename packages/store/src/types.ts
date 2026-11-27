@@ -2,13 +2,21 @@ import type { RuleVerdictStore } from './rule-verdicts.ts';
 import type { Stored, UNKNOWN_VALUE } from './rows.ts';
 import type { Clock, FileSystem, FileSystemSync, ProvenanceKeyProvider, ProvenanceKeyStatus, Random, Redactor, KernelLockMechanism, SandboxNetworkSetting } from '@momonga/foundation';
 import type { ExecutionLedgerStore } from './execution-ledger.ts';
+import type { PeerMessagesStore, ResolvePeerMessageResult } from './peer-messages.ts';
 import type { RetentionStore } from './retention.ts';
 import type { CANCEL_ORIGINS } from './transitions.ts';
 import type { PermissionReviewsStore } from './permission-reviews.ts';
 import type { MemoryJudgementsStore } from './memory-judgements.ts';
 import type { InheritPlanReply, InheritPlanRequest, InheritedWindowReply, InheritedWindowRequest } from './inherit-reference.ts';
 import type { UnaskedCommands } from './inherit.ts';
-import type { OutputStyle, ReasoningEffort } from '@momonga/protocol';
+import type {
+  OutputStyle,
+  PeerMessageDecision,
+  PeerSenderMetadata,
+  ReasoningEffort,
+  SessionInboundPolicy,
+  SessionLiveState,
+} from '@momonga/protocol';
 import type {
   ApprovalShown,
   CallFootprint,
@@ -69,6 +77,8 @@ export type SessionMcpServers = Readonly<Record<string, Readonly<Record<string, 
 
 export type Session = {
   id: string;
+  name: string | null;
+  inboundPolicy: Stored<SessionInboundPolicy> | null;
   cwd: string;
   env: Record<string, string>;
   permissionMode: Stored<PermissionMode>;
@@ -94,12 +104,23 @@ export type CreateSessionInput = {
   env: Record<string, string>;
   permissionMode: PermissionMode;
   model: string;
+  name?: string | null;
+  inboundPolicy?: SessionInboundPolicy | null;
   effort?: ReasoningEffort;
   outputStyle?: OutputStyle;
   bypassAllowed?: boolean;
   sandboxNetwork?: SandboxNetworkSetting;
   additionalDirectories?: readonly string[];
   mcpServers?: SessionMcpServers;
+};
+
+export type ActiveSessionRecord = {
+  session: Session;
+  summary: string;
+  liveState: SessionLiveState;
+  rootSessionId: string;
+  parentSessionId: string | null;
+  updatedAt: number;
 };
 
 export type RunError = { code: string; message: string; plan?: PlanAccountRef };
@@ -150,6 +171,7 @@ export type CreateRunInput = {
   skill?: { name: string; content: string };
   images?: ImageAttachment[];
   attachments?: MessageAttachment[];
+  peerSender?: PeerSenderMetadata;
   mandate?: Mandate;
 };
 
@@ -170,12 +192,13 @@ export type InboxRow = {
   state: Stored<InboxState>;
   createdAt: number;
   settledAt: number | null;
+  peerSender?: PeerSenderMetadata;
   queued: { terms: QueuedRunTerms; origin: Stored<MemoryOrigin> } | null;
 };
 
 export type QueuedRunTerms = { timeoutMs: number; limits: Record<string, unknown>; pins: Record<string, unknown>; mandate?: Mandate };
 
-export type InboxAddInput = { delivery: InboxDelivery; text: string; images?: ImageAttachment[]; attachments?: MessageAttachment[]; run: QueuedRunTerms };
+export type InboxAddInput = { delivery: InboxDelivery; text: string; images?: ImageAttachment[]; attachments?: MessageAttachment[]; peerSender?: PeerSenderMetadata; run: QueuedRunTerms };
 
 export type ClaimStatus = 'RUNNING' | 'CANCELLING';
 
@@ -215,6 +238,7 @@ export type SetPermissionModeResult = { kind: 'ok'; session: Session; changed: b
 export type SetModelResult = { kind: 'ok'; session: Session; changed: boolean } | NotFound;
 export type SetEffortResult = { kind: 'ok'; session: Session } | NotFound;
 export type SetOutputStyleResult = { kind: 'ok'; session: Session } | NotFound;
+export type SetSessionMetaResult = { kind: 'ok'; session: Session } | NotFound;
 export type SetSessionMcpServersResult = { kind: 'ok'; session: Session } | NotFound;
 export type ResolveApprovalResult =
   | { kind: 'ok'; approval: Approval; run: Run }
@@ -687,7 +711,9 @@ export type RuntimeStore = {
   setModel(sessionId: string, model: string): SetModelResult;
   setEffort(sessionId: string, effort: ReasoningEffort | null): SetEffortResult;
   setOutputStyle(sessionId: string, outputStyle: OutputStyle | null): SetOutputStyleResult;
+  setSessionMeta(sessionId: string, patch: { name?: string | null; inboundPolicy?: SessionInboundPolicy | null }): SetSessionMetaResult;
   setSessionMcpServers(sessionId: string, servers: SessionMcpServers): SetSessionMcpServersResult;
+  listActiveSessionRecords(watchedSessionIds: readonly string[]): ActiveSessionRecord[];
   listRuns(sessionId: string, statuses?: readonly RunStatus[]): Run[];
   appendAsService(
     runId: string,
@@ -762,6 +788,8 @@ export type RuntimeStore = {
   trust: TrustStore;
   ruleVerdicts: RuleVerdictStore;
   inbox: InboxStore;
+  peerMessages: PeerMessagesStore;
+  resolvePeerMessage(id: string, decision: PeerMessageDecision, acceptTerms?: QueuedRunTerms): Promise<ResolvePeerMessageResult>;
   userShell: UserShellStore;
   memories: RuntimeMemoryStore;
   executionLedger: ExecutionLedgerStore;

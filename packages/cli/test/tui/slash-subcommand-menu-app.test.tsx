@@ -85,6 +85,8 @@ describe('slashMenuEntries after a space', () => {
       ['/trace ', '/trace verify'],
       ['/skills ', '/skills inspect'],
       ['/rule ', '/rule list'],
+      ['/sessions ', '/sessions list'],
+      ['/sessions ', '/sessions send'],
       ['/network ', '/network check'],
       ['/markers ', '/markers ignore'],
       ['/mode ', '/mode plan'],

@@ -18,5 +18,7 @@ export { systemTimers } from './timers.ts';
 export type { ServiceTimers } from './timers.ts';
 export { createSessionInspectorState } from './session-inspector-state.ts';
 export type { SessionInspectorState, SessionInspectorReadState, SessionInspectorOverrides } from './session-inspector-state.ts';
+export { createSessionMessagingService, PERMISSION_MODE_RANK } from './session-messaging.ts';
+export type { SessionMessagingDeps, SessionMessagingService, ListActiveSessionsOptions, SendSessionMessageInput } from './session-messaging.ts';
 export { registerInspectorRoutes } from './inspector-routes.ts';
 export type { InspectorRouteDeps, InspectorRouteStore } from './inspector-routes.ts';

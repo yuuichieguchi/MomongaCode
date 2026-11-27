@@ -6,7 +6,7 @@ import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
 import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
 import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
 import type { IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
@@ -78,6 +78,9 @@ import { registerTrustRoutes, undecidedFolderNotice } from './trust.ts';
 import { requirePersonCapability } from './person-capability.ts';
 import type { ServiceTimers } from './timers.ts';
 import { answeredByOf } from './answered-by.ts';
+import { createSessionMessagingService } from './session-messaging.ts';
+import type { SessionMessagingService } from './session-messaging.ts';
+import { registerSessionMessagingRoutes } from './session-messaging-routes.ts';
 import { runTermsOf } from './delegation.ts';
 import type { DelegationPort, RunTerms, RunTermsRequest } from './delegation.ts';
 
@@ -165,6 +168,7 @@ export type RunAppDeps = {
   delegation?: DelegationPort;
   redactor?: Redactor;
   inspectorState?: SessionInspectorState;
+  sessionMessaging?: SessionMessagingService;
 };
 
 export type Handler = (context: Context) => Response | Promise<Response>;
@@ -484,6 +488,24 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
       const result = store.setPermissionMode(session.id, body.permissionMode);
       if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
       current = result.session;
+    }
+    let nextName: string | null | undefined;
+    if (body.name !== undefined) {
+      if (body.name === null) nextName = null;
+      else {
+        const trimmed = body.name.trim();
+        if (trimmed === '') throw invalidRequest('session name must not be empty', 'name');
+        if (trimmed.length > SESSION_NAME_MAX_CHARS) throw invalidRequest(`session name must be at most ${SESSION_NAME_MAX_CHARS} characters`, 'name');
+        nextName = trimmed;
+      }
+    }
+    if (nextName !== undefined || body.inbound !== undefined) {
+      const updated = store.setSessionMeta(session.id, {
+        ...(nextName === undefined ? {} : { name: nextName }),
+        ...(body.inbound === undefined ? {} : { inboundPolicy: body.inbound }),
+      });
+      if (updated.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
+      current = updated.session;
     }
     return json({ session: await sessionViewOf(current, context.req.raw.signal) });
   };
@@ -946,8 +968,23 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     return streamOf(context, source, cursor, (wake) => notifier.watchSession(session.id, wake));
   };
 
+  const sessionMessaging =
+    deps.sessionMessaging ??
+    createSessionMessagingService({
+      store,
+      notifier,
+      clock: deps.clock,
+      platform: deps.platform,
+      defaults: deps.defaults,
+      defaultInbound: async () => DEFAULT_SESSION_INBOUND_POLICY,
+      isTrusted: async (cwd, signal) => (await store.trust.decisionAsked(cwd, signal)).decision === 'trusted',
+      isDraining: deps.isDraining,
+      role: deps.role,
+    });
+
   route('/v1/health', { GET: health });
   route('/v1/sessions', { GET: listSessions, POST: createSession }, { person: ['POST'] });
+  registerSessionMessagingRoutes(route, { service: sessionMessaging, maxBodyBytes: deps.maxBodyBytes });
   route('/v1/sessions/:id', { GET: getSession, PATCH: patchSession }, { person: ['PATCH'] });
   route('/v1/sessions/:id/runs', { GET: listRuns, POST: createRun });
   route('/v1/sessions/:id/compact', { POST: compactSession });

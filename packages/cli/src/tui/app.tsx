@@ -1675,8 +1675,24 @@ export function App(props: AppProps) {
     };
   }, [store, backend, agents]);
 
+  const externalWakeRunning = useRef(false);
+  const wakeIdleFromInbox = useEffectEvent(async (): Promise<void> => {
+    if (busyRef.current || readingRef.current || switchingRef.current || externalWakeRunning.current) return;
+    externalWakeRunning.current = true;
+    try {
+      const runs = await backend.runs();
+      const live = runs.findLast((run) => run.parentRunId === null && !isTerminalStatus(run.status));
+      if (live === undefined || live.id === runIdRef.current || busyRef.current || readingRef.current || switchingRef.current) return;
+      await runStarted(() => ({ start: async () => live, resubmit: undefined }));
+    } catch (error) {
+      if (!exiting.current) reportError(error);
+    } finally {
+      externalWakeRunning.current = false;
+    }
+  });
   const inboxChanged = useEffectEvent((): void => {
     refreshInbox().catch(reportError);
+    void wakeIdleFromInbox();
   });
   const inboxStreamLost = useEffectEvent((error: unknown): void => reportError(error));
   const printedJudgements = useRef(new Set<string>());
@@ -1725,6 +1741,15 @@ export function App(props: AppProps) {
               .memoryJudgement(memoryId)
               .then((judgement) => printJudgements(judgement.closed ? [] : [judgement], following.signal))
               .catch(lost);
+          },
+          peerMessageHeld: (event) => {
+            const sender = event.fromName === null ? event.fromSessionId : `${event.fromName} (${event.fromSessionId})`;
+            append({
+              kind: 'notice',
+              level: 'warning',
+              text: `Held message ${event.messageId} from ${sender} (${event.fromCwd}): "${event.preview}" — ${event.reason}. Approve: /sessions approve ${event.messageId} | Reject: /sessions reject ${event.messageId}`,
+            });
+            if (notify !== 'off') terminal.bell();
           },
         },
         following.signal,

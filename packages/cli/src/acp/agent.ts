@@ -433,7 +433,22 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
           signal: lifetime.signal,
           onEvent: (frame) => {
             if (frame.data.type === 'mode.changed' || frame.data.type === 'model.changed') handleFrame(session, frame, 0);
-            if (!isOpaqueEvent(frame.data) && frame.data.type === 'memory.judged') judged(session, frame.data.memoryId);
+            if (!isOpaqueEvent(frame.data)) {
+              if (frame.data.type === 'memory.judged') judged(session, frame.data.memoryId);
+              else if (frame.data.type === 'peer.message.held') {
+                const held = frame.data;
+                const sender = held.fromName === null ? held.fromSessionId : `${held.fromName} (${held.fromSessionId})`;
+                send(
+                  session,
+                  noticeUpdate(
+                    clientFeatures(),
+                    `${session.id}/peer-message-held/${held.messageId}`,
+                    'warning',
+                    `Held message ${held.messageId} from ${sender} (${held.fromCwd}): "${held.preview}" — ${held.reason}.`,
+                  ),
+                );
+              }
+            }
           },
         });
       } catch (error) {

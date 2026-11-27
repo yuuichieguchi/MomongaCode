@@ -68,8 +68,10 @@ import type { GatewayClient } from '../gateway-client.ts';
 import { createTracerPort } from '../tracer.ts';
 import { createRunNotifier } from '../service/notifier.ts';
 import type { RunNotifier } from '../service/notifier.ts';
-import { FACTS_SWEEP_BATCH_RUNS, FIDELITY_FOLD_VERSION, RULE_VERIFY_BUDGET_MS } from '@momonga/protocol';
+import { DEFAULT_SESSION_INBOUND_POLICY, FACTS_SWEEP_BATCH_RUNS, FIDELITY_FOLD_VERSION, RULE_VERIFY_BUDGET_MS } from '@momonga/protocol';
 import type { DaemonCurrentFrame } from '@momonga/protocol';
+import { createSessionMessagingService } from '../service/session-messaging.ts';
+import { createSessionMessagingPort } from './session-messaging-port.ts';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
 import { startMemorySweeper } from '../service/memory-sweeper.ts';
 import { createRunService } from '../service/service.ts';
@@ -766,6 +768,19 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     };
     const mandateVerification = mandateRunVerification(verificationSources);
     const inspectorState = createSessionInspectorState(clock);
+    const sessionMessaging = createSessionMessagingService({
+      store,
+      notifier,
+      clock,
+      platform,
+      defaults: RUNTIME_DEFAULTS,
+      defaultInbound: async (requestSignal) =>
+        (await settingsComposition.userSnapshot(requestSignal)).settings.sessions?.inbound ?? DEFAULT_SESSION_INBOUND_POLICY,
+      isTrusted: async (cwd, requestSignal) => await settingsComposition.trustOracle.isTrusted(cwd, requestSignal),
+      isDraining: () => phase === 'draining' || phase === 'aborting' || phase === 'tearingDown' || phase === 'closed',
+      role: () => rolePort.current(),
+    });
+    const sessionMessagingPort = createSessionMessagingPort(sessionMessaging);
     const runService = await step('service', () =>
       createRunService({
         ...(signal === undefined ? {} : { startSignal: signal }),
@@ -773,6 +788,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         clock,
         redactor,
         inspectorState,
+        sessionMessaging,
         home: canonicalHome,
         lock: kernelLock,
         version,
@@ -900,6 +916,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           memories: memoriesPort,
           history: historyPort,
           governance: governancePort,
+          sessionMessaging: sessionMessagingPort,
           agents: agentsPort,
           tools: toolRuntime.port,
           ruleVerifier,

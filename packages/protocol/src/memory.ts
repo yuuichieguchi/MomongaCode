@@ -16,7 +16,7 @@ export const PROVENANCE_SEALS = ['sealed', 'unsealed', 'legacy'] as const;
 
 export type ProvenanceSeal = (typeof PROVENANCE_SEALS)[number];
 
-export const TAINT_SOURCES = ['mcp', 'network_command', 'outside_project_read', 'tainted_memory', 'untrusted_folder'] as const;
+export const TAINT_SOURCES = ['mcp', 'network_command', 'outside_project_read', 'tainted_memory', 'untrusted_folder', 'peer_message'] as const;
 
 export type TaintSource = (typeof TAINT_SOURCES)[number];
 

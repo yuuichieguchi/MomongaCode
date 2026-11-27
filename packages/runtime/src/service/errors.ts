@@ -56,10 +56,13 @@ export const methodNotAllowed = (allowed: readonly string[]): ApiError =>
   });
 
 export const conflict = (
-  code: 'approval_not_pending' | 'child_session' | 'duplicate_charge' | 'guideline_conflict' | 'inbox_full' | 'issue_already_started' | 'memory_state' | 'mode_unavailable' | 'policy_refuted' | 'run_active' | 'run_cancelled' | 'skill_target' | 'user_shell_running' | 'value_unknown',
+  code: 'approval_not_pending' | 'child_session' | 'duplicate_charge' | 'guideline_conflict' | 'inbox_full' | 'issue_already_started' | 'memory_state' | 'mode_unavailable' | 'peer_message_not_held' | 'policy_refuted' | 'run_active' | 'run_cancelled' | 'session_not_running' | 'skill_target' | 'user_shell_running' | 'value_unknown',
   message: string,
 ): ApiError =>
   new ApiError({ status: 409, type: 'conflict', code, message });
+
+export const rateLimited = (code: 'peer_message_rate_limit', message: string): ApiError =>
+  new ApiError({ status: 429, type: 'invalid_request', code, message });
 
 export const targetNotReady = (message: string): ApiError => new ApiError({ status: 409, type: 'conflict', code: TARGET_NOT_READY, message });
 

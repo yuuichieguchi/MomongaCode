@@ -180,7 +180,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
 - **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
-- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
+- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 
 ### Safety, permissions & verification
@@ -227,6 +227,8 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | --- | --- |
 | `/clear` | Start a new session; the current one stays reopenable with `/resume`. |
 | `/resume [session-id]` | Reopen an earlier session of this folder, or choose one from a list. |
+| `/rename [name|--clear]` | Name the active session, or clear its label. |
+| `/sessions` | List live sessions, send asynchronous plain-text messages, set inbound policy, or approve held messages. |
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
 | `/copy` | Copy the selected text, or the last answer when nothing is selected. |
 | `/exit` | Leave; a run that is working continues in the daemon. |
@@ -276,6 +278,15 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | `/delegate <mandate> <request>` | Hand a request over under a mandate of your settings. |
 
 [Slash commands](reference.md#slash-commands) in the reference lists every command with its arguments and subcommands. To view or edit model settings, open `/model` and choose `Model settings…`, or open `Models` inside `/config`.
+
+### Inter-session messaging
+
+Open sessions connected to the daemon (and live subagent runs belonging to the same root session) can discover one another and exchange plain-text messages asynchronously without sharing full transcripts or files. Never exposed across root sessions are another session's internal subagents.
+
+- **Name and list live sessions.** Give the current session a label with `/rename <name>`, and run `/sessions` (or `/sessions list`) to inspect active sessions with their state (`idle`, `running`, `waiting_human`), relation (`peer`, `child`, `parent`, `sibling`), permission mode, folder, and inbound policy. Sessions configured with `refuse` still appear in listings marked `inbound=refuse`. Agents use `ListSessions` for the same view.
+- **Send messages.** Run `/sessions send [--delivery steer|queue] <session> <text>` (or let the agent call `SendMessage`) to deliver a message immediately (`steer`, the default, injected at the next step boundary or auto-waking an idle root session) or queued after the current run completes (`queue`, root sessions only). Running subagents accept `steer` while active and reject `queue`.
+- **Inbound policy and taint propagation.** Configure user setting `sessions.inbound` (`auto` by default, `accept`, `hold`, or `refuse`), or override the active session with `/sessions inbound <policy>`. Under `auto`, an agent message is delivered immediately only when sender and receiver share the same canonical folder, both folders are trusted, the sender run is untainted, and the receiver's permission mode rank does not exceed the sender's (`plan` < `manual` < `acceptEdits` < `auto` < `bypassPermissions`); otherwise it is held (`peer.message.held`) until approved with `/sessions approve <message-id>` or rejected with `/sessions reject <message-id>` (`/sessions messages` lists incoming messages). Any message from a tainted run, untrusted folder, or another folder taints the receiving run (`peer_message`).
+- **Command line.** Outside the terminal UI, use `momonga sessions list`, `send`, `inbound`, `rename`, `messages`, `approve`, and `reject`.
 
 ### Agent Inspector
 
@@ -349,7 +360,7 @@ Completion conditions are fixed when a run starts and come from the union of thr
 | `~/.momonga/projects/<hash>/settings.local.json` | Per-project local overrides stored outside the repository |
 | `<project>/.mcp.json` | Project MCP servers |
 
-Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServers`, `sandboxNetwork`, `sandbox`, `sandboxUnixSockets`, `telemetry`, `projectApprovals`, `projectChecks`, `retention`, `network`, `limits`, `ceilings`, `mandates`, `issues`, `forges`, `operations`, `pricing`, `autoUpdates`, `daemon`, `gateway`, `runtime`, `autoMode`, or `security`; those keys are discarded with a warning.
+Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServers`, `sandboxNetwork`, `sandbox`, `sandboxUnixSockets`, `telemetry`, `projectApprovals`, `projectChecks`, `retention`, `network`, `limits`, `ceilings`, `mandates`, `issues`, `forges`, `operations`, `pricing`, `autoUpdates`, `daemon`, `gateway`, `runtime`, `autoMode`, `security`, or `sessions`; those keys are discarded with a warning.
 
 VIGIL skill contracts and SkillGuard dynamic confinement are enabled by default (`security.vigil`: `true`, `security.skillGuard`: `"fractional"` in user settings). Declarative contracts can appear in `SKILL.md` `policy:` frontmatter (`tools`, `deny`, `paths`, `network`, `trace` with `forbid_flow`, `never_after`, and `require_before`) or in `skillPolicies` and `tracePolicies` in settings, and can only narrow existing permissions monotonically. Inspect the resolved contracts and narrowing notes for this folder in a session with `/skills inspect [name]` (or from the shell with `momonga skill inspect`), and verify them formally with Z3 using `/policy verify` (or `momonga policy verify`).
 

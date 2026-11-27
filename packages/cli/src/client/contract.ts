@@ -3,7 +3,7 @@ import { defineProductSchema, productErrorsText } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { REPORT_SCHEMAS, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
 import type { ReportCostPage, ReviewPage, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
-import type { AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
+import type { ActiveSessionsResponse, AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PeerMessagesResponse, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, ResolvePeerMessageResponse, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SendSessionMessageResult, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
 import type { ApprovalView, ElicitationView, ErrorBody, RunView, SessionView, TrustView } from './views.ts';
 
 export class ContractViolation extends Error {
@@ -84,3 +84,7 @@ export const checkUserShellFrame = guard<UserShellFrame>(RUN_API_SCHEMAS.UserShe
 export const checkRunSuccessor = guard<{ successor: RunView | null }>(RUN_API_SCHEMAS.RunSuccessorResponse);
 export const checkInspectorSnapshot = guard<InspectorSnapshot>(RUN_API_SCHEMAS.InspectorSnapshot);
 export const checkInspectorMemorySearch = guard<InspectorMemorySearchResponse>(RUN_API_SCHEMAS.InspectorMemorySearchResponse);
+export const checkActiveSessions = guard<ActiveSessionsResponse>(RUN_API_SCHEMAS.ActiveSessionsResponse);
+export const checkSendSessionMessage = guard<SendSessionMessageResult>(RUN_API_SCHEMAS.SendSessionMessageResponse);
+export const checkPeerMessages = guard<PeerMessagesResponse>(RUN_API_SCHEMAS.PeerMessagesResponse);
+export const checkResolvePeerMessage = guard<ResolvePeerMessageResponse>(RUN_API_SCHEMAS.ResolvePeerMessageResponse);

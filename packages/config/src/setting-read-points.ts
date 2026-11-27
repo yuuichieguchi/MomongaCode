@@ -26,6 +26,7 @@ export const SETTING_READ_POINTS: Readonly<Record<string, SettingReadPoint>> = {
   security: 'operation',
   skillPolicies: 'operation',
   tracePolicies: 'operation',
+  sessions: 'operation',
   mcp: 'operation',
   mcpServers: 'operation',
   enabledMcpjsonServers: 'operation',

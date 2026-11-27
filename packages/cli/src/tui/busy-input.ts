@@ -1,12 +1,21 @@
 import { INBOX_FULL_CODE, escapeTerminalLine, inboxFullMessage } from '@momonga/protocol';
-import type { ImageAttachment, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse } from '@momonga/protocol';
+import type { ImageAttachment, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, PeerMessageDecision, SessionEventPayload, SessionInboundPolicy, Stored } from '@momonga/protocol';
 import type { RunView } from '../client/views.ts';
 import { emptyEditor, expandedText, pushHistory } from './editor.ts';
 import type { EditorState } from './editor.ts';
 import type { ActionId, KeyTable } from './keys/table.ts';
 import { displayWidth, segmentsOf } from './screen/wrap.ts';
 
-export type SessionStreamHandlers = { changed(): void; opened(): void; memoryJudged(memoryId: string): void };
+export type PeerMessageHeldNotice = Extract<SessionEventPayload, { type: 'peer.message.held' }>;
+
+export type SessionStreamHandlers = {
+  changed(): void;
+  opened(): void;
+  memoryJudged(memoryId: string): void;
+  peerMessageHeld?(event: PeerMessageHeldNotice): void;
+  peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
+  sessionUpdated?(patch: { name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }): void;
+};
 
 export type BusyInbox = {
   add(delivery: InboxDelivery, text: string, images?: readonly ImageAttachment[], attachMentions?: boolean): Promise<InboxAddResponse>;

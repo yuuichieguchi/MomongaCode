@@ -32,6 +32,7 @@ export type { BlobCollector, BlobFileSystem, BlobFileSystemSync, BlobPorts } fro
 export { RETENTION_BLOBS_PER_SWEEP, RETENTION_CLOSURES_PER_SWEEP, RETENTION_SESSIONS_PER_PAGE, RETENTION_TABLES, retentionSweep } from './retention.ts';
 export { createExecutionLedgerStore } from './execution-ledger.ts';
 export type { ExecutionLedgerEntry, ExecutionLedgerStore, LedgerAppendInput, LedgerAppendResult, VerifiedLedgerCheck, VerifiedLedgerChecksResult } from './execution-ledger.ts';
+export type { InsertPeerMessageInput, PeerMessagesStore, ResolvePeerMessageResult } from './peer-messages.ts';
 export type { RetentionPurge, RetentionRule, RetentionStore, RetentionSweepPorts, RetentionSweepReport, RetentionSweepRequest, RetentionTable } from './retention.ts';
 export type { JournalReader, JournalReaderOptions, RunStatePaging } from './journal-reader.ts';
 export type { RecordVisit, WalkUnits } from './record-walk.ts';
@@ -48,6 +49,7 @@ export {
   HISTORY_SNIPPET_MAX_CHARS,
 } from './search-constants.ts';
 export type {
+  ActiveSessionRecord,
   Approval,
   ApprovalView,
   RequestApprovalResult,

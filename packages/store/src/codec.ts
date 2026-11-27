@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { SANDBOX_NETWORK_SETTINGS } from '@momonga/foundation';
 import type { SandboxNetworkSetting } from '@momonga/foundation';
-import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, OpaqueEvent, RunEvent, RunEventPayload, RunState, SessionEvent, SessionEventPayload, InboxChangeRow, UserShellRecord } from '@momonga/protocol';
+import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES, SESSION_INBOUND_POLICIES, PEER_MESSAGE_DECISIONS } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, OpaqueEvent, RunEvent, RunEventPayload, RunState, SessionEvent, SessionEventPayload, InboxChangeRow, UserShellRecord, SessionInboundPolicy } from '@momonga/protocol';
 import { InheritanceError } from './inherit.ts';
 import { DATABASE_NOT_NEWER } from './decode-context.ts';
 import type { DecodeContext } from './decode-context.ts';
@@ -41,11 +41,16 @@ const effortOf = (context: DecodeContext, identity: string, value: string | null
 const outputStyleOf = (context: DecodeContext, identity: string, value: string | null): Stored<OutputStyle> | null =>
   value === null ? null : storedOneOf(context, 'sessions', identity, 'output_style', OUTPUT_STYLES, value);
 
+const inboundPolicyOf = (context: DecodeContext, identity: string, value: string | null): Stored<SessionInboundPolicy> | null =>
+  value === null ? null : storedOneOf(context, 'sessions', identity, 'inbound_policy', SESSION_INBOUND_POLICIES, value);
+
 export const decodeSession = (row: Row, context: DecodeContext): Session => {
   const identity = identityOf(row);
   const reader = readerFor('sessions', identity, row);
   return {
     id: reader.string('id'),
+    name: reader.nullableString('name'),
+    inboundPolicy: inboundPolicyOf(context, identity, reader.nullableString('inbound_policy')),
     cwd: reader.string('cwd'),
     env: expectStringRecord('sessions', identity, 'env_json', reader.json('env_json')),
     permissionMode: storedOneOf(context, 'sessions', identity, 'permission_mode', PERMISSION_MODES, reader.string('permission_mode')),
@@ -202,7 +207,16 @@ const EVENT_TYPES: Record<RunEventPayload['type'], true> = {
   notice: true,
 };
 
-const SESSION_EVENT_TYPES: Record<SessionEventPayload['type'], true> = { 'mode.changed': true, 'model.changed': true, 'inbox.changed': true, user_shell: true, 'memory.judged': true };
+const SESSION_EVENT_TYPES: Record<SessionEventPayload['type'], true> = {
+  'mode.changed': true,
+  'model.changed': true,
+  'inbox.changed': true,
+  user_shell: true,
+  'memory.judged': true,
+  'peer.message.held': true,
+  'peer.message.resolved': true,
+  'session.updated': true,
+};
 
 const isToolFile = (value: unknown): boolean =>
   isRecord(value) &&
@@ -327,6 +341,42 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
     const { memoryId } = payload;
     if (typeof memoryId !== 'string') throw corrupt('events', identity, 'payload_json memoryId must be a string');
     return { type: 'memory.judged', memoryId, ...envelope };
+  }
+  if (type === 'peer.message.held') {
+    const { messageId, fromSessionId, fromName, fromCwd, preview, reason } = payload;
+    if (
+      typeof messageId !== 'string' ||
+      typeof fromSessionId !== 'string' ||
+      !(fromName === null || typeof fromName === 'string') ||
+      typeof fromCwd !== 'string' ||
+      typeof preview !== 'string' ||
+      typeof reason !== 'string'
+    ) {
+      throw corrupt('events', identity, 'payload_json of peer.message.held is invalid');
+    }
+    return { type: 'peer.message.held', messageId, fromSessionId, fromName, fromCwd, preview, reason, ...envelope };
+  }
+  if (type === 'peer.message.resolved') {
+    const { messageId, decision } = payload;
+    if (typeof messageId !== 'string' || typeof decision !== 'string' || !(PEER_MESSAGE_DECISIONS as readonly string[]).includes(decision)) {
+      throw corrupt('events', identity, 'payload_json of peer.message.resolved must hold messageId and decision');
+    }
+    return { type: 'peer.message.resolved', messageId, decision: decision as 'accept' | 'reject', ...envelope };
+  }
+  if (type === 'session.updated') {
+    const { name, inbound } = payload;
+    if (name !== undefined && name !== null && typeof name !== 'string') {
+      throw corrupt('events', identity, 'payload_json session.updated name must be string, null, or omitted');
+    }
+    if (inbound !== undefined && inbound !== null && typeof inbound !== 'string') {
+      throw corrupt('events', identity, 'payload_json session.updated inbound must be string, null, or omitted');
+    }
+    return {
+      type: 'session.updated',
+      ...(name === undefined ? {} : { name }),
+      ...(inbound === undefined ? {} : { inbound: inbound === null ? null : storedOneOf(context, 'events', identity, 'payload_json', SESSION_INBOUND_POLICIES, inbound) }),
+      ...envelope,
+    };
   }
   const mode = payload['mode'];
   if (typeof mode !== 'string') throw corrupt('events', identity, 'payload_json mode must be a string');

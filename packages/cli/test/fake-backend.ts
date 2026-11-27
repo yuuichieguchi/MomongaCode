@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
 import { SCRIPTED_MODEL, SCRIPTED_PROVIDER, createFakeClock, createFakeTimers, testKernelLock } from '@momonga/testkit';
-import type { Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
+import type { ActiveSessionView, Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, SendSessionMessageResult, SessionInboundPolicy, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, InboxDelivery, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
@@ -93,6 +93,8 @@ export type FakeBackend = TuiBackend & {
   emit(frame: RunEventFrame): void;
   following(): FollowHandlers;
   finish(run: RunView): void;
+  emitPeerMessageHeld(event: PeerMessageHeldNotice): void;
+  addExternalRun(run: RunView): void;
   readonly inboxRows: InboxRowView[];
   deliverInbox(id: string): void;
   addFromAnotherClient(text: string): void;
@@ -103,7 +105,16 @@ export type FakeBackend = TuiBackend & {
   judgeMemory(memoryId: string): void;
 };
 
-export type SessionStreamHandlers = { changed(): void; opened(): void; memoryJudged(memoryId: string): void };
+export type PeerMessageHeldNotice = Extract<import('@momonga/protocol').SessionEventPayload, { type: 'peer.message.held' }>;
+
+export type SessionStreamHandlers = {
+  changed(): void;
+  opened(): void;
+  memoryJudged(memoryId: string): void;
+  peerMessageHeld?(event: PeerMessageHeldNotice): void;
+  peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
+  sessionUpdated?(patch: { name?: string | null; inbound?: SessionInboundPolicy | null }): void;
+};
 
 export type FakeBackendOptions = {
   answerTimers?: { setTimeout(run: () => void, ms: number): unknown };
@@ -163,6 +174,10 @@ export type FakeBackendOptions = {
   inspectorSnapshot?: InspectorSnapshot;
   onInspectorControl?: (snapshot: InspectorSnapshot, request: InspectorContextExcludeRequest | InspectorMemoryControlRequest) => InspectorSnapshot;
   inspectorSearchTrace?: (query: string) => InspectorMemoryRetrievalTrace;
+  activeSessions?: readonly ActiveSessionView[];
+  peerMessages?: readonly PeerMessageView[];
+  sendSessionMessage?: (to: string, text: string, delivery?: InboxDelivery) => Promise<SendSessionMessageResult> | SendSessionMessageResult;
+  onSessionUpdate?: (patch: { name?: string | null; inbound?: SessionInboundPolicy | null }) => void;
 };
 
 const OLLAMA_DEFAULT_TAG = 'latest';
@@ -400,6 +415,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     if (handlers === undefined) throw new Error('the app follows no session stream with handlers for its connection and for memory.judged');
     return handlers;
   };
+  const peerMessagesList: PeerMessageView[] = [...(options.peerMessages ?? [])];
+  const externalRuns: RunView[] = [];
   const connectSessionStream = (): void => {
     const latest = sessionStreams.at(-1);
     const handlers = latestSessionStream();
@@ -496,7 +513,10 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         .filter((conversation) => conversation.session.id !== session.id && conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
         .map((conversation) => ({ id: conversation.session.id, createdAt: viewOf(conversation).createdAt, runs: conversation.runs.length, firstPrompt: conversation.firstPrompt }))
         .sort((left, right) => right.createdAt - left.createdAt),
-    runs: async () => (conversations.find((conversation) => conversation.session.id === session.id)?.runs ?? []).flatMap((run) => conversationRun(run.id)?.view ?? []),
+    runs: async () => [
+      ...(conversations.find((conversation) => conversation.session.id === session.id)?.runs ?? []).flatMap((run) => conversationRun(run.id)?.view ?? []),
+      ...externalRuns,
+    ],
     toolResult: async (runId, callId, offset) => {
       const text = options.storedResults?.[`${runId}/${callId}`];
       if (text === undefined) throw new Error(`the fake holds no stored result for ${runId}/${callId}`);
@@ -564,6 +584,73 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       session = withCurrentClassifier({ ...session, permissionMode: mode });
       return session;
     },
+    activeSessions: async () => {
+      record('active-sessions');
+      await answerLater();
+      return [...(options.activeSessions ?? [])];
+    },
+    sendSessionMessage: async (to, text, delivery) => {
+      record(`session-send:${to}:${delivery ?? 'steer'}:${text}`);
+      await answerLater();
+      if (options.sendSessionMessage !== undefined) return options.sendSessionMessage(to, text, delivery);
+      const found = (options.activeSessions ?? []).find((entry) => entry.id === to || entry.name === to);
+      return {
+        id: 'peer-msg-1',
+        outcome: found?.inbound === 'refuse' ? 'refused' : found?.inbound === 'hold' ? 'held' : delivery === 'queue' ? 'queued' : 'delivered',
+        toSessionId: found?.id ?? to,
+        toName: found?.name ?? null,
+      };
+    },
+    peerMessages: async (state) => {
+      record(`peer-messages:${state ?? 'all'}`);
+      await answerLater();
+      return state === undefined ? [...peerMessagesList] : peerMessagesList.filter((m) => m.state === state);
+    },
+    resolvePeerMessage: async (messageId, decision) => {
+      record(`peer-resolve:${messageId}:${decision}`);
+      await answerLater();
+      const index = peerMessagesList.findIndex((m) => m.id === messageId);
+      const found = index >= 0 ? peerMessagesList[index] : undefined;
+      const resolved: PeerMessageView = {
+        ...(found ?? {
+          id: messageId,
+          fromSessionId: 'session-other',
+          fromName: 'other',
+          fromCwd: session.cwd,
+          fromRunId: null,
+          toSessionId: session.id,
+          delivery: 'steer',
+          text: 'hello',
+          tainted: false,
+          trusted: true,
+          reason: null,
+          createdAt: 1,
+        }),
+        state: decision === 'accept' ? 'delivered' : 'rejected',
+        settledAt: 2,
+      };
+      if (index >= 0) peerMessagesList[index] = resolved;
+      sessionStreams.at(-1)?.handlers?.peerMessageResolved?.(messageId, decision);
+      return resolved;
+    },
+    renameSession: async (name) => {
+      record(`session-rename:${name ?? 'clear'}`);
+      await answerLater();
+      const { name: _dropped, ...rest } = session;
+      session = name === null ? rest : { ...rest, name };
+      options.onSessionUpdate?.({ name });
+      sessionStreams.at(-1)?.handlers?.sessionUpdated?.({ name });
+      return session;
+    },
+    setSessionInbound: async (inbound) => {
+      record(`session-inbound:${inbound ?? 'default'}`);
+      await answerLater();
+      const { inbound: _dropped, ...rest } = session;
+      session = inbound === null ? rest : { ...rest, inbound };
+      options.onSessionUpdate?.({ inbound });
+      sessionStreams.at(-1)?.handlers?.sessionUpdated?.({ inbound });
+      return session;
+    },
     session: async () => {
       record('session');
       await answerLater();
@@ -608,6 +695,11 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     succeed: (runId, next) => void successors.set(runId, next),
     judgements,
     connectSessionStream,
+    emitPeerMessageHeld: (event) => latestSessionStream().peerMessageHeld?.(event),
+    addExternalRun: (run) => {
+      externalRuns.push(run);
+      for (const listener of inboxListeners) listener();
+    },
     judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),
     memoryJudgement: async (memoryId: string) => {
       record(`memory-judgement:${memoryId}`);

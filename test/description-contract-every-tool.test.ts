@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
 import type { FunctionTool } from '@momonga/protocol';
-import { createBuiltinTools, createGovernanceTools, createHistoryTools, createMemoryTools, createToolRegistry, defineTool } from '@momonga/tools';
+import { createBuiltinTools, createGovernanceTools, createHistoryTools, createMemoryTools, createSessionMessagingTools, createToolRegistry, defineTool } from '@momonga/tools';
 import type { AnyTool, ToolSet } from '@momonga/tools';
 import { AGENT_TOOL_NAME } from '../packages/agents/src/constants.ts';
 import { createAgentTool } from '../packages/agents/src/tool.ts';
@@ -18,6 +18,7 @@ const everyProductTool = (): AnyTool[] => [
   ...createMemoryTools({ port: {} as never, trusted: true }),
   ...createHistoryTools({ port: {} as never, trusted: true, project: '/work/a' }),
   ...createGovernanceTools({ port: {} as never, trusted: true }),
+  ...createSessionMessagingTools({ port: {} as never }),
   createActivateSkillTool({
     skills: [{ name: 'deploy', description: 'Deploys the service.' }] as never,
     activate: async () => ({}) as never,

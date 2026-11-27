@@ -227,6 +227,14 @@ export const validateJsonBody = (status: number, body: unknown): void => {
   }
   if ('skills' in body && 'warnings' in body) expectSchema('SkillsResponse', body);
   if ('agents' in body && 'warnings' in body) expectSchema('AgentsResponse', body);
+  if ('sessions' in body && !('next' in body) && !('runs' in body) && !('total' in body)) {
+    expectSchema('ActiveSessionsResponse', body);
+    return;
+  }
+  if ('messages' in body && Array.isArray((body as Record<string, unknown>)['messages'])) {
+    expectSchema('PeerMessagesResponse', body);
+    return;
+  }
   for (const [key, name] of Object.entries(VIEW_KEYS)) if (key in body) expectSchema(name, (body as Record<string, unknown>)[key]);
   for (const [key, name] of Object.entries(LIST_KEYS)) {
     if (!(key in body)) continue;

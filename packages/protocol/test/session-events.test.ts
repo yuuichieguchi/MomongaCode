@@ -1,17 +1,23 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { InboxChangeRow, PermissionMode, RunEventPayload, SessionEvent, SessionEventPayload, UserShellRecord } from '@momonga/protocol';
+import type { InboxChangeRow, PermissionMode, RunEventPayload, SessionEvent, SessionEventPayload, SessionInboundPolicy, Stored, UserShellRecord } from '@momonga/protocol';
+
+type ExpectedSessionPayload =
+  | { type: 'mode.changed'; mode: PermissionMode | 'unknown' }
+  | { type: 'model.changed'; model: string; previousModel: string }
+  | { type: 'inbox.changed'; pending: InboxChangeRow[] }
+  | ({ type: 'user_shell' } & UserShellRecord)
+  | { type: 'memory.judged'; memoryId: string }
+  | { type: 'peer.message.held'; messageId: string; fromSessionId: string; fromName: string | null; fromCwd: string; preview: string; reason: string }
+  | { type: 'peer.message.resolved'; messageId: string; decision: 'accept' | 'reject' }
+  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null };
 
 describe('session-scoped events', () => {
-  it('defines SessionEventPayload as mode.changed, model.changed, inbox.changed, user_shell and memory.judged', () => {
-    expectTypeOf<SessionEventPayload>().toEqualTypeOf<
-      { type: 'mode.changed'; mode: PermissionMode | 'unknown' } | { type: 'model.changed'; model: string; previousModel: string } | { type: 'inbox.changed'; pending: InboxChangeRow[] } | ({ type: 'user_shell' } & UserShellRecord) | { type: 'memory.judged'; memoryId: string }
-    >();
+  it('defines SessionEventPayload as session-scoped events', () => {
+    expectTypeOf<SessionEventPayload>().toEqualTypeOf<ExpectedSessionPayload>();
   });
 
   it('defines SessionEvent as the payload plus id, sessionId and createdAt', () => {
-    expectTypeOf<SessionEvent>().toEqualTypeOf<
-      ({ type: 'mode.changed'; mode: PermissionMode | 'unknown' } | { type: 'model.changed'; model: string; previousModel: string } | { type: 'inbox.changed'; pending: InboxChangeRow[] } | ({ type: 'user_shell' } & UserShellRecord) | { type: 'memory.judged'; memoryId: string }) & { id: number; sessionId: string; createdAt: number }
-    >();
+    expectTypeOf<SessionEvent>().toEqualTypeOf<ExpectedSessionPayload & { id: number; sessionId: string; createdAt: number }>();
     expectTypeOf<SessionEvent>().not.toHaveProperty('runId');
     expectTypeOf<SessionEvent>().not.toHaveProperty('seq');
     expectTypeOf<SessionEvent>().not.toHaveProperty('leaseToken');

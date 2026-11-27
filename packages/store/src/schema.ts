@@ -1465,6 +1465,30 @@ const RECONCILED_CALL_IDS = `
 UPDATE events SET call_id = json_extract(payload_json, '$.callId') WHERE type = 'tool.reconciled' AND call_id IS NULL;
 `;
 
+const SESSION_MESSAGING = `
+ALTER TABLE sessions ADD COLUMN name TEXT;
+ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
+ALTER TABLE run_inbox ADD COLUMN peer_sender_json TEXT;
+CREATE TABLE peer_messages (
+  id TEXT PRIMARY KEY,
+  from_session_id TEXT,
+  from_name TEXT,
+  from_cwd TEXT NOT NULL,
+  from_run_id TEXT,
+  to_session_id TEXT NOT NULL REFERENCES sessions (id),
+  delivery TEXT NOT NULL CHECK (delivery IN ('steer', 'queue')),
+  text TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('held', 'delivered', 'rejected', 'expired')),
+  tainted INTEGER NOT NULL CHECK (tainted IN (0, 1)),
+  trusted INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER
+);
+CREATE INDEX peer_messages_by_recipient ON peer_messages (to_session_id, state, created_at);
+CREATE INDEX peer_messages_by_sender_run ON peer_messages (from_run_id);
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial schema', sql: INITIAL_SCHEMA },
   { version: 2, name: 'allow a new approval once the previous one for the call is resolved or superseded, and bind approvals to a subject digest', sql: RENEWABLE_APPROVALS },
@@ -1678,5 +1702,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 59,
     name: 'record execution ledger entries in execution_ledger, memory authority transitions in memory_authority_events, and write-time authority and HMAC seal columns on memories and memory_evidence',
     sql: POEM_AND_TMA_NM,
+  },
+  {
+    version: 60,
+    name: 'add session name and inbound policy, inbox peer_sender_json, peer_messages table, and record the session event types peer.message.held, peer.message.resolved and session.updated',
+    sql: SESSION_MESSAGING,
   },
 ];

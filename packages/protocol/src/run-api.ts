@@ -47,6 +47,17 @@ import type { ReflectionJobView } from './memory.ts';
 import { UNPRICED_CODES } from './token-anatomy.ts';
 import type { BilledDetail, NewBilledDetail, TokenAnatomy, UnpricedCode } from './token-anatomy.ts';
 import { SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES } from './skill-policy.ts';
+import {
+  PEER_MESSAGE_DECISIONS,
+  PEER_MESSAGE_MAX_BYTES,
+  PEER_MESSAGE_STATES,
+  SEND_MESSAGE_OUTCOMES,
+  SESSION_INBOUND_POLICIES,
+  SESSION_LIVE_STATES,
+  SESSION_NAME_MAX_CHARS,
+  SESSION_RELATIONS,
+} from './session-messaging.ts';
+import type { PeerSenderMetadata } from './session-messaging.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -561,9 +572,14 @@ const fallbackCauseSchema: JsonSchema = {
   ],
 };
 
+const peerSenderSchema = closed(
+  { sessionId: string, name: nullable(string), cwd: string, runId: string, tainted: boolean, trusted: boolean },
+  ['sessionId', 'name', 'cwd', 'tainted', 'trusted'],
+);
+
 const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']]: PayloadSchema<Type> } = {
   'user.message': {
-    properties: { text: string, images: { type: 'array', items: imageSummary }, source: enumOf(INBOX_DELIVERIES), attachments: { type: 'array', items: attachmentSummary }, shell: { type: 'array', items: userShellRecord } },
+    properties: { text: string, images: { type: 'array', items: imageSummary }, source: enumOf(INBOX_DELIVERIES), attachments: { type: 'array', items: attachmentSummary }, shell: { type: 'array', items: userShellRecord }, peerSender: peerSenderSchema },
     required: ['text'],
   },
   'run.started': { properties: { attempt: integer }, required: ['attempt'] },
@@ -828,6 +844,18 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   'inbox.changed': { properties: { pending: { type: 'array', items: inboxChangeRow, maxItems: INBOX_MAX_PENDING } }, required: ['pending'] },
   user_shell: { properties: { command: string, exitCode: nullable(integer), output: string, include: boolean }, required: ['command', 'exitCode', 'output', 'include'] },
   'memory.judged': { properties: { memoryId: string }, required: ['memoryId'] },
+  'peer.message.held': {
+    properties: { messageId: string, fromSessionId: string, fromName: nullable(string), fromCwd: string, preview: string, reason: string },
+    required: ['messageId', 'fromSessionId', 'fromName', 'fromCwd', 'preview', 'reason'],
+  },
+  'peer.message.resolved': {
+    properties: { messageId: string, decision: enumOf(PEER_MESSAGE_DECISIONS) },
+    required: ['messageId', 'decision'],
+  },
+  'session.updated': {
+    properties: { name: nullable(string), inbound: nullable(storedEnumOf(SESSION_INBOUND_POLICIES)) },
+    required: [],
+  },
   'usage.updated': {
     properties: { inputTokens: nonNegativeInteger, outputTokens: nonNegativeInteger, totalTokens: nonNegativeInteger },
     required: ['inputTokens', 'outputTokens', 'totalTokens'],
@@ -946,7 +974,16 @@ const publicEventVariant = (type: keyof typeof PAYLOAD_SCHEMAS): JsonSchema => {
   const schema: PayloadSchema<typeof type> = PAYLOAD_SCHEMAS[type];
   const { properties, required } = schema;
   const exclusive = schema.exclusive === undefined ? {} : atMostOneOf(schema.exclusive);
-  if (type === 'mode.changed' || type === 'model.changed' || type === 'inbox.changed' || type === 'user_shell' || type === 'memory.judged') {
+  if (
+    type === 'mode.changed' ||
+    type === 'model.changed' ||
+    type === 'inbox.changed' ||
+    type === 'user_shell' ||
+    type === 'memory.judged' ||
+    type === 'peer.message.held' ||
+    type === 'peer.message.resolved' ||
+    type === 'session.updated'
+  ) {
     return closed(
       { id: integer, sessionId: string, createdAt: integer, type: constant(type), ...properties },
       ['id', 'sessionId', 'createdAt', 'type', ...required],
@@ -1640,7 +1677,21 @@ export const RUN_API_SCHEMAS = {
       ['cwd', 'env'],
     ),
   ),
-  PatchSessionRequest: root({ ...closed({ permissionMode, model: { type: 'string', minLength: 1 }, mcpServers: sessionMcpServers, effort: nullable(enumOf(REASONING_EFFORTS)), outputStyle: nullable(enumOf(OUTPUT_STYLES)) }, []), minProperties: 1 }),
+  PatchSessionRequest: root({
+    ...closed(
+      {
+        permissionMode,
+        model: { type: 'string', minLength: 1 },
+        mcpServers: sessionMcpServers,
+        effort: nullable(enumOf(REASONING_EFFORTS)),
+        outputStyle: nullable(enumOf(OUTPUT_STYLES)),
+        name: nullable({ type: 'string', minLength: 1, maxLength: SESSION_NAME_MAX_CHARS }),
+        inbound: nullable(enumOf(SESSION_INBOUND_POLICIES)),
+      },
+      [],
+    ),
+    minProperties: 1,
+  }),
   CreateRunRequest: root(
     closed(
       {
@@ -1766,6 +1817,8 @@ export const RUN_API_SCHEMAS = {
     closed(
       {
         id: string,
+        name: nullable(string),
+        inbound: nullable(storedEnumOf(SESSION_INBOUND_POLICIES)),
         cwd: string,
         permissionMode: storedPermissionMode,
         model: string,
@@ -1783,6 +1836,110 @@ export const RUN_API_SCHEMAS = {
         autoClassifier: autoClassifierView,
       },
       ['id', 'cwd', 'permissionMode', 'model', 'bypassAllowed', 'createdAt', 'envKeys', 'activeRunId', 'activeRunAt', 'latestRunId', 'latestRunAt', 'additionalDirectories', 'lastEventId'],
+    ),
+  ),
+  ActiveSessionsResponse: root(
+    closed(
+      {
+        sessions: {
+          type: 'array',
+          items: closed(
+            {
+              id: string,
+              name: nullable(string),
+              summary: string,
+              cwd: string,
+              state: enumOf(SESSION_LIVE_STATES),
+              relation: enumOf(SESSION_RELATIONS),
+              inbound: enumOf(SESSION_INBOUND_POLICIES),
+              permissionMode: storedPermissionMode,
+              createdAt: integer,
+              updatedAt: integer,
+            },
+            ['id', 'name', 'summary', 'cwd', 'state', 'relation', 'inbound', 'permissionMode', 'createdAt', 'updatedAt'],
+          ),
+        },
+      },
+      ['sessions'],
+    ),
+  ),
+  SendSessionMessageRequest: root(
+    closed(
+      {
+        to: { type: 'string', minLength: 1 },
+        text: { type: 'string', minLength: 1, maxLength: PEER_MESSAGE_MAX_BYTES },
+        delivery: enumOf(INBOX_DELIVERIES),
+        fromSessionId: { type: 'string', minLength: 1 },
+      },
+      ['to', 'text'],
+    ),
+  ),
+  SendSessionMessageResponse: root(
+    closed(
+      {
+        id: string,
+        outcome: enumOf(SEND_MESSAGE_OUTCOMES),
+        toSessionId: string,
+        toName: nullable(string),
+        reason: string,
+      },
+      ['id', 'outcome', 'toSessionId', 'toName'],
+    ),
+  ),
+  PeerMessagesResponse: root(
+    closed(
+      {
+        messages: {
+          type: 'array',
+          items: closed(
+            {
+              id: string,
+              fromSessionId: nullable(string),
+              fromName: nullable(string),
+              fromCwd: string,
+              fromRunId: nullable(string),
+              toSessionId: string,
+              delivery: storedEnumOf(INBOX_DELIVERIES),
+              text: string,
+              state: storedEnumOf(PEER_MESSAGE_STATES),
+              tainted: boolean,
+              trusted: boolean,
+              reason: nullable(string),
+              createdAt: integer,
+              settledAt: nullable(integer),
+            },
+            ['id', 'fromSessionId', 'fromName', 'fromCwd', 'fromRunId', 'toSessionId', 'delivery', 'text', 'state', 'tainted', 'trusted', 'reason', 'createdAt', 'settledAt'],
+          ),
+        },
+      },
+      ['messages'],
+    ),
+  ),
+  ResolvePeerMessageRequest: root(closed({ decision: enumOf(PEER_MESSAGE_DECISIONS) }, ['decision'])),
+  ResolvePeerMessageResponse: root(
+    closed(
+      {
+        message: closed(
+          {
+            id: string,
+            fromSessionId: nullable(string),
+            fromName: nullable(string),
+            fromCwd: string,
+            fromRunId: nullable(string),
+            toSessionId: string,
+            delivery: storedEnumOf(INBOX_DELIVERIES),
+            text: string,
+            state: storedEnumOf(PEER_MESSAGE_STATES),
+            tainted: boolean,
+            trusted: boolean,
+            reason: nullable(string),
+            createdAt: integer,
+            settledAt: nullable(integer),
+          },
+          ['id', 'fromSessionId', 'fromName', 'fromCwd', 'fromRunId', 'toSessionId', 'delivery', 'text', 'state', 'tainted', 'trusted', 'reason', 'createdAt', 'settledAt'],
+        ),
+      },
+      ['message'],
     ),
   ),
   TrustView: root(trustView),
@@ -2070,7 +2227,7 @@ type ReducedEventType =
 
 type PublicPayload =
   | Exclude<RunEventPayload, { type: ReducedEventType }>
-  | { type: 'user.message'; text: string; images?: { mediaType: ImageMediaType; byteLength: number }[]; source?: InboxDelivery; attachments?: AttachmentSummary[]; shell?: UserShellRecord[] }
+  | { type: 'user.message'; text: string; images?: { mediaType: ImageMediaType; byteLength: number }[]; source?: InboxDelivery; attachments?: AttachmentSummary[]; shell?: UserShellRecord[]; peerSender?: PeerSenderMetadata }
   | { type: 'model.requested'; step: number; attempt: number; digest: string; anatomy?: TokenAnatomy; prefix?: Extract<RunEventPayload, { type: 'model.requested' }>['prefix'] }
   | { type: 'run.started'; attempt: number }
   | { type: 'context.compacted'; summary: string; replacedThroughSeq: number; source?: SummarySource; fidelity?: SummaryFidelity; guidelineVersion?: number; tokensBefore?: number; tokensAfter?: number; tokensAfterEstimated?: true }
@@ -2158,6 +2315,7 @@ const toPublicKnownEvent = (event: RunEvent | SessionEvent): PublicRunEvent => {
         ...(event.source === undefined ? {} : { source: event.source }),
         ...(event.attachments === undefined ? {} : { attachments: event.attachments.map(attachmentSummaryOf) }),
         ...(event.shell === undefined ? {} : { shell: event.shell }),
+        ...(event.peerSender === undefined ? {} : { peerSender: event.peerSender }),
       };
     case 'model.requested':
       return {

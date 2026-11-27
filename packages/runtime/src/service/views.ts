@@ -50,6 +50,8 @@ export const toRunView = (run: Run) => ({
 
 export const toSessionView = (store: Pick<RuntimeStore, 'sessionMaxEventId'>, session: ListedSession) => ({
   id: session.id,
+  ...(session.name === null ? {} : { name: session.name }),
+  ...(session.inboundPolicy === null ? {} : { inbound: session.inboundPolicy }),
   cwd: session.cwd,
   permissionMode: session.permissionMode,
   model: session.model,

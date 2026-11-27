@@ -440,7 +440,14 @@ const driveClaim = async (
   const toolSet = await tools.toolSet(run.id, {
     signal: control.signal,
     env,
-    additionalTools: [activationTool, agentTool, ...recalled.tools, ...(await options.history.load(session, control.signal)).tools, ...(await options.governance.load(session, control.signal)).tools].filter(
+    additionalTools: [
+      activationTool,
+      agentTool,
+      ...recalled.tools,
+      ...(await options.history.load(session, control.signal)).tools,
+      ...(await options.governance.load(session, control.signal)).tools,
+      ...(options.sessionMessaging === undefined ? [] : (await options.sessionMessaging.load(session, run.id, control.signal)).tools),
+    ].filter(
       (tool) => tool !== undefined,
     ),
     ...(agentPin?.tools === undefined ? {} : { only: agentPin.tools }),

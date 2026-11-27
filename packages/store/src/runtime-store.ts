@@ -44,6 +44,8 @@ import type {
   TreeSpend,
   RunStatus,
   SessionEventPayload,
+  SessionInboundPolicy,
+  SessionLiveState,
   TerminalStatus,
   UserShellRecord,
 } from '@momonga/protocol';
@@ -81,7 +83,9 @@ import { createSearchStore } from './search.ts';
 import { createTrustStore } from './trust.ts';
 import { createRuleVerdictStore } from './rule-verdicts.ts';
 import { createInboxTable, inboxChangeRow } from './inbox.ts';
+import { createPeerMessagesStore } from './peer-messages.ts';
 import type {
+  ActiveSessionRecord,
   Approval,
   ApprovalView,
   Claim,
@@ -127,6 +131,7 @@ import type {
   SetOutputStyleResult,
   SetPermissionModeResult,
   SetSessionMcpServersResult,
+  SetSessionMetaResult,
   StatusPatch,
   SweepErrorSink,
   WaitTargets,
@@ -292,14 +297,30 @@ const FENCE_NONCE_BYTE_LENGTH = 16;
 
 const prepareStatements = (db: DatabaseSync) => ({
   insertSession: db.prepare(
-    `INSERT INTO sessions (id, cwd, env_json, permission_mode, model, reasoning_effort, output_style, bypass_allowed, sandbox_network, additional_directories_json, mcp_servers_json, created_at, fence_nonce)
-     VALUES (:id, :cwd, :env, :permissionMode, :model, :effort, :outputStyle, :bypassAllowed, :sandboxNetwork, :additionalDirectories, :mcpServers, :createdAt, :fenceNonce)`,
+    `INSERT INTO sessions (id, name, inbound_policy, cwd, env_json, permission_mode, model, reasoning_effort, output_style, bypass_allowed, sandbox_network, additional_directories_json, mcp_servers_json, created_at, fence_nonce)
+     VALUES (:id, :name, :inboundPolicy, :cwd, :env, :permissionMode, :model, :effort, :outputStyle, :bypassAllowed, :sandboxNetwork, :additionalDirectories, :mcpServers, :createdAt, :fenceNonce)`,
   ),
   updateSessionMcpServers: db.prepare('UPDATE sessions SET mcp_servers_json = :mcpServers WHERE id = :id'),
   updateSessionMode: db.prepare('UPDATE sessions SET permission_mode = :permissionMode WHERE id = :id'),
   updateSessionModel: db.prepare('UPDATE sessions SET model = :model WHERE id = :id'),
   updateSessionEffort: db.prepare('UPDATE sessions SET reasoning_effort = :effort WHERE id = :id'),
   updateSessionOutputStyle: db.prepare('UPDATE sessions SET output_style = :outputStyle WHERE id = :id'),
+  updateSessionName: db.prepare('UPDATE sessions SET name = :name WHERE id = :id'),
+  updateSessionInbound: db.prepare('UPDATE sessions SET inbound_policy = :inboundPolicy WHERE id = :id'),
+  activeSessions: db.prepare(
+    `SELECT s.*,
+       CASE
+         WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = s.id AND r.status = 'WAITING_HUMAN') THEN 'WAITING_HUMAN'
+         WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = s.id AND r.status NOT IN (${TERMINAL_LIST})) THEN 'RUNNING'
+         ELSE NULL
+       END AS active_run_status,
+       COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS updated_at
+     FROM sessions s
+     WHERE s.id IN (SELECT value FROM json_each(:watchedIds))
+        OR EXISTS (SELECT 1 FROM runs r WHERE r.session_id = s.id AND r.status NOT IN (${TERMINAL_LIST}))
+     ORDER BY updated_at DESC, s.created_at DESC`,
+  ),
+  sessionPromptRows: db.prepare("SELECT payload_json FROM events WHERE session_id = :sessionId AND type = 'user.message' ORDER BY id"),
   sessionMaxEventId: db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM events WHERE session_id = :sessionId'),
   selectSession: db.prepare('SELECT * FROM sessions WHERE id = :id'),
   selectListedSession: db.prepare(`SELECT ${LISTED_SESSION_COLUMNS} FROM sessions s WHERE s.id = :id`),
@@ -894,6 +915,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         ...(input.images === undefined ? {} : { images: input.images }),
         ...(source === undefined ? {} : { source }),
         ...(input.attachments === undefined || input.attachments.length === 0 ? {} : { attachments: input.attachments }),
+        ...(input.peerSender === undefined ? {} : { peerSender: input.peerSender }),
         ...(shell.length === 0 ? {} : { shell }),
       },
       ...(input.skill === undefined ? [] : [{ type: 'skill.activated' as const, name: input.skill.name, content: input.skill.content }]),
@@ -903,6 +925,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   };
 
   const startNextQueued = (sessionId: string): void => {
+    if (sql.parentSessionOf.get({ sessionId }) !== undefined) return;
     if (inboxTable.pendingCount(sessionId) === 0 || inboxTable.sessionHasOpenRun(sessionId)) return;
     const sessionRow = sql.selectSession.get({ id: sessionId });
     if (sessionRow === undefined) throw new Error(`session ${sessionId} of a waiting message does not exist`);
@@ -918,6 +941,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         input: head.text,
         ...(head.images === undefined ? {} : { images: head.images }),
         ...(head.attachments === undefined ? {} : { attachments: head.attachments }),
+        ...(head.peerSender === undefined ? {} : { peerSender: head.peerSender }),
         timeoutMs: terms.timeoutMs,
         limits: terms.limits,
         pins: terms.pins,
@@ -1458,7 +1482,17 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       return transaction<InboxAddResult>(() => {
         if (sql.selectSession.get({ id: sessionId }) === undefined) return { kind: 'not_found' };
         if (inboxTable.pendingCount(sessionId) >= INBOX_MAX_PENDING) return { kind: 'full' };
-        const added = inboxTable.insert({ id: uuidv7(clock, random), sessionId, delivery: input.delivery, text: input.text, images: input.images, attachments: input.attachments, terms: input.run, origin });
+        const added = inboxTable.insert({
+          id: uuidv7(clock, random),
+          sessionId,
+          delivery: input.delivery,
+          text: input.text,
+          images: input.images,
+          attachments: input.attachments,
+          ...(input.peerSender === undefined ? {} : { peerSender: input.peerSender }),
+          terms: input.run,
+          origin,
+        });
         const open = inboxTable.sessionHasOpenRun(sessionId);
         if (open) announceInbox(sessionId);
         else startNextQueued(sessionId);
@@ -1493,7 +1527,14 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         });
         const next = appendPayloads(
           run,
-          delivered.map((row): RunEventPayload => ({ type: 'user.message', text: row.text, ...(row.images === undefined ? {} : { images: row.images }), ...(row.attachments === undefined ? {} : { attachments: row.attachments }), source: 'steer' })),
+          delivered.map((row): RunEventPayload => ({
+            type: 'user.message',
+            text: row.text,
+            ...(row.images === undefined ? {} : { images: row.images }),
+            ...(row.attachments === undefined ? {} : { attachments: row.attachments }),
+            ...(row.peerSender === undefined ? {} : { peerSender: row.peerSender }),
+            source: 'steer',
+          })),
         );
         writeRun(next);
         derived.repairPage(next.id, next.lastSeq);
@@ -1512,6 +1553,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         const id = uuidv7(clock, random);
         sql.insertSession.run({
           id,
+          name: input.name ?? null,
+          inboundPolicy: input.inboundPolicy ?? null,
           cwd: input.cwd,
           env: canonicalJson(input.env),
           permissionMode: input.permissionMode,
@@ -1595,6 +1638,61 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         return { kind: 'ok', session: { ...decodeSession(row, decodeContext), outputStyle } };
       }),
 
+    setSessionMeta: (sessionId, patch) =>
+      transaction<SetSessionMetaResult>(() => {
+        const row = sql.selectSession.get({ id: sessionId });
+        if (row === undefined) return { kind: 'not_found' };
+        const current = decodeSession(row, decodeContext);
+        const eventPatch: { name?: string | null; inbound?: SessionInboundPolicy | null } = {};
+        if (patch.name !== undefined && patch.name !== current.name) {
+          sql.updateSessionName.run({ id: sessionId, name: patch.name });
+          eventPatch.name = patch.name;
+        }
+        if (patch.inboundPolicy !== undefined && patch.inboundPolicy !== current.inboundPolicy) {
+          sql.updateSessionInbound.run({ id: sessionId, inboundPolicy: patch.inboundPolicy });
+          eventPatch.inbound = patch.inboundPolicy;
+        }
+        if (Object.keys(eventPatch).length > 0) {
+          insertEvent({ runId: null, sessionId, seq: null, step: null, leaseToken: null, createdAt: clock.now(), payload: { type: 'session.updated', ...eventPatch } });
+        }
+        const updated = sql.selectSession.get({ id: sessionId });
+        if (updated === undefined) throw new Error(`session ${sessionId} vanished during metadata update`);
+        return { kind: 'ok', session: decodeSession(updated, decodeContext) };
+      }),
+
+    listActiveSessionRecords: (watchedSessionIds) =>
+      readTx(db, () => {
+        const rows = sql.activeSessions.all({ watchedIds: JSON.stringify(watchedSessionIds) });
+        const summaryOf = (sessionId: string): string => {
+          const promptRows = sql.sessionPromptRows.all({ sessionId });
+          let fallback = '';
+          for (const promptRow of promptRows.slice(0, 8)) {
+            const payload = expectRecord('events', sessionId, 'payload_json', readerFor('events', sessionId, promptRow).json('payload_json'));
+            const text = typeof payload['text'] === 'string' ? payload['text'].replace(/\s+/g, ' ').trim() : '';
+            if (text === '') continue;
+            if (fallback === '') fallback = text;
+            if (!text.startsWith('/')) return text.slice(0, 120);
+          }
+          return fallback.slice(0, 120);
+        };
+        return rows.map((row): ActiveSessionRecord => {
+          const session = decodeSession(row, decodeContext);
+          const reader = readerFor('sessions', session.id, row);
+          const activeStatus = reader.nullableString('active_run_status');
+          const liveState: SessionLiveState = activeStatus === 'WAITING_HUMAN' ? 'waiting_human' : activeStatus !== null ? 'running' : 'idle';
+          const parentRow = sql.parentSessionOf.get({ sessionId: session.id });
+          const parentSessionId = parentRow === undefined ? null : readerFor('runs', session.id, parentRow).string('parent_session_id');
+          return {
+            session,
+            summary: summaryOf(session.id),
+            liveState,
+            rootSessionId: rootSessionIdOf(session.id),
+            parentSessionId,
+            updatedAt: reader.number('updated_at'),
+          };
+        });
+      }),
+
     setSessionMcpServers: (sessionId, servers) =>
       transaction<SetSessionMcpServersResult>(() => {
         const row = sql.selectSession.get({ id: sessionId });
@@ -1628,6 +1726,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         const sessionId = uuidv7(clock, random);
         sql.insertSession.run({
           id: sessionId,
+          name: null,
+          inboundPolicy: null,
           cwd: parentSession.cwd,
           env: canonicalJson(parentSession.env),
           permissionMode: parentSession.permissionMode,
@@ -2180,6 +2280,37 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     trust,
     ruleVerdicts,
     inbox,
+    peerMessages: createPeerMessagesStore(db, clock, decodeContext, {
+      transaction,
+      sessionEvent: { append: (sessionId, payload) => insertEvent({ runId: null, sessionId, seq: null, step: null, leaseToken: null, createdAt: clock.now(), payload }) },
+    }),
+    resolvePeerMessage: async (id, decision, acceptTerms) => {
+      if (decision === 'reject') return store.peerMessages.resolve(id, 'reject');
+      const found = store.peerMessages.get(id);
+      if (found === undefined) return { kind: 'not_found' };
+      if (found.state !== 'held') return { kind: 'not_held', message: found };
+      if (acceptTerms === undefined) throw new Error('acceptTerms are required to accept a held peer message');
+      const targetRow = sql.selectSession.get({ id: found.toSessionId });
+      if (targetRow === undefined) return { kind: 'not_found' };
+      const origin = await originOf(decodeSession(targetRow, decodeContext).cwd);
+      return store.peerMessages.resolve(id, 'accept', (message, sender) => {
+        if (inboxTable.pendingCount(message.toSessionId) >= INBOX_MAX_PENDING) return { kind: 'full' };
+        inboxTable.insert({
+          id: uuidv7(clock, random),
+          sessionId: message.toSessionId,
+          delivery: message.delivery === 'queue' ? 'queue' : 'steer',
+          text: message.text,
+          images: undefined,
+          attachments: undefined,
+          peerSender: sender,
+          terms: acceptTerms,
+          origin,
+        });
+        if (inboxTable.sessionHasOpenRun(message.toSessionId)) announceInbox(message.toSessionId);
+        else startNextQueued(message.toSessionId);
+        return { kind: 'ok' };
+      });
+    },
     userShell,
     memories: {
       ...memories,

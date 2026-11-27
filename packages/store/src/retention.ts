@@ -48,6 +48,9 @@ export const RETENTION_TABLES: readonly RetentionTable[] = [
   deleted('events', 'run_id', 'run'),
   deleted('events', 'session_id', 'session'),
   deleted('run_inbox', 'session_id', 'session'),
+  deleted('peer_messages', 'to_session_id', 'session'),
+  { table: 'peer_messages', column: 'from_session_id', refers: 'session', rule: 'kept' },
+  { table: 'peer_messages', column: 'from_run_id', refers: 'run', rule: 'kept' },
   deleted('session_touched', 'session_id', 'session'),
   { table: 'runs', column: 'previous_run_id', refers: 'run', rule: 'edge' },
   { table: 'runs', column: 'parent_run_id', refers: 'run', rule: 'edge' },
@@ -93,6 +96,7 @@ const prepareStatements = (db: DatabaseSync) => ({
        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.session_id = s.id AND (r.created_at > :cutoff OR r.status NOT IN ${TERMINAL}))
        AND COALESCE((SELECT e.created_at FROM events e WHERE e.session_id = s.id ORDER BY e.id DESC LIMIT 1), 0) <= :cutoff
        AND NOT EXISTS (SELECT 1 FROM run_inbox i WHERE i.session_id = s.id AND (i.state = 'pending' OR i.created_at > :cutoff OR i.settled_at > :cutoff))
+       AND NOT EXISTS (SELECT 1 FROM peer_messages pm WHERE pm.to_session_id = s.id AND (pm.state = 'held' OR pm.created_at > :cutoff OR pm.settled_at > :cutoff))
        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.session_id = s.id AND j.status = 'running')`,
   ),
   neighbours: db.prepare(

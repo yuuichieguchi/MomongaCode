@@ -1,4 +1,4 @@
-import type { OutputStyle, ReasoningEffort, Surface, TrustItemsView } from '@momonga/protocol';
+import type { OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -6,6 +6,7 @@ import { DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, 
 import type { AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
+  checkActiveSessions,
   checkAgents,
   checkApproval,
   checkContextCharge,
@@ -28,6 +29,7 @@ import {
   checkMcpAuthorization,
   checkMcpServers,
   checkMcpWarnings,
+  checkPeerMessages,
   checkMemories,
   checkMemory,
   checkMemoryJudgement,
@@ -40,7 +42,9 @@ import {
   checkReportCost,
   checkReportPage,
   checkReportRecompute,
+  checkResolvePeerMessage,
   checkReviewPage,
+  checkSendSessionMessage,
   checkStoreReview,
   checkTraceContent,
   checkTraceLedgerVerification,
@@ -179,6 +183,12 @@ export type RuntimeClient = {
   setModel(sessionId: string, model: string): Promise<SessionView>;
   setEffort(sessionId: string, effort: ReasoningEffort | null): Promise<SessionView>;
   setOutputStyle(sessionId: string, outputStyle: OutputStyle | null): Promise<SessionView>;
+  renameSession(sessionId: string, name: string | null): Promise<SessionView>;
+  setSessionInbound(sessionId: string, inbound: SessionInboundPolicy | null): Promise<SessionView>;
+  activeSessions(options?: { callerSessionId?: string; includeSelf?: boolean }): Promise<ActiveSessionView[]>;
+  sendSessionMessage(request: SendSessionMessageRequest): Promise<SendSessionMessageResult>;
+  peerMessages(sessionId: string, state?: PeerMessageState): Promise<PeerMessageView[]>;
+  resolvePeerMessage(sessionId: string, messageId: string, decision: PeerMessageDecision): Promise<PeerMessageView>;
   updateSession(sessionId: string, update: SessionUpdate): Promise<SessionView>;
   createRun(sessionId: string, input: string, options?: CreateRunOptions): Promise<{ run: RunView; location: string }>;
   compact(sessionId: string, instructions?: string): Promise<RunView>;
@@ -337,7 +347,7 @@ const frameOf = (event: { id?: string; event?: string; data: string }, descripti
   return { id, event: event.event, data: checkRunEvent(parsed(event.data, description), description) };
 };
 
-export type SessionUpdate = { permissionMode?: PermissionMode; model?: string; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null };
+export type SessionUpdate = { permissionMode?: PermissionMode; model?: string; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type McpFolder = { cwd: string; env: Readonly<Record<string, string>> };
 
@@ -501,6 +511,38 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
   const setEffort = (sessionId: string, effort: ReasoningEffort | null): Promise<SessionView> => updateSession(sessionId, { effort });
 
   const setOutputStyle = (sessionId: string, outputStyle: OutputStyle | null): Promise<SessionView> => updateSession(sessionId, { outputStyle });
+
+  const renameSession = (sessionId: string, name: string | null): Promise<SessionView> => updateSession(sessionId, { name });
+
+  const setSessionInbound = (sessionId: string, inbound: SessionInboundPolicy | null): Promise<SessionView> => updateSession(sessionId, { inbound });
+
+  const activeSessions = async (activeOptions: { callerSessionId?: string; includeSelf?: boolean } = {}): Promise<ActiveSessionView[]> => {
+    const query = new URLSearchParams({
+      ...(activeOptions.callerSessionId === undefined ? {} : { callerSessionId: activeOptions.callerSessionId }),
+      ...(activeOptions.includeSelf === true ? { includeSelf: '1' } : {}),
+    }).toString();
+    const path = query === '' ? '/v1/sessions/active' : `/v1/sessions/active?${query}`;
+    const { body } = await send('GET', path, [200]);
+    return checkActiveSessions(body, `GET ${path}`).sessions;
+  };
+
+  const sendSessionMessage = async (request: SendSessionMessageRequest): Promise<SendSessionMessageResult> => {
+    const { body } = await send('POST', '/v1/sessions/messages', [200], { body: request });
+    return checkSendSessionMessage(body, 'POST /v1/sessions/messages');
+  };
+
+  const peerMessages = async (sessionId: string, state?: PeerMessageState): Promise<PeerMessageView[]> => {
+    const query = state === undefined ? '' : `?state=${encodeURIComponent(state)}`;
+    const path = `/v1/sessions/${pathSegment(sessionId)}/messages${query}`;
+    const { body } = await send('GET', path, [200]);
+    return checkPeerMessages(body, `GET ${path}`).messages;
+  };
+
+  const resolvePeerMessage = async (sessionId: string, messageId: string, decision: PeerMessageDecision): Promise<PeerMessageView> => {
+    const path = `/v1/sessions/${pathSegment(sessionId)}/messages/${pathSegment(messageId)}/resolve`;
+    const { body } = await send('POST', path, [200], { body: { decision } });
+    return checkResolvePeerMessage(body, `POST ${path}`).message;
+  };
 
   const createRun = async (sessionId: string, input: string, runOptions: CreateRunOptions = {}): Promise<{ run: RunView; location: string }> => {
     const path = `/v1/sessions/${pathSegment(sessionId)}/runs`;
@@ -983,6 +1025,12 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
     getSession,
     setEffort,
     setOutputStyle,
+    renameSession,
+    setSessionInbound,
+    activeSessions,
+    sendSessionMessage,
+    peerMessages,
+    resolvePeerMessage,
     listSessions,
     listRuns,
     skills,

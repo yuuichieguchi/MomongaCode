@@ -30,6 +30,8 @@ const PERSON_ROUTES: readonly PersonRoute[] = [
   { method: 'POST', target: () => '/v1/mcp/servers/fx/authorization', body: () => ({}) },
   { method: 'DELETE', target: () => '/v1/mcp/servers/fx/authorization' },
   { method: 'POST', target: () => '/v1/markers/fx/ignore' },
+  { method: 'POST', target: () => '/v1/sessions/messages', body: () => ({}) },
+  { method: 'POST', target: () => '/v1/sessions/s1/messages/m1/resolve', body: () => ({}) },
 ];
 
 const send = (env: ServiceEnv, route: PersonRoute, person: boolean): Promise<JsonResponse> =>

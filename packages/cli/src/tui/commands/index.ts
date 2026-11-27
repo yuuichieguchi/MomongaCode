@@ -19,9 +19,11 @@ import { networkCommand } from './network.ts';
 import { permissionsCommand } from './permissions.ts';
 import { markersCommand } from './markers.ts';
 import { memoryCommand } from './memory.ts';
+import { renameCommand } from './rename.ts';
 import { reportCommand } from './report.ts';
 import { resumeCommand } from './resume.ts';
 import { ruleCommand } from './rule.ts';
+import { sessionsCommand } from './sessions.ts';
 import { shellSlashCommands } from './shell-commands.ts';
 import { skillsCommand } from './skills.ts';
 import { themeCommand } from './theme.ts';
@@ -30,6 +32,6 @@ import { polishCommand } from './polish.ts';
 import { styleCommand } from './style.ts';
 import { tuiCommand } from './tui.ts';
 
-export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, delegateCommand, resumeCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
+export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, delegateCommand, resumeCommand, renameCommand, sessionsCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
 
 export const sessionSlashCommands = (base: readonly SlashCommand[], flows: PlanFlows): readonly SlashCommand[] => [...base, modelPickerCommand(flows), ...planSlashCommands(flows)];

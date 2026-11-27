@@ -15,16 +15,18 @@ import {
   DEFAULT_UPDATE_STALL_TIMEOUT_MS,
   defaultContextSettings,
   defaultMemorySettings,
+  defaultSessionsSettings,
   defaultToolsSettings,
   defaultVerificationSettings,
   mergeContextSettings,
   mergeMemorySettings,
+  mergeSessionsSettings,
   mergeToolsSettings,
   mergeVerificationSettings,
   withCompletionConditions,
 } from './context-settings.ts';
 import { defaultSecuritySettings, mergeSecuritySettings, mergeSkillPolicies, unionTraceConditions } from './security-settings.ts';
-import type { ResolvedContextSettings, ResolvedMemorySettings, ResolvedToolsSettings, ResolvedVerificationSettings } from './context-settings.ts';
+import type { ResolvedContextSettings, ResolvedMemorySettings, ResolvedSessionsSettings, ResolvedToolsSettings, ResolvedVerificationSettings } from './context-settings.ts';
 import { defaultOutputSettings, mergeOutputSettings } from './output-settings.ts';
 import type { ResolvedOutputSettings } from './output-settings.ts';
 import { keyStoreOf, layoutOf } from './layout.ts';
@@ -91,6 +93,7 @@ export type ResolvedSettings = {
   security: ResolvedSecuritySettings;
   skillPolicies: Record<string, SkillPolicySpec>;
   tracePolicies: VigilTraceCondition[];
+  sessions: ResolvedSessionsSettings;
 };
 
 export type PendingHookGroup = { event: keyof HooksSettings; group: HookGroups[number]; digest: string; source: string };
@@ -277,6 +280,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     security: defaultSecuritySettings(),
     skillPolicies: {},
     tracePolicies: [],
+    sessions: defaultSessionsSettings(),
   };
   let unixSockets: { source: string; allow: string[] } | undefined;
   let declaredCommands: string[] | undefined;
@@ -329,6 +333,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
       security,
       skillPolicies,
       tracePolicies,
+      sessions,
     } = layer.settings;
     merged.memory = mergeMemorySettings(merged.memory, memory);
     merged.verification = mergeVerificationSettings(merged.verification, verification);
@@ -337,6 +342,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     merged.tools = mergeToolsSettings(merged.tools, tools);
     merged.output = mergeOutputSettings(merged.output, output);
     merged.security = mergeSecuritySettings(merged.security, security);
+    merged.sessions = mergeSessionsSettings(merged.sessions, sessions);
     merged.skillPolicies = mergeSkillPolicies(merged.skillPolicies, skillPolicies);
     if (tracePolicies !== undefined) {
       merged.tracePolicies = unionTraceConditions(merged.tracePolicies, tracePolicies) ?? [];

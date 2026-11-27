@@ -932,6 +932,7 @@ export {
   HISTORY_READ_TOOL_NAME,
   HISTORY_SEARCH_TOOL_NAME,
   KILL_BASH_TOOL_NAME,
+  LIST_SESSIONS_TOOL_NAME,
   LOAD_TOOLS_TOOL_NAME,
   MEMORY_SAVE_TOOL_NAME,
   MEMORY_SEARCH_TOOL_NAME,
@@ -941,10 +942,41 @@ export {
   READ_OUTPUT_TOOL_NAME,
   READ_TOOL_NAME,
   RULE_PROPOSE_TOOL_NAME,
+  SEND_MESSAGE_TOOL_NAME,
   TOOL_NAMES,
   UPDATE_PLAN_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from './tool-names.ts';
+export {
+  DEFAULT_SESSION_INBOUND_POLICY,
+  PEER_MESSAGE_DECISIONS,
+  PEER_MESSAGE_MAX_BYTES,
+  PEER_MESSAGE_MAX_SENDS_PER_RUN,
+  PEER_MESSAGE_PREVIEW_CHARS,
+  PEER_MESSAGE_STATES,
+  SEND_MESSAGE_OUTCOMES,
+  SESSION_INBOUND_POLICIES,
+  SESSION_LIVE_STATES,
+  SESSION_NAME_MAX_CHARS,
+  SESSION_RELATIONS,
+} from './session-messaging.ts';
+export type {
+  ActiveSessionView,
+  ActiveSessionsResponse,
+  PeerMessageDecision,
+  PeerMessageState,
+  PeerMessageView,
+  PeerMessagesResponse,
+  PeerSenderMetadata,
+  ResolvePeerMessageRequest,
+  ResolvePeerMessageResponse,
+  SendSessionMessageOutcome,
+  SendSessionMessageRequest,
+  SendSessionMessageResult,
+  SessionInboundPolicy,
+  SessionLiveState,
+  SessionRelation,
+} from './session-messaging.ts';
 export { isMeasuring, measuringLineOf, measuringOfWire, measuringSkipOf, measuringStepOf, measuringWireOf } from './measuring.ts';
 export type { Measuring, MeasuringWire } from './measuring.ts';
 export { AGENT_FILE_SUFFIX, AGENT_FOLDER_PARTS, SKILL_FILE_NAME, SKILL_FOLDER_PARTS, SKILL_NAME_MAX_LENGTH, isValidSkillName } from './skill-agent-files.ts';

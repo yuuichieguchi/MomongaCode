@@ -42,6 +42,10 @@ export const LOAD_TOOLS_TOOL_NAME = 'LoadTools';
 
 export const ACTIVATE_SKILL_TOOL_NAME = 'activate_skill';
 
+export const LIST_SESSIONS_TOOL_NAME = 'ListSessions';
+
+export const SEND_MESSAGE_TOOL_NAME = 'SendMessage';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -54,4 +58,6 @@ export const TOOL_NAMES: readonly string[] = [
   AGENT_TOOL_NAME,
   LOAD_TOOLS_TOOL_NAME,
   ACTIVATE_SKILL_TOOL_NAME,
+  LIST_SESSIONS_TOOL_NAME,
+  SEND_MESSAGE_TOOL_NAME,
 ];

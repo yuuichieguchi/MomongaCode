@@ -127,6 +127,12 @@ export type HistoryPort = {
   load(session: Session, signal: AbortSignal): Promise<HistorySet>;
 };
 
+export type SessionMessagingSet = { tools: readonly AnyTool[] };
+
+export type SessionMessagingPort = {
+  load(session: Session, runId: string, signal: AbortSignal): Promise<SessionMessagingSet>;
+};
+
 export type AgentCatalogPort = { load(session: Session, signal: AbortSignal): Promise<AgentSet> };
 
 export type AgentsPort = AgentCatalogPort & { runs: ChildRuns };

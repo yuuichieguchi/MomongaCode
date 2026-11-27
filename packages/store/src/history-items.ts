@@ -1,5 +1,5 @@
-import { RECORDED_DATA_MARKER, fenceToolOutput, includedShellTexts, userMessageContent } from '@momonga/protocol';
-import type { ContentPart, HeldOutcome, InputItem, RunEventPayload } from '@momonga/protocol';
+import { RECORDED_DATA_MARKER, fenceToolOutput, fenceUntrusted, includedShellTexts, userMessageContent } from '@momonga/protocol';
+import type { ContentPart, HeldOutcome, InputItem, PeerSenderMetadata, RunEventPayload } from '@momonga/protocol';
 
 export const LATE_RESULT_TAG = 'late_tool_result';
 
@@ -43,16 +43,32 @@ const lateResultOf = (callId: string, outcome: LateOutcome, output: string, fact
   item: { type: 'message', role: 'user', content: lateResultText(facts.heldToolNameOf(callId), callId, outcome, output, facts.fence) },
 });
 
+const peerMessageText = (text: string, sender: PeerSenderMetadata, fence: string): string => {
+  const label = sender.name === null ? sender.sessionId : `${sender.name} (${sender.sessionId})`;
+  const header = `[Message from session ${label}, folder: ${sender.cwd}]`;
+  if (!sender.tainted && sender.trusted) return `${header}\n${text}`;
+  const fenced = fenceUntrusted(
+    'peer_message',
+    { session_id: sender.sessionId, ...(sender.name === null ? {} : { name: sender.name }), folder: sender.cwd },
+    text,
+    fence,
+  );
+  return `${header}\n${fenced}`;
+};
+
 const ITEM_PRODUCERS = {
-  'user.message': (event, facts) => [
-    {
-      item: {
-        type: 'message',
-        role: 'user',
-        content: [...includedShellTexts(event.shell, facts.fence).map((text): ContentPart => ({ type: 'input_text', text })), ...userMessageContent(event.text, event.images, event, facts.fence)],
+  'user.message': (event, facts) => {
+    const text = event.peerSender === undefined ? event.text : peerMessageText(event.text, event.peerSender, facts.fence);
+    return [
+      {
+        item: {
+          type: 'message',
+          role: 'user',
+          content: [...includedShellTexts(event.shell, facts.fence).map((shellText): ContentPart => ({ type: 'input_text', text: shellText })), ...userMessageContent(text, event.images, event, facts.fence)],
+        },
       },
-    },
-  ],
+    ];
+  },
   'model.responded': (event) => (event.response.output as InputItem[]).map((item) => ({ item })),
   'tool.completed': (event, facts) => [
     { ...(event.held === undefined ? outputOf(event.callId, event.output, facts) : lateResultOf(event.callId, 'executed', event.output, facts)), ...(event.handle === undefined ? {} : { handle: event.handle }) },
