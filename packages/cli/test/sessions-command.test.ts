@@ -11,7 +11,10 @@ import {
 } from '../src/commands/sessions.ts';
 import { UsageError } from '../src/usage-error.ts';
 import { createTranscriptStore } from '../src/tui/screen/store.ts';
-import { foldLiveEvent, promptDisplayText } from '../src/tui/transcript.ts';
+import { DEFAULT_KEY_TABLE } from '../src/tui/keys/table.ts';
+import { NO_A11Y } from '../src/tui/screen/a11y.ts';
+import { rowsOfEntry } from '../src/tui/screen/entry-rows.ts';
+import { foldLiveEvent, foldReplayedEvent, promptDisplayText } from '../src/tui/transcript.ts';
 import { TUI_TEST_TIMEOUT_MS, untilFrame } from './ink-helpers.ts';
 import { SESSION, runView } from './fake-backend.ts';
 import { frame, runStarted, start } from './tui-harness.tsx';
@@ -149,7 +152,59 @@ describe('transcript peerSender formatting & TUI live notifications / idle auto-
       },
       1,
     );
-    expect(plainOf(store).entries).toContainEqual({ kind: 'user', text: '[from alice · /work/a] please check auth' });
+    expect(plainOf(store).entries).toContainEqual({ kind: 'user', text: '[from alice · /work/a] please check auth', peer: true });
+  });
+
+  it('marks steer and replayed peerSender messages as peer and renders them muted with ← prefix', () => {
+    const store = createTranscriptStore();
+    const peerSender = { sessionId: 'sess-sender', name: 'alice', cwd: '/work/a', tainted: false, trusted: true };
+    foldLiveEvent(
+      store,
+      {
+        id: 1,
+        runId: 'run-1',
+        sessionId: SESSION.id,
+        seq: 1,
+        step: 0,
+        createdAt: 1,
+        type: 'user.message',
+        text: 'steer message',
+        source: 'steer',
+        peerSender,
+      },
+      1,
+    );
+    foldReplayedEvent(
+      store,
+      {
+        id: 2,
+        runId: 'run-2',
+        sessionId: SESSION.id,
+        seq: 1,
+        step: 0,
+        createdAt: 2,
+        type: 'user.message',
+        text: 'replayed message',
+        peerSender,
+      },
+      1,
+      () => {},
+    );
+    expect(plainOf(store).entries).toEqual([
+      { kind: 'user', text: '[from alice · /work/a] steer message', peer: true },
+      { kind: 'user', text: '[from alice · /work/a] replayed message', peer: true },
+    ]);
+
+    const directRows = rowsOfEntry({ kind: 'user', text: 'hello\nworld' }, 80, { keys: DEFAULT_KEY_TABLE, a11y: NO_A11Y });
+    expect(directRows.map((row) => row.text)).toEqual(['> hello', '  world']);
+    expect(directRows.map((row) => row.spans.map(([, , token]) => token))).toEqual([['user'], ['user']]);
+
+    const peerRows = rowsOfEntry({ kind: 'user', text: '[from alice · /work/a] line1\nline2', peer: true }, 80, {
+      keys: DEFAULT_KEY_TABLE,
+      a11y: NO_A11Y,
+    });
+    expect(peerRows.map((row) => row.text)).toEqual(['← [from alice · /work/a] line1', '  line2']);
+    expect(peerRows.map((row) => row.spans.map(([, , token]) => token))).toEqual([['notice'], ['notice']]);
   });
 
   it('displays held peer message notice with terminal bell and auto-follows woken run when idle', async () => {

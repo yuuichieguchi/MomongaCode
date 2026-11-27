@@ -170,7 +170,9 @@ export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[]
         ? plainBannerRows(entry.banner, width)
         : bannerRows(facts.bannerFigure === undefined ? entry.banner : { ...entry.banner, figure: entry.banner.figure && facts.bannerFigure }, width);
     case 'user':
-      return wrapText(shown(entry.text), width, { first: '> ', rest: '  ', token: 'user' });
+      return entry.peer === true
+        ? wrapText(shown(entry.text), width, { first: '← ', rest: '  ', token: 'notice' })
+        : wrapText(shown(entry.text), width, { first: '> ', rest: '  ', token: 'user' });
     case 'assistant':
       return assistantTextRows(entry.text, width, facts, entry.fileLinks ?? NO_FILE_LINKS);
     case 'thought':

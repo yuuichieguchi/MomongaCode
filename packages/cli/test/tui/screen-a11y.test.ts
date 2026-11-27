@@ -120,6 +120,7 @@ describe('the screen-reader display of the transcript', () => {
       entryOf([call, started, completed(numbered(9))]),
       entryOf([{ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'idea' }]),
       { kind: 'user', text: 'hello' },
+      { kind: 'user', text: '[from bob · /w] hi', peer: true },
       { kind: 'info', text: 'waiting for the model' },
       { kind: 'notice', level: 'warning', text: 'careful' },
       { kind: 'assistant', itemId: 'm1', text: '| a | b |\n| - | - |\n| 1 | 2 |' } as Entry,

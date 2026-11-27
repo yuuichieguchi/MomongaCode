@@ -32,7 +32,8 @@ describe('TUI peer-triggered run catch-up', () => {
     );
 
     const shown = await untilFrame(app, (now) => now.includes('Sent reply "tomato".'));
-    expect(shown).toContain('[from bob');
+    expect(shown).toContain('> initial prompt');
+    expect(shown).toContain('← [from bob');
     expect(shown).toContain('Sent reply "tomato".');
     expect(backend.followed).toContain('run-peer-completed');
     app.unmount();
@@ -54,7 +55,8 @@ describe('TUI peer-triggered run catch-up', () => {
     backend.finish(runView());
 
     const shown = await untilFrame(app, (now) => now.includes('Continued shiritori.'));
-    expect(shown).toContain('[from bob');
+    expect(shown).toContain('> send shiritori start');
+    expect(shown).toContain('← [from bob');
     expect(shown).toContain('Continued shiritori.');
     expect(backend.followed).toContain('run-peer-while-busy');
     app.unmount();

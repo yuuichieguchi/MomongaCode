@@ -29,7 +29,7 @@ export type PlanEntry = { content: string; priority: 'high' | 'medium' | 'low'; 
 
 export type Entry =
   | { kind: 'banner'; banner: StartupBanner }
-  | { kind: 'user'; text: string }
+  | { kind: 'user'; text: string; peer?: true }
   | { kind: 'assistant'; itemId: string; text: string; open: boolean; fileLinks?: FileLinks }
   | { kind: 'thought'; itemId: string; text: string; startedAt: number; endedAt?: number; expanded: boolean; window: number }
   | {
@@ -283,7 +283,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
   switch (event.type) {
     case 'user.message':
-      if (event.source !== undefined) appendEntry(store, { kind: 'user', text: promptDisplayText(event) });
+      if (event.source !== undefined) appendEntry(store, userEntryOf(event));
       appendAttachments(store, event);
       return;
     case 'agent.thought.delta': {
@@ -586,8 +586,14 @@ export const promptDisplayText = (event: Pick<PromptEvent, 'text' | 'peerSender'
   return `[from ${sender} · ${escapeTerminalLine(event.peerSender.cwd)}] ${event.text}`;
 };
 
+const userEntryOf = (event: Pick<PromptEvent, 'text' | 'peerSender'>): Extract<Entry, { kind: 'user' }> => ({
+  kind: 'user',
+  text: promptDisplayText(event),
+  ...(event.peerSender === undefined ? {} : { peer: true as const }),
+});
+
 const foldPrompt = (store: TranscriptStore, event: PromptEvent): void => {
-  appendEntry(store, { kind: 'user', text: promptDisplayText(event) });
+  appendEntry(store, userEntryOf(event));
   appendAttachments(store, event);
 };
 
