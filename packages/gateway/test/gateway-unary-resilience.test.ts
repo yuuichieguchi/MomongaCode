@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AdapterCompactResult, AdapterContext, CountTokensResult } from '@momonga/protocol';
-import { ScriptedUpstreamError, createScriptedAdapter, waitFor } from '@momonga/testkit';
+import { ScriptedUpstreamError, createScriptedAdapter, textResponseEvents, waitFor } from '@momonga/testkit';
 import { expectErrorBody, postJson, readJson, startGateway, userInput } from './gateway-helpers.ts';
 import { BREAKER_OUT_OF_THE_WAY, BUDGET, DEFERRED_HEADER, driveTimers, sum } from './retry-support.ts';
 
@@ -119,6 +119,34 @@ describe('count_tokens uses the breaker and admission gate', () => {
     expect((await readJson(await one)).status).toBe(200);
     expect((await readJson(await two)).status).toBe(200);
     expect(peak).toBe(1);
+  });
+
+  it('does not wait on the admission gate when the target estimates tokens locally without calling upstream', async () => {
+    const adapter = createScriptedAdapter({
+      calls: [{ events: textResponseEvents({ model: 'scripted-primary', chunks: ['held'] }), gate: { name: 'hold', afterEvents: 0 } }],
+    });
+    const { client, timers } = await startGateway({
+      adapters: { 'scripted/scripted-primary': adapter },
+      config: { targets: { 'scripted/scripted-primary': { maxConcurrency: 1, admissionTimeoutMs: 500 } } },
+    });
+    const held = postJson(client, '/v1/responses', { model: 'scripted/scripted-primary', input: userInput('hold') });
+    try {
+      await waitFor(() => adapter.calls.length === 1);
+
+      let resolved = false;
+      const counting = postJson(client, '/v1/momonga/count_tokens', countBody).then((res) => {
+        resolved = true;
+        return res;
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      if (!resolved) timers.advance(500);
+      const response = await readJson(await counting);
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ method: 'estimated' });
+    } finally {
+      adapter.release('hold');
+      expect((await readJson(await held)).status).toBe(200);
+    }
   });
 });
 

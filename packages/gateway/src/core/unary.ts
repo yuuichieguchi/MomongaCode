@@ -89,6 +89,7 @@ const callTargets = <T>(
   signal: AbortSignal,
   deadlineAt: number | undefined,
   call: (target: TargetRuntime, attemptNumber: number, signal: AbortSignal) => Promise<T>,
+  gated: (target: TargetRuntime) => boolean = () => true,
 ): Promise<RetryOutcome<T>> =>
   withDeadline(services, deadlineAt, signal, (guarded) =>
     runWithRetry({
@@ -99,13 +100,13 @@ const callTargets = <T>(
       signal: guarded,
       deadlineAt,
       attempt: async (target, attemptNumber) => {
-        const release = await target.gate.acquire(guarded);
+        const release = gated(target) ? await target.gate.acquire(guarded) : undefined;
         try {
           return await call(target, attemptNumber, guarded);
         } catch (error) {
           throw failureFrom(target.adapter, error, guarded);
         } finally {
-          release();
+          release?.();
         }
       },
     }),
@@ -217,6 +218,9 @@ const countOnTarget = async (
   return { result, contacted: true };
 };
 
+const countContactsUpstream = (target: TargetRuntime): boolean =>
+  target.adapter.countTokens !== undefined || (target.adapter.renderWire !== undefined && target.adapter.countWire !== undefined);
+
 const countTokens = async (
   services: Services,
   validator: RequestValidator,
@@ -244,8 +248,14 @@ const countTokens = async (
     choices: true,
   });
   const call = unkeyedCallOf(services);
-  const outcome = await callTargets(services, narrowed.targets, narrowed, signal, deadlineAt, (chosen, attemptNumber, guarded) =>
-    countOnTarget(services, chosen, narrowed, request, resolved, guarded, attemptNumber, call),
+  const outcome = await callTargets(
+    services,
+    narrowed.targets,
+    narrowed,
+    signal,
+    deadlineAt,
+    (chosen, attemptNumber, guarded) => countOnTarget(services, chosen, narrowed, request, resolved, guarded, attemptNumber, call),
+    countContactsUpstream,
   );
   return settleCounted(outcome);
 };
