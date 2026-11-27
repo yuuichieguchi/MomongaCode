@@ -41,6 +41,7 @@ export type Entry =
       rawInput: unknown;
       status: ToolStatus;
       calledAt: number;
+      startedAt?: number;
       shownAt: number;
       output?: string;
       stored?: StoredResult;
@@ -224,7 +225,10 @@ export const userToolEnded = (store: TranscriptStore, id: string, { status, titl
 
 export const tickRunningTools = (store: TranscriptStore, now: number): void => {
   for (const { callId } of store.state().runningTools) {
-    updateTool(store, callId, (tool) => (tool.status !== 'running' || Math.floor((now - tool.calledAt) / 1000) === Math.floor((tool.shownAt - tool.calledAt) / 1000) ? tool : { ...tool, shownAt: now }));
+    updateTool(store, callId, (tool) => {
+      const origin = tool.startedAt ?? tool.calledAt;
+      return tool.status !== 'running' || Math.floor((now - origin) / 1000) === Math.floor((tool.shownAt - origin) / 1000) ? tool : { ...tool, shownAt: now };
+    });
   }
 };
 
@@ -370,7 +374,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       appendEntry(store, { kind: 'notice', level: 'warning', text: escapeTerminalLine(mcpAuthorizationNotice(event.server)) });
       return;
     case 'tool.started':
-      updateTool(store, event.callId, (tool) => ({ ...tool, status: 'running', shownAt: event.createdAt }));
+      updateTool(store, event.callId, (tool) => ({ ...tool, status: 'running', startedAt: event.createdAt, shownAt: event.createdAt }));
       return;
     case 'tool.updated':
       updateTool(store, event.callId, (tool) => withOutput(tool, reportedText(event.content), tool.shownAt));
@@ -505,6 +509,15 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
     case 'tool.call':
       withTools([...state.runningTools, { callId: event.callId, title: event.title, startedAt }]);
       return;
+    case 'tool.started': {
+      const existing = state.runningTools.find((tool) => tool.callId === event.callId);
+      if (state.phase?.kind === 'tool' && existing?.startedAt === startedAt) return;
+      const running = existing === undefined
+        ? [...state.runningTools, { callId: event.callId, title: toolOf(store, event.callId)?.title ?? event.callId, startedAt }]
+        : state.runningTools.map((tool) => (tool.callId === event.callId ? { ...tool, startedAt } : tool));
+      withTools(running);
+      return;
+    }
     case 'tool.completed':
     case 'tool.reconciled':
       withTools(state.runningTools.filter((tool) => tool.callId !== event.callId));

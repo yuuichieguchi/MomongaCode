@@ -445,6 +445,13 @@ describe('startRuntimeProcess startup (system timers)', () => {
     expect((await launched.http('GET', '/v1/health')).status).toBe(200);
   });
 
+  it('defaults to 4 workers when workerCount is omitted', async () => {
+    const temp = sandboxNoneHome();
+    const { started } = startBare(temp, { clock: createFakeClock(START_MS) });
+    await started;
+    expect(control.workerCount).toBe(4);
+  });
+
   it('an invalid home, gatewaySocketPath, workerCount or leaseMs throws before any step', async () => {
     const temp = sandboxNoneHome();
     const cases: [Record<string, unknown>, ErrorConstructor | TypeErrorConstructor | RangeErrorConstructor][] = [

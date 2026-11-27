@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Worker, WorkerOptions } from '@momonga/runtime';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, createFakeClock, createFakeTimers } from '@momonga/testkit';
+import { DEFAULT_WORKER_COUNT } from '../../src/process/start-runtime-process.ts';
 import { START_MS } from './helpers.ts';
 import {
   ABORT_BUDGET_MS,
@@ -111,7 +112,7 @@ describe('fatal latch by lifecycle phase (manual fake timers, in-process gateway
     const launched = await launchFake();
     const fatal = new Error('fatal while running');
     injectFatal(fatal);
-    await waitForCondition(() => control.aborts === 1, 'the fatal-triggered abort');
+    await waitForCondition(() => control.aborts === DEFAULT_WORKER_COUNT, 'the fatal-triggered abort');
     expect(await settledState(launched.handle.fatal)).toBe('settled');
     expect(await launched.handle.fatal).toBe(fatal);
     const closing = launched.handle.close();
@@ -129,7 +130,7 @@ describe('fatal latch by lifecycle phase (manual fake timers, in-process gateway
     injectFatal(fatal);
     const result = await closing;
     expect(result).toEqual({ clean: false, fatal, abandoned: [], stragglers: [] });
-    expect(control.aborts).toBe(1);
+    expect(control.aborts).toBe(DEFAULT_WORKER_COUNT);
     expect(launched.handle.abort()).toBe(closing);
     expect(stepsLogged(launched.logger, 'teardown.step').filter((step) => step === 'timers')).toHaveLength(1);
     expect(launched.timers.pending()).toEqual([]);
@@ -142,12 +143,12 @@ describe('fatal latch by lifecycle phase (manual fake timers, in-process gateway
     });
     const launched = await launchFake();
     const aborting = launched.handle.abort();
-    await waitForCondition(() => control.aborts === 1, 'the abort phase');
+    await waitForCondition(() => control.aborts === DEFAULT_WORKER_COUNT, 'the abort phase');
     const fatal = new Error('fatal while aborting');
     injectFatal(fatal);
     release();
     expect(await aborting).toEqual({ clean: false, fatal, abandoned: [], stragglers: [] });
-    expect(control.aborts).toBe(1);
+    expect(control.aborts).toBe(DEFAULT_WORKER_COUNT);
     expect(stepsLogged(launched.logger, 'teardown.step').filter((step) => step === 'timers')).toHaveLength(1);
     expect(launched.timers.pending()).toEqual([]);
   });
@@ -160,7 +161,15 @@ describe('fatal latch by lifecycle phase (manual fake timers, in-process gateway
     injectFatal(fatal);
     await fireTimer(launched.timers, ABORT_BUDGET_MS, 'the abort budget timer', before);
     const result = await launched.handle.close();
-    expect(result).toEqual({ clean: false, fatal, abandoned: [], stragglers: [`runtime-${process.pid}-${START_MS}-0`] });
+    expect(result).toEqual({
+      clean: false,
+      fatal,
+      abandoned: [],
+      stragglers: Array.from(
+        { length: DEFAULT_WORKER_COUNT },
+        (_, index) => `runtime-${process.pid}-${START_MS}-${index}`,
+      ),
+    });
     expect(launched.timers.pending()).toEqual([]);
   });
 
@@ -174,12 +183,12 @@ describe('fatal latch by lifecycle phase (manual fake timers, in-process gateway
     const second = new Error('second fatal');
     injectFatal(first);
     injectFatal(second);
-    await waitForCondition(() => control.aborts === 1, 'the abort phase');
+    await waitForCondition(() => control.aborts === DEFAULT_WORKER_COUNT, 'the abort phase');
     release();
     const result = await launched.handle.close();
     expect(result.fatal).toBe(first);
     expect(await launched.handle.fatal).toBe(first);
-    expect(control.aborts).toBe(1);
+    expect(control.aborts).toBe(DEFAULT_WORKER_COUNT);
     expect(entriesNamed(launched.logger, 'runtime.fatal')[0]?.fields?.err).toBe(first);
     expect(launched.logger.entries.filter((entry) => entry.level === 'error' && entry.fields?.err === second)).toHaveLength(1);
   });

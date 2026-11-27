@@ -94,7 +94,7 @@ export const toolBlockRows = (entry: ToolEntry, width: number, keys: KeyTable): 
   return entry.tail === undefined ? [] : tailRows(entry.tail, width, keys);
 };
 
-export const elapsedSecondsOf = (entry: ToolEntry): number => Math.max(0, Math.floor((entry.shownAt - entry.calledAt) / 1000));
+export const elapsedSecondsOf = (entry: ToolEntry): number => Math.max(0, Math.floor((entry.shownAt - (entry.startedAt ?? entry.calledAt)) / 1000));
 
 export const runningToolText = (entry: ToolEntry, a11y: A11y): string => {
   const seconds = elapsedSecondsOf(entry);

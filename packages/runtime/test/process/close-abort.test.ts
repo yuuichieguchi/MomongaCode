@@ -5,6 +5,7 @@ import { runtimeMaxCloseMs, runtimeTeardownBudgetMs } from '@momonga/foundation'
 import type { McpPool, McpPoolOptions } from '@momonga/mcp';
 import type { GatewayClient, GatewayClientOptions, Worker, WorkerOptions } from '@momonga/runtime';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, MCP_MODERN_SERVER_PATH, createFakeClock, createFakeTimers, waitFor, REAL_PROCESS_WAIT_MS } from '@momonga/testkit';
+import { DEFAULT_WORKER_COUNT } from '../../src/process/start-runtime-process.ts';
 import { START_MS, trackGroup } from './helpers.ts';
 import {
   ABORT_BUDGET_MS,
@@ -213,15 +214,18 @@ describe('close and abort (manual fake timers for every runtime timer, in-proces
     const stack = await startStack();
     const launched = await launchFake(stack);
     await runningRequest(stack, launched);
-    const workerId = `runtime-${process.pid}-${START_MS}-0`;
+    const workerIds = Array.from(
+      { length: DEFAULT_WORKER_COUNT },
+      (_, index) => `runtime-${process.pid}-${START_MS}-${index}`,
+    );
     const before = timerIds(launched.timers);
     const aborting = launched.handle.abort();
     await fireTimer(launched.timers, ABORT_BUDGET_MS, 'the abort budget timer', before);
     const result = await aborting;
-    expect(result).toEqual({ clean: false, abandoned: [], stragglers: [workerId] });
+    expect(result).toEqual({ clean: false, abandoned: [], stragglers: workerIds });
     const logged = entriesNamed(launched.logger, 'abort.stragglers');
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({ level: 'warn', fields: { count: 1, ids: [workerId] } });
+    expect(logged[0]).toMatchObject({ level: 'warn', fields: { count: DEFAULT_WORKER_COUNT, ids: workerIds } });
     expect(launched.timers.pending()).toEqual([]);
   });
 

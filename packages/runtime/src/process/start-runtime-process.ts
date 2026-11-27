@@ -207,6 +207,7 @@ type Phase = 'starting' | 'running' | 'draining' | 'aborting' | 'tearingDown' | 
 type StartedWorker = { id: string; worker: Worker };
 
 export const DEFAULT_LEASE_MS = 30_000;
+export const DEFAULT_WORKER_COUNT = 4;
 const SPAWN_DIRECTORY_MODE = 0o700;
 
 const assertPositiveInteger = (name: string, value: number): void => {
@@ -221,7 +222,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
   const { home, version, signal, fileSystem } = options;
   assertAbsolute('home', home);
   if (options.gatewaySocketPath !== undefined) assertAbsolute('gatewaySocketPath', options.gatewaySocketPath);
-  const workerCount = options.workerCount ?? 1;
+  const workerCount = options.workerCount ?? DEFAULT_WORKER_COUNT;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   assertPositiveInteger('workerCount', workerCount);
   assertPositiveInteger('leaseMs', leaseMs);

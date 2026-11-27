@@ -79,7 +79,7 @@ describe('the output under a tool line (7.2)', () => {
     expect(rows[1]?.spans[0]?.[2]).toBe('error');
   });
 
-  it('shows whole elapsed seconds on a running tool, counted from the call event by the injected clock', () => {
+  it('shows whole elapsed seconds on a running tool, counted from tool.started by the injected clock', () => {
     const store = storeOf([call, { ...started, createdAt: 3200 }]);
     const shownNow = (): string[] => texts(rowsOfEntry(toolOf2(store), 40));
     const toolOf2 = (from: typeof store): ToolEntry => {
@@ -87,14 +87,14 @@ describe('the output under a tool line (7.2)', () => {
       if (entry.kind !== 'tool') throw new Error('not a tool');
       return entry;
     };
-    expect(shownNow()).toEqual(['⠹ Bash ls · 2s']);
+    expect(shownNow()).toEqual(['⠋ Bash ls · 0s']);
     tickRunningTools(store, 13_999);
-    expect(shownNow()).toEqual(['⠹ Bash ls · 12s']);
+    expect(shownNow()).toEqual(['⠋ Bash ls · 10s']);
     const version = store.at(0).version;
     tickRunningTools(store, 13_999);
     expect(store.at(0).version).toBe(version);
-    tickRunningTools(store, 14_000);
-    expect(shownNow()).toEqual(['⠸ Bash ls · 13s']);
+    tickRunningTools(store, 14_200);
+    expect(shownNow()).toEqual(['⠙ Bash ls · 11s']);
   });
 
   it('does not tick a tool that only waits for its approval or has ended', () => {
