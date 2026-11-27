@@ -110,7 +110,7 @@ describe('what a connection may leave out, and what each default is', () => {
     expect(keysOf(written.models)).toEqual(['claude-work/claude-x', 'home-pc/m:latest', 'on-device/x']);
   });
 
-  it('a model entry overrides the concurrency and the wait of its connection; the defaults are 1 local, 4 remote and 30000 ms', async () => {
+  it('a model entry overrides the concurrency and the wait of its connection; the defaults are 1 local, 4 remote and 300000 ms local, 30000 ms remote', async () => {
     const { models } = await loadModelsSection({
       connections: [
         ollamaConnection('http://127.0.0.1:11434', ['a']),
@@ -127,14 +127,18 @@ describe('what a connection may leave out, and what each default is', () => {
           ],
         },
         { adapter: 'managed', server: 'fm', models: [{ id: 'x' }] },
+        chatConnection('http://127.0.0.1:1234/v1', ['e'], { billing: 'local' }),
+        ollamaConnection('https://ollama.example.com', ['f'], { provider: 'ollama-cloud', billing: 'metered' }),
       ],
     });
     const serving = (canon: string) => ({ maxConcurrency: modelAt(models, canon)['maxConcurrency'], admissionTimeoutMs: modelAt(models, canon)['admissionTimeoutMs'] });
-    expect(serving('ollama/a:latest')).toEqual({ maxConcurrency: 1, admissionTimeoutMs: 30000 });
+    expect(serving('ollama/a:latest')).toEqual({ maxConcurrency: 1, admissionTimeoutMs: 300000 });
     expect(serving('srv-api.example.com-443/b')).toEqual({ maxConcurrency: 4, admissionTimeoutMs: 30000 });
     expect(serving('tuned/c')).toEqual({ maxConcurrency: 6, admissionTimeoutMs: 1000 });
     expect(serving('tuned/d')).toEqual({ maxConcurrency: 2, admissionTimeoutMs: 0 });
-    expect(serving('apple/x')).toEqual({ maxConcurrency: 1, admissionTimeoutMs: 30000 });
+    expect(serving('apple/x')).toEqual({ maxConcurrency: 1, admissionTimeoutMs: 300000 });
+    expect(serving('srv-127.0.0.1-1234/e')).toEqual({ maxConcurrency: 4, admissionTimeoutMs: 300000 });
+    expect(serving('ollama-cloud/f:latest')).toEqual({ maxConcurrency: 1, admissionTimeoutMs: 30000 });
   });
 
   it('billing is local for Ollama and a managed server, the profile billing for a plan, metered otherwise, and a written billing wins', async () => {

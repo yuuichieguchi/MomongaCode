@@ -128,6 +128,9 @@ const LOCAL_SERVER_DEFAULTS = { billing: 'local', maxConcurrency: 1 } as const s
 
 const DEFAULT_ADMISSION_TIMEOUT_MS = 30_000;
 
+const defaultAdmissionTimeoutMsOf = (billing: TargetBilling): number =>
+  billing === 'local' ? FIVE_MINUTES_MS : DEFAULT_ADMISSION_TIMEOUT_MS;
+
 const unknownServerMessage = (where: string, id: string, servers: ServerRegistry): string =>
   `${where}: server ${JSON.stringify(id)} is not a managed server this build supports; supported: ${registeredIds(servers).join(', ')}`;
 
@@ -138,6 +141,7 @@ const resolveManaged = (target: ManagedTarget, { connection, entry }: Where, ser
   for (const field of Object.keys(target.capabilities ?? {})) {
     if (!(description.declarable as readonly string[]).includes(field)) throw new ConfigError(`${entry}: capabilities.${field} is not a field the server ${JSON.stringify(description.id)} lets a model declare; declarable: ${description.declarable.join(', ')}`);
   }
+  const billing = target.billing ?? LOCAL_SERVER_DEFAULTS.billing;
   return {
     adapter: 'managed',
     server: target.server,
@@ -147,9 +151,9 @@ const resolveManaged = (target: ManagedTarget, { connection, entry }: Where, ser
     ...(target.outputBoundField === undefined ? {} : { outputBoundField: target.outputBoundField }),
     toolCalling: target.toolCalling ?? 'auto',
     ...(target.capabilities === undefined ? {} : { capabilities: target.capabilities }),
-    billing: target.billing ?? LOCAL_SERVER_DEFAULTS.billing,
+    billing,
     maxConcurrency: target.maxConcurrency ?? LOCAL_SERVER_DEFAULTS.maxConcurrency,
-    admissionTimeoutMs: target.admissionTimeoutMs ?? DEFAULT_ADMISSION_TIMEOUT_MS,
+    admissionTimeoutMs: target.admissionTimeoutMs ?? defaultAdmissionTimeoutMsOf(billing),
   };
 };
 
@@ -239,16 +243,17 @@ const resolveRemote = <Declared extends PlanTargetCapabilities>(
     ...core,
     ...declaredImageCapability(imageInput, imageTokens, where),
   };
+  const billing = resolvedBillingOf(adapter, target.billing);
   return {
     ...(baseUrl === undefined ? {} : { baseUrl }),
     ...(socketPath === undefined ? {} : { socketPath }),
     ...(target.apiKeyEnv === undefined ? {} : { apiKeyEnv: target.apiKeyEnv }),
     ...(target.apiKeySecret === undefined ? {} : { apiKeySecret: target.apiKeySecret }),
-    billing: resolvedBillingOf(adapter, target.billing),
+    billing,
     capabilities,
     writtenCapabilities: target.capabilities,
     maxConcurrency,
-    admissionTimeoutMs: target.admissionTimeoutMs ?? DEFAULT_ADMISSION_TIMEOUT_MS,
+    admissionTimeoutMs: target.admissionTimeoutMs ?? defaultAdmissionTimeoutMsOf(billing),
   };
 };
 
@@ -296,6 +301,7 @@ const resolvePlan = (target: PlanOpenResponsesTarget, provider: string, { connec
   checkSamplingRange(declared, entry);
   const maxConcurrency = target.maxConcurrency ?? DEFAULT_REMOTE_MAX_CONCURRENCY;
   const { imageInput, imageTokens, ...core } = { ...capabilityBaseOf('open-responses'), ...profile.targetDefaults.capabilities, ...declared, maxConcurrency };
+  const billing = target.billing ?? profile.targetDefaults.billing;
   return {
     adapter: 'open-responses',
     ...(target.answers === undefined ? {} : { answers: target.answers }),
@@ -304,13 +310,13 @@ const resolvePlan = (target: PlanOpenResponsesTarget, provider: string, { connec
     provider,
     plan: target.plan,
     toolCalling: target.toolCalling ?? 'native',
-    billing: target.billing ?? profile.targetDefaults.billing,
+    billing,
     capabilities: {
       ...core,
       ...declaredImageCapability(imageInput, imageTokens, entry),
     },
     maxConcurrency,
-    admissionTimeoutMs: target.admissionTimeoutMs ?? DEFAULT_ADMISSION_TIMEOUT_MS,
+    admissionTimeoutMs: target.admissionTimeoutMs ?? defaultAdmissionTimeoutMsOf(billing),
   };
 };
 
@@ -366,6 +372,7 @@ const resolveSystemOne = (target: SystemOneTarget, provider: string, { connectio
     imageInput: false,
     maxConcurrency,
   };
+  const billing = resolvedBillingOf('system-one', target.billing);
   return {
     adapter: 'system-one',
     model: target.model,
@@ -374,11 +381,11 @@ const resolveSystemOne = (target: SystemOneTarget, provider: string, { connectio
     ...(target.apiKeySecret === undefined ? {} : { apiKeySecret: target.apiKeySecret }),
     provider,
     toolCalling: 'none',
-    billing: resolvedBillingOf('system-one', target.billing),
+    billing,
     capabilities,
     writtenCapabilities: target.capabilities,
     maxConcurrency,
-    admissionTimeoutMs: target.admissionTimeoutMs ?? DEFAULT_ADMISSION_TIMEOUT_MS,
+    admissionTimeoutMs: target.admissionTimeoutMs ?? defaultAdmissionTimeoutMsOf(billing),
   };
 };
 
