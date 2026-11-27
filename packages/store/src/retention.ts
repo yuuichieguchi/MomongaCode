@@ -84,7 +84,7 @@ type Closure = { sessionIds: string[]; runIds: string[] };
 const prepareStatements = (db: DatabaseSync) => ({
   candidates: db.prepare(
     `SELECT s.id, s.created_at FROM sessions s
-     WHERE (s.created_at, s.id) > (:afterCreatedAt, :afterId)
+     WHERE s.created_at <= :cutoff AND (s.created_at, s.id) > (:afterCreatedAt, :afterId)
      ORDER BY s.created_at, s.id LIMIT :limit`,
   ),
   expired: db.prepare(
@@ -136,7 +136,7 @@ const removeExpiredClosures = (ports: RetentionSweepPorts, statements: ReturnTyp
   let closures = 0;
   let after = { createdAt: Number.MIN_SAFE_INTEGER, id: '' };
   for (;;) {
-    const page = statements.candidates.all({ afterCreatedAt: after.createdAt, afterId: after.id, limit: RETENTION_SESSIONS_PER_PAGE });
+    const page = statements.candidates.all({ cutoff: cutoffMs, afterCreatedAt: after.createdAt, afterId: after.id, limit: RETENTION_SESSIONS_PER_PAGE });
     if (page.length === 0) return { sessions, more: false };
     const handled = new Set<string>();
     for (const row of page) {

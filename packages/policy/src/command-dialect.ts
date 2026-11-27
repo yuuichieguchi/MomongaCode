@@ -1,6 +1,6 @@
 import type { CommandSyntax } from '@momonga/foundation';
 import type { CommandSpecs } from './command-specs.ts';
-import { analyzeCommand, looseRedirectTargets, readPathsOfAnalysis, unanalysedPartOf, unanalysedSegmentOf } from './shell.ts';
+import { analyzeCommand, looseRedirectTargets, readCommand, readPathsOfAnalysis, STRUCTURAL_SPECS, unanalysedSegmentOf } from './shell.ts';
 import type { Analysis, CommandReading, Joint, Segment, Word } from './shell.ts';
 import { barewordOf, continuesAfterLeadingQuote, leadingQuotedPartOf, powerShellQuoteOf } from './powershell-words.ts';
 import type { PowerShellQuote } from './powershell-words.ts';
@@ -47,15 +47,33 @@ const POWERSHELL_POLICY: CommandPolicy = { unruledDefault: 'sandboxed', pathOutc
 
 export const commandPolicyOf = (source: CommandSource): CommandPolicy => (source.syntax === undefined ? SHELL_POLICY : POWERSHELL_POLICY);
 
+const readingCache = new WeakMap<CommandSource, Map<CommandSpecs, CommandReading>>();
+
+export const withCommandReadingCache = <T extends CommandSource>(source: T): T => {
+  if (readingCache.has(source)) return source;
+  const copy = { ...source };
+  readingCache.set(copy, new Map());
+  return copy;
+};
+
+const readSource = (source: CommandSource, specs?: CommandSpecs): CommandReading => {
+  const effectiveSpecs = specs ?? STRUCTURAL_SPECS;
+  const cache = readingCache.get(source);
+  const existing = cache?.get(effectiveSpecs);
+  if (existing !== undefined) return existing;
+  const reading = source.syntax === undefined ? readCommand(source.command, effectiveSpecs) : installedDialect.read(source.command, source.syntax);
+  cache?.set(effectiveSpecs, reading);
+  return reading;
+};
+
 export const analyzeSource = (source: CommandSource, specs?: CommandSpecs): Analysis | null => {
-  if (source.syntax === undefined) return analyzeCommand(source.command, specs);
-  const reading = installedDialect.read(source.command, source.syntax);
+  if (source.syntax === undefined && !readingCache.has(source)) return analyzeCommand(source.command, specs);
+  const reading = readSource(source, specs);
   return 'analysis' in reading ? reading.analysis : null;
 };
 
 export const unanalysedPartOfSource = (source: CommandSource, specs?: CommandSpecs): string | undefined => {
-  if (source.syntax === undefined) return unanalysedPartOf(source.command, specs);
-  const reading = installedDialect.read(source.command, source.syntax);
+  const reading = readSource(source, specs);
   return 'analysis' in reading ? unanalysedSegmentOf(reading.analysis)?.text : reading.unsupported;
 };
 

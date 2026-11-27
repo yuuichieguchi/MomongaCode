@@ -5,7 +5,7 @@ import type { MatchStrength } from './command-match.ts';
 import { wildcardMatches } from './wildcard.ts';
 import path from 'node:path';
 import { everyAsync, fileRuleBlocks, hostPatternCovers, hostPatternMeets, parseHostPattern, someAsync } from '@momonga/foundation';
-import type { FileRuleSet, HostEntry, PathProbes } from '@momonga/foundation';
+import type { FileRuleEntry, FileRuleSet, HostEntry, PathProbes } from '@momonga/foundation';
 import { foldedKey } from './fold.ts';
 import { absoluteFrom } from './path-match.ts';
 import type { PermissionSubject } from './types.ts';
@@ -34,12 +34,38 @@ const subjectToolName = (subject: PermissionSubject): string =>
 
 export type RuleResolution = PathProbes['canonicalise'];
 
-const pathMatchesRule = async (rule: PermissionRule, target: string, fileRules: FileRuleSet, ruleIndex: number, canonicalise: RuleResolution): Promise<boolean> => {
+export type FileRuleIndex = ReadonlyMap<number, readonly FileRuleEntry[]>;
+
+export const indexFileRuleEntries = (entries: readonly FileRuleEntry[]): FileRuleIndex => {
+  const map = new Map<number, FileRuleEntry[]>();
+  for (const entry of entries) {
+    let bucket = map.get(entry.ruleIndex);
+    if (bucket === undefined) {
+      bucket = [];
+      map.set(entry.ruleIndex, bucket);
+    }
+    bucket.push(entry);
+  }
+  return map;
+};
+
+const pathMatchesRule = async (
+  rule: PermissionRule,
+  target: string,
+  fileRules: FileRuleSet,
+  ruleIndex: number,
+  canonicalise: RuleResolution,
+  entriesByRule?: FileRuleIndex,
+): Promise<boolean> => {
   const requested = path.resolve(rule.cwd, target);
   const resolution = await canonicalise(absoluteFrom(target, rule.cwd));
   if (!resolution.ok && rule.effect === 'allow') return false;
   const resolved = resolution.ok ? resolution.path : requested;
-  return fileRules.entries.some((entry) => entry.ruleIndex === ruleIndex && fileRuleBlocks(fileRules, entry, requested, resolved));
+  if (entriesByRule === undefined) {
+    return fileRules.entries.some((entry) => entry.ruleIndex === ruleIndex && fileRuleBlocks(fileRules, entry, requested, resolved));
+  }
+  const entries = entriesByRule.get(ruleIndex);
+  return entries !== undefined && entries.some((entry) => fileRuleBlocks(fileRules, entry, requested, resolved));
 };
 
 const forgeTarget = (subject: Extract<PermissionSubject, { kind: 'forge' }>): string => `${subject.host}:${subject.repo}`;
@@ -77,12 +103,20 @@ export const matchPathlessRule = (rule: PermissionRule, subject: Exclude<Permiss
   return false;
 };
 
-export const matchRule = async (rule: PermissionRule, subject: PermissionSubject, fileRules: FileRuleSet, ruleIndex: number, canonicalise: RuleResolution, calledTool?: string): Promise<boolean> => {
+export const matchRule = async (
+  rule: PermissionRule,
+  subject: PermissionSubject,
+  fileRules: FileRuleSet,
+  ruleIndex: number,
+  canonicalise: RuleResolution,
+  calledTool?: string,
+  entriesByRule?: FileRuleIndex,
+): Promise<boolean> => {
   if (subject.kind !== 'path') return matchPathlessRule(rule, subject, calledTool);
   if (!ruleCoversSubject(rule, subject, calledTool)) return false;
   if (rule.specifier === undefined) return true;
   if (subject.paths.length === 0) return false;
-  const matches = (target: string): Promise<boolean> => pathMatchesRule(rule, target, fileRules, ruleIndex, canonicalise);
+  const matches = (target: string): Promise<boolean> => pathMatchesRule(rule, target, fileRules, ruleIndex, canonicalise, entriesByRule);
   return rule.effect === 'allow' ? everyAsync(subject.paths, matches) : someAsync(subject.paths, matches);
 };
 
@@ -95,9 +129,17 @@ export const matchPathlessStrength = (rule: PermissionRule, subject: PathlessSub
   return matchPathlessRule(rule, subject, calledTool) ? 'position' : null;
 };
 
-export const matchStrength = async (rule: PermissionRule, subject: PermissionSubject, fileRules: FileRuleSet, ruleIndex: number, canonicalise: RuleResolution, calledTool?: string): Promise<MatchStrength | null> => {
+export const matchStrength = async (
+  rule: PermissionRule,
+  subject: PermissionSubject,
+  fileRules: FileRuleSet,
+  ruleIndex: number,
+  canonicalise: RuleResolution,
+  calledTool?: string,
+  entriesByRule?: FileRuleIndex,
+): Promise<MatchStrength | null> => {
   if (subject.kind !== 'path') return matchPathlessStrength(rule, subject, calledTool);
-  return (await matchRule(rule, subject, fileRules, ruleIndex, canonicalise, calledTool)) ? 'position' : null;
+  return (await matchRule(rule, subject, fileRules, ruleIndex, canonicalise, calledTool, entriesByRule)) ? 'position' : null;
 };
 
 export const isNetworkRule = (rule: PermissionRule): boolean => rule.tool === NETWORK_RULE_SUBJECT;

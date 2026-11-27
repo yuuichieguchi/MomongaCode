@@ -10,7 +10,7 @@ import type { LaunchOptions } from './process.ts';
 import { attemptAll, throwAll } from './every-step.ts';
 import type { Step } from './every-step.ts';
 import { SandboxPolicyError } from './policy-error.ts';
-import { blockedPaths, denialMasks, isUserDeny } from './protected-walk.ts';
+import { blockedPaths, denialMasks, isUserDeny, listingOnce } from './protected-walk.ts';
 import type { DirectoryEntry, EntryKind, Inspector, RuleEntry } from './protected-walk.ts';
 import { assertLoopbackPort, validateSandboxPolicy } from './profile.ts';
 import { EMPTY_FILE_FORM, identityOf, isStillThePlaceholder, recoverPlaceholders, removePlaceholderEntry } from './placeholder-journal.ts';
@@ -174,7 +174,14 @@ export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapO
     signal.throwIfAborted();
     return settledOrAborted((async () => question())(), signal);
   };
-  const realpath = (target: string): Promise<string> => ask(() => port.realpath(target));
+  const realpathCache = new Map<string, Promise<string>>();
+  const realpath = (target: string): Promise<string> => {
+    const cached = realpathCache.get(target);
+    if (cached !== undefined) return cached;
+    const pending = ask(() => port.realpath(target));
+    realpathCache.set(target, pending);
+    return pending;
+  };
   await validateSandboxPolicy(policy, options.tmpDir === undefined ? {} : { tmpDir: options.tmpDir }, paths);
   const relayPort = typeof policy.network === 'object' ? assertLoopbackPort(policy.network.loopbackPort) : undefined;
   const heldPlaceholders = options.heldPlaceholders ?? new Set<string>();
@@ -220,20 +227,30 @@ export async function planBubblewrap(policy: SandboxPolicy, options: BubblewrapO
     }
   };
 
-  const inspector: Inspector = {
-    kindOf: async (target) => {
-      const kind = await ask(() => port.kindOf(target));
-      if (kind !== 'unreachable') return kind;
-      refuseUnreachable(target);
-      return undefined;
+  const kindCache = new Map<string, Promise<EntryKind | undefined>>();
+  const inspector: Inspector = listingOnce(
+    {
+      kindOf: (target) => {
+        const cached = kindCache.get(target);
+        if (cached !== undefined) return cached;
+        const pending = (async (): Promise<EntryKind | undefined> => {
+          const kind = await ask(() => port.kindOf(target));
+          if (kind !== 'unreachable') return kind;
+          refuseUnreachable(target);
+          return undefined;
+        })();
+        kindCache.set(target, pending);
+        return pending;
+      },
+      children: async (directory) => {
+        const found = await ask(() => port.children(directory));
+        if (found !== 'unreachable') return found;
+        refuseUnreachable(directory);
+        return [];
+      },
     },
-    children: async (directory) => {
-      const found = await ask(() => port.children(directory));
-      if (found !== 'unreachable') return found;
-      refuseUnreachable(directory);
-      return [];
-    },
-  };
+    HOST_FLAVOUR,
+  );
   const kindOf = inspector.kindOf;
 
   const firstMissingComponent = async (target: string): Promise<string | undefined> => {

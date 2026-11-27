@@ -6,7 +6,7 @@ import { isOptionWord, parseOptionAt } from './argv.ts';
 import { inertPrinterSet } from './command-specs.ts';
 import type { CommandSpec } from './command-specs.ts';
 import { gitSubcommandSpec } from './git-subcommands.ts';
-import { analyzeSource, powerShellDialect } from './command-dialect.ts';
+import { analyzeSource, powerShellDialect, withCommandReadingCache } from './command-dialect.ts';
 import type { CommandSource } from './command-dialect.ts';
 import { STRUCTURAL_SPECS } from './shell.ts';
 import { wildcardMatches } from './wildcard.ts';
@@ -247,7 +247,8 @@ export const matchesCommand = (rule: PermissionRule, source: CommandSource): boo
   return strength === 'position' || strength === 'incidental';
 };
 
-export const commandCoveredByAllowRules = (rules: PermissionRule[], source: CommandSource): PermissionRule | undefined => {
+export const commandCoveredByAllowRules = (rules: PermissionRule[], rawSource: CommandSource): PermissionRule | undefined => {
+  const source = withCommandReadingCache(rawSource);
   const whole = rules.find((rule) => matchesCommand(rule, source));
   if (whole !== undefined) return whole;
   const analysis = analyzeSource(source);

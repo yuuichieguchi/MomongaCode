@@ -239,11 +239,15 @@ export const fileRuleBlockingForm = (set: FileRuleSet, entry: FileRuleEntry, req
   const requested = candidatePathOf(set.flavour, requestedNative);
   const resolved = candidatePathOf(set.flavour, resolvedNative);
   if (entry.unresolved !== null || underExemption(set, entry, resolved)) return undefined;
+  if (requested === resolved && entry.exactLexical === null) {
+    return matcherBlocks(entry, entry.exact, requested) ? 'requested' : undefined;
+  }
   const requestedHit = matcherBlocks(entry, entry.exactLexical ?? entry.exact, requested);
-  const resolvedHit = matcherBlocks(entry, entry.exact, resolved);
-  if (entry.effect === 'allow') return requestedHit && resolvedHit ? 'requested' : undefined;
+  if (entry.effect === 'allow') {
+    return requestedHit && matcherBlocks(entry, entry.exact, resolved) ? 'requested' : undefined;
+  }
   if (requestedHit) return 'requested';
-  return resolvedHit ? 'resolved' : undefined;
+  return matcherBlocks(entry, entry.exact, resolved) ? 'resolved' : undefined;
 };
 
 export const fileRuleBlocks = (set: FileRuleSet, entry: FileRuleEntry, requestedNative: string, resolvedNative: string): boolean =>

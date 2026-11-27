@@ -574,10 +574,29 @@ const segmentMatches = (matches: readonly ElementMatch[], part: string, ignoreCa
   return reach[codes.length] === 1;
 };
 
+const segmentMatchCache = new WeakMap<Extract<GlobSegment, { kind: 'segment' }>, Partial<Record<MatcherForm, readonly ElementMatch[]>>>();
+
+const elementMatchesFor = (segment: Extract<GlobSegment, { kind: 'segment' }>, form: MatcherForm): readonly ElementMatch[] => {
+  let byForm = segmentMatchCache.get(segment);
+  if (byForm === undefined) {
+    byForm = {};
+    segmentMatchCache.set(segment, byForm);
+  }
+  let cached = byForm[form];
+  if (cached === undefined) {
+    cached = segment.elements.map((element, position) => elementMatch(element, position, form));
+    byForm[form] = cached;
+  }
+  return cached;
+};
+
 const sameCode = (left: number, right: number, ignoreCase: boolean): boolean => left === right || (ignoreCase && foldedCodesOf(left).some((code) => foldedCodesOf(right).includes(code)));
 
 const restAfterDirectory = (directory: string, candidate: string, ignoreCase: boolean): string | undefined => {
-  const prefix = [...(directory === '/' ? '/' : `${directory}/`)];
+  const prefixText = directory === '/' ? '/' : `${directory}/`;
+  if (candidate.startsWith(prefixText)) return candidate.slice(prefixText.length);
+  if (!ignoreCase) return undefined;
+  const prefix = [...prefixText];
   const points = [...candidate];
   if (points.length < prefix.length) return undefined;
   for (let index = 0; index < prefix.length; index += 1) {
@@ -586,9 +605,9 @@ const restAfterDirectory = (directory: string, candidate: string, ignoreCase: bo
   return points.slice(prefix.length).join('');
 };
 
-const testRule = (rule: GlobRule, candidate: string, ignoreCase: boolean): boolean => {
+const computeRuleReach = (rule: GlobRule, candidate: string, ignoreCase: boolean): { parts: string[]; reach: Uint8Array } | undefined => {
   const rest = restAfterDirectory(rule.directory, candidate, ignoreCase);
-  if (rest === undefined) return false;
+  if (rest === undefined) return undefined;
   const parts = rest.split('/');
   let reach: Uint8Array = new Uint8Array(parts.length + 1);
   reach[0] = 1;
@@ -598,15 +617,19 @@ const testRule = (rule: GlobRule, candidate: string, ignoreCase: boolean): boole
       const first = reach.indexOf(1);
       if (first !== -1) next.fill(1, first);
     } else {
-      const matches = segment.elements.map((element, position) => elementMatch(element, position, rule.form));
+      const matches = elementMatchesFor(segment, rule.form);
       for (let index = 0; index < parts.length; index += 1) {
         if (reach[index] === 1 && segmentMatches(matches, parts[index] as string, ignoreCase)) next[index + 1] = 1;
       }
     }
     reach = next;
   }
+  return { parts, reach };
+};
+
+const tailMatches = (reach: Uint8Array, parts: readonly string[], tail: RuleTail): boolean => {
   const last = parts.length;
-  switch (rule.tail) {
+  switch (tail) {
     case 'own':
       return reach[last] === 1;
     case 'closure':
@@ -615,6 +638,11 @@ const testRule = (rule: GlobRule, candidate: string, ignoreCase: boolean): boole
       for (let index = 0; index < last; index += 1) if (reach[index] === 1 && (index < last - 1 || parts[last - 1] !== '')) return true;
       return false;
   }
+};
+
+const testRule = (rule: GlobRule, candidate: string, ignoreCase: boolean): boolean => {
+  const evaluated = computeRuleReach(rule, candidate, ignoreCase);
+  return evaluated !== undefined && tailMatches(evaluated.reach, evaluated.parts, rule.tail);
 };
 
 const withinSubpath = (directory: string, candidate: string, ignoreCase: boolean): boolean => {
@@ -637,6 +665,20 @@ export const testExpression = (expression: Expression, candidate: string, ignore
 
 export const testFileMatcher = (matcher: FileMatcher, candidate: string, ignoreCase: boolean): { own: boolean; below: boolean } => {
   const normalised = candidate.normalize('NFC');
+  if (
+    matcher.own.kind === 'regex' &&
+    matcher.below.kind === 'regex' &&
+    matcher.own.rule.directory === matcher.below.rule.directory &&
+    matcher.own.rule.segments === matcher.below.rule.segments &&
+    matcher.own.rule.form === matcher.below.rule.form
+  ) {
+    const evaluated = computeRuleReach(matcher.own.rule, normalised, ignoreCase);
+    if (evaluated === undefined) return { own: false, below: false };
+    return {
+      own: tailMatches(evaluated.reach, evaluated.parts, matcher.own.rule.tail),
+      below: tailMatches(evaluated.reach, evaluated.parts, matcher.below.rule.tail),
+    };
+  }
   return { own: testExpression(matcher.own, normalised, ignoreCase), below: testExpression(matcher.below, normalised, ignoreCase) };
 };
 

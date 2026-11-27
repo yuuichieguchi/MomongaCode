@@ -94,9 +94,17 @@ const breakCausesOf = (prefix: BreakdownPrefix | undefined): CacheMissCause[] =>
 
 const missCausesOf = (calls: readonly BreakdownCall[]): CacheMissCause[] => {
   const misses: CacheMissCause[] = [];
-  const runIds = [...new Set(calls.map((call) => call.runId))];
-  for (const runId of runIds) {
-    const ordered = calls.filter((call) => call.runId === runId).toSorted((left, right) => left.at.getTime() - right.at.getTime());
+  const byRun = new Map<string, BreakdownCall[]>();
+  for (const call of calls) {
+    let list = byRun.get(call.runId);
+    if (list === undefined) {
+      list = [];
+      byRun.set(call.runId, list);
+    }
+    list.push(call);
+  }
+  for (const runCalls of byRun.values()) {
+    const ordered = runCalls.sort((left, right) => left.at.getTime() - right.at.getTime());
     let previousMain: BreakdownCall | undefined;
     let sideTargetsSincePreviousMain = new Set<string>();
     for (const call of ordered) {

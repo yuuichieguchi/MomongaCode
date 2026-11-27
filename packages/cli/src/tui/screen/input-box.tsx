@@ -3,7 +3,7 @@ import { characterEndAfter } from '../editor.ts';
 import type { EditorState } from '../editor.ts';
 import { INPUT_BOX_FRAME_ROWS } from './constants.ts';
 import { borderOf, styleOf } from './theme.ts';
-import { displayWidth, inertText, segmentsOf } from './wrap.ts';
+import { displayWidth, inertText, isPrintableAscii, segmentsOf } from './wrap.ts';
 
 const FIRST_PREFIX = '> ';
 const REST_PREFIX = '  ';
@@ -27,6 +27,16 @@ const drawnCellsOf = (line: string): DrawnCell[] =>
   });
 
 const rowsOfLine = (line: string, offset: number, width: number): InputRow[] => {
+  if (isPrintableAscii(line)) {
+    if (line.length === 0) return [{ start: offset, end: offset, text: '', drawn: '' }];
+    const rows: InputRow[] = [];
+    for (let start = 0; start < line.length; start += width) {
+      const end = Math.min(line.length, start + width);
+      const part = line.slice(start, end);
+      rows.push({ start: offset + start, end: offset + end, text: part, drawn: part });
+    }
+    return rows;
+  }
   const rows: InputRow[] = [];
   let start = 0;
   let used = 0;
@@ -55,7 +65,9 @@ export const layoutInput = (text: string, cursor: number, columns: number): Inpu
   }
   const caretRow = rows.findLastIndex((row) => row.start <= cursor && cursor <= row.end);
   const row = rows[caretRow];
-  return { rows, caretRow, caretCol: row === undefined ? 0 : displayWidth(inertText(text.slice(row.start, cursor))) };
+  if (row === undefined) return { rows, caretRow, caretCol: 0 };
+  const slice = text.slice(row.start, cursor);
+  return { rows, caretRow, caretCol: isPrintableAscii(slice) ? slice.length : displayWidth(inertText(slice)) };
 };
 
 export const inputRowsOf = (editor: EditorState, columns: number): number => layoutInput(editor.text, editor.cursor, columns).rows.length;
@@ -71,6 +83,11 @@ export const inputOffsetAt = (editor: EditorState, columns: number, visible: num
   const row = layout.rows[windowTopOf(layout, visible) + boxRow - BOX_TOP_ROWS];
   if (row === undefined) return undefined;
   const wanted = screenCol - 1 - BOX_LEFT_COLUMNS - FIRST_PREFIX.length;
+  if (isPrintableAscii(row.text)) {
+    if (row.text.length === 0) return row.end;
+    const idx = Math.max(0, Math.floor(wanted));
+    return idx < row.text.length ? row.start + idx : row.end;
+  }
   let cells = 0;
   for (const { index, width } of drawnCellsOf(row.text)) {
     if (cells + width > wanted) return row.start + index;

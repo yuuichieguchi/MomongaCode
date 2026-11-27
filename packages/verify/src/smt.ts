@@ -49,21 +49,59 @@ export const createSmt = (api: Z3Api, alphabet: CharSet): Smt => {
   const noString = ctx.Empty(reSort);
   const emptyString = ctx.Re.toRe('');
 
+  const charsCache = new Map<string, Re>();
+
   const chars = (set: CharSet): Re => {
-    const pieces = set.map(([first, last]) => ctx.Range(escapeForZ3(String.fromCodePoint(first)), escapeForZ3(String.fromCodePoint(last))));
-    if (pieces.length === 0) return noString;
-    return pieces.length === 1 ? (pieces[0] as Re) : ctx.Union(...pieces);
+    if (set.length === 0) return noString;
+    const key = set.map(([first, last]) => `${first}:${last}`).join(',');
+    const cached = charsCache.get(key);
+    if (cached !== undefined) return cached;
+    const pieces = set.map(([first, last]) =>
+      first === last
+        ? ctx.Re.toRe(escapeForZ3(String.fromCodePoint(first)))
+        : ctx.Range(escapeForZ3(String.fromCodePoint(first)), escapeForZ3(String.fromCodePoint(last))),
+    );
+    const result = pieces.length === 1 ? (pieces[0] as Re) : ctx.Union(...pieces);
+    charsCache.set(key, result);
+    return result;
   };
 
-  const concat = (...parts: readonly Re[]): Re => (parts.length === 0 ? emptyString : parts.length === 1 ? (parts[0] as Re) : ctx.ReConcat(...parts));
-  const union = (...parts: readonly Re[]): Re => (parts.length === 0 ? noString : parts.length === 1 ? (parts[0] as Re) : ctx.Union(...parts));
+  const concat = (...parts: readonly Re[]): Re => {
+    if (parts.includes(noString)) return noString;
+    const kept = parts.filter((part) => part !== emptyString);
+    return kept.length === 0 ? emptyString : kept.length === 1 ? (kept[0] as Re) : ctx.ReConcat(...kept);
+  };
+  const union = (...parts: readonly Re[]): Re => {
+    const kept = parts.filter((part) => part !== noString);
+    return kept.length === 0 ? noString : kept.length === 1 ? (kept[0] as Re) : ctx.Union(...kept);
+  };
 
   const regex = (node: RegexNode): Re => {
     switch (node.kind) {
       case 'set':
         return chars(node.set);
-      case 'sequence':
-        return concat(...node.parts.map(regex));
+      case 'sequence': {
+        const compiled: Re[] = [];
+        let literal = '';
+        for (const part of node.parts) {
+          if (part.kind === 'set') {
+            if (part.set.length === 0) return noString;
+            if (part.set.length === 1 && part.set[0]![0] === part.set[0]![1]) {
+              literal += String.fromCodePoint(part.set[0]![0]);
+              continue;
+            }
+          }
+          if (literal !== '') {
+            compiled.push(ctx.Re.toRe(escapeForZ3(literal)));
+            literal = '';
+          }
+          const sub = regex(part);
+          if (sub === noString) return noString;
+          compiled.push(sub);
+        }
+        if (literal !== '') compiled.push(ctx.Re.toRe(escapeForZ3(literal)));
+        return concat(...compiled);
+      }
       case 'choice':
         return union(...node.parts.map(regex));
       case 'repeat': {

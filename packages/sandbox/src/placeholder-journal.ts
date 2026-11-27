@@ -200,15 +200,23 @@ const threadsOf = async (port: ProcPort, pid: string): Promise<string[]> => {
   }
 };
 
+const PROC_CONCURRENCY = 32;
+
 export const heldMountPoints = async (port: ProcPort = nodeProcPort): Promise<ReadonlySet<string>> => {
+  const pids = (await port.list('/proc')).filter((name) => PROCESS_DIRECTORY.test(name));
   const held = new Set<string>();
-  for (const entry of (await port.list('/proc')).filter((name) => PROCESS_DIRECTORY.test(name))) {
-    const leader = await readMountinfo(port, `/proc/${entry}/mountinfo`);
-    const reads: Read[] = [];
-    if (leader.kind === 'gone') for (const tid of await threadsOf(port, entry)) reads.push(await readMountinfo(port, `/proc/${entry}/task/${tid}/mountinfo`));
-    else reads.push(leader);
-    for (const read of reads) if (read.kind === 'text') for (const mountPoint of mountPointsOf(read.text)) held.add(mountPoint);
-  }
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < pids.length) {
+      const entry = pids[nextIndex++] as string;
+      const leader = await readMountinfo(port, `/proc/${entry}/mountinfo`);
+      const reads: Read[] = [];
+      if (leader.kind === 'gone') for (const tid of await threadsOf(port, entry)) reads.push(await readMountinfo(port, `/proc/${entry}/task/${tid}/mountinfo`));
+      else reads.push(leader);
+      for (const read of reads) if (read.kind === 'text') for (const mountPoint of mountPointsOf(read.text)) held.add(mountPoint);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PROC_CONCURRENCY, pids.length) }, worker));
   return held;
 };
 

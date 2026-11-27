@@ -11,7 +11,7 @@ import { readJsonFile } from './json-file.ts';
 import { honouredBelowUserTrust, repositoryLayerFrom, userSettingsFile } from './layers.ts';
 import { mergingLayers, parseLayerRules } from './load-settings.ts';
 import type { ResolvedSettings } from './load-settings.ts';
-import { localSettingsFile, worktreeRootOf } from './local-settings.ts';
+import { localSettingsFileForRoot, worktreeRootOf } from './local-settings.ts';
 import { projectMcpServersFile } from './mcp-servers.ts';
 import type { RuleEffect } from './rule.ts';
 import { defaultUserSettings, userDocumentWarnings } from './user-settings.ts';
@@ -61,7 +61,8 @@ const locate = async (place: SettingsPlace, layer: SettingsLayer, asker: Asker):
   if (layer === 'user') return { file: userSettingsFile(place.home), root: place.home };
   if (isHome(place)) throw new ConfigError(`${place.projectDir} is the home directory; it has no ${layer} settings`);
   if (layer === 'project') return { file: path.join(place.projectDir, '.momonga', 'settings.json'), root: place.projectDir };
-  return { file: await localSettingsFile(place.home, place.projectDir, asker), root: await worktreeRootOf(place.home, place.projectDir, asker) };
+  const root = await worktreeRootOf(place.home, place.projectDir, asker);
+  return { file: localSettingsFileForRoot(place.home, root), root };
 };
 
 const loaderWarnings = async (place: SettingsPlace, env: LayoutEnvironment, layer: SettingsLayer, located: Located, document: unknown, asker: Asker): Promise<string[]> => {

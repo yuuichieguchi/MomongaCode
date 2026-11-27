@@ -18,21 +18,28 @@ export const pathExists = async (file: string, asker: Asker): Promise<boolean> =
   }
 };
 
-export const worktreeRootOf = async (home: string, projectDir: string, asker: Asker): Promise<string> => {
-  const start = await asked(asker, asker.files.realpath(projectDir));
-  const realHome = await asked(asker, asker.files.realpath(home));
-  for (let current = start; current !== realHome; current = path.dirname(current)) {
+export const worktreeRootFromResolved = async (realHome: string, realProjectDir: string, asker: Asker): Promise<string> => {
+  for (let current = realProjectDir; current !== realHome; current = path.dirname(current)) {
     if (await pathExists(path.join(current, WORKTREE_MARKER), asker)) return current;
     if (path.dirname(current) === current) break;
   }
-  return start;
+  return realProjectDir;
+};
+
+export const localSettingsFileForRoot = (home: string, worktreeRoot: string): string =>
+  path.join(layoutOf(home).projects, sha256Hex(worktreeRoot), 'settings.local.json');
+
+export const worktreeRootOf = async (home: string, projectDir: string, asker: Asker): Promise<string> => {
+  const start = await asked(asker, asker.files.realpath(projectDir));
+  const realHome = await asked(asker, asker.files.realpath(home));
+  return worktreeRootFromResolved(realHome, start, asker);
 };
 
 export const localSettingsDirectory = async (home: string, projectDir: string, asker: Asker): Promise<string> =>
   path.join(layoutOf(home).projects, sha256Hex(await worktreeRootOf(home, projectDir, asker)));
 
 export const localSettingsFile = async (home: string, projectDir: string, asker: Asker): Promise<string> =>
-  path.join(await localSettingsDirectory(home, projectDir, asker), 'settings.local.json');
+  localSettingsFileForRoot(home, await worktreeRootOf(home, projectDir, asker));
 
 export const reRootedRule = (rule: string, launchDirectory: string, worktreeRoot: string): string => {
   const { tool, specifier } = checkRuleText(rule);

@@ -353,14 +353,12 @@ const prepareStatements = (db: DatabaseSync) => ({
   selectRunByKey: db.prepare('SELECT * FROM runs WHERE session_id = :sessionId AND idempotency_key = :key'),
   listRuns: db.prepare('SELECT * FROM runs WHERE session_id = :sessionId ORDER BY ordinal'),
   terminalRunIdsWithCheckpoint: db.prepare(
-    `SELECT r.id FROM runs r
-     WHERE r.status IN (${TERMINAL_LIST})
-       AND EXISTS (
-         SELECT 1 FROM idempotency i
-         WHERE i.state = 'PENDING'
-           AND json_extract(i.meta_json, '$.runId') = r.id
-           AND json_type(i.meta_json, '$.checkpoint') = 'object'
-       )
+    `SELECT DISTINCT r.id
+     FROM idempotency i
+     JOIN runs r ON r.id = json_extract(i.meta_json, '$.runId')
+     WHERE i.state = 'PENDING'
+       AND json_type(i.meta_json, '$.checkpoint') = 'object'
+       AND r.status IN (${TERMINAL_LIST})
      ORDER BY r.created_at, r.rowid`,
   ),
   latestRunOfSession: db.prepare('SELECT id FROM runs WHERE session_id = :sessionId ORDER BY ordinal DESC LIMIT 1'),

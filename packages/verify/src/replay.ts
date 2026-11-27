@@ -1,4 +1,4 @@
-import { EMPTY_GLOB_TABLE, createGlobDeadline, decide, decidePrimary, prepareGlobs, settleGlobs } from '@momonga/policy';
+import { EMPTY_GLOB_TABLE, createDecisionResolver, createGlobDeadline, decide, decidePrimary, prepareGlobs, settleGlobs } from '@momonga/policy';
 import type { DecideInput, DecisionKind, PermissionRule, PermissionSubject, PolicyHostFilesystem, PolicyTool } from '@momonga/policy';
 import type { FileRuleSet, ProtectedSet, SecretLocation } from '@momonga/foundation';
 import type { PermissionMode } from '@momonga/protocol';
@@ -81,9 +81,9 @@ export const replayWitness = async (env: ReplayEnvironment, tool: SubjectTool, w
       deadline: createGlobDeadline(env.globBudgetMs),
       signal: env.signal,
     });
-    const input: DecideInput = { ...unsettled, fs: settleGlobs(env.fs, globs, env.signal) };
+    const input: DecideInput = { ...unsettled, fs: createDecisionResolver(settleGlobs(env.fs, globs, env.signal)) };
     actual = (await decidePrimary(input)).kind;
-    final = (await decide(input)).kind;
+    final = witness.kind !== 'command' || actual === 'deny' ? actual : (await decide(input)).kind;
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     return { crashed: `${error.name}: ${error.message}` };

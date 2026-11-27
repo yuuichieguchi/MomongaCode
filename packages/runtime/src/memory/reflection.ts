@@ -4,7 +4,7 @@ import { RUN_PROVENANCE_EVENT_TYPES, authorityTrustOf, createRunProvenanceFold, 
 import { LOWEST_REASONING_EFFORT, jsonReplyOf, summaryTokenCapFor } from '@momonga/protocol';
 import type { NewBilledDetail, CallTiming, CreateResponseBody, MomongaResponseExtension, ReflectionDrop, TextFormat, Usage } from '@momonga/protocol';
 import { memoryTextProblem } from '@momonga/tools';
-import type { RunCharge, RuntimeStore, SaveCandidateInput } from '@momonga/store';
+import type { MemoryRecord, RunCharge, RuntimeStore, SaveCandidateInput } from '@momonga/store';
 import type { GatewayPort, SettingsPort } from '../ports.ts';
 import { requestKey } from '../model-key.ts';
 import { REQUEUE_BASE_MS, REQUEUE_MAX_MS } from '../process/constants.ts';
@@ -134,30 +134,52 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     }
     const provenance = provenanceFold.finish();
     const corroborateIds: string[] = [];
-    const noteCorroboration = (normalized: string): void => {
-      if (!verified || provenance.authority !== 'trusted_run') return;
-      for (const candidate of store.memories.list({ project })) {
+    let projectMemories: readonly MemoryRecord[] | undefined;
+    let corroborationByText: Map<string, MemoryRecord[]> | undefined;
+    const ensureProjectMemories = (): readonly MemoryRecord[] => {
+      projectMemories ??= store.memories.list({ project });
+      return projectMemories;
+    };
+    const ensureCorroborationIndex = (): Map<string, MemoryRecord[]> => {
+      if (corroborationByText !== undefined) return corroborationByText;
+      corroborationByText = new Map<string, MemoryRecord[]>();
+      for (const candidate of ensureProjectMemories()) {
         if (
           candidate.origin === 'trusted' &&
           candidate.state === 'candidate' &&
           candidate.retiredAt === null &&
           candidate.authority === 'tainted' &&
-          normalizeMemoryText(candidate.text) === normalized &&
           (candidate.source.kind === 'tool' || candidate.source.kind === 'reflection') &&
-          candidate.source.runId !== runId &&
-          !corroborateIds.includes(candidate.id)
+          candidate.source.runId !== runId
         ) {
-          corroborateIds.push(candidate.id);
+          const key = normalizeMemoryText(candidate.text);
+          let bucket = corroborationByText.get(key);
+          if (bucket === undefined) {
+            bucket = [];
+            corroborationByText.set(key, bucket);
+          }
+          bucket.push(candidate);
         }
       }
+      return corroborationByText;
     };
-    const knownTexts = (): Set<string> =>
-      new Set(
-        store.memories
-          .list({ project })
+    const noteCorroboration = (normalized: string): void => {
+      if (!verified || provenance.authority !== 'trusted_run') return;
+      for (const candidate of ensureCorroborationIndex().get(normalized) ?? []) {
+        if (!corroborateIds.includes(candidate.id)) corroborateIds.push(candidate.id);
+      }
+    };
+    const knownTexts = (refresh = false): Set<string> => {
+      if (refresh) {
+        projectMemories = undefined;
+        corroborationByText = undefined;
+      }
+      return new Set(
+        ensureProjectMemories()
           .filter((memory) => memory.origin === 'trusted' && DEDUPLICATED_STATES.includes(memory.state))
           .map((memory) => normalizeMemoryText(memory.text)),
       );
+    };
     let known: Set<string> | undefined;
     let head: Promise<string | undefined> | undefined;
     const readHead = (): Promise<string | undefined> => {
@@ -312,7 +334,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
       settle([], parsed.error);
       return;
     }
-    known = knownTexts();
+    known = knownTexts(true);
     for (const fact of keptFacts) known.add(normalizeMemoryText(fact.text));
     const accepted: SaveCandidateInput[] = [];
     for (const [index, candidate] of parsed.value.candidates.entries()) {

@@ -83,7 +83,7 @@ export const startBackgroundCheck = async (wiring: UpdateWiring): Promise<Backgr
 };
 
 export const installedNewerVersion = async (wiring: UpdateWiring): Promise<string | undefined> => {
-  if (!(await isEnabled(wiring))) return undefined;
+  if (!isApplicable(wiring)) return undefined;
   let state: UpdateState | undefined;
   try {
     state = await readState(wiring.ports);
@@ -91,7 +91,8 @@ export const installedNewerVersion = async (wiring: UpdateWiring): Promise<strin
     return undefined;
   }
   if (state?.outcome.kind !== 'installed') return undefined;
-  return orderVersions(wiring.ports.version, state.outcome.version) === 'older' ? state.outcome.version : undefined;
+  if (orderVersions(wiring.ports.version, state.outcome.version) !== 'older') return undefined;
+  return (await wiring.ports.autoUpdates()) ? state.outcome.version : undefined;
 };
 
 const recordOutcome = async (ports: UpdatePorts, checkedAt: number, outcome: BackgroundOutcome): Promise<void> => {

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, describeNetworkScope, filterAsync, findAsync, isProtectedWrite, lexicallyWithin, networkScopeOfRequest, parseHostEntry, someAsync } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, describeNetworkScope, findAsync, isProtectedWrite, lexicallyWithin, networkScopeOfRequest, parseHostEntry, someAsync } from '@momonga/foundation';
 import type { FileRuleSet, HostEntry, NetworkScope, ProtectedSet, SandboxNetworkSetting, SecretLocation, UnresolvableReason } from '@momonga/foundation';
 import type { PermissionRule } from '@momonga/config';
 import type { ApprovalBasis, PermissionDenialSource, PermissionMode } from '@momonga/protocol';
@@ -10,13 +10,13 @@ import type { PolicyFilesystem, WritableCheck } from './filesystem.ts';
 import { suggestAllowRule, suggestNetworkRule } from './suggest-allow-rule.ts';
 import { supersededVerdictOf } from './superseded.ts';
 import type { CoveredProgram, SupersededForm } from './superseded.ts';
-import { isNetworkRule, matchPathlessStrength, matchRule, matchStrength, networkRuleMatches, ruleCoversSubject } from './match-rule.ts';
-import type { PathlessSubject, RuleResolution } from './match-rule.ts';
+import { indexFileRuleEntries, isNetworkRule, matchPathlessStrength, matchRule, matchStrength, networkRuleMatches, ruleCoversSubject } from './match-rule.ts';
+import type { FileRuleIndex, PathlessSubject, RuleResolution } from './match-rule.ts';
 import type { MatchStrength } from './command-match.ts';
 import { absoluteFrom } from './path-match.ts';
 import { commandSpecsFor } from './platform-specs.ts';
 import { insideRoots } from './roots.ts';
-import { analyzeSource, commandPolicyOf, looseRedirectsOf, unanalysedPartOfSource } from './command-dialect.ts';
+import { analyzeSource, commandPolicyOf, looseRedirectsOf, unanalysedPartOfSource, withCommandReadingCache } from './command-dialect.ts';
 import type { CommandPolicy } from './command-dialect.ts';
 import { executionSteps } from './shell.ts';
 import type { Analysis } from './shell.ts';
@@ -107,10 +107,16 @@ type DenyScan = { denied: Decision | undefined; incidental: PermissionRule | und
 
 type DenyHit = { rule: PermissionRule; strength: MatchStrength | null };
 
-const scanDeny = async (input: DenyInput, subject: PermissionSubject, applicable: Applicable, calledTool?: string): Promise<DenyScan> => {
+const scanDeny = async (
+  input: DenyInput,
+  subject: PermissionSubject,
+  applicable: Applicable,
+  calledTool?: string,
+  entriesByRule?: FileRuleIndex,
+): Promise<DenyScan> => {
   const hits: DenyHit[] = [];
   for (const { rule, ruleIndex } of applicable) {
-    if (rule.effect === 'deny') hits.push({ rule, strength: await matchStrength(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise, calledTool) });
+    if (rule.effect === 'deny') hits.push({ rule, strength: await matchStrength(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise, calledTool, entriesByRule) });
   }
   return strongestDeny(hits, input.mode);
 };
@@ -149,13 +155,6 @@ const unanalysedUnderDeny = (mode: PermissionMode, subject: CommandSubject): Dec
   return { kind: 'ask', source: 'mode', humanOnly: true, reason: `${reason}; a person decides` };
 };
 
-const unanalysedUnderAsk = (mode: PermissionMode, subject: CommandSubject, applicable: Applicable): Decision | undefined => {
-  const unread = applicable.filter(({ rule }) => rule.effect === 'ask' && matchPathlessStrength(rule, subject) === 'unanalysable');
-  if (unread.some(({ rule }) => isGoverningRule(rule))) return { kind: 'ask', source: 'mode', humanOnly: true, reason: `${unanalysedReason(subject, 'a governing ask rule')}; a person decides` };
-  if (unread.length === 0 || mode === 'bypassPermissions') return undefined;
-  return { kind: 'ask', source: 'mode', reason: `${unanalysedReason(subject, 'an ask rule')}; approval required` };
-};
-
 const operationDecision = (subject: PermissionSubject): Decision | undefined =>
   (subject.kind === 'repo' || subject.kind === 'forge') && subject.approval === 'always'
     ? { kind: 'ask', source: 'operation', humanOnly: true, reason: `${subject.operation} always needs a person to approve it, in every mode` }
@@ -189,13 +188,13 @@ const secretDecision = async (input: DecideInput, subject: PermissionSubject): P
   return undefined;
 };
 
-const writtenRuleDecides = async (input: DecideInput, subject: PermissionSubject, applicable: Applicable): Promise<boolean> =>
-  someAsync(applicable, async ({ rule, ruleIndex }) => rule.effect !== 'deny' && (await matchRule(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise)));
+const writtenRuleDecides = async (input: DecideInput, subject: PermissionSubject, applicable: Applicable, entriesByRule: FileRuleIndex): Promise<boolean> =>
+  someAsync(applicable, async ({ rule, ruleIndex }) => rule.effect !== 'deny' && (await matchRule(rule, subject, input.fileRules, ruleIndex, input.fs.canonicalise, undefined, entriesByRule)));
 
-const checkGuards = async (input: DecideInput, subject: PermissionSubject): Promise<Decision | undefined> => {
+const checkGuards = async (input: DecideInput, subject: PermissionSubject, entriesByRule: FileRuleIndex): Promise<Decision | undefined> => {
   const applicable = applicableRules(input, subject);
-  const guarded = (await scanDeny(input, subject, applicable)).denied ?? (await protectedDecision(input, subject));
-  if (guarded !== undefined || (await writtenRuleDecides(input, subject, applicable))) return guarded;
+  const guarded = (await scanDeny(input, subject, applicable, undefined, entriesByRule)).denied ?? (await protectedDecision(input, subject));
+  if (guarded !== undefined || (await writtenRuleDecides(input, subject, applicable, entriesByRule))) return guarded;
   return secretDecision(input, subject);
 };
 
@@ -252,11 +251,17 @@ const approvalTableDefault = async (input: DecideInput, subject: CommandSubject)
   return byMode('ask', COMMAND_APPROVAL_REASON);
 };
 
-const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: PermissionSubject, commandDerived: boolean): Promise<Decision> => {
+const decideSubject = async (
+  input: DecideInput,
+  tool: PolicyTool,
+  subject: PermissionSubject,
+  commandDerived: boolean,
+  entriesByRule: FileRuleIndex = indexFileRuleEntries(input.fileRules.entries),
+): Promise<Decision> => {
   const { mode, fileRules } = input;
   const { canonicalise } = input.fs;
   const applicable = applicableRules(input, subject, tool.name);
-  const { denied, incidental, unanalysed } = await scanDeny(input, subject, applicable, tool.name);
+  const { denied, incidental, unanalysed } = await scanDeny(input, subject, applicable, tool.name, entriesByRule);
   if (denied !== undefined) return denied;
 
   if (subject.kind === 'governance') return modeDefault(input, subject);
@@ -273,17 +278,27 @@ const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: Perm
   const always = operationDecision(subject);
   if (always !== undefined) return always;
 
-  const askRules = await filterAsync(applicable, async ({ rule, ruleIndex }) => rule.effect === 'ask' && (await matchRule(rule, subject, fileRules, ruleIndex, canonicalise, tool.name)));
-  const governingAsk = askRules.find(({ rule }) => isGoverningRule(rule));
+  const askHits: Array<{ rule: PermissionRule; strength: MatchStrength }> = [];
+  for (const { rule, ruleIndex } of applicable) {
+    if (rule.effect !== 'ask') continue;
+    const strength = await matchStrength(rule, subject, fileRules, ruleIndex, canonicalise, tool.name, entriesByRule);
+    if (strength !== null) askHits.push({ rule, strength });
+  }
+  const matchedAsks = askHits.filter(({ strength }) => strength === 'position' || strength === 'incidental');
+  const governingAsk = matchedAsks.find(({ rule }) => isGoverningRule(rule));
   if (governingAsk !== undefined) return askByRule(governingAsk.rule, 'approval required');
-  const unread = subject.kind === 'command' ? unanalysedUnderAsk(mode, subject, applicable) : undefined;
-  if (unread?.humanOnly === true) return unread;
-  const asked = askRules[0];
+  const unanalysedAsks = subject.kind === 'command' ? askHits.filter(({ strength }) => strength === 'unanalysable') : [];
+  if (subject.kind === 'command' && unanalysedAsks.some(({ rule }) => isGoverningRule(rule))) {
+    return { kind: 'ask', source: 'mode', humanOnly: true, reason: `${unanalysedReason(subject, 'a governing ask rule')}; a person decides` };
+  }
+  const asked = matchedAsks[0];
   if (asked !== undefined) {
     if (mode === 'bypassPermissions') return (await secretDecision(input, subject)) ?? byMode('allow', `bypassPermissions mode overrides ask rule ${describeRule(asked.rule)}`);
     return byRule('ask', asked.rule, 'approval required');
   }
-  if (unread !== undefined) return unread;
+  if (subject.kind === 'command' && unanalysedAsks.length > 0 && mode !== 'bypassPermissions') {
+    return { kind: 'ask', source: 'mode', reason: `${unanalysedReason(subject, 'an ask rule')}; approval required` };
+  }
   if (incidental !== undefined) return askByRule(incidental, 'approval required (the rule words appear as an argument)');
 
   const allowRules = applicable.filter(({ rule }) => rule.effect === 'allow');
@@ -293,7 +308,7 @@ const decideSubject = async (input: DecideInput, tool: PolicyTool, subject: Perm
           allowRules.map(({ rule }) => rule),
           subject,
         )
-      : (await findAsync(allowRules, ({ rule, ruleIndex }) => matchRule(rule, subject, fileRules, ruleIndex, canonicalise, tool.name)))?.rule;
+      : (await findAsync(allowRules, ({ rule, ruleIndex }) => matchRule(rule, subject, fileRules, ruleIndex, canonicalise, tool.name, entriesByRule)))?.rule;
   if (allowed !== undefined) return byRule('allow', allowed, 'allowed');
 
   return (await secretDecision(input, subject)) ?? modeDefault(input, subject);
@@ -368,21 +383,22 @@ const guardedOutcomeOf = (decision: Decision): GuardedPathOutcome => {
   return { kind: 'none' };
 };
 
-const decideGuardedPathAccess = async (input: DecideInput, plan: PathPlan, tool: PolicyTool, access: 'read' | 'write'): Promise<Decision[]> => {
-  const outcomes = await Promise.all(plan.paths.map(async (path) => guardedOutcomeOf(await decideSubject(input, tool, { kind: 'path', tool: tool.name, paths: [path], access }, true))));
+const decideGuardedPathAccess = async (input: DecideInput, plan: PathPlan, tool: PolicyTool, access: 'read' | 'write', entriesByRule: FileRuleIndex): Promise<Decision[]> => {
+  const outcomes = await Promise.all(plan.paths.map(async (target) => guardedOutcomeOf(await decideSubject(input, tool, { kind: 'path', tool: tool.name, paths: [target], access }, true, entriesByRule))));
   return outcomes.flatMap((outcome) => (outcome.kind === 'none' ? [] : [outcome.decision]));
 };
 
-const decidePathAccessBy = (policy: CommandPolicy): typeof decidePathAccess => (policy.pathOutcomes === 'rules-and-guards' ? decideGuardedPathAccess : decidePathAccess);
+const decidePathAccessBy = (policy: CommandPolicy): ((input: DecideInput, plan: PathPlan, tool: PolicyTool, access: 'read' | 'write', entriesByRule: FileRuleIndex) => Promise<Decision[]>) =>
+  policy.pathOutcomes === 'rules-and-guards' ? decideGuardedPathAccess : decidePathAccess;
 
-const decidePathAccess = async (input: DecideInput, plan: PathPlan, tool: PolicyTool, access: 'read' | 'write'): Promise<Decision[]> => {
+const decidePathAccess = async (input: DecideInput, plan: PathPlan, tool: PolicyTool, access: 'read' | 'write', entriesByRule: FileRuleIndex): Promise<Decision[]> => {
   const decisions: Decision[] = [];
   if (input.mode !== 'bypassPermissions' && (await removesWorkspace(input, plan.removes))) decisions.push({ ...byMode('ask', 'the command removes the workspace'), humanOnly: true });
   if (plan.paths.length > 0) {
-    decisions.push(await decideSubject(input, tool, { kind: 'path', tool: tool.name, paths: plan.paths, access }, true));
+    decisions.push(await decideSubject(input, tool, { kind: 'path', tool: tool.name, paths: plan.paths, access }, true, entriesByRule));
   }
   if (plan.candidates.length > 0) {
-    const guard = await checkGuards(input, { kind: 'path', tool: tool.name, paths: plan.candidates, access });
+    const guard = await checkGuards(input, { kind: 'path', tool: tool.name, paths: plan.candidates, access }, entriesByRule);
     if (guard !== undefined) decisions.push(guard);
   }
   const governed = applicableRules(input, { kind: 'path', tool: tool.name, paths: [], access }).some(({ rule }) => isGoverningRule(rule));
@@ -396,9 +412,14 @@ const decidePathAccess = async (input: DecideInput, plan: PathPlan, tool: Policy
   return decisions;
 };
 
-const resolvingOnce = (input: DecideInput): DecideInput => ({ ...input, fs: createDecisionResolver(input.fs) });
+const resolvingOnce = (input: DecideInput): DecideInput => ({
+  ...input,
+  subject: input.subject.kind === 'command' ? withCommandReadingCache(input.subject) : input.subject,
+  fs: createDecisionResolver(input.fs),
+});
 
-const primaryOf = (input: DecideInput): Promise<Decision> => decideSubject(input, input.tool, input.subject, false);
+const primaryOf = (input: DecideInput, entriesByRule: FileRuleIndex = indexFileRuleEntries(input.fileRules.entries)): Promise<Decision> =>
+  decideSubject(input, input.tool, input.subject, false, entriesByRule);
 
 export const decidePrimary = (input: DecideInput): Promise<Decision> => primaryOf(resolvingOnce(input));
 
@@ -413,14 +434,15 @@ const strictestOf = (findings: readonly Decision[]): Decision =>
   findings.reduce((strictest, finding) => (strictness(finding) > strictness(strictest) ? finding : strictest));
 
 const decideWithoutNetwork = async (input: DecideInput): Promise<Decision> => {
-  const primary = await primaryOf(input);
+  const entriesByRule = indexFileRuleEntries(input.fileRules.entries);
+  const primary = await primaryOf(input, entriesByRule);
   if (input.subject.kind !== 'command' || primary.kind === 'deny') return primary;
 
   const policy = commandPolicyOf(input.subject);
   const decidePaths = decidePathAccessBy(policy);
   const plan = await planPathAccess(input, input.subject);
-  const writeDecisions = await decidePaths(input, plan.writes, WRITE_TOOL, 'write');
-  const secondary = [...writeDecisions, ...(await decidePaths(input, plan.reads, READ_TOOL, 'read'))];
+  const writeDecisions = await decidePaths(input, plan.writes, WRITE_TOOL, 'write', entriesByRule);
+  const secondary = [...writeDecisions, ...(await decidePaths(input, plan.reads, READ_TOOL, 'read', entriesByRule))];
   if (policy.combine === 'strictest') return strictestOf([primary, ...secondary]);
   const denied = secondary.find((decision) => decision.kind === 'deny');
   if (denied !== undefined) return denied;

@@ -27,9 +27,27 @@ export const forgeCredentialNamesOf = (settings: Pick<CredentialNaming, 'forges'
 
 export const credentialNamesOf = (settings: CredentialNaming): string[] => [...new Set([...credentialEnvNames(settings.models), ...forgeCredentialNamesOf(settings)])].sort();
 
+const MAX_COMPILED_PATTERNS = 1024;
+const globMatcherCache = new Map<string, (name: string) => boolean>();
+const valueRegexCache = new Map<string, RegExp>();
+
 const nameMatcherOf = (pattern: string): ((name: string) => boolean) => {
+  const cached = globMatcherCache.get(pattern);
+  if (cached !== undefined) return cached;
   const compiled = compileGlob(pattern, 'name');
-  return (name) => compiled.matches(name);
+  const matcher = (name: string) => compiled.matches(name);
+  if (globMatcherCache.size >= MAX_COMPILED_PATTERNS) globMatcherCache.clear();
+  globMatcherCache.set(pattern, matcher);
+  return matcher;
+};
+
+const valueRegexOf = (pattern: string): RegExp => {
+  const cached = valueRegexCache.get(pattern);
+  if (cached !== undefined) return cached;
+  const compiled = new RegExp(pattern);
+  if (valueRegexCache.size >= MAX_COMPILED_PATTERNS) valueRegexCache.clear();
+  valueRegexCache.set(pattern, compiled);
+  return compiled;
 };
 
 export const stripCredentialEnv = (
@@ -39,7 +57,7 @@ export const stripCredentialEnv = (
 ): { env: Record<string, string>; removed: string[] } => {
   const declaredExact = new Set(declaredNames);
   const declaredGlobs = (credentials.env ?? []).map(nameMatcherOf);
-  const valuePatterns = (credentials.valuePatterns ?? []).map((pattern) => new RegExp(pattern));
+  const valuePatterns = (credentials.valuePatterns ?? []).map(valueRegexOf);
   const kept = new Set(credentials.keep ?? []);
   const isDeclared = (name: string): boolean => declaredExact.has(name) || declaredGlobs.some((matches) => matches(name));
   const isWithheldDirectly = (name: string, value: string): boolean =>

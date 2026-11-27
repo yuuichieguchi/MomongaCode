@@ -33,8 +33,12 @@ export const createReadAccessMatcher = async (policy: ReadAccessPolicy, paths: P
   const allowed: string[] = await mapAsync(policy.readAllowed ?? [], paths.canonicalPath);
   const { fileRules } = policy;
   const denyEntries = fileRules.entries.filter((entry) => entry.effect === 'deny' && entry.unresolved === null);
-  const readEntriesFor = (tool: ReadFamilyTool): FileRuleEntry[] =>
-    denyEntries.filter((entry) => entry.access === 'read' && (entry.tool === 'Read' || entry.tool === tool));
+  const readEntriesByTool: Record<ReadFamilyTool, FileRuleEntry[]> = {
+    Read: denyEntries.filter((entry) => entry.access === 'read' && entry.tool === 'Read'),
+    Grep: denyEntries.filter((entry) => entry.access === 'read' && (entry.tool === 'Read' || entry.tool === 'Grep')),
+    Glob: denyEntries.filter((entry) => entry.access === 'read' && (entry.tool === 'Read' || entry.tool === 'Glob')),
+  };
+  const readEntriesFor = (tool: ReadFamilyTool): FileRuleEntry[] => readEntriesByTool[tool];
   const writeEntries = denyEntries.filter((entry) => entry.access === 'write');
 
   const isStrictlyInside = async (candidate: string, directory: string): Promise<boolean> =>
@@ -47,6 +51,7 @@ export const createReadAccessMatcher = async (policy: ReadAccessPolicy, paths: P
   }));
 
   const blocksResolved = async (resolved: string): Promise<boolean> => {
+    if (locatedDenied.length === 0) return false;
     const located = await paths.locate(resolved);
     const within = (parts: LocatedParts): boolean => containsByComponents(parts, located.parts, located.caseInsensitive);
     return locatedDenied.some(({ parts, exceptions }) => within(parts) && !exceptions.some(within));

@@ -69,8 +69,12 @@ const parsedBodyOf = (text: string): ParsedBody => {
   }
 };
 
-const answerBodyOf = (text: string): GatewayAnswerBody | undefined => {
-  const body = parsedBodyOf(text);
+type Sent = { status: number; text: string; parsed?: ParsedBody };
+
+const parsedOf = (sent: Sent): ParsedBody => (sent.parsed ??= parsedBodyOf(sent.text));
+
+const answerBodyOf = (sent: Sent): GatewayAnswerBody | undefined => {
+  const body = parsedOf(sent);
   const error = body.json && isRecord(body.value) ? body.value['error'] : undefined;
   return isRecord(error) && typeof error['code'] === 'string' && typeof error['message'] === 'string' ? { code: error['code'], message: error['message'] } : undefined;
 };
@@ -309,8 +313,8 @@ const modelsQuery = (request: PlanModelsRequest): string => new URLSearchParams(
 
 const accountRoute = (route: string, account: string): string => `${PLAN_API_PREFIX}${route.replace(':account', encodeURIComponent(account))}`;
 
-const retiredRefusalOf = (text: string): string | undefined => {
-  const body = parsedBodyOf(text);
+const retiredRefusalOf = (sent: Sent): string | undefined => {
+  const body = parsedOf(sent);
   const error = body.json && isRecord(body.value) ? body.value['error'] : undefined;
   return isRecord(error) && error['code'] === GENERATION_RETIRED_CODE && typeof error['message'] === 'string' ? error['message'] : undefined;
 };
@@ -330,8 +334,6 @@ export const createGatewayClient = (options: { resolveSocket: SocketResolver }):
     await retired.close();
   };
 
-  type Sent = { status: number; text: string };
-
   const sendOnce = async (method: HttpMethod, path: string, body: unknown, signal: AbortSignal | undefined): Promise<Sent> => {
     const response = await http.request({ method, path, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), ...(signal === undefined ? {} : { signal }) });
     return { status: response.status, text: await response.text() };
@@ -339,32 +341,32 @@ export const createGatewayClient = (options: { resolveSocket: SocketResolver }):
 
   const send = async (method: HttpMethod, path: string, body: unknown, signal: AbortSignal | undefined): Promise<Sent> => {
     const first = await sendOnce(method, path, body, signal);
-    if (retiredRefusalOf(first.text) === undefined) return first;
+    if (retiredRefusalOf(first) === undefined) return first;
     await leaveRetiredGeneration();
     return sendOnce(method, path, body, signal);
   };
 
   const getJson = async (path: string, what: string, signal?: AbortSignal): Promise<unknown> => {
     const settled = await send('GET', path, undefined, signal);
-    const refusal = retiredRefusalOf(settled.text);
+    const refusal = retiredRefusalOf(settled);
     if (refusal !== undefined) throw new Error(refusal);
     if (settled.status !== 200) throw new Error(`GET ${path} answered ${settled.status}: ${settled.text}`);
-    const body = parsedBodyOf(settled.text);
+    const body = parsedOf(settled);
     if (!body.json) throw new Error(malformedAnswerText('GET', path, what));
     return body.value;
   };
 
-  const answer = async (method: HttpMethod, path: string, body: unknown): Promise<string> => {
-    const { status, text } = await send(method, path, body, undefined);
-    if (status < 200 || status > 299) {
-      const refusal = answerBodyOf(text);
-      throw new GatewayAnswerError(refusal === undefined ? `${method} ${path} answered ${status}: ${text}` : refusal.message, status, refusal);
+  const answer = async (method: HttpMethod, path: string, body: unknown): Promise<Sent> => {
+    const sent = await send(method, path, body, undefined);
+    if (sent.status < 200 || sent.status > 299) {
+      const refusal = answerBodyOf(sent);
+      throw new GatewayAnswerError(refusal === undefined ? `${method} ${path} answered ${sent.status}: ${sent.text}` : refusal.message, sent.status, refusal);
     }
-    return text;
+    return sent;
   };
 
   const checked = async <T>(method: HttpMethod, path: string, body: unknown, holds: (value: unknown) => value is T, what: string): Promise<T> => {
-    const answered = parsedBodyOf(await answer(method, path, body));
+    const answered = parsedOf(await answer(method, path, body));
     if (!answered.json || !holds(answered.value)) throw new GatewayAnswerError(malformedAnswerText(method, path, what), OK_STATUS, undefined);
     return answered.value;
   };

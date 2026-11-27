@@ -588,7 +588,12 @@ export const createMemoryStore = (
     const evidenceById = new Map<string, StoredMemoryEvidence[]>();
     for (const evidenceRow of evidenceOfMany.all({ ids })) {
       const memoryId = readerFor('memory_evidence', 'page', evidenceRow).string('memory_id');
-      evidenceById.set(memoryId, [...(evidenceById.get(memoryId) ?? []), decodeEvidence(context, memoryId, evidenceRow)]);
+      let list = evidenceById.get(memoryId);
+      if (list === undefined) {
+        list = [];
+        evidenceById.set(memoryId, list);
+      }
+      list.push(decodeEvidence(context, memoryId, evidenceRow));
     }
     const successorsById = new Map<string, string[]>();
     const eventsById = new Map<string, AuthorityEventRow[]>();
@@ -872,11 +877,27 @@ export const createMemoryStore = (
     revision: () => revision,
     supersededIds: () => new Set(supersededIds.all().map((row) => String(row['id']))),
     activePage: (after, limit) =>
-      activePage.all({ createdAt: after?.createdAt ?? -1, id: after?.id ?? '', limit }).map((row) => {
-        const id = String(row['id']);
-        return decodeMemory(context, row, evidenceOf.all({ id }).map((evidenceRow) => decodeEvidence(context, id, evidenceRow)), []);
+      readTx(db, () => {
+        const rows = activePage.all({ createdAt: after?.createdAt ?? -1, id: after?.id ?? '', limit });
+        if (rows.length === 0) return [];
+        const ids = JSON.stringify(rows.map((row) => String(row['id'])));
+        const evidenceById = new Map<string, StoredMemoryEvidence[]>();
+        for (const evidenceRow of evidenceOfMany.all({ ids })) {
+          const memoryId = readerFor('memory_evidence', 'page', evidenceRow).string('memory_id');
+          let list = evidenceById.get(memoryId);
+          if (list === undefined) {
+            list = [];
+            evidenceById.set(memoryId, list);
+          }
+          list.push(decodeEvidence(context, memoryId, evidenceRow));
+        }
+        return rows.map((row) => {
+          const id = String(row['id']);
+          return decodeMemory(context, row, evidenceById.get(id) ?? [], []);
+        });
       }),
-    candidates: (filter = {}) => (filter.project === undefined ? candidateRows.all() : candidateRowsOfProject.all({ project: filter.project })).map(decode),
+    candidates: (filter = {}) =>
+      readTx(db, () => decodeMany(filter.project === undefined ? candidateRows.all() : candidateRowsOfProject.all({ project: filter.project }))),
     accept: (id) =>
       immediateTx(db, () => {
         const beforeRow = byId.get({ id });
@@ -941,13 +962,12 @@ export const createMemoryStore = (
       return verifyWithResolver(record, (keyId) => keyCache.get(keyId)).status;
     },
     verifyAll: async (): Promise<MemoryVerificationReport> => {
-      const records = readTx(db, () => all.all().map(decode));
+      const { records, eventsById } = readTx(db, () => decodeBatch(all.all()));
       const keyIds = new Set<string>();
       for (const record of records) {
         if (record.sealKeyId !== null && record.sealKeyId !== undefined) keyIds.add(record.sealKeyId);
-        for (const eventRow of authorityEventsOf.all({ memoryId: record.id })) {
-          const keyId = readerFor('memory_authority_events', record.id, eventRow).nullableString('key_id');
-          if (keyId !== null) keyIds.add(keyId);
+        for (const event of eventsById.get(record.id) ?? []) {
+          if (event.keyId !== null) keyIds.add(event.keyId);
         }
       }
       const keyCache = new Map<string, ProvenanceKeyStatus>();
@@ -959,7 +979,7 @@ export const createMemoryStore = (
       let tampered = 0;
       let keyMissing = 0;
       for (const record of records) {
-        const result = verifyWithResolver(record, (keyId) => keyCache.get(keyId));
+        const result = verifyWithEvents(record, eventsById.get(record.id) ?? [], (keyId) => keyCache.get(keyId));
         if (result.status === 'valid') valid += 1;
         else if (result.status === 'unsealed') unsealed += 1;
         else if (result.status === 'legacy') legacy += 1;
@@ -986,11 +1006,12 @@ export const createMemoryStore = (
       const row = byId.get({ id });
       return row === undefined ? undefined : decode(row);
     },
-    list: (filter = {}) => {
-      if (filter.project !== undefined) return byProject.all({ project: filter.project }).map(decode);
-      if (filter.scope !== undefined) return byScope.all({ scope: filter.scope }).map(decode);
-      return all.all().map(decode);
-    },
+    list: (filter = {}) =>
+      readTx(db, () => {
+        if (filter.project !== undefined) return decodeMany(byProject.all({ project: filter.project }));
+        if (filter.scope !== undefined) return decodeMany(byScope.all({ scope: filter.scope }));
+        return decodeMany(all.all());
+      }),
     listPage: (filter, after, limit) =>
       readTx(db, () => {
         const conditions = [
@@ -1071,7 +1092,11 @@ export const createMemoryStore = (
       };
       return revisionChain(decode(start), lookup, (memory) => memory.createdAt);
     },
-    observe: (id, status) => immediateTx(db, () => appendObservation(id, status)),
+    observe: (id, status) => {
+      const newest = newestObservation.get({ id });
+      if (newest !== undefined && readerFor('memory_observations', id, newest).string('status') === status) return false;
+      return immediateTx(db, () => appendObservation(id, status));
+    },
     observations: (id) =>
       observationsOf.all({ id }).map((row) => {
         const reader = readerFor('memory_observations', id, row);

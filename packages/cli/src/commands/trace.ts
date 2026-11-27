@@ -10,8 +10,35 @@ import { connectRuntime } from '../run/open-session.ts';
 import { escapedLines } from '../terminal-writer.ts';
 import { latestRunIdOf } from './targets.ts';
 
-const childrenOf = (spans: readonly RunTraceSpan[], parent: string | null): RunTraceSpan[] =>
-  spans.filter((span) => span.parentSpanId === parent).sort((left, right) => left.startMs - right.startMs);
+const appendSpanLines = (byParent: ReadonlyMap<string, readonly RunTraceSpan[]>, parent: string, depth: number, out: string[]): void => {
+  const children = byParent.get(parent);
+  if (children === undefined) return;
+  const indent = '  '.repeat(depth);
+  for (const span of children) {
+    out.push(`${indent}${span.name}  ${span.endMs - span.startMs} ms  ${span.status}${chatDetail(span)}`);
+    appendSpanLines(byParent, span.spanId, depth + 1, out);
+  }
+};
+
+const layerText = (anatomy: TokenAnatomy, name: string, tokens: number): string => {
+  if (name !== 'tools') return `${name} ${tokens}`;
+  const perTool = Object.entries(anatomy.tools).map(([tool, count]) => `${tool} ${count}`);
+  return `tools ${tokens} (${perTool.join(', ')})`;
+};
+
+const callLine = (call: RunTraceCall): string => {
+  const causes = call.prefix === undefined || call.prefix.causes.length === 0 ? '' : ` [prefix broken by ${call.prefix.causes.join(', ')}]`;
+  const prefix = `step ${call.step}, attempt ${call.attempt}:${causes}`;
+  const { anatomy } = call;
+  if (anatomy === undefined) return `${prefix} layers not recorded`;
+  const layers = anatomyLayerEntries(anatomy.layers)
+    .filter(([, tokens]) => tokens > 0)
+    .map(([name, tokens]) => layerText(anatomy, name, tokens));
+  return `${prefix} ${anatomy.total} tokens (estimated) ${layers.join(', ')}`;
+};
+
+const eventLine = (event: RunTraceEvent): string =>
+  event.type === 'tool.loaded' ? `step ${event.step}: loaded tools: ${event.names.join(', ')}` : `step ${event.step}: loop warned: ${event.signature}`;
 
 const fallbackCausesOf = (span: RunTraceSpan): SpanFallbackCause[] => {
   const value = span.attributes[MOMONGA_ATTRIBUTES.fallbackCauses];
@@ -37,44 +64,40 @@ const chatDetail = (span: RunTraceSpan): string => {
   return `  ${where}${causes.length === 0 ? '' : `, answered after ${causes.map((cause) => describeFallbackCauseOn(cause, 'cli')).join('; ')}`}`;
 };
 
-const spanLines = (spans: readonly RunTraceSpan[], parent: string | null, depth: number): string[] =>
-  childrenOf(spans, parent).flatMap((span) => [
-    `${'  '.repeat(depth)}${span.name}  ${span.endMs - span.startMs} ms  ${span.status}${chatDetail(span)}`,
-    ...spanLines(spans, span.spanId, depth + 1),
-  ]);
-
-const layerText = (anatomy: TokenAnatomy, name: string, tokens: number): string => {
-  if (name !== 'tools') return `${name} ${tokens}`;
-  const perTool = Object.entries(anatomy.tools).map(([tool, count]) => `${tool} ${count}`);
-  return `tools ${tokens} (${perTool.join(', ')})`;
-};
-
-const callLine = (call: RunTraceCall): string => {
-  const causes = call.prefix === undefined || call.prefix.causes.length === 0 ? '' : ` [prefix broken by ${call.prefix.causes.join(', ')}]`;
-  const prefix = `step ${call.step}, attempt ${call.attempt}:${causes}`;
-  const { anatomy } = call;
-  if (anatomy === undefined) return `${prefix} layers not recorded`;
-  const layers = anatomyLayerEntries(anatomy.layers)
-    .filter(([, tokens]) => tokens > 0)
-    .map(([name, tokens]) => layerText(anatomy, name, tokens));
-  return `${prefix} ${anatomy.total} tokens (estimated) ${layers.join(', ')}`;
-};
-
-const eventLine = (event: RunTraceEvent): string =>
-  event.type === 'tool.loaded' ? `step ${event.step}: loaded tools: ${event.names.join(', ')}` : `step ${event.step}: loop warned: ${event.signature}`;
+const compareByStartMs = (left: RunTraceSpan, right: RunTraceSpan): number => left.startMs - right.startMs;
 
 export const renderTrace = (trace: RunTraceView): string => {
   const known = new Set(trace.spans.map((span) => span.spanId));
-  const roots = trace.spans.filter((span) => span.parentSpanId === null || !known.has(span.parentSpanId));
+  const roots: RunTraceSpan[] = [];
+  const byParent = new Map<string, RunTraceSpan[]>();
+  for (const span of trace.spans) {
+    if (span.parentSpanId === null || !known.has(span.parentSpanId)) {
+      roots.push(span);
+    } else {
+      let bucket = byParent.get(span.parentSpanId);
+      if (bucket === undefined) {
+        bucket = [];
+        byParent.set(span.parentSpanId, bucket);
+      }
+      bucket.push(span);
+    }
+  }
+  roots.sort(compareByStartMs);
+  for (const children of byParent.values()) {
+    if (children.length > 1) children.sort(compareByStartMs);
+  }
+  const treeLines: string[] = [];
+  for (const root of roots) {
+    treeLines.push(`${root.name}  ${root.endMs - root.startMs} ms  ${root.status}`);
+    appendSpanLines(byParent, root.spanId, 1, treeLines);
+  }
   const { summary } = trace;
   return escapedLines([
     `run ${trace.runId}: ${summary.steps} steps, ${summary.chatCalls} model calls, ${summary.toolCalls} tool calls, ${summary.errorCount} errors, ${summary.durationMs} ms`,
     `tokens: ${summary.inputTokens} in, ${summary.outputTokens} out`,
     ...(trace.calls ?? []).map(callLine),
     ...(trace.events ?? []).map(eventLine),
-    ...roots
-      .sort((left, right) => left.startMs - right.startMs)
-      .flatMap((root) => [`${root.name}  ${root.endMs - root.startMs} ms  ${root.status}`, ...spanLines(trace.spans, root.spanId, 1)]),
+    ...treeLines,
   ]);
 };
 

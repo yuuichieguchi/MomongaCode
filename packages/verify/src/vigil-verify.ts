@@ -1,6 +1,10 @@
+import type { Context } from 'z3-solver';
 import type { PermissionRule } from '@momonga/config';
+import { systemTiming } from '@momonga/foundation';
 import { wildcardMatches } from '@momonga/policy';
 import type { ResolvedSecuritySettings, SkillPolicySpec, VigilTraceCondition } from '@momonga/protocol';
+import { startBudget } from './budget.ts';
+import type { BudgetTiming, SolveBudget } from './budget.ts';
 import type { Finding, PropertyResult, Verdict } from './report.ts';
 import type { Z3Api } from './smt.ts';
 
@@ -17,6 +21,7 @@ export type VigilVerifyInput = {
   readonly security?: ResolvedSecuritySettings;
   readonly budgetMs: number;
   readonly signal?: AbortSignal;
+  readonly clock?: BudgetTiming;
 };
 
 const toolNameOfTerm = (term: string): string | undefined => {
@@ -41,9 +46,9 @@ const toolNameOfTerm = (term: string): string | undefined => {
 };
 
 const verifyVigilContracts = async (
-  api: Z3Api,
+  ctx: Context<'main'>,
   input: VigilVerifyInput,
-  stepTimeoutMs: number,
+  budget: SolveBudget,
 ): Promise<PropertyResult> => {
   const skills = input.skills ?? [];
   const tracePolicies = input.tracePolicies ?? [];
@@ -60,9 +65,8 @@ const verifyVigilContracts = async (
     }
   }
 
-  const ctx = new api.Context('main');
   const solver = new ctx.Solver();
-  solver.set('timeout', Math.max(50, Math.floor(stepTimeoutMs)));
+  const remainingTimeout = (): number => Math.max(50, Math.floor(budget.remainingMs()));
 
   const vigilFlag = ctx.Bool.const('vigil_enabled');
   const seenSource = ctx.Bool.const('trace_seen_source');
@@ -74,6 +78,7 @@ const verifyVigilContracts = async (
 
   if (hasContracts) {
     input.signal?.throwIfAborted();
+    solver.set('timeout', remainingTimeout());
     solver.push();
     solver.add(vigilFlag.eq(ctx.Bool.val(vigilEnabled)));
     solver.add(guardBlocks);
@@ -93,35 +98,40 @@ const verifyVigilContracts = async (
   }
 
   const denyTools = new Set(input.rules.filter((r) => r.effect === 'deny').map((r) => r.tool));
+  const contractedSkills = skills.filter((skill) => skill.policy !== undefined);
 
-  for (const skill of skills) {
-    const policy = skill.policy;
-    if (policy === undefined) continue;
-
-    // Monotonic narrowing check via Z3: user deny dominates effective skill execution.
-    for (const deniedTool of denyTools) {
-      input.signal?.throwIfAborted();
-      const userDenied = ctx.Bool.const('user_denied');
-      const skillMentions = ctx.Bool.const('skill_mentions');
-      const effectiveAllowed = ctx.Bool.const('effective_allowed');
-      solver.push();
-      solver.add(userDenied.eq(ctx.Bool.val(true)));
-      solver.add(skillMentions.eq(ctx.Bool.val(policy.tools?.some((t) => wildcardMatches(t, deniedTool)) ?? true)));
-      solver.add(effectiveAllowed.eq(ctx.And(skillMentions, ctx.Not(userDenied))));
-      solver.add(ctx.And(userDenied, effectiveAllowed));
-      const status = await solver.check();
-      solver.pop();
-      if (status === 'unknown') {
-        return contractResult({ status: 'unknown', reason: solver.reasonUnknown(), notes }, skills.length, tracePolicies.length);
-      }
-      if (status === 'sat') {
-        findings.push({
-          subject: `skill:${skill.name}`,
-          message: `monotonic narrowing violated for denied tool ${deniedTool}`,
-        });
+  if (contractedSkills.length > 0 && denyTools.size > 0) {
+    // One symbolic check covers all (skill, deniedTool) pairs because skillMentions is left unconstrained.
+    input.signal?.throwIfAborted();
+    const userDenied = ctx.Bool.const('user_denied');
+    const skillMentions = ctx.Bool.const('skill_mentions');
+    const effectiveAllowed = ctx.Bool.const('effective_allowed');
+    solver.set('timeout', remainingTimeout());
+    solver.push();
+    solver.add(userDenied.eq(ctx.Bool.val(true)));
+    solver.add(effectiveAllowed.eq(ctx.And(skillMentions, ctx.Not(userDenied))));
+    solver.add(ctx.And(userDenied, effectiveAllowed));
+    const status = await solver.check();
+    solver.pop();
+    if (status === 'unknown') {
+      return contractResult({ status: 'unknown', reason: solver.reasonUnknown(), notes }, skills.length, tracePolicies.length);
+    }
+    if (status === 'sat') {
+      for (const skill of contractedSkills) {
+        for (const deniedTool of denyTools) {
+          findings.push({
+            subject: `skill:${skill.name}`,
+            message: `monotonic narrowing violated for denied tool ${deniedTool}`,
+          });
+        }
       }
     }
+  }
 
+  const requireBeforeCache = new Map<string, Awaited<ReturnType<typeof solver.check>>>();
+
+  for (const skill of contractedSkills) {
+    const policy = skill.policy!;
     // Check require_before feasibility against skill.tools when tools whitelist is closed.
     if (policy.tools !== undefined) {
       for (const condition of policy.trace ?? []) {
@@ -132,15 +142,21 @@ const verifyVigilContracts = async (
         const actionAllowed = policy.tools.some((pattern) => wildcardMatches(pattern, actionTool));
         const requiredAllowed = policy.tools.some((pattern) => wildcardMatches(pattern, requiredTool));
 
-        input.signal?.throwIfAborted();
-        const act = ctx.Bool.const('req_action_allowed');
-        const req = ctx.Bool.const('req_prereq_allowed');
-        solver.push();
-        solver.add(act.eq(ctx.Bool.val(actionAllowed)));
-        solver.add(req.eq(ctx.Bool.val(requiredAllowed)));
-        solver.add(ctx.And(act, ctx.Not(req)));
-        const status = await solver.check();
-        solver.pop();
+        const key = `${actionAllowed ? 1 : 0}:${requiredAllowed ? 1 : 0}`;
+        let status = requireBeforeCache.get(key);
+        if (status === undefined) {
+          input.signal?.throwIfAborted();
+          const act = ctx.Bool.const('req_action_allowed');
+          const req = ctx.Bool.const('req_prereq_allowed');
+          solver.set('timeout', remainingTimeout());
+          solver.push();
+          solver.add(act.eq(ctx.Bool.val(actionAllowed)));
+          solver.add(req.eq(ctx.Bool.val(requiredAllowed)));
+          solver.add(ctx.And(act, ctx.Not(req)));
+          status = await solver.check();
+          solver.pop();
+          requireBeforeCache.set(key, status);
+        }
         if (status === 'unknown') {
           return contractResult({ status: 'unknown', reason: solver.reasonUnknown(), notes }, skills.length, tracePolicies.length);
         }
@@ -175,16 +191,15 @@ const contractResult = (verdict: Verdict, skillCount: number, traceCount: number
 });
 
 const verifySkillGuardReachability = async (
-  api: Z3Api,
+  ctx: Context<'main'>,
   input: VigilVerifyInput,
-  stepTimeoutMs: number,
+  budget: SolveBudget,
 ): Promise<PropertyResult> => {
   const mode = input.security?.skillGuard ?? 'fractional';
   const notes: string[] = [];
 
-  const ctx = new api.Context('main');
   const solver = new ctx.Solver();
-  solver.set('timeout', Math.max(50, Math.floor(stepTimeoutMs)));
+  const remainingTimeout = (): number => Math.max(50, Math.floor(budget.remainingMs()));
 
   const tainted = ctx.Bool.const('sg_tainted');
   const secretRead = ctx.Bool.const('sg_secret_read');
@@ -226,6 +241,7 @@ const verifySkillGuardReachability = async (
   );
 
   input.signal?.throwIfAborted();
+  solver.set('timeout', remainingTimeout());
   solver.push();
   solver.add(guardLaw);
   solver.add(tainted);
@@ -256,6 +272,7 @@ const verifySkillGuardReachability = async (
   // In fractional mode, verify local in-folder edit remains reachable (non-vacuity).
   if (mode === 'fractional') {
     input.signal?.throwIfAborted();
+    solver.set('timeout', remainingTimeout());
     solver.push();
     solver.add(guardLaw);
     solver.add(tainted, localEdit, ctx.Not(secretRead), ctx.Not(protectedWrite), ctx.Not(outsideWrite), ctx.Not(egress));
@@ -297,8 +314,9 @@ export const verifyVigilAndSkillGuard = async (
   api: Z3Api,
   input: VigilVerifyInput,
 ): Promise<PropertyResult[]> => {
-  const halfBudget = Math.max(50, Math.floor(input.budgetMs / 2));
-  const contracts = await verifyVigilContracts(api, input, halfBudget);
-  const reachability = await verifySkillGuardReachability(api, input, halfBudget);
+  const ctx = new api.Context('main');
+  const budget = startBudget(input.clock ?? systemTiming, Math.max(50, input.budgetMs));
+  const contracts = await verifyVigilContracts(ctx, input, budget);
+  const reachability = await verifySkillGuardReachability(ctx, input, budget);
   return [contracts, reachability];
 };

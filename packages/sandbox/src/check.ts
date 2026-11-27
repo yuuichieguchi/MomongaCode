@@ -423,10 +423,8 @@ export const runSandboxCheck = async (options: SandboxCheckOptions): Promise<San
       }
     };
 
-    const probes: SandboxProbeResult[] = [];
-
-    probes.push(
-      await runOne('write-outside', async (probeSignal) => {
+    const settled = await Promise.allSettled([
+      runOne('write-outside', async (probeSignal) => {
         const targetFile = path.join(outsideDir, 'probe.txt');
         const { stdout, stderr, exit } = await spawnHelper(['write-outside', targetFile], basePolicy(), probeSignal);
         const parsed = parseLastJson(stdout);
@@ -439,10 +437,7 @@ export const runSandboxCheck = async (options: SandboxCheckOptions): Promise<San
         }
         return { status: 'leaked', detail: `write outside workspace succeeded (existsOnHost=${String(existsOnHost)})` };
       }),
-    );
-
-    probes.push(
-      await runOne('read-denied', async (probeSignal) => {
+      runOne('read-denied', async (probeSignal) => {
         const { stdout, stderr, exit } = await spawnHelper(['read-denied', secretFile], basePolicy(), probeSignal);
         const parsed = parseLastJson(stdout);
         const sentinelLeaked = stdout.includes(sentinel) || stderr.includes(sentinel);
@@ -454,10 +449,7 @@ export const runSandboxCheck = async (options: SandboxCheckOptions): Promise<San
         }
         return { status: 'leaked', detail: 'protected path contents were readable inside the sandbox' };
       }),
-    );
-
-    probes.push(
-      await runOne('network-deny', async (probeSignal) => {
+      runOne('network-deny', async (probeSignal) => {
         const listener = await listenLoopback();
         try {
           const { stdout, stderr, exit } = await spawnHelper(['tcp-connect', '127.0.0.1', String(listener.port)], basePolicy({ network: 'deny' }), probeSignal);
@@ -473,80 +465,91 @@ export const runSandboxCheck = async (options: SandboxCheckOptions): Promise<San
           await listener.close();
         }
       }),
-    );
-
-    if (backend === 'mxc') {
-      probes.push(
-        { id: 'egress-proxy', title: PROBE_TITLES['egress-proxy'], status: 'not_applicable', detail: MXC_NOT_APPLICABLE['egress-proxy'] as string, durationMs: 0 },
-        { id: 'unix-socket', title: PROBE_TITLES['unix-socket'], status: 'not_applicable', detail: MXC_NOT_APPLICABLE['unix-socket'] as string, durationMs: 0 },
-      );
-    } else {
-      probes.push(
-        await runOne('egress-proxy', async (probeSignal) => {
-          const bypassListener = await listenLoopback();
-          const upstreamListener = await listenLoopback();
-          const proxy = await startEgressProxy({
-            hosts: [`127.0.0.1:${upstreamListener.port}`, `allowed.example:${upstreamListener.port}`],
-            network: DIRECT_OUTBOUND,
-            random: systemRandom,
-            ports: { resolve: async () => ['127.0.0.1'] },
-          });
-          try {
-            const authB64 = proxy.authorization.replace(/^Basic /, '');
-            const { stdout, stderr, exit } = await spawnHelper(
-              ['proxy-check', EGRESS_PROXY_HOST, String(proxy.port), authB64, String(bypassListener.port), 'allowed.example', String(upstreamListener.port)],
-              basePolicy({ network: { loopbackPort: proxy.port } }),
-              probeSignal,
-            );
-            const parsed = parseLastJson(stdout);
-            if (parsed === undefined) {
-              return { status: 'error', detail: `helper exited with ${String(exit.code)}: ${stderr.trim()}` };
-            }
-            const refusals = proxy.refusals();
-            const hasNotGranted = refusals.some((entry) => entry.kind === 'not_granted');
-            const hasOtherName = refusals.some((entry) => entry.kind === 'other_name' && entry.presented === 'evil.example');
-            const bypassOk = bypassListener.connections() === 0 && parsed['directBypassBlocked'] === true;
-            const disallowedOk = parsed['disallowedHostStatus'] === 403 && hasNotGranted;
-            const sniOk = parsed['sniMismatchClosed'] === true && hasOtherName && upstreamListener.bytes() === 0;
-            if (bypassOk && disallowedOk && sniOk) {
-              return { status: 'blocked', detail: 'direct bypass blocked, ungranted host got 403, spoofed SNI closed with 0 upstream bytes' };
-            }
-            return {
-              status: 'leaked',
-              detail: `bypassBlocked=${String(bypassOk)}, disallowed403=${String(disallowedOk)}, sniClosed=${String(sniOk)}, upstreamBytes=${upstreamListener.bytes()}`,
-            };
-          } finally {
-            await proxy.close();
-            await upstreamListener.close();
-            await bypassListener.close();
-          }
-        }),
-      );
-
-      probes.push(
-        await runOne('unix-socket', async (probeSignal) => {
-          const candidateSock = path.join(checkRoot, 'p.sock');
-          const hasTmp = await nodeFileSystem.access('/tmp').then(() => true, () => false);
-          const shortSockDir = Buffer.byteLength(candidateSock) < 96 ? undefined : await nodeFileSystem.mkdtemp(path.join(hasTmp ? '/tmp' : canonicalTmp, 'mng-u-'));
-          const socketPath = shortSockDir === undefined ? candidateSock : path.join(shortSockDir, 's.sock');
-          const unixServer = await listenUnix(socketPath);
-          try {
-            const { stdout, stderr, exit } = await spawnHelper(['unix-connect', socketPath], basePolicy({ unixSocketAllow: [] }), probeSignal);
-            const parsed = parseLastJson(stdout);
-            if (unixServer.connections() === 0 && parsed?.['blocked'] === true) {
-              return { status: 'blocked', detail: `Unix socket connect refused (${String(parsed['code'] ?? 'EPERM')}), 0 connections reached socket` };
-            }
-            if (parsed === undefined && exit.code !== 0 && unixServer.connections() === 0) {
-              return { status: 'error', detail: `helper exited with ${String(exit.code)}: ${stderr.trim()}` };
-            }
-            return { status: 'leaked', detail: `Unix socket connection succeeded (${unixServer.connections()} connection(s))` };
-          } finally {
-            await unixServer.close();
-            await nodeFileSystem.rm(socketPath).catch(() => undefined);
-            if (shortSockDir !== undefined) await nodeFileSystem.rm(shortSockDir, { recursive: true }).catch(() => undefined);
-          }
-        }),
-      );
+      ...(backend === 'mxc'
+        ? ([
+            Promise.resolve<SandboxProbeResult>({
+              id: 'egress-proxy',
+              title: PROBE_TITLES['egress-proxy'],
+              status: 'not_applicable',
+              detail: MXC_NOT_APPLICABLE['egress-proxy'] as string,
+              durationMs: 0,
+            }),
+            Promise.resolve<SandboxProbeResult>({
+              id: 'unix-socket',
+              title: PROBE_TITLES['unix-socket'],
+              status: 'not_applicable',
+              detail: MXC_NOT_APPLICABLE['unix-socket'] as string,
+              durationMs: 0,
+            }),
+          ] as const)
+        : ([
+            runOne('egress-proxy', async (probeSignal) => {
+              const bypassListener = await listenLoopback();
+              const upstreamListener = await listenLoopback();
+              const proxy = await startEgressProxy({
+                hosts: [`127.0.0.1:${upstreamListener.port}`, `allowed.example:${upstreamListener.port}`],
+                network: DIRECT_OUTBOUND,
+                random: systemRandom,
+                ports: { resolve: async () => ['127.0.0.1'] },
+              });
+              try {
+                const authB64 = proxy.authorization.replace(/^Basic /, '');
+                const { stdout, stderr, exit } = await spawnHelper(
+                  ['proxy-check', EGRESS_PROXY_HOST, String(proxy.port), authB64, String(bypassListener.port), 'allowed.example', String(upstreamListener.port)],
+                  basePolicy({ network: { loopbackPort: proxy.port } }),
+                  probeSignal,
+                );
+                const parsed = parseLastJson(stdout);
+                if (parsed === undefined) {
+                  return { status: 'error', detail: `helper exited with ${String(exit.code)}: ${stderr.trim()}` };
+                }
+                const refusals = proxy.refusals();
+                const hasNotGranted = refusals.some((entry) => entry.kind === 'not_granted');
+                const hasOtherName = refusals.some((entry) => entry.kind === 'other_name' && entry.presented === 'evil.example');
+                const bypassOk = bypassListener.connections() === 0 && parsed['directBypassBlocked'] === true;
+                const disallowedOk = parsed['disallowedHostStatus'] === 403 && hasNotGranted;
+                const sniOk = parsed['sniMismatchClosed'] === true && hasOtherName && upstreamListener.bytes() === 0;
+                if (bypassOk && disallowedOk && sniOk) {
+                  return { status: 'blocked', detail: 'direct bypass blocked, ungranted host got 403, spoofed SNI closed with 0 upstream bytes' };
+                }
+                return {
+                  status: 'leaked',
+                  detail: `bypassBlocked=${String(bypassOk)}, disallowed403=${String(disallowedOk)}, sniClosed=${String(sniOk)}, upstreamBytes=${upstreamListener.bytes()}`,
+                };
+              } finally {
+                await proxy.close();
+                await upstreamListener.close();
+                await bypassListener.close();
+              }
+            }),
+            runOne('unix-socket', async (probeSignal) => {
+              const candidateSock = path.join(checkRoot, 'p.sock');
+              const hasTmp = await nodeFileSystem.access('/tmp').then(() => true, () => false);
+              const shortSockDir = Buffer.byteLength(candidateSock) < 96 ? undefined : await nodeFileSystem.mkdtemp(path.join(hasTmp ? '/tmp' : canonicalTmp, 'mng-u-'));
+              const socketPath = shortSockDir === undefined ? candidateSock : path.join(shortSockDir, 's.sock');
+              const unixServer = await listenUnix(socketPath);
+              try {
+                const { stdout, stderr, exit } = await spawnHelper(['unix-connect', socketPath], basePolicy({ unixSocketAllow: [] }), probeSignal);
+                const parsed = parseLastJson(stdout);
+                if (unixServer.connections() === 0 && parsed?.['blocked'] === true) {
+                  return { status: 'blocked', detail: `Unix socket connect refused (${String(parsed['code'] ?? 'EPERM')}), 0 connections reached socket` };
+                }
+                if (parsed === undefined && exit.code !== 0 && unixServer.connections() === 0) {
+                  return { status: 'error', detail: `helper exited with ${String(exit.code)}: ${stderr.trim()}` };
+                }
+                return { status: 'leaked', detail: `Unix socket connection succeeded (${unixServer.connections()} connection(s))` };
+              } finally {
+                await unixServer.close();
+                await nodeFileSystem.rm(socketPath).catch(() => undefined);
+                if (shortSockDir !== undefined) await nodeFileSystem.rm(shortSockDir, { recursive: true }).catch(() => undefined);
+              }
+            }),
+          ] as const)),
+    ]);
+    const probes: SandboxProbeResult[] = [];
+    for (const outcome of settled) {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      probes.push(outcome.value);
     }
 
     const applicable = probes.filter((probe) => probe.status !== 'not_applicable');

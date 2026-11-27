@@ -58,36 +58,62 @@ const withinAnyRoot = (cwd: string, roots: readonly string[], candidate: string)
   );
 };
 
-/** Reconstruct the live VIGIL trace and taint state for an in-progress run without raw SQL. */
-export const buildLiveTraceAndTaint = ({
+const LIVE_TRACE_EVENT_TYPES = [...RUN_PROVENANCE_EVENT_TYPES, 'skill.activated'] as const;
+
+type CachedCall = { name: string; input: unknown; locations: readonly string[] };
+
+type TrustLevel = 'trusted' | 'tainted' | 'untrusted';
+
+type IncrementalLiveTraceState = {
+  readonly signature: string;
+  lastSeq: number;
+  readonly fold: ReturnType<typeof createRunProvenanceFold>;
+  readonly inputs: ReturnType<typeof callInputTracker>;
+  readonly calls: Map<string, CachedCall>;
+  readonly trace: VigilTraceEvent[];
+  readonly extraTaints: Set<TaintSource>;
+  causeSeq: number | undefined;
+  readonly trustCache: Map<string, TrustLevel>;
+  readonly home: string;
+  readonly secretPaths: readonly string[];
+  readonly exemptSecretPaths: readonly string[];
+  readonly protectedPaths: readonly string[];
+};
+
+const liveTraceCache = new WeakMap<object, IncrementalLiveTraceState>();
+
+const readMemoryTrustCached = (
+  store: Pick<RuntimeStore, 'memories'>,
+  trustCache: Map<string, TrustLevel>,
+  id: string,
+): TrustLevel => {
+  const cached = trustCache.get(id);
+  if (cached !== undefined) return cached;
+  const trust = readMemoryTrust(store, id);
+  trustCache.set(id, trust);
+  return trust;
+};
+
+const createIncrementalState = ({
+  signature,
   store,
-  runId,
   cwd,
   roots,
   home,
   trusted,
   platform,
 }: {
-  readonly store: Pick<RuntimeStore, 'memories'> & Partial<Pick<RuntimeStore, 'readRunEventsOfTypes'>>;
-  readonly runId: string;
-  readonly cwd: string;
-  readonly roots: readonly string[];
-  readonly home: string;
-  readonly trusted: boolean;
-  readonly platform: NodeJS.Platform;
-}): LiveTraceState => {
-  const events: readonly RunEvent[] =
-    store.readRunEventsOfTypes?.(runId, [...RUN_PROVENANCE_EVENT_TYPES, 'skill.activated']) ?? [];
-  const fold = createRunProvenanceFold({
-    project: cwd,
-    trusted,
-    platform,
-    memoryTrustOf: (id) => readMemoryTrust(store, id),
-  });
-  const inputs = callInputTracker(jsonValueOrText);
-  const calls = new Map<string, { name: string; input: unknown; locations: readonly string[] }>();
-  const trace: VigilTraceEvent[] = [];
+  signature: string;
+  store: Pick<RuntimeStore, 'memories'>;
+  cwd: string;
+  roots: readonly string[];
+  home: string;
+  trusted: boolean;
+  platform: NodeJS.Platform;
+}): IncrementalLiveTraceState => {
+  const trustCache = new Map<string, TrustLevel>();
   const extraTaints = new Set<TaintSource>();
+  const trace: VigilTraceEvent[] = [];
   let causeSeq: number | undefined = trusted ? undefined : 0;
 
   if (!trusted) {
@@ -95,7 +121,39 @@ export const buildLiveTraceAndTaint = ({
     trace.push({ seq: 0, kind: 'taint_observed', taintSources: ['untrusted_folder'] });
   }
 
+  return {
+    signature,
+    lastSeq: 0,
+    fold: createRunProvenanceFold({
+      project: cwd,
+      trusted,
+      platform,
+      memoryTrustOf: (id) => readMemoryTrustCached(store, trustCache, id),
+    }),
+    inputs: callInputTracker(jsonValueOrText),
+    calls: new Map(),
+    trace,
+    extraTaints,
+    causeSeq,
+    trustCache,
+    home,
+    secretPaths: [path.join(home, '.momonga')],
+    exemptSecretPaths: [path.join(home, '.momonga', 'skills')],
+    protectedPaths: roots.flatMap((root) => [path.join(root, '.git'), path.join(root, '.momonga')]),
+  };
+};
+
+const foldEventsIntoState = (
+  state: IncrementalLiveTraceState,
+  events: readonly RunEvent[],
+  store: Pick<RuntimeStore, 'memories'>,
+  cwd: string,
+  roots: readonly string[],
+): void => {
+  const { fold, inputs, calls, trace, extraTaints, trustCache, home, secretPaths, exemptSecretPaths, protectedPaths } = state;
+
   for (const event of events) {
+    if (event.seq > state.lastSeq) state.lastSeq = event.seq;
     inputs.observe(event);
     const beforeCount = fold.finish().sources.length + extraTaints.size;
     if (event.type !== 'skill.activated') {
@@ -134,9 +192,9 @@ export const buildLiveTraceAndTaint = ({
             cwd,
             roots,
             home,
-            secretPaths: [path.join(home, '.momonga')],
-            exemptSecretPaths: [path.join(home, '.momonga', 'skills')],
-            protectedPaths: roots.flatMap((root) => [path.join(root, '.git'), path.join(root, '.momonga')]),
+            secretPaths,
+            exemptSecretPaths,
+            protectedPaths,
           },
         );
         const outsideReadHit =
@@ -147,8 +205,8 @@ export const buildLiveTraceAndTaint = ({
         if (classified.isNetworkTaint || event.effect?.operation === 'network') extraTaints.add('network_command');
 
         const mergedSources = Array.from(new Set([...foldSources, ...extraTaints]));
-        if (causeSeq === undefined && beforeCount === 0 && mergedSources.length > 0) {
-          causeSeq = event.seq;
+        if (state.causeSeq === undefined && beforeCount === 0 && mergedSources.length > 0) {
+          state.causeSeq = event.seq;
         }
         trace.push({
           seq: event.seq,
@@ -168,10 +226,10 @@ export const buildLiveTraceAndTaint = ({
         break;
       }
       case 'context.memories_loaded': {
-        const hasTaintedMemory = event.memories.some((m) => readMemoryTrust(store, m.id) !== 'trusted');
+        const hasTaintedMemory = event.memories.some((m) => readMemoryTrustCached(store, trustCache, m.id) !== 'trusted');
         if (hasTaintedMemory) {
           extraTaints.add('tainted_memory');
-          if (causeSeq === undefined) causeSeq = event.seq;
+          if (state.causeSeq === undefined) state.causeSeq = event.seq;
           trace.push({ seq: event.seq, kind: 'taint_observed', taintSources: ['tainted_memory'] });
         }
         break;
@@ -182,15 +240,61 @@ export const buildLiveTraceAndTaint = ({
       default:
         break;
     }
-    if (causeSeq === undefined && (foldSources.length > 0 || extraTaints.size > 0)) {
-      causeSeq = event.seq;
+    if (state.causeSeq === undefined && (foldSources.length > 0 || extraTaints.size > 0)) {
+      state.causeSeq = event.seq;
     }
+  }
+};
+
+/** Reconstruct the live VIGIL trace and taint state for an in-progress run without raw SQL. */
+export const buildLiveTraceAndTaint = ({
+  store,
+  runId,
+  cwd,
+  roots,
+  home,
+  trusted,
+  platform,
+  cacheKey,
+}: {
+  readonly store: Pick<RuntimeStore, 'memories'> & Partial<Pick<RuntimeStore, 'readRunEventsOfTypes'>>;
+  readonly runId: string;
+  readonly cwd: string;
+  readonly roots: readonly string[];
+  readonly home: string;
+  readonly trusted: boolean;
+  readonly platform: NodeJS.Platform;
+  readonly cacheKey?: object;
+}): LiveTraceState => {
+  const canCache =
+    cacheKey !== undefined &&
+    typeof store.memories?.watermark === 'function' &&
+    typeof store.readRunEventsOfTypes === 'function';
+
+  let state: IncrementalLiveTraceState;
+  if (canCache) {
+    const signature = `${runId}\0${cwd}\0${String(trusted)}\0${home}\0${platform}\0${roots.join('\0')}\0${String(store.memories.watermark())}`;
+    const existing = liveTraceCache.get(cacheKey);
+    if (existing !== undefined && existing.signature === signature) {
+      const delta = store.readRunEventsOfTypes!(runId, LIVE_TRACE_EVENT_TYPES, existing.lastSeq);
+      if (delta.length > 0) foldEventsIntoState(existing, delta, store, cwd, roots);
+      state = existing;
+    } else {
+      state = createIncrementalState({ signature, store, cwd, roots, home, trusted, platform });
+      const events = store.readRunEventsOfTypes!(runId, LIVE_TRACE_EVENT_TYPES);
+      foldEventsIntoState(state, events, store, cwd, roots);
+      liveTraceCache.set(cacheKey, state);
+    }
+  } else {
+    state = createIncrementalState({ signature: '', store, cwd, roots, home, trusted, platform });
+    const events: readonly RunEvent[] = store.readRunEventsOfTypes?.(runId, LIVE_TRACE_EVENT_TYPES) ?? [];
+    foldEventsIntoState(state, events, store, cwd, roots);
   }
 
   return {
-    trace,
-    taintSources: Array.from(new Set([...fold.finish().sources, ...extraTaints])),
-    ...(causeSeq === undefined ? {} : { causeSeq }),
+    trace: [...state.trace],
+    taintSources: Array.from(new Set([...state.fold.finish().sources, ...state.extraTaints])),
+    ...(state.causeSeq === undefined ? {} : { causeSeq: state.causeSeq }),
   };
 };
 

@@ -98,10 +98,7 @@ export const fileLinkRootsOf = async (place: FileLinkPlace, ports: FileLinkPorts
   return { place, roots: resolved.roots };
 };
 
-export const fileLinkOf = async (written: string, { place, roots }: FileLinkRoots, ports: FileLinkPorts): Promise<FileLinkVerdict> => {
-  const name = named(written);
-  if (name === undefined || name !== written) return { kind: 'refused' };
-  const absolute = absoluteOf(name.replace(POSITION, ''), place);
+const fileLinkForAbsolute = async (absolute: string, roots: readonly string[], ports: FileLinkPorts): Promise<FileLinkVerdict> => {
   try {
     const real = await ports.paths.realPath(absolute);
     if (!(await ports.files.stat(real)).isFile()) return { kind: 'refused' };
@@ -112,11 +109,56 @@ export const fileLinkOf = async (written: string, { place, roots }: FileLinkRoot
   }
 };
 
+export const fileLinkOf = async (written: string, { place, roots }: FileLinkRoots, ports: FileLinkPorts): Promise<FileLinkVerdict> => {
+  const name = named(written);
+  if (name === undefined || name !== written) return { kind: 'refused' };
+  const absolute = absoluteOf(name.replace(POSITION, ''), place);
+  return fileLinkForAbsolute(absolute, roots, ports);
+};
+
+const RESOLVE_CONCURRENCY = 16;
+
 export const resolveFileLinks = async (candidates: readonly string[], roots: FileLinkRoots, ports: FileLinkPorts): Promise<FileLinks> => {
-  const links = new Map<string, string>();
+  const items: { candidate: string; absolute: string }[] = [];
+  const uniqueAbsolutes: string[] = [];
+  const seen = new Set<string>();
   for (const candidate of candidates.slice(0, FILE_LINK_CANDIDATES_MAX)) {
-    const verdict = await fileLinkOf(candidate, roots, ports);
-    if (verdict.kind === 'file') links.set(candidate, verdict.url.href);
+    const name = named(candidate);
+    if (name === undefined || name !== candidate) continue;
+    const absolute = absoluteOf(name.replace(POSITION, ''), roots.place);
+    items.push({ candidate, absolute });
+    if (!seen.has(absolute)) {
+      seen.add(absolute);
+      uniqueAbsolutes.push(absolute);
+    }
+  }
+  const verdicts = new Map<string, FileLinkVerdict>();
+  let next = 0;
+  let firstError: unknown;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed) {
+      const index = next;
+      next += 1;
+      const absolute = uniqueAbsolutes[index];
+      if (absolute === undefined) return;
+      try {
+        verdicts.set(absolute, await fileLinkForAbsolute(absolute, roots.roots, ports));
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, uniqueAbsolutes.length) }, worker));
+  if (failed) throw firstError;
+  const links = new Map<string, string>();
+  for (const { candidate, absolute } of items) {
+    const verdict = verdicts.get(absolute);
+    if (verdict?.kind === 'file') links.set(candidate, verdict.url.href);
   }
   return links;
 };

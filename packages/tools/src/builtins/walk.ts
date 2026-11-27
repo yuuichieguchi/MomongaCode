@@ -46,9 +46,16 @@ export const isPermissionError = (error: unknown): boolean => {
   return code === 'EACCES' || code === 'EPERM';
 };
 
-const loadIgnoreRules = async (files: WalkFiles, directory: string, base: string, onUnreadable: () => void): Promise<IgnoreFrame | undefined> => {
+const loadIgnoreRules = async (
+  files: WalkFiles,
+  directory: string,
+  base: string,
+  onUnreadable: () => void,
+  presentNames?: ReadonlySet<string>,
+): Promise<IgnoreFrame | undefined> => {
   let rules: Ignore | undefined;
   for (const name of IGNORE_FILE_NAMES) {
+    if (presentNames !== undefined && !presentNames.has(name)) continue;
     let text: string;
     try {
       text = await files.readTextFile(path.join(directory, name));
@@ -135,8 +142,6 @@ async function* walkDirectory(
   denied: WalkAccess,
 ): AsyncGenerator<WalkEntry> {
   options.signal.throwIfAborted();
-  const own = await loadIgnoreRules(options.files, directory, base, options.onUnreadable);
-  const active = own === undefined ? frames : [...frames, own];
   let entries: Dirent[];
   try {
     entries = await options.files.readdirEntries(directory);
@@ -145,19 +150,23 @@ async function* walkDirectory(
     options.onUnreadable();
     return;
   }
+  const presentNames = new Set(entries.map((entry) => entry.name));
+  const own = await loadIgnoreRules(options.files, directory, base, options.onUnreadable, presentNames);
+  const active = own === undefined ? frames : [...frames, own];
   entries.sort(byName);
   for (const entry of entries) {
     if (entry.name === '.git') continue;
     const absolute = path.join(directory, entry.name);
     const relative = `${base}${entry.name}`;
+    if (isIgnored(active, relative, entry.isDirectory())) continue;
     if (await denied.blocksResolved(absolute)) {
-      if (entry.isDirectory() && (await denied.leadsToAllowed(absolute)) && !isIgnored(active, relative, true)) {
+      if (entry.isDirectory() && (await denied.leadsToAllowed(absolute))) {
         yield* walkAllowedRoots(absolute, `${relative}/`, active, options, denied);
       }
       continue;
     }
     if (!entry.isSymbolicLink() && denied.blockedByForms(absolute, absolute, options.tool) !== undefined) {
-      if (!isIgnored(active, relative, entry.isDirectory())) options.onRuleBlocked({ absolute, isDirectory: entry.isDirectory() });
+      options.onRuleBlocked({ absolute, isDirectory: entry.isDirectory() });
       continue;
     }
     let isDirectory = entry.isDirectory();
@@ -177,10 +186,8 @@ async function* walkDirectory(
       isFile = true;
     }
     if (isDirectory) {
-      if (isIgnored(active, relative, true)) continue;
       yield* walkDirectory(absolute, `${relative}/`, active, options, denied);
     } else if (isFile) {
-      if (isIgnored(active, relative, false)) continue;
       yield { absolute, relative };
     }
   }

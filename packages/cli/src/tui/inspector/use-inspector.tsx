@@ -86,7 +86,7 @@ export const useInspector = (options: UseInspectorOptions): InspectorController 
   }, [timers]);
 
   useEffect(() => accumulator.subscribe(() => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || !uiRef.current.open) return;
     setSnapshot(accumulator.snapshot());
   }), [accumulator]);
 
@@ -117,10 +117,11 @@ export const useInspector = (options: UseInspectorOptions): InspectorController 
   const open = useCallback(
     (tabArg?: string) => {
       const tab = parseInspectorTab(tabArg);
+      setSnapshot(accumulator.snapshot());
       dispatch({ type: 'open', ...(tab === undefined ? {} : { tab }) });
       void fetchSnapshot();
     },
-    [fetchSnapshot],
+    [accumulator, fetchSnapshot],
   );
 
   const close = useCallback(() => {
@@ -134,8 +135,10 @@ export const useInspector = (options: UseInspectorOptions): InspectorController 
   const resetSession = useCallback(
     (session?: { id: string; cwd: string; model: string }) => {
       accumulator.resetForSession(session ?? {});
-      setSnapshot(accumulator.snapshot());
-      if (uiRef.current.open) void fetchSnapshot();
+      if (uiRef.current.open) {
+        setSnapshot(accumulator.snapshot());
+        void fetchSnapshot();
+      }
     },
     [accumulator, fetchSnapshot],
   );

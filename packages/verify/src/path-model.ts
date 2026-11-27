@@ -43,41 +43,80 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
   const segment = smt.difference(smt.plus(segmentChars), smt.union(smt.text('.'), smt.text('..')));
   const pathLanguage = smt.union(slash, smt.plus(smt.concat(slash, segment)));
 
-  const textIn = (value: string, ignoreCase: boolean): Re => smt.regex(literalNode(value, dialectOf(smt, ignoreCase)));
-  const subtree = (directory: string, ignoreCase: boolean): Re =>
-    directory === '/' ? smt.concat(slash, smt.anyString) : smt.concat(textIn(directory, ignoreCase), smt.optional(rest));
+  const textCache = new Map<string, Re>();
+  const textIn = (value: string, ignoreCase: boolean): Re => {
+    const key = `${ignoreCase ? '1' : '0'}:${value}`;
+    const cached = textCache.get(key);
+    if (cached !== undefined) return cached;
+    const compiled = smt.regex(literalNode(value, dialectOf(smt, ignoreCase)));
+    textCache.set(key, compiled);
+    return compiled;
+  };
+  const subtreeCache = new Map<string, Re>();
+  const subtree = (directory: string, ignoreCase: boolean): Re => {
+    const key = `${ignoreCase ? '1' : '0'}:${directory}`;
+    const cached = subtreeCache.get(key);
+    if (cached !== undefined) return cached;
+    const compiled = directory === '/' ? smt.concat(slash, smt.anyString) : smt.concat(textIn(directory, ignoreCase), smt.optional(rest));
+    subtreeCache.set(key, compiled);
+    return compiled;
+  };
 
+  const expressionCache = new Map<string, Re>();
   const expressionLanguage = (expression: FileMatcher['own'], ignoreCase: boolean): Re => {
     switch (expression.kind) {
       case 'none':
         return smt.noString;
       case 'subpath':
         return subtree(expression.path, ignoreCase);
-      case 'regex':
-        return smt.regex(parseRegexSource(expression.source, dialectOf(smt, ignoreCase)));
+      case 'regex': {
+        const key = `${ignoreCase ? '1' : '0'}:${expression.source}`;
+        const cached = expressionCache.get(key);
+        if (cached !== undefined) return cached;
+        const compiled = smt.regex(parseRegexSource(expression.source, dialectOf(smt, ignoreCase)));
+        expressionCache.set(key, compiled);
+        return compiled;
+      }
     }
   };
 
+  const matcherCache = new WeakMap<FileRuleEntry, { exact?: Re; lexical?: Re }>();
   const matcherLanguage = (entry: FileRuleEntry, matcher: FileMatcher): Re => {
+    let slot = matcherCache.get(entry);
+    if (slot === undefined) {
+      slot = {};
+      matcherCache.set(entry, slot);
+    }
+    const kind = matcher === entry.exact ? 'exact' : 'lexical';
+    const existing = slot[kind];
+    if (existing !== undefined) return existing;
     const own = expressionLanguage(matcher.own, entry.ignoreCase);
-    if (entry.exceptions.length === 0) return smt.union(own, expressionLanguage(matcher.below, entry.ignoreCase));
-    const exceptionOwn = smt.union(...entry.exceptions.map((exception) => expressionLanguage(exception.exact.own, entry.ignoreCase)));
-    const ancestor = smt.concat(smt.difference(own, exceptionOwn), smt.optional(rest));
-    const rootQualifies =
-      testFileMatcher(matcher, '/', entry.ignoreCase).own && !entry.exceptions.some((exception) => testFileMatcher(exception.exact, '/', entry.ignoreCase).own);
-    return rootQualifies ? smt.union(ancestor, smt.concat(slash, smt.anyString)) : ancestor;
+    let compiled: Re;
+    if (entry.exceptions.length === 0) {
+      compiled = smt.union(own, expressionLanguage(matcher.below, entry.ignoreCase));
+    } else {
+      const exceptionOwn = smt.union(...entry.exceptions.map((exception) => expressionLanguage(exception.exact.own, entry.ignoreCase)));
+      const ancestor = smt.concat(smt.difference(own, exceptionOwn), smt.optional(rest));
+      const rootQualifies =
+        testFileMatcher(matcher, '/', entry.ignoreCase).own && !entry.exceptions.some((exception) => testFileMatcher(exception.exact, '/', entry.ignoreCase).own);
+      compiled = rootQualifies ? smt.union(ancestor, smt.concat(slash, smt.anyString)) : ancestor;
+    }
+    slot[kind] = compiled;
+    return compiled;
   };
 
   const entryBlocks = (set: FileRuleSet, entry: FileRuleEntry, requested: Seq, resolved: Seq): Bool => {
     const ctx = smt.ctx;
     if (entry.unresolved !== null) return ctx.Bool.val(false);
     const exempt = set.exemptDirectory === null ? undefined : subtree(set.exemptDirectory, entry.ignoreCase);
-    const resolvedHit = smt.member(resolved, matcherLanguage(entry, entry.exact));
+    const exactLang = matcherLanguage(entry, entry.exact);
+    const resolvedHit = smt.member(resolved, exactLang);
     const hit =
-      requested === resolved && entry.exactLexical === undefined
+      requested === resolved && entry.exactLexical === null
         ? resolvedHit
         : (() => {
-            const requestedHit = smt.member(requested, matcherLanguage(entry, entry.exactLexical ?? entry.exact));
+            const requestedLang = entry.exactLexical === null ? exactLang : matcherLanguage(entry, entry.exactLexical);
+            const requestedHit = smt.member(requested, requestedLang);
             return entry.effect === 'allow' ? ctx.And(requestedHit, resolvedHit) : ctx.Or(requestedHit, resolvedHit);
           })();
     return exempt === undefined ? hit : ctx.And(ctx.Not(smt.member(resolved, exempt)), hit);
@@ -167,10 +206,22 @@ export const createPathModel = async (context: PathModelContext): Promise<PathMo
     return { requested, resolved, domain, domainNegatives };
   };
 
+  const entriesByRule = new Map<number, FileRuleEntry[]>();
+  for (const entry of fileRules.entries) {
+    let bucket = entriesByRule.get(entry.ruleIndex);
+    if (bucket === undefined) {
+      bucket = [];
+      entriesByRule.set(entry.ruleIndex, bucket);
+    }
+    bucket.push(entry);
+  }
+
   const ruleMatches = (vars: PathVariables, ruleIndex: number): Bool => {
     const ctx = smt.ctx;
-    const blocks = fileRules.entries.filter((entry) => entry.ruleIndex === ruleIndex).map((entry) => entryBlocks(fileRules, entry, vars.requested, vars.resolved));
-    return blocks.length === 0 ? ctx.Bool.val(false) : ctx.Or(...blocks);
+    const entries = entriesByRule.get(ruleIndex);
+    if (entries === undefined || entries.length === 0) return ctx.Bool.val(false);
+    const blocks = entries.map((entry) => entryBlocks(fileRules, entry, vars.requested, vars.resolved));
+    return blocks.length === 1 ? (blocks[0] as Bool) : ctx.Or(...blocks);
   };
 
   const canonicalFolded = async (directories: readonly string[]): Promise<Folded[]> => {

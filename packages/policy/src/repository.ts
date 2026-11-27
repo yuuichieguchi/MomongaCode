@@ -14,7 +14,7 @@ const UNRESOLVED: Discovery = { unresolved: true };
 const SYMBOLIC_HEAD = /^ref:[ \t\n\r]*refs\//;
 const OBJECT_NAME_PREFIX = /^[0-9A-Fa-f]{40}/;
 
-type Validity = 'valid' | 'invalid' | 'unresolved';
+type Validity = { status: 'valid'; commonDirectory: string } | { status: 'invalid' } | { status: 'unresolved' };
 
 const headIsValid = (head: HeadRead): boolean => {
   if (head.kind === 'invalid') return false;
@@ -36,11 +36,13 @@ const commonDirectoryOf = async (gitDirectory: string, ports: RepositoryPorts): 
 };
 
 const directoryValidity = async (directory: string, ports: RepositoryPorts): Promise<Validity> => {
-  if (!headIsValid(await ports.readHead(path.join(directory, 'HEAD')))) return 'invalid';
+  if (!headIsValid(await ports.readHead(path.join(directory, 'HEAD')))) return { status: 'invalid' };
   const common = await commonDirectoryOf(directory, ports);
-  if (common === 'unresolved') return 'unresolved';
-  if (common === 'broken') return 'invalid';
-  return (await everyAsync(['objects', 'refs'], (name) => ports.isSearchable(path.join(common.directory, name)))) ? 'valid' : 'invalid';
+  if (common === 'unresolved') return { status: 'unresolved' };
+  if (common === 'broken') return { status: 'invalid' };
+  return (await everyAsync(['objects', 'refs'], (name) => ports.isSearchable(path.join(common.directory, name))))
+    ? { status: 'valid', commonDirectory: common.directory }
+    : { status: 'invalid' };
 };
 
 const canonicalOf = async (absolute: string, ports: RepositoryPorts): Promise<string | undefined> => {
@@ -48,7 +50,8 @@ const canonicalOf = async (absolute: string, ports: RepositoryPorts): Promise<st
   return resolution.ok ? resolution.path : undefined;
 };
 
-const gitDirectoriesOf = async (gitDirectory: string, ports: RepositoryPorts): Promise<string[] | undefined> => {
+const gitDirectoriesOf = async (gitDirectory: string, ports: RepositoryPorts, knownCommon?: string): Promise<string[] | undefined> => {
+  if (knownCommon !== undefined) return knownCommon === gitDirectory ? [gitDirectory] : [gitDirectory, knownCommon];
   const common = await commonDirectoryOf(gitDirectory, ports);
   if (common === 'unresolved' || common === 'broken') return undefined;
   return common.directory === gitDirectory ? [gitDirectory] : [gitDirectory, common.directory];
@@ -60,13 +63,13 @@ const hitAtGitfile = async (directory: string, text: string, ports: RepositoryPo
   const target = await canonicalOf(path.resolve(directory, named), ports);
   if (target === undefined) return UNRESOLVED;
   const validity = await directoryValidity(target, ports);
-  if (validity === 'unresolved') return UNRESOLVED;
-  return validity === 'valid' ? await hitAt(directory, 'dotgit', target, ports) : NOT_FOUND;
+  if (validity.status === 'unresolved') return UNRESOLVED;
+  return validity.status === 'valid' ? await hitAt(directory, 'dotgit', target, ports, validity.commonDirectory) : NOT_FOUND;
 };
 
-const hitAt = async (directory: string, entry: RepositoryHit['entry'], gitDirectory: string | undefined, ports: RepositoryPorts): Promise<Discovery> => {
+const hitAt = async (directory: string, entry: RepositoryHit['entry'], gitDirectory: string | undefined, ports: RepositoryPorts, commonDirectory?: string): Promise<Discovery> => {
   if (gitDirectory === undefined) return UNRESOLVED;
-  const gitDirectories = await gitDirectoriesOf(gitDirectory, ports);
+  const gitDirectories = await gitDirectoriesOf(gitDirectory, ports, commonDirectory);
   return gitDirectories === undefined ? UNRESOLVED : { found: true, hit: { directory, entry, gitDirectories } };
 };
 
@@ -74,8 +77,8 @@ export type DiscoveryOptions = { bare: boolean };
 
 const discoverBare = async (directory: string, ports: RepositoryPorts): Promise<Discovery> => {
   const own = await directoryValidity(directory, ports);
-  if (own === 'unresolved') return UNRESOLVED;
-  return own === 'valid' ? await hitAt(directory, 'bare', directory, ports) : NOT_FOUND;
+  if (own.status === 'unresolved') return UNRESOLVED;
+  return own.status === 'valid' ? await hitAt(directory, 'bare', directory, ports, own.commonDirectory) : NOT_FOUND;
 };
 
 export const discoverRepository = async (cwd: string, ports: RepositoryPorts, options: DiscoveryOptions = { bare: false }): Promise<Discovery> => {
@@ -88,12 +91,12 @@ export const discoverRepository = async (cwd: string, ports: RepositoryPorts, op
     if (dotGit.kind === 'file') return await hitAtGitfile(directory, dotGit.text, ports);
     if (dotGit.kind === 'directory') {
       const validity = await directoryValidity(dotGit.canonical, ports);
-      if (validity === 'unresolved') return UNRESOLVED;
-      if (validity === 'valid') return await hitAt(directory, 'dotgit', dotGit.canonical, ports);
+      if (validity.status === 'unresolved') return UNRESOLVED;
+      if (validity.status === 'valid') return await hitAt(directory, 'dotgit', dotGit.canonical, ports, validity.commonDirectory);
     }
     const own = await directoryValidity(directory, ports);
-    if (own === 'unresolved') return UNRESOLVED;
-    if (own === 'valid') return await hitAt(directory, 'bare', directory, ports);
+    if (own.status === 'unresolved') return UNRESOLVED;
+    if (own.status === 'valid') return await hitAt(directory, 'bare', directory, ports, own.commonDirectory);
     if (path.dirname(directory) === directory) return NOT_FOUND;
   }
 };

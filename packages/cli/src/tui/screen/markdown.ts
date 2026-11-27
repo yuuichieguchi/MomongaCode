@@ -755,10 +755,14 @@ export const parseMarkdown = (text: string, from: ParsePoint, width: number, rea
     colourBlock(code, lines.startOf(index));
     return { ...after, code: undefined };
   };
+  let trailing: Block | undefined;
   while (lines.at(index) !== undefined) {
     examined = 0;
     const block = blockAt(look, index, state, page);
-    if (!reading.settled && !lines.complete(examined - 1)) break;
+    if (!reading.settled && !lines.complete(examined - 1)) {
+      trailing = block;
+      break;
+    }
     const bytes = Buffer.byteLength(text.slice(lines.startOf(index), lines.startOf(block.next)));
     if (reading.unit && taken > 0 && taken + bytes > MARKDOWN_UNIT_BYTES) return { rows, retract, point: { characters: lines.startOf(index), state }, tail: undefined };
     for (const row of block.rows) rows.push(row);
@@ -772,6 +776,11 @@ export const parseMarkdown = (text: string, from: ParsePoint, width: number, rea
   }
   const point: ParsePoint = { characters: lines.startOf(index), state };
   const tail: Row[] = [];
+  if (trailing !== undefined) {
+    for (const row of trailing.rows) tail.push(row);
+    index = trailing.next;
+    state = trailing.state;
+  }
   while (lines.at(index) !== undefined) {
     const block = blockAt(look, index, state, page);
     for (const row of block.rows) tail.push(row);

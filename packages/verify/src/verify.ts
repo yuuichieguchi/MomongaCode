@@ -1,7 +1,7 @@
 import type { UnixSocketPolicy } from '@momonga/foundation';
 import { systemTiming } from '@momonga/foundation';
 import type { Clock, ProtectedSet, RuleEnforcement, SecretLocation } from '@momonga/foundation';
-import { askedBy, computeFileRules } from '@momonga/policy';
+import { askedBy, computeFileRules, createDecisionResolver } from '@momonga/policy';
 import type { PermissionRule, PolicyHostFilesystem, SupersededForm } from '@momonga/policy';
 import type { PermissionMode, ResolvedSecuritySettings, RuleVerdictPhase, VigilTraceCondition } from '@momonga/protocol';
 import { startBudget } from './budget.ts';
@@ -75,7 +75,7 @@ export const needsVerdict = ({ rules, supersededForms, alwaysOperations }: Pick<
 export const buildQueryContext = async (api: Z3Api, request: VerifyRequest): Promise<QueryContext> => {
   const { rules, roots, mode, home, cwd, protectedSet, fs, secretLocations, exemptDirectory, enforcement, budgetMs, signal } = request;
   const budget = startBudget(request.clock ?? systemTiming, budgetMs);
-  const probes = askedBy(fs, signal);
+  const probes = createDecisionResolver(askedBy(fs, signal));
   const fileRules = await computeFileRules(rules, roots, exemptDirectory, enforcement, probes);
   const locationTexts: string[] = [];
   const { deniedLocations } = request;
@@ -143,6 +143,7 @@ export const verifyPermissions = async (api: Z3Api, request: VerifyRequest): Pro
       ...(request.security === undefined ? {} : { security: request.security }),
       budgetMs: remainingBudget,
       signal: request.signal,
+      clock,
     });
     const elapsed = clock.now() - startedAt;
     for (const entry of vigilResults) {

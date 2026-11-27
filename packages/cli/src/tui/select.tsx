@@ -316,22 +316,45 @@ export const descriptionLines = (description: string, prefix: string, width: num
   return wrapLine(withoutTabs(escapeTerminalLine(description)), Math.max(1, width - indent.length), { links: false }).map((row) => `${indent}${row.text}`);
 };
 
-const linesOfRow = (row: SelectRow | undefined, number: number, place: RowPlace, width: number, screenReader: boolean, selected: boolean, described: boolean): number => {
-  if (row === undefined || row.separator === true) return 1;
+const rowHeights = (
+  row: SelectRow | undefined,
+  number: number,
+  place: RowPlace,
+  width: number,
+  screenReader: boolean,
+  selected: boolean,
+): { base: number; desc: number } => {
+  if (row === undefined || row.separator === true) return { base: 1, desc: 0 };
   const prefix = choicePrefix(selected, screenReader);
-  return choiceLines(partsOf(row, number, place), prefix, width, selected).length + (!described || row.description === undefined ? 0 : descriptionLines(row.description, prefix, width).length);
+  return {
+    base: choiceLines(partsOf(row, number, place), prefix, width, selected).length,
+    desc: row.description === undefined ? 0 : descriptionLines(row.description, prefix, width).length,
+  };
 };
 
 export const selectLayout = (spec: SelectSpec, state: SelectState, text: readonly TextRow[], frame: SelectFrame, extraRows: number, screenReader: boolean): SelectLayout => {
   const listed = listedOf(spec, state.filter);
   const stops = stopsOf(spec, state.filter);
+  const place = placeOf(spec);
+  const stopNumber = new Map<number, number>();
+  for (let pos = 0; pos < stops.length; pos += 1) stopNumber.set(stops[pos]!, pos + 1);
   const border = frame.border ? BORDER_ROWS : 0;
   const filterRows = spec.filter ? 1 : 0;
   const rowWidth = innerWidth(frame);
-  const tallRowsOf = (described: boolean): number => listed.reduce((sum, index) => sum + linesOfRow(spec.rows[index], stops.indexOf(index) + 1, placeOf(spec), rowWidth, screenReader, index === state.index, described) - 1, 0);
+  const baseHeights: number[] = [];
+  const descHeights: number[] = [];
+  let tallBase = 0;
+  let tallDescribed = 0;
+  for (const index of listed) {
+    const heights = rowHeights(spec.rows[index], stopNumber.get(index) ?? 0, place, rowWidth, screenReader, index === state.index);
+    baseHeights.push(heights.base);
+    descHeights.push(heights.desc);
+    tallBase += heights.base - 1;
+    tallDescribed += heights.base + heights.desc - 1;
+  }
   const chrome = border + filterRows + (state.confirming === undefined ? 0 : 1) + extraRows + 1;
-  const described = chrome + tallRowsOf(true) + listed.length + Math.min(text.length, TEXT_KEPT_ROWS) <= frame.rows;
-  const tallRows = tallRowsOf(described);
+  const described = chrome + tallDescribed + listed.length + Math.min(text.length, TEXT_KEPT_ROWS) <= frame.rows;
+  const tallRows = described ? tallDescribed : tallBase;
   const fixed = chrome + tallRows;
   const available = Math.max(0, frame.rows - fixed);
   const count = Math.max(1, listed.length);
@@ -348,12 +371,17 @@ export const selectLayout = (spec: SelectSpec, state: SelectState, text: readonl
   const onlyHighlighted = listed.length > 0 && windowed.end <= windowed.start;
   const span = onlyHighlighted ? { start: position, end: position + 1 } : windowed;
   const items = listed.slice(span.start, span.end);
+  const itemLines: number[] = [];
+  const itemEnd = Math.min(span.end, listed.length);
+  for (let pos = span.start; pos < itemEnd; pos += 1) {
+    itemLines.push(baseHeights[pos]! + (described ? descHeights[pos]! : 0));
+  }
   return {
     text: shown,
     more,
     moreRow,
     items,
-    itemLines: items.map((index) => linesOfRow(spec.rows[index], stops.indexOf(index) + 1, placeOf(spec), rowWidth, screenReader, index === state.index, described)),
+    itemLines,
     described,
     rowWidth,
     above: onlyHighlighted ? 0 : span.start,
@@ -462,6 +490,9 @@ export const detailPanelRows = (text: readonly TextRow[], frame: SelectFrame, to
 export function SelectView({ spec, state, layout, border, sending, keys, error }: SelectViewProps) {
   const { screenReader } = currentA11y();
   const stops = stopsOf(spec, state.filter);
+  const place = placeOf(spec);
+  const stopNumber = new Map<number, number>();
+  for (let pos = 0; pos < stops.length; pos += 1) stopNumber.set(stops[pos]!, pos + 1);
   const confirming = state.confirming === undefined ? undefined : spec.rows[state.confirming];
   const highlightedRow = spec.rows[state.index];
   return (
@@ -476,7 +507,7 @@ export function SelectView({ spec, state, layout, border, sending, keys, error }
         const row = spec.rows[index];
         if (row === undefined) return null;
         if (row.separator === true) return <Text key={index} dimColor wrap="truncate">{`${screenReader ? '' : '  '}${escapeTerminalLine(row.label)}`}</Text>;
-        return <ChoiceRow key={index} selected={index === state.index} number={stops.indexOf(index) + 1} place={placeOf(spec)} label={row.label} width={layout.rowWidth} {...(row.value === undefined ? {} : { value: row.value })} {...(row.kept === undefined ? {} : { kept: row.kept })} {...(row.disabled === true ? { disabled: true } : {})} {...(!layout.described || row.description === undefined ? {} : { description: row.description })} />;
+        return <ChoiceRow key={index} selected={index === state.index} number={stopNumber.get(index) ?? 0} place={place} label={row.label} width={layout.rowWidth} {...(row.value === undefined ? {} : { value: row.value })} {...(row.kept === undefined ? {} : { kept: row.kept })} {...(row.disabled === true ? { disabled: true } : {})} {...(!layout.described || row.description === undefined ? {} : { description: row.description })} />;
       })}
       {layout.below > 0 ? <MoreRow direction="down" count={layout.below} /> : null}
       {confirming === undefined || spec.confirm === undefined ? null : <Text {...styleOfTokens(['warning'])} wrap="truncate">{escapeTerminalLine(spec.confirm(confirming, keys.keyHint('select.decide')))}</Text>}

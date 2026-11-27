@@ -53,7 +53,7 @@ const causeOf = (subject: SubjectModel, outcome: EvaluatedOutcome, kind: Decisio
   return `no rule decides; the ${mode} mode default asks`;
 };
 
-const solveWithinBudget = (context: QueryContext, constraints: readonly Bool[]): Promise<SolveResult> => {
+export const solveWithinBudget = (context: QueryContext, constraints: readonly Bool[]): Promise<SolveResult> => {
   const remainingMs = context.budget.remainingMs();
   if (remainingMs <= 0) return Promise.resolve({ status: 'unknown', reason: `the verification budget of ${context.budget.totalMs} ms was spent` });
   return context.models.smt.solve(constraints, Math.ceil(remainingMs));
@@ -70,24 +70,56 @@ const solveForWitness = async (
   const constraintSet = new Set(constraints);
   const alwaysTrue = combined.some((neg) => ctx.isTrue(neg) || constraintSet.has(neg));
   const knownFalse = new Set<Bool>(combined.filter((neg) => ctx.isFalse(neg)));
-  const candidates = combined.filter((neg) => !ctx.isFalse(neg) && !ctx.isTrue(neg));
-  const base = alwaysTrue ? [...constraints, ctx.Bool.val(false)] : constraints;
+  if (alwaysTrue || constraints.some((constraint) => ctx.isFalse(constraint))) {
+    const result = await solveWithinBudget(context, [ctx.Bool.val(false)]);
+    return { result, witness: undefined, knownFalse };
+  }
+  const seenCandidates = new Set<Bool>();
+  const candidates: Bool[] = [];
+  for (const neg of combined) {
+    if (!ctx.isFalse(neg) && !ctx.isTrue(neg) && !seenCandidates.has(neg)) {
+      seenCandidates.add(neg);
+      candidates.push(neg);
+    }
+  }
   const added = new Set<number>();
   const extra: Bool[] = [];
   for (;;) {
-    const result = await solveWithinBudget(context, [...base, ...extra]);
+    const result = await solveWithinBudget(context, [...constraints, ...extra]);
     if (result.status !== 'sat') return { result, witness: undefined, knownFalse };
     let refined = false;
     const roundFalse = new Set<Bool>();
     const pendingIndices = candidates.map((_neg, index) => index).filter((index) => !added.has(index));
-    if (pendingIndices.length > 1 && result.isFalse !== undefined && result.isFalse(ctx.Or(...pendingIndices.map((index) => candidates[index] as Bool)))) {
-      for (const index of pendingIndices) roundFalse.add(candidates[index] as Bool);
+    if (result.isFalse !== undefined) {
+      const checkRefuted = (indices: readonly number[]): void => {
+        if (indices.length === 0) return;
+        if (indices.length === 1) {
+          const index = indices[0] as number;
+          const neg = candidates[index] as Bool;
+          if (result.isFalse!(neg)) {
+            roundFalse.add(neg);
+          } else {
+            added.add(index);
+            knownFalse.add(neg);
+            extra.push(ctx.Not(neg));
+            refined = true;
+          }
+          return;
+        }
+        if (result.isFalse!(ctx.Or(...indices.map((index) => candidates[index] as Bool)))) {
+          for (const index of indices) roundFalse.add(candidates[index] as Bool);
+          return;
+        }
+        const mid = indices.length >> 1;
+        checkRefuted(indices.slice(0, mid));
+        checkRefuted(indices.slice(mid));
+      };
+      checkRefuted(pendingIndices);
     } else {
       for (const index of pendingIndices) {
         const neg = candidates[index] as Bool;
         // Only skip Not(neg) when the model strictly proved neg === false; unevaluated regexes must still be refuted.
-        const provedFalse = result.isFalse !== undefined ? result.isFalse(neg) : !result.readBool(neg);
-        if (provedFalse) {
+        if (!result.readBool(neg)) {
           roundFalse.add(neg);
         } else {
           added.add(index);

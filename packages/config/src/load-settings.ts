@@ -122,8 +122,6 @@ const isNegation = (rule: PermissionRule): boolean => isPathTool(rule.tool) && r
 
 const isRelativeForm = (specifier: string): boolean => !specifier.startsWith('/') && !specifier.startsWith('~');
 
-const withException = (rule: PermissionRule, pattern: string): PermissionRule => ({ ...rule, exceptions: [...(rule.exceptions ?? []), pattern] });
-
 type ListedRule = { rule: PermissionRule; pointer: string };
 
 const RULE_IGNORED = 'the rule is ignored';
@@ -134,9 +132,9 @@ const unreadableRule = (effect: RuleEffect, source: string, pointer: string, err
   warnings.push(`${problem}; ${RULE_IGNORED}`);
 };
 
-
 const attachNegations = (effect: RuleEffect, parsed: readonly ListedRule[], layer: Layer, warnings: string[]): PermissionRule[] => {
   const kept: PermissionRule[] = [];
+  const mutableExceptions = new WeakMap<PermissionRule, string[]>();
   for (const { rule, pointer } of parsed) {
     if (!isNegation(rule)) {
       kept.push(rule);
@@ -150,7 +148,15 @@ const attachNegations = (effect: RuleEffect, parsed: readonly ListedRule[], laye
     let attached = false;
     kept.forEach((earlier, index) => {
       if (!sameToolFamily(earlier.tool, rule.tool) || earlier.specifier === undefined || !isRelativeForm(earlier.specifier)) return;
-      kept[index] = withException(earlier, pattern);
+      let list = mutableExceptions.get(earlier);
+      if (list === undefined) {
+        list = [...(earlier.exceptions ?? []), pattern];
+        const cloned: PermissionRule = { ...earlier, exceptions: list };
+        mutableExceptions.set(cloned, list);
+        kept[index] = cloned;
+      } else {
+        list.push(pattern);
+      }
       attached = true;
     });
     if (!attached) warnings.push(`${layer.source}: ${rule.text} carves nothing; ignored`);

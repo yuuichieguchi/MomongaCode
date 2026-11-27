@@ -47,10 +47,53 @@ async function guardCandidateInside(area: WritableArea, candidate: string, mode:
   }
 }
 
-async function ancestorsWithin(target: string, area: WritableArea, mode: 'canonical' | 'lexical', paths: PathResolver, includeTarget = false): Promise<string[]> {
+const memoizedPaths = (base: PathResolver): PathResolver => {
+  const canonicalCache = new Map<string, Promise<string>>();
+  const locateCache = new Map<string, ReturnType<PathResolver['locate']>>();
+  const containsCache = new Map<string, Promise<boolean>>();
+  const canonicalPath: PathResolver['canonicalPath'] = (target) => {
+    const cached = canonicalCache.get(target);
+    if (cached !== undefined) return cached;
+    const pending = Promise.resolve(base.canonicalPath(target));
+    canonicalCache.set(target, pending);
+    return pending;
+  };
+  const locate: PathResolver['locate'] = (target) => {
+    const cached = locateCache.get(target);
+    if (cached !== undefined) return cached;
+    const pending = Promise.resolve(base.locate(target));
+    locateCache.set(target, pending);
+    return pending;
+  };
+  const comparableContains: PathResolver['comparableContains'] = (directory, candidate) => {
+    const key = `${directory}\0${candidate}`;
+    const cached = containsCache.get(key);
+    if (cached !== undefined) return cached;
+    const pending = Promise.resolve(base.comparableContains(directory, candidate));
+    containsCache.set(key, pending);
+    return pending;
+  };
+  return { ...base, canonicalPath, locate, comparableContains };
+};
+
+async function ancestorsWithinTargets(
+  targets: readonly { target: string; includeTarget: boolean }[],
+  area: WritableArea,
+  mode: 'canonical' | 'lexical',
+  paths: PathResolver,
+): Promise<string[]> {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const { target, includeTarget } of targets) {
+    for (let current = includeTarget ? target : path.dirname(target); current !== path.dirname(current); current = path.dirname(current)) {
+      if (seen.has(current)) continue;
+      seen.add(current);
+      candidates.push(current);
+    }
+  }
   const found: string[] = [];
-  for (let current = includeTarget ? target : path.dirname(target); current !== path.dirname(current); current = path.dirname(current)) {
-    if (await guardCandidateInside(area, current, mode, paths)) found.push(current);
+  for (const candidate of candidates) {
+    if (await guardCandidateInside(area, candidate, mode, paths)) found.push(candidate);
   }
   return found;
 }
@@ -90,7 +133,8 @@ async function assertSessionTmpDirValid(policy: SandboxPolicy, tmpDir: string, p
   return canonical;
 }
 
-export async function validateSandboxPolicy(policy: SandboxPolicy, options: { tmpDir?: string }, paths: PathResolver): Promise<void> {
+export async function validateSandboxPolicy(policy: SandboxPolicy, options: { tmpDir?: string }, rawPaths: PathResolver): Promise<void> {
+  const paths = memoizedPaths(rawPaths);
   assertAbsoluteEntries('writable_root_not_absolute', 'writableRoots', policy.writableRoots);
   assertAbsoluteEntries('entry_not_absolute', 'writeDenied', policy.writeDenied);
   assertAbsoluteEntries('entry_not_absolute', 'writeDeniedLiterals', policy.writeDeniedLiterals);
@@ -182,7 +226,8 @@ const denyFormsOf = (entry: FileRuleEntry): DenyForm[] => [
   ...(entry.denyLexical === null ? [] : [{ matcher: entry.denyLexical, directory: entry.lexicalDirectory }]),
 ];
 
-export async function buildSeatbeltProfile(policy: SandboxPolicy, options: { tmpDir?: string; scratchDir?: string }, paths: PathResolver): Promise<SeatbeltProfile> {
+export async function buildSeatbeltProfile(policy: SandboxPolicy, options: { tmpDir?: string; scratchDir?: string }, rawPaths: PathResolver): Promise<SeatbeltProfile> {
+  const paths = memoizedPaths(rawPaths);
   await validateSandboxPolicy(policy, options.tmpDir === undefined ? {} : { tmpDir: options.tmpDir }, paths);
   const within = withinOf(paths);
   const roots = unique(await mapAsync(policy.writableRoots, paths.canonicalPath));
@@ -194,15 +239,29 @@ export async function buildSeatbeltProfile(policy: SandboxPolicy, options: { tmp
   const area = writableAreaOf({ writableRoots: roots, entries: policy.fileRules.entries });
   const literals = unique([...policy.writeDeniedLiterals, ...policy.protectedSet.literals]);
   const literalForms = unique(await flatMapAsync(literals, async (literal) => [literal, await canonicalParentForm(literal, paths)]));
-  const literalAncestors = unique(await flatMapAsync(literalForms, (target) => ancestorsWithin(target, area, 'canonical', paths)));
+  const literalAncestors = await ancestorsWithinTargets(
+    literalForms.map((target) => ({ target, includeTarget: false })),
+    area,
+    'canonical',
+    paths,
+  );
   const userDenies = [...policy.fileRules.entries, ...policy.protectedSet.patterns.entries].filter(isUserDeny);
-  const userAncestors = unique(
-    await flatMapAsync(userDenies, (entry) =>
-      flatMapAsync(denyFormsOf(entry), ({ matcher, directory }) => ancestorsWithin(directory, area, 'lexical', paths, matcher.own.kind !== 'subpath')),
+  const userAncestors = await ancestorsWithinTargets(
+    userDenies.flatMap((entry) =>
+      denyFormsOf(entry).map(({ matcher, directory }) => ({ target: directory, includeTarget: matcher.own.kind !== 'subpath' })),
     ),
+    area,
+    'lexical',
+    paths,
   );
   const userReadGuards = unique(userDenies.filter((entry) => entry.access === 'read').flatMap((entry) => denyFormsOf(entry).map(({ directory }) => directory)));
-  const guardedAncestors = unique([...(await flatMapAsync(writeDenied, (target) => ancestorsWithin(target, area, 'canonical', paths))), ...literalAncestors, ...userAncestors]);
+  const writeDeniedAncestors = await ancestorsWithinTargets(
+    writeDenied.map((target) => ({ target, includeTarget: false })),
+    area,
+    'canonical',
+    paths,
+  );
+  const guardedAncestors = unique([...writeDeniedAncestors, ...literalAncestors, ...userAncestors]);
   const symlinkGuarded = unique([...literalAncestors, ...userAncestors]);
   const metadataAllowed = [...readAllowed, ...(userDenies.length > 0 && scratchDir !== undefined ? [scratchDir] : [])];
   const reallowedScratch = [...(sessionTmpDir === undefined ? [] : [sessionTmpDir]), ...(scratchDir === undefined ? [] : [scratchDir])];

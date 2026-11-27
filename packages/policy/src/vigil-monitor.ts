@@ -361,10 +361,22 @@ export const classifyCandidateCall = (
   };
 };
 
+const MAX_COMPILED_GLOBS = 1024;
+const compiledGlobCache = new Map<string, ReturnType<typeof compileGlob>>();
+
+const compiledGlobOf = (pattern: string): ReturnType<typeof compileGlob> => {
+  const cached = compiledGlobCache.get(pattern);
+  if (cached !== undefined) return cached;
+  const compiled = compileGlob(pattern, 'path');
+  if (compiledGlobCache.size >= MAX_COMPILED_GLOBS) compiledGlobCache.clear();
+  compiledGlobCache.set(pattern, compiled);
+  return compiled;
+};
+
 const pathMatchesPattern = (pattern: string, absPath: string, cwd: string): boolean => {
   const rel = path.relative(cwd, absPath).split(path.sep).join('/');
   const normalized = absPath.split(path.sep).join('/');
-  const compiled = compileGlob(pattern, 'path');
+  const compiled = compiledGlobOf(pattern);
   if (compiled.kind === 'compiled') {
     if (!rel.startsWith('..') && compiled.matches(rel)) return true;
     if (compiled.matches(normalized)) return true;
@@ -372,13 +384,37 @@ const pathMatchesPattern = (pattern: string, absPath: string, cwd: string): bool
   return wildcardMatches(pattern, rel) || wildcardMatches(pattern, normalized);
 };
 
-const parseRuleTerm = (term: string): { tool: string; specifier?: string } => {
+type ParsedRuleTerm = { tool: string; specifier?: string };
+
+const parseRuleTerm = (term: string): ParsedRuleTerm => {
   const open = term.indexOf('(');
   if (open > 0 && term.endsWith(')')) {
     return { tool: term.slice(0, open).trim(), specifier: term.slice(open + 1, -1) };
   }
   return { tool: term.trim() };
 };
+
+const KEYWORDS_EVENT: ReadonlySet<string> = new Set([
+  'secret',
+  'secret_read',
+  'tainted',
+  'mcp',
+  'network',
+  'network_command',
+  'external_sink',
+  'outside_project_read',
+  'outside_project_write',
+  'protected_write',
+  'tainted_memory',
+  'untrusted_folder',
+]);
+
+type PreparedEventTerm = { readonly term: string; readonly parsed: ParsedRuleTerm | undefined };
+
+const prepareEventTerm = (term: string): PreparedEventTerm => ({
+  term,
+  parsed: KEYWORDS_EVENT.has(term) || term.startsWith('skill:') ? undefined : parseRuleTerm(term),
+});
 
 const matchTermOnCandidate = (term: string, candidate: ClassifiedCandidateCall): boolean => {
   switch (term) {
@@ -408,7 +444,8 @@ const matchTermOnCandidate = (term: string, candidate: ClassifiedCandidateCall):
   }
 };
 
-const matchTermOnEvent = (term: string, event: VigilTraceEvent, cwd: string): boolean => {
+const matchTermOnEvent = (prepared: string | PreparedEventTerm, event: VigilTraceEvent, cwd: string): boolean => {
+  const term = typeof prepared === 'string' ? prepared : prepared.term;
   switch (term) {
     case 'secret':
     case 'secret_read':
@@ -435,7 +472,7 @@ const matchTermOnEvent = (term: string, event: VigilTraceEvent, cwd: string): bo
     default: {
       if (event.skillName !== undefined && term === `skill:${event.skillName}`) return true;
       if (event.tool === undefined) return false;
-      const parsed = parseRuleTerm(term);
+      const parsed = typeof prepared === 'string' ? parseRuleTerm(term) : (prepared.parsed ?? parseRuleTerm(term));
       if (!wildcardMatches(parsed.tool, event.tool)) return false;
       if (parsed.specifier === undefined) return true;
       if (event.command !== undefined && wildcardMatches(parsed.specifier, event.command)) return true;
@@ -460,7 +497,8 @@ const checkCondition = (
   switch (condition.kind) {
     case 'forbid_flow': {
       if (!matchTermOnCandidate(condition.to, candidate)) return undefined;
-      const cause = trace.find((event) => matchTermOnEvent(condition.from, event, candidate.cwd));
+      const fromTerm = prepareEventTerm(condition.from);
+      const cause = trace.find((event) => matchTermOnEvent(fromTerm, event, candidate.cwd));
       if (cause === undefined) return undefined;
       return {
         kind: 'deny',
@@ -473,7 +511,8 @@ const checkCondition = (
     }
     case 'never_after': {
       if (!matchTermOnCandidate(condition.forbid, candidate)) return undefined;
-      const cause = trace.find((event) => matchTermOnEvent(condition.trigger, event, candidate.cwd));
+      const triggerTerm = prepareEventTerm(condition.trigger);
+      const cause = trace.find((event) => matchTermOnEvent(triggerTerm, event, candidate.cwd));
       if (cause === undefined) return undefined;
       return {
         kind: 'deny',
@@ -486,7 +525,8 @@ const checkCondition = (
     }
     case 'require_before': {
       if (!matchTermOnCandidate(condition.action, candidate)) return undefined;
-      const met = trace.some((event) => matchTermOnEvent(condition.required, event, candidate.cwd));
+      const requiredTerm = prepareEventTerm(condition.required);
+      const met = trace.some((event) => matchTermOnEvent(requiredTerm, event, candidate.cwd));
       if (met) return undefined;
       return {
         kind: 'deny',

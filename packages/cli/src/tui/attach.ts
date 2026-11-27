@@ -137,16 +137,35 @@ export const useAtMenu = (host: AtMenuHost): AtMenu => {
   const held = useRef<{ key: string | undefined; index: number; closed: string | undefined }>({ key: undefined, index: 0, closed: undefined });
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const generation = useRef(0);
+  const cachedPaths = useRef<{ start: number; controller: AbortController; paths: Promise<readonly string[]> } | undefined>(undefined);
   const limit = Math.max(1, Math.min(AT_LIST_ROWS, host.rowsCap) - 1);
+
+  const pathsForStart = (start: number): Promise<readonly string[]> => {
+    const existing = cachedPaths.current;
+    if (existing !== undefined && existing.start === start && !existing.controller.signal.aborted) {
+      return existing.paths;
+    }
+    existing?.controller.abort();
+    const controller = new AbortController();
+    const promise = host.candidates(controller.signal).then(
+      (found) => candidatePathsOf(found.entries),
+      (error: unknown) => {
+        if (cachedPaths.current?.paths === promise) cachedPaths.current = undefined;
+        throw error;
+      },
+    );
+    cachedPaths.current = { start, controller, paths: promise };
+    return promise;
+  };
 
   const list = useEffectEvent(async (wanted: MentionToken, signal: AbortSignal): Promise<void> => {
     generation.current += 1;
     const mine = generation.current;
     const stale = (): boolean => signal.aborted || generation.current !== mine;
     try {
-      const found = await host.candidates(signal);
+      const entries = await pathsForStart(wanted.start);
       if (stale()) return;
-      const paths = await rankCandidates(candidatePathsOf(found.entries), wanted.query, { limit, pause: host.pause, cancelled: stale });
+      const paths = await rankCandidates(entries, wanted.query, { limit, pause: host.pause, cancelled: stale });
       if (paths === undefined || stale()) return;
       listed.current = { key: keyOf(wanted), paths };
       redraw();
@@ -154,6 +173,21 @@ export const useAtMenu = (host: AtMenuHost): AtMenu => {
       if (!stale()) host.reportError(error);
     }
   });
+
+  useEffect(() => {
+    if (!host.active || token === undefined) {
+      cachedPaths.current?.controller.abort();
+      cachedPaths.current = undefined;
+      return undefined;
+    }
+    const activeStart = token.start;
+    return () => {
+      if (cachedPaths.current?.start === activeStart) {
+        cachedPaths.current.controller.abort();
+        cachedPaths.current = undefined;
+      }
+    };
+  }, [host.active, token?.start]);
 
   useEffect(() => {
     if (token === undefined) return undefined;

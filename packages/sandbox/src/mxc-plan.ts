@@ -191,18 +191,62 @@ export const mxcRulesOf = (facts: MxcFacts, flavour: PathFlavour): MxcRules => {
 
 export const renameableFromInside = (access: Access | 'unlisted', parentAccess: Access | 'unlisted'): boolean => access === 'read-write' && parentAccess === 'read-write';
 
+type SharedMxcPort = MxcFilesystemPort;
+
+const memoizedMxcPort = (port: MxcFilesystemPort, flavour: PathFlavour): SharedMxcPort => {
+  const kinds = new Map<string, ReturnType<MxcFilesystemPort['kindOf']>>();
+  const reals = new Map<string, ReturnType<MxcFilesystemPort['realpath']>>();
+  return {
+    kindOf: (target) => {
+      const key = comparablePathOf(flavour, target);
+      const cached = kinds.get(key);
+      if (cached !== undefined) return cached;
+      const pending = port.kindOf(target);
+      kinds.set(key, pending);
+      return pending;
+    },
+    realpath: (target) => {
+      const key = comparablePathOf(flavour, target);
+      const cached = reals.get(key);
+      if (cached !== undefined) return cached;
+      const pending = port.realpath(target);
+      reals.set(key, pending);
+      return pending;
+    },
+    children: (directory) => port.children(directory),
+    isSymbolicLink: (target) => port.isSymbolicLink(target),
+  };
+};
+
 export const mxcPinsOf = async (facts: MxcFacts, rules: MxcRules, port: MxcFilesystemPort, flavour: PathFlavour): Promise<string[]> => {
   const paths = path[flavour];
   const index = rulesIndexOf(rules, flavour);
-  const accessAt = accessEvaluatorOf(facts, flavour);
+  const rawAccessAt = accessEvaluatorOf(facts, flavour);
+  const accessCache = new Map<string, Access | 'unlisted'>();
+  const accessAt = (target: string): Access | 'unlisted' => {
+    const key = comparablePathOf(flavour, target);
+    const cached = accessCache.get(key);
+    if (cached !== undefined) return cached;
+    const computed = rawAccessAt(target);
+    accessCache.set(key, computed);
+    return computed;
+  };
   const exists = async (target: string): Promise<boolean> => {
     const kind = await port.kindOf(target);
     return kind === 'file' || kind === 'directory';
   };
-  const isGitDirectory = async (directory: string): Promise<boolean> =>
-    (await port.kindOf(paths.join(directory, 'HEAD'))) === 'file' &&
-    (await port.kindOf(paths.join(directory, 'objects'))) === 'directory' &&
-    (await port.kindOf(paths.join(directory, 'refs'))) === 'directory';
+  const gitDirCache = new Map<string, Promise<boolean>>();
+  const isGitDirectory = (directory: string): Promise<boolean> => {
+    const key = comparablePathOf(flavour, directory);
+    const cached = gitDirCache.get(key);
+    if (cached !== undefined) return cached;
+    const pending = (async () =>
+      (await port.kindOf(paths.join(directory, 'HEAD'))) === 'file' &&
+      (await port.kindOf(paths.join(directory, 'objects'))) === 'directory' &&
+      (await port.kindOf(paths.join(directory, 'refs'))) === 'directory')();
+    gitDirCache.set(key, pending);
+    return pending;
+  };
   const strictAncestorsOf = (target: string): string[] => selfAndAncestorsOf(flavour, target).slice(1);
   const belowRestriction = (target: string): boolean => strictAncestorsOf(target).some((ancestor) => index.get(comparablePathOf(flavour, ancestor))?.access === 'read-only' || index.get(comparablePathOf(flavour, ancestor))?.access === 'denied');
   const renameableAncestor = (target: string): boolean =>
@@ -395,11 +439,19 @@ export async function mxcFactsOf(policy: SandboxPolicy, options: MxcPlanOptions,
   for (const target of policy.readAllowed ?? []) readAllowed.push(await canonicalize(target));
   const readDenied: string[] = [];
   for (const target of policy.readDenied) readDenied.push(await canonicalize(target));
+  const knownModuleOrAreaKeys = new Set<string>([...areas, ...readOnlyModuleDirectories].map((p) => comparablePathOf(flavour, p)));
   const reboundAncestors: string[] = [];
+  const reboundKeys = new Set<string>();
   for (const target of unique(protectedTargets)) {
     for (let ancestor = paths.dirname(target); ancestor !== paths.dirname(ancestor); ancestor = paths.dirname(ancestor)) {
-      if (!insideAreas(ancestor) || [...areas, ...readOnlyModuleDirectories, ...reboundAncestors].some((known) => isSamePath(flavour, known, ancestor))) continue;
-      if ((await kindOf(ancestor)) === 'directory') reboundAncestors.push(ancestor);
+      if (!insideAreas(ancestor)) break;
+      const key = comparablePathOf(flavour, ancestor);
+      if (reboundKeys.has(key)) break;
+      if (knownModuleOrAreaKeys.has(key)) continue;
+      if ((await kindOf(ancestor)) === 'directory') {
+        reboundKeys.add(key);
+        reboundAncestors.push(ancestor);
+      }
     }
   }
   const keptMounts = unique([...areas, ...moduleGitDirectories, ...reboundAncestors, ...writeBlockedMissing, ...readAllowed, ...exempt]);
@@ -438,7 +490,8 @@ export async function mxcFactsOf(policy: SandboxPolicy, options: MxcPlanOptions,
   return facts;
 }
 
-export async function planMxc(policy: SandboxPolicy, options: MxcPlanOptions, signal: AbortSignal, port: MxcFilesystemPort, flavour: PathFlavour): Promise<MxcPlan> {
+export async function planMxc(policy: SandboxPolicy, options: MxcPlanOptions, signal: AbortSignal, rawPort: MxcFilesystemPort, flavour: PathFlavour): Promise<MxcPlan> {
+  const port = memoizedMxcPort(rawPort, flavour);
   const facts = await mxcFactsOf(policy, options, signal, port, flavour);
   const rules = mxcRulesOf(facts, flavour);
   const pins = await mxcPinsOf(facts, rules, port, flavour);

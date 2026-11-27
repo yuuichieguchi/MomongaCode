@@ -319,14 +319,22 @@ const prepareStatements = (db: DatabaseSync) => ({
   spansOfRunAfter: db.prepare('SELECT * FROM spans WHERE run_id = ? AND ingest_seq > ? ORDER BY ingest_seq'),
   spansWithoutRun: db.prepare('SELECT * FROM spans WHERE run_id IS NULL ORDER BY start_ms, end_ms DESC, rowid'),
   bodiesOfRunAfter: db.prepare(
-    `SELECT b.* FROM bodies b
-     WHERE b.id > ?
-       AND EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = b.trace_id AND s.span_id = b.span_id AND s.run_id = ?)
+    `SELECT b.* FROM spans s
+     JOIN bodies b ON b.span_id = s.span_id AND b.trace_id = s.trace_id
+     WHERE b.id > ? AND s.run_id = ?
      ORDER BY b.id LIMIT ?`,
   ),
-  purgeBodiesOfRun: db.prepare('DELETE FROM bodies WHERE EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = bodies.trace_id AND s.span_id = bodies.span_id AND s.run_id = ?)'),
+  purgeBodiesOfRun: db.prepare(
+    `DELETE FROM bodies
+     WHERE span_id IN (SELECT span_id FROM spans WHERE run_id = ?)
+       AND EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = bodies.trace_id AND s.span_id = bodies.span_id AND s.run_id = ?)`,
+  ),
   purgeSpansOfRun: db.prepare('DELETE FROM spans WHERE run_id = ?'),
-  purgeRunlessBodies: db.prepare('DELETE FROM bodies WHERE EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = bodies.trace_id AND s.span_id = bodies.span_id AND s.run_id IS NULL AND s.end_ms <= ?)'),
+  purgeRunlessBodies: db.prepare(
+    `DELETE FROM bodies
+     WHERE span_id IN (SELECT span_id FROM spans WHERE run_id IS NULL AND end_ms <= ?)
+       AND EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = bodies.trace_id AND s.span_id = bodies.span_id AND s.run_id IS NULL AND s.end_ms <= ?)`,
+  ),
   purgeRunlessSpans: db.prepare('DELETE FROM spans WHERE run_id IS NULL AND end_ms <= ?'),
   purgeUnspannedBodies: db.prepare('DELETE FROM bodies WHERE created_at_ms <= ? AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = bodies.trace_id AND s.span_id = bodies.span_id)'),
   checkpointPassive: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'),
@@ -360,10 +368,10 @@ const createStore = (db: DatabaseSync, statements: Statements): TraceStore => {
     const deleted = immediateTx(db, () => {
       let rows = 0;
       for (const runId of runIds) {
-        rows += Number(statements.purgeBodiesOfRun.run(runId).changes);
+        rows += Number(statements.purgeBodiesOfRun.run(runId, runId).changes);
         rows += Number(statements.purgeSpansOfRun.run(runId).changes);
       }
-      rows += Number(statements.purgeRunlessBodies.run(cutoffMs).changes);
+      rows += Number(statements.purgeRunlessBodies.run(cutoffMs, cutoffMs).changes);
       rows += Number(statements.purgeRunlessSpans.run(cutoffMs).changes);
       rows += Number(statements.purgeUnspannedBodies.run(cutoffMs).changes);
       return rows;

@@ -990,6 +990,15 @@ export const serversDetector =
   (ports: Pick<CliPorts, 'env' | 'home' | 'exec' | 'files'>, fetch: OutboundFetch | typeof globalThis.fetch): ModelsShell['detect'] =>
   async (request) => {
     const { detectLocalServers } = await import('@momonga/gateway');
+    if (request.candidates.length === 0) {
+      return detectLocalServers({
+        ...request,
+        fetch,
+        servers: [],
+        exec: async () => ({ stdout: '', stderr: '', exitCode: 1 }),
+        exists: async () => false,
+      });
+    }
     const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal: request.signal });
     return detectLocalServers({ ...request, fetch, ...localManagedPorts(settings.models.servers, ports) });
   };

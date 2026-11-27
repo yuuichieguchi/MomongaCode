@@ -17,7 +17,7 @@ import { refusingOwnSockets, resolveModels } from './models.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { serverRegistryOf } from './server-registry.ts';
 import type { PlanProfiles, ResolvedModels } from './models.ts';
-import { localSettingsFile, pathExists, worktreeRootOf } from './local-settings.ts';
+import { localSettingsFileForRoot, pathExists, worktreeRootFromResolved } from './local-settings.ts';
 import type { RuleOrigin } from './rule.ts';
 import { invalidSettingsMessage } from './schema-errors.ts';
 import { assertSettings, checkIssueWatch, KNOWN_SETTINGS_KEYS } from './settings.ts';
@@ -211,7 +211,7 @@ const buildLayer = (
   for (const key of Object.keys(settings)) {
     if (!KNOWN_SETTINGS_KEYS.includes(key)) warnings.push(`${file}: unknown setting ${JSON.stringify(key)} ignored`);
   }
-  const kept = restricted ? assertSettings(restrictToUserTrustLevel(settings, file, warnings), file) : settings;
+  const kept = restricted ? (restrictToUserTrustLevel(settings, file, warnings) as Settings) : settings;
   checkIssueWatch(kept, file, warnings);
   return { origin, source: file, root, ruleRoot, settings: kept };
 };
@@ -332,19 +332,19 @@ export const loadLayers = async ({ home, projectDir, trust, asker, user: snapsho
   const layers: Layer[] = user.layer === undefined ? [] : [user.layer];
   const result = (): LoadedLayers => ({ layers, models: user.models, files: layers.map((layer) => layer.source), warnings });
 
-  if ((await realpath(projectDir, asker)) === (await realpath(home, asker))) return result();
+  const [realProjectDir, realHome] = [await realpath(projectDir, asker), await realpath(home, asker)];
+  if (realProjectDir === realHome) return result();
 
   const projectFile = path.join(projectDir, '.momonga', 'settings.json');
-  let localFile: string;
   let localRoot: string;
   try {
-    localFile = await localSettingsFile(home, projectDir, asker);
-    localRoot = await worktreeRootOf(home, projectDir, asker);
+    localRoot = await worktreeRootFromResolved(realHome, realProjectDir, asker);
   } catch (error) {
     if (asker.signal.aborted) throw asker.signal.reason;
     rethrowIfTransient(error);
     throw toConfigError(error);
   }
+  const localFile = localSettingsFileForRoot(home, localRoot);
   const repositoryLocalFile = path.join(projectDir, '.momonga', 'settings.local.json');
 
   if (await exists(repositoryLocalFile, asker)) {

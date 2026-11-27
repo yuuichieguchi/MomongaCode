@@ -70,6 +70,12 @@ const sha256OfRegularFile = async (real: string, original: string): Promise<stri
 
 export const createEvidencePorts = ({ project, trusted, run, signal }: EvidencePortsOptions): EvidencePorts => {
   const ancestry = new Map<string, Promise<boolean | undefined>>();
+  let rootPromise: Promise<string> | undefined;
+  const realRoot = (): Promise<string> => {
+    rootPromise ??= fs.promises.realpath(project);
+    return rootPromise;
+  };
+  const fileHashes = new Map<string, Promise<string | undefined>>();
   const askAncestry = async (sha: string): Promise<boolean | undefined> => {
     if (signal.aborted) return undefined;
     const { exitCode } = await run(gitCommand(project, ['merge-base', '--is-ancestor', sha, 'HEAD']), signal);
@@ -77,20 +83,27 @@ export const createEvidencePorts = ({ project, trusted, run, signal }: EvidenceP
     if (exitCode === 1) return false;
     return undefined;
   };
+  const computeFileHash = async (absolutePath: string): Promise<string | undefined> => {
+    let real: string;
+    let root: string;
+    try {
+      root = await realRoot();
+      real = await fs.promises.realpath(absolutePath);
+    } catch (error) {
+      if (isMissingFile(error)) return undefined;
+      if (hasErrnoCode(error)) throw new EvidenceUnreadableError(absolutePath, { cause: error });
+      throw error;
+    }
+    if (!lexicallyWithin(real, root)) throw new EvidenceOutsideRootError(absolutePath);
+    return sha256OfRegularFile(real, absolutePath);
+  };
   return {
-    hashFile: async (absolutePath) => {
-      let real: string;
-      let root: string;
-      try {
-        root = await fs.promises.realpath(project);
-        real = await fs.promises.realpath(absolutePath);
-      } catch (error) {
-        if (isMissingFile(error)) return undefined;
-        if (hasErrnoCode(error)) throw new EvidenceUnreadableError(absolutePath, { cause: error });
-        throw error;
-      }
-      if (!lexicallyWithin(real, root)) throw new EvidenceOutsideRootError(absolutePath);
-      return sha256OfRegularFile(real, absolutePath);
+    hashFile: (absolutePath) => {
+      const cached = fileHashes.get(absolutePath);
+      if (cached !== undefined) return cached;
+      const pending = computeFileHash(absolutePath);
+      fileHashes.set(absolutePath, pending);
+      return pending;
     },
     isAncestor: (sha) => {
       if (!trusted || !COMMIT_ID.test(sha)) return Promise.resolve(undefined);

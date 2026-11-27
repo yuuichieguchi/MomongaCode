@@ -92,7 +92,7 @@ export const createSubject = (models: DecisionModels, tool: SubjectTool, name: s
       tool,
       kind: 'command',
       domain: [readsGoverned ? ctx.Or(commands.domain(command), dynamicRead) : commands.domain(command)],
-      domainNegatives: terms.map((term) => commands.optionGap(command, term.rule)).filter((term) => !ctx.isFalse(term)),
+      domainNegatives: terms.map((term) => commands.optionGap(command, term.rule, { position: term.position, incidental: term.incidental })).filter((term) => !ctx.isFalse(term)),
       terms,
       guard: no,
       planDeny: no,
@@ -202,8 +202,10 @@ export const ruleEffectCases = (models: DecisionModels, subject: SubjectModel, t
       if (!ctx.isFalse(term.incidental)) cases.push({ base: term.incidental, negatives: [term.position, ...guards, ...denyPositions, ...denyIncidentals, ...askMatches] });
       return { cases, unlessDefaultAllows: false };
     }
-    case 'ask':
-      return { cases: [{ base: ctx.Or(term.position, term.incidental), negatives: [...guards, ...denyPositions, ...denyIncidentals, ...askMatches] }], unlessDefaultAllows: false };
+    case 'ask': {
+      const base = ctx.isFalse(term.incidental) ? term.position : ctx.Or(term.position, term.incidental);
+      return { cases: [{ base, negatives: [...guards, ...denyPositions, ...denyIncidentals, ...askMatches] }], unlessDefaultAllows: false };
+    }
   }
 };
 

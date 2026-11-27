@@ -326,15 +326,19 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     skillPolicies: {},
     tracePolicies: [],
   };
-  const liveState = buildLiveTraceAndTaint({
-    store: options.store,
-    runId: run.id,
-    cwd: session.cwd,
-    roots: policy.roots,
-    home: options.home,
-    trusted,
-    platform: options.tools.shellHost.platform,
-  });
+  const liveState =
+    !securityConfig.security.vigil && securityConfig.security.skillGuard === 'off'
+      ? ({ trace: [], taintSources: [] } as const)
+      : buildLiveTraceAndTaint({
+          store: options.store,
+          runId: run.id,
+          cwd: session.cwd,
+          roots: policy.roots,
+          home: options.home,
+          trusted,
+          platform: options.tools.shellHost.platform,
+          cacheKey: ctx,
+        });
   const activePolicies = collectActiveSkillPolicies({
     activatedSkillNames: journal.state.activatedSkills.map((entry) => entry.name),
     skills: ctx.skills,

@@ -77,21 +77,42 @@ const withoutCovered = (paths: readonly string[], flavour: PathFlavour): string[
   return paths.filter((candidate) => !ancestorsOf(flavour, path[flavour].resolve(candidate)).some((ancestor) => keys.has(comparablePathOf(flavour, ancestor))));
 };
 
+type PreparedDenial = {
+  readonly set: FileRuleSet;
+  readonly entry: FileRuleEntry;
+  readonly wholeEligible: boolean;
+  readonly depthBound: number | undefined;
+};
+
 export const denialMasks = async (entries: readonly RuleEntry[], port: Inspector, keptMounts: readonly string[], flavour: PathFlavour, signal: AbortSignal): Promise<string[]> => {
-  const blocked = (candidate: string): boolean => entries.some(({ set, entry }) => fileRuleBlocks(set, entry, candidate, candidate));
-  const blockedWhole = (candidate: string): boolean =>
-    entries.some(({ set, entry }) => (entry.exceptions.length === 0 || entry.blockedAsWhole) && fileRuleBlocks(set, entry, candidate, candidate));
-  const depthBounds = entries.map(({ entry }) => depthBoundOf(entry));
-  const depthBound = depthBounds.includes(undefined) ? undefined : Math.max(...(depthBounds as number[]));
+  const prepared: PreparedDenial[] = entries.map(({ set, entry }) => ({
+    set,
+    entry,
+    wholeEligible: entry.exceptions.length === 0 || entry.blockedAsWhole,
+    depthBound: depthBoundOf(entry),
+  }));
   const foldable = (directory: string): boolean => !keptMounts.some((kept) => isSamePath(flavour, kept, directory) || isPathBelow(flavour, kept, directory));
-  const visit = async (candidate: string, kind: EntryKind | 'other'): Promise<Cover> => {
+  const visit = async (candidate: string, kind: EntryKind | 'other', activeEntries: readonly PreparedDenial[]): Promise<Cover> => {
     signal.throwIfAborted();
-    const isBlocked = blocked(candidate);
+    let isBlocked = false;
+    let isBlockedWhole = false;
+    const candDepth = kind === 'directory' ? depthOf(flavour, candidate) : 0;
+    const childEntries: PreparedDenial[] = [];
+    for (const item of activeEntries) {
+      const entryBlocked = fileRuleBlocks(item.set, item.entry, candidate, candidate);
+      if (entryBlocked) {
+        isBlocked = true;
+        if (item.wholeEligible) isBlockedWhole = true;
+      }
+      if (kind === 'directory' && (entryBlocked || item.depthBound === undefined || candDepth < item.depthBound)) {
+        childEntries.push(item);
+      }
+    }
     if (kind !== 'directory') return { whole: isBlocked, masks: [] };
-    if (blockedWhole(candidate) && foldable(candidate)) return { whole: true, masks: [] };
-    if (!isBlocked && depthBound !== undefined && depthOf(flavour, candidate) >= depthBound) return { whole: false, masks: [] };
+    if (isBlockedWhole && foldable(candidate)) return { whole: true, masks: [] };
+    if (childEntries.length === 0) return { whole: false, masks: [] };
     const covers: Array<[string, Cover]> = [];
-    for (const child of await port.children(candidate)) covers.push([child.path, await visit(child.path, child.kind)]);
+    for (const child of await port.children(candidate)) covers.push([child.path, await visit(child.path, child.kind, childEntries)]);
     const complete = covers.length === 0 ? isBlocked : covers.every(([, cover]) => cover.whole);
     if (complete && foldable(candidate)) return { whole: true, masks: [] };
     return { whole: false, masks: covers.flatMap(([childPath, cover]) => (cover.whole ? [childPath] : cover.masks)) };
@@ -100,7 +121,7 @@ export const denialMasks = async (entries: readonly RuleEntry[], port: Inspector
   const masks: string[] = [];
   for (const root of roots) {
     if ((await port.kindOf(root)) !== 'directory') continue;
-    const cover = await visit(root, 'directory');
+    const cover = await visit(root, 'directory', prepared);
     masks.push(...(cover.whole ? [root] : cover.masks));
   }
   return withoutCovered(uniquePaths(flavour, masks), flavour);

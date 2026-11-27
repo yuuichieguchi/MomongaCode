@@ -26,7 +26,7 @@ export type CommandModel = {
   position(command: Seq, rule: PermissionRule): Bool;
   incidental(command: Seq, rule: PermissionRule): Bool;
   strict(command: Seq, rule: PermissionRule): Bool;
-  optionGap(command: Seq, rule: PermissionRule): Bool;
+  optionGap(command: Seq, rule: PermissionRule, precomputed?: { position?: Bool; incidental?: Bool }): Bool;
   unmodelled(rule: PermissionRule): boolean;
   wrapperDeny(rule: PermissionRule): boolean;
   wordCount(rule: PermissionRule): number;
@@ -57,10 +57,15 @@ export const createCommandModel = (smt: Smt): CommandModel => {
 
   const expressible = (text: string): boolean => [...text].every((character) => setContains(WORD_CHARACTERS, character.codePointAt(0) as number));
 
-  const basenameIs = (name: string): Re => smt.concat(smt.optional(smt.concat(smt.star(wordAlphabet), slash)), smt.text(name), smt.star(slash));
+  const dirPrefix = smt.optional(smt.concat(smt.star(wordAlphabet), slash));
+  const trailingSlashes = smt.star(slash);
+  const wordSpaces = smt.concat(plainWord, spaces);
+  const wordSpacesStar = smt.star(wordSpaces);
+  const basenameIs = (name: string): Re => smt.concat(dirPrefix, smt.text(name), trailingSlashes);
   const wordsExpressible = (rule: PermissionRule): boolean => patternWords(commandPatternOf(rule)).every(expressible);
   const excludedNames = excludedProgramNames().filter(expressible);
   const printer = smt.union(...[...inertPrinterSet(commandSpecsFor('darwin'))].map(basenameIs));
+  const incidentalBefore = smt.concat(smt.difference(plainWord, printer), spaces, wordSpacesStar);
   const command = smt.concat(plainWord, rest);
 
   const excludedBlock = (term: Seq, text: string): Bool | undefined => {
@@ -69,9 +74,8 @@ export const createCommandModel = (smt: Smt): CommandModel => {
   };
 
   const lenient = (expected: string): Re => {
-    const exactWord = smt.text(expected);
-    if (expected.includes('/') || ASSIGNMENT.test(expected)) return exactWord;
-    return smt.union(exactWord, smt.concat(smt.optional(smt.concat(smt.star(wordAlphabet), slash)), smt.text(expected), smt.star(slash)));
+    if (expected.includes('/') || ASSIGNMENT.test(expected)) return smt.text(expected);
+    return basenameIs(expected);
   };
 
   const sequence = (words: readonly string[], firstWordLanguage: (expected: string) => Re): Re =>
@@ -81,17 +85,28 @@ export const createCommandModel = (smt: Smt): CommandModel => {
 
   const never = ctx.Bool.val(false);
 
-  const positionLanguage = (pattern: CommandPattern): Re => {
+  const positionLangCache = new WeakMap<PermissionRule, Re>();
+  const positionLanguage = (rule: PermissionRule): Re => {
+    const cached = positionLangCache.get(rule);
+    if (cached !== undefined) return cached;
+    const pattern = commandPatternOf(rule);
     const words = patternWords(pattern);
     const body = sequence(words, lenient);
-    return pattern.kind === 'prefix' ? smt.concat(body, rest) : body;
+    const compiled = pattern.kind === 'prefix' ? smt.concat(body, rest) : body;
+    positionLangCache.set(rule, compiled);
+    return compiled;
   };
 
-  const incidentalLanguage = (pattern: CommandPattern): Re => {
+  const incidentalLangCache = new WeakMap<PermissionRule, Re>();
+  const incidentalLanguage = (rule: PermissionRule): Re => {
+    const cached = incidentalLangCache.get(rule);
+    if (cached !== undefined) return cached;
+    const pattern = commandPatternOf(rule);
     const words = patternWords(pattern);
     const body = sequence(words, lenient);
-    const before = smt.concat(smt.difference(plainWord, printer), spaces, smt.star(smt.concat(plainWord, spaces)));
-    return smt.concat(before, pattern.kind === 'prefix' ? smt.concat(body, rest) : body);
+    const compiled = smt.concat(incidentalBefore, pattern.kind === 'prefix' ? smt.concat(body, rest) : body);
+    incidentalLangCache.set(rule, compiled);
+    return compiled;
   };
 
   const strictLanguage = (pattern: CommandPattern): Re | undefined => {
@@ -105,17 +120,19 @@ export const createCommandModel = (smt: Smt): CommandModel => {
   const gappedLanguage = (pattern: CommandPattern): Re => {
     const words = patternWords(pattern);
     const tail = words.slice(1).map((expected) => smt.concat(gap, spaces, smt.text(expected)));
-    const body = smt.concat(smt.star(smt.concat(plainWord, spaces)), lenient(words[0] as string), ...tail);
+    const body = smt.concat(wordSpacesStar, lenient(words[0] as string), ...tail);
     return pattern.kind === 'prefix' ? smt.concat(body, rest) : body;
   };
 
   const skipsOptions = (rule: PermissionRule): boolean =>
     rule.specifier !== undefined && rule.effect !== 'allow' && wordsExpressible(rule) && patternWords(commandPatternOf(rule)).length > 1 && !comparesByAdjacency(rule);
 
-  const optionGap = (term: Seq, rule: PermissionRule): Bool => {
+  const optionGap = (term: Seq, rule: PermissionRule, precomputed?: { position?: Bool; incidental?: Bool }): Bool => {
     if (!skipsOptions(rule)) return never;
     const pattern = commandPatternOf(rule);
-    return ctx.And(smt.member(term, gappedLanguage(pattern)), ctx.Not(smt.member(term, positionLanguage(pattern))), ctx.Not(smt.member(term, incidentalLanguage(pattern))));
+    const pos = modelled(rule) && precomputed?.position !== undefined ? precomputed.position : smt.member(term, positionLanguage(rule));
+    const inc = precomputed?.incidental !== undefined ? precomputed.incidental : smt.member(term, incidentalLanguage(rule));
+    return ctx.And(smt.member(term, gappedLanguage(pattern)), ctx.Not(pos), ctx.Not(inc));
   };
 
   const member = (term: Seq, language: Re | undefined): Bool => (language === undefined ? never : smt.member(term, language));
@@ -124,8 +141,8 @@ export const createCommandModel = (smt: Smt): CommandModel => {
     variable: (name) => smt.stringVariable(name),
     domain: (term) => smt.member(term, command),
     excludedBlock,
-    position: (term, rule) => (rule.specifier === undefined ? ctx.Bool.val(true) : modelled(rule) ? member(term, positionLanguage(commandPatternOf(rule))) : never),
-    incidental: (term, rule) => (rule.specifier === undefined || !wordsExpressible(rule) ? never : member(term, incidentalLanguage(commandPatternOf(rule)))),
+    position: (term, rule) => (rule.specifier === undefined ? ctx.Bool.val(true) : modelled(rule) ? member(term, positionLanguage(rule)) : never),
+    incidental: (term, rule) => (rule.specifier === undefined || !wordsExpressible(rule) ? never : member(term, incidentalLanguage(rule))),
     strict: (term, rule) => (rule.specifier === undefined ? ctx.Bool.val(true) : modelled(rule) ? member(term, strictLanguage(commandPatternOf(rule))) : never),
     optionGap,
     unmodelled: (rule) => rule.specifier !== undefined && !modelled(rule),

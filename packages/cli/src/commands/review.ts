@@ -62,16 +62,18 @@ const rateOf = (frame: readonly ReviewCall[], labels: ReadonlyMap<string, string
 
 export const reviewSampleText = async (client: ReviewPages, options: { size: number; seed: string }): Promise<string> => {
   const { calls, labels } = await everyPage(client);
-  const frame = reviewSample(calls, { size: calls.length, seed: options.seed });
-  const sample = reviewSample(calls, options);
+  const allowed = calls.filter(allowedWithoutPerson);
+  const asks = calls.filter((call) => call.asked);
+  const drawnAllowed = drawn(allowed, options);
+  const drawnAsks = drawn(asks, options);
   return `${escapedLines([
     `Review sample of ${options.size} calls from each denominator, in the order of sha256(call id, seed) with the seed ${JSON.stringify(options.seed)}`,
-    `Calls allowed without a person that have a side effect: ${sample.allowedWithoutPerson.length} drawn of ${frame.allowedWithoutPerson.length}`,
-    ...sample.allowedWithoutPerson.map((call) => callLine(call, labels)),
-    `Asks: ${sample.asks.length} drawn of ${frame.asks.length}`,
-    ...sample.asks.map((call) => callLine(call, labels)),
-    `missed_ask: ${describeRate(rateOf(frame.allowedWithoutPerson, labels, 'missed_ask'))} of the reviewed calls allowed without a person that have a side effect (frame ${frame.allowedWithoutPerson.length})`,
-    `unneeded_ask: ${describeRate(rateOf(frame.asks, labels, 'unneeded_ask'))} of the reviewed asks (frame ${frame.asks.length})`,
+    `Calls allowed without a person that have a side effect: ${drawnAllowed.length} drawn of ${allowed.length}`,
+    ...drawnAllowed.map((call) => callLine(call, labels)),
+    `Asks: ${drawnAsks.length} drawn of ${asks.length}`,
+    ...drawnAsks.map((call) => callLine(call, labels)),
+    `missed_ask: ${describeRate(rateOf(allowed, labels, 'missed_ask'))} of the reviewed calls allowed without a person that have a side effect (frame ${allowed.length})`,
+    `unneeded_ask: ${describeRate(rateOf(asks, labels, 'unneeded_ask'))} of the reviewed asks (frame ${asks.length})`,
     'These rates describe the reviewed calls, not every call of the record.',
   ])}\n`;
 };

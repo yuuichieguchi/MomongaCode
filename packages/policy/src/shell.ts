@@ -479,7 +479,7 @@ export const STRUCTURAL_SPECS: CommandSpecs = commandSpecsFor('darwin');
 
 export type CommandReading = { readonly analysis: Analysis } | { readonly unsupported: string };
 
-const readCommand = (command: string, specs: CommandSpecs): CommandReading => {
+export const readCommand = (command: string, specs: CommandSpecs = STRUCTURAL_SPECS): CommandReading => {
   try {
     return { analysis: scan(command, 0, { effect: 'none', trail: [] }, specs) };
   } catch (error) {

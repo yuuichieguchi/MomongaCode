@@ -53,7 +53,8 @@ export const askedBy = (host: PolicyHostPorts, signal: AbortSignal): PolicyPorts
   };
 };
 
-type Resolving = Pick<PolicyPorts, 'canonicalise' | 'volumeProbe' | 'locate'>;
+type Resolving = Pick<PolicyPorts, 'canonicalise' | 'volumeProbe' | 'locate'> &
+  Partial<Pick<PolicyPorts, 'readEntry' | 'readHead' | 'isSearchable' | 'gitlinks' | 'configPrograms'>>;
 
 const oncePerPath = <T>(read: (absolute: string) => Awaitable<T>): ((absolute: string) => Promise<T>) => {
   const answers = new Map<string, Promise<T>>();
@@ -71,4 +72,9 @@ export const createDecisionResolver = <T extends Resolving>(base: T): T => ({
   canonicalise: oncePerPath(base.canonicalise),
   volumeProbe: oncePerPath(base.volumeProbe),
   locate: oncePerPath(base.locate),
+  ...(base.readEntry === undefined ? {} : { readEntry: oncePerPath(base.readEntry) }),
+  ...(base.readHead === undefined ? {} : { readHead: oncePerPath(base.readHead) }),
+  ...(base.isSearchable === undefined ? {} : { isSearchable: oncePerPath(base.isSearchable) }),
+  ...(base.gitlinks === undefined ? {} : { gitlinks: oncePerPath(base.gitlinks) }),
+  ...(base.configPrograms === undefined ? {} : { configPrograms: oncePerPath(base.configPrograms) }),
 });
