@@ -8,12 +8,16 @@ MomongaCode compiles Z3 to WebAssembly inside the binary and checks permission r
 
 ### Offline verification of external settings files
 
-You do not need an API key, a configured model, or a running daemon to verify permission rules. Run `momonga policy verify --file` against any MomongaCode or Claude Code `settings.json`, or an OpenCode `opencode.json` / `opencode.jsonc`:
+You do not need an API key, a configured model, or a running daemon to verify permission rules. Inside `momonga`, run `/policy verify --file` (or `momonga policy verify --file` from the shell for scripts and CI) against any MomongaCode or Claude Code `settings.json`, or an OpenCode `opencode.json` / `opencode.jsonc`:
 
 ```sh
+# Inside momonga:
+/policy verify --file .claude/settings.json
+/policy verify --file ~/.claude/settings.json --file .claude/settings.local.json
+/policy verify --file opencode.jsonc --format opencode-json
+
+# Or from the shell for scripts and CI:
 momonga policy verify --file .claude/settings.json
-momonga policy verify --file ~/.claude/settings.json --file .claude/settings.local.json
-momonga policy verify --file opencode.jsonc --format opencode-json
 ```
 
 - **Auto-detection and merging.** `--format auto` (the default) detects `settings-json` (`permissions`) or `opencode-json` (`permission`). Repeating `--file` merges layers in order while keeping each rule's source file.
@@ -55,9 +59,13 @@ Core daemon, model routing, supervisor, memory, and sandbox protocols are specif
 
 ## 3. Live OS sandbox check
 
-Run `momonga sandbox check` to verify the operating-system sandbox and egress proxy on the current machine inside an isolated temporary workspace (never touching real credentials or `~/.momonga`):
+Run `/sandbox check` in an interactive `momonga` session (or `momonga sandbox check` / `momonga sandbox check --json` from the shell) to verify the operating-system sandbox and egress proxy on the current machine inside an isolated temporary workspace (never touching real credentials or `~/.momonga`):
 
 ```sh
+# Inside momonga:
+/sandbox check
+
+# Or from the shell for scripts and CI:
 momonga sandbox check
 momonga sandbox check --json
 ```

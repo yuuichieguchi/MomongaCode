@@ -6,15 +6,18 @@ MomongaCode is a coding agent for the terminal with a **built-in Z3 SMT solver**
 
 ## Try it in 30 seconds (no API key required)
 
-Verify your existing permission rules with Z3—including Claude Code `.claude/settings.json` and OpenCode `opencode.json`—or prove your OS sandbox boundaries live on this host without configuring a model or starting a daemon:
+Open `momonga` in any folder and run Z3 permission proofs—including Claude Code `.claude/settings.json` and OpenCode `opencode.json`—or prove your OS sandbox boundaries live on this host right inside the terminal UI without configuring a model:
 
 ```sh
-# Formally prove permission rules offline with Z3 (finds counterexamples + replays them)
-momonga policy verify --file .claude/settings.json
-momonga policy verify --file opencode.jsonc --format opencode-json
+momonga
+```
 
-# Probe 5 live OS sandbox & egress-proxy boundaries in a throwaway workspace
-momonga sandbox check
+Inside the terminal UI:
+
+```text
+/policy verify --file .claude/settings.json
+/policy verify --file opencode.jsonc --format opencode-json
+/sandbox check
 ```
 
 ## Installation
@@ -35,9 +38,9 @@ Open an interactive session in a repository with `momonga`, or run a one-shot pr
 
 ## Why MomongaCode?
 
-- **Formal Verification & Verifiable Isolation.** Built-in Z3 SMT proofs (`/policy verify` / `momonga policy verify`, including offline `--file` checks for external settings, VIGIL skill/trace contracts, and SkillGuard taint-to-sink reachability), `44` TLA+ specs (`579` configurations, `284,320,150` distinct states), live OS sandbox probes (`momonga sandbox check`), pre-execution VIGIL trace-contract enforcement and SkillGuard dynamic confinement (`/skills inspect` / `momonga skill inspect`), HMAC-chained execution ledgers (`/trace verify` / `momonga trace verify`) and memory authority seals (`/memory verify` / `momonga memory verify`), Seatbelt/bwrap isolation, MXC isolation for the `PowerShell` tool on Windows, an SNI-verifying egress proxy, choice-only judging models (`system-one`), and post-turn completion conditions.
-- **Adaptive Agent Memory & Context Orchestration.** Taint-tracked, HMAC-sealed memories keep untrusted ingestions out of automatic review (`/memory verify` / `momonga memory verify`), decay automatically, check freshness against bound files and commits, and use budgeted prompts with grounded compaction checks to keep long sessions accurate.
-- **Agent Token Efficiency Engineering.** Prompt cache prefix stability, tool deferral, concise tool descriptions, output formatters, loop guidance, and observed capacity checks are on by default and measurable with `momonga eval`, or inspected live in the terminal UI with `/inspect` (`Ctrl+X i`) and from the shell with `momonga inspect --cache-diff` (wire-level prompt-cache prefix diffs).
+- **Formal Verification & Verifiable Isolation.** Built-in Z3 SMT proofs (`/policy verify`, including offline `--file` checks for external settings, VIGIL skill/trace contracts, and SkillGuard taint-to-sink reachability), `44` TLA+ specs (`579` configurations, `284,320,150` distinct states), live OS sandbox probes (`/sandbox check`), pre-execution VIGIL trace-contract enforcement and SkillGuard dynamic confinement (`/skills inspect`), HMAC-chained execution ledgers (`/trace verify`) and memory authority seals (`/memory verify`), Seatbelt/bwrap isolation, MXC isolation for the `PowerShell` tool on Windows, an SNI-verifying egress proxy, choice-only judging models (`system-one`), and post-turn completion conditions.
+- **Adaptive Agent Memory & Context Orchestration.** Taint-tracked, HMAC-sealed memories keep untrusted ingestions out of automatic review (`/memory verify`), decay automatically, check freshness against bound files and commits, and use budgeted prompts with grounded compaction checks to keep long sessions accurate.
+- **Agent Token Efficiency Engineering.** Prompt cache prefix stability, tool deferral, concise tool descriptions, output formatters, loop guidance, and observed capacity checks are on by default and measurable with `momonga eval`, or inspected live in the terminal UI with `/inspect` (`Ctrl+X i`) (wire-level prompt-cache prefix diffs).
 - **Capability-Aware System Prompt Architecture.** Deterministic, capability-driven prompts adapt to each server and model without model-name branches.
 - **Output Clarity Engineering.** Switch response density with `/style` or revise technical answers and files against the codebase with `/polish`.
 

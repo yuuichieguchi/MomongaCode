@@ -99,6 +99,27 @@ describe('the generated reference', () => {
     expect(written.length).toBeGreaterThan(20);
     expect(written.filter((name) => !names.slashCommands.has(name))).toEqual([]);
   });
+
+  it('every user-facing CLI top-level command has a matching TUI slash command unless explicitly CLI-only', async () => {
+    const names = await referenceNames();
+    const cliOnlyOrAliased = new Set([
+      'acp',
+      'approve',
+      'attach',
+      'cancel',
+      'daemon',
+      'elicit',
+      'eval',
+      'models',
+      'project-check',
+      'secret',
+      'trust',
+      'update',
+    ]);
+    const topLevel = [...new Set([...names.commands].map((command) => command.split(' ')[0] ?? '').filter((name) => name !== ''))].sort();
+    const missingSlash = topLevel.filter((name) => !names.slashCommands.has(name) && !cliOnlyOrAliased.has(name));
+    expect(missingSlash).toEqual([]);
+  });
 });
 
 describe('the slash commands of the reference', () => {

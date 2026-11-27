@@ -77,6 +77,7 @@ describe('slashMenuEntries after a space', () => {
       ['/auth ', '/auth status'],
       ['/mcp ', '/mcp list'],
       ['/policy ', '/policy verify'],
+      ['/sandbox ', '/sandbox check'],
       ['/gateway ', '/gateway probe'],
       ['/auto-mode ', '/auto-mode check'],
       ['/memory ', '/memory list'],

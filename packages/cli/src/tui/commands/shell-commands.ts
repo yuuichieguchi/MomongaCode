@@ -51,9 +51,30 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
       },
     ],
   },
-  { name: 'policy', usage: 'verify [--json] [--mode <mode>] [--secret <path>] [--mandate <name>]', description: 'check the permission rules of this folder', subcommands: [
-      { name: 'verify', usage: '[--json] [--mode <mode>] [--secret <path>] [--mandate <name>]', description: 'prove deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement' },
-    ] },
+  {
+    name: 'policy',
+    usage: 'verify [--json] [--mode <mode>] [--secret <path>] [--mandate <name>] [--file <path>] [--format <format>]',
+    description: 'check the permission rules of this folder or standalone settings files',
+    subcommands: [
+      {
+        name: 'verify',
+        usage: '[--json] [--mode <mode>] [--secret <path>] [--mandate <name>] [--file <path>] [--format <format>]',
+        description: 'prove deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement',
+      },
+    ],
+  },
+  {
+    name: 'sandbox',
+    usage: 'check [--json]',
+    description: 'check the operating-system sandbox boundaries on this host',
+    subcommands: [
+      {
+        name: 'check',
+        usage: '[--json]',
+        description: 'run live boundary checks inside the operating-system sandbox without a model or daemon',
+      },
+    ],
+  },
   { name: 'gateway', usage: 'probe <model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model and record the result for the gateway', subcommands: [{ name: 'probe', usage: '<model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model of a managed server, an OpenAI-compatible server or an Ollama server and record what it supports' }] },
 ];
 

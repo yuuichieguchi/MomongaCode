@@ -29,6 +29,7 @@ const spies = vi.hoisted(() => ({
   contextImprove: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   guidelineList: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   policyVerify: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  sandboxCheck: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   probeModel: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
 }));
 
@@ -42,6 +43,7 @@ vi.mock('../src/commands/rule.ts', async (original) => ({ ...(await original<obj
 vi.mock('../src/commands/skill.ts', async (original) => ({ ...(await original<object>()), skillInspect: spies.skillInspect }));
 vi.mock('../src/commands/context.ts', async (original) => ({ ...(await original<object>()), contextImprove: spies.contextImprove, guidelineList: spies.guidelineList }));
 vi.mock('../src/commands/policy.ts', async (original) => ({ ...(await original<object>()), policyVerify: spies.policyVerify }));
+vi.mock('../src/commands/sandbox.ts', async (original) => ({ ...(await original<object>()), sandboxCheck: spies.sandboxCheck }));
 vi.mock('../src/commands/gateway.ts', async (original) => ({ ...(await original<object>()), probeModel: spies.probeModel }));
 
 vi.mock('../src/paths.ts', () => ({ pathsOf: async () => ({}) }));
@@ -121,11 +123,14 @@ const CASES: readonly Case[] = [
   { line: '/context improve --dataset d.json --model a --token-cap 5 --outcome o.json --yes', spy: 'contextImprove', args: [expect.objectContaining({ dataset: 'd.json', model: 'a', tokenCap: 5, outcome: 'o.json', yes: true })], background: true },
   { line: '/context guideline list', spy: 'guidelineList', args: [], background: true },
   { line: '/policy verify --json', spy: 'policyVerify', args: [expect.objectContaining({ json: true })], background: true },
+  { line: '/policy verify --file .claude/settings.json --format settings-json', spy: 'policyVerify', args: [expect.objectContaining({ files: ['.claude/settings.json'], format: 'settings-json' })], background: true },
+  { line: '/sandbox check', spy: 'sandboxCheck', args: [false], background: true, from: 1 },
+  { line: '/sandbox check --json', spy: 'sandboxCheck', args: [true], background: true, from: 1 },
   { line: '/gateway probe fm --samples 2', spy: 'probeModel', args: ['fm', expect.objectContaining({ samples: 2 })], background: true },
 ];
 
 describe('the shell commands that have a slash form', () => {
-  it.each([...new Set(['cost', 'status', 'jobs', 'trace', 'mcp', 'memory', 'rule', 'context', 'policy', 'gateway'])])('/%s is a default slash command with a description and a usage', (name) => {
+  it.each([...new Set(['cost', 'status', 'jobs', 'trace', 'mcp', 'memory', 'rule', 'context', 'policy', 'sandbox', 'gateway'])])('/%s is a default slash command with a description and a usage', (name) => {
     const command = DEFAULT_SLASH_COMMANDS.find((entry) => entry.name === name);
     expect(command?.description).toBeTruthy();
     expect(createSlashRegistry(DEFAULT_SLASH_COMMANDS).find(name)).toBeDefined();
