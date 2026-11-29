@@ -1,5 +1,6 @@
 import type { EntryIo } from '@momonga/foundation';
 import type { Command } from 'commander';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 import { freshHome } from './fresh-home.ts';
 import type { DaemonEntries } from '../src/daemon/entries.ts';
 import type { CliPorts } from '../src/ports.ts';
@@ -17,7 +18,7 @@ export const rootProgram = (): { program: Command; received: Record<string, read
     return 0;
   };
   const entries: DaemonEntries = { supervise: entryFor('supervise'), gateway: entryFor('gateway'), runtime: entryFor('runtime') };
-  const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: undefined, stdin: { isTerminal: true, bytes: async function* () {} } } as unknown as CliPorts;
+  const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: undefined, stdin: { isTerminal: true, bytes: async function* () {} }, stderr: { write: () => true }, handover: fakeHandoverHost() } as unknown as CliPorts;
   const program = buildProgram({
     ports,
     entries,

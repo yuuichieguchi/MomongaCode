@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { CommanderError } from 'commander';
+import { Command, CommanderError } from 'commander';
 import { messageOf } from '@momonga/protocol';
 import { DASH_DASH, splitAtRootDashDash } from '../src/root-dashdash.ts';
 import { parseRootProgram } from '../src/program.ts';
@@ -77,22 +77,34 @@ const ROOT_SHORTS_AND_VALUES = [
 
 type Walk = { kind: 'terminated' } | { kind: 'not_terminated' };
 
-const commanderWalkOf = (argv: readonly string[]): Walk => {
-  const { program } = rootProgram();
-  let dashDashTaken = false;
-  const events: unknown = program;
+type ReferenceWalker = { readonly command: Command; dashDashTaken: boolean };
+
+const referenceWalkerOf = (): ReferenceWalker => {
+  const command = new Command().exitOverride().configureOutput({ writeOut: () => undefined, writeErr: () => undefined });
+  const walker: ReferenceWalker = { command, dashDashTaken: false };
+  const events: unknown = command;
   if (!(events instanceof EventEmitter)) throw new Error('this version of commander has no event emitter under its Command');
-  for (const option of program.options) {
+  for (const option of rootProgram().program.options) {
+    command.addOption(option);
     const event = `option:${option.name()}`;
     events.removeAllListeners(event);
-    program.on(event, (value: unknown) => {
-      if (value === DASH_DASH) dashDashTaken = true;
+    command.on(event, (value: unknown) => {
+      if (value === DASH_DASH) walker.dashDashTaken = true;
     });
   }
+  return walker;
+};
+
+let referenceWalker: ReferenceWalker | undefined;
+
+const commanderWalkOf = (argv: readonly string[]): Walk => {
+  referenceWalker ??= referenceWalkerOf();
+  const walker = referenceWalker;
+  walker.dashDashTaken = false;
   const at = argv.indexOf(DASH_DASH);
   try {
-    const { operands, unknown } = program.parseOptions([...argv]);
-    const terminated = !dashDashTaken && unknown.length === 0 && operands.length === argv.length - at - 1 && operands.every((word, index) => word === argv[at + 1 + index]);
+    const { operands, unknown } = walker.command.parseOptions([...argv]);
+    const terminated = !walker.dashDashTaken && unknown.length === 0 && operands.length === argv.length - at - 1 && operands.every((word, index) => word === argv[at + 1 + index]);
     return terminated ? { kind: 'terminated' } : { kind: 'not_terminated' };
   } catch {
     return { kind: 'not_terminated' };
