@@ -12,6 +12,7 @@ import { GITHUB_ENDPOINTS } from '../src/update/source.ts';
 import { runView } from './fake-backend.ts';
 import { textDelta, watchedRun } from './headless-fakes.ts';
 import { NO_HELPER } from './no-helper.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const followed = vi.hoisted(() => ({ client: undefined as RuntimeClient | undefined }));
 
@@ -45,6 +46,7 @@ describe('a headless run started from piped standard input that hands over', () 
         parsed: { kind: 'record', record: { format: HANDOVER_FORMAT, fromVersion: '1.2.3', toVersion: '1.2.4', session: 'session-1', lastSeq: { 'run-1': 0 }, kind: 'headless', runId: 'run-1', output: 'text', verbose: false } },
         terminal: undefined,
       },
+      mover: fakeHandoverHost().mover,
       removeRecord: (file: string) => void removed.push(file),
       relaunchResuming: async (sessionId: string) => {
         relaunchedResuming.push(sessionId);

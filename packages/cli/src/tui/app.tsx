@@ -345,7 +345,7 @@ export function App(props: AppProps) {
   const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
   const initialPromptSent = useRef(false);
-  const exiting = useRef(false);
+  const exitDecided = useRef<Promise<void> | undefined>(undefined);
   const runIdRef = useRef<string | undefined>(undefined);
   const editorRef = useRef<EditorState>(editor);
   const attachmentsRef = useRef<readonly Attachment[]>([]);
@@ -483,24 +483,23 @@ export function App(props: AppProps) {
 
   const append = handover.appendLocal;
 
-  const finish = (outcome: TuiOutcome): void => {
-    exiting.current = true;
-    const opened = openedSession.current;
-    onExit(opened?.hasRun === true ? { ...outcome, reopen: opened.id } : outcome);
-    exit();
+  const decideExit = (outcome: TuiOutcome, detach?: 'prompt_input_exit' | 'resume'): Promise<void> => {
+    exitDecided.current ??= (async () => {
+      const decided = detach === undefined ? outcome : await backend.detachClient(detach).then(() => outcome, (error: unknown): TuiOutcome => ({ error: errorOf(error) }));
+      const opened = openedSession.current;
+      onExit(decided.relaunchResuming === undefined && opened?.hasRun === true ? { ...decided, reopen: opened.id } : decided);
+      exit();
+    })();
+    return exitDecided.current;
   };
 
-  const relaunchResuming = async (sessionId: string): Promise<void> => {
-    exiting.current = true;
-    await backend.detachClient('resume');
-    onExit({ relaunchResuming: sessionId });
-    exit();
-  };
+  const exiting = (): boolean => exitDecided.current !== undefined;
 
-  const leaveFromPrompt = (): void => {
-    exiting.current = true;
-    backend.detachClient('prompt_input_exit').then(() => finish({}), fail);
-  };
+  const finish = (outcome: TuiOutcome): void => void decideExit(outcome);
+
+  const relaunchResuming = (sessionId: string): Promise<void> => decideExit({ relaunchResuming: sessionId }, 'resume');
+
+  const leaveFromPrompt = (): void => void decideExit({}, 'prompt_input_exit');
 
   const attachClient = (source: 'startup' | 'resume' | 'clear'): Promise<void> => backend.attachClient(source);
 
@@ -1054,7 +1053,7 @@ export function App(props: AppProps) {
       }
       await connectAtLaunch();
     } catch (error) {
-      if (!exiting.current) fail(error);
+      fail(error);
     }
   });
 
@@ -1225,10 +1224,10 @@ export function App(props: AppProps) {
       for (const record of await backend.userInput.pendingShell()) showShellRecord(store, record, now());
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       endReading();
-      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
   };
 
@@ -1371,7 +1370,7 @@ export function App(props: AppProps) {
       await watchQueuedRuns(ended);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       runIdRef.current = undefined;
       setReconnectingSince(undefined);
@@ -1469,14 +1468,14 @@ export function App(props: AppProps) {
       await watchQueuedRuns(started.id);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       promptNotes.current = [];
       runIdRef.current = undefined;
       setReconnectingSince(undefined);
       runLeft(store);
       setBusyState(false);
-      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
   };
 
@@ -1726,7 +1725,7 @@ export function App(props: AppProps) {
     }
     externalWakeRunning.current = true;
     try {
-      while (!exiting.current && !busyRef.current && !readingRef.current && !switchingRef.current) {
+      while (!exiting() && !busyRef.current && !readingRef.current && !switchingRef.current) {
         externalWakePending.current = false;
         const runs = await backend.runs();
         const unseen = runs.find((run) => run.parentRunId === null && !seenRootRuns.current.has(run.id));
@@ -1738,7 +1737,7 @@ export function App(props: AppProps) {
         await runStarted(() => ({ start: async () => unseen, resubmit: undefined }));
       }
     } catch (error) {
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       externalWakeRunning.current = false;
     }

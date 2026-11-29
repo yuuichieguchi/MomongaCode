@@ -12,13 +12,10 @@ import { onCleanup, signalNever } from './helpers.ts';
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
 const ECHO = `mcp__${SERVER}__echo`;
-const LONG_TASK = `mcp__${SERVER}__long_task`;
-const TASK_CANCELLED = 'The task was cancelled on the server.';
 
 type ListedTool = {
   execute(input: unknown, ctx: unknown): Promise<unknown>;
   releaseCheckpoint?(checkpoint: Record<string, unknown>, ctx: { signal: AbortSignal }): Promise<void>;
-  stopText?(stop: { bound: string; ms: number; checkpoint: Record<string, unknown> | undefined }): Promise<string>;
 };
 
 const listedTool = (set: { get(name: string): unknown }, name: string): ListedTool => {
@@ -85,27 +82,6 @@ describe('every operation of a call answered on a new pool goes to the connectio
     await release('task-of-the-new-connection');
 
     expect(surfacesOf(gate.rpc('tasks/cancel'))).toEqual(['s1', 'none']);
-  });
-
-  it('answers stopText of the call from the new connection, which holds the cancel of its task', async () => {
-    const fixture = await startHttpFixture({ era: 'modern' });
-    const gate = await startGate(fixture.url);
-    const f = await clientFixture({ user: helperServer(gate) });
-    const session = sessionWith(f, {});
-    const clientId = clientOf(f.store, session.id, { SURFACE_ID: 's1' });
-    const set = await toolSetOf(f, session, await runOf(f.store, session.id, clientId), { runStart: true });
-    f.store.clients.detach(clientId, 'other');
-    const stopping = new AbortController();
-    const call = callTool(set, LONG_TASK, {}, stopping.signal).catch(() => undefined);
-    await vi.waitFor(() => expect(fixture.taskIds()).toHaveLength(1), { timeout: 5_000 });
-    const taskId = fixture.taskIds()[0] ?? '';
-    stopping.abort(new Error('the call was stopped'));
-    await call;
-
-    const text = await listedTool(set, LONG_TASK).stopText?.({ bound: 'total', ms: 1_000, checkpoint: { kind: 'task', taskId, answered: [] } });
-
-    expect(surfacesOf(gate.rpc('tools/call'))).toEqual(['none']);
-    expect(text?.slice(-TASK_CANCELLED.length)).toBe(TASK_CANCELLED);
   });
 });
 

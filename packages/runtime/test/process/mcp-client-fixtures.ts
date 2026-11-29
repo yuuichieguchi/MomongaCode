@@ -163,7 +163,7 @@ export const gatedFixture = async () => {
   return { fixture, gate: await startGate(fixture.url) };
 };
 
-const callContext = (signal: AbortSignal) => ({ signal, checkpoint: () => undefined, reportProgress: () => undefined });
+export const callContext = (signal: AbortSignal) => ({ signal, checkpoint: () => undefined, reportProgress: () => undefined });
 
 export const callTool = async (set: { get(name: string): unknown }, name: string, input: Record<string, unknown>, signal: AbortSignal = signalNever()): Promise<unknown> => {
   const tool = set.get(name) as { execute(input: unknown, ctx: unknown): Promise<unknown> } | undefined;

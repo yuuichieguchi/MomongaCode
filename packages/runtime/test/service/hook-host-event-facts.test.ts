@@ -163,7 +163,7 @@ describe('§6.5 rows the service writes itself carry shellFolderOf(the session) 
 const GOOD_ENVIRONMENT = { env: { PATH: '/usr/bin' }, projectDir: '/work/a', sandboxPolicy: { kind: 'test-policy' }, sandboxKind: 'seatbelt' as const, sandboxNetwork: 'deny' as const };
 
 describe('§6.5 a stored permission mode this version does not know', () => {
-  it('ends the row as a spawn error naming the permission mode, and the next queue row runs', async () => {
+  it('leaves the row waiting as stored, records nothing for it, and the next queue row runs', async () => {
     const h = hostHarness();
     const session = newSession(h.store);
     const [written] = h.store.hookHost.write(session.id, [row({ kind: 'queue', command: 'future.sh', cwd: SUB }), row({ kind: 'queue', command: 'next.sh' })]).written;
@@ -175,11 +175,8 @@ describe('§6.5 a stored permission mode this version does not know', () => {
     await settle();
     await h.tick();
     expect(h.errors).toEqual([]);
-    const executions = hookRecords(h.records).map((entry) => entry.execution);
-    expect(executions.map((execution) => ({ command: execution.command, outcome: execution.outcome }))).toEqual([{ command: 'future.sh', outcome: 'error' }]);
-    expect(executions[0]?.message?.startsWith('the hook could not start: ')).toBe(true);
-    expect(executions[0]?.message).toMatch(/permission mode/);
-    expect(h.store.hookHost.get(written!.id)?.status).not.toBe('running');
+    expect(hookRecords(h.records).map((entry) => entry.execution.command)).not.toContain('future.sh');
+    expect(h.store.hookHost.get(written!.id)?.status).toBe('waiting');
     expect(h.runner.commands()).toEqual(['next.sh']);
   });
 });

@@ -130,7 +130,7 @@ describe('§6.5 a host row keeps the cwd and permission_mode of its event', () =
     db.close();
     expect(store.hookHost.get(written!.id)?.permissionMode).toBe(UNKNOWN_VALUE);
     expect(store.hookHost.rowsOf(session.id).map((stored) => stored.permissionMode)).toEqual([UNKNOWN_VALUE]);
-    expect(store.hookHost.startable(1).map((stored) => [stored.command, stored.permissionMode])).toEqual([['future.sh', UNKNOWN_VALUE]]);
+    expect(store.hookHost.startable(1)).toEqual([]);
   });
 
   it('refuses the same unknown permission mode as corruption in a database that is not newer', () => {

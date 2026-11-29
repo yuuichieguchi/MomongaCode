@@ -23,7 +23,7 @@ export const acpDiagnosticText = (message: string): string => `${escapedLines([`
 
 export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: AbortSignal): Promise<number> => {
   if (ports.acpStdio === undefined) throw new Error('this build has no standard streams to speak the Agent Client Protocol on');
-  const adoption = adoptionOf(ports.handover?.started, ['acp']);
+  const adoption = adoptionOf(ports.handover.started, ['acp']);
   if (adoption.kind === 'refused') return refuseStart({ stderr: ports.stderr }, adoption);
   const stdio = ports.acpStdio();
   const onNewer = newerListenerOf(ports);
@@ -49,7 +49,7 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
     },
     canonicalCwd: (cwd) => hostPaths(interrupt).canonicalPath(cwd),
     daemonReady: async () => {
-      await ensureSessionDaemon(ports, paths, { signal: interrupt, ...(onNewer === undefined ? {} : { onNewer }) });
+      await ensureSessionDaemon(ports, paths, { signal: interrupt, onNewer });
     },
     retryAfterRestore: (operation, signal) =>
       retryAfterRestore(
@@ -98,10 +98,10 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
   const carried = carriedStream(stdio, adoption.kind === 'record' ? Buffer.from(adoption.record.input, 'base64') : new Uint8Array());
   if (adoption.kind === 'record') carried.hold('adoption');
   const connection = bridge.app.connect(adoption.kind === 'record' ? withReplayedInitialize(carried.stream, adoption.record.initialize) : carried.stream);
-  const mover = ports.handover?.mover;
+  const { mover } = ports.handover;
   let named: string | undefined;
   const recordName = (): string => (named ??= `acp-${ports.clock.now()}`);
-  const detach = mover?.attach({
+  const detach = mover.attach({
     surface: 'acp',
     kept: () => {
       const state = bridge.snapshot();
@@ -123,11 +123,11 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
       await clientRecords.announceMoveAll();
     },
   });
-  bridge.onActivity(() => void mover?.check());
-  carried.onIdle(() => void mover?.check());
+  bridge.onActivity(() => void mover.check());
+  carried.onIdle(() => void mover.check());
   if (adoption.kind === 'record') {
     await bridge.adopt(adoption.record);
-    ports.handover?.removeRecord(adoption.file);
+    ports.handover.removeRecord(adoption.file);
     carried.release('adoption');
   }
   const closeOnInterrupt = (): void => connection.close();
@@ -137,7 +137,7 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
     await connection.closed;
   } finally {
     interrupt.removeEventListener('abort', closeOnInterrupt);
-    detach?.();
+    detach();
     await bridge.released();
     recordsLife.abort();
     await Promise.all([runtime.close(), gateway.close()]);

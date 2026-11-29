@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { EXIT_WAITING_FOR_APPROVAL } from '@momonga/foundation';
 import type { FakeScriptEntry } from '@momonga/testkit';
 import { runCli, startCli } from './support/cli.ts';
 import type { RunningCli } from './support/cli.ts';
@@ -186,7 +187,7 @@ describe('integration stub: momonga -p', () => {
     expect(notification?.stdin['message']).toBe('MomongaCode needs your permission to use Write');
     expect(recordsTagged(stub, 'PermissionRequest')).toEqual([]);
     expect(recordsTagged(stub, STUB_PERMISSION_STATUS_TAG)).toEqual([]);
-    expect(result.code).not.toBe(0);
+    expect(result.code).toBe(EXIT_WAITING_FOR_APPROVAL);
     expect(fs.existsSync(path.join(home.project, '.git', 'config'))).toBe(false);
   });
 

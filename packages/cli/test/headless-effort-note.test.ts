@@ -11,6 +11,7 @@ import { frameOf } from './acp-harness.ts';
 import { SESSION, capabilitiesOf, runView } from './fake-backend.ts';
 import { heldClientRecord } from './fake-client-record.ts';
 import { virtualClock } from './fake-supervisor.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const typed = vi.hoisted(() => ({ options: [] as Record<string, unknown>[] }));
 
@@ -45,7 +46,7 @@ const headlessWith = async (context: TestContext, effort: ReasoningEffort, reaso
     home,
     cwd: home,
     clock: virtualClock(),
-    random: () => 0.5, process: { pid: 4242 },
+    random: () => 0.5, process: { pid: 4242 }, handover: fakeHandoverHost(),
     stdout: { write: () => true },
     stderr: { write: (text: string) => stderr.push(text) },
   } as unknown as CliPorts;

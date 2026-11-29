@@ -1761,7 +1761,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
         }
         await settleWithin(timers, running, ABORT_SETTLE_LIMIT_MS);
         const interruption = scope.abortReason() === 'timeout' ? 'timeout' : 'cancelled';
-        const interrupted = await settleInterrupted(scope, tool, target.input, key, interruption, {
+        const interrupted = await settleInterrupted(scope, tool, executionCtx, target.input, key, interruption, {
           fit: fitOfCall(batch.reconcileFit, call),
           runId: batch.runId,
           leaseLost: () => batch.leaseLost?.() === true,
@@ -1841,11 +1841,11 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     return { outcome: 'unknown', output: interruptedOutput(tool) };
   };
 
-  const interruptedText = async (tool: AnyTool, reason: AbortReason, stop: { bound: CallStop['bound']; ms: number }, record: ToolIdempotencyRecord, settled: ReconcileResult): Promise<string> => {
+  const interruptedText = async (tool: AnyTool, ctx: ToolContext, reason: AbortReason, stop: { bound: CallStop['bound']; ms: number }, record: ToolIdempotencyRecord, settled: ReconcileResult): Promise<string> => {
     const { stopText } = tool;
     if (reason === 'timeout' && stopText !== undefined) {
       const checkpoint = record.meta['checkpoint'];
-      return stopText.call(tool, { bound: stop.bound, ms: stop.ms, checkpoint: isRecord(checkpoint) ? checkpoint : undefined });
+      return stopText.call(tool, { bound: stop.bound, ms: stop.ms, checkpoint: isRecord(checkpoint) ? checkpoint : undefined, ctx });
     }
     const sentence = reason === 'timeout' ? `${tool.name} timed out after ${stop.ms} ms` : `${tool.name} was cancelled`;
     if (settled.outcome === 'unknown') return hasUnknownEffects(tool) ? `${sentence}. ${UNKNOWN_EFFECTS_NOTICE}` : sentence;
@@ -1855,6 +1855,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
   const settleInterrupted = async (
     scope: CallScope,
     tool: AnyTool,
+    executionCtx: ToolContext,
     input: unknown,
     key: string,
     reason: AbortReason,
@@ -1870,7 +1871,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       throw new ReconcileUndecidedError(tool.name, key, error);
     });
     const status = settled.outcome === 'already_applied' ? 'completed' : 'failed';
-    const output = await interruptedText(tool, reason, scope.stop(), record, settled);
+    const output = await interruptedText(tool, executionCtx, reason, scope.stop(), record, settled);
     return scope.complete(await finalizeResult({ status, output, ...diffFieldsOf(settled) }, tool, limits.fit, limits.runId, limits.formatOutput), settled.outcome, reason);
   };
 

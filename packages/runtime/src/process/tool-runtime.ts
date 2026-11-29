@@ -19,8 +19,6 @@ import {
   sha256Hex,
   layoutProcessInspector,
   systemRandom,
-  HOST_READ_BOUND_MS,
-  operationLimit,
 } from '@momonga/foundation';
 import type { Clock, CredentialSecretStore, HelperSelf, JsonLogger, KernelLockMechanism, LockCapabilityProbe, MomongaPaths, ProcessInspector, Timing, RolePort, RuleEnforcement, SandboxNetworkSetting, SecretStore, SessionScratch } from '@momonga/foundation';
 import { createMcpPool, mcpCredentialDirectory, systemResolver } from '@momonga/mcp';
@@ -29,7 +27,7 @@ import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
 import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
-import type { AnyTool, ChildLaunch, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
+import type { AnyTool, ChildLaunch, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
 import type { RunNotifier } from '../service/notifier.ts';
@@ -346,9 +344,14 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
         };
         const calledAtCall = (server: string, tool: AnyTool): AnyTool => {
           const { releaseCheckpoint, stopText } = tool;
+          const ranBy = new WeakMap<ToolContext, AnyTool>();
           return {
             ...tool,
-            execute: async (input, ctx, prepared) => (await toolAtCall(server, tool, ctx.signal)).execute(input, ctx, prepared),
+            execute: async (input, ctx, prepared) => {
+              const current = await toolAtCall(server, tool, ctx.signal);
+              ranBy.set(ctx, current);
+              return current.execute(input, ctx, prepared);
+            },
             ...(releaseCheckpoint === undefined
               ? {}
               : {
@@ -362,15 +365,9 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
               ? {}
               : {
                   stopText: async (stop) => {
-                    const limit = operationLimit(new AbortController().signal, HOST_READ_BOUND_MS, `the connection of ${tool.name} for its stop text`, timers);
-                    let current: AnyTool;
-                    try {
-                      current = await toolAtCall(server, tool, limit.signal);
-                    } finally {
-                      limit.dispose();
-                    }
-                    if (current.stopText === undefined) throw new Error(`${tool.name} on its current connection has no stopText`);
-                    return current.stopText(stop);
+                    const ran = ranBy.get(stop.ctx) ?? tool;
+                    if (ran.stopText === undefined) throw new Error(`${tool.name} on the connection that ran the call has no stopText`);
+                    return ran.stopText(stop);
                   },
                 }),
           };

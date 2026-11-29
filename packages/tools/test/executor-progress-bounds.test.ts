@@ -49,6 +49,26 @@ describe('G2: a call bounded by an idle window that progress restarts, an overal
     expect(stops).toEqual([]);
   });
 
+  it('asks the stop text of a call with the same context object its execute was given', async () => {
+    const { timers, sleep, harness } = onFakeTimers();
+    const stops: ToolStop[] = [];
+    const given: ToolContext[] = [];
+    const tool = makeTool('Probe', {
+      timeoutMs: 5_000,
+      idleTimeoutMs: 100,
+      stopText: stopTextOf(stops),
+      execute: async (_input, ctx) => {
+        given.push(ctx);
+        await sleep(50);
+        return waitForAbort(ctx);
+      },
+    });
+    await onFakeTime(timers, harness.executor.runBatch(await harness.input(await toolSetOf(tool), [call('c1', 'Probe')])), 5_000, 'the call that stops reporting');
+    expect(given).toHaveLength(1);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.ctx).toBe(given[0]);
+  });
+
   it('ends a call that stops reporting at the idle window, with the stop text of the tool', async () => {
     const { timers, sleep, harness } = onFakeTimers();
     const stops: ToolStop[] = [];
@@ -99,7 +119,7 @@ describe('G2: a call bounded by an idle window that progress restarts, an overal
     });
     const outcomes = await harness.executor.runBatch(await harness.input(await toolSetOf(tool), [call('c1', 'Probe')], { deadlineAt: harness.clock.now() + 80 }));
     expect(outputOf(outcomes[0])).toBe('stopped by deadline after 80 ms');
-    expect(stops).toEqual([{ bound: 'deadline', ms: 80 }]);
+    expect(stops.map(({ bound, ms, checkpoint }) => ({ bound, ms, checkpoint }))).toEqual([{ bound: 'deadline', ms: 80, checkpoint: undefined }]);
   });
 
   it('uses the executor sentence for a run deadline stop only when the tool declares no stop text', async () => {
@@ -166,7 +186,7 @@ describe('the idle window is armed only when callStopOf places the stop at the i
     const tool = makeTool('Probe', { timeoutMs: 400, idleTimeoutMs: 100, stopText: stopTextOf(stops), execute: progressNearTheFixedTerm(harness, 350) });
     const outcomes = await harness.executor.runBatch(await harness.input(await toolSetOf(tool), [call('c1', 'Probe')]));
     expect(outputOf(outcomes[0])).toBe('stopped by total after 400 ms');
-    expect(stops).toEqual([{ bound: 'total', ms: 400 }]);
+    expect(stops.map(({ bound, ms, checkpoint }) => ({ bound, ms, checkpoint }))).toEqual([{ bound: 'total', ms: 400, checkpoint: undefined }]);
   });
 
   it('does not arm the idle window when the run deadline comes before it, so the call ends by the deadline, with the stop text of the tool', async () => {
@@ -175,6 +195,6 @@ describe('the idle window is armed only when callStopOf places the stop at the i
     const tool = makeTool('Probe', { timeoutMs: 5_000, idleTimeoutMs: 100, stopText: stopTextOf(stops), execute: progressNearTheFixedTerm(harness, 350) });
     const outcomes = await harness.executor.runBatch(await harness.input(await toolSetOf(tool), [call('c1', 'Probe')], { deadlineAt: harness.clock.now() + 400 }));
     expect(outputOf(outcomes[0])).toBe('stopped by deadline after 400 ms');
-    expect(stops).toEqual([{ bound: 'deadline', ms: 400 }]);
+    expect(stops.map(({ bound, ms, checkpoint }) => ({ bound, ms, checkpoint }))).toEqual([{ bound: 'deadline', ms: 400, checkpoint: undefined }]);
   });
 });

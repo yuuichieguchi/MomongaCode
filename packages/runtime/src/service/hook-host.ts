@@ -174,7 +174,6 @@ const identityOf = (store: RuntimeStore, row: KnownHostRow): RunHookIdentity | u
 
 const stdinOf = (store: RuntimeStore, row: KnownHostRow, environment: HostToolEnvironment): string => {
   const { permissionMode } = row;
-  if (permissionMode === UNKNOWN_VALUE) throw new Error(`the hook row ${row.id} has a permission mode this version does not know`);
   const identity = identityOf(store, row);
   return JSON.stringify(
     hookStdinOf({ sessionId: row.sessionId, cwd: row.cwd, projectDir: environment.projectDir, permissionMode, ...(identity?.agent === undefined ? {} : { agent: identity.agent }) }, row.event, {

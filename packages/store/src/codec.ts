@@ -4,7 +4,7 @@ import type { SandboxNetworkSetting } from '@momonga/foundation';
 import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES, SESSION_INBOUND_POLICIES, PEER_MESSAGE_DECISIONS } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, OpaqueEvent, RunEvent, RunEventPayload, RunState, SessionEvent, SessionEventPayload, InboxChangeRow, UserShellRecord, SessionInboundPolicy } from '@momonga/protocol';
 import { InheritanceError } from './inherit.ts';
-import { storedHookExecutionOf, warningNoticeOf } from './hook-records.ts';
+import { storedHookExecutionOf, storedNoticeOf } from './hook-records.ts';
 import { DATABASE_NOT_NEWER } from './decode-context.ts';
 import type { DecodeContext } from './decode-context.ts';
 import { hasConsistentSeqs } from './seqs.ts';
@@ -348,7 +348,10 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
     const execution = storedHookExecutionOf(context, 'events', identity, payload);
     return execution === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'hook.completed', ...execution, ...envelope };
   }
-  if (type === 'notice') return { type: 'notice', ...warningNoticeOf('events', identity, payload), ...envelope };
+  if (type === 'notice') {
+    const notice = storedNoticeOf(context, 'events', identity, payload);
+    return notice === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'notice', ...notice, ...envelope };
+  }
   if (type === 'memory.judged') {
     const { memoryId } = payload;
     if (typeof memoryId !== 'string') throw corrupt('events', identity, 'payload_json memoryId must be a string');
@@ -370,10 +373,11 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
   }
   if (type === 'peer.message.resolved') {
     const { messageId, decision } = payload;
-    if (typeof messageId !== 'string' || typeof decision !== 'string' || !(PEER_MESSAGE_DECISIONS as readonly string[]).includes(decision)) {
+    if (typeof messageId !== 'string' || typeof decision !== 'string') {
       throw corrupt('events', identity, 'payload_json of peer.message.resolved must hold messageId and decision');
     }
-    return { type: 'peer.message.resolved', messageId, decision: decision as 'accept' | 'reject', ...envelope };
+    const storedDecision = storedOneOf(context, 'events', identity, 'decision', PEER_MESSAGE_DECISIONS, decision);
+    return storedDecision === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'peer.message.resolved', messageId, decision: storedDecision, ...envelope };
   }
   if (type === 'session.updated') {
     const { name, inbound } = payload;

@@ -1,12 +1,12 @@
 import os from 'node:os';
 import type fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MomongaPaths, ProcessPort } from '@momonga/foundation';
+import type { MomongaPaths } from '@momonga/foundation';
 import { shortTempBase } from '@momonga/foundation';
 import { nodeContextEffects } from '../src/eval/context-effects.ts';
 import { ROOT_PREFIX } from '../src/eval/context-host.ts';
 import { nodeClock, nodeFilesLockedBy } from '../src/node-ports.ts';
-import type { CliClock, CliPorts } from '../src/ports.ts';
+import type { CliClock, CliPorts, CliProcess } from '../src/ports.ts';
 import { setupGenerations } from './generations-harness.ts';
 import { testKernelLock } from '@momonga/testkit';
 
@@ -14,11 +14,14 @@ type Sent = { pid: number; signal: NodeJS.Signals };
 
 const FAKE_PID = 4242;
 
-const fakeProcess = (alive: Set<number>, uid: number | undefined = 501): { sent: Sent[]; port: ProcessPort } => {
+const fakeProcess = (alive: Set<number>, uid: number | undefined = 501): { sent: Sent[]; port: CliProcess } => {
   const sent: Sent[] = [];
   return {
     sent,
     port: {
+      chdir: (folder) => {
+        throw new Error(`the fake process changes no folder, not to ${folder}`);
+      },
       pid: FAKE_PID,
       uid: () => uid,
       runState: null,

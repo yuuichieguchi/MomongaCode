@@ -6,8 +6,7 @@ import { hookRunModeOf, runSessionStart, runStop, runUserPromptSubmit, sandboxNe
 import type { HookDeferral } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import type { Session } from '@momonga/store';
-import type { PermissionRule } from '@momonga/config';
-import { permissionRulesFor } from '../governance/rules.ts';
+import { hookCommandPolicyFor } from './hook-command-policy.ts';
 import type { ToolPolicy } from '../ports.ts';
 import type { ClaimContext, Flow } from './claim-context.ts';
 import { heldSessionOf } from './known.ts';
@@ -116,8 +115,7 @@ export const withSessionCommands = async <T>(ctx: ClaimContext, work: (commands:
   const held = await holdSandbox(ctx.options.tools.sandboxes, ctx.env, ctx.control.signal);
   try {
     const session = sessionOf(ctx);
-    const rules: PermissionRule[] = await permissionRulesFor(ctx.options, session, ctx.control.signal);
-    const policy = await ctx.options.tools.policyFor(session, { env: ctx.env, rules, readableDirectories: ctx.skills.readDirectories, ruleEnforcement: held.ruleEnforcement, signal: ctx.control.signal, discoverGitConfig: true });
+    const policy = await hookCommandPolicyFor(ctx.options, session, { env: ctx.env, readableDirectories: ctx.skills.readDirectories, ruleEnforcement: held.ruleEnforcement, signal: ctx.control.signal });
     return await work({ session, policy, sandbox: held.sandbox, shell: await held.shell() });
   } finally {
     held.done();

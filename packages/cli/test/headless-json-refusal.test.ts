@@ -9,6 +9,7 @@ import type { HeadlessOptions } from '../src/run/headless.ts';
 import { SESSION, capabilitiesOf } from './fake-backend.ts';
 import { heldClientRecord } from './fake-client-record.ts';
 import { virtualClock } from './fake-supervisor.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const fakeClient = {
   skills: async () => ({ skills: [], warnings: [] }),
@@ -25,7 +26,7 @@ const headless = async (context: Parameters<typeof withTempDir>[0], format: Head
   const paths = momongaPaths(home, process.platform, process.env);
   await ensureMomongaDirs(paths);
   const stdout: string[] = [];
-  const ports = { version: '1.0.0', env: { PATH: '/usr/bin' }, home, cwd: home, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, stdout: { write: (text: string) => stdout.push(text) }, stderr: { write: () => undefined } } as unknown as CliPorts;
+  const ports = { version: '1.0.0', env: { PATH: '/usr/bin' }, home, cwd: home, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, handover: fakeHandoverHost(), stdout: { write: (text: string) => stdout.push(text) }, stderr: { write: () => undefined } } as unknown as CliPorts;
   const options = {
     prompt: async () => 'explain the module',
     skill: 'no-such-skill',

@@ -922,6 +922,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
             store,
             tools: toolRuntime.port,
             settings: settingsComposition.settings,
+            skills: skillsPort,
             home: canonicalHome,
             markerDir: paths.markers.tools,
             shellHost,

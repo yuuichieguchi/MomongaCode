@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { UNKNOWN_VALUE } from '@momonga/protocol';
 import { enqueue, harness, newSession, rawDb } from './helpers.ts';
 import { appendForeignRunEvent, appendForeignSessionEvent, recordNewerMigration } from './compat/fixtures.ts';
-import { row } from './client-fixtures.ts';
+import { attach, row } from './client-fixtures.ts';
 
 type Column = 'kind' | 'event' | 'status';
 
@@ -240,5 +240,172 @@ describe('a run-scoped hook.completed event holding a value a newer build wrote'
   it('is a corruption error in a database that is not newer', async () => {
     const { store, run } = await recorded(false);
     expect(() => store.readRunEvents(run.id, 0, 100)).toThrow(/is corrupt: column hookEvent has unexpected value "fromANewerBuild"/);
+  });
+});
+
+type RowColumn = 'kind' | 'event' | 'status' | 'client_state' | 'permission_mode';
+
+const ROW_COLUMNS: readonly RowColumn[] = ['kind', 'event', 'status', 'client_state', 'permission_mode'];
+
+const storedWhole = (dbPath: string, id: string) => rawDb(dbPath).prepare('SELECT * FROM hook_rows WHERE id = ?').get(id);
+
+const makeForeign = (dbPath: string, column: RowColumn, ids: string | readonly string[], newer: boolean): void => {
+  const db = rawDb(dbPath);
+  if (newer) recordNewerMigration(db);
+  db.exec('PRAGMA ignore_check_constraints = ON');
+  for (const id of typeof ids === 'string' ? [ids] : ids) db.prepare(`UPDATE hook_rows SET ${column} = 'fromANewerBuild' WHERE id = ?`).run(id);
+  db.close();
+};
+
+describe('one rule for a hook row a newer build wrote, whichever field it is in', () => {
+  for (const column of ROW_COLUMNS) {
+    it(`a waiting queue row with an unknown ${column} is not startable, not the head, and start leaves it as stored`, () => {
+      const { store, dbPath } = harness({ generation: 1 });
+      const session = newSession(store);
+      const [future, known] = store.hookHost.write(session.id, [row({ kind: 'queue', command: 'future.sh' }), row({ kind: 'queue', command: 'known.sh' })]).written;
+      if (future === undefined || known === undefined) throw new Error('expected two rows');
+      makeForeign(dbPath, column, future.id, true);
+      const before = storedWhole(dbPath, future.id);
+      expect(store.hookHost.startable(1).map((stored) => stored.id)).toEqual([known.id]);
+      expect(store.hookHost.start(future.id, 1)).toEqual({ kind: 'not_runnable' });
+      expect(storedWhole(dbPath, future.id)).toEqual(before);
+      expect(store.hookHost.start(known.id, 1)).toMatchObject({ kind: 'started' });
+    });
+
+    it(`a waiting queue row with an unknown ${column} is not counted toward 256 and never dropped`, () => {
+      const { store, dbPath } = harness({ generation: 1 });
+      const session = newSession(store);
+      const waiting = store.hookHost.write(session.id, Array.from({ length: 256 }, (_, index) => row({ kind: 'queue', command: `w${index}.sh` }))).written;
+      const future = waiting[0];
+      if (future === undefined) throw new Error('expected rows');
+      makeForeign(dbPath, column, future.id, true);
+      const before = storedWhole(dbPath, future.id);
+      expect(store.hookHost.write(session.id, [row({ kind: 'queue', command: 'late1.sh' })]).dropped).toEqual([]);
+      expect(store.hookHost.write(session.id, [row({ kind: 'queue', command: 'late2.sh' })]).dropped.map((dropped) => dropped.row.id)).toEqual([waiting[1]?.id]);
+      expect(storedWhole(dbPath, future.id)).toEqual(before);
+    });
+
+    it(`a row with an unknown ${column} is untouched by a cold start, a gone generation and a closed client`, () => {
+      const { store, dbPath } = harness({ generation: 1 });
+      const session = newSession(store);
+      const client = attach(store, session.id);
+      const [queued, running, wake] = store.hookHost.write(session.id, [row({ kind: 'queue', command: 'q.sh' }), row({ kind: 'event', command: 'r.sh' }), row({ kind: 'wake', clientId: client.clientId })]).written;
+      if (queued === undefined || running === undefined || wake === undefined) throw new Error('expected three rows');
+      expect(store.hookHost.start(running.id, 1)).toMatchObject({ kind: 'started' });
+      makeForeign(dbPath, column, [queued.id, running.id, wake.id], true);
+      const before = [queued.id, running.id, wake.id].map((id) => storedWhole(dbPath, id));
+      store.clients.detach(client.clientId, 'other');
+      store.hookHost.generationGone(1);
+      store.hookHost.coldStart();
+      expect([queued.id, running.id, wake.id].map((id) => storedWhole(dbPath, id))).toEqual(before);
+    });
+
+    it(`a row with an unknown ${column} is a corruption error on a plain read of a database that is not newer`, () => {
+      const { store, dbPath } = harness({ generation: 1 });
+      const session = newSession(store);
+      const [future] = store.hookHost.write(session.id, [row({ kind: 'queue', command: 'future.sh' })]).written;
+      if (future === undefined) throw new Error('expected a row');
+      makeForeign(dbPath, column, future.id, false);
+      expect(() => store.hookHost.get(future.id)).toThrow(new RegExp(`is corrupt: column ${column} has unexpected value "fromANewerBuild"`));
+    });
+  }
+});
+
+describe('an unreached occurrence whose copied client state a newer build wrote', () => {
+  it('keeps queue_dropped = 0 across a cold start', () => {
+    const { store, dbPath } = harness({ generation: 1 });
+    const session = newSession(store);
+    insertOccurrence(dbPath, session.id, 'StopFailure', true, 'fromANewerBuild');
+    store.hookHost.coldStart();
+    expect(rawDb(dbPath).prepare('SELECT reached, queue_dropped FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ reached: 0, queue_dropped: 0 });
+  });
+});
+
+describe('a session-scoped event whose strictly checked field a newer build wrote', () => {
+  const cases = [
+    { name: 'notice level', type: 'notice', payload: { level: 'fromANewerBuild', message: 'm' }, field: 'level' },
+    { name: 'hook.completed outcome', type: 'hook.completed', payload: { hookEvent: 'Notification', command: 'c.sh', outcome: 'fromANewerBuild', durationMs: 1 }, field: 'outcome' },
+    { name: 'hook.completed decision', type: 'hook.completed', payload: { hookEvent: 'Notification', command: 'c.sh', outcome: 'success', decision: 'fromANewerBuild', durationMs: 1 }, field: 'decision' },
+    { name: 'peer.message.resolved decision', type: 'peer.message.resolved', payload: { messageId: 'm1', decision: 'fromANewerBuild' }, field: 'decision' },
+  ] as const;
+
+  const written = (type: string, payload: Record<string, unknown>, newer: boolean) => {
+    const env = harness({ generation: 1 });
+    const session = newSession(env.store);
+    const db = rawDb(env.dbPath);
+    if (newer) recordNewerMigration(db);
+    appendForeignSessionEvent(db, session.id, type, payload);
+    db.close();
+    return { ...env, session };
+  };
+
+  for (const { name, type, payload } of cases) {
+    it(`reads a ${name} it does not know as an event this build does not understand`, () => {
+      const { store, session } = written(type, payload, true);
+      expect(store.readSessionEvents(session.id, 0, 100).filter((event) => event.type === type)).toEqual([]);
+      expect(store.readSessionEventStream(session.id, 0, 100).filter((event) => 'opaque' in event).map((event) => event.type)).toEqual([type]);
+    });
+
+    it(`refuses a ${name} it does not know as corruption in a database that is not newer`, () => {
+      const { store, session } = written(type, payload, false);
+      expect(() => store.readSessionEvents(session.id, 0, 100)).toThrow(/is corrupt/);
+    });
+  }
+});
+
+describe('a hook row or occurrence out of its set in a database that is not newer is corruption wherever the store acts on it', () => {
+  const CORRUPT = /is corrupt: column event has unexpected value "fromANewerBuild"/;
+
+  const corruptRows = () => {
+    const env = harness({ generation: 1 });
+    const session = newSession(env.store);
+    const client = attach(env.store, session.id);
+    const [queued, running, wake] = env.store.hookHost.write(session.id, [row({ kind: 'queue', command: 'q.sh' }), row({ kind: 'event', command: 'r.sh' }), row({ kind: 'wake', clientId: client.clientId })]).written;
+    if (queued === undefined || running === undefined || wake === undefined) throw new Error('expected three rows');
+    expect(env.store.hookHost.start(running.id, 1)).toMatchObject({ kind: 'started' });
+    makeForeign(env.dbPath, 'event', [queued.id, running.id, wake.id], false);
+    return { ...env, session, client };
+  };
+
+  it('startable throws', () => {
+    const { store } = corruptRows();
+    expect(() => store.hookHost.startable(1)).toThrow(CORRUPT);
+  });
+
+  it('a cold start throws', () => {
+    const { store } = corruptRows();
+    expect(() => store.hookHost.coldStart()).toThrow(CORRUPT);
+  });
+
+  it('a gone generation throws', () => {
+    const { store } = corruptRows();
+    expect(() => store.hookHost.generationGone(1)).toThrow(CORRUPT);
+  });
+
+  it('closing the client throws', () => {
+    const { store, client } = corruptRows();
+    expect(() => store.clients.detach(client.clientId, 'other')).toThrow(CORRUPT);
+  });
+
+  it('queue admission throws', () => {
+    const { store, session } = corruptRows();
+    expect(() => store.hookHost.write(session.id, [row({ kind: 'queue', command: 'late.sh' })])).toThrow(CORRUPT);
+  });
+
+  for (const [name, event, clientState] of [['event', 'fromANewerBuild', null], ['client_state', 'StopFailure', 'fromANewerBuild']] as const) {
+    it(`a cold start over an unreached occurrence with an out-of-set ${name} throws and leaves queue_dropped at 0`, () => {
+      const { store, dbPath } = harness({ generation: 1 });
+      const session = newSession(store);
+      insertOccurrence(dbPath, session.id, event, false, clientState);
+      expect(() => store.hookHost.coldStart()).toThrow(new RegExp(`is corrupt: column ${name} has unexpected value "fromANewerBuild"`));
+      expect(rawDb(dbPath).prepare('SELECT queue_dropped FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ queue_dropped: 0 });
+    });
+  }
+
+  it('unreached throws for an occurrence', () => {
+    const { store, dbPath } = harness({ generation: 1 });
+    const session = newSession(store);
+    insertOccurrence(dbPath, session.id, 'fromANewerBuild', false);
+    expect(() => store.hookHost.unreached()).toThrow(CORRUPT);
   });
 });

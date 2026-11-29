@@ -10,19 +10,15 @@ import { SURFACE_OF_KIND } from './texts.ts';
 
 export type StreamMove = { mover: Pick<Mover, 'attach' | 'check'>; kind: 'attach' | 'headless'; recordFile(session: string, clientId?: string): string };
 
-export const newerListenerOf = (ports: Pick<CliPorts, 'handover'>): NewerListener | undefined => {
-  const mover = ports.handover?.mover;
-  if (mover === undefined) return undefined;
+export const newerListenerOf = (ports: Pick<CliPorts, 'handover'>): NewerListener => {
+  const { mover } = ports.handover;
   return async (version, own) => {
     await mover.learned(version, own);
     return mover.standing(version);
   };
 };
 
-export const streamMoveOf = (ports: Pick<CliPorts, 'handover'>, paths: Pick<MomongaPaths, 'run'>, kind: StreamMove['kind']): StreamMove | undefined => {
-  const mover = ports.handover?.mover;
-  return mover === undefined ? undefined : { mover, kind, recordFile: (session, clientId) => recordFileOf(paths, kind, session, clientId) };
-};
+export const streamMoveOf = (ports: Pick<CliPorts, 'handover'>, paths: Pick<MomongaPaths, 'run'>, kind: StreamMove['kind']): StreamMove => ({ mover: ports.handover.mover, kind, recordFile: (session, clientId) => recordFileOf(paths, kind, session, clientId) });
 
 export type StreamFacts = {
   move: StreamMove;

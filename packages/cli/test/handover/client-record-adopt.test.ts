@@ -13,6 +13,7 @@ import { resumeStream, watchRun } from '../../src/run/headless.ts';
 import { INITIALIZE, startAgent } from '../acp-harness.ts';
 import { runView } from '../fake-backend.ts';
 import { virtualClock } from '../fake-supervisor.ts';
+import { fakeHandoverHost } from '../fake-handover-host.ts';
 
 const seen = vi.hoisted(() => ({ log: [] as string[], bodies: [] as Record<string, unknown>[] }));
 
@@ -46,7 +47,7 @@ vi.mock('../../src/run/open-session.ts', async (original) => ({ ...(await origin
 const HEADLESS_RECORD = { format: HANDOVER_FORMAT, fromVersion: '1.2.3', toVersion: '1.2.4', session: 'session-1', lastSeq: { 'run-1': 2 }, kind: 'headless', runId: 'run-1', output: 'text', verbose: false, clientId: 'client-3' } as unknown as StreamRecord;
 
 const portsOf = (home: string, stdout: string[]): CliPorts =>
-  ({ version: '1.2.4', env: { PATH: '/usr/bin' }, home, cwd: home, platform: process.platform, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: () => undefined } }) as unknown as CliPorts;
+  ({ version: '1.2.4', env: { PATH: '/usr/bin' }, home, cwd: home, platform: process.platform, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, handover: fakeHandoverHost(), stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: () => undefined } }) as unknown as CliPorts;
 
 describe('-p across an update move keeps its client record (design §3.3 (e), D18)', () => {
   it('writes the clientId of its record into the record of the move', async (context) => {

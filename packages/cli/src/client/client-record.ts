@@ -40,7 +40,9 @@ export class AttachEndedEarly extends Error {
   }
 }
 
-type Held = { clientId: string; ended: Promise<void>; stop: AbortController };
+type Stream = { clientId: string; ended: Promise<void> };
+
+type Held = { clientId: string; ended: Promise<void>; life: AbortController };
 
 const refusalCodeOf = (error: unknown): string | undefined => (error instanceof RunApiError ? error.code : undefined);
 
@@ -61,29 +63,38 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
     ...extra,
   });
 
-  const attach = async (body: AttachClientRequest): Promise<Held> => {
-    const stop = new AbortController();
-    const stream = client.attachClient(body, { signal: AbortSignal.any([options.signal, stop.signal]) });
+  const attach = async (body: AttachClientRequest, life: AbortSignal): Promise<Stream> => {
+    const stream = client.attachClient(body, { signal: AbortSignal.any([options.signal, life]) });
     const first = await stream.next();
     if (first.done === true) throw new AttachEndedEarly();
-    const ended = (async (): Promise<void> => {
+    const streamEnded = (async (): Promise<void> => {
       for (;;) if ((await stream.next()).done === true) return;
     })();
-    return { clientId: first.value.clientId, ended, stop };
+    return { clientId: first.value.clientId, ended: streamEnded };
   };
 
   const freshSource = (): ClientSource => (kind === 'command' ? 'command' : 'resume');
 
-  const reattach = async (clientId: string): Promise<Held> => {
+  const reattach = async (clientId: string, life: AbortSignal): Promise<Stream> => {
     try {
-      return await attach(bodyOf('reconnect', { clientId }));
+      return await attach(bodyOf('reconnect', { clientId }), life);
     } catch (error) {
       if (!CLIENT_REFUSAL_CODES.has(refusalCodeOf(error))) throw error;
-      return attach(bodyOf(freshSource()));
+      return attach(bodyOf(freshSource()), life);
     }
   };
 
+  const serialized = <T>(work: () => Promise<T>): Promise<T | undefined> => {
+    const run = pending.then(
+      () => (ended ? undefined : work()),
+      () => (ended ? undefined : work()),
+    );
+    pending = run;
+    return run;
+  };
+
   const follow = (current: Held): void => {
+    const signal = AbortSignal.any([options.signal, current.life.signal]);
     void (async (): Promise<void> => {
       const reconnector = createReconnector({
         clock: options.clock,
@@ -91,10 +102,10 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
         reconnectBoundMs: options.reconnectBoundMs,
         boundExceeded: (boundMs, cause) => new ClientStreamLost(boundMs, cause),
         restoreConnection: options.restoreConnection,
-        signal: current.stop.signal,
+        signal,
       });
       let ending: Promise<void> = current.ended;
-      const stopped = (): boolean => current.stop.signal.aborted || options.signal.aborted || held !== current;
+      const stopped = (): boolean => signal.aborted || held !== current;
       for (;;) {
         let failure: unknown;
         let moved = false;
@@ -107,7 +118,7 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
           else throw error;
         }
         if (stopped()) return;
-        if (moved) await options.restoreConnection(current.stop.signal);
+        if (moved) await options.restoreConnection(signal);
         else {
           try {
             await reconnector.reconnect(failure);
@@ -121,19 +132,10 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
         }
         if (stopped()) return;
         try {
-          const next = await reattach(current.clientId);
+          const next = await serialized(() => reattach(current.clientId, current.life.signal));
+          if (next === undefined) return;
           reconnector.delivered();
-          if (stopped()) {
-            next.stop.abort();
-            return;
-          }
-          if (next.clientId !== current.clientId) {
-            current.stop.abort();
-            held = next;
-            follow(next);
-            return;
-          }
-          current.stop = next.stop;
+          current.clientId = next.clientId;
           ending = next.ended;
         } catch (error) {
           ending = Promise.reject(error);
@@ -144,19 +146,18 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
     });
   };
 
-  const take = (next: Held): string => {
+  const take = (life: AbortController, next: Stream): string => {
     const previous = held;
-    held = next;
+    held = { clientId: next.clientId, ended: next.ended, life };
     lost = false;
-    previous?.stop.abort();
-    follow(next);
+    previous?.life.abort();
+    follow(held);
     return next.clientId;
   };
 
-  const serialized = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = pending.then(work, work);
-    pending = run;
-    return run;
+  const attachedAnew = async (attaching: (life: AbortSignal) => Promise<Stream>): Promise<string> => {
+    const life = new AbortController();
+    return take(life, await attaching(life.signal));
   };
 
   const undeliveredDetachClosesByStreamEnd = (): void => undefined;
@@ -164,33 +165,30 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
   const restored = async (): Promise<string | undefined> => {
     const current = held;
     if (current === undefined || !lost) return current?.clientId;
-    return take(await reattach(current.clientId));
+    return attachedAnew((life) => reattach(current.clientId, life));
   };
-
-  const whileHeld = (work: () => Promise<string>): Promise<string | undefined> => (ended ? Promise.resolve(undefined) : serialized(work));
 
   const record: ClientRecord = {
     open: (target) =>
-      whileHeld(async () => {
+      serialized(() => {
         const replaces = held?.clientId;
         sessionId = target.sessionId;
-        return take(await attach(bodyOf(target.source, replaces === undefined ? {} : { replaces })));
+        return attachedAnew((life) => attach(bodyOf(target.source, replaces === undefined ? {} : { replaces }), life));
       }),
     adopt: (target) =>
-      whileHeld(async () => {
+      serialized(() => {
         sessionId = target.sessionId;
-        return take(await reattach(target.clientId));
+        return attachedAnew((life) => reattach(target.clientId, life));
       }),
-    detach: (reason) => {
-      ended = true;
-      return serialized(async () => {
+    detach: (reason) =>
+      serialized(async () => {
+        ended = true;
         const current = held;
         if (current === undefined) return;
         held = undefined;
         await client.detachClient(current.clientId, reason).then(undefined, undeliveredDetachClosesByStreamEnd);
-        current.stop.abort();
-      });
-    },
+        current.life.abort();
+      }),
     announceMove: async () => {
       if (held !== undefined) await client.announceClientMove(held.clientId);
     },
@@ -202,7 +200,7 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
 
   client.clientRecord = {
     ready: () => record.ready(),
-    renew: () => serialized(async () => take(await attach(bodyOf(freshSource())))),
+    renew: () => serialized(() => attachedAnew((life) => attach(bodyOf(freshSource()), life))),
   };
   return record;
 };

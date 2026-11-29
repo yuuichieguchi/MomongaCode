@@ -35,9 +35,9 @@ type StoredRow = HostRow & { clientState: Stored<ClientState> | null; occurrence
 type KnownRow = Omit<StoredRow, 'clientState'> & KnownHostRow & { clientState: ClientState | null };
 
 const knownRowOf = (row: StoredRow): KnownRow | undefined => {
-  const { kind, event, status, clientState } = row;
-  if (kind === UNKNOWN_VALUE || event === UNKNOWN_VALUE || status === UNKNOWN_VALUE || clientState === UNKNOWN_VALUE) return undefined;
-  return { ...row, kind, event, status, clientState };
+  const { kind, event, status, clientState, permissionMode } = row;
+  if (kind === UNKNOWN_VALUE || event === UNKNOWN_VALUE || status === UNKNOWN_VALUE || clientState === UNKNOWN_VALUE || permissionMode === UNKNOWN_VALUE) return undefined;
+  return { ...row, kind, event, status, clientState, permissionMode };
 };
 
 const mustKnowRow = (row: StoredRow): KnownRow => {
@@ -46,9 +46,13 @@ const mustKnowRow = (row: StoredRow): KnownRow => {
   return known;
 };
 
-const KNOWN_EVENTS_SQL = HOOK_EVENTS.map((event) => `'${event}'`).join(', ');
+const sqlSetOf = (values: readonly string[]): string => values.map((value) => `'${value}'`).join(', ');
 
-const KNOWN_CLIENT_STATES_SQL = CLIENT_STATES.map((state) => `'${state}'`).join(', ');
+const KNOWN_CLIENT_STATE_SQL = `(client_state IS NULL OR client_state IN (${sqlSetOf(CLIENT_STATES)}))`;
+
+const KNOWN_ROW_SQL = `(kind IN (${sqlSetOf(HOST_ROW_KINDS)}) AND event IN (${sqlSetOf(HOOK_EVENTS)}) AND status IN (${sqlSetOf(HOST_ROW_STATUSES)}) AND ${KNOWN_CLIENT_STATE_SQL} AND permission_mode IN (${sqlSetOf(PERMISSION_MODES)}))`;
+
+const KNOWN_OCCURRENCE_SQL = `(event IN (${sqlSetOf(HOOK_EVENTS)}) AND ${KNOWN_CLIENT_STATE_SQL})`;
 
 type StoredOccurrence = Occurrence & { reached: boolean; queueDropped: boolean; copy: Copy };
 
@@ -168,10 +172,8 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
   const { db, clock, random, clients, transaction } = deps;
   const decodeRow = (row: Row): StoredRow => decodeStoredRow(deps.decodeContext, row);
   const decodeOccurrence = (row: Row): StoredOccurrence => decodeStoredOccurrence(deps.decodeContext, row);
-  const knownRows = (rows: readonly Row[]): KnownRow[] => rows.map(decodeRow).flatMap((row) => {
-    const known = knownRowOf(row);
-    return known === undefined ? [] : [known];
-  });
+  const knownRows = (rows: readonly Row[]): KnownRow[] => rows.map((row) => mustKnowRow(decodeRow(row)));
+  const knownOccurrences = (rows: readonly Row[]): KnownOccurrence[] => rows.map((row) => knownOccurrenceOf(decodeOccurrence(row)));
   const sql = {
     nextSeq: db.prepare(
       `SELECT MAX(COALESCE((SELECT MAX(seq) FROM ${ROWS} WHERE session_id = :sessionId), 0), COALESCE((SELECT MAX(seq) FROM ${OCCURRENCES} WHERE session_id = :sessionId), 0)) + 1 AS next`,
@@ -184,20 +186,11 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     ),
     row: db.prepare(`SELECT * FROM ${ROWS} WHERE id = :id`),
     rowsOf: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId ORDER BY seq, position`),
-    waiting: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'waiting' ORDER BY session_id, seq, position`),
-    waitingQueue: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'waiting' AND event IN (${KNOWN_EVENTS_SQL}) ORDER BY seq, position`),
-    queueRunning: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'running' AND event IN (${KNOWN_EVENTS_SQL})) AS present`),
     startRow: db.prepare(`UPDATE ${ROWS} SET status = 'running', generation = :generation WHERE id = :id AND status = 'waiting'`),
     releaseRow: db.prepare(`UPDATE ${ROWS} SET status = 'waiting', generation = NULL WHERE id = :id AND status = 'running'`),
     endRow: db.prepare(
       `UPDATE ${ROWS} SET status = :status, generation = NULL, values_json = NULL, client_pid = NULL, client_started_at = NULL WHERE id = :id AND status IN ('waiting', 'running')`,
     ),
-    runningOf: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'running' AND generation = :generation ORDER BY session_id, seq, position`),
-    unfinished: db.prepare(`SELECT * FROM ${ROWS} WHERE status IN ('waiting', 'running') ORDER BY session_id, seq, position`),
-    waitingOfClient: db.prepare(`SELECT * FROM ${ROWS} WHERE client_id = :clientId AND status = 'waiting' AND kind IN ('wake', 'permission') ORDER BY seq, position`),
-    waitingOfApproval: db.prepare(`SELECT * FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status = 'waiting' ORDER BY seq, position`),
-    unfinishedPermission: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status IN ('waiting', 'running')) AS present`),
-    startPending: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE session_id = :sessionId AND event = 'SessionStart' AND kind = 'event' AND status IN ('waiting', 'running')) AS present`),
     claimIdentity: db.prepare('INSERT INTO hook_event_writes (run_id, event, key) VALUES (:runId, :event, :key) ON CONFLICT (run_id, event, key) DO NOTHING'),
     warned: db.prepare('INSERT INTO hook_queue_warnings (session_id, run_id, client_id) VALUES (:sessionId, :runId, :clientId) ON CONFLICT DO NOTHING'),
     insertOccurrence: db.prepare(
@@ -206,21 +199,34 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     ),
     occurrence: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE id = :id`),
     occurrencesOf: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE session_id = :sessionId ORDER BY seq`),
-    unreached: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE reached = 0 AND event IN (${KNOWN_EVENTS_SQL}) AND (client_state IS NULL OR client_state IN (${KNOWN_CLIENT_STATES_SQL})) ORDER BY session_id, seq`),
     reachOccurrence: db.prepare(`UPDATE ${OCCURRENCES} SET reached = 1 WHERE id = :id AND reached = 0`),
-    dropUnreachedQueues: db.prepare(`UPDATE ${OCCURRENCES} SET queue_dropped = 1 WHERE reached = 0 AND queue_dropped = 0 AND event IN (${KNOWN_EVENTS_SQL})`),
     deleteOccurrenceCopy: db.prepare(
       `UPDATE ${OCCURRENCES} SET values_json = NULL, client_pid = NULL, client_started_at = NULL
        WHERE id = :id AND reached = 1
          AND NOT EXISTS (SELECT 1 FROM ${ROWS} r WHERE r.occurrence_id = :id AND r.status IN ('waiting', 'running'))`,
     ),
-    subagentStarted: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${OCCURRENCES} WHERE subject_run_id = :subjectRunId AND event = 'SubagentStart') AS present`),
   };
 
-  const exists = (row: Row | undefined, identity: string): boolean => {
-    if (row === undefined) throw new Error(`an existence query of ${identity} returned no row`);
-    return readerFor(ROWS, identity, row).flag('present');
-  };
+  const actingStatementsOf = (knownRow: string, knownOccurrence: string) => ({
+    waiting: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'waiting' AND ${knownRow} ORDER BY session_id, seq, position`),
+    waitingQueue: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'waiting' AND ${knownRow} ORDER BY seq, position`),
+    queueHead: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'waiting' AND ${knownRow} ORDER BY seq, position LIMIT 1`),
+    queueRunning: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'running' AND ${knownRow} ORDER BY seq, position LIMIT 1`),
+    runningQueues: db.prepare(`SELECT * FROM ${ROWS} WHERE kind = 'queue' AND status = 'running' AND ${knownRow} ORDER BY session_id, seq, position`),
+    runningOf: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'running' AND generation = :generation AND ${knownRow} ORDER BY session_id, seq, position`),
+    unfinished: db.prepare(`SELECT * FROM ${ROWS} WHERE status IN ('waiting', 'running') AND ${knownRow} ORDER BY session_id, seq, position`),
+    waitingOfClient: db.prepare(`SELECT * FROM ${ROWS} WHERE client_id = :clientId AND status = 'waiting' AND kind IN ('wake', 'permission') AND ${knownRow} ORDER BY seq, position`),
+    waitingOfApproval: db.prepare(`SELECT * FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status = 'waiting' AND ${knownRow} ORDER BY seq, position`),
+    unfinishedPermission: db.prepare(`SELECT * FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status IN ('waiting', 'running') AND ${knownRow} ORDER BY seq, position`),
+    startPending: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND event = 'SessionStart' AND kind = 'event' AND status IN ('waiting', 'running') AND ${knownRow} ORDER BY seq, position`),
+    unreached: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE reached = 0 AND ${knownOccurrence} ORDER BY session_id, seq`),
+    undroppedUnreached: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE reached = 0 AND queue_dropped = 0 AND ${knownOccurrence} ORDER BY session_id, seq`),
+    dropUnreachedQueues: db.prepare(`UPDATE ${OCCURRENCES} SET queue_dropped = 1 WHERE reached = 0 AND queue_dropped = 0 AND ${knownOccurrence}`),
+    subagentStarted: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE subject_run_id = :subjectRunId AND event = 'SubagentStart' AND ${knownOccurrence} ORDER BY seq`),
+  });
+  const actingInNewer = actingStatementsOf(KNOWN_ROW_SQL, KNOWN_OCCURRENCE_SQL);
+  const actingInCurrent = actingStatementsOf('TRUE', 'TRUE');
+  const acting = () => (deps.decodeContext.databaseIsNewer() ? actingInNewer : actingInCurrent);
 
   const nextSeq = (sessionId: string): number => {
     const row = sql.nextSeq.get({ sessionId });
@@ -271,7 +277,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
 
   const permissionRowsEnded = (row: StoredRow): boolean => {
     if (row.kind !== 'permission' || row.approvalId === undefined) return false;
-    if (exists(sql.unfinishedPermission.get({ approvalId: row.approvalId }), row.approvalId) || !deps.approvalPending(row.approvalId)) return false;
+    if (knownRows(acting().unfinishedPermission.all({ approvalId: row.approvalId })).length > 0 || !deps.approvalPending(row.approvalId)) return false;
     if (row.runId === null) throw new Error(`the PermissionRequest row ${row.id} names no run`);
     deps.appendToRun(row.runId, [{ type: 'tool.permission.hooks_ended', approvalId: row.approvalId }]);
     return true;
@@ -292,7 +298,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
   };
 
   const admitQueued = (sessionId: string): DroppedHostRow[] => {
-    const waiting = sql.waitingQueue.all({ sessionId }).map(decodeRow);
+    const waiting = knownRows(acting().waitingQueue.all({ sessionId }));
     const { drop } = queueAdmission(waiting.map((row) => row.id));
     const dropped = waiting.find((row) => row.id === drop);
     if (dropped === undefined) return [];
@@ -343,13 +349,22 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     return { written, dropped };
   };
 
-  const isQueueHead = (row: StoredRow): boolean => {
-    if (exists(sql.queueRunning.get({ sessionId: row.sessionId }), row.sessionId)) return false;
-    const head = sql.waitingQueue.get({ sessionId: row.sessionId });
-    return head !== undefined && readerFor(ROWS, row.id, head).string('id') === row.id;
+  type QueueHeads = (row: KnownRow) => boolean;
+
+  const queueHeadsAmong = (waiting: readonly KnownRow[]): QueueHeads => {
+    const running = new Set(knownRows(acting().runningQueues.all()).map((queued) => queued.sessionId));
+    const heads = new Map<string, string>();
+    for (const queued of waiting) if (queued.kind === 'queue' && !heads.has(queued.sessionId)) heads.set(queued.sessionId, queued.id);
+    return (row) => !running.has(row.sessionId) && heads.get(row.sessionId) === row.id;
   };
 
-  const runnable = (row: KnownRow): boolean => row.status === 'waiting' && conditionHolds(row) && (row.kind !== 'queue' || isQueueHead(row));
+  const isQueueHeadOfItsSession: QueueHeads = (row) => {
+    if (knownRows(acting().queueRunning.all({ sessionId: row.sessionId })).length > 0) return false;
+    const [head] = knownRows(acting().queueHead.all({ sessionId: row.sessionId }));
+    return head !== undefined && head.id === row.id;
+  };
+
+  const runnable = (row: KnownRow, isQueueHead: QueueHeads): boolean => row.status === 'waiting' && conditionHolds(row) && (row.kind !== 'queue' || isQueueHead(row));
 
   const mustRunBy = (rowId: string, generation: number): KnownRow => {
     const row = mustKnowRow(mustRow(rowId));
@@ -395,11 +410,15 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
       const found = findRow(rowId);
       return found === undefined ? undefined : publicRow(found);
     },
-    startable: (_generation) => knownRows(sql.waiting.all()).filter(runnable).map(publicKnownRow),
+    startable: (_generation) => {
+      const waiting = knownRows(acting().waiting.all());
+      const isQueueHead = queueHeadsAmong(waiting);
+      return waiting.filter((row) => runnable(row, isQueueHead)).map(publicKnownRow);
+    },
     start: (rowId, generation) =>
       transaction(() => {
         const row = knownRowOf(mustRow(rowId));
-        if (row === undefined || !runnable(row) || Number(sql.startRow.run({ id: rowId, generation }).changes) !== 1) return { kind: 'not_runnable' };
+        if (row === undefined || !runnable(row, isQueueHeadOfItsSession) || Number(sql.startRow.run({ id: rowId, generation }).changes) !== 1) return { kind: 'not_runnable' };
         return { kind: 'started', row: publicKnownRow(mustKnowRow(mustRow(rowId))) };
       }),
     finish: (rowId, generation, _ending) =>
@@ -413,7 +432,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     },
     generationGone: (generation) => {
       transaction(() => {
-        for (const row of knownRows(sql.runningOf.all({ generation }))) {
+        for (const row of knownRows(acting().runningOf.all({ generation }))) {
           if (orphanedRowFate(row.kind) === 'drop') endRow(row, 'dropped');
           else settle(row);
         }
@@ -421,11 +440,12 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     },
     coldStart: () => {
       transaction(() => {
-        for (const row of knownRows(sql.unfinished.all())) {
+        for (const row of knownRows(acting().unfinished.all())) {
           if (row.status !== 'waiting' && row.status !== 'running') continue;
           if (coldStartRowFate(row.kind, row.status) === 'drop') endRow(row, 'dropped');
         }
-        sql.dropUnreachedQueues.run();
+        knownOccurrences(acting().undroppedUnreached.all());
+        acting().dropUnreachedQueues.run();
       });
     },
     conditionHolds: (rowId) => conditionHolds(mustKnowRow(mustRow(rowId))),
@@ -452,7 +472,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
       });
     },
     occurrences: (sessionId) => sql.occurrencesOf.all({ sessionId }).map((row) => publicOccurrence(decodeOccurrence(row))),
-    unreached: () => sql.unreached.all().map((row) => knownOccurrenceOf(decodeOccurrence(row))),
+    unreached: () => knownOccurrences(acting().unreached.all()),
     reach: (occurrenceId, inputs) =>
       transaction(() => {
         const occurrence = findOccurrence(occurrenceId);
@@ -475,10 +495,10 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     store,
     writeRows: (sessionId, inputs) => writeAll(sessionId, inputs, undefined),
     closeConditions: (clientId) => {
-      for (const row of knownRows(sql.waitingOfClient.all({ clientId }))) if (!conditionHolds(row)) endRow(row, 'done');
+      for (const row of knownRows(acting().waitingOfClient.all({ clientId }))) if (!conditionHolds(row)) endRow(row, 'done');
     },
     approvalSettled: (approvalId) => {
-      for (const row of knownRows(sql.waitingOfApproval.all({ approvalId }))) if (!conditionHolds(row)) endRow(row, 'done');
+      for (const row of knownRows(acting().waitingOfApproval.all({ approvalId }))) if (!conditionHolds(row)) endRow(row, 'done');
     },
     writeOccurrence: (input) => {
       const copy = copyOf(input.clientId);
@@ -498,8 +518,8 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
         createdAt: clock.now(),
       });
     },
-    subagentStarted: (subjectRunId) => exists(sql.subagentStarted.get({ subjectRunId }), subjectRunId),
-    startPending: (sessionId) => exists(sql.startPending.get({ sessionId }), sessionId),
+    subagentStarted: (subjectRunId) => knownOccurrences(acting().subagentStarted.all({ subjectRunId })).length > 0,
+    startPending: (sessionId) => knownRows(acting().startPending.all({ sessionId })).length > 0,
   };
 };
 

@@ -38,7 +38,7 @@ import {
   personCapabilityOf,
   endpointScopeOf,
 } from '@momonga/foundation';
-import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, ProcessPort, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
+import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
 import { prebuiltLinuxSocketGuard, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
@@ -46,7 +46,8 @@ import type { RecordFiles } from './handover/host.ts';
 import { HANDOVER_RECORD_MAX_BYTES } from './handover/record.ts';
 import { embeddedMxcExecutorSource } from './sandbox-executables/host.ts';
 import type { MxcExecutorSource } from './sandbox-executables/host.ts';
-import type { AcpInput, CliClock, CliFiles, CliPorts, SelfExecutable, SpawnDetached } from './ports.ts';
+import type { AcpInput, CliClock, CliFiles, CliPorts, CliProcess, SelfExecutable, SpawnDetached } from './ports.ts';
+import { folderExistsIn } from './run/folder-exists.ts';
 import { hostSocketGuardSource } from './socket-guard/host.ts';
 import { verifyPolicyFilesOffline } from './verify/host.ts';
 
@@ -132,7 +133,7 @@ const sleep = async (ms: number, signal?: AbortSignal): Promise<void> => {
 
 export const nodeClock: CliClock = { now: () => systemClock.now(), sleep };
 
-export const nodeProcess: ProcessPort = { pid: process.pid, uid: () => process.getuid?.(), kill: (pid, signal) => void process.kill(pid, signal), runState: hostRunStateOf };
+export const nodeProcess: CliProcess = { chdir: (folder) => process.chdir(folder), pid: process.pid, uid: () => process.getuid?.(), kill: (pid, signal) => void process.kill(pid, signal), runState: hostRunStateOf };
 
 export const nodeHelperHost = (): Omit<HelperHost, 'args'> => ({ env: process.env, stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
 
@@ -359,16 +360,7 @@ export const acpInputOf = (stdin: Readable): AcpInput => {
   };
 };
 
-const isAbsence = (error: unknown): boolean => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
-
-export const folderExistsOnDisk = async (folder: string): Promise<boolean> => {
-  try {
-    return (await fs.stat(folder)).isDirectory();
-  } catch (error) {
-    if (isAbsence(error)) return false;
-    throw error;
-  }
-};
+export const folderExistsOnDisk = folderExistsIn(nodeFiles);
 
 export const processHome = (): string => process.env['HOME'] ?? os.homedir();
 

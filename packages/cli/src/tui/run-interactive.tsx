@@ -62,11 +62,8 @@ const newerCurrentVersion = async (ports: Pick<CliPorts, 'version'>, paths: Momo
 
 type MoveWiring = { port: TuiMovePort; detach(): void; probeNow(): Promise<boolean>; warn(text: string): void };
 
-const NO_MOVE: MoveWiring = { port: { attach: () => () => undefined, check: () => undefined, probe: () => undefined }, detach: () => undefined, probeNow: () => Promise.resolve(false), warn: () => undefined };
-
 const wireMove = (ports: CliPorts, paths: MomongaPaths, terminal: Terminal, layer: TerminalLayer, update: UpdateWiring, report: (error: unknown) => void, client: { clientId(): string | undefined; announceClientMove(): Promise<void> }): MoveWiring => {
-  const mover = ports.handover?.mover;
-  if (mover === undefined) return NO_MOVE;
+  const { mover } = ports.handover;
   let surface: TuiSurface | undefined;
   let released: { terminal: HandoverTerminal; negotiation: NegotiationState } | undefined;
   let activeProbe: Promise<boolean> | undefined;
@@ -160,7 +157,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     ports.stderr.write(`momonga: ${NO_DESCRIPTOR_TEXT}\n`);
     return 1;
   }
-  const adoption = adoptionOf(ports.handover?.started, ['tui']);
+  const adoption = adoptionOf(ports.handover.started, ['tui']);
   if (adoption.kind === 'refused') return refuseStart({ stderr: ports.stderr, terminal: { output: output.port, input: terminal.stdin } }, adoption);
   let updateNoticeCheck: Promise<readonly string[]> | undefined;
   const trackedUpdateSource: NoticeSource = (context) => (updateNoticeCheck ??= updateNoticeSource(update)(context));
@@ -176,16 +173,16 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     check: async (checkOptions, write) => autoModeCheck(await autoModeCheckPortsOf(ports, write, checkOptions.signal), checkOptions),
     status: async (statusOptions, write) => autoModeStatus(await autoModeStatusPortsOf(ports, write, statusOptions.signal), statusOptions),
   };
-  let outcome: TuiOutcome = {};
+  let decided: TuiOutcome | undefined;
   const onExit = (result: TuiOutcome): void => {
-    outcome = result;
+    decided ??= result;
   };
   const readStart = (): Promise<TuiStart> => readTuiStart({ env: ports.env, home: paths.home, projectDir: ports.cwd, userFile: paths.settingsFile, signal: ports.interrupt, isTrusted: async () => (await backend.boot()).decision === 'trusted' });
   let firstStart: TuiStart;
   try {
     firstStart = await readStart();
   } catch (error) {
-    if (error instanceof SessionUpdatedError && adoption.kind === 'none' && ports.handover?.relaunch !== undefined) {
+    if (error instanceof SessionUpdatedError && adoption.kind === 'none' && ports.handover.relaunch !== undefined) {
       await backend.close();
       try {
         await ports.handover.relaunch();
@@ -233,10 +230,10 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     onArrival: input.arrived,
     onFailure: (error) => moveFailures.push(error),
   });
-  const adoptedTerminal = adoption.kind === 'record' ? startWithHandoverTerminal(layer, ports.handover?.started?.terminal, adoption.record.neg) : undefined;
+  const adoptedTerminal = adoption.kind === 'record' ? startWithHandoverTerminal(layer, ports.handover.started?.terminal, adoption.record.neg) : undefined;
   if (adoptedTerminal === undefined) layer.start();
   const moving = wireMove(ports, paths, terminal, layer, update, (error) => moveFailures.push(error), backend);
-  const adopted: { adoption?: TuiAdoption } = adoption.kind === 'record' ? { adoption: { record: adoption.record, attached: () => ports.handover?.removeRecord(adoption.file) } } : {};
+  const adopted: { adoption?: TuiAdoption } = adoption.kind === 'record' ? { adoption: { record: adoption.record, attached: () => ports.handover.removeRecord(adoption.file) } } : {};
   const externalEditor = terminalExternalEditor(ports, layer, launchOnTerminal);
   const noColor = noColorAsked(ports.env);
   let closed = false;
@@ -287,6 +284,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   if (moveFailure !== undefined) throw moveFailure;
   await settledWithin(ports.timers, tasks.settle(), ABORT_SETTLE_LIMIT_MS);
   await backend.close();
+  const outcome = decided ?? {};
   if (outcome.relaunchResuming !== undefined) {
     await ports.handover.relaunchResuming(outcome.relaunchResuming, options.rootOptions);
     return 0;

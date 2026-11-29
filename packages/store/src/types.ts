@@ -891,7 +891,7 @@ export type HostRow = Omit<HostRowInput, 'kind' | 'event'> & {
   clientStartedAt: string | null;
 };
 
-export type KnownHostRow = HostRow & { kind: HostRowKind; event: HookEvent; status: HostRowStatus };
+export type KnownHostRow = HostRow & { kind: HostRowKind; event: HookEvent; status: HostRowStatus; permissionMode: PermissionMode };
 
 export type AttachClientRows = { rows?: readonly HostRowInput[]; replacedRows?: readonly HostRowInput[] };
 

@@ -8,6 +8,7 @@ import type { HeadlessOptions } from '../../src/run/headless.ts';
 import { frameOf } from '../acp-harness.ts';
 import { SESSION, capabilitiesOf, runView } from '../fake-backend.ts';
 import { virtualClock } from '../fake-supervisor.ts';
+import { fakeHandoverHost } from '../fake-handover-host.ts';
 
 const seen = vi.hoisted(() => ({ log: [] as string[] }));
 
@@ -58,7 +59,7 @@ const portsIn = (home: string) => {
     cwd: home,
     interrupt: new AbortController().signal,
     clock: virtualClock(),
-    random: () => 0.5, process: { pid: 4242 },
+    random: () => 0.5, process: { pid: 4242 }, handover: fakeHandoverHost(),
     stdout: { write: (text: string) => stdout.push(text) },
     stderr: { write: (text: string) => stderr.push(text) },
   } as unknown as CliPorts;

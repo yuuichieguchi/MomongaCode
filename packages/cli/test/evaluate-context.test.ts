@@ -13,6 +13,7 @@ import { buildProgram } from '../src/program.ts';
 import type { UpdatePorts } from '../src/update/ports.ts';
 import { GITHUB_ENDPOINTS } from '../src/update/source.ts';
 import { NO_HELPER } from './no-helper.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const pairedCase = (id: string, scenario: string, compaction: 'on' | 'off') => ({
   id,
@@ -104,6 +105,7 @@ const harness = (failingOn: number = 0, answers: Answers = 'script') => {
       listFiles: async (directory: string) => [...stored.keys()].filter((file) => file.startsWith(`${directory}/`)).sort(),
     },
     interrupt: new AbortController().signal,
+    handover: fakeHandoverHost(),
   } as unknown as CliPorts;
   const entries = {} as DaemonEntries;
   const program = buildProgram({

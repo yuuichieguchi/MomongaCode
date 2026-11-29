@@ -8,6 +8,7 @@ import type { CliPorts } from '../src/ports.ts';
 import { terminalPorts } from '../src/terminal-writer.ts';
 import { SESSION } from './fake-backend.ts';
 import { virtualClock } from './fake-supervisor.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 export const eventFrame = (seq: number, event: Record<string, unknown>, runId = 'run-1'): RunEventFrame => ({
   id: seq,
@@ -46,6 +47,6 @@ export const watchedRun = (home: string, frames: readonly RunEventFrame[], ended
     childRuns: async () => [],
     ...heldClientRecord(),
   } as unknown as RuntimeClient;
-  const raw = { version: '1.2.3', home, env: process.env, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
+  const raw = { version: '1.2.3', home, env: process.env, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, handover: fakeHandoverHost(), stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
   return { paths: momongaPaths(home, process.platform, process.env), client, ports: terminalPorts(raw), stdout, stderr, cancelled };
 };

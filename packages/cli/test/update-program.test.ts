@@ -12,6 +12,7 @@ import { assetNameFor } from '../src/update/source.ts';
 import { NEW_BINARY, setupUpdate } from './update-harness.ts';
 import type { HarnessOptions } from './update-harness.ts';
 import { NO_HELPER } from './no-helper.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const programFor = async (context: TestContext, options: HarnessOptions = {}, handoverStarted?: HandoverStart) => {
   const harness = await setupUpdate(context, options);
@@ -32,7 +33,7 @@ const programFor = async (context: TestContext, options: HarnessOptions = {}, ha
     spawnDetached: harness.ports.spawnDetached,
     terminal: undefined,
     interrupt: new AbortController().signal,
-    ...(handoverStarted === undefined ? {} : { handover: { started: handoverStarted } }),
+    handover: fakeHandoverHost({ started: handoverStarted }),
   } as unknown as CliPorts;
   const program = buildProgram({
     ports: cli,

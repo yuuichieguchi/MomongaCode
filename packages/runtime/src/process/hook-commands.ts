@@ -5,9 +5,9 @@ import type { RuntimeStore, Session } from '@momonga/store';
 import { openGrantedNetwork, runSandboxedCommand, withNetwork } from '@momonga/tools';
 import type { MarkerOwners, ShellHost } from '@momonga/tools';
 import type { ProcessInspector } from '@momonga/foundation';
-import type { SettingsPort, ToolRuntimePort } from '../ports.ts';
+import type { SettingsPort, SkillsPort, ToolRuntimePort } from '../ports.ts';
 import type { HostCommandEnding, HostCommandRequest, HostToolEnvironment } from '../service/hook-host.ts';
-import { permissionRulesFor } from '../governance/rules.ts';
+import { hookCommandPolicyFor } from '../worker/hook-command-policy.ts';
 import { holdSandbox } from '../worker/held-sandbox.ts';
 import { HOOK_HOST_MARKER_PREFIX } from './hook-host-markers.ts';
 
@@ -15,6 +15,7 @@ export type HookCommandHost = {
   store: Pick<RuntimeStore, 'getSession' | 'hookHost' | 'governing'>;
   tools: Pick<ToolRuntimePort, 'envFor' | 'policyFor' | 'recoveryContextFor' | 'sandboxes' | 'sessionState'>;
   settings: Pick<SettingsPort, 'rules' | 'sandboxNetwork'>;
+  skills: SkillsPort;
   home: string;
   markerDir: string;
   shellHost: ShellHost;
@@ -37,10 +38,9 @@ export const createHookCommands = (host: HookCommandHost) => {
     const { signal } = host;
     const session = sessionNamed(host, sessionId);
     const env = await host.tools.envFor(session, signal);
-    const rules = await permissionRulesFor(host, session, signal);
     const held = await holdSandbox(host.tools.sandboxes, env, signal);
     try {
-      const policy = await host.tools.policyFor(session, { env, rules, ruleEnforcement: held.ruleEnforcement, signal });
+      const policy = await hookCommandPolicyFor(host, session, { env, readableDirectories: (await host.skills.load(session, signal)).readDirectories, ruleEnforcement: held.ruleEnforcement, signal });
       return {
         env,
         projectDir: session.cwd,

@@ -170,7 +170,7 @@ export type ResolvedApproval = { approval: ApprovalView; run: RunView };
 
 export type ClientAttached = { readonly type: typeof CLIENT_ATTACHED_EVENT; readonly clientId: string };
 
-export type ClientRecordPort = { ready(): Promise<string | undefined>; renew(): Promise<string> };
+export type ClientRecordPort = { ready(): Promise<string | undefined>; renew(): Promise<string | undefined> };
 
 export const CLIENT_REFUSAL_CODES: ReadonlySet<string | undefined> = new Set(['client_closed', 'client_unknown']);
 
@@ -438,7 +438,9 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
         const failure = new RunApiError(description, response.status, text);
         if (record !== undefined && recordId !== undefined && !renewed && CLIENT_REFUSAL_CODES.has(failure.code)) {
           renewed = true;
-          headers[CLIENT_ID_HEADER] = await record.renew();
+          const renewedId = await record.renew();
+          if (renewedId === undefined) return { kind: 'refused', response, failure };
+          headers[CLIENT_ID_HEADER] = renewedId;
           continue;
         }
         return { kind: 'refused', response, failure };

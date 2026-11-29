@@ -207,7 +207,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         const notice = await announceUpdate(wiring);
         if (notice !== undefined) ports.stderr.write(`momonga: ${notice}\n`);
       }
-      if (ports.handover?.started === undefined) backgroundCheck = await startBackgroundCheck(wiring);
+      if (ports.handover.started === undefined) backgroundCheck = await startBackgroundCheck(wiring);
     } catch (error) {
       ports.stderr.write(`momonga: the background update check was not started: ${describeFailure(error)}\n`);
     }

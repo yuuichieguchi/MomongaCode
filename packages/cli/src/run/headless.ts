@@ -589,10 +589,7 @@ const openInterruptibleSession = async (ports: CliPorts, paths: MomongaPaths, op
   }
 };
 
-const onNewerOf = (ports: Pick<CliPorts, 'handover'>): { onNewer?: NewerListener } => {
-  const onNewer = newerListenerOf(ports);
-  return onNewer === undefined ? {} : { onNewer };
-};
+const onNewerOf = (ports: Pick<CliPorts, 'handover'>): { onNewer: NewerListener } => ({ onNewer: newerListenerOf(ports) });
 
 export const resumeStream = async (ports: CliPorts, paths: MomongaPaths, adopted: { record: StreamRecord; file: string }, interrupt: AbortSignal): Promise<number> => {
   const { record } = adopted;
@@ -629,9 +626,9 @@ const adoptedPrintRecord = async (ports: CliPorts, paths: MomongaPaths, client: 
 const followAdopted = async (ports: CliPorts, paths: MomongaPaths, client: RuntimeClient, adopted: { record: StreamRecord; file: string }, interrupt: AbortSignal, held: ClientRecord | undefined): Promise<number> => {
   const { record, file } = adopted;
   await client.getRun(record.runId);
-  ports.handover?.removeRecord(file);
+  ports.handover.removeRecord(file);
   const move = streamMoveOf(ports, paths, record.kind);
-  return await watchRun(ports, paths, { client, ...(held === undefined ? {} : { record: held }), runId: record.runId, format: record.output, verbose: record.verbose, after: record.lastSeq[record.runId] ?? 0, interrupt, onInterrupt: record.kind === 'attach' ? 'detach' : 'cancel', leaveWhenQuiescent: record.kind === 'headless', ...(record.quiescent === undefined ? {} : { quiescence: record.quiescent }), leaveWhenAsked: record.kind === 'headless', ...(move === undefined ? {} : { move }) });
+  return await watchRun(ports, paths, { client, ...(held === undefined ? {} : { record: held }), runId: record.runId, format: record.output, verbose: record.verbose, after: record.lastSeq[record.runId] ?? 0, interrupt, onInterrupt: record.kind === 'attach' ? 'detach' : 'cancel', leaveWhenQuiescent: record.kind === 'headless', ...(record.quiescent === undefined ? {} : { quiescence: record.quiescent }), leaveWhenAsked: record.kind === 'headless', move });
 };
 
 export type RefusedResult = { type: 'result'; subtype: 'error'; is_error: true; result: ''; error: { code: string; message: string } };
@@ -660,7 +657,7 @@ const MODEL_PARAM = 'model';
 const isModelRefusal = (error: RunApiError): boolean => isRecord(error.body) && isRecord(error.body['error']) && error.body['error']['param'] === MODEL_PARAM;
 
 export const runHeadless = async (ports: CliPorts, paths: MomongaPaths, options: HeadlessOptions): Promise<number> => {
-  const adoption = adoptionOf(ports.handover?.started, ['headless']);
+  const adoption = adoptionOf(ports.handover.started, ['headless']);
   if (adoption.kind === 'refused') return refuseStart({ stderr: ports.stderr }, adoption);
   if (adoption.kind === 'record') return resumeStream(ports, paths, adoption, options.interrupt);
   const prompt = await options.prompt();
@@ -703,14 +700,14 @@ export const runHeadless = async (ports: CliPorts, paths: MomongaPaths, options:
   }
 };
 
-const printRun = async (ports: CliPorts, paths: MomongaPaths, opened: CliSession, options: HeadlessOptions, prompt: string, move: ReturnType<typeof streamMoveOf>, record: ClientRecord): Promise<number> => {
+const printRun = async (ports: CliPorts, paths: MomongaPaths, opened: CliSession, options: HeadlessOptions, prompt: string, move: StreamMove, record: ClientRecord): Promise<number> => {
   const started = await startedRun(ports, opened, options, prompt).catch((error: unknown) => {
     refusedBeforeRun(ports, options.format, error);
     throw error;
   });
   if (started.kind === 'refused') return EXIT_FAILURE;
   if (started.kind === 'interrupted') return EXIT_INTERRUPTED;
-  return await watchRun(ports, paths, { client: opened.client, runId: started.id, format: options.format, verbose: options.verbose, leaveWhenQuiescent: true, leaveWhenAsked: true, interrupt: options.interrupt, onInterrupt: 'cancel', record, ...(move === undefined ? {} : { move }) });
+  return await watchRun(ports, paths, { client: opened.client, runId: started.id, format: options.format, verbose: options.verbose, leaveWhenQuiescent: true, leaveWhenAsked: true, interrupt: options.interrupt, onInterrupt: 'cancel', record, move });
 };
 
 type RunStart = { kind: 'started'; id: string } | { kind: 'refused' } | { kind: 'interrupted' };

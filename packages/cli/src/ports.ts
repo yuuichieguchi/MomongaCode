@@ -54,6 +54,8 @@ export type SelfExecutable =
   | { kind: 'single-binary'; execPath: string }
   | { kind: 'script'; execPath: string; script: string };
 
+export type CliProcess = ProcessPort & { chdir(folder: string): void };
+
 export type Sink = { write(text: string): void };
 
 export type AcpInput = { take(): Uint8Array | undefined; arrival(): Promise<'bytes' | 'end'>; pause(): void; resume(): void; release(): void };
@@ -93,7 +95,7 @@ export type CliPorts = {
   timers: CliTimers;
   random: () => number;
   uuid: () => string;
-  process: ProcessPort;
+  process: CliProcess;
   tmpdir: string;
   self: SelfExecutable;
   spawnDetached: SpawnDetached;
