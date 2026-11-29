@@ -15,7 +15,7 @@ const RECORD_SOURCES: readonly Exclude<ClientSource, 'reconnect'>[] = ['startup'
 
 const ANNOUNCING_SOURCES: readonly ClientSource[] = ['startup', 'resume', 'clear'];
 
-export type IdSeries = 'client' | 'run';
+export type IdSeries = 'client' | 'run' | 'event';
 
 export type StoredClient = ClientRecord & { moving: boolean; awaitingSince: number | null; lastAct: number };
 
@@ -52,11 +52,24 @@ export type ClientTable = {
   deleteValuesWhenDone(clientId: string): void;
 };
 
+const SERIES_TABLES = { client: 'id_series', run: 'id_series', event: 'event_id_series' } as const satisfies Record<IdSeries, string>;
+
+type SeriesTable = (typeof SERIES_TABLES)[IdSeries];
+
+const seriesStatementsOf = (db: DatabaseSync) => {
+  const statementsOf = (table: SeriesTable) => ({
+    lastId: db.prepare(`SELECT last_id FROM ${table} WHERE series = :series`),
+    keepId: db.prepare(`INSERT INTO ${table} (series, last_id) VALUES (:series, :lastId) ON CONFLICT (series) DO UPDATE SET last_id = excluded.last_id`),
+  });
+  const series = statementsOf('id_series');
+  const events = statementsOf('event_id_series');
+  return { lastId: { id_series: series.lastId, event_id_series: events.lastId }, keepId: { id_series: series.keepId, event_id_series: events.keepId } };
+};
+
 export const createClientTable = (db: DatabaseSync, clock: Clock, random: Random): ClientTable => {
   const sql = {
     select: db.prepare(`SELECT * FROM ${TABLE} WHERE client_id = :clientId`),
-    lastId: db.prepare('SELECT last_id FROM id_series WHERE series = :series'),
-    keepId: db.prepare('INSERT INTO id_series (series, last_id) VALUES (:series, :lastId) ON CONFLICT (series) DO UPDATE SET last_id = excluded.last_id'),
+    ...seriesStatementsOf(db),
     nextAct: db.prepare(`SELECT COALESCE(MAX(last_act), 0) + 1 AS next FROM ${TABLE}`),
     act: db.prepare(`UPDATE ${TABLE} SET last_act = :lastAct WHERE client_id = :clientId`),
     ofSession: db.prepare(`SELECT * FROM ${TABLE} WHERE session_id = :sessionId ORDER BY client_id`),
@@ -82,10 +95,11 @@ export const createClientTable = (db: DatabaseSync, clock: Clock, random: Random
     get,
     stateOf: (clientId) => (clientId === null ? undefined : get(clientId)?.state),
     nextId: (series) => {
-      const row = sql.lastId.get({ series });
-      const last = row === undefined ? null : readerFor('id_series', series, row).string('last_id');
+      const table = SERIES_TABLES[series];
+      const row = sql.lastId[table].get({ series });
+      const last = row === undefined ? null : readerFor(table, series, row).string('last_id');
       const id = nextSeriesId(last, clock.now(), random.bytes(10));
-      sql.keepId.run({ series, lastId: id });
+      sql.keepId[table].run({ series, lastId: id });
       return id;
     },
     answerRequest: (clientId) => {

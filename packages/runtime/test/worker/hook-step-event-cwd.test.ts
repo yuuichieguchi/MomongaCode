@@ -45,7 +45,7 @@ describe('tool-event hooks take the cwd of the event, not of the batch start (6.
     const state = { cwd: '/work' };
     const { context, written } = contextOverState(state);
     state.cwd = '/work/sub';
-    await context.defer({ event: 'PostToolUse', commands: [{ type: 'command', command: 'echo', async: true }], payload: {}, callId: 'c1' });
+    await context.defer({ event: 'PostToolUse', commands: [{ type: 'command', command: 'echo', async: true }], payload: {}, callId: 'c1', eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' });
     expect(written).toEqual([expect.objectContaining({ cwd: '/work/sub', permissionMode: 'manual' })]);
   });
 });

@@ -221,6 +221,16 @@ export const permissionAnswer = (behavior: 'allow' | 'deny', message?: string): 
 
 export const CLIENT_STARTED_AT_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+export const EVENT_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export const eventIdOf = (record: StubRecord): string => String(record.stdin['event_id']);
+
+export const wakeItemsApartFromTheirEvent = (records: readonly StubRecord[]): string[] =>
+  records
+    .filter((record) => record.tag.startsWith(STUB_WAKE_TAG))
+    .filter((wake) => !records.some((status) => status.tag === wake.tag.slice(STUB_WAKE_TAG.length) && status.stdin['session_id'] === wake.stdin['session_id'] && eventIdOf(status) === eventIdOf(wake)))
+    .map((wake) => `${wake.tag} ${eventIdOf(wake)}`);
+
 export type StubMcp = {
   readonly url: string;
   readonly fixture: McpHttpFixture;

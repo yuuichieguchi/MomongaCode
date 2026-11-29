@@ -5,7 +5,7 @@ import type { HookExecution, HookRunMode, HooksSettings } from '@momonga/protoco
 import { ConfigError } from '@momonga/config';
 import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { DroppedHostRow, HostCommandEnding as StoredEnding, HostRecordTarget, HookApprovalAnswerResult, HostRow, HostRowKind, KnownHostRow, KnownOccurrence, RuntimeStore } from '@momonga/store';
-import { callNetworkOf, hookEnvOf, hookExecutionOf, hookStdinOf, permissionRequestAnswerOf } from '@momonga/tools';
+import { callNetworkOf, hookEnvOf, hookEventIdStdinOf, hookExecutionOf, hookStdinOf, permissionRequestAnswerOf } from '@momonga/tools';
 import type { ParsedHookOutput } from '@momonga/tools';
 import { runHookIdentityOf } from '../worker/client-hooks.ts';
 import type { RunHookIdentity } from '../worker/client-hooks.ts';
@@ -179,6 +179,7 @@ const stdinOf = (store: RuntimeStore, row: KnownHostRow, environment: HostToolEn
     hookStdinOf({ sessionId: row.sessionId, cwd: row.cwd, projectDir: environment.projectDir, permissionMode, ...(identity?.agent === undefined ? {} : { agent: identity.agent }) }, row.event, {
       ...(identity === undefined ? {} : { run_id: identity.root.runId }),
       ...(row.clientId === null || row.clientPid === null || row.clientStartedAt === null ? {} : { client_id: row.clientId, client_pid: row.clientPid, client_started_at: row.clientStartedAt }),
+      ...hookEventIdStdinOf(row.eventId),
       ...row.payload,
     }),
   );

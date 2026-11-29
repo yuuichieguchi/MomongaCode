@@ -6,6 +6,7 @@ import { LEASE_MS, makeEnv } from './harness.ts';
 import type { Env } from './harness.ts';
 import { callsStep, textStep } from './scripts.ts';
 import { attachClient, captureStdin, drive, group, hooksOf, hostRowsOf, startRun, stdinsOf, touch, workerWithProcesses } from './client-hooks-fixtures.ts';
+import { UUIDV7 } from '../../../store/test/client-fixtures.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -72,7 +73,7 @@ describe('§4 Once: an async-only fallback SessionStart', () => {
     expect(commandsOf(hostRowsOf(env, env.session.id, 'SessionStart'))).toEqual([['queue', touch(env, 'start-async')]]);
     await approveAndFinish(env, run.id);
     expect(commandsOf(hostRowsOf(env, env.session.id, 'SessionStart'))).toEqual([['queue', touch(env, 'start-async')]]);
-    expect(writes.of('SessionStart').map((call) => call.options)).toEqual([{ identity: { runId: run.id, event: 'SessionStart', key: run.id }, announceStart: true }]);
+    expect(writes.of('SessionStart').map((call) => call.options)).toEqual([{ identity: { runId: run.id, event: 'SessionStart', key: run.id }, eventId: expect.stringMatching(UUIDV7), announceStart: true }]);
     expect(env.ofType(run.id, 'hook.completed')).toEqual([]);
   });
 });

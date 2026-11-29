@@ -890,6 +890,7 @@ export type HostRow = Omit<HostRowInput, 'kind' | 'event'> & {
   status: Stored<HostRowStatus>;
   clientPid: number | null;
   clientStartedAt: string | null;
+  eventId: string | null;
 };
 
 export type KnownHostRow = HostRow & { kind: HostRowKind; event: HookEvent; status: HostRowStatus; permissionMode: PermissionMode };
@@ -922,6 +923,7 @@ export type Occurrence = {
   clientId: string | null;
   clientPid: number | null;
   clientStartedAt: string | null;
+  eventId: string | null;
 };
 
 export type KnownOccurrence = Occurrence & { event: HookEvent };
@@ -942,11 +944,12 @@ export type HostRecordEntry = { type: 'hook'; execution: HookExecution & { mode:
 
 export type HostWriteIdentity = { runId: string; event: HookEvent; key: string };
 
-export type HostWriteOptions = { identity?: HostWriteIdentity; announceStart?: boolean };
+export type HostWriteOptions = { eventId?: string; identity?: HostWriteIdentity; announceStart?: boolean };
 
 export type PendingContext = { event: HookEvent; text: string };
 
 export type HookHostStore = {
+  issueEventId(): string;
   write(sessionId: string, rows: readonly HostRowInput[], options?: HostWriteOptions): HostRowsWritten;
   rowsOf(sessionId: string): HostRow[];
   get(rowId: string): HostRow | undefined;

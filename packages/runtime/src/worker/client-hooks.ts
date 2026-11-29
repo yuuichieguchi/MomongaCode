@@ -31,12 +31,14 @@ export type EventShell = Pick<HostRowInput, 'cwd' | 'permissionMode'>;
 
 const clientRecordOf = (store: Pick<RuntimeStore, 'clients'>, run: Run): ClientRecord | undefined => (run.clientId === null ? undefined : store.clients.get(run.clientId));
 
-export const eventFactsOf = (store: Pick<RuntimeStore, 'clients'>, run: Run, root: RunRoot): HookEventFacts => {
+export const eventFactsOf = (store: Pick<RuntimeStore, 'clients' | 'hookHost'>, run: Run, root: RunRoot): HookEventFacts => {
+  const eventId = store.hookHost.issueEventId();
   const record = clientRecordOf(store, run);
-  if (record === undefined || !carriesClientValues(record.state)) return { stdin: { run_id: root.runId }, values: undefined };
+  if (record === undefined || !carriesClientValues(record.state)) return { stdin: { run_id: root.runId }, values: undefined, eventId };
   return {
     stdin: { run_id: root.runId, client_id: record.clientId, client_pid: record.pid, client_started_at: record.startedAt },
     values: record.values ?? undefined,
+    eventId,
   };
 };
 
@@ -70,7 +72,8 @@ export const writeDeferral = (store: Pick<RuntimeStore, 'clients' | 'hookHost'>,
   const rows = announcedRowsOf(store, sink.run, sink.shell, deferral.event, deferral.commands, deferral.payload, { awaited: undefined }).map((row): HostRowInput => ({ ...row, runId: sink.run.id }));
   if (rows.length === 0) return;
   const identity = { runId: sink.run.id, event: deferral.event, key: sink.key };
-  const written = store.hookHost.write(sink.root.sessionId, rows, sink.announceStart ? { identity, announceStart: true } : { identity });
+  const firing = { identity, eventId: deferral.eventId };
+  const written = store.hookHost.write(sink.root.sessionId, rows, sink.announceStart ? { ...firing, announceStart: true } : firing);
   recordDropped(sink.append, written.dropped);
 };
 

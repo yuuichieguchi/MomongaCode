@@ -10,11 +10,13 @@ import { createE2eHome } from './support/home.ts';
 import type { E2eHome } from './support/home.ts';
 import {
   CLIENT_STARTED_AT_SHAPE,
+  EVENT_ID_SHAPE,
   STUB_DECLARED_NAME,
   STUB_FORMS,
   STUB_PERMISSION_STATUS_TAG,
   STUB_SECOND_DECLARED_NAME,
   STUB_WAKE_TAG,
+  eventIdOf,
   installStub,
   permissionAnswer,
   recordsTagged,
@@ -103,6 +105,24 @@ describe('integration stub: momonga -p', () => {
       });
     });
   }
+
+  it('with the async form, every hook of a -p run carries an event_id, and later firings have greater ones', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const { home, stub } = await prepare({ form: 'async' }, (created) => [toolCallReply('Read', { file_path: path.join(created.project, 'notes.txt') }), textReply('read it')]);
+    fs.writeFileSync(path.join(home.project, 'notes.txt'), 'notes\n');
+    const running = startCli(home, ['-p', 'Read the notes', '--dangerously-skip-permissions'], { env: surfaceEnv });
+    await withClient(running, async () => {
+      expect((await running.result).code).toBe(0);
+      const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'the SessionEnd hook of the -p client');
+      for (const record of records) expect(eventIdOf(record), record.tag).toMatch(EVENT_ID_SHAPE);
+      const firings = ['SessionStart', ...RUN_EVENTS, 'SessionEnd'].map((tag) => {
+        const [record] = recordsTagged(stub, tag);
+        if (record === undefined) throw new Error(`no ${tag} hook ran`);
+        return eventIdOf(record);
+      });
+      expect(new Set(firings).size).toBe(firings.length);
+      expect([...firings].sort()).toEqual(firings);
+    });
+  });
 
   it('the Bash tool environment carries MOMONGACODE=1', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, fake } = await prepare({ form: 'async' }, () => [toolCallReply('Bash', { command: `printf 'marker=%s\\n' "\${MOMONGACODE-unset}"` }), textReply('printed')]);

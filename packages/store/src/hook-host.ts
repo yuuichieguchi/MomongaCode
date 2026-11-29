@@ -92,6 +92,7 @@ const decodeStoredRow = (context: DecodeContext, row: Row): StoredRow => {
     status: storedOneOf(context, ROWS, identity, 'status', HOST_ROW_STATUSES, reader.string('status')),
     clientPid: reader.nullableNumber('client_pid'),
     clientStartedAt: reader.nullableString('client_started_at'),
+    eventId: reader.nullableString('event_id'),
     clientState: nullableState(context, ROWS, identity, reader.nullableString('client_state')),
     occurrenceId: reader.nullableString('occurrence_id'),
     generation: reader.nullableNumber('generation'),
@@ -118,6 +119,7 @@ const decodeStoredOccurrence = (context: DecodeContext, row: Row): StoredOccurre
     clientId: reader.nullableString('client_id'),
     clientPid,
     clientStartedAt,
+    eventId: reader.nullableString('event_id'),
     reached: reader.flag('reached'),
     queueDropped: reader.flag('queue_dropped'),
     copy: {
@@ -180,9 +182,9 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     ),
     insertRow: db.prepare(
       `INSERT INTO ${ROWS} (id, session_id, seq, position, kind, event, command, payload_json, run_id, client_id, approval_id, timeout, hosts_json, keep_env_json, cwd, permission_mode,
-                            client_state, client_pid, client_started_at, values_json, occurrence_id, status, generation, created_at)
+                            client_state, client_pid, client_started_at, values_json, occurrence_id, event_id, status, generation, created_at)
        VALUES (:id, :sessionId, :seq, :position, :kind, :event, :command, :payload, :runId, :clientId, :approvalId, :timeout, :hosts, :keepEnv, :cwd, :permissionMode,
-               :clientState, :clientPid, :clientStartedAt, :values, :occurrenceId, 'waiting', NULL, :createdAt)`,
+               :clientState, :clientPid, :clientStartedAt, :values, :occurrenceId, :eventId, 'waiting', NULL, :createdAt)`,
     ),
     row: db.prepare(`SELECT * FROM ${ROWS} WHERE id = :id`),
     rowsOf: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId ORDER BY seq, position`),
@@ -194,8 +196,8 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     claimIdentity: db.prepare('INSERT INTO hook_event_writes (run_id, event, key) VALUES (:runId, :event, :key) ON CONFLICT (run_id, event, key) DO NOTHING'),
     warned: db.prepare('INSERT INTO hook_queue_warnings (session_id, run_id, client_id) VALUES (:sessionId, :runId, :clientId) ON CONFLICT DO NOTHING'),
     insertOccurrence: db.prepare(
-      `INSERT INTO ${OCCURRENCES} (id, session_id, seq, event, payload_json, run_id, subject_run_id, client_id, client_state, client_pid, client_started_at, values_json, reached, queue_dropped, created_at)
-       VALUES (:id, :sessionId, :seq, :event, :payload, :runId, :subjectRunId, :clientId, :clientState, :clientPid, :clientStartedAt, :values, 0, 0, :createdAt)`,
+      `INSERT INTO ${OCCURRENCES} (id, session_id, seq, event, payload_json, run_id, subject_run_id, client_id, client_state, client_pid, client_started_at, values_json, event_id, reached, queue_dropped, created_at)
+       VALUES (:id, :sessionId, :seq, :event, :payload, :runId, :subjectRunId, :clientId, :clientState, :clientPid, :clientStartedAt, :values, :eventId, 0, 0, :createdAt)`,
     ),
     occurrence: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE id = :id`),
     occurrencesOf: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE session_id = :sessionId ORDER BY seq`),
@@ -306,7 +308,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     return [{ row: publicRow(mustRow(dropped.id)), warning: dropWarningOf(dropped) }];
   };
 
-  const insertRow = (sessionId: string, place: { seq: number; position: number }, input: HostRowInput, copy: Copy, occurrenceId: string | null): HostRow => {
+  const insertRow = (sessionId: string, place: { seq: number; position: number }, input: HostRowInput, copy: Copy, firing: { occurrenceId: string | null; eventId: string | null }): HostRow => {
     const id = uuidv7(clock, random);
     deps.touch(sessionId);
     sql.insertRow.run({
@@ -330,13 +332,27 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
       clientPid: copy.pid,
       clientStartedAt: copy.startedAt,
       values: copy.values === null ? null : canonicalJson(copy.values),
-      occurrenceId,
+      occurrenceId: firing.occurrenceId,
+      eventId: firing.eventId,
       createdAt: clock.now(),
     });
     return publicRow(mustRow(id));
   };
 
-  const writeAll = (sessionId: string, inputs: readonly HostRowInput[], from: StoredOccurrence | undefined): HostRowsWritten => {
+  const eventIdsOfFiring = (given: string | undefined): ((event: HookEvent) => string) => {
+    const issued = new Map<HookEvent, string>();
+    return (event) => {
+      if (given !== undefined) return given;
+      const known = issued.get(event);
+      if (known !== undefined) return known;
+      const id = clients.nextId('event');
+      issued.set(event, id);
+      return id;
+    };
+  };
+
+  const writeAll = (sessionId: string, inputs: readonly HostRowInput[], from: StoredOccurrence | undefined, givenEventId?: string): HostRowsWritten => {
+    const eventIdOf = eventIdsOfFiring(givenEventId);
     const written: HostRow[] = [];
     const dropped: DroppedHostRow[] = [];
     for (const input of inputs) {
@@ -344,7 +360,8 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
       if (input.kind === 'wake' && !wakeHolds(input.clientId)) continue;
       if (input.kind === 'queue') dropped.push(...admitQueued(sessionId));
       const place = from === undefined ? { seq: nextSeq(sessionId), position: 0 } : { seq: from.seq, position: written.length };
-      written.push(insertRow(sessionId, place, input, from === undefined ? copyOf(input.clientId) : from.copy, from?.id ?? null));
+      const firing = from === undefined ? { occurrenceId: null, eventId: eventIdOf(input.event) } : { occurrenceId: from.id, eventId: from.eventId };
+      written.push(insertRow(sessionId, place, input, from === undefined ? copyOf(input.clientId) : from.copy, firing));
     }
     return { written, dropped };
   };
@@ -397,11 +414,12 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
   };
 
   const store: HookHostStore = {
+    issueEventId: () => transaction(() => clients.nextId('event')),
     write: (sessionId, inputs, options = {}) =>
       transaction(() => {
         const { identity } = options;
         if (identity !== undefined && Number(sql.claimIdentity.run(identity).changes) !== 1) return { written: [], dropped: [] };
-        const written = writeAll(sessionId, inputs, undefined);
+        const written = writeAll(sessionId, inputs, undefined, options.eventId);
         if (options.announceStart === true) deps.announceStart(sessionId);
         return written;
       }),
@@ -515,6 +533,7 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
         clientPid: copy.pid,
         clientStartedAt: copy.startedAt,
         values: copy.values === null ? null : canonicalJson(copy.values),
+        eventId: clients.nextId('event'),
         createdAt: clock.now(),
       });
     },

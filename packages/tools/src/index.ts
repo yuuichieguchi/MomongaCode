@@ -30,7 +30,7 @@ export { createLineFilter } from './builtins/jobs.ts';
 export { createToolHooks, runSessionStart, runStop, runUserPromptSubmit, hasStopHooks, resolvePreToolUse } from './hooks/events.ts';
 export type { PostToolHookResult, PreToolHookVerdict, PromptHookResult, SessionStartHookResult, StopHookResult, ToolHookCall, ToolHooks } from './hooks/events.ts';
 export type { HookCommandEnding, HookDeferral, HookEventFacts, HookExecutionInput, HookExecutionResult, HookReply, HookRunContext, HookStdinBase } from './hooks/run.ts';
-export { hookEnvOf, hookExecutionOf, hookRunModeOf, hookStdinOf, sameHookKey, selectHookCommands } from './hooks/run.ts';
+export { hookEnvOf, hookEventIdStdinOf, hookExecutionOf, hookRunModeOf, hookStdinOf, sameHookKey, selectHookCommands } from './hooks/run.ts';
 export { parseHookOutput, permissionRequestAnswerOf } from './hooks/output.ts';
 export type { ParsedHookOutput, PermissionRequestAnswer } from './hooks/output.ts';
 export { callNetworkOf } from './network-scope.ts';
