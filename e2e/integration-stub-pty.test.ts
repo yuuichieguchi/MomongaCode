@@ -7,7 +7,7 @@ import { runCli, stopDaemonCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
 import type { E2eHome } from './support/home.ts';
-import { CLIENT_STARTED_AT_SHAPE, STUB_DECLARED_NAME, STUB_FORMS, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
+import { CLIENT_STARTED_AT_SHAPE, EVENT_ID_SHAPE, STUB_DECLARED_NAME, STUB_FORMS, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, eventIdOf, wakeItemsApartFromTheirEvent, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
 import type { InstallStubOptions, InstalledStub, StubRecord } from './support/integration-stub.ts';
 import { answerTrust, ptyHostPidOf, spawnPty, untilRunEnds } from './support/pty.ts';
 import type { PtySession } from './support/pty.ts';
@@ -191,6 +191,30 @@ describe('integration stub: the terminal UI', () => {
       await exitTui(pty);
       const final = await untilStubRecords(stub, (all) => tagged(all, 'SessionEnd').length === 3, 'SessionEnd after /exit');
       expect(tagged(final, 'SessionEnd')[2]?.stdin).toMatchObject({ reason: 'prompt_input_exit', client_id: resumedStart?.stdin['client_id'] });
+    });
+  });
+
+  it('every hook of the terminal UI carries an event_id, hooks of one event share it, and of two SessionEnd records the later one has the greater id', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')]);
+
+    const pty = await openTui(home);
+    await withTuis([pty], async () => {
+      await firstStart(stub);
+      await submit(pty, '/clear');
+      await untilStubRecords(stub, (all) => tagged(all, 'SessionStart').length === 2 && tagged(all, 'SessionEnd').length === 1, 'SessionEnd clear and SessionStart clear after /clear');
+      await exitTui(pty);
+      const records = await untilStubRecords(stub, (all) => tagged(all, 'SessionEnd').length === 2, 'the two SessionEnd hooks');
+      for (const record of records) expect(eventIdOf(record), record.tag).toMatch(EVENT_ID_SHAPE);
+      const [, clearedStart] = tagged(records, 'SessionStart');
+      if (clearedStart === undefined) throw new Error('expected two SessionStart hooks');
+      expect(records.some((record) => record.tag.startsWith(STUB_WAKE_TAG))).toBe(true);
+      expect(wakeItemsApartFromTheirEvent(records)).toEqual([]);
+      const [clearedEnd, exitEnd] = tagged(records, 'SessionEnd');
+      if (clearedEnd === undefined || exitEnd === undefined) throw new Error('expected two SessionEnd hooks');
+      expect(clearedEnd.stdin['reason']).toBe('clear');
+      expect(exitEnd.stdin['reason']).toBe('prompt_input_exit');
+      expect(eventIdOf(clearedEnd)).not.toBe(eventIdOf(clearedStart));
+      expect(eventIdOf(exitEnd) > eventIdOf(clearedEnd)).toBe(true);
     });
   });
 

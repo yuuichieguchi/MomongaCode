@@ -16,6 +16,7 @@ const EXPECTED_TABLES = [
   'compaction_guidelines',
   'context_charges',
   'derived_through',
+  'event_id_series',
   'events',
   'execution_ledger',
   'facts_cursor',

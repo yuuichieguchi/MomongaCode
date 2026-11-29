@@ -127,9 +127,9 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('a
   }, TEST_BOUND_MS);
 
   it('reads the facts once per event: both commands of the event get the same stdin fields and kept values', async () => {
-    const factsOfCall = [
-      { stdin: { client_name: 'first-client', run_id: 'run-first' }, values: { KEPT_VALUE: 'first-value' } },
-      { stdin: { client_name: 'second-client', run_id: 'run-second' }, values: { KEPT_VALUE: 'second-value' } },
+    const factsOfCall: HookEventFacts[] = [
+      { stdin: { client_name: 'first-client', run_id: 'run-first' }, values: { KEPT_VALUE: 'first-value' }, eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' },
+      { stdin: { client_name: 'second-client', run_id: 'run-second' }, values: { KEPT_VALUE: 'second-value' }, eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c' },
     ];
     let asked = 0;
     const capture = (name: string): string => `cat > '${path.join(dir, `${name}.stdin`)}'; printf '%s' "$KEPT_VALUE" > '${path.join(dir, `${name}.env`)}'`;
@@ -142,8 +142,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('a
     expect(settled).toEqual({ kind: 'resolved' });
     expect(asked).toBe(1);
     const stdinOf = (name: string): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(dir, `${name}.stdin`), 'utf8')) as Record<string, unknown>;
-    expect(stdinOf('one')).toMatchObject({ client_name: 'first-client', run_id: 'run-first' });
-    expect(stdinOf('two')).toMatchObject({ client_name: 'first-client', run_id: 'run-first' });
+    expect(stdinOf('one')).toMatchObject({ client_name: 'first-client', run_id: 'run-first', event_id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' });
+    expect(stdinOf('two')).toMatchObject({ client_name: 'first-client', run_id: 'run-first', event_id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' });
     expect(fs.readFileSync(path.join(dir, 'one.env'), 'utf8')).toBe('first-value');
     expect(fs.readFileSync(path.join(dir, 'two.env'), 'utf8')).toBe('first-value');
     expect(unhandled).toEqual([]);
@@ -154,7 +154,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('a
     const deferrals: HookDeferral[] = [];
     const hooks: HooksSettings = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: LOOPING }, { type: 'command', command: 'exit 0', async: true }] }] };
     const { context, markerDir } = contextFor(hooks, {
-      eventFacts: () => ({ stdin: {}, values: {} }),
+      eventFacts: () => ({ stdin: {}, values: {}, eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' }),
       defer: async (deferral) => {
         deferrals.push(deferral);
         throw deferError;

@@ -16,9 +16,9 @@ import type { ParsedHookOutput } from './output.ts';
 
 const BLOCKING_EVENTS: ReadonlySet<HookEvent> = new Set(['PreToolUse', 'UserPromptSubmit', 'Stop']);
 
-export type HookEventFacts = { stdin: Readonly<Record<string, unknown>>; values: Readonly<Record<string, string>> | undefined };
+export type HookEventFacts = { stdin: Readonly<Record<string, unknown>>; values: Readonly<Record<string, string>> | undefined; eventId: string };
 
-export type HookDeferral = { event: HookEvent; commands: HookCommand[]; payload: Record<string, unknown>; callId?: string };
+export type HookDeferral = { event: HookEvent; commands: HookCommand[]; payload: Record<string, unknown>; callId?: string; eventId: string };
 
 export type HookStdinBase = { sessionId: string; cwd: string; projectDir: string; permissionMode: PermissionMode; agent?: { id: string; type: string } };
 
@@ -82,6 +82,8 @@ export const hookStdinOf = (base: HookStdinBase, event: HookEvent, extra: Readon
   ...(base.agent === undefined ? {} : { agent_id: base.agent.id, agent_type: base.agent.type }),
   ...extra,
 });
+
+export const hookEventIdStdinOf = (eventId: string | null): Record<string, string> => (eventId === null ? {} : { event_id: eventId });
 
 export const hookEnvOf = (env: Readonly<Record<string, string>>, keepEnv: readonly string[] | undefined, values: Readonly<Record<string, string>> | undefined): Record<string, string> => {
   const composed: Record<string, string> = { ...env };
@@ -199,7 +201,7 @@ const executeHook = async (
     hookStdinOf(
       { sessionId: ctx.session.id, cwd, projectDir: ctx.projectDir, permissionMode: ctx.session.permissionMode, ...(ctx.agent === undefined ? {} : { agent: ctx.agent }) },
       event,
-      { ...facts.stdin, ...payload },
+      { ...facts.stdin, ...hookEventIdStdinOf(facts.eventId), ...payload },
     ),
   );
   const env = { ...hookEnvOf(ctx.env, command.keepEnv, facts.values), [HOOK_FOLDER_ENV]: ctx.projectDir };
@@ -258,7 +260,7 @@ export const runHooks = async (
   if (selected.length === 0) return [];
   const facts = ctx.eventFacts();
   const deferred = selected.filter((command) => hookRunModeOf(command) !== 'awaited');
-  if (deferred.length > 0) await ctx.defer({ event, commands: deferred, payload, ...(callId === undefined ? {} : { callId }) });
+  if (deferred.length > 0) await ctx.defer({ event, commands: deferred, payload, ...(callId === undefined ? {} : { callId }), eventId: facts.eventId });
   const commands = selected.filter((command) => hookRunModeOf(command) === 'awaited');
   const replies = await Promise.all(
     commands.map((command) => {

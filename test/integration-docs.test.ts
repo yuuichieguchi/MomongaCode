@@ -56,6 +56,15 @@ describe('the guide documents integration files', () => {
     expect(missingFrom(read('site/docs/guide.md'), NEW_STDIN_KEYS)).toEqual([]);
   });
 
+  it('names event_id as a stdin key of every hook, a lowercase UUIDv7 that orders firings across the home', () => {
+    const guide = read('site/docs/guide.md');
+    expect(missingFrom(guide, ['event_id'])).toEqual([]);
+    expect(blocksNaming(guide, '`event_id`').some((block) => /UUIDv7/.test(block))).toBe(true);
+    const everyHookKeys = blocksNaming(guide, 'These keys are in all of them');
+    expect(everyHookKeys).toHaveLength(1);
+    expect(everyHookKeys.map((block) => missingFrom(block, ['event_id']))).toEqual([[]]);
+  });
+
   it('names /hooks and /mcp, before any momonga subcommand, where it names the integration folders', () => {
     const guide = read('site/docs/guide.md');
     for (const [folder, slash, cli] of [

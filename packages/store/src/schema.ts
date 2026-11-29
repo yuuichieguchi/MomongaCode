@@ -1465,6 +1465,15 @@ const RECONCILED_CALL_IDS = `
 UPDATE events SET call_id = json_extract(payload_json, '$.callId') WHERE type = 'tool.reconciled' AND call_id IS NULL;
 `;
 
+const EVENT_IDS = `
+CREATE TABLE event_id_series (
+  series TEXT PRIMARY KEY CHECK (series = 'event'),
+  last_id TEXT NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE hook_rows ADD COLUMN event_id TEXT;
+ALTER TABLE hook_occurrences ADD COLUMN event_id TEXT;
+`;
+
 const SUGGESTION_CHARGE_RECORDED = `
 SELECT 'charge purpose: suggestion';
 `;
@@ -1843,5 +1852,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 62,
     name: 'record that this build writes the charge purpose suggestion, which a session writes when it asks the model for the next line the person will type after a run ends, so that a build without this migration reads it with tolerance: no table changes',
     sql: SUGGESTION_CHARGE_RECORDED,
+  },
+  {
+    version: 63,
+    name: 'keep the third series of the home, the event ids, in its own table, and give the hook rows and the run-end occurrences the event id of their firing; a row or occurrence written before keeps NULL and is run with no event id',
+    sql: EVENT_IDS,
   },
 ];

@@ -99,7 +99,7 @@ const contextFor = (survives: boolean) => {
     deadlineAt: 60_000,
     sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
     outboundNetwork: UNCONFIGURED_NETWORK,
-    eventFacts: () => ({ stdin: {}, values: undefined }),
+    eventFacts: () => ({ stdin: {}, values: undefined, eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' }),
     defer: async () => undefined,
     started: () => undefined,
     report: (execution: HookExecution) => void executions.push(execution),

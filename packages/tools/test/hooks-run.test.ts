@@ -60,7 +60,7 @@ const contextFor = (hooks: HooksSettings, overrides: Partial<HookRunContext> = {
     drainIdleMs: 1000,
     sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
     outboundNetwork: UNCONFIGURED_NETWORK,
-    eventFacts: () => ({ stdin: {}, values: undefined }),
+    eventFacts: () => ({ stdin: {}, values: undefined, eventId: EVENT_ID }),
     defer: async () => undefined,
     started: () => undefined,
     report: (execution) => executions.push(execution),
@@ -68,6 +68,8 @@ const contextFor = (hooks: HooksSettings, overrides: Partial<HookRunContext> = {
   };
   return { context, executions };
 };
+
+const EVENT_ID = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
 const call = { callId: 'c1', toolName: 'Bash', input: { command: 'ls' } };
 
@@ -85,6 +87,7 @@ describe('PreToolUse hook processes', () => {
       tool_name: 'Bash',
       tool_input: { command: 'ls' },
       tool_use_id: 'c1',
+      event_id: EVENT_ID,
     });
     expect(fs.readFileSync(`${out}.env`, 'utf8').trim()).toBe(dir);
   });

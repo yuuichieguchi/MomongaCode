@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STARTED_AT, TOOL_ENVIRONMENT, attach, enqueue, hookRecords, hostHarness, mustClaim, newSession, row, settle } from './hook-host-fixtures.ts';
 import type { ToolEnvironment } from './hook-host-fixtures.ts';
 import { callNetworkOf } from '../../../tools/src/network-scope.ts';
+import { UUIDV7 } from '../../../store/test/client-fixtures.ts';
 
 const stdinOf = (h: ReturnType<typeof hostHarness>, command: string): Record<string, unknown> => JSON.parse(h.runner.of(command).request.stdin) as Record<string, unknown>;
 
@@ -22,6 +23,7 @@ describe('§6.5 the stdin of a host hook', () => {
       client_id: tui.clientId,
       client_pid: 4242,
       client_started_at: STARTED_AT,
+      event_id: expect.stringMatching(UUIDV7),
     });
   });
 

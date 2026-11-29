@@ -160,7 +160,7 @@ const runChild: Record<ChildKind, (composition: Composition, place: Home, report
       outboundNetwork: UNCONFIGURED_NETWORK,
       started: () => undefined,
       report: () => undefined,
-      eventFacts: () => ({ stdin: {}, values: {} }),
+      eventFacts: () => ({ stdin: {}, values: {}, eventId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' }),
       defer: async () => undefined,
     }).preToolUse({ callId: 'c1', toolName: 'Bash', input: { command: 'ls' } });
   },
