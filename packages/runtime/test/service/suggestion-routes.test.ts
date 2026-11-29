@@ -85,7 +85,7 @@ const expectTranscriptShape = (body: Record<string, unknown>, transcript: string
 
 const suggestionInputOf = (transcript: string): InputItem[] => [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: `Transcript:\n\n${transcript}` }] }];
 
-const instructionCount = (items: readonly unknown[]): number => items.filter((item) => JSON.stringify(item).includes('Predict the next line the user will type.')).length;
+const instructionCount = (items: readonly unknown[]): number => items.filter((item) => JSON.stringify(item).includes('The text below is an exchange between a person and their coding agent. The agent spoke last.')).length;
 
 describe('POST /v1/sessions/:id/suggestion', () => {
   it('answers the first line of a two-line model reply, sent once without an idempotency key, with role suggestion, from a transcript of the person message and the reply with no tools', async () => {

@@ -1,16 +1,19 @@
 import { assistantTextOf } from './assistant-text.ts';
 
 export const SUGGESTION_INSTRUCTION = [
-  'Predict the next line the user will type. Reply with that line only, or NONE.',
-  'Predict what they would type, not what you think they should do.',
-  'A wrong line is worse than NONE.',
-  'Reply NONE if the next line is long, new, or not obvious.',
-  'Reply NONE after an error or a misunderstanding.',
-  'Never repeat a line the user already sent.',
-  'Never write filler, a question, or a reply to the user.',
-  'Never write a new idea they did not ask for.',
-  "Write one short line in the user's language and style.",
-  'Do not call a tool.',
+  'The text below is an exchange between a person and their coding agent. The agent spoke last.',
+  'Guess the message the person will send next, and answer with only that message, or with NONE.',
+  '',
+  'Guess what this person would really send, not what you would advise.',
+  'Answer NONE rather than risk a wrong guess.',
+  'Answer NONE when the next message would be long, would change the subject, or is unclear.',
+  'Answer NONE when the agent just reported an error or misunderstood the person.',
+  '',
+  'Do not repeat a message the person already sent.',
+  'Do not answer with small talk, a question, or words the agent would say.',
+  'Do not bring in anything the person has not asked about.',
+  '',
+  "Write it in the person's own way of writing.",
 ].join('\n');
 
 const EMPTY_REPLIES: readonly string[] = ['none', 'n/a', 'no suggestion', 'nothing', '(silence)', 'silence', 'null'];
