@@ -104,18 +104,19 @@ const decodeRow = (row: Row, context: DecodeContext): InboxRow => {
     createdAt: reader.number('created_at'),
     settledAt: reader.nullableNumber('settled_at'),
     queued: queuedOf(context, identity, reader, reader.nullableString('run_terms_json'), reader.nullableString('origin')),
+    clientId: reader.nullableString('client_id'),
   };
 };
 
 export const inboxRowView = (row: InboxRow): InboxRowView => {
-  const { images, attachments: _attachments, queued: _queued, peerSender: _peerSender, ...rest } = row;
+  const { images, attachments: _attachments, queued: _queued, peerSender: _peerSender, clientId: _clientId, ...rest } = row;
   return { ...rest, ...(images === undefined ? {} : { images: images.map((image) => ({ mediaType: image.mediaType, byteLength: base64ByteLength(image.data) })) }) };
 };
 
 export const inboxChangeRow = ({ id, delivery, state, seq }: InboxRow): InboxChangeRow => ({ id, delivery, state, seq });
 
 export type InboxTable = {
-  insert(input: { id: string; sessionId: string; delivery: InboxDelivery; text: string; images: readonly ImageAttachment[] | undefined; attachments: readonly MessageAttachment[] | undefined; peerSender?: PeerSenderMetadata; terms: QueuedRunTerms; origin: MemoryOrigin }): InboxRow;
+  insert(input: { id: string; sessionId: string; delivery: InboxDelivery; text: string; images: readonly ImageAttachment[] | undefined; attachments: readonly MessageAttachment[] | undefined; peerSender?: PeerSenderMetadata; terms: QueuedRunTerms; origin: MemoryOrigin; clientId: string | null }): InboxRow;
   get(id: string): InboxRow | undefined;
   pending(sessionId: string): InboxRow[];
   pendingCount(sessionId: string): number;
@@ -131,8 +132,8 @@ export const createInboxTable = (db: DatabaseSync, clock: Clock, context: Decode
   const sql = {
     nextSeq: db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM ${TABLE} WHERE session_id = :sessionId`),
     insert: db.prepare(
-      `INSERT INTO ${TABLE} (id, session_id, delivery, text, attachments, mention_attachments, peer_sender_json, seq, state, created_at, settled_at, run_terms_json, origin)
-       VALUES (:id, :sessionId, :delivery, :text, :attachments, :mentioned, :peerSender, :seq, 'pending', :createdAt, NULL, :terms, :origin)`,
+      `INSERT INTO ${TABLE} (id, session_id, delivery, text, attachments, mention_attachments, peer_sender_json, seq, state, created_at, settled_at, run_terms_json, origin, client_id)
+       VALUES (:id, :sessionId, :delivery, :text, :attachments, :mentioned, :peerSender, :seq, 'pending', :createdAt, NULL, :terms, :origin, :clientId)`,
     ),
     byId: db.prepare(`SELECT * FROM ${TABLE} WHERE id = :id`),
     pending: db.prepare(`SELECT * FROM ${TABLE} WHERE session_id = :sessionId AND state = 'pending' ORDER BY seq`),
@@ -172,6 +173,7 @@ export const createInboxTable = (db: DatabaseSync, clock: Clock, context: Decode
         createdAt: clock.now(),
         terms: canonicalJson(input.terms),
         origin: input.origin,
+        clientId: input.clientId,
       });
       const row = get(input.id);
       if (row === undefined) throw new Error(`inbox row ${input.id} vanished after it was written`);

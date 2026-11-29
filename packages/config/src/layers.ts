@@ -3,8 +3,11 @@ import { answeredLater, isRecord, isTransientErrno } from '@momonga/foundation';
 import type { PathAsking } from '@momonga/foundation';
 import { asked } from './asker.ts';
 import type { Asker } from './asker.ts';
-import { HOOK_EVENTS, HOOK_MATCHER_EVENTS, SERVER_KINDS, hookMatcherError } from '@momonga/protocol';
-import type { ServerKinds } from '@momonga/protocol';
+import { SERVER_KINDS } from '@momonga/protocol';
+import type { HookEvent, HooksSettings, ServerKinds } from '@momonga/protocol';
+import { NO_INTEGRATION_FILES, readIntegrationFiles } from './integration-files.ts';
+import type { IntegrationFiles, IntegrationSelection } from './integration-files.ts';
+import { firstDefinitions } from './integration-rules.ts';
 import { ConfigError, rethrowIfTransient, toConfigError } from './config-error.ts';
 import { looksLikeCredentialName } from './credential-env.ts';
 import { readJsonFile } from './json-file.ts';
@@ -19,43 +22,30 @@ import { serverRegistryOf } from './server-registry.ts';
 import type { PlanProfiles, ResolvedModels } from './models.ts';
 import { localSettingsFileForRoot, pathExists, worktreeRootFromResolved } from './local-settings.ts';
 import type { RuleOrigin } from './rule.ts';
+import { normalizeHooks } from './hook-groups.ts';
 import { invalidSettingsMessage } from './schema-errors.ts';
 import { assertSettings, checkIssueWatch, KNOWN_SETTINGS_KEYS } from './settings.ts';
 import type { MemorySettings, Settings } from './settings.ts';
 
+export { normalizeHooks };
+
 export type TrustOracle = { isTrusted: (directory: string, signal: AbortSignal) => boolean | Promise<boolean> };
 
-export type Layer = { origin: RuleOrigin; source: string; root: string; ruleRoot: string; settings: Settings };
+export type HookGroupSources = Partial<Record<HookEvent, string[]>>;
 
-export type LoadedLayers = { layers: Layer[]; models: ResolvedModels; files: string[]; warnings: string[] };
+export type Layer = { origin: RuleOrigin; source: string; root: string; ruleRoot: string; settings: Settings; hookGroupSources?: HookGroupSources; serverSources?: Readonly<Record<string, string>> };
+
+export type LoadedLayers = { layers: Layer[]; models: ResolvedModels; files: string[]; warnings: string[]; mcpWarnings: string[] };
 
 export type KeptLayers = { store: KeptSettings; use: SettingsUse };
 
-export type LayerOptions = { home: string; projectDir: string; trust: TrustOracle; asker: Asker; user?: UserLayer; kept?: KeptLayers };
+export type LayerOptions = { home: string; projectDir: string; trust: TrustOracle; asker: Asker; integration: IntegrationSelection; user?: UserLayer; kept?: KeptLayers };
 
 const PROJECT_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
   'NODE_ENV', 'RUST_LOG', 'RUST_BACKTRACE', 'LOG_LEVEL', 'DEBUG', 'TZ', 'LANG', 'LANGUAGE', 'CI', 'FORCE_COLOR', 'NO_COLOR', 'TERM',
 ]);
 
 const isProjectEnvAllowed = (name: string): boolean => PROJECT_ENV_ALLOWLIST.has(name) || /^LC_[A-Z]+$/.test(name);
-
-export const normalizeHooks = (settings: Settings, source: string, warnings: string[]): Settings => {
-  if (settings.hooks === undefined) return settings;
-  const supported: Record<string, NonNullable<Settings['hooks']>[string]> = {};
-  for (const [event, groups] of Object.entries(settings.hooks)) {
-    if (!(HOOK_EVENTS as readonly string[]).includes(event)) {
-      warnings.push(`${source}: hook event ${JSON.stringify(event)} is not supported; ignored`);
-      continue;
-    }
-    for (const group of groups) {
-      if (group.matcher === undefined) continue;
-      const problem = (HOOK_MATCHER_EVENTS as readonly string[]).includes(event) ? hookMatcherError(group.matcher) : undefined;
-      if (problem !== undefined) throw new Error(`${source}: hooks.${event} matcher ${JSON.stringify(group.matcher)} is not a valid pattern: ${problem}`);
-    }
-    supported[event] = groups;
-  }
-  return { ...settings, hooks: supported };
-};
 
 const RIPGREP_NAMED_SETTINGS: readonly string[] = ['bundled', 'system'];
 
@@ -244,7 +234,31 @@ const readLayer = async (
 export const repositoryLayerFrom = (document: unknown, file: string, origin: RuleOrigin, root: string, warnings: string[]): Layer | undefined =>
   buildLayer({ found: true, value: document }, file, origin, root, root, true, warnings);
 
-export type UserLayer = { layer: Layer | undefined; models: ResolvedModels; warnings: string[] };
+export type UserLayer = { layer: Layer | undefined; models: ResolvedModels; warnings: string[]; mcpWarnings: string[]; files: string[] };
+
+const hasIntegrationFiles = ({ hooks, mcp }: IntegrationFiles): boolean => hooks.files.length > 0 || mcp.files.length > 0;
+
+const withIntegrationFiles = (layer: Layer | undefined, home: string, integration: IntegrationFiles, mcpWarnings: string[]): Layer | undefined => {
+  if (!hasIntegrationFiles(integration)) return layer;
+  const file = userSettingsFile(home);
+  const base: Layer = layer ?? { origin: 'user', source: file, root: home, ruleRoot: path.dirname(file), settings: {} };
+  const hooks: HooksSettings = { ...(base.settings.hooks as HooksSettings | undefined) };
+  const hookGroupSources: HookGroupSources = Object.fromEntries(Object.entries(hooks).map(([event, groups]) => [event, groups.map(() => base.source)]));
+  for (const { source, hooks: fileHooks } of integration.hooks.files) {
+    for (const [event, groups] of Object.entries(fileHooks) as Array<[HookEvent, NonNullable<HooksSettings[HookEvent]>]>) {
+      hooks[event] = [...(hooks[event] ?? []), ...groups];
+      hookGroupSources[event] = [...(hookGroupSources[event] ?? []), ...groups.map(() => source)];
+    }
+  }
+  const resolved = firstDefinitions([{ source: base.source, servers: base.settings.mcpServers ?? {} }, ...integration.mcp.files]);
+  mcpWarnings.push(...resolved.warnings);
+  const settings: Settings = {
+    ...base.settings,
+    ...(base.settings.hooks === undefined && integration.hooks.files.length === 0 ? {} : { hooks }),
+    ...(base.settings.mcpServers === undefined && integration.mcp.files.length === 0 ? {} : { mcpServers: Object.fromEntries(resolved.servers.map(({ name, config }) => [name, config])) }),
+  };
+  return { ...base, settings, hookGroupSources, serverSources: Object.fromEntries(resolved.servers.map(({ name, source }) => [name, source])) };
+};
 
 export type SectionSelection = Readonly<Partial<Record<keyof Settings, true | readonly string[]>>>;
 
@@ -286,25 +300,32 @@ export const userModelsOf = (settings: Pick<Settings, 'models' | 'autoMode' | 'm
   return resolveModels(declared, { source, warnings, servers: serverRegistryOf(declared?.servers, source), planProfiles, classifier: settings?.autoMode?.classifier, memoryReviewModel: settings?.memory?.autoReviewModel, kinds });
 };
 
-export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: PlanProfiles, sections?: SectionSelection): PathAsking<UserLayer> {
+export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: PlanProfiles, sections?: SectionSelection, integration: IntegrationFiles = NO_INTEGRATION_FILES): PathAsking<UserLayer> {
   try {
     const warnings: string[] = [];
+    const mcpWarnings = integration.mcp.notices.map((notice) => notice.text);
     const file = userSettingsFile(home);
     const input = sections === undefined ? read : projectSettings(read, sections);
-    const layer = buildLayer(input, file, 'user', home, path.dirname(file), false, warnings);
+    const written = buildLayer(input, file, 'user', home, path.dirname(file), false, warnings);
+    const layer = withIntegrationFiles(written, home, integration, mcpWarnings);
     const includeModels = sections === undefined || sections.models !== undefined;
     const models = includeModels
-      ? userModelsOf(layer?.settings, { source: file, warnings, ...(planProfiles === undefined ? {} : { planProfiles }) })
+      ? userModelsOf(written?.settings, { source: file, warnings, ...(planProfiles === undefined ? {} : { planProfiles }) })
       : userModelsOf(undefined, { source: file, warnings: [] });
     if (includeModels) yield* refusingOwnSockets(models, home, file);
-    return { layer, models, warnings };
+    const files = [...(written === undefined ? [] : [written.source]), ...integration.hooks.files.map(({ source }) => source), ...integration.mcp.files.map(({ source }) => source)];
+    return { layer, models, warnings: [...warnings, ...integration.hooks.notices.map((notice) => notice.text)], mcpWarnings, files };
   } catch (error) {
     rethrowIfTransient(error);
     throw toConfigError(error);
   }
 }
 
-export const readUserLayer = async (home: string, asker: Asker): Promise<UserLayer> => answeredLater(userLayerFrom(home, await readUserJsonFile(home, asker)), asker.paths, asker.signal);
+export const readUserLayer = async (home: string, asker: Asker, selection: IntegrationSelection): Promise<UserLayer> => {
+  const read = await readUserJsonFile(home, asker);
+  const integration = await readIntegrationFiles(home, selection, asker);
+  return answeredLater(userLayerFrom(home, read, undefined, undefined, integration), asker.paths, asker.signal);
+};
 
 const realpath = async (target: string, asker: Asker): Promise<string> => {
   try {
@@ -326,12 +347,12 @@ export const exists = async (file: string, asker: Asker): Promise<boolean> => {
   }
 };
 
-export const loadLayers = async ({ home, projectDir, trust, asker, user: snapshot, kept }: LayerOptions): Promise<LoadedLayers> => {
+export const loadLayers = async ({ home, projectDir, trust, asker, integration, user: snapshot, kept }: LayerOptions): Promise<LoadedLayers> => {
   asker.signal.throwIfAborted();
-  const user = snapshot ?? (await readUserLayer(home, asker));
+  const user = snapshot ?? (await readUserLayer(home, asker, integration));
   const warnings = [...user.warnings];
   const layers: Layer[] = user.layer === undefined ? [] : [user.layer];
-  const result = (): LoadedLayers => ({ layers, models: user.models, files: layers.map((layer) => layer.source), warnings });
+  const result = (): LoadedLayers => ({ layers, models: user.models, files: [...user.files, ...layers.filter((layer) => layer !== user.layer).map((layer) => layer.source)], warnings, mcpWarnings: user.mcpWarnings });
 
   const [realProjectDir, realHome] = [await realpath(projectDir, asker), await realpath(home, asker)];
   if (realProjectDir === realHome) return result();

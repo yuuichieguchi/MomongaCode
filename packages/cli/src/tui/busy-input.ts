@@ -14,6 +14,7 @@ export type SessionStreamHandlers = {
   memoryJudged(memoryId: string): void;
   peerMessageHeld?(event: PeerMessageHeldNotice): void;
   peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
+  sessionRecord(event: Extract<SessionEventPayload, { type: 'hook.completed' | 'notice' }>): void;
   sessionUpdated?(patch: { name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }): void;
 };
 

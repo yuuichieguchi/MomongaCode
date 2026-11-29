@@ -8,7 +8,7 @@ import type { MandateRunVerification, PolicyVerification } from '../process/fold
 import type { GatewayStanding } from '../process/supervised-gateway.ts';
 import type { Clock, FileSystem, Redactor, RolePort, KernelLockMechanism } from '@momonga/foundation';
 import { DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER } from '@momonga/protocol';
-import type { Capabilities, CostBreakdownView, DaemonCurrentFrame, GatewayCostReportView, RetentionStatusView, RunTraceView } from '@momonga/protocol';
+import type { Capabilities, CostBreakdownView, HooksSettings, DaemonCurrentFrame, GatewayCostReportView, RetentionStatusView, RunTraceView } from '@momonga/protocol';
 import { isFatalStoreError } from '@momonga/store';
 import type { RuntimeStore, Session } from '@momonga/store';
 import type { AutoFitKey, PermissionRule } from '@momonga/config';
@@ -17,7 +17,10 @@ import type { SandboxKind } from '../process/sandbox-kind.ts';
 import type { EvidenceRun } from '../memory/evidence.ts';
 import type { SkillFileSystem } from '../memory/skill-promotion.ts';
 import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
-import { createRunApp } from './app.ts';
+import { createRunRoutes } from './app.ts';
+import { startClientSweeper } from './client-sweeper.ts';
+import { startHookHost } from './hook-host.ts';
+import type { HookHost, HookHostOptions, HostRecord, WakeAdmission, WakeInput } from './hook-host.ts';
 import type { IssuePort } from './issues.ts';
 import { createUserCommands } from './user-shell-routes.ts';
 import type { UserCommands } from './user-shell-routes.ts';
@@ -36,6 +39,8 @@ import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { SessionMessagingService } from './session-messaging.ts';
 
 export { SWEEP_INTERVAL_MS };
+
+export type HookCommandPorts = Pick<HookHostOptions, 'toolEnvironmentOf' | 'shellFolderOf' | 'runCommand' | 'notLiveGenerations' | 'reapGeneration'>;
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const TWO_MIB = 2 * 1024 * 1024;
@@ -98,6 +103,10 @@ export type RunServiceOptions = {
   onRequestEnd?: () => void;
   onError?: (error: unknown) => void;
   onFatal?: (error: Error) => void;
+  hooks: (session: Session) => Promise<HooksSettings>;
+  clientReadyBoundMs: number;
+  generationIsLive: (generation: number) => Promise<boolean>;
+  hookCommands: HookCommandPorts;
 };
 
 export type RunService = {
@@ -110,13 +119,17 @@ export type RunService = {
   stopListening(): void;
   retire(current: DaemonCurrentFrame | undefined): Promise<void>;
   close(): Promise<void>;
+  acceptWake(input: WakeInput): Promise<WakeAdmission>;
 };
 
 const IN_PROCESS_ORIGIN = 'http://runtime.invalid';
 
 const STREAM_REQUEST = /^\/v1\/(?:runs|sessions)\/[^/?]+\/events(?:\?|$)/;
 
-const isStreamRequest = (request: http.IncomingMessage): boolean => (request.method === 'GET' || request.method === 'HEAD') && STREAM_REQUEST.test(request.url ?? '');
+const CLIENT_STREAM_REQUEST = /^\/v1\/clients(?:\?|$)/;
+
+const isStreamRequest = (request: http.IncomingMessage): boolean =>
+  ((request.method === 'GET' || request.method === 'HEAD') && STREAM_REQUEST.test(request.url ?? '')) || (request.method === 'POST' && CLIENT_STREAM_REQUEST.test(request.url ?? ''));
 
 const frameOf = (current: DaemonCurrentFrame): Uint8Array =>
   new TextEncoder().encode(encodeSse({ event: DAEMON_CURRENT_EVENT, data: JSON.stringify({ generation: current.generation, version: current.version }) }));
@@ -151,6 +164,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   const startSignal = startDeadlineSignal(options.startSignal);
   await assertInsideMomongaHome(options.home, options.socketPath, startSignal);
 
+  const { generation } = options.store;
+  if (generation === undefined) throw new TypeError('the run service needs a store opened with its generation');
   const timers = options.timers ?? systemTimers;
   const onError = options.onError ?? reportToStderr;
   const { onFatal } = options;
@@ -170,7 +185,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   };
   const runTimeoutMs = options.defaults.runTimeoutMs ?? SIX_HOURS_MS;
   const personCapability = await personCapabilityOf({ files: options.files, random: systemRandom, lock: options.lock }, options.home);
-  const app = createRunApp({
+  const routes = createRunRoutes({
     store: options.store,
     clock: options.clock,
     home: options.home,
@@ -224,7 +239,11 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     redactor: options.redactor,
     ...(options.inspectorState === undefined ? {} : { inspectorState: options.inspectorState }),
     ...(options.sessionMessaging === undefined ? {} : { sessionMessaging: options.sessionMessaging }),
+    hooks: options.hooks,
+    shellFolderOf: options.hookCommands.shellFolderOf,
+    generation,
   });
+  const { app } = routes;
   const listener = getRequestListener((request, env) => app.fetch(request, env));
   let openRequests = 0;
   const openStreams = new Set<http.ServerResponse>();
@@ -250,7 +269,27 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   });
   await listenUnix(server, options.socketPath, { mechanism: options.lock }, startSignal);
 
-  type Sweepers = { approval: { close(): Promise<void> }; terminal: { close(): Promise<void> }; search: { close(): Promise<void> } };
+  type Sweepers = { approval: { close(): Promise<void> }; terminal: { close(): Promise<void> }; search: { close(): Promise<void> }; clients: { close(): Promise<void> } };
+
+  const hooksOf = (sessionId: string): Promise<HooksSettings> => {
+    const session = options.store.getSession(sessionId);
+    if (session === undefined) throw new Error(`session ${sessionId} does not exist, so its hook settings cannot be read`);
+    return options.hooks(session);
+  };
+
+  const recordHostResult = (entry: HostRecord): void => {
+    options.store.hookHost.record(entry.target, entry.type === 'hook' ? { type: 'hook', execution: entry.execution } : { type: 'warning', message: entry.message });
+  };
+
+  let hookHost: HookHost | undefined;
+  let hostCommits: (() => void) | undefined;
+
+  const sweepClientsAndHooks = async (): Promise<void> => {
+    for (const holder of options.store.clients.holders()) {
+      if (!(await options.generationIsLive(holder))) options.store.clients.holderGone(holder);
+    }
+    await hookHost?.tick();
+  };
   let sweepers: Sweepers | undefined;
   let sweepersClosing: Promise<void> = Promise.resolve();
   let poll: { close(): void } | undefined;
@@ -262,6 +301,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     sweepers = undefined;
     if (running === undefined) return sweepersClosing;
     sweepersClosing = sweepersClosing.then(async () => {
+      await running.clients.close();
       await running.search.close();
       await running.terminal.close();
       await running.approval.close();
@@ -294,14 +334,27 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
       redactor: options.redactor,
       onError: report,
     }),
+    clients: startClientSweeper({
+      store: options.store,
+      timers,
+      intervalMs: options.sweepIntervalMs ?? SWEEP_INTERVAL_MS,
+      clientReadyBoundMs: options.clientReadyBoundMs,
+      hooksOf,
+      shellFolderOf: options.hookCommands.shellFolderOf,
+      hookWork: sweepClientsAndHooks,
+      onError: report,
+    }),
   });
 
   const applyRole = (): void => {
     if (closeController.signal.aborted) return;
     if (options.role.current() !== 'serving') {
       void closeSweepers().catch(report);
+      void hookHost?.retire().catch(report);
       return;
     }
+    hookHost ??= startHookHost({ ...options.hookCommands, store: options.store, generation, hooksOf, acceptWake: routes.acceptWake, record: recordHostResult, onError: report });
+    hostCommits ??= options.notifier.subscribe(() => void hookHost?.tick());
     sweepers ??= startSweepers();
     if (startupReleased) return;
     startupReleased = true;
@@ -315,6 +368,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
 
   const stop = async (): Promise<void> => {
     await closeSweepers();
+    hostCommits?.();
+    await hookHost?.stop();
     closeController.abort();
     await startupRelease;
     poll?.close();
@@ -375,5 +430,6 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
       closing ??= stop();
       return closing;
     },
+    acceptWake: routes.acceptWake,
   };
 };

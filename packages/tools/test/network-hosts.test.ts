@@ -123,7 +123,7 @@ describe('a Bash call that asks for named hosts, before it runs', () => {
 });
 
 describe('a network request is an ask of the mode, which a hook or the classifier may answer', () => {
-  const allowingHooks = { matchesPreToolUse: () => true, matchesPostToolUse: () => false, preToolUse: async () => ({ decision: 'allow' as const }) } as unknown as NonNullable<ExecutionBatchInput['hooks']>;
+  const allowingHooks = { matchesPreToolUse: () => true, matchesPostToolUse: () => false, preToolUse: async () => ({ decision: 'allow' as const }), postToolUseFailure: async () => undefined } as unknown as NonNullable<ExecutionBatchInput['hooks']>;
   const NETWORKS = [['open', 'open' as const], ['named hosts', { hosts: ['registry.example.org'] }]] as const;
 
   const stoppingAtSpawn = (): { sandbox: Sandbox; spawns: () => number } => {

@@ -1,4 +1,3 @@
-import { execFileSync } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT_CONFIG, EXIT_USAGE } from '@momonga/foundation';
@@ -138,26 +137,29 @@ describe('readiness is decided before a resume is resolved', () => {
   });
 });
 
-describe('the command a refusal prints for a session of another folder', () => {
-  it.skipIf(process.platform === 'win32')('quotes the folder so that the shell reads it back as the same folder', async () => {
+describe('a session of another folder (11)', () => {
+  it('resolves to that session in its own folder, whatever characters the folder name has', async () => {
     const runtime = await started();
     const awkward = path.join(runtime.service.layout.root, "it's a folder; $(touch pwned) `x`");
     fs.mkdirSync(awkward);
     const elsewhere = await runtime.service.createSession({ cwd: awkward });
 
-    const failure = await resolveSession(runtime.client, runtime.service.layout.project, elsewhere.id, process.platform).catch((error: unknown) => error);
+    const resolved = await resolveSession(runtime.client, runtime.service.layout.project, elsewhere.id, process.platform, async (folder) => fs.existsSync(folder));
 
-    expect(failure).toBeInstanceOf(SessionRefused);
-    const command = /Run: (cd .*) && momonga --resume /s.exec((failure as Error).message)?.[1];
-    if (command === undefined) throw new Error(`the refusal prints no command: ${(failure as Error).message}`);
-    const landed = execFileSync('/bin/sh', ['-c', `${command} && pwd -P`], { encoding: 'utf8', cwd: runtime.service.layout.root });
-    expect(landed.trimEnd()).toBe(fs.realpathSync(awkward));
-    expect(fs.existsSync(path.join(runtime.service.layout.root, 'pwned'))).toBe(false);
+    expect(resolved.id).toBe(elsewhere.id);
+    expect(resolved.cwd).toBe(elsewhere.cwd);
   });
 
-  it('leaves a plain folder as it is', async () => {
-    const sessions = { listSessions: async (cwd?: string) => (cwd === undefined ? [{ id: '0123456789abcdef', cwd: '/work/other' }] : []) };
+  it('refuses it when its folder no longer exists', async () => {
+    const runtime = await started();
+    const gone = path.join(runtime.service.layout.root, 'gone');
+    fs.mkdirSync(gone);
+    const elsewhere = await runtime.service.createSession({ cwd: gone });
+    fs.rmdirSync(gone);
 
-    await expect(resolveSession(sessions as never, '/work/project', '0123456789abcdef', process.platform)).rejects.toThrow('Run: cd /work/other && momonga --resume 0123456789abcdef');
+    const failure = await resolveSession(runtime.client, runtime.service.layout.project, elsewhere.id, process.platform, async (folder) => fs.existsSync(folder)).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(SessionRefused);
+    expect((failure as Error).message).toBe(`The folder ${elsewhere.cwd} of that session no longer exists.`);
   });
 });

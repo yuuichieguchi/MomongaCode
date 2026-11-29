@@ -36,6 +36,7 @@ describe('a headless run started from piped standard input that hands over', () 
     const run = watchedRun(home, [textDelta(1, 'm1', 'The log shows a timeout.')], runView({ id: 'run-1', status: 'COMPLETED' }));
     followed.client = run.client;
     const removed: string[] = [];
+    const relaunchedResuming: string[] = [];
     const handover = {
       args: ['-p'],
       started: {
@@ -45,11 +46,15 @@ describe('a headless run started from piped standard input that hands over', () 
         terminal: undefined,
       },
       removeRecord: (file: string) => void removed.push(file),
+      relaunchResuming: async (sessionId: string) => {
+        relaunchedResuming.push(sessionId);
+        return 'relayed';
+      },
     } as unknown as HandoverHost;
     const entry = async (): Promise<number> => 0;
     const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
     const codes: number[] = [];
-    const ports = { ...run.ports, home, cwd: home, env: {}, platform: process.platform, interrupt: new AbortController().signal, version: '1.2.4', stdin: AT_ITS_END, handover } as CliPorts;
+    const ports = { ...run.ports, home, cwd: home, env: {}, platform: process.platform, interrupt: new AbortController().signal, version: '1.2.4', stdin: AT_ITS_END, handover, process: { pid: 4242 } } as CliPorts;
     const program = buildProgram(
       {
         ports,

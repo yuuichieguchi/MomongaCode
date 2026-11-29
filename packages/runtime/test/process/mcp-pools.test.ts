@@ -6,12 +6,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfigError, approvalDigestOf, loadMcpServers } from '@momonga/config';
 import { canonicalJson, sha256Hex } from '@momonga/foundation';
 import { createMcpPool, inheritedEnvOf } from '@momonga/mcp';
-import type { McpPool, McpPoolOptions } from '@momonga/mcp';
+import type { McpPool, McpPoolOptions, McpToolSource } from '@momonga/mcp';
 import * as runtime from '@momonga/runtime';
 import type { RuntimeStore } from '@momonga/store';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, FAKE_LEASE, unconfiguredDerivedNetworkOf, MCP_MODERN_SERVER_PATH, modelSettings, waitFor, NEVER_CANCELLED, testLocks, testKernelLock, TEST_STDIO_LAUNCH, TEST_UNPROTECTED_LAUNCH } from '@momonga/testkit';
 import { nodeShellHost } from '@momonga/tools';
-import type { ToolSource } from '@momonga/tools';
 import {
   FIXTURE_RUNTIME_VERSION,
   POOL_IDLE_CLOSE_MS,
@@ -82,7 +81,7 @@ const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> => {
   throw new Error('expected a rejection');
 };
 
-const gatedSource = (): { source: ToolSource; listing: () => boolean } => {
+const gatedSource = (): { source: McpToolSource; listing: () => boolean } => {
   let listing = false;
   return {
     listing: () => listing,
@@ -93,6 +92,9 @@ const gatedSource = (): { source: ToolSource; listing: () => boolean } => {
           listing = true;
           options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
         }),
+      unknownTool: () => {
+        throw new Error('unknownTool is not used by this test');
+      },
     },
   };
 };

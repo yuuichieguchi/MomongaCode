@@ -29,7 +29,12 @@ import type { RunView, SessionView, TrustView } from '../client/views.ts';
 import type { HistoryStore } from '../history-store.ts';
 import { daemonReadyBoundMs, ensureSessionDaemon, restoreDaemon } from '../daemon/ensure-daemon.ts';
 import type { NewerListener } from '../daemon/ensure-daemon.ts';
+import { ownClientRecord } from '../client/own-record.ts';
+import type { ClientRecord } from '../client/client-record.ts';
 import { newerListenerOf } from '../handover/stream.ts';
+import { folderExistsOnDisk } from '../node-ports.ts';
+import { locateSession } from '../run/resolve-session.ts';
+import type { LocatedSession } from '../run/resolve-session.ts';
 import { sessionSocketResolver } from '../daemon/generations.ts';
 import type { CliPorts } from '../ports.ts';
 import { followRun, followSession } from '../run/follow.ts';
@@ -72,6 +77,10 @@ export type { SandboxKind, SignInListener, StartSignInListener };
 
 export type TuiBackend = {
   readonly cwd: string;
+  attachClient(source: 'startup' | 'resume' | 'clear'): Promise<void>;
+  detachClient(reason: 'prompt_input_exit' | 'resume'): Promise<void>;
+  announceClientMove(): Promise<void>;
+  adoptClient(clientId: string): Promise<void>;
   boot(): Promise<TrustView>;
   decideTrust(decision: 'trusted' | 'untrusted'): Promise<void>;
   trust(): Promise<TrustView>;
@@ -85,6 +94,7 @@ export type TuiBackend = {
   writeProjectMcpServer(name: string, server: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<void>;
   openSession(model?: string, permissionMode?: PermissionMode, effort?: ReasoningEffort): Promise<SessionView>;
   resumeSession(id: string): Promise<SessionView>;
+  locateSession(id: string): Promise<LocatedSession>;
   continueSession(): Promise<SessionView>;
   sessions(): Promise<readonly SessionSummary[]>;
   session(): Promise<SessionView>;
@@ -178,7 +188,7 @@ export const createTuiBackend = (
   noticeSources: readonly NoticeSource[],
   clipboard: ClipboardPrograms = createClipboardPrograms(),
   onNewer: NewerListener | undefined = newerListenerOf(ports),
-): TuiBackend => {
+): TuiBackend & { clientId(): string | undefined } => {
   let client: RuntimeClient | undefined;
   let session: SessionView | undefined;
   let booting: Promise<TrustView> | undefined;
@@ -194,6 +204,23 @@ export const createTuiBackend = (
   const current = (): SessionView => {
     if (session === undefined) throw new Error('the session is not open yet');
     return session;
+  };
+
+  let clientRecord: Promise<ClientRecord> | undefined;
+  let recordNow: ClientRecord | undefined;
+  const ownRecord = (): Promise<ClientRecord> => {
+    clientRecord ??= (async () => {
+      recordNow = await ownClientRecord(ports, paths.home, {
+        client: runtime(),
+        kind: 'tui',
+        follows: true,
+        reconnectBoundMs: await daemonReadyBoundMs(ports, onNotice),
+        restoreConnection: restoreDaemon(ports, paths, onNewer),
+        signal: closing.signal,
+      });
+      return recordNow;
+    })();
+    return clientRecord;
   };
 
   const withGateway = async <T>(use: (gateway: GatewayClient) => Promise<T>): Promise<T> => {
@@ -316,6 +343,7 @@ export const createTuiBackend = (
       return adopt(created.session);
     },
     resumeSession: async (id) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options)),
+    locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
     continueSession: async () => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options)),
     sessions: () => listedSessions(runtime(), ports.cwd, session?.id, closing.signal),
     session: async () => adopt(await runtime().getSession(current().id)),
@@ -385,6 +413,7 @@ export const createTuiBackend = (
             if (!isOpaqueEvent(frame.data)) {
               if (frame.data.type === 'memory.judged') handlers.memoryJudged(frame.data.memoryId);
               else if (frame.data.type === 'peer.message.held') handlers.peerMessageHeld?.(frame.data);
+              else if ((frame.data.type === 'hook.completed' || frame.data.type === 'notice') && !('runId' in frame.data)) handlers.sessionRecord(frame.data);
               else if (frame.data.type === 'peer.message.resolved') handlers.peerMessageResolved?.(frame.data.messageId, frame.data.decision);
               else if (frame.data.type === 'session.updated') {
                 handlers.sessionUpdated?.({
@@ -492,6 +521,21 @@ export const createTuiBackend = (
     readImage: (file) => readImageAttachment(ports.files, ports.cwd, file),
     loadHistory: () => history.load(),
     recordHistory: (text) => history.append(text),
+    clientId: () => recordNow?.clientId,
+    attachClient: async (source) => {
+      const sessionId = current().id;
+      await (await ownRecord()).open({ sessionId, source });
+    },
+    detachClient: async (reason) => {
+      if (clientRecord !== undefined) await (await clientRecord).detach(reason);
+    },
+    announceClientMove: async () => {
+      await (await ownRecord()).announceMove();
+    },
+    adoptClient: async (clientId) => {
+      const sessionId = current().id;
+      await (await ownRecord()).adopt({ sessionId, clientId });
+    },
     close: async () => {
       closing.abort();
       clipboard.stop();

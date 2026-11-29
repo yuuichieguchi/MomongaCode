@@ -1,12 +1,16 @@
 import path from 'node:path';
 import { answeredLater, canonicalJson, isRecord, systemFileLockPorts } from '@momonga/foundation';
 import type { FileLockPorts, KernelLockMechanism, LayoutEnvironment } from '@momonga/foundation';
+import type { HooksSettings } from '@momonga/protocol';
 import { askerOf } from './asker.ts';
 import type { Asker } from './asker.ts';
 import { editUserSettings } from './edit-user-settings.ts';
 import { settingsWriterPorts } from './file-lock.ts';
 import { appendPermissionRule } from './append-rule.ts';
 import { ConfigError, rethrowIfTransient, toConfigError } from './config-error.ts';
+import { readIntegrationFiles } from './integration-files.ts';
+import { honouredUserHooksOf } from './integration-rules.ts';
+import type { IntegrationSelection } from './integration-files.ts';
 import { readJsonFile } from './json-file.ts';
 import { honouredBelowUserTrust, repositoryLayerFrom, userSettingsFile } from './layers.ts';
 import { mergingLayers, parseLayerRules } from './load-settings.ts';
@@ -41,6 +45,7 @@ export type SettingsSnapshot = {
   readonly targets: readonly SettingsLayer[];
   readonly defaults: ResolvedSettings;
   readonly mcpFile: string | undefined;
+  readonly hookFiles: readonly { readonly file: string; readonly hooks: HooksSettings }[];
 };
 
 type Located = { readonly file: string; readonly root: string };
@@ -217,6 +222,8 @@ const documentOf = async (file: string, asker: Asker): Promise<Record<string, un
 
 export type SettingsSnapshotRequest = SettingsPlace & { readonly env: LayoutEnvironment; readonly trusted: boolean; readonly signal: AbortSignal };
 
+const ONLY_HOOK_FILES: IntegrationSelection = { hooks: true, mcp: false };
+
 export const readSettingsSnapshot = async (settingsPlace: SettingsSnapshotRequest): Promise<SettingsSnapshot> => {
   const asker = askerOf(settingsPlace.signal);
   return configError(async () => {
@@ -232,6 +239,7 @@ export const readSettingsSnapshot = async (settingsPlace: SettingsSnapshotReques
       targets: shown,
       defaults: await defaultUserSettings(settingsPlace.home, settingsPlace.env, asker),
       mcpFile: repository ? projectMcpServersFile(settingsPlace.projectDir) : undefined,
+      hookFiles: (await readIntegrationFiles(settingsPlace.home, ONLY_HOOK_FILES, asker)).hooks.files.map(({ source, hooks }) => ({ file: source, hooks: honouredUserHooksOf(hooks, source) })),
     };
   }, asker);
 };

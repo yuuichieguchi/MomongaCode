@@ -12,6 +12,7 @@ import { runHeadless } from '../src/run/headless.ts';
 import type { HeadlessOptions } from '../src/run/headless.ts';
 import { frameOf } from './acp-harness.ts';
 import { SESSION, capabilitiesOf, runView } from './fake-backend.ts';
+import { heldClientRecord } from './fake-client-record.ts';
 import { virtualClock } from './fake-supervisor.ts';
 
 const opening = vi.hoisted(() => ({ refusal: undefined as Error | undefined }));
@@ -25,6 +26,7 @@ const fakeClient = {
   getRun: async () => runView({ id: 'run-1', status: 'COMPLETED' }),
   childRuns: async () => [],
   close: async () => undefined,
+  ...heldClientRecord(),
 } as unknown as RuntimeClient;
 
 vi.mock('../src/run/open-session.ts', () => ({
@@ -53,7 +55,7 @@ const headless = async (context: Parameters<typeof withTempDir>[0], capabilities
     home,
     cwd: home,
     clock: virtualClock(),
-    random: () => 0.5,
+    random: () => 0.5, process: { pid: 4242 },
     stdout: { write: (text: string) => stdout.push(text) },
     stderr: { write: (text: string) => stderr.push(text) },
   } as unknown as CliPorts;

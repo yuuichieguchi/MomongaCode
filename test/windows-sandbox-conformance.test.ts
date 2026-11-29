@@ -79,6 +79,7 @@ const allowingHooks = (): ToolHooks => ({
   matchesPreToolUse: () => true,
   preToolUse: async () => ({ decision: 'allow', reason: 'the hook allows it' }),
   postToolUse: async () => undefined,
+  postToolUseFailure: async () => undefined,
 });
 
 const rulesFor = (decision: Decision, harness: ReturnType<typeof makeHarness>, repo: boolean) => {

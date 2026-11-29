@@ -8,7 +8,7 @@ import type { McpAuthProbe, McpAuthorizingPool, McpPoolOptions } from '@momonga/
 import { createMcpAdmin } from '@momonga/runtime';
 import type { McpAdmin } from '@momonga/runtime';
 import { createFakeClock, createFakeTimers, unconfiguredDerivedNetworkOf, TEST_STDIO_LAUNCH } from '@momonga/testkit';
-import { POOL_IDLE_CLOSE_MS, START_MS, createSession, makeCache, makeLogger, makeReporter, makeTempHome, openStore, writeJson, writeUserSettings } from './helpers.ts';
+import { POOL_IDLE_CLOSE_MS, inertHeadersHelperHost, START_MS, createSession, makeCache, makeLogger, makeReporter, makeTempHome, openStore, writeJson, writeUserSettings } from './helpers.ts';
 
 const REMOTE_URL = 'https://mcp.example.test/mcp';
 const AUTHORIZE_URL = 'https://auth.example.test/authorize?state=1';
@@ -77,6 +77,7 @@ const setup = async (remoteUrl: string = REMOTE_URL) => {
   const plan: ProbePlan = { next: { state: 'required' } };
   const ended = { count: 0 };
   const admin: McpAdmin = createMcpAdmin({ launch: TEST_STDIO_LAUNCH,
+    helper: inertHeadersHelperHost(temp, clock),
     onAuthorizationEnded: () => {
       ended.count += 1;
     },
@@ -110,7 +111,7 @@ const setup = async (remoteUrl: string = REMOTE_URL) => {
       return pool;
     },
   });
-  return { admin, session, store, project: temp.project, pools, created, plan, timers, reporter, ended };
+  return { admin, session, store, project: temp.project, userSettingsFile: path.join(temp.home, '.momonga', 'settings.json'), pools, created, plan, timers, reporter, ended };
 };
 
 const controllerSignal = (): AbortSignal => new AbortController().signal;
@@ -138,14 +139,14 @@ describe('createMcpAdmin servers', () => {
   });
 
   it('lists every enabled server with its transport, url and probed auth state', async () => {
-    const { admin, session, plan } = await setup();
+    const { admin, session, plan, userSettingsFile } = await setup();
     plan.next = { state: 'required', detail: 'sign in' };
 
     const views = await admin.servers(session.id, controllerSignal());
 
     expect(views).toEqual([
-      { name: 'local', scope: 'user', transport: 'stdio', auth: 'required', detail: 'sign in' },
-      { name: 'remote', scope: 'user', transport: 'http', url: REMOTE_URL, auth: 'required', detail: 'sign in' },
+      { name: 'local', scope: 'user', transport: 'stdio', auth: 'required', detail: 'sign in', source: userSettingsFile },
+      { name: 'remote', scope: 'user', transport: 'http', url: REMOTE_URL, auth: 'required', detail: 'sign in', source: userSettingsFile },
     ]);
   });
 
@@ -414,15 +415,15 @@ describe('createMcpAdmin for a folder, with no session', () => {
   const ENV = { PATH: '/usr/bin' };
 
   it('lists the servers of the folder with their probed state, opens its pool in that folder, and stores nothing', async () => {
-    const { admin, store, project, created, plan } = await setup();
+    const { admin, store, project, created, plan, userSettingsFile } = await setup();
     const before = store.listSessions({ limit: 10, cursor: null }).sessions.length;
     plan.next = { state: 'required', detail: 'sign in' };
 
     const views = await admin.folderServers({ cwd: project, env: ENV }, controllerSignal());
 
     expect(views).toEqual([
-      { name: 'local', scope: 'user', transport: 'stdio', auth: 'required', detail: 'sign in' },
-      { name: 'remote', scope: 'user', transport: 'http', url: REMOTE_URL, auth: 'required', detail: 'sign in' },
+      { name: 'local', scope: 'user', transport: 'stdio', auth: 'required', detail: 'sign in', source: userSettingsFile },
+      { name: 'remote', scope: 'user', transport: 'http', url: REMOTE_URL, auth: 'required', detail: 'sign in', source: userSettingsFile },
     ]);
     expect(created.map((options) => options.projectDir)).toEqual([project]);
     expect(store.listSessions({ limit: 10, cursor: null }).sessions).toHaveLength(before);

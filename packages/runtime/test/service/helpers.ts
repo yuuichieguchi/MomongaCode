@@ -12,7 +12,7 @@ import type { RolePort, UdsClient } from '@momonga/foundation';
 import type { PermissionRule } from '@momonga/config';
 import { computeFileRules } from '@momonga/policy';
 import * as protocol from '@momonga/protocol';
-import type { ModelViews, PermissionMode, ReasoningEffort, PermissionOption, RunEvent, RunEventPayload } from '@momonga/protocol';
+import type { HooksSettings, ModelViews, PermissionMode, ReasoningEffort, PermissionOption, RunEvent, RunEventPayload } from '@momonga/protocol';
 import * as runtime from '@momonga/runtime';
 import type { EvidenceRun, ToolRuntimePort, Worker, WorkerOptions } from '@momonga/runtime';
 import type { SandboxPolicy } from '@momonga/sandbox';
@@ -551,7 +551,7 @@ export const createNotifier = (): Notifier => {
 export const openStore = (
   dbPath: string,
   clock: FakeClock,
-  extra: { notifier?: Notifier; maxAttempts?: number; preparer?: (dbPath: string, store: () => RuntimeStore) => ContributionPreparer; onDecode?: (rows: number, bytes: number) => void } = {},
+  extra: { notifier?: Notifier; maxAttempts?: number; preparer?: (dbPath: string, store: () => RuntimeStore) => ContributionPreparer; onDecode?: (rows: number, bytes: number) => void; generation?: number } = {},
 ): RuntimeStore => {
   const store: RuntimeStore = openRuntimeStore({ busyTimeoutMs: BUSY_WAIT_LIMIT_MS, lock: testKernelLock(), fileSystem: nodeFileSystem, fileSystemSync: nodeFileSystemSync, random: systemRandom, unaskedCommands: UNASKED_COMMANDS,
     path: dbPath,
@@ -562,6 +562,7 @@ export const openStore = (
     maxTotalAttempts: 50,
     preparer: extra.preparer === undefined ? journalReaderPreparer(dbPath) : extra.preparer(dbPath, () => store),
     ...(extra.onDecode === undefined ? {} : { onDecode: extra.onDecode }),
+    generation: extra.generation ?? 1,
     ...(extra.notifier === undefined ? {} : { onCommit: (touched: { runId?: string; sessionId: string }[]) => extra.notifier?.onCommit(touched) }),
   } as Parameters<typeof openRuntimeStore>[0]);
   onCleanup(() => store.close());
@@ -587,6 +588,24 @@ export const defaultModelCapabilities = (imageInput = false) => ({
 const unaskedGatewayStanding = async (): Promise<GatewayStanding> => {
   throw new Error('this test asks the supervisor nothing about the gateway');
 };
+
+const noHooks = async (): Promise<HooksSettings> => ({});
+
+const unusedHookCommands = (store: RuntimeStore) => ({
+  shellFolderOf: (sessionId: string): string => {
+    const session = store.getSession(sessionId);
+    if (session === undefined) throw new Error(`this test has no session ${sessionId} to give a hook shell folder for`);
+    return session.cwd;
+  },
+  toolEnvironmentOf: async (): Promise<never> => {
+    throw new Error('this test starts no hook command, so it asks for no tool environment');
+  },
+  runCommand: async (): Promise<never> => {
+    throw new Error('this test configures no hooks, so it runs no hook command');
+  },
+  notLiveGenerations: async (): Promise<number[]> => [],
+  reapGeneration: async (): Promise<void> => undefined,
+});
 
 const provedMandateVerification: MandateRunVerification = async () => ({ verdict: 'proved', solver: 'test-solver', refuted: [], unknown: [], notProved: [] });
 
@@ -660,6 +679,10 @@ export const serviceOptions = (
   files: nodeFileSystem,
   ...(overrides.onRequestEnd === undefined ? {} : { onRequestEnd: overrides.onRequestEnd }),
   ...(overrides.delegation === undefined ? {} : { delegation: overrides.delegation }),
+  hooks: noHooks,
+  clientReadyBoundMs: 5_000,
+  generationIsLive: async () => true,
+  hookCommands: unusedHookCommands(base.store),
   onError: (error: unknown) => base.errors.push(error),
   ...(base.fatals === undefined ? {} : { onFatal: (error: Error) => base.fatals?.push(error) }),
 });
@@ -677,6 +700,7 @@ export const startService = async (overrides: ServiceOverrides & { fakeTimers?: 
   const notifier = createNotifier();
   const store = openStore(layout.dbPath, clock, {
     notifier,
+    generation: 1,
     ...(overrides.maxAttempts === undefined ? {} : { maxAttempts: overrides.maxAttempts }),
     ...(overrides.preparer === undefined ? {} : { preparer: overrides.preparer }),
     ...(overrides.onDecode === undefined ? {} : { onDecode: overrides.onDecode }),
@@ -912,6 +936,7 @@ export const attachWorkerKit = (env: ServiceEnv): WorkerKit => {
       governance: inertGovernancePort,
       tools,
       ruleVerifier: createFakeRuleVerifier(),
+      hookOutboundNetwork: unconfiguredNetworkOf,
       verificationStop: verificationLifetime.signal,
       mandateVerification: provedMandateVerification,
       tracers: fixedTracers(tracer),

@@ -211,6 +211,7 @@ export type ToolBody<Input> = {
   companionOf?: string;
   outputSchema?: Record<string, unknown>;
   server?: string;
+  alwaysLoad?: boolean;
   validatorIdentity?: string;
   timeoutMs: number | ((input: Input, limits: ToolLimits) => number);
   expiry?: 'detach';

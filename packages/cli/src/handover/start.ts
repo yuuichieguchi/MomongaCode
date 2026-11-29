@@ -1,6 +1,8 @@
 import { EXIT_FAILURE } from '@momonga/foundation';
 import type { KeptWork } from '@momonga/protocol';
 import type { SelfExecutable, Sink } from '../ports.ts';
+import { rootWordsOf } from '../root-dashdash.ts';
+import type { RootOptionShape } from '../root-dashdash.ts';
 import { HANDOVER_TERMINAL_ENV } from '../tui/terminal/constants.ts';
 import { handoverTerminalValue, takeHandoverTerminal } from '../tui/terminal/handover.ts';
 import type { HandoverTerminal } from '../tui/terminal/layer.ts';
@@ -56,6 +58,14 @@ export const handoverTarget = ({ self, execArgv, args, env }: Invocation, record
   file: self.execPath,
   args: [...(self.kind === 'script' ? [...execArgv, self.script] : []), ...args, HANDOVER_FLAG, recordFile],
   env: { ...env, ...(terminal === undefined ? {} : { [HANDOVER_TERMINAL_ENV]: handoverTerminalValue(terminal) }) },
+});
+
+const LEFT_AT_RELAUNCH: ReadonlySet<string | undefined> = new Set(['--resume', '--continue']);
+
+export const resumeRelaunchTarget = ({ self, execArgv, args, env }: Invocation, sessionId: string, rootOptions: readonly RootOptionShape[]): ReplaceTarget => ({
+  file: self.execPath,
+  args: [...(self.kind === 'script' ? [...execArgv, self.script] : []), ...rootWordsOf(args, rootOptions).flatMap((word) => (word.kind === 'option' && !word.longs.some((long) => LEFT_AT_RELAUNCH.has(long)) ? word.words : [])), '--resume', sessionId],
+  env: { ...env },
 });
 
 export type RefusalIo = { stderr: Sink; terminal?: { output: { writeSync(text: string): void }; input: { setRawMode(on: boolean): unknown } } };

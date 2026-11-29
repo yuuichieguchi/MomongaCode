@@ -13,6 +13,7 @@ import type { CliPorts, Terminal } from '../ports.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { SessionUpdatedError } from '../daemon/ensure-daemon.ts';
 import type { Reopen } from '../run/resolve-session.ts';
+import type { RootOptionShape } from '../root-dashdash.ts';
 import { announceUpdate, installedNewerVersion } from '../update/background.ts';
 import type { BackgroundCheckHandle, UpdateWiring } from '../update/background.ts';
 import { App } from './app.tsx';
@@ -52,7 +53,7 @@ import { adoptionOf, refuseStart } from '../handover/start.ts';
 import type { TuiAdoption, TuiMovePort, TuiSurface } from './handover.ts';
 import type { TuiSettingsPort } from './screen/notify.ts';
 
-export type InteractiveOptions = SessionOptions & RunBounds & { prompt?: string; skill?: string; images?: readonly string[]; reopen?: Reopen; backgroundCheck?: BackgroundCheckHandle; screenReader?: boolean };
+export type InteractiveOptions = SessionOptions & RunBounds & { prompt?: string; skill?: string; images?: readonly string[]; reopen?: Reopen; resumedIn?: string; rootOptions: readonly RootOptionShape[]; backgroundCheck?: BackgroundCheckHandle; screenReader?: boolean };
 
 const newerCurrentVersion = async (ports: Pick<CliPorts, 'version'>, paths: MomongaPaths): Promise<string | undefined> => {
   const current = await readCurrentGeneration(paths);
@@ -63,7 +64,7 @@ type MoveWiring = { port: TuiMovePort; detach(): void; probeNow(): Promise<boole
 
 const NO_MOVE: MoveWiring = { port: { attach: () => () => undefined, check: () => undefined, probe: () => undefined }, detach: () => undefined, probeNow: () => Promise.resolve(false), warn: () => undefined };
 
-const wireMove = (ports: CliPorts, paths: MomongaPaths, terminal: Terminal, layer: TerminalLayer, update: UpdateWiring, report: (error: unknown) => void): MoveWiring => {
+const wireMove = (ports: CliPorts, paths: MomongaPaths, terminal: Terminal, layer: TerminalLayer, update: UpdateWiring, report: (error: unknown) => void, client: { clientId(): string | undefined; announceClientMove(): Promise<void> }): MoveWiring => {
   const mover = ports.handover?.mover;
   if (mover === undefined) return NO_MOVE;
   let surface: TuiSurface | undefined;
@@ -90,13 +91,14 @@ const wireMove = (ports: CliPorts, paths: MomongaPaths, terminal: Terminal, laye
     },
     recordFile: () => {
       const session = surface?.session();
-      return session === undefined ? undefined : recordFileOf(paths, 'tui', session);
+      return session === undefined ? undefined : recordFileOf(paths, 'tui', session, client.clientId());
     },
     quiet: (own) => surface?.quiet(own) === true,
     snapshot: (toVersion) => {
       const snapshot = attached().snapshot();
       if (snapshot === undefined) throw new Error('the interface has no open session to move');
-      return { format: HANDOVER_FORMAT, fromVersion: ports.version, toVersion, ...snapshot };
+      const clientId = client.clientId();
+      return { format: HANDOVER_FORMAT, fromVersion: ports.version, toVersion, ...snapshot, ...(clientId === undefined ? {} : { clientId }) };
     },
     terminal: () => released?.terminal ?? layer.handoverTerminal(),
     suspend: () => attached().suspend(),
@@ -113,6 +115,7 @@ const wireMove = (ports: CliPorts, paths: MomongaPaths, terminal: Terminal, laye
     },
     say: (text) => attached().say(text),
     announceRestart: () => undefined,
+    announceMove: () => client.announceClientMove(),
   });
   const checkForNewer = async (): Promise<boolean> => {
     const newer = (await newerCurrentVersion(ports, paths)) ?? (await installedNewerVersion(update));
@@ -166,7 +169,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     paths,
     options,
     createHistoryStore(ports.files, path.join(paths.state, 'history.jsonl')),
-    defaultNoticeSources(ports, update, () => resolveLayoutLocks(paths).mechanism, { updateSource: trackedUpdateSource }),
+    defaultNoticeSources(ports, update, () => resolveLayoutLocks(paths).mechanism, { updateSource: trackedUpdateSource, ...(options.resumedIn === undefined ? {} : { resumedIn: options.resumedIn }) }),
   );
   const tasks = createBackgroundTasks();
   const autoMode: AutoModePort = {
@@ -232,7 +235,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   });
   const adoptedTerminal = adoption.kind === 'record' ? startWithHandoverTerminal(layer, ports.handover?.started?.terminal, adoption.record.neg) : undefined;
   if (adoptedTerminal === undefined) layer.start();
-  const moving = wireMove(ports, paths, terminal, layer, update, (error) => moveFailures.push(error));
+  const moving = wireMove(ports, paths, terminal, layer, update, (error) => moveFailures.push(error), backend);
   const adopted: { adoption?: TuiAdoption } = adoption.kind === 'record' ? { adoption: { record: adoption.record, attached: () => ports.handover?.removeRecord(adoption.file) } } : {};
   const externalEditor = terminalExternalEditor(ports, layer, launchOnTerminal);
   const noColor = noColorAsked(ports.env);
@@ -284,6 +287,10 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   if (moveFailure !== undefined) throw moveFailure;
   await settledWithin(ports.timers, tasks.settle(), ABORT_SETTLE_LIMIT_MS);
   await backend.close();
+  if (outcome.relaunchResuming !== undefined) {
+    await ports.handover.relaunchResuming(outcome.relaunchResuming, options.rootOptions);
+    return 0;
+  }
   const exitCode = exitCodeOf(ports, refusalOf(outcome));
   writeReopenLine(ports, outcome);
   return exitCode;

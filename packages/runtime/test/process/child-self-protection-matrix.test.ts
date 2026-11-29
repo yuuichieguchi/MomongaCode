@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { momongaPaths, nodeFileSystem, nodeFileSystemSync, personCapabilityOf, ruleEnforcementOf, systemRandom } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, momongaPaths, nodeFileSystem, nodeFileSystemSync, personCapabilityOf, ruleEnforcementOf, systemRandom } from '@momonga/foundation';
 import type { ChildLaunch } from '@momonga/foundation';
 import { createGroupSpawn } from '../../../gateway/src/managed/processes.ts';
 import { createStdioTransport } from '@momonga/mcp';
@@ -10,7 +10,7 @@ import { DEFAULT_BWRAP_PATH, createUnsandboxed } from '@momonga/sandbox';
 import type { CommandShell, Sandbox, SandboxPolicy, SandboxSetting } from '@momonga/sandbox';
 import type { HooksSettings } from '@momonga/protocol';
 import { createPolicyFilesystem, createToolHooks, nodeShellHost } from '@momonga/tools';
-import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, killGroupsForCleanup, pollUntil, removeTempDir, testKernelLock, testProcessInspector } from '@momonga/testkit';
+import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, killGroupsForCleanup, pollUntil, removeTempDir, testKernelLock, testProcessInspector, UNCONFIGURED_NETWORK } from '@momonga/testkit';
 import { hostNoneSandboxLaunch } from '../../src/process/host-none-sandbox-launch.ts';
 import { createSandboxOf, placeholderJournalDirectoryOf } from '../../src/process/sandbox-of.ts';
 import { toolSandboxPolicyOf } from '../../src/process/tool-policy.ts';
@@ -156,8 +156,12 @@ const runChild: Record<ChildKind, (composition: Composition, place: Home, report
       signal: new AbortController().signal,
       deadlineAt: Date.now() + REAL_PROCESS_TEST_TIMEOUT_MS,
       drainIdleMs: 1000,
+      sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
+      outboundNetwork: UNCONFIGURED_NETWORK,
       started: () => undefined,
       report: () => undefined,
+      eventFacts: () => ({ stdin: {}, values: {} }),
+      defer: async () => undefined,
     }).preToolUse({ callId: 'c1', toolName: 'Bash', input: { command: 'ls' } });
   },
   'stdio MCP server': async ({ launch }, place, report) => {

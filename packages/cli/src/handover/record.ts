@@ -49,13 +49,14 @@ export type TuiRecord = Common & {
   input: HandoverInput;
   attachments: HandoverAttachment[];
   notes: HandoverNote[];
+  clientId?: string;
 };
 
-export type AcpRecord = Common & { kind: 'acp'; initialize: unknown; sessions: string[]; input: string };
+export type AcpRecord = Common & { kind: 'acp'; initialize: unknown; sessions: string[]; clientIds?: string[]; input: string };
 
 export type StreamQuiescence = { onQuiescent?: QuiescentBehaviour };
 
-export type StreamRecord = Common & { kind: 'attach' | 'headless'; runId: string; output: OutputFormat; verbose: boolean; quiescent?: StreamQuiescence };
+export type StreamRecord = Common & { kind: 'attach' | 'headless'; runId: string; output: OutputFormat; verbose: boolean; quiescent?: StreamQuiescence; clientId?: string };
 
 export type HandoverRecord = TuiRecord | AcpRecord | StreamRecord;
 
@@ -69,15 +70,20 @@ export const encodeRecord = (record: HandoverRecord, parties: HandoverRecordPart
   return bytes > HANDOVER_RECORD_MAX_BYTES ? { kind: 'too-large', bytes } : { kind: 'fits', text };
 };
 
-export type RecordName = { session: string; kind: HandoverKind };
+export type RecordName = { session: string; kind: HandoverKind; clientId?: string };
 
-export const recordFileOf = (paths: Pick<MomongaPaths, 'run'>, kind: HandoverKind, session: string): string => path.join(handoverDirectoryOf(paths), `${session}.${kind}${RECORD_SUFFIX}`);
+export const recordFileOf = (paths: Pick<MomongaPaths, 'run'>, kind: HandoverKind, session: string, clientId?: string): string =>
+  path.join(handoverDirectoryOf(paths), `${session}.${kind}${clientId === undefined ? '' : `.${clientId}`}${RECORD_SUFFIX}`);
+
+const kindOf = (text: string | undefined): HandoverKind | undefined => HANDOVER_KINDS.find((candidate) => candidate === text);
 
 export const recordNameOf = (file: string): RecordName | undefined => {
-  const stem = path.basename(file, RECORD_SUFFIX);
-  const dot = stem.lastIndexOf('.');
-  const kind = HANDOVER_KINDS.find((candidate) => candidate === stem.slice(dot + 1));
-  return dot <= 0 || kind === undefined ? undefined : { session: stem.slice(0, dot), kind };
+  const parts = path.basename(file, RECORD_SUFFIX).split('.');
+  const last = kindOf(parts.at(-1));
+  if (last !== undefined) return parts.length < 2 ? undefined : { session: parts.slice(0, -1).join('.'), kind: last };
+  const kind = kindOf(parts.at(-2));
+  const clientId = parts.at(-1);
+  return kind === undefined || clientId === undefined || clientId === '' || parts.length < 3 ? undefined : { session: parts.slice(0, -2).join('.'), kind, clientId };
 };
 
 export const attachmentDigest = (image: ImageAttachment): string => createHash('sha256').update(image.mediaType).update('\n').update(image.data).digest('hex');
@@ -191,6 +197,7 @@ const tuiOf = (fields: Fields): TuiRecord => {
     input: inputOf(objectOf(fields, 'input')),
     attachments: listOf(fields, 'attachments', (attachment) => ({ file: textOf(attachment, 'file'), sha256: textOf(attachment, 'sha256') })),
     notes: listOf(fields, 'notes', noteOf),
+    ...(fields['clientId'] === undefined ? {} : { clientId: textOf(fields, 'clientId') }),
   };
 };
 
@@ -198,7 +205,9 @@ const acpOf = (fields: Fields): AcpRecord => {
   const sessions = fields['sessions'];
   if (!Array.isArray(sessions) || !sessions.every((session): session is string => typeof session === 'string')) throw malformed('sessions');
   if (!('initialize' in fields)) throw malformed('initialize');
-  return { ...commonOf(fields), kind: 'acp', initialize: fields['initialize'], sessions, input: textOf(fields, 'input') };
+  const clientIds = fields['clientIds'];
+  if (clientIds !== undefined && (!Array.isArray(clientIds) || clientIds.length !== sessions.length || !clientIds.every((clientId): clientId is string => typeof clientId === 'string'))) throw malformed('clientIds');
+  return { ...commonOf(fields), kind: 'acp', initialize: fields['initialize'], sessions, ...(clientIds === undefined ? {} : { clientIds }), input: textOf(fields, 'input') };
 };
 
 const quiescenceOf = (fields: Fields): StreamQuiescence | undefined => {
@@ -216,6 +225,7 @@ const streamOf = (fields: Fields, kind: 'attach' | 'headless'): StreamRecord => 
     output: oneOf(fields, 'output', OUTPUT_FORMATS),
     verbose: flagOf(fields, 'verbose'),
     ...(quiescent === undefined ? {} : { quiescent }),
+    ...(fields['clientId'] === undefined ? {} : { clientId: textOf(fields, 'clientId') }),
   };
 };
 

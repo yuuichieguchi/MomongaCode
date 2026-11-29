@@ -211,12 +211,12 @@ describe('settings composition (fake timers, not used by the code under test)', 
     writeUserSettings(f.temp.home, chatTargetSettings(DECLARED_CREDENTIAL));
     const session = createSession(f.store, f.temp.project, { env: { [DECLARED_CREDENTIAL]: 'v', PLAIN: '1' } });
     expect(await f.composition.sessionCreateSettings(f.temp.project, signalNever())).toMatchObject({ credentialEnvNames: [DECLARED_CREDENTIAL] });
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
 
     writeInvalidUserSettings(f.temp.home);
 
     expect(await rejectionOf(f.composition.sessionCreateSettings(f.temp.project, signalNever()))).toBeInstanceOf(ConfigError);
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
   });
 
   it('fixing the file restores service without a restart', async () => {
@@ -234,7 +234,7 @@ describe('settings composition (fake timers, not used by the code under test)', 
       credentialEnvNames: [],
     });
     expect((await f.composition.settings.rules(session, new AbortController().signal)).map((rule) => rule.text)).toEqual(['Bash(ls)']);
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
   });
 
   it('a runtime request loads the user settings exactly once, and the policy of a call reads the snapshot in memory', async () => {
@@ -337,12 +337,12 @@ describe('settings composition (fake timers, not used by the code under test)', 
     const f = await makeRuntimeFixture();
     writeUserSettings(f.temp.home, {});
     const session = createSession(f.store, f.temp.project, { env: { [DECLARED_CREDENTIAL]: 'v', PLAIN: '1' } });
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ [DECLARED_CREDENTIAL]: 'v', PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ [DECLARED_CREDENTIAL]: 'v', PLAIN: '1', MOMONGACODE: '1' });
 
     writeUserSettings(f.temp.home, chatTargetSettings(DECLARED_CREDENTIAL));
 
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
-    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
+    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
     expect(session.env).toEqual({ [DECLARED_CREDENTIAL]: 'v', PLAIN: '1' });
   });
 
@@ -360,7 +360,7 @@ describe('settings composition (fake timers, not used by the code under test)', 
     await expect((async () => {
       env['ADDED'] = '1';
     })()).rejects.toThrow(TypeError);
-    expect(env).toEqual({ PLAIN: '1' });
+    expect(env).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
   });
 
   it('a relative home raises TypeError', async () => {

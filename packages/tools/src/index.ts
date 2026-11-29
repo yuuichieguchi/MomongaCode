@@ -1,7 +1,7 @@
 export { EarlierAttemptNotStoppedError, sweepCallLocks } from './call-lock.ts';
 export type { CallLock } from './call-lock.ts';
 export { RetiringYield } from './ports.ts';
-export { IDEMPOTENCY_TTL_MS, ReconcileUndecidedError, createToolExecutor, heldCallWaitMs, subjectDigestOf, approvalDescriptionOf } from './executor.ts';
+export { IDEMPOTENCY_TTL_MS, ReconcileUndecidedError, createToolExecutor, heldCallWaitMs, sandboxNetworkSettingOf, subjectDigestOf, approvalDescriptionOf } from './executor.ts';
 export type { ApprovalDescription } from './executor.ts';
 export { callStopOf } from './call-stop.ts';
 export type { CallStop, CallStopTerms } from './call-stop.ts';
@@ -29,8 +29,12 @@ export type { AutoClassifier, AutoClassifierRequest, ChildLaunch, ChildPorts, Ch
 export { createLineFilter } from './builtins/jobs.ts';
 export { createToolHooks, runSessionStart, runStop, runUserPromptSubmit, hasStopHooks, resolvePreToolUse } from './hooks/events.ts';
 export type { PostToolHookResult, PreToolHookVerdict, PromptHookResult, SessionStartHookResult, StopHookResult, ToolHookCall, ToolHooks } from './hooks/events.ts';
-export type { HookReply, HookRunContext } from './hooks/run.ts';
-export { selectHookCommands } from './hooks/run.ts';
+export type { HookCommandEnding, HookDeferral, HookEventFacts, HookExecutionInput, HookExecutionResult, HookReply, HookRunContext, HookStdinBase } from './hooks/run.ts';
+export { hookEnvOf, hookExecutionOf, hookRunModeOf, hookStdinOf, sameHookKey, selectHookCommands } from './hooks/run.ts';
+export { parseHookOutput, permissionRequestAnswerOf } from './hooks/output.ts';
+export type { ParsedHookOutput, PermissionRequestAnswer } from './hooks/output.ts';
+export { callNetworkOf } from './network-scope.ts';
+export type { AdmittedNetwork, CallNetwork, CallNetworkInput, UnkeptHosts } from './network-scope.ts';
 export { runSandboxedCommand, verificationMarkerName } from './sandboxed-command.ts';
 export type { SandboxedCommandRequest, SandboxedCommandResult } from './sandboxed-command.ts';
 export { launchFailureAfterDrain, pumpOutput } from './capture.ts';
@@ -57,7 +61,7 @@ export { OBSERVED_FILE_HASH_PAGE_BYTES, OBSERVED_IGNORED_MANIFEST_LIMIT, OBSERVE
 export type { GitWorkTreeObserverOptions, ObservedFile, ObservedWindow, ObserverStorePrune, WorkTreeMark, WorkTreeObserver, WorkTreeObserverPorts } from './work-tree-observer.ts';
 export { createToolRegistry, extendToolSet } from './registry.ts';
 export { pageToFit } from './paging.ts';
-export type { SnapshotOptions, ToolListOptions, ToolRegistry, ToolSet, ToolSource, ToolSourceListing } from './registry.ts';
+export type { ServerInstructions, SnapshotOptions, ToolListOptions, ToolRegistry, ToolSet, ToolSource, ToolSourceListing } from './registry.ts';
 export { OPERATION_RECONCILE_OUTCOMES, TOOL_TIERS, defineTool, harnessOutputToolsOf, outputOriginOf, policyNameOf, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
 export type {
   AnyTool,
@@ -93,7 +97,9 @@ export { hostBashShell } from './builtins/shell.ts';
 export { bashEnvOf, runUserCommand, shellCommandSubject } from './builtins/bash.ts';
 export type { UserCommandHost, UserCommandOutcome } from './builtins/bash.ts';
 export type { PolicyFacts, UserPolicy, UserPolicyFacts, UserSubject } from './executor.ts';
-export { gitEnvironment, gitProxyEnvironment, readOnlyEnvironment, readOnlySandboxPolicy } from './read-only-call.ts';
+export { gitEnvironment, gitProxyEnvironment, readOnlyEnvironment, readOnlySandboxPolicy, withNetwork } from './read-only-call.ts';
+export { openGrantedNetwork } from './builtins/network-egress.ts';
+export type { GrantedNetwork } from './builtins/network-egress.ts';
 export type { GitEnvironmentRequest } from './read-only-call.ts';
 export { REPOSITORY_KEY_RULES, productSetEntriesOf, repositoryKeyRuleOf } from './git-config-table.ts';
 export type { RepositoryKeyRule } from './git-config-table.ts';

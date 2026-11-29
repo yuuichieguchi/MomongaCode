@@ -99,7 +99,7 @@ describe('adding, listing and taking back (design 5.3)', () => {
     const first = await add(h.store, session.id, 'queue', 'one');
     const second = await add(h.store, session.id, 'steer', 'two');
     const foreign = await add(h.store, other.id, 'queue', 'elsewhere');
-    expect(first).toEqual({ id: expect.any(String), sessionId: session.id, delivery: 'queue', text: 'one', seq: 1, state: 'pending', createdAt: h.clock.now(), settledAt: null, queued: { terms: TERMS, origin: 'untrusted' } });
+    expect(first).toEqual({ id: expect.any(String), sessionId: session.id, delivery: 'queue', text: 'one', seq: 1, state: 'pending', createdAt: h.clock.now(), settledAt: null, queued: { terms: TERMS, origin: 'untrusted' }, clientId: null });
     expect(second.seq).toBe(2);
     expect(foreign.seq).toBe(1);
     expect(texts(h.store.inbox.list(session.id))).toEqual(['queue:one', 'steer:two']);

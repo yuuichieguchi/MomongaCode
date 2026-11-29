@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXIT_USAGE, EXIT_WAITING_FOR_APPROVAL } from '@momonga/foundation';
 import { CACHE_READ_TEXT } from '@momonga/observability';
-import { CACHE_READS_NOT_REPORTED } from '@momonga/protocol';
+import { CACHE_READS_NOT_REPORTED, LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { startMcpHttpFixture, startMcpOauthFixture } from '@momonga/testkit';
 import { formatTokens } from '../packages/cli/src/format-tokens.ts';
 import { titleOf } from './support/cases.ts';
@@ -216,7 +216,7 @@ describe('momonga with MCP servers', () => {
     const fixture = await startMcpHttpFixture({ era: 'modern' });
     try {
       const { home, fake } = await prepareProduct({
-        script: [toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_1'), textReply('done')],
+        script: [toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__mrtr_elicit'] }, 'call_load'), toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_1'), textReply('done')],
         settings: { mcpServers: { remote: { type: 'http', url: fixture.url } } },
       });
       const running = startCli(home, ['-p', 'Ask me who I am', '--dangerously-skip-permissions']);

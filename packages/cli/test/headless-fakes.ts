@@ -2,6 +2,7 @@ import { momongaPaths } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import type { PublicRunEvent } from '@momonga/protocol';
 import type { RunEventFrame, RuntimeClient } from '../src/client/runtime-client.ts';
+import { heldClientRecord } from './fake-client-record.ts';
 import type { RunView } from '../src/client/views.ts';
 import type { CliPorts } from '../src/ports.ts';
 import { terminalPorts } from '../src/terminal-writer.ts';
@@ -43,7 +44,8 @@ export const watchedRun = (home: string, frames: readonly RunEventFrame[], ended
     getRun: async () => ended,
     getSession: async (sessionId: string) => ({ ...SESSION, id: sessionId }),
     childRuns: async () => [],
+    ...heldClientRecord(),
   } as unknown as RuntimeClient;
-  const raw = { version: '1.2.3', home, env: process.env, clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
+  const raw = { version: '1.2.3', home, env: process.env, clock: virtualClock(), random: () => 0.5, process: { pid: 4242 }, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
   return { paths: momongaPaths(home, process.platform, process.env), client, ports: terminalPorts(raw), stdout, stderr, cancelled };
 };

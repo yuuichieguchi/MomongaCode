@@ -1,4 +1,5 @@
 import { agentSystemPrompt, readAgentPin } from '@momonga/agents';
+import { mcpInstructionsBlock } from '@momonga/mcp';
 import { permissionRulesComposerFor, permissionRulesFor } from '../governance/rules.ts';
 import { signalUntil } from '../memory/deadline-signal.ts';
 import { reapTimingOf } from '../process/reap-timing.ts';
@@ -11,7 +12,7 @@ import { JournalThreadError, UnknownValueError, isFatalStoreError } from '@momon
 import type { Claim, Session } from '@momonga/store';
 import type { ClaimContext, Flow, RunMemory, Terminals } from './claim-context.ts';
 import { reconcileStartedCalls, releaseWaitingOnCancel } from './cancel-recovery.ts';
-import { startClaimControl } from './claim-control.ts';
+import { DEFAULT_CANCEL_POLL_MS, startClaimControl } from './claim-control.ts';
 import type { ClaimControl } from './claim-control.ts';
 import { MEASURING_SAME_STATE_WAITS, dispositionOf, observedCodeOf, retireDecisionOf, terminalOf } from './gateway-policy.ts';
 import { heartbeatMsFor } from './heartbeat.ts';
@@ -19,7 +20,7 @@ import { CancelRequestedError, describeError, LeaseLostError, ShutdownError } fr
 import { meteredOutputFit, reconcileOutputFit } from './output-fit.ts';
 import { compactOnly, governingFailureAtStart, measurePinnedFor } from './context-step.ts';
 import { readCompactPin } from './compact-pin.ts';
-import { runStartHooks } from './hook-step.ts';
+import { runStartHooks, takePendingContext } from './hook-step.ts';
 import { openJournal } from './journal.ts';
 import type { Journal } from './journal.ts';
 import { readRunLimits } from './limits.ts';
@@ -34,7 +35,7 @@ import { roleModelNotConfiguredText, sessionModelNotConfiguredText } from './mod
 import { EXACT_MODEL } from './exact-model.ts';
 import { readPins } from './pins.ts';
 import { rolesFor } from './role-pin.ts';
-import { deferredPinFor, tokenPinFor, tokenPolicyOf } from './token-pin.ts';
+import { claimDeferredOf, deferredPinFor, tokenPinFor, tokenPolicyOf } from './token-pin.ts';
 import { COMPLETION_CONDITION_DENIED_CODE, completionPinFor, deniedConditionText } from './completion-pin.ts';
 import type { RunPins } from './pins.ts';
 import { createSkillAdmission } from './skill-admission.ts';
@@ -63,8 +64,9 @@ import type { GatewayModel } from '../gateway-client.ts';
 import { heldSessionOf } from './known.ts';
 
 const LIVE_RUN_STATUSES = RUN_STATUSES.filter((status) => !TERMINAL_STATUSES.some((terminal) => terminal === status));
-const DEFAULT_CANCEL_POLL_MS = 250;
 const TOOLS_CHANGED_NOTICE = 'The available tools changed since this run started; the run continues with the current tool set.';
+
+const claimSystemPromptOf = (pinnedPrompt: string, instructions: string | undefined): string => (instructions === undefined ? pinnedPrompt : `${pinnedPrompt}\n\n${instructions}`);
 
 const effortPinOf = (session: Session, startsWith: ReasoningEffort | undefined): { effort?: ReasoningEffort } => {
   if (session.effort === null) return startsWith === undefined ? {} : { effort: startsWith };
@@ -451,6 +453,7 @@ const driveClaim = async (
       (tool) => tool !== undefined,
     ),
     ...(agentPin?.tools === undefined ? {} : { only: agentPin.tools }),
+    ...(recorded === undefined ? { runStart: true as const } : {}),
   });
   if (agentPin?.tools !== undefined && toolSet.tools.length === 0) {
     await terminals.finish('FAILED', {
@@ -539,7 +542,8 @@ const driveClaim = async (
           ...completionPin,
         }
       : pinned;
-  const startOffered = offeredRecordFor(journal.state.offeredTools, pins.token?.deferred ?? []);
+  const claimDeferred = claimDeferredOf(pins.token?.deferred, toolSet);
+  const startOffered = offeredRecordFor(journal.state.offeredTools, claimDeferred ?? []);
   journal.append([
     { type: 'run.started', attempt: claim.attempt, now: clock.now(), pins: { ...pins }, mode: session.permissionMode },
     ...(startOffered === undefined ? [] : [startOffered]),
@@ -594,7 +598,7 @@ const driveClaim = async (
     journal.installWindow(await store.journalFacts.inheritedWindow({ runId: run.id, ...inheritanceWindowFor(windowTargets) }, control.signal));
   }
   const displays = displayMapOf(listing.views);
-  const token = tokenPolicyOf(pins.token);
+  const token = { ...tokenPolicyOf(pins.token), deferred: claimDeferred };
   const chainMeter = createTokenMeter({
     counter: { count: (request) => control.recordingRaised(gateway.countTokens({ ...request, momonga: { ...request.momonga, ...EXACT_MODEL, fence: sessionFenceOf(session) } }, { signal: control.signal })) },
     model: pins.model,
@@ -677,7 +681,7 @@ const driveClaim = async (
     readers: readersNow,
     windowShared: () => jobRunningNow() || childRunLive(),
     companions: () => ({ hostOf: Object.fromEntries(toolSet.companions), keepWithoutHost: keepCompanionsWithoutHost() }),
-    systemPrompt,
+    systemPrompt: claimSystemPromptOf(systemPrompt, toolLess ? undefined : mcpInstructionsBlock(toolSet.serverInstructions)),
     outputFit: meteredOutputFit({ meter: chainMeter, itemCap: async () => (await measurePinnedFor(ctx)).itemCap, harnessTools: new Set(harnessOutputToolsOf(offeredSet.tools)), fence: sessionFenceOf(session) }),
     reconcileFit: reconcileOutputFit(pins.capabilities),
     journal,
@@ -737,6 +741,7 @@ const driveClaim = async (
     if ((await unknownGate(ctx)) === 'done') return;
     if ((await settleHeld(ctx)) === 'done') return;
     journal.deliverSteering();
+    await takePendingContext(ctx);
     flow = await runModelStep(ctx);
   }
 };

@@ -1,13 +1,14 @@
 import type { CredentialRules, McpServerConfig, McpServerEntry } from '@momonga/config';
 import type { Clock, FileSystem } from '@momonga/foundation';
-import type { ToolSource } from '@momonga/tools';
 import type { McpRemotePorts } from './remote-ports.ts';
 import type { CloseGrace, McpMarkerOptions, StdioLaunch } from './stdio-transport.ts';
 import type { McpTimers } from './timers.ts';
 import type { McpTransportKind } from './call-bounds.ts';
+import type { McpHeadersHelper } from './headers-helper.ts';
 import { createManagedConnection } from './connection.ts';
 import type { McpAuthProbe, McpServerDiagnostics } from './connection.ts';
 import { createMcpToolSource } from './source.ts';
+import type { McpToolSource } from './source.ts';
 
 export type McpPoolOptions = {
   servers: readonly McpServerEntry[];
@@ -30,10 +31,11 @@ export type McpPoolOptions = {
   markers?: McpMarkerOptions;
   closeGraceMs?: CloseGrace;
   launch: StdioLaunch;
+  headersHelper?: McpHeadersHelper;
 };
 
 export type McpPool = {
-  sources: ToolSource[];
+  sources: McpToolSource[];
   close(graceMs?: number): Promise<void>;
   diagnostics(): McpServerDiagnostics[];
 };
@@ -69,6 +71,7 @@ export const createMcpPool = (options: McpPoolOptions): McpAuthorizingPool => {
       ...(options.resetAfterMs === undefined ? {} : { resetAfterMs: options.resetAfterMs }),
       ...(options.markers === undefined ? {} : { markers: options.markers }),
       ...(options.closeGraceMs === undefined ? {} : { closeGraceMs: options.closeGraceMs }),
+      ...(options.headersHelper === undefined ? {} : { headersHelper: options.headersHelper }),
     }),
   }));
   const connections = members.map((member) => member.connection);
@@ -93,6 +96,7 @@ export const createMcpPool = (options: McpPoolOptions): McpAuthorizingPool => {
         ...idleTimeoutOf(connection.transportKind),
         ...(options.toolTotalTimeoutMs === undefined ? {} : { toolTotalTimeoutMs: options.toolTotalTimeoutMs }),
         ...serverBoundsOf(entry.config),
+        ...(entry.config.alwaysLoad === true ? { alwaysLoad: true } : {}),
       }),
     ),
     close: async (graceMs) => {

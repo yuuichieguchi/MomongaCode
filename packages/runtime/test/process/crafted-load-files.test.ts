@@ -50,6 +50,7 @@ const sessionAt = (cwd: string): Session => ({
   sandboxNetwork: null,
   additionalDirectories: [],
   mcpServers: {},
+  startAnnounced: false,
   createdAt: 0,
 });
 

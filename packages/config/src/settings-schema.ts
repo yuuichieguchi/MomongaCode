@@ -1,5 +1,5 @@
 import { DEFAULT_SANDBOX_NETWORK, MCP_CONNECT_TIMEOUT_LIMITS, MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TOTAL_TIMEOUT_MS, SANDBOX_NETWORK_SETTINGS, SECRET_NAME_PATTERN, SHUTDOWN_SETTING_LIMITS, STARTUP_TIMEOUT_MS } from '@momonga/foundation';
-import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, HOOK_COMMAND_TYPE, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS, SESSION_INBOUND_POLICIES, DEFAULT_SESSION_INBOUND_POLICY } from '@momonga/protocol';
+import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, HOOK_COMMAND_TYPE, HOOK_EVENTS, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS, SESSION_INBOUND_POLICIES, DEFAULT_SESSION_INBOUND_POLICY } from '@momonga/protocol';
 import { APPROVAL_DIGEST_PATTERN } from './approval-digest.ts';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, defaultVerificationSettings } from './context-settings.ts';
 import { DEFAULT_SECURITY_SKILL_GUARD, DEFAULT_SECURITY_VIGIL } from './security-settings.ts';
@@ -99,6 +99,10 @@ export const SKILL_POLICY_SCHEMA = {
 
 export const ENV_NAME_PATTERN = '^[A-Za-z_][A-Za-z0-9_]*$';
 
+const ENV_NAME_ARRAY = { type: 'array', items: { type: 'string', pattern: ENV_NAME_PATTERN } } as const;
+
+const HOST_ENTRY_ARRAY = { type: 'array', items: { type: 'string', minLength: 1 } } as const;
+
 const MCP_SERVER_CALL_BOUNDS = {
   timeoutMs: { type: 'integer', minimum: 1 },
   idleTimeoutMs: { type: 'integer', minimum: 0 },
@@ -115,6 +119,7 @@ export const MCP_SERVER_SCHEMA = {
         env: STRING_MAP,
         secretEnv: { type: 'object', propertyNames: { pattern: ENV_NAME_PATTERN }, additionalProperties: { type: 'string', pattern: SECRET_NAME_PATTERN } },
         cwd: { type: 'string' },
+        alwaysLoad: { type: 'boolean' },
         ...MCP_SERVER_CALL_BOUNDS,
       },
       required: ['command'],
@@ -135,6 +140,10 @@ export const MCP_SERVER_SCHEMA = {
           },
           additionalProperties: false,
         },
+        headersHelper: { type: 'string', minLength: 1 },
+        keepEnv: ENV_NAME_ARRAY,
+        hosts: HOST_ENTRY_ARRAY,
+        alwaysLoad: { type: 'boolean' },
         ...MCP_SERVER_CALL_BOUNDS,
       },
       required: ['type', 'url'],
@@ -577,6 +586,10 @@ const HOOK_COMMAND_SCHEMA = {
     type: { const: HOOK_COMMAND_TYPE },
     command: { type: 'string', minLength: 1 },
     timeout: { ...POSITIVE_INTEGER, default: HOOK_TIMEOUT_DEFAULT_SECONDS },
+    hosts: HOST_ENTRY_ARRAY,
+    keepEnv: ENV_NAME_ARRAY,
+    async: { const: true },
+    asyncRewake: { const: true },
   },
   required: ['type', 'command'],
   additionalProperties: false,
@@ -983,4 +996,22 @@ export const MCP_SERVERS_FILE_SCHEMA = {
   properties: {
     mcpServers: { type: 'object' },
   },
+} as const;
+
+export const HOOKS_FILE_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: {
+    hooks: { type: 'object', propertyNames: { enum: [...HOOK_EVENTS] }, additionalProperties: { type: 'array', items: HOOK_MATCHER_GROUP_SCHEMA } },
+  },
+  additionalProperties: false,
+} as const;
+
+export const MCP_FILE_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: {
+    mcpServers: { type: 'object' },
+  },
+  additionalProperties: false,
 } as const;

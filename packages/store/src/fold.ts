@@ -418,11 +418,12 @@ const withReference = (state: RunState, event: Extract<RunEvent, { type: 'contex
     ? state
     : { ...state, referencedOutputs: [...(state.referencedOutputs ?? []), event.callId].sort() };
 
-const withHookCompleted = (state: RunState, event: Extract<RunEvent, { type: 'hook.completed' }>): RunState => ({
+const withHookCompleted = (state: RunState, event: Extract<RunEvent, { type: 'hook.completed' }>): RunState =>
+  event.mode !== undefined && event.mode !== 'awaited' ? state : {
   ...state,
   hookCompletions: { ...state.hookCompletions, [event.hookEvent]: (state.hookCompletions[event.hookEvent] ?? 0) + 1 },
   stopHookRanSinceResponse: event.hookEvent === 'Stop' ? true : state.stopHookRanSinceResponse,
-});
+};
 
 const withLoadedTools = (current: readonly string[], names: readonly string[]): string[] => [
   ...current,
@@ -634,6 +635,7 @@ const applyEvent = (state: RunState, event: RunEvent): RunState => {
     case 'job.finished':
     case 'context.compacting':
     case 'tool.permission.classifying':
+    case 'tool.permission.hooks_ended':
     case 'hook.started':
     case 'attempt.failed':
     case 'attempt.lost':

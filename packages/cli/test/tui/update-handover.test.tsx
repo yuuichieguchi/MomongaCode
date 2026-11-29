@@ -12,17 +12,17 @@ import type { Mover } from '../../src/handover/mover.ts';
 import { HANDOVER_FORMAT } from '../../src/handover/record.ts';
 import type { TuiRecord } from '../../src/handover/record.ts';
 import type { CliPorts, Terminal } from '../../src/ports.ts';
-import type { TuiBackend } from '../../src/tui/backend.ts';
 import type { NoticeSource } from '../../src/tui/notices.ts';
 import { runInteractive } from '../../src/tui/run-interactive.tsx';
 import type { ShellPort } from '../../src/tui/slash.ts';
 import { CLEAR_BEFORE_FIRST_FRAME } from '../../src/tui/terminal/synchronized.ts';
 import type { UpdateWiring } from '../../src/update/background.ts';
 import { fakeBackend } from '../fake-backend.ts';
+import type { FakeBackend } from '../fake-backend.ts';
 import { setupUpdate } from '../update-harness.ts';
 
 const backendControl = vi.hoisted(() => ({
-  next: undefined as ((noticeSources: readonly NoticeSource[]) => TuiBackend) | undefined,
+  next: undefined as ((noticeSources: readonly NoticeSource[]) => FakeBackend) | undefined,
 }));
 
 vi.mock('ink', async (importOriginal) => {
@@ -113,6 +113,12 @@ const makeUpdate = async (context: TestContext, home: string, version = '1.0.0')
   };
 };
 
+const relaunchedResuming: string[] = [];
+const relaunchResuming = async (sessionId: string): Promise<'relayed'> => {
+  relaunchedResuming.push(sessionId);
+  return 'relayed';
+};
+
 const makePorts = (home: string, version: string, handover: CliPorts['handover']): CliPorts =>
   ({
     version,
@@ -164,6 +170,7 @@ describe('runInteractive background update handover wiring', () => {
       started: undefined,
       mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
       removeRecord: () => undefined,
+      relaunchResuming,
       relaunch: async () => {
         relaunched += 1;
         return 'relayed';
@@ -171,7 +178,7 @@ describe('runInteractive background update handover wiring', () => {
     });
 
     try {
-      const exit = await runInteractive(ports, paths, terminal, {}, wiring, makeShell());
+      const exit = await runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
       expect(exit).toBe(0);
       expect(relaunched).toBe(1);
       expect(closed).toBe(1);
@@ -204,9 +211,9 @@ describe('runInteractive background update handover wiring', () => {
         startupNotices: async () => (await Promise.all(noticeSources.map((source) => source({ runtime: fakeRuntime as never, session: { cwd: home, model: 'scripted/default', id: 's1' } as never })))).flat(),
       };
     };
-    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined });
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
 
-    const running = runInteractive(ports, paths, terminal, { backgroundCheck: { done: bg.promise } }, wiring, makeShell());
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [], backgroundCheck: { done: bg.promise } }, wiring, makeShell());
     const unexpectedExit = running.then((code) => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
@@ -258,9 +265,9 @@ describe('runInteractive background update handover wiring', () => {
         },
       };
     };
-    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined });
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
 
-    const running = runInteractive(ports, paths, terminal, { backgroundCheck: { done: bg.promise } }, wiring, makeShell());
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [], backgroundCheck: { done: bg.promise } }, wiring, makeShell());
     const unexpectedExit = running.then((code) => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
@@ -322,9 +329,10 @@ describe('runInteractive background update handover wiring', () => {
       },
       mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
       removeRecord: () => undefined,
+      relaunchResuming,
     });
 
-    const running = runInteractive(ports, paths, terminal, {}, wiring, makeShell());
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
     const unexpectedExit = running.then((code) => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
@@ -362,9 +370,10 @@ describe('runInteractive background update handover wiring', () => {
       },
       mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
       removeRecord: () => undefined,
+      relaunchResuming,
     });
 
-    const running = runInteractive(ports, paths, terminal, {}, wiring, makeShell());
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
     const unexpectedExit = running.then((code) => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
@@ -401,9 +410,9 @@ describe('runInteractive background update handover wiring', () => {
       replace: () => Promise.reject(new Error('execve EACCES')),
     });
     backendControl.next = () => fakeBackend();
-    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined });
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
 
-    const running = runInteractive(ports, paths, terminal, { backgroundCheck: { done: bg.promise } }, wiring, makeShell());
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [], backgroundCheck: { done: bg.promise } }, wiring, makeShell());
     const unexpectedExit = running.then((code) => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });

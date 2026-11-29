@@ -41,7 +41,7 @@ const offeredToolNames = (body: any): string[] => (Array.isArray(body?.tools) ? 
 describe('a run whose MCP tool validator throws while validating (system timers, in-process gateway)', () => {
   it('answers both calls with the unavailable tool error, keeps the offered tool set and completes on its first attempt', async () => {
     const stack = await prepareStack({ script: [scriptedToolCall(THROWING, {}, 'call_1'), scriptedToolCall(THROWING, {}, 'call_2'), finalAnswer], contextWindow: WINDOW_HOLDING_EVERY_TOOL });
-    stack.settings({ ...modelSettings(stack.fake.socketPath, WINDOW_HOLDING_EVERY_TOOL), ...MCP_SETTINGS });
+    stack.settings({ ...modelSettings(stack.fake.socketPath, WINDOW_HOLDING_EVERY_TOOL), ...MCP_SETTINGS, tools: { deferral: false } });
     await startGateway(stack.temp);
     const launched = await launchRuntime(stack.temp);
     const session = await launched.createSession({ permissionMode: 'bypassPermissions', bypassAllowed: true });

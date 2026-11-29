@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { RUN_STATUSES, STOP_REASONS, TERMINAL_STATUSES } from '@momonga/protocol';
-import type { FallbackNotice, Surface } from '@momonga/protocol';
+import type { ApprovalResolver, FallbackNotice } from '@momonga/protocol';
 import type {
   ApprovalBasis,
   CallTiming,
@@ -98,6 +98,7 @@ describe('run event payloads', () => {
       | 'agent.thought.delta'
       | 'tool.call'
       | 'tool.permission.requested'
+      | 'tool.permission.hooks_ended'
       | 'tool.permission.classified'
       | 'hook.completed'
       | 'tool.permission.resolved'
@@ -239,13 +240,15 @@ describe('run event payloads', () => {
       suggestedRule?: string;
       reason: string;
       shown: ApprovalShown;
+      hooksMayAnswer?: boolean;
     }>();
+    expectTypeOf<Payload<'tool.permission.hooks_ended'>>().toEqualTypeOf<{ type: 'tool.permission.hooks_ended'; approvalId: string }>();
     expectTypeOf<Payload<'tool.permission.resolved'>>().toEqualTypeOf<{
       type: 'tool.permission.resolved';
       approvalId: string;
       optionId: string;
       rulePersisted?: boolean;
-      resolvedBy?: Surface;
+      resolvedBy?: ApprovalResolver;
     }>();
     expectTypeOf<Payload<'tool.permission.cancelled'>>().toEqualTypeOf<{
       type: 'tool.permission.cancelled';

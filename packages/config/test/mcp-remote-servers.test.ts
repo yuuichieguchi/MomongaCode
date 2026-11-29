@@ -32,7 +32,7 @@ describe('remote MCP servers in .mcp.json', () => {
     writeJson(localSettingsPath(tree), { enabledMcpjsonServers: [{ name: 'remote', digest: approvalDigestOf(remote) }] });
     writeJson(mcpJsonPath(tree), { mcpServers: { remote } });
     const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
-    expect(result.enabled).toEqual([{ name: 'remote', scope: 'project', config: { ...REMOTE, oauth: { clientId: 'abc', scope: 'read', callbackPort: 33418 } } }]);
+    expect(result.enabled).toEqual([{ name: 'remote', scope: 'project', source: mcpJsonPath(tree), config: { ...REMOTE, oauth: { clientId: 'abc', scope: 'read', callbackPort: 33418 } } }]);
   });
 
   it('refuses to expand a credential variable into a remote project entry', async () => {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { personCapabilityFileOf, startService } from '../../runtime/test/service/helpers.ts';
 import { createRuntimeClient } from '../src/client/runtime-client.ts';
 import type { RuntimeClient } from '../src/client/runtime-client.ts';
+import { nodeProcess } from '../src/node-ports.ts';
 import type { CliPorts } from '../src/ports.ts';
 import { terminalPorts } from '../src/terminal-writer.ts';
 
@@ -39,6 +40,7 @@ export const startRealRuntime = async (overrides: Parameters<typeof startService
       cwd,
       env: {},
       platform: process.platform,
+      process: nodeProcess,
       interrupt: new AbortController().signal,
       clock: { now: () => service.clock.now(), sleep: async () => undefined },
       endpointScope: testEndpointScope,

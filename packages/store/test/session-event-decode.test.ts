@@ -21,9 +21,9 @@ describe('event decoding after mode.changed became session-scoped', () => {
   it('treats a session-scoped row with a run event type as corrupt', () => {
     const { dbPath, store } = harness();
     const session = newSession(store);
-    insertRow(dbPath, { runId: null, sessionId: session.id, seq: null, type: 'notice', payload: { type: 'notice', level: 'info', message: 'x' } });
+    insertRow(dbPath, { runId: null, sessionId: session.id, seq: null, type: 'hook.started', payload: { type: 'hook.started' } });
 
-    expect(() => store.readSessionEvents(session.id, 0, 100)).toThrow(/notice/);
+    expect(() => store.readSessionEvents(session.id, 0, 100)).toThrow(/hook\.started/);
   });
 
   it('decodes a session-scoped mode.changed row as a SessionEvent', () => {

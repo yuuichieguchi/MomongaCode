@@ -17,6 +17,7 @@ const hooksAnswering = (verdict: PreToolHookVerdict): ToolHooks => ({
   matchesPreToolUse: () => true,
   preToolUse: async () => verdict,
   postToolUse: async () => undefined,
+  postToolUseFailure: async () => undefined,
 });
 
 const askedFor = async (args: unknown, extra: Parameters<ReturnType<typeof makeHarness>['input']>[2] = {}, approval?: NeedsApprovalOutcome) => {

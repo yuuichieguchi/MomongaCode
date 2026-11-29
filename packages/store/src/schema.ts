@@ -1489,6 +1489,128 @@ CREATE INDEX peer_messages_by_recipient ON peer_messages (to_session_id, state, 
 CREATE INDEX peer_messages_by_sender_run ON peer_messages (from_run_id);
 `;
 
+const CLIENT_RECORDS_AND_HOOK_HOST = `
+ALTER TABLE sessions ADD COLUMN start_announced INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN client_id TEXT;
+ALTER TABLE run_inbox ADD COLUMN client_id TEXT;
+ALTER TABLE approvals ADD COLUMN human_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE approvals ADD COLUMN resolution_message TEXT;
+CREATE TABLE id_series (
+  series TEXT PRIMARY KEY CHECK (series IN ('client', 'run')),
+  last_id TEXT NOT NULL
+) WITHOUT ROWID;
+INSERT INTO id_series (series, last_id)
+  SELECT 'run', MAX(id) FROM runs WHERE id GLOB '????????-????-7???-????-????????????' AND NOT id GLOB '*[^0-9a-f-]*'
+  HAVING COUNT(*) > 0;
+CREATE TABLE client_records (
+  client_id TEXT PRIMARY KEY,
+  session_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('tui', 'print', 'acp', 'command')),
+  source TEXT NOT NULL CHECK (source IN ('startup', 'resume', 'clear', 'command')),
+  follows INTEGER NOT NULL CHECK (follows IN (0, 1)),
+  values_json TEXT,
+  pid INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('open', 'awaiting', 'closed')),
+  holder INTEGER,
+  moving INTEGER NOT NULL CHECK (moving IN (0, 1)),
+  awaiting_since INTEGER,
+  last_act INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX client_records_by_session ON client_records (session_id, state);
+CREATE INDEX client_records_by_holder ON client_records (holder, state);
+CREATE TABLE hook_occurrences (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  event TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  subject_run_id TEXT NOT NULL,
+  client_id TEXT,
+  client_state TEXT CHECK (client_state IS NULL OR client_state IN ('open', 'awaiting', 'closed')),
+  client_pid INTEGER,
+  client_started_at TEXT,
+  values_json TEXT,
+  reached INTEGER NOT NULL CHECK (reached IN (0, 1)),
+  queue_dropped INTEGER NOT NULL CHECK (queue_dropped IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  UNIQUE (session_id, seq)
+) WITHOUT ROWID;
+CREATE INDEX hook_occurrences_unreached ON hook_occurrences (reached, session_id, seq);
+CREATE INDEX hook_occurrences_by_subject ON hook_occurrences (subject_run_id, event);
+CREATE TABLE hook_rows (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('queue', 'event', 'permission', 'wake')),
+  event TEXT NOT NULL,
+  command TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  run_id TEXT,
+  client_id TEXT,
+  approval_id TEXT,
+  timeout INTEGER,
+  hosts_json TEXT,
+  keep_env_json TEXT,
+  cwd TEXT NOT NULL,
+  permission_mode TEXT NOT NULL,
+  client_state TEXT CHECK (client_state IS NULL OR client_state IN ('open', 'awaiting', 'closed')),
+  client_pid INTEGER,
+  client_started_at TEXT,
+  values_json TEXT,
+  occurrence_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'done', 'dropped')),
+  generation INTEGER,
+  created_at INTEGER NOT NULL,
+  UNIQUE (session_id, seq, position)
+) WITHOUT ROWID;
+CREATE INDEX hook_rows_unfinished ON hook_rows (status, session_id, seq, position);
+CREATE INDEX hook_rows_by_client ON hook_rows (client_id, status);
+CREATE INDEX hook_rows_by_approval ON hook_rows (approval_id, kind, status);
+CREATE INDEX hook_rows_by_occurrence ON hook_rows (occurrence_id, status);
+CREATE INDEX hook_rows_by_generation ON hook_rows (generation, status);
+CREATE TABLE hook_queue_warnings (
+  session_id TEXT NOT NULL,
+  run_id TEXT,
+  client_id TEXT,
+  CHECK ((run_id IS NULL) <> (client_id IS NULL))
+);
+CREATE UNIQUE INDEX hook_queue_warnings_by_run ON hook_queue_warnings (run_id) WHERE run_id IS NOT NULL;
+CREATE UNIQUE INDEX hook_queue_warnings_by_client ON hook_queue_warnings (client_id) WHERE client_id IS NOT NULL;
+CREATE TABLE held_start_outcomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  context TEXT,
+  halt_reason TEXT,
+  execution_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX held_start_outcomes_by_session ON held_start_outcomes (session_id, client_id, id);
+CREATE TABLE hook_event_writes (
+  run_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  key TEXT NOT NULL,
+  PRIMARY KEY (run_id, event, key)
+) WITHOUT ROWID;
+CREATE TABLE pending_contexts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX pending_contexts_by_session ON pending_contexts (session_id, id);
+CREATE TABLE warned_servers (
+  session_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (session_id, name)
+) WITHOUT ROWID;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial schema', sql: INITIAL_SCHEMA },
   { version: 2, name: 'allow a new approval once the previous one for the call is resolved or superseded, and bind approvals to a subject digest', sql: RENEWABLE_APPROVALS },
@@ -1707,5 +1829,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 60,
     name: 'add session name and inbound policy, inbox peer_sender_json, peer_messages table, and record the session event types peer.message.held, peer.message.resolved and session.updated',
     sql: SESSION_MESSAGING,
+  },
+  {
+    version: 61,
+    name: 'keep the records of the clients of a session with their declared values, the two series of client and root run ids, the hook commands the hook host runs with the copy of the values of their event, the run-end occurrences, the held SessionStart outcomes and pending context of a session, whether its start was announced, the clients of runs and waiting messages, and whether only a person may answer an approval and the message of its answer; and record the run event type tool.permission.hooks_ended and the session event types hook.completed and notice, so that a build without this migration reads them with tolerance',
+    sql: CLIENT_RECORDS_AND_HOOK_HOST,
   },
 ];

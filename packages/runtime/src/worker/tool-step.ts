@@ -5,17 +5,19 @@ import { diffFieldsOf, termsOf } from '@momonga/protocol';
 import type { HeldLink, PermissionOption, RunEventPayload, RunState, ToolAwait } from '@momonga/protocol';
 import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
 import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
-import type { RuntimeStore, Session } from '@momonga/store';
+import type { AnnouncedRowInput, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
 import { createAutoClassifier } from './auto-classifier.ts';
-import { haltRun, hookRunContextFor } from './hook-step.ts';
+import { haltRun, hookContextFactsFor, hookRunContextFor } from './hook-step.ts';
+import { announcementRowsOf, recordDropped } from './client-hooks.ts';
+import type { AnnouncedWait } from './client-hooks.ts';
 import type { TraceSpan } from '../ports.ts';
 import type { ClaimContext, Flow } from './claim-context.ts';
 import { pinnedFailureFor, taskOf } from './context-step.ts';
 import { ownEntries } from './own-entries.ts';
 import { offeredInBody } from './tool-offer.ts';
 import type { OfferedInBody } from './tool-offer.ts';
-import { REJECTED_OUTPUT, hasHeld, heldLinkOf, heldOutput, heldVerdictOf, quiesce } from './held-calls.ts';
+import { hasHeld, heldLinkOf, heldOutput, heldVerdictOf, quiesce, rejectedOutputOf } from './held-calls.ts';
 import { heldSessionOf } from './known.ts';
 import type { HeldSession } from './known.ts';
 import { holdSandbox } from './held-sandbox.ts';
@@ -150,36 +152,81 @@ const ONCE_OPTIONS: PermissionOption[] = approvalOptions(undefined);
 
 type HeldRequest = { options: PermissionOption[]; late: boolean };
 
+const toolInputOf = (call: PendingCall): unknown => {
+  if (typeof call.arguments !== 'string') return call.arguments;
+  const parsed = parseBoundedJson(call.arguments);
+  return parsed.kind === 'value' ? parsed.value : parsed.text;
+};
+
+const pendingCallOf = (ctx: ClaimContext, callId: string): PendingCall => {
+  const call = ctx.journal.state.pendingCalls[callId];
+  if (call === undefined) throw new Error(`run ${ctx.run.id} has no pending call ${callId}`);
+  return call;
+};
+
+const rowsOfWait = async (ctx: ClaimContext, wait: AnnouncedWait): Promise<AnnouncedRowInput[]> => {
+  const session = heldSessionOf(ctx.options.store, ctx.run.sessionId);
+  const shell = { cwd: ctx.options.tools.sessionState(session).cwd, permissionMode: session.permissionMode };
+  return announcementRowsOf(ctx.options.store, ctx.run, shell, await ctx.options.settings.hooks(session, ctx.control.signal), wait);
+};
+
 const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome, held?: HeldRequest): Promise<string> => {
   const { options, journal } = ctx;
-  const created = await options.store.requestApproval(ctx.claim, {
-    callId: outcome.callId,
-    options: held?.options ?? approvalOptions(outcome.suggestedRule),
-    event: {
-      subjectDigest: outcome.subjectDigest,
-      reason: outcome.decision.reason,
-      ...(outcome.suggestedRule === undefined ? {} : { suggestedRule: outcome.suggestedRule }),
-      shown: outcome.shown,
+  const humanOnly = outcome.decision.kind === 'ask' && outcome.decision.humanOnly === true;
+  const call = pendingCallOf(ctx, outcome.callId);
+  const session = heldSessionOf(options.store, ctx.run.sessionId);
+  const rows = await rowsOfWait(ctx, { kind: 'permission', humanOnly, toolName: call.name, toolInput: toolInputOf(call), permissionMode: session.permissionMode });
+  const created = await options.store.requestApproval(
+    ctx.claim,
+    {
+      callId: outcome.callId,
+      options: held?.options ?? approvalOptions(outcome.suggestedRule),
+      event: {
+        subjectDigest: outcome.subjectDigest,
+        reason: outcome.decision.reason,
+        ...(outcome.suggestedRule === undefined ? {} : { suggestedRule: outcome.suggestedRule }),
+        shown: outcome.shown,
+      },
+      ...(held === undefined ? {} : { held: { footprint: { reads: [...outcome.footprint.reads], writes: [...outcome.footprint.writes] }, ...(held.late ? {} : { placeholder: heldOutput }) } }),
+      humanOnly,
     },
-    ...(held === undefined ? {} : { held: { footprint: { reads: [...outcome.footprint.reads], writes: [...outcome.footprint.writes] }, ...(held.late ? {} : { placeholder: heldOutput }) } }),
-  });
+    rows,
+  );
   if (created.kind === 'lease_lost') return ctx.control.lost();
   if (created.kind === 'run_cancelled') return ctx.control.cancelled();
   journal.sync();
+  recordDropped((payloads) => journal.append(payloads), created.dropped);
   return created.approval.id;
 };
 
 const requestInput = async (ctx: ClaimContext, outcome: NeedsInputOutcome): Promise<void> => {
   const { options, journal } = ctx;
-  const created = await options.store.requestElicitation(ctx.claim, {
-    callId: outcome.callId,
-    expiresAt: Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt),
-    server: outcome.server,
-    requests: outcome.requests,
-  });
+  const rows = await rowsOfWait(ctx, { kind: 'elicitation', server: outcome.server, url: outcome.requests[0]?.mode === 'url' });
+  const created = await options.store.requestElicitation(
+    ctx.claim,
+    {
+      callId: outcome.callId,
+      expiresAt: Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt),
+      server: outcome.server,
+      requests: outcome.requests,
+    },
+    rows,
+  );
   if (created.kind === 'lease_lost') ctx.control.lost();
   if (created.kind === 'run_cancelled') ctx.control.cancelled();
   journal.sync();
+  recordDropped((payloads) => journal.append(payloads), created.dropped);
+};
+
+export const requestUnknownAck = async (ctx: ClaimContext, callIds: string[]): Promise<void> => {
+  const [first] = callIds;
+  if (first === undefined) throw new Error(`run ${ctx.run.id} asks about no unknown effect`);
+  const rows = await rowsOfWait(ctx, { kind: 'unknown_effect', toolName: pendingCallOf(ctx, first).name, others: callIds.length - 1 });
+  const asked = await ctx.options.store.requestUnknownAck(ctx.claim, { callIds }, rows);
+  if (asked.kind === 'lease_lost') ctx.control.lost();
+  if (asked.kind === 'run_cancelled') ctx.control.cancelled();
+  ctx.journal.sync();
+  recordDropped((payloads) => ctx.journal.append(payloads), asked.dropped);
 };
 
 const persistRule = async (
@@ -232,7 +279,7 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
     const resolution = call.resolution;
     if (resolution?.kind === 'reject_once' || resolution?.kind === 'reject_always') {
       if (resolution.kind === 'reject_always') await persistRule(ctx, session, callId, call, 'deny');
-      rejected.push({ type: 'tool.completed', callId, status: 'failed', output: REJECTED_OUTPUT });
+      rejected.push({ type: 'tool.completed', callId, status: 'failed', output: rejectedOutputOf(options.store, call.approvalId) });
       continue;
     }
     if (resolution?.kind === 'allow_always' && call.status === 'requested') await persistRule(ctx, session, callId, call, 'allow');
@@ -275,7 +322,7 @@ export const settleHeld = async (ctx: ClaimContext): Promise<Flow | number> => {
   const { journal, options, run } = ctx;
   let settled = 0;
   for (const [callId, heldCall] of Object.entries(journal.state.heldCalls ?? {})) {
-    const verdict = heldVerdictOf(heldCall);
+    const verdict = heldVerdictOf(heldCall, () => rejectedOutputOf(options.store, heldCall.approvalId));
     if (verdict.kind === 'waiting') continue;
     if (verdict.kind === 'closed') {
       journal.append([{ type: 'tool.held.resolved', callId, approvalId: heldCall.approvalId, outcome: verdict.outcome, status: 'failed', output: verdict.output }]);
@@ -309,10 +356,10 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
   if (refusal !== undefined) return ctx.terminals.finish('FAILED', { error: refusal });
   const hookSettings = await options.settings.hooks(session, ctx.control.signal);
   const { bash, search, operations } = await options.settings.tools(session, ctx.control.signal);
-  const hasToolHooks = hookSettings.PreToolUse !== undefined || hookSettings.PostToolUse !== undefined;
+  const hasToolHooks = hookSettings.PreToolUse !== undefined || hookSettings.PostToolUse !== undefined || hookSettings.PostToolUseFailure !== undefined;
   const toolHooks = hasToolHooks
     ? createToolHooks(
-        hookRunContextFor(ctx, session, hookSettings, policy, held.sandbox, await held.shell(), bash.drainIdleMs, (execution) => journal.append([{ type: 'hook.completed', ...execution }])),
+        hookRunContextFor(ctx, session, hookSettings, policy, held.sandbox, await held.shell(), bash.drainIdleMs, (execution) => journal.append([{ type: 'hook.completed', ...execution }]), await hookContextFactsFor(ctx, hookSettings)),
       )
     : undefined;
   const classifier = session.permissionMode === 'auto' ? createAutoClassifier(ctx, options.tools.sessionState(session).cwd, step) : undefined;

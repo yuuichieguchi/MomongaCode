@@ -1,0 +1,505 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { canonicalJson, uuidv7 } from '@momonga/foundation';
+import type { Clock, Random } from '@momonga/foundation';
+import { HOOK_EVENTS, PERMISSION_MODES } from '@momonga/protocol';
+import type { HookEvent, MemoryOrigin, RunEventPayload, SessionEventPayload } from '@momonga/protocol';
+import {
+  CLIENT_STATES,
+  HOST_ROW_KINDS,
+  HOST_ROW_STATUSES,
+  carriesClientValues,
+  coldStartRowFate,
+  orphanedRowFate,
+  permissionRowHolds,
+  queueAdmission,
+  queueDropWarning,
+  queueDropWarningScope,
+  wakeRowHolds,
+} from './client-decisions.ts';
+import type { ClientState } from './client-decisions.ts';
+import type { ClientTable } from './client-records.ts';
+import { UNKNOWN_VALUE, corrupt, expectRecord, expectStringRecord, readerFor, storedOneOf } from './rows.ts';
+import type { DecodeContext } from './decode-context.ts';
+import type { AnnounceStart } from './start-announcement.ts';
+import type { Row, Stored } from './rows.ts';
+import type { ClientValues, DroppedHostRow, HookHostStore, KnownHostRow, KnownOccurrence, HostRecordEntry, HostRow, HostRowInput, HostRowsWritten, InboxRow, Occurrence, QueuedRunTerms } from './types.ts';
+
+const ROWS = 'hook_rows';
+
+const OCCURRENCES = 'hook_occurrences';
+
+type Copy = { state: Stored<ClientState> | null; pid: number | null; startedAt: string | null; values: ClientValues | null };
+
+type StoredRow = HostRow & { clientState: Stored<ClientState> | null; occurrenceId: string | null; generation: number | null };
+
+type KnownRow = Omit<StoredRow, 'clientState'> & KnownHostRow & { clientState: ClientState | null };
+
+const knownRowOf = (row: StoredRow): KnownRow | undefined => {
+  const { kind, event, status, clientState } = row;
+  if (kind === UNKNOWN_VALUE || event === UNKNOWN_VALUE || status === UNKNOWN_VALUE || clientState === UNKNOWN_VALUE) return undefined;
+  return { ...row, kind, event, status, clientState };
+};
+
+const mustKnowRow = (row: StoredRow): KnownRow => {
+  const known = knownRowOf(row);
+  if (known === undefined) throw new Error(`hook row ${row.id} holds a value this build does not know; it is left as it is`);
+  return known;
+};
+
+const KNOWN_EVENTS_SQL = HOOK_EVENTS.map((event) => `'${event}'`).join(', ');
+
+const KNOWN_CLIENT_STATES_SQL = CLIENT_STATES.map((state) => `'${state}'`).join(', ');
+
+type StoredOccurrence = Occurrence & { reached: boolean; queueDropped: boolean; copy: Copy };
+
+const stringListOf = (identity: string, column: string, value: unknown): string[] => {
+  if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === 'string')) throw corrupt(ROWS, identity, `column ${column} must hold a list of strings`);
+  return value;
+};
+
+const nullableState = (context: DecodeContext, table: string, identity: string, value: string | null): Stored<ClientState> | null =>
+  value === null ? null : storedOneOf(context, table, identity, 'client_state', CLIENT_STATES, value);
+
+const nullableValues = (table: string, identity: string, value: unknown): ClientValues | null => (value === null ? null : expectStringRecord(table, identity, 'values_json', value));
+
+const decodeStoredRow = (context: DecodeContext, row: Row): StoredRow => {
+  const identity = String(row['id']);
+  const reader = readerFor(ROWS, identity, row);
+  const approvalId = reader.nullableString('approval_id');
+  const timeout = reader.nullableNumber('timeout');
+  const hosts = reader.nullableJson('hosts_json');
+  const keepEnv = reader.nullableJson('keep_env_json');
+  return {
+    id: reader.string('id'),
+    sessionId: reader.string('session_id'),
+    seq: reader.number('seq'),
+    kind: storedOneOf(context, ROWS, identity, 'kind', HOST_ROW_KINDS, reader.string('kind')),
+    event: storedOneOf(context, ROWS, identity, 'event', HOOK_EVENTS, reader.string('event')),
+    command: reader.string('command'),
+    payload: expectRecord(ROWS, identity, 'payload_json', reader.json('payload_json')),
+    runId: reader.nullableString('run_id'),
+    clientId: reader.nullableString('client_id'),
+    cwd: reader.string('cwd'),
+    permissionMode: storedOneOf(context, ROWS, identity, 'permission_mode', PERMISSION_MODES, reader.string('permission_mode')),
+    ...(approvalId === null ? {} : { approvalId }),
+    ...(timeout === null ? {} : { timeout }),
+    ...(hosts === null ? {} : { hosts: stringListOf(identity, 'hosts_json', hosts) }),
+    ...(keepEnv === null ? {} : { keepEnv: stringListOf(identity, 'keep_env_json', keepEnv) }),
+    status: storedOneOf(context, ROWS, identity, 'status', HOST_ROW_STATUSES, reader.string('status')),
+    clientPid: reader.nullableNumber('client_pid'),
+    clientStartedAt: reader.nullableString('client_started_at'),
+    clientState: nullableState(context, ROWS, identity, reader.nullableString('client_state')),
+    occurrenceId: reader.nullableString('occurrence_id'),
+    generation: reader.nullableNumber('generation'),
+  };
+};
+
+const publicRow = ({ clientState: _state, occurrenceId: _occurrence, generation: _generation, ...row }: StoredRow): HostRow => row;
+
+const publicKnownRow = ({ clientState: _state, occurrenceId: _occurrence, generation: _generation, ...row }: KnownRow): KnownHostRow => row;
+
+const decodeStoredOccurrence = (context: DecodeContext, row: Row): StoredOccurrence => {
+  const identity = String(row['id']);
+  const reader = readerFor(OCCURRENCES, identity, row);
+  const clientPid = reader.nullableNumber('client_pid');
+  const clientStartedAt = reader.nullableString('client_started_at');
+  return {
+    id: reader.string('id'),
+    sessionId: reader.string('session_id'),
+    seq: reader.number('seq'),
+    event: storedOneOf(context, OCCURRENCES, identity, 'event', HOOK_EVENTS, reader.string('event')),
+    payload: expectRecord(OCCURRENCES, identity, 'payload_json', reader.json('payload_json')),
+    runId: reader.string('run_id'),
+    subjectRunId: reader.string('subject_run_id'),
+    clientId: reader.nullableString('client_id'),
+    clientPid,
+    clientStartedAt,
+    reached: reader.flag('reached'),
+    queueDropped: reader.flag('queue_dropped'),
+    copy: {
+      state: nullableState(context, OCCURRENCES, identity, reader.nullableString('client_state')),
+      pid: clientPid,
+      startedAt: clientStartedAt,
+      values: nullableValues(OCCURRENCES, identity, reader.nullableJson('values_json')),
+    },
+  };
+};
+
+const publicOccurrence = ({ reached: _reached, queueDropped: _queueDropped, copy: _copy, ...occurrence }: StoredOccurrence): Occurrence => occurrence;
+
+const knownOccurrenceOf = (stored: StoredOccurrence): KnownOccurrence => {
+  const occurrence = publicOccurrence(stored);
+  const { event } = occurrence;
+  if (event === UNKNOWN_VALUE || stored.copy.state === UNKNOWN_VALUE) throw new Error(`hook occurrence ${occurrence.id} holds a value this build does not know; it is left as it is`);
+  return { ...occurrence, event };
+};
+
+export type OccurrenceInput = { sessionId: string; event: HookEvent; payload: Record<string, unknown>; runId: string; subjectRunId: string; clientId: string | null };
+
+export type HookHostDeps = {
+  db: DatabaseSync;
+  decodeContext: DecodeContext;
+  announceStart: AnnounceStart;
+  touch(sessionId: string): void;
+  clock: Clock;
+  random: Random;
+  clients: ClientTable;
+  transaction: <T>(fn: () => T) => T;
+  approvalPending(approvalId: string): boolean;
+  runIsTerminal(runId: string): { terminal: boolean; sessionId: string };
+  appendToRun(runId: string, payloads: readonly RunEventPayload[]): void;
+  appendSessionEvent(sessionId: string, payload: SessionEventPayload): void;
+  originOf(sessionId: string): Promise<MemoryOrigin>;
+  inboxFull(sessionId: string): boolean;
+  addQueued(sessionId: string, input: { text: string; terms: QueuedRunTerms; origin: MemoryOrigin; clientId: string | null }): InboxRow;
+};
+
+export type HookRows = {
+  store: HookHostStore;
+  writeRows(sessionId: string, rows: readonly HostRowInput[]): HostRowsWritten;
+  closeConditions(clientId: string): void;
+  approvalSettled(approvalId: string): void;
+  writeOccurrence(input: OccurrenceInput): void;
+  subagentStarted(subjectRunId: string): boolean;
+  startPending(sessionId: string): boolean;
+};
+
+export const createHookRows = (deps: HookHostDeps): HookRows => {
+  const { db, clock, random, clients, transaction } = deps;
+  const decodeRow = (row: Row): StoredRow => decodeStoredRow(deps.decodeContext, row);
+  const decodeOccurrence = (row: Row): StoredOccurrence => decodeStoredOccurrence(deps.decodeContext, row);
+  const knownRows = (rows: readonly Row[]): KnownRow[] => rows.map(decodeRow).flatMap((row) => {
+    const known = knownRowOf(row);
+    return known === undefined ? [] : [known];
+  });
+  const sql = {
+    nextSeq: db.prepare(
+      `SELECT MAX(COALESCE((SELECT MAX(seq) FROM ${ROWS} WHERE session_id = :sessionId), 0), COALESCE((SELECT MAX(seq) FROM ${OCCURRENCES} WHERE session_id = :sessionId), 0)) + 1 AS next`,
+    ),
+    insertRow: db.prepare(
+      `INSERT INTO ${ROWS} (id, session_id, seq, position, kind, event, command, payload_json, run_id, client_id, approval_id, timeout, hosts_json, keep_env_json, cwd, permission_mode,
+                            client_state, client_pid, client_started_at, values_json, occurrence_id, status, generation, created_at)
+       VALUES (:id, :sessionId, :seq, :position, :kind, :event, :command, :payload, :runId, :clientId, :approvalId, :timeout, :hosts, :keepEnv, :cwd, :permissionMode,
+               :clientState, :clientPid, :clientStartedAt, :values, :occurrenceId, 'waiting', NULL, :createdAt)`,
+    ),
+    row: db.prepare(`SELECT * FROM ${ROWS} WHERE id = :id`),
+    rowsOf: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId ORDER BY seq, position`),
+    waiting: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'waiting' ORDER BY session_id, seq, position`),
+    waitingQueue: db.prepare(`SELECT * FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'waiting' AND event IN (${KNOWN_EVENTS_SQL}) ORDER BY seq, position`),
+    queueRunning: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE session_id = :sessionId AND kind = 'queue' AND status = 'running' AND event IN (${KNOWN_EVENTS_SQL})) AS present`),
+    startRow: db.prepare(`UPDATE ${ROWS} SET status = 'running', generation = :generation WHERE id = :id AND status = 'waiting'`),
+    releaseRow: db.prepare(`UPDATE ${ROWS} SET status = 'waiting', generation = NULL WHERE id = :id AND status = 'running'`),
+    endRow: db.prepare(
+      `UPDATE ${ROWS} SET status = :status, generation = NULL, values_json = NULL, client_pid = NULL, client_started_at = NULL WHERE id = :id AND status IN ('waiting', 'running')`,
+    ),
+    runningOf: db.prepare(`SELECT * FROM ${ROWS} WHERE status = 'running' AND generation = :generation ORDER BY session_id, seq, position`),
+    unfinished: db.prepare(`SELECT * FROM ${ROWS} WHERE status IN ('waiting', 'running') ORDER BY session_id, seq, position`),
+    waitingOfClient: db.prepare(`SELECT * FROM ${ROWS} WHERE client_id = :clientId AND status = 'waiting' AND kind IN ('wake', 'permission') ORDER BY seq, position`),
+    waitingOfApproval: db.prepare(`SELECT * FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status = 'waiting' ORDER BY seq, position`),
+    unfinishedPermission: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE approval_id = :approvalId AND kind = 'permission' AND status IN ('waiting', 'running')) AS present`),
+    startPending: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${ROWS} WHERE session_id = :sessionId AND event = 'SessionStart' AND kind = 'event' AND status IN ('waiting', 'running')) AS present`),
+    claimIdentity: db.prepare('INSERT INTO hook_event_writes (run_id, event, key) VALUES (:runId, :event, :key) ON CONFLICT (run_id, event, key) DO NOTHING'),
+    warned: db.prepare('INSERT INTO hook_queue_warnings (session_id, run_id, client_id) VALUES (:sessionId, :runId, :clientId) ON CONFLICT DO NOTHING'),
+    insertOccurrence: db.prepare(
+      `INSERT INTO ${OCCURRENCES} (id, session_id, seq, event, payload_json, run_id, subject_run_id, client_id, client_state, client_pid, client_started_at, values_json, reached, queue_dropped, created_at)
+       VALUES (:id, :sessionId, :seq, :event, :payload, :runId, :subjectRunId, :clientId, :clientState, :clientPid, :clientStartedAt, :values, 0, 0, :createdAt)`,
+    ),
+    occurrence: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE id = :id`),
+    occurrencesOf: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE session_id = :sessionId ORDER BY seq`),
+    unreached: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE reached = 0 AND event IN (${KNOWN_EVENTS_SQL}) AND (client_state IS NULL OR client_state IN (${KNOWN_CLIENT_STATES_SQL})) ORDER BY session_id, seq`),
+    reachOccurrence: db.prepare(`UPDATE ${OCCURRENCES} SET reached = 1 WHERE id = :id AND reached = 0`),
+    dropUnreachedQueues: db.prepare(`UPDATE ${OCCURRENCES} SET queue_dropped = 1 WHERE reached = 0 AND queue_dropped = 0 AND event IN (${KNOWN_EVENTS_SQL})`),
+    deleteOccurrenceCopy: db.prepare(
+      `UPDATE ${OCCURRENCES} SET values_json = NULL, client_pid = NULL, client_started_at = NULL
+       WHERE id = :id AND reached = 1
+         AND NOT EXISTS (SELECT 1 FROM ${ROWS} r WHERE r.occurrence_id = :id AND r.status IN ('waiting', 'running'))`,
+    ),
+    subagentStarted: db.prepare(`SELECT EXISTS (SELECT 1 FROM ${OCCURRENCES} WHERE subject_run_id = :subjectRunId AND event = 'SubagentStart') AS present`),
+  };
+
+  const exists = (row: Row | undefined, identity: string): boolean => {
+    if (row === undefined) throw new Error(`an existence query of ${identity} returned no row`);
+    return readerFor(ROWS, identity, row).flag('present');
+  };
+
+  const nextSeq = (sessionId: string): number => {
+    const row = sql.nextSeq.get({ sessionId });
+    if (row === undefined) throw new Error(`could not compute the next hook seq of session ${sessionId}`);
+    return readerFor(ROWS, sessionId, row).number('next');
+  };
+
+  const findRow = (id: string): StoredRow | undefined => {
+    const row = sql.row.get({ id });
+    return row === undefined ? undefined : decodeRow(row);
+  };
+
+  const mustRow = (id: string): StoredRow => {
+    const found = findRow(id);
+    if (found === undefined) throw new Error(`hook row ${id} does not exist`);
+    return found;
+  };
+
+  const findOccurrence = (id: string): StoredOccurrence | undefined => {
+    const row = sql.occurrence.get({ id });
+    return row === undefined ? undefined : decodeOccurrence(row);
+  };
+
+  const copyOf = (clientId: string | null): Copy => {
+    const record = clientId === null ? undefined : clients.get(clientId);
+    if (record === undefined) return { state: null, pid: null, startedAt: null, values: null };
+    if (!carriesClientValues(record.state)) return { state: record.state, pid: null, startedAt: null, values: null };
+    return { state: record.state, pid: record.pid, startedAt: record.startedAt, values: record.values };
+  };
+
+  const wakeHolds = (clientId: string | null): boolean => wakeRowHolds(clientId === null ? undefined : clients.get(clientId));
+
+  const conditionHolds = (row: KnownRow): boolean => {
+    switch (row.kind) {
+      case 'queue':
+      case 'event':
+        return row.status === 'waiting' || row.status === 'running';
+      case 'permission':
+        return permissionRowHolds({
+          approvalPending: row.approvalId !== undefined && deps.approvalPending(row.approvalId),
+          clientAtAnnouncement: row.clientState ?? undefined,
+          clientNow: clients.stateOf(row.clientId),
+        });
+      case 'wake':
+        return wakeHolds(row.clientId);
+    }
+  };
+
+  const permissionRowsEnded = (row: StoredRow): boolean => {
+    if (row.kind !== 'permission' || row.approvalId === undefined) return false;
+    if (exists(sql.unfinishedPermission.get({ approvalId: row.approvalId }), row.approvalId) || !deps.approvalPending(row.approvalId)) return false;
+    if (row.runId === null) throw new Error(`the PermissionRequest row ${row.id} names no run`);
+    deps.appendToRun(row.runId, [{ type: 'tool.permission.hooks_ended', approvalId: row.approvalId }]);
+    return true;
+  };
+
+  const endRow = (row: StoredRow, status: 'done' | 'dropped'): boolean => {
+    if (Number(sql.endRow.run({ id: row.id, status }).changes) !== 1) throw new Error(`hook row ${row.id} is ${row.status} and cannot end`);
+    deps.touch(row.sessionId);
+    if (row.clientId !== null) clients.deleteValuesWhenDone(row.clientId);
+    if (row.occurrenceId !== null) sql.deleteOccurrenceCopy.run({ id: row.occurrenceId });
+    return permissionRowsEnded(row);
+  };
+
+  const dropWarningOf = (row: StoredRow): string | null => {
+    const scope = queueDropWarningScope(row);
+    const owed = scope === null || Number(sql.warned.run({ sessionId: row.sessionId, ...scope }).changes) === 1;
+    return owed ? queueDropWarning(row.command, row.event) : null;
+  };
+
+  const admitQueued = (sessionId: string): DroppedHostRow[] => {
+    const waiting = sql.waitingQueue.all({ sessionId }).map(decodeRow);
+    const { drop } = queueAdmission(waiting.map((row) => row.id));
+    const dropped = waiting.find((row) => row.id === drop);
+    if (dropped === undefined) return [];
+    endRow(dropped, 'dropped');
+    return [{ row: publicRow(mustRow(dropped.id)), warning: dropWarningOf(dropped) }];
+  };
+
+  const insertRow = (sessionId: string, place: { seq: number; position: number }, input: HostRowInput, copy: Copy, occurrenceId: string | null): HostRow => {
+    const id = uuidv7(clock, random);
+    deps.touch(sessionId);
+    sql.insertRow.run({
+      id,
+      sessionId,
+      seq: place.seq,
+      position: place.position,
+      kind: input.kind,
+      event: input.event,
+      command: input.command,
+      payload: canonicalJson(input.payload),
+      runId: input.runId,
+      clientId: input.clientId,
+      approvalId: input.approvalId ?? null,
+      timeout: input.timeout ?? null,
+      hosts: input.hosts === undefined ? null : canonicalJson(input.hosts),
+      keepEnv: input.keepEnv === undefined ? null : canonicalJson(input.keepEnv),
+      cwd: input.cwd,
+      permissionMode: input.permissionMode,
+      clientState: copy.state,
+      clientPid: copy.pid,
+      clientStartedAt: copy.startedAt,
+      values: copy.values === null ? null : canonicalJson(copy.values),
+      occurrenceId,
+      createdAt: clock.now(),
+    });
+    return publicRow(mustRow(id));
+  };
+
+  const writeAll = (sessionId: string, inputs: readonly HostRowInput[], from: StoredOccurrence | undefined): HostRowsWritten => {
+    const written: HostRow[] = [];
+    const dropped: DroppedHostRow[] = [];
+    for (const input of inputs) {
+      if (from?.queueDropped === true && input.kind === 'queue') continue;
+      if (input.kind === 'wake' && !wakeHolds(input.clientId)) continue;
+      if (input.kind === 'queue') dropped.push(...admitQueued(sessionId));
+      const place = from === undefined ? { seq: nextSeq(sessionId), position: 0 } : { seq: from.seq, position: written.length };
+      written.push(insertRow(sessionId, place, input, from === undefined ? copyOf(input.clientId) : from.copy, from?.id ?? null));
+    }
+    return { written, dropped };
+  };
+
+  const isQueueHead = (row: StoredRow): boolean => {
+    if (exists(sql.queueRunning.get({ sessionId: row.sessionId }), row.sessionId)) return false;
+    const head = sql.waitingQueue.get({ sessionId: row.sessionId });
+    return head !== undefined && readerFor(ROWS, row.id, head).string('id') === row.id;
+  };
+
+  const runnable = (row: KnownRow): boolean => row.status === 'waiting' && conditionHolds(row) && (row.kind !== 'queue' || isQueueHead(row));
+
+  const mustRunBy = (rowId: string, generation: number): KnownRow => {
+    const row = mustKnowRow(mustRow(rowId));
+    if (row.status !== 'running' || row.generation !== generation) throw new Error(`hook row ${rowId} is ${row.status} and not run by generation ${generation}`);
+    return row;
+  };
+
+  const settle = (row: KnownRow): void => {
+    if (conditionHolds(row)) {
+      sql.releaseRow.run({ id: row.id });
+      deps.touch(row.sessionId);
+      return;
+    }
+    endRow(row, 'done');
+  };
+
+  const recordResult = (target: { runId: string } | { sessionId: string }, entry: HostRecordEntry): { kind: 'run' } | { kind: 'session' } => {
+    const payload = entry.type === 'hook' ? ({ type: 'hook.completed', ...entry.execution } as const) : ({ type: 'notice', level: 'warning', message: entry.message } as const);
+    if ('runId' in target) {
+      const run = deps.runIsTerminal(target.runId);
+      if (!run.terminal) {
+        deps.appendToRun(target.runId, [payload]);
+        return { kind: 'run' };
+      }
+      deps.appendSessionEvent(run.sessionId, payload);
+      return { kind: 'session' };
+    }
+    deps.appendSessionEvent(target.sessionId, payload);
+    return { kind: 'session' };
+  };
+
+  const store: HookHostStore = {
+    write: (sessionId, inputs, options = {}) =>
+      transaction(() => {
+        const { identity } = options;
+        if (identity !== undefined && Number(sql.claimIdentity.run(identity).changes) !== 1) return { written: [], dropped: [] };
+        const written = writeAll(sessionId, inputs, undefined);
+        if (options.announceStart === true) deps.announceStart(sessionId);
+        return written;
+      }),
+    rowsOf: (sessionId) => sql.rowsOf.all({ sessionId }).map((row) => publicRow(decodeRow(row))),
+    get: (rowId) => {
+      const found = findRow(rowId);
+      return found === undefined ? undefined : publicRow(found);
+    },
+    startable: (_generation) => knownRows(sql.waiting.all()).filter(runnable).map(publicKnownRow),
+    start: (rowId, generation) =>
+      transaction(() => {
+        const row = knownRowOf(mustRow(rowId));
+        if (row === undefined || !runnable(row) || Number(sql.startRow.run({ id: rowId, generation }).changes) !== 1) return { kind: 'not_runnable' };
+        return { kind: 'started', row: publicKnownRow(mustKnowRow(mustRow(rowId))) };
+      }),
+    finish: (rowId, generation, _ending) =>
+      transaction(() => {
+        const row = mustRunBy(rowId, generation);
+        const holds = conditionHolds(row);
+        return { kind: holds ? 'recorded' : 'condition_ended', permissionRowsEnded: endRow(row, 'done') };
+      }),
+    release: (rowId, generation) => {
+      transaction(() => settle(mustRunBy(rowId, generation)));
+    },
+    generationGone: (generation) => {
+      transaction(() => {
+        for (const row of knownRows(sql.runningOf.all({ generation }))) {
+          if (orphanedRowFate(row.kind) === 'drop') endRow(row, 'dropped');
+          else settle(row);
+        }
+      });
+    },
+    coldStart: () => {
+      transaction(() => {
+        for (const row of knownRows(sql.unfinished.all())) {
+          if (row.status !== 'waiting' && row.status !== 'running') continue;
+          if (coldStartRowFate(row.kind, row.status) === 'drop') endRow(row, 'dropped');
+        }
+        sql.dropUnreachedQueues.run();
+      });
+    },
+    conditionHolds: (rowId) => conditionHolds(mustKnowRow(mustRow(rowId))),
+    valuesOf: (rowId) => {
+      const row = sql.row.get({ id: rowId });
+      if (row === undefined) throw new Error(`hook row ${rowId} does not exist`);
+      return nullableValues(ROWS, rowId, readerFor(ROWS, rowId, row).nullableJson('values_json'));
+    },
+    wake: async (rowId, generation, input) => {
+      const origin = await deps.originOf(mustRow(rowId).sessionId);
+      return transaction(() => {
+        const row = mustRunBy(rowId, generation);
+        if (!conditionHolds(row)) {
+          endRow(row, 'done');
+          return { kind: 'condition_ended' };
+        }
+        if (deps.inboxFull(row.sessionId)) {
+          endRow(row, 'done');
+          return { kind: 'refused' };
+        }
+        const added = deps.addQueued(row.sessionId, { text: input.text, terms: input.run, origin, clientId: row.clientId });
+        endRow(row, 'done');
+        return { kind: 'accepted', row: added };
+      });
+    },
+    occurrences: (sessionId) => sql.occurrencesOf.all({ sessionId }).map((row) => publicOccurrence(decodeOccurrence(row))),
+    unreached: () => sql.unreached.all().map((row) => knownOccurrenceOf(decodeOccurrence(row))),
+    reach: (occurrenceId, inputs) =>
+      transaction(() => {
+        const occurrence = findOccurrence(occurrenceId);
+        if (occurrence === undefined) throw new Error(`hook occurrence ${occurrenceId} does not exist`);
+        if (occurrence.event === UNKNOWN_VALUE || occurrence.copy.state === UNKNOWN_VALUE) throw new Error(`hook occurrence ${occurrenceId} holds a value this build does not know; it is left as it is`);
+        if (Number(sql.reachOccurrence.run({ id: occurrenceId }).changes) !== 1) return { written: [], dropped: [] };
+        const result = writeAll(occurrence.sessionId, inputs, occurrence);
+        sql.deleteOccurrenceCopy.run({ id: occurrenceId });
+        return result;
+      }),
+    occurrenceValuesOf: (occurrenceId) => {
+      const occurrence = findOccurrence(occurrenceId);
+      if (occurrence === undefined) throw new Error(`hook occurrence ${occurrenceId} does not exist`);
+      return occurrence.copy.values;
+    },
+    record: (target, entry) => transaction(() => recordResult(target, entry)),
+  };
+
+  return {
+    store,
+    writeRows: (sessionId, inputs) => writeAll(sessionId, inputs, undefined),
+    closeConditions: (clientId) => {
+      for (const row of knownRows(sql.waitingOfClient.all({ clientId }))) if (!conditionHolds(row)) endRow(row, 'done');
+    },
+    approvalSettled: (approvalId) => {
+      for (const row of knownRows(sql.waitingOfApproval.all({ approvalId }))) if (!conditionHolds(row)) endRow(row, 'done');
+    },
+    writeOccurrence: (input) => {
+      const copy = copyOf(input.clientId);
+      sql.insertOccurrence.run({
+        id: uuidv7(clock, random),
+        sessionId: input.sessionId,
+        seq: nextSeq(input.sessionId),
+        event: input.event,
+        payload: canonicalJson(input.payload),
+        runId: input.runId,
+        subjectRunId: input.subjectRunId,
+        clientId: input.clientId,
+        clientState: copy.state,
+        clientPid: copy.pid,
+        clientStartedAt: copy.startedAt,
+        values: copy.values === null ? null : canonicalJson(copy.values),
+        createdAt: clock.now(),
+      });
+    },
+    subagentStarted: (subjectRunId) => exists(sql.subagentStarted.get({ subjectRunId }), subjectRunId),
+    startPending: (sessionId) => exists(sql.startPending.get({ sessionId }), sessionId),
+  };
+};
+

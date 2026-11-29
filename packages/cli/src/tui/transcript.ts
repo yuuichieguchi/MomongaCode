@@ -1,5 +1,5 @@
 import { UNKNOWN_EFFECT_REASON, escapeTerminalLine, fallbackNoticeTextOn, shortCommitSha } from '@momonga/protocol';
-import type { ApprovalShown, LoadedMemory, PermissionDenial, PermissionMode, PermissionOption, PublicRunEvent, RunEvent, ToolKind, UserShellRecord } from '@momonga/protocol';
+import type { ApprovalShown, LoadedMemory, PermissionDenial, PermissionMode, PermissionOption, PublicRunEvent, RunEvent, SessionEventPayload, ToolKind, UserShellRecord } from '@momonga/protocol';
 import { attachedRow } from './attach.ts';
 import { startFlow } from '../elicit/flow.ts';
 import { mcpAuthorizationNotice } from '../mcp/messages.ts';
@@ -279,6 +279,17 @@ const withdraw = (store: TranscriptStore, key: string): void => {
   if (openThought === key || newestThought === key) store.update({ ...(openThought === key ? { openThought: undefined } : {}), ...(newestThought === key ? { newestThought: undefined } : {}) });
 };
 
+export type SessionRecordEvent = Extract<SessionEventPayload, { type: 'hook.completed' | 'notice' }>;
+
+export const foldSessionRecord = (store: TranscriptStore, event: SessionRecordEvent): void => {
+  if (event.type === 'notice') {
+    appendEntry(store, { kind: 'notice', level: event.level, text: event.fallback === undefined ? event.message : fallbackNoticeTextOn(event.fallback, 'tui') });
+    return;
+  }
+  const lines = describeHook(event);
+  if (lines.length > 0) appendEntry(store, { kind: 'notice', level: hookLevel(event), text: lines.map(escapeTerminalLine).join('\n') });
+};
+
 const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
   switch (event.type) {
@@ -395,7 +406,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       });
       return;
     case 'hook.completed':
-      appendEntry(store, { kind: 'notice', level: hookLevel(event), text: describeHook(event).map(escapeTerminalLine).join('\n') });
+      foldSessionRecord(store, event);
       return;
     case 'verification.completed':
       appendEntry(store, { kind: 'notice', level: verificationLevel(event), text: escapeTerminalLine(describeVerification(event)) });
@@ -433,7 +444,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       });
       return;
     case 'notice':
-      appendEntry(store, { kind: 'notice', level: event.level, text: event.fallback === undefined ? event.message : fallbackNoticeTextOn(event.fallback, 'tui') });
+      foldSessionRecord(store, event);
       return;
     case 'tool.loaded':
       appendEntry(store, { kind: 'info', text: `tools loaded: ${event.names.join(', ')}` });

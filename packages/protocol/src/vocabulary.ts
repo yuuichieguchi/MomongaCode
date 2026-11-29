@@ -7,6 +7,10 @@ export const SURFACES = ['cli', 'tui', 'acp', 'gateway'] as const;
 
 export type Surface = (typeof SURFACES)[number];
 
+export const APPROVAL_RESOLVERS = [...SURFACES, 'hook'] as const;
+
+export type ApprovalResolver = (typeof APPROVAL_RESOLVERS)[number];
+
 export type BannedVariant = {
   readonly variant: string;
   readonly pattern: string;
@@ -186,13 +190,6 @@ const BANNED_MATCHERS: readonly BannedMatcher[] = CONCEPTS.flatMap((concept) => 
 export const bannedVariantsIn = (text: string): BannedUse[] =>
   BANNED_MATCHERS.filter((matcher) => matcher.expression.test(text)).map(({ concept, word, variant, keptFor }) => ({ concept, word, variant, keptFor }));
 
-const SHELL_PLAIN_ARGUMENT = /^[A-Za-z0-9_@%+=:,./-]+$/;
-
-export const shellQuote = (argument: string, platform: string): string => {
-  if (SHELL_PLAIN_ARGUMENT.test(argument)) return argument;
-  return platform === 'win32' ? `"${argument.replaceAll('"', '\\"')}"` : `'${argument.replaceAll("'", "'\\''")}'`;
-};
-
 export const BYPASS_OPT_IN_OPTION = '--dangerously-skip-permissions';
 
 export const PERMISSION_MODE_OPTION = '--permission-mode';
@@ -329,8 +326,9 @@ export type MessageInputs = {
   sessionNotFound: [given: { readonly id: string }];
   sessionIdTooShort: [given: { readonly id: string; readonly minimum: number }];
   sessionAmbiguous: [given: { readonly id: string; readonly matches: readonly string[] }];
-  sessionInOtherFolder: [given: { readonly id: string; readonly folder: string; readonly platform: string }];
   noSessionToContinue: [given: { readonly folder: string }];
+  resumedInFolder: [given: { readonly folder: string }];
+  sessionFolderGone: [given: { readonly folder: string }];
   notAnId: [given: { readonly value: string }];
   storedBypassNeedsOptIn: [given: { readonly id: string }];
   optionNeedsPrint: [given: { readonly option: string }];
@@ -370,7 +368,6 @@ const MESSAGES: { readonly [Key in MessageKey]: (surface: Surface, ...given: Mes
   sessionNotFound: (_surface, given) => `No ${WORDS.session} has the id ${given.id}.`,
   sessionIdTooShort: (_surface, given) => `No ${WORDS.session} has the id ${given.id}. A shortened id needs at least ${given.minimum} characters.`,
   sessionAmbiguous: (_surface, given) => `${given.id} matches more than one ${WORDS.session}: ${given.matches.join(', ')}`,
-  sessionInOtherFolder: (_surface, given) => `That ${WORDS.session} belongs to the ${WORDS.folder} ${given.folder}. Run: cd ${shellQuote(given.folder, given.platform)} && ${reopenSessionCommand(given.id)}`,
   optionNeedsPrint: (_surface, given) => `${given.option} applies only with ${PRINT_OPTION}; the interactive ${WORDS.session} cannot apply it.`,
   optionNeedsInteractive: (_surface, given) => `${given.option} applies only to the interactive ${WORDS.session}; it cannot be given with ${PRINT_OPTION}.`,
   promptGivenTwice: (_surface, given) => `${PRINT_OPTION} was given the prompt ${JSON.stringify(given.value)} and also ${JSON.stringify(given.prompt)}; give one prompt: put it in quotes as one argument, either right after ${PRINT_OPTION} or anywhere after the options.`,
@@ -384,6 +381,8 @@ const MESSAGES: { readonly [Key in MessageKey]: (surface: Surface, ...given: Mes
     `The ${WORDS.session} ${given.id} was not started with ${BYPASS_OPT_IN_OPTION}, so a resume cannot move it into the bypassPermissions mode. Start a new ${WORDS.session} with ${BYPASS_OPT_IN_OPTION}.`,
   notAnId: (_surface, given) => `${JSON.stringify(given.value)} is not an id.`,
   noSessionToContinue: (_surface, given) => `No ${WORDS.session} to continue in the ${WORDS.folder} ${given.folder}.`,
+  resumedInFolder: (_surface, given) => `Resumed in ${given.folder}.`,
+  sessionFolderGone: (_surface, given) => `The ${WORDS.folder} ${given.folder} of that ${WORDS.session} no longer exists.`,
   handoverFailed: (surface, given) =>
     `Could not restart into v${given.toVersion} (${given.reason}). This ${WORDS.session} stays on v${given.fromVersion} and keeps working until that version finishes its ${WORDS.run}s.${keptRunsSentence(given.kept)}${UNSENT_INPUT_KEPT[surface]}`,
   restoreRefused: (_surface, given) => `Could not restore the ${WORDS.session} (${given.reason}).${keptSessionSentence(given.kept)}`,

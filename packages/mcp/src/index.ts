@@ -4,6 +4,7 @@ export type {
   McpAuthProbe,
   McpCallToolInput,
   McpConnectionOptions,
+  McpListToolsOptions,
   McpServerConnection,
   McpServerDiagnostics,
   McpServerState,
@@ -11,7 +12,7 @@ export type {
 export { createMcpPool } from './pool.ts';
 export type { McpAuthorizingPool, McpPool, McpPoolOptions } from './pool.ts';
 export { createMcpToolSource } from './source.ts';
-export type { McpToolSourceOptions } from './source.ts';
+export type { McpToolSource, McpToolSourceOptions } from './source.ts';
 export { createStdioTransport, inheritedEnvOf } from './stdio-transport.ts';
 export type { StdioLaunch } from './stdio-transport.ts';
 export type { McpMarkerOptions, StdioTransport, StdioTransportDiagnostics, StdioTransportExit, StdioTransportOptions } from './stdio-transport.ts';
@@ -36,3 +37,7 @@ export { MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TOTAL_TIMEOUT_MS } from './call-boun
 export type { McpTransportKind } from './call-bounds.ts';
 export { systemTimers } from './timers.ts';
 export type { McpTimers } from './timers.ts';
+export { authorizationSourceOf, headersHelperOutcome, helperRejectionText, McpHeadersHelperError, withHelperHeaders } from './headers-helper.ts';
+export type { McpAuthorizationSource, McpHeadersHelper, McpHelperOutcome, McpHelperRequest, McpHelperRun } from './headers-helper.ts';
+export { MCP_INSTRUCTIONS_MAX_CODE_POINTS, mcpInstructionsBlock } from './instructions.ts';
+export type { McpServerInstructions } from './instructions.ts';

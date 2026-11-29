@@ -1,5 +1,5 @@
 import { createAcpBridge } from '../src/acp/agent.ts';
-import type { AcpBridge, AcpDeps, FollowRequest, FollowSessionRequest } from '../src/acp/agent.ts';
+import type { AcpBridge, AcpClientRecords, AcpDeps, FollowRequest, FollowSessionRequest } from '../src/acp/agent.ts';
 import { withReplayedInitialize } from '../src/acp/handover.ts';
 import type { AgentConnection, AnyMessage } from '@agentclientprotocol/sdk';
 import type { MessageStream } from '../src/acp/handover.ts';
@@ -231,6 +231,13 @@ export const fakeRuntime = (): FakeRuntime => {
     modeChanged: undefined,
     modelChanged: undefined,
     health: unexpected('health'),
+    view: () => {
+      record('view');
+      return runtime;
+    },
+    attachClient: unexpected('attachClient'),
+    detachClient: unexpected('detachClient'),
+    announceClientMove: unexpected('announceClientMove'),
     createSession: async (input): Promise<CreatedSession> => {
       record(`createSession ${JSON.stringify({ cwd: input.cwd, mcpServers: input.mcpServers })}`);
       return { session: runtime.session, strippedEnvKeys: [] };
@@ -487,8 +494,44 @@ export type Harness = {
   scripts: Map<string, RunScript>;
   contextWindows: Map<string, number>;
   readonly classifier: { configured: string | undefined; readonly writes: string[] };
+  readonly clientRecordLog: readonly string[];
   emitSessionEvent(frame: RunEventFrame): void;
   failSessionStream(error: Error): void;
+};
+
+const fakeClientRecords = (runtime: RuntimeClient, log: string[]): AcpClientRecords => {
+  const held = new Map<string, string>();
+  let issued = 0;
+  const hold = (sessionId: string, clientId?: string): RuntimeClient => {
+    issued += 1;
+    held.set(sessionId, clientId ?? `client-${issued}`);
+    return runtime;
+  };
+  return {
+    attach: async ({ sessionId, source }) => {
+      log.push(`attach:${source}:${sessionId}`);
+      return hold(sessionId);
+    },
+    adopt: async ({ sessionId, clientId }) => {
+      log.push(`adopt:${clientId ?? 'none'}:${sessionId}`);
+      return hold(sessionId, clientId);
+    },
+    detach: async (sessionId, reason) => {
+      if (!held.delete(sessionId)) return;
+      log.push(`detach:${reason}:${sessionId}`);
+    },
+    detachAll: async (reason) => {
+      for (const sessionId of [...held.keys()]) {
+        held.delete(sessionId);
+        log.push(`detach:${reason}:${sessionId}`);
+      }
+    },
+    clientIdOf: (sessionId) => {
+      const clientId = held.get(sessionId);
+      if (clientId === undefined) throw new Error(`session ${sessionId} holds no client record`);
+      return clientId;
+    },
+  };
 };
 
 export const startAgent = (overrides: Partial<AcpDeps> = {}, replayedInitialize?: unknown): Harness => {
@@ -501,6 +544,7 @@ export const startAgent = (overrides: Partial<AcpDeps> = {}, replayedInitialize?
   const failures: ((error: Error) => void)[] = [];
   let nextEventId = 1;
   const classifier: { configured: string | undefined; readonly writes: string[] } = { configured: undefined, writes: [] };
+  const clientRecordLog: string[] = [];
   runtime.modeChanged = (mode) => {
     const request = sessionStreams.at(-1);
     if (request === undefined) throw new Error('the session event stream is not open');
@@ -547,6 +591,7 @@ export const startAgent = (overrides: Partial<AcpDeps> = {}, replayedInitialize?
       reports.push(message);
       firstReport.resolve();
     },
+    clientRecords: fakeClientRecords(runtime, clientRecordLog),
     ...overrides,
   };
   const bridge = createAcpBridge(deps);
@@ -562,6 +607,7 @@ export const startAgent = (overrides: Partial<AcpDeps> = {}, replayedInitialize?
     scripts,
     contextWindows,
     classifier,
+    clientRecordLog,
     emitSessionEvent: (frame) => {
       const request = sessionStreams.at(-1);
       if (request === undefined) throw new Error('the session event stream is not open');

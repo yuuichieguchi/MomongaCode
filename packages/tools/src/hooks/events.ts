@@ -18,6 +18,7 @@ export type ToolHooks = {
   matchesPreToolUse(toolName: string): boolean;
   preToolUse(call: ToolHookCall): Promise<PreToolHookVerdict | undefined>;
   postToolUse(call: ToolHookCall & { output: string }): Promise<PostToolHookResult | undefined>;
+  postToolUseFailure(call: ToolHookCall & { error: string }): Promise<void>;
 };
 
 export type PromptHookResult = { blocked: string | undefined; context: string[] };
@@ -91,6 +92,9 @@ export const createToolHooks = (ctx: HookRunContext): ToolHooks => ({
     const halt = haltOf(replies);
     if (feedback.length === 0 && halt === undefined) return undefined;
     return { ...(feedback.length === 0 ? {} : { feedback: feedback.join('\n') }), ...(halt === undefined ? {} : { halt }) };
+  },
+  postToolUseFailure: async ({ callId, toolName, input, error }) => {
+    await runHooks(ctx, 'PostToolUseFailure', toolName, { tool_name: toolName, tool_input: input, tool_use_id: callId, error }, callId);
   },
 });
 

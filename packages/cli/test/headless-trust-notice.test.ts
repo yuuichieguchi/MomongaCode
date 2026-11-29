@@ -7,6 +7,7 @@ import { runHeadless } from '../src/run/headless.ts';
 import type { HeadlessOptions } from '../src/run/headless.ts';
 import { frameOf } from './acp-harness.ts';
 import { SESSION, capabilitiesOf, runView } from './fake-backend.ts';
+import { heldClientRecord } from './fake-client-record.ts';
 import { virtualClock } from './fake-supervisor.ts';
 
 const UNDECIDED = 'the folder /work is not decided, so its own settings and everything they could make the product run are not loaded; decide it with momonga trust /work';
@@ -21,6 +22,7 @@ const fakeClient = {
   childRuns: async () => [],
   cancel: async () => ({ status: 202, run: runView({ status: 'CANCELLED' }) }),
   close: async () => undefined,
+  ...heldClientRecord(),
 } as unknown as RuntimeClient;
 
 vi.mock('../src/run/open-session.ts', () => ({
@@ -40,7 +42,7 @@ describe('momonga -p with an undecided folder', () => {
       home,
       cwd: home,
       clock: virtualClock(),
-      random: () => 0.5,
+      random: () => 0.5, process: { pid: 4242 },
       stdout: { write: (text: string) => stdout.push(text) },
       stderr: { write: (text: string) => stderr.push(text) },
     } as unknown as CliPorts;

@@ -4,17 +4,17 @@ import path from 'node:path';
 import { afterEach } from 'vitest';
 import { createUserSettingsCache, diskKeptRecords, keptSettingsDirectory } from '@momonga/config';
 import type { UserSettingsCache } from '@momonga/config';
-import { DEFAULT_STOP_VALUES, FIRST_GENERATION, mcpPoolCloseBoundMs, claimPathOf, ensureMomongaDirs, fixedRolePort, momongaPaths, nodeFileSystem, nodeFileSystemSync, systemRandom, BUSY_WAIT_LIMIT_MS } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, DEFAULT_STOP_VALUES, FIRST_GENERATION, layoutProcessInspector, mcpPoolCloseBoundMs, claimPathOf, ensureMomongaDirs, fixedRolePort, momongaPaths, nodeFileSystem, nodeFileSystemSync, systemRandom, BUSY_WAIT_LIMIT_MS } from '@momonga/foundation';
 import type { JsonLogger, LogFields, MomongaPaths, Timing, RolePort, SessionScratch } from '@momonga/foundation';
 import type { McpPool, McpPoolOptions } from '@momonga/mcp';
 import * as runtime from '@momonga/runtime';
-import type { NetworkOf, RunNotifier, SettingsComposition, ToolRuntime } from '@momonga/runtime';
+import type { McpAdminOptions, NetworkOf, RunNotifier, SettingsComposition, ToolRuntime } from '@momonga/runtime';
 import type { SandboxBindings } from '../../src/ports.ts';
 import type { Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import { openRuntimeStore } from '@momonga/store';
 import type { RuntimeStore, Session } from '@momonga/store';
-import { FAKE_LEASE, TEST_TOOL_LIMITS, UNBOUNDED_OUTPUT_FIT, unconfiguredDerivedNetworkOf, createFakeClock, createFakeTimers, createTempDir, driveFakeTime, fakeReapTiming, killGroupsForCleanup, modelSettings, removeTempDir, NEVER_CANCELLED, REAL_PROCESS_TEST_TIMEOUT_MS, testKernelLock, testLocks, TEST_STDIO_LAUNCH, TEST_UNPROTECTED_LAUNCH } from '@momonga/testkit';
-import { nodeShellHost } from '@momonga/tools';
+import { FAKE_LEASE, TEST_TOOL_LIMITS, UNBOUNDED_OUTPUT_FIT, unconfiguredDerivedNetworkOf, createFakeClock, createFakeTimers, createTempDir, driveFakeTime, fakeReapTiming, killGroupsForCleanup, modelSettings, removeTempDir, NEVER_CANCELLED, REAL_PROCESS_TEST_TIMEOUT_MS, UNCONFIGURED_NETWORK, testKernelLock, testLocks, TEST_STDIO_LAUNCH, TEST_UNPROTECTED_LAUNCH } from '@momonga/testkit';
+import { createMarkerOwners, createPolicyFilesystem, nodeShellHost } from '@momonga/tools';
 import type { FakeClock, FakeTimers } from '@momonga/testkit';
 import { fixedSandboxBindings } from '@momonga/runtime';
 import { UNASKED_COMMANDS } from '../../../store/test/support/unasked.ts';
@@ -390,3 +390,18 @@ export const makeAbandonedDirectory = (directory: string): string => {
   claimed.lock.release();
   return directory;
 };
+
+export const inertHeadersHelperHost = (temp: TempHome, clock: FakeClock): McpAdminOptions['helper'] => ({
+  paths: temp.paths,
+  home: temp.home,
+  lock: testKernelLock(),
+  fs: createPolicyFilesystem(),
+  sandboxes: fixedSandboxBindings(inertSandbox),
+  shellHost: nodeShellHost(),
+  clock,
+  inspector: layoutProcessInspector(testLocks().capability),
+  owners: createMarkerOwners(),
+  drainIdleMs: () => 0,
+  outboundNetwork: async () => UNCONFIGURED_NETWORK,
+  folderSettings: async () => ({ rules: [], sandboxNetwork: DEFAULT_SANDBOX_NETWORK }),
+});

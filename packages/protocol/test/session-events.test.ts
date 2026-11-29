@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { InboxChangeRow, PermissionMode, RunEventPayload, SessionEvent, SessionEventPayload, SessionInboundPolicy, Stored, UserShellRecord } from '@momonga/protocol';
+import type { HookExecution, InboxChangeRow, PermissionMode, RunEventPayload, SessionEvent, SessionEventPayload, SessionInboundPolicy, Stored, UserShellRecord } from '@momonga/protocol';
 
 type ExpectedSessionPayload =
   | { type: 'mode.changed'; mode: PermissionMode | 'unknown' }
@@ -9,7 +9,9 @@ type ExpectedSessionPayload =
   | { type: 'memory.judged'; memoryId: string }
   | { type: 'peer.message.held'; messageId: string; fromSessionId: string; fromName: string | null; fromCwd: string; preview: string; reason: string }
   | { type: 'peer.message.resolved'; messageId: string; decision: 'accept' | 'reject' }
-  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null };
+  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }
+  | ({ type: 'hook.completed' } & HookExecution)
+  | Extract<RunEventPayload, { type: 'notice' }>;
 
 describe('session-scoped events', () => {
   it('defines SessionEventPayload as session-scoped events', () => {

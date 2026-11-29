@@ -15,6 +15,7 @@ const isTerminal = (status: string): boolean => (TERMINAL_STATUSES as readonly s
 
 export type ReapToolMarkersOptions = {
   dir: string;
+  selects?: (name: string) => boolean;
   store: Pick<RuntimeStore, 'idempotency' | 'getRun'>;
   event: Exclude<RetryKind, 'guard'>;
   owners: MarkerOwners;
@@ -30,6 +31,7 @@ export type ReapToolMarkersOptions = {
 
 export const reapToolMarkers = async ({
   dir,
+  selects = () => true,
   store,
   event,
   owners,
@@ -41,21 +43,23 @@ export const reapToolMarkers = async ({
   files = nodeRuntimeFiles,
   inspector,
   uninspectable,
-}: ReapToolMarkersOptions): Promise<void> => {
+}: ReapToolMarkersOptions): Promise<readonly string[]> => {
   const operation = operationSignal(given);
   try {
-    await sweep(operation.signal);
+    return await sweep(operation.signal);
   } finally {
     operation.end();
   }
 
-  async function sweep(signal: AbortSignal): Promise<void> {
+  async function sweep(signal: AbortSignal): Promise<readonly string[]> {
+    const unreaped: string[] = [];
     let names: string[];
     try {
       names = await files.readdir(dir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') onWarning(`tool marker directory ${dir} could not be read: ${asError(error).message}`);
-      return;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return unreaped;
+      onWarning(`tool marker directory ${dir} could not be read: ${asError(error).message}`);
+      return [dir];
     }
 
     type Plan = { marker: string; mode: MarkerMode; pgid: number | undefined; terminalRunId: string | undefined };
@@ -69,6 +73,7 @@ export const reapToolMarkers = async ({
         state = await settle.state(signal);
       } catch (error) {
         onWarning(`tool marker ${marker} holders could not be determined: ${asError(error).message}`);
+        unreaped.push(marker);
         return undefined;
       }
       if (state === 'free') {
@@ -83,6 +88,7 @@ export const reapToolMarkers = async ({
         pgid = await readMarkerGroup(marker);
       } catch (error) {
         onWarning(unreadableMarkerNotice(marker, error));
+        unreaped.push(marker);
         return undefined;
       }
       const runId = lookup?.s === 'PENDING' ? lookup.rec.meta['runId'] : undefined;
@@ -90,12 +96,12 @@ export const reapToolMarkers = async ({
       return { marker, mode, pgid, terminalRunId: run !== undefined && isTerminal(run.status) ? run.id : undefined };
     };
 
-    const unsettled = unownedOf(names, owners);
+    const unsettled = unownedOf(names.filter(selects), owners);
     const plans = (await Promise.all(unsettled.map(planOf))).filter((plan): plan is Plan => plan !== undefined);
 
     const reapPlan = async ({ marker, mode, pgid }: Plan): Promise<boolean> => {
       if ((await claimRetry(marker, event, { signal })) !== 'claimed') return false;
-      await reap({
+      const { removed } = await reap({
         marker,
         ...(pgid === undefined ? {} : { pgid }),
         killGraceMs,
@@ -107,14 +113,19 @@ export const reapToolMarkers = async ({
         inspector,
         ...(uninspectable === undefined ? {} : { uninspectable }),
       });
+      if (!removed) unreaped.push(marker);
       return true;
     };
 
     const outcomes = await Promise.allSettled(plans.map(reapPlan));
     outcomes.forEach((outcome, index) => {
       const plan = plans[index];
-      if (outcome.status === 'rejected') onWarning(`tool marker ${plan?.marker} could not be reaped: ${asError(outcome.reason).message}`);
-      else if (outcome.value && plan?.terminalRunId !== undefined) onWarning(`tool marker ${plan.marker}: run ${plan.terminalRunId} is terminal, so its holder was reaped`);
+      if (outcome.status === 'rejected') {
+        onWarning(`tool marker ${plan?.marker} could not be reaped: ${asError(outcome.reason).message}`);
+        if (plan !== undefined) unreaped.push(plan.marker);
+      }
+      if (outcome.status === 'fulfilled' && outcome.value && plan?.terminalRunId !== undefined) onWarning(`tool marker ${plan.marker}: run ${plan.terminalRunId} is terminal, so its holder was reaped`);
     });
+    return unreaped;
   }
 };

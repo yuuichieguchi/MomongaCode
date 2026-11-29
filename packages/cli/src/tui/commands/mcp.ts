@@ -6,6 +6,7 @@ import { chooseThen } from '../flow-step.ts';
 import type { SlashCommand, SlashContext } from '../slash.ts';
 import { shellFormOf } from './shell-commands.ts';
 import { askTrustItems } from '../project-items.ts';
+import { readOnlyServerText } from '../../mcp/messages.ts';
 
 export const MCP_TITLE = 'MCP servers';
 export const ADD_STDIO_ROW = 'Add a stdio server';
@@ -22,7 +23,7 @@ export const APPROVING_SERVER = 'recording the approval';
 
 export const sessionServerNote = (name: string): string => `${name} belongs to this session and is in no settings file`;
 
-export const mcpServerLine = (server: McpServerView): string => [server.name, server.scope, server.transport, server.auth, ...(server.url === undefined ? [] : [server.url]), ...(server.detail === undefined ? [] : [server.detail])].join('  ');
+export const mcpServerLine = (server: McpServerView): string => [server.name, server.scope, server.transport, server.auth, ...(server.url === undefined ? [] : [server.url]), ...(server.source === undefined ? [] : [server.source]), ...(server.detail === undefined ? [] : [server.detail])].join('  ');
 
 const needed = (what: string) => (text: string): string | undefined => (text.trim() === '' ? `expected ${what}` : undefined);
 
@@ -117,6 +118,10 @@ const actOnServer = async (context: SlashContext, server: McpServerView): Promis
   if (server.scope === 'project') return switchProjectServer(context, server);
   if (server.scope === 'session') {
     context.info(sessionServerNote(server.name));
+    return 'left';
+  }
+  if (server.source !== undefined && server.source !== (await context.backend.settings()).layers.find((view) => view.layer === 'user')?.file) {
+    context.info(readOnlyServerText(server.name, server.source));
     return 'left';
   }
   if (!(await confirmed(context, `Remove ${server.name}?`))) return 'left';

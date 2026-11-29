@@ -31,6 +31,8 @@ export const STARTUP_STEPS = [
   'dirs',
   'role',
   'lock',
+  'generations',
+  'client-ready-bound',
   'settings',
   'sandbox',
   'mcp-markers',
@@ -95,6 +97,7 @@ export type StartRuntimeProcessOptions = {
   createAdminPool?: (options: McpPoolOptions) => McpAuthorizingPool;
   helperSelf?: HelperSelf;
   fileSystem?: FileSystem;
+  clientReadyBoundOfStallMs?: (startupTimeoutMs: number) => Promise<number>;
 };
 
 const exported = <T>(name: string): T => {
@@ -104,7 +107,7 @@ const exported = <T>(name: string): T => {
 };
 
 export const startRuntimeProcessUnprepared = (options: StartRuntimeProcessOptions): Promise<RuntimeProcess> =>
-  exported<(options: StartRuntimeProcessOptions) => Promise<RuntimeProcess>>('startRuntimeProcess')({ role: fixedRolePort('serving'), locks: testLocks(), helperSelf: TEST_HELPER_SELF, fileSystem: nodeFileSystem, ...options });
+  exported<(options: StartRuntimeProcessOptions) => Promise<RuntimeProcess>>('startRuntimeProcess')({ role: fixedRolePort('serving'), locks: testLocks(), helperSelf: TEST_HELPER_SELF, fileSystem: nodeFileSystem, clientReadyBoundOfStallMs: async (startupTimeoutMs) => startupTimeoutMs, ...options });
 
 export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): Promise<RuntimeProcess> => {
   if (path.isAbsolute(options.home) && options.signal?.aborted !== true) {

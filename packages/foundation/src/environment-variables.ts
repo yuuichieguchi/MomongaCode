@@ -4,6 +4,7 @@ export const NO_MOTION_ENV = 'NO_MOTION';
 export const SCREEN_READER_ENV = 'MOMONGA_SCREEN_READER';
 export const EDITOR_ENV_NAMES = ['VISUAL', 'EDITOR'] as const;
 export const HOOK_FOLDER_ENV = 'MOMONGA_PROJECT_DIR';
+export const TOOL_ENVIRONMENT_MARKER_ENV = 'MOMONGACODE';
 export const LAYOUT_ENV_NAMES = ['XDG_CACHE_HOME', 'XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'] as const;
 export const NETWORK_ENV_NAMES = [
   'https_proxy',
@@ -62,6 +63,8 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
   ...EDITOR_ENV_NAMES.map((name) => ({ name, kind: 'read' as const, meaning: `the editor that opens the draft or a settings file${name === 'EDITOR' ? ', when VISUAL is not set' : ''}` })),
   ...NETWORK_ENV_NAMES.map((name) => ({ name, kind: 'read' as const, meaning: NETWORK_MEANINGS[name] })),
   ...LAYOUT_ENV_NAMES.map((name) => ({ name, kind: 'read' as const, meaning: LAYOUT_MEANINGS[name] })),
+  { name: TOOL_ENVIRONMENT_MARKER_ENV, kind: 'read', meaning: '1 makes a session or folder command report no values of the names that keepEnv declares' },
   { name: HOOK_FOLDER_ENV, kind: 'given', meaning: 'given to every hook command: the folder of the session' },
+  { name: TOOL_ENVIRONMENT_MARKER_ENV, kind: 'given', meaning: 'given as 1 to every command started from the tool environment: Bash, hook commands, headersHelper, verification commands and stdio MCP servers' },
   ...INSTALLER_ENV_NAMES.map((name) => ({ name, kind: 'installer' as const, meaning: INSTALLER_MEANINGS[name] })),
 ];

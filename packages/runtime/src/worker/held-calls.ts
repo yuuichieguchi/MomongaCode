@@ -1,10 +1,18 @@
 import { parseRule } from '@momonga/config';
 import type { PermissionRule } from '@momonga/config';
-import { delegationOfMandate } from '@momonga/protocol';
+import { delegationOfMandate, permissionRequestDeniedText } from '@momonga/protocol';
+import type { RuntimeStore } from '@momonga/store';
 import type { HeldCall, HeldCallView, HeldLink, HeldOutcome, MandateHold, MandateScope, PinnedDelegation, QuiescentBehaviour, RunState } from '@momonga/protocol';
 import type { ClaimContext, Flow } from './claim-context.ts';
 
 export const REJECTED_OUTPUT = 'A person rejected this call, so it was not run.';
+
+export const rejectedOutputOf = (store: Pick<RuntimeStore, 'approvals'>, approvalId: string | undefined): string => {
+  if (approvalId === undefined) throw new Error('a rejected call carries no approval');
+  const approval = store.approvals.get(approvalId);
+  if (approval === undefined) throw new Error(`unknown approval ${approvalId}`);
+  return approval.resolvedBy === 'hook' ? permissionRequestDeniedText(approval.resolutionMessage) : REJECTED_OUTPUT;
+};
 
 const MANDATE_SOURCE = 'the mandate of this run';
 
@@ -60,11 +68,11 @@ export const hasHeld = (state: Pick<RunState, 'heldCalls'>): boolean => Object.k
 
 export type HeldVerdict = { kind: 'waiting' } | { kind: 'run'; approval: { kind: 'allow_once' | 'allow_always'; subjectDigest: string } } | { kind: 'closed'; outcome: Exclude<HeldOutcome, 'executed'>; output: string };
 
-export const heldVerdictOf = (held: HeldCall): HeldVerdict => {
+export const heldVerdictOf = (held: HeldCall, rejectedOutput: () => string): HeldVerdict => {
   const { resolution, cancelled } = held;
   if (resolution !== undefined) {
     if (resolution.kind === 'allow_once' || resolution.kind === 'allow_always') return { kind: 'run', approval: { kind: resolution.kind, subjectDigest: resolution.subjectDigest } };
-    return { kind: 'closed', outcome: 'rejected', output: REJECTED_OUTPUT };
+    return { kind: 'closed', outcome: 'rejected', output: rejectedOutput() };
   }
   if (cancelled === 'withdrawn' || cancelled === 'expired') return { kind: 'closed', outcome: 'withdrawn', output: HELD_WITHDRAWN_OUTPUT };
   return { kind: 'waiting' };

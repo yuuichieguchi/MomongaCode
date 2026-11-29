@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PromptRequest, RequestError, SessionNotification } from '@agentclientprotocol/sdk';
-import { TOOL_OUTPUT_TAG, fenceUntrusted } from '@momonga/protocol';
+import { LOAD_TOOLS_TOOL_NAME, TOOL_OUTPUT_TAG, fenceUntrusted } from '@momonga/protocol';
 import { MCP_MODERN_SERVER_PATH, startMcpHttpFixture } from '@momonga/testkit';
 import type { FakeScriptedReply } from '@momonga/testkit';
 import cliPackage from '../packages/cli/package.json' with { type: 'json' };
@@ -284,7 +284,7 @@ describe('acp: momonga acp', () => {
   });
 
   it(titleOf('acp-mcp'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
-    const { home, project, fake } = await prepare(() => [toolCallReply('mcp__fx__echo', { text: 'hi from the editor server' }, 'call_echo'), textReply('echoed')]);
+    const { home, project, fake } = await prepare(() => [toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__fx__echo'] }, 'call_load'), toolCallReply('mcp__fx__echo', { text: 'hi from the editor server' }, 'call_echo'), textReply('echoed')]);
     const acp = startAcpClient(home, { permission: ({ options }) => ({ outcome: { outcome: 'selected', optionId: options.find((option) => option.kind === 'allow_once')?.optionId ?? '' } }) });
     await acp.initialize();
     expect(await codeOf(acp.agent.request('session/new', { cwd: project, mcpServers: [{ type: 'sse', name: 'legacy', url: 'https://example.invalid/sse', headers: [] }] }))).toBe(-32602);
@@ -298,6 +298,9 @@ describe('acp: momonga acp', () => {
     expect(result.stopReason).toBe('end_turn');
     const requests = chatCompletions(fake);
     expect(JSON.stringify(requests[0]?.body)).toContain('mcp__fx__echo');
+    const firstToolNames = ((requests[0]?.body as { tools?: { function?: { name?: string } }[] }).tools ?? []).map((tool) => tool.function?.name);
+    expect(firstToolNames).toContain(LOAD_TOOLS_TOOL_NAME);
+    expect(firstToolNames).not.toContain('mcp__fx__echo');
     const completed = updatesOf(acp.updates, 'tool_call_update').filter((update) => 'status' in update && update.status === 'completed');
     expect(JSON.stringify(completed)).toContain('hi from the editor server');
     expect(await acp.finish()).toEqual({ code: 0, signal: null });
@@ -305,7 +308,7 @@ describe('acp: momonga acp', () => {
 
   it(titleOf('acp-elicitation'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern' });
-    const { home, project, fake } = await prepare(() => [toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_ask'), textReply('done')]);
+    const { home, project, fake } = await prepare(() => [toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__mrtr_elicit'] }, 'call_load'), toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_ask'), textReply('done')]);
     const acp = startAcpClient(home, {
       capabilities: { elicitation: { form: {} } },
       permission: ({ options }) => ({ outcome: { outcome: 'selected', optionId: options.find((option) => option.kind === 'allow_once')?.optionId ?? '' } }),

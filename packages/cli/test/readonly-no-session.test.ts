@@ -58,7 +58,7 @@ describe('a command that only reads creates no session, and needs no model', () 
     expect(await mcpLogin(runtime.ports, runtime.paths, 'remote', { openBrowser: false, interrupt: new AbortController().signal })).toBe(0);
 
     expect(runtime.stdout.join('')).toBe('MCP server remote is authorized\n');
-    expect(asked.map((folder) => folder.cwd)).toEqual([runtime.service.layout.projectReal]);
+    expect(asked.map((folder) => folder.cwd)).toEqual([runtime.service.layout.projectReal, runtime.service.layout.projectReal]);
     expect(storedSessions(runtime)).toBe(0);
   });
 

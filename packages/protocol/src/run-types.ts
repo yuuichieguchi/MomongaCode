@@ -7,7 +7,7 @@ import type { FallbackNotice } from './fallback-cause.ts';
 import type { LoadedMemory } from './memory.ts';
 import type { PeerSenderMetadata, SessionInboundPolicy } from './session-messaging.ts';
 import type { Stored } from './stored-value.ts';
-import type { Surface } from './vocabulary.ts';
+import type { ApprovalResolver } from './vocabulary.ts';
 import type { CompactionInputItem, InputItem, MessageInputItem } from './open-responses.ts';
 import type { ApprovalBasis, PermissionDenial } from './permission-denial.ts';
 import type { BudgetExhausted, CallFootprint, HeldCallView, HeldOutcome, RequestBudget, RunUsage } from './budget.ts';
@@ -306,7 +306,9 @@ export type RunEventPayload =
       reason: string;
       suggestedRule?: string;
       shown: ApprovalShown;
+      hooksMayAnswer?: boolean;
     }
+  | { type: 'tool.permission.hooks_ended'; approvalId: string }
   | {
       type: 'tool.permission.classified';
       callId: string;
@@ -321,10 +323,10 @@ export type RunEventPayload =
   | { type: 'tool.permission.classifying'; callId: string; subjectDigest: string }
   | ({ type: 'hook.started' } & HookStart)
   | ({ type: 'hook.completed' } & HookExecution)
-  | { type: 'tool.permission.resolved'; approvalId: string; optionId: string; rulePersisted?: boolean; resolvedBy?: Surface }
+  | { type: 'tool.permission.resolved'; approvalId: string; optionId: string; rulePersisted?: boolean; resolvedBy?: ApprovalResolver }
   | { type: 'tool.permission.cancelled'; approvalId: string; reason: 'expired' | 'withdrawn' | 'superseded' }
   | { type: 'tool.unknown.requested'; approvalId: string; callIds: string[]; options: PermissionOption[]; subjectDigest: string }
-  | { type: 'tool.unknown.resolved'; approvalId: string; optionId: string; resolvedBy?: Surface }
+  | { type: 'tool.unknown.resolved'; approvalId: string; optionId: string; resolvedBy?: ApprovalResolver }
   | { type: 'tool.unknown.cancelled'; approvalId: string; reason: 'expired' | 'withdrawn' | 'superseded' }
   | { type: 'tool.elicitation.requested'; inputId: string; callId: string; server: string; requests: ElicitationRequestView[] }
   | { type: 'tool.elicitation.resolved'; inputId: string; responses: Record<string, ElicitationAnswerRecord> }
@@ -468,7 +470,9 @@ export type SessionEventPayload =
   | { type: 'memory.judged'; memoryId: string }
   | { type: 'peer.message.held'; messageId: string; fromSessionId: string; fromName: string | null; fromCwd: string; preview: string; reason: string }
   | { type: 'peer.message.resolved'; messageId: string; decision: 'accept' | 'reject' }
-  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null };
+  | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }
+  | ({ type: 'hook.completed' } & HookExecution)
+  | Extract<RunEventPayload, { type: 'notice' }>;
 
 export type SessionEvent = SessionEventPayload & { id: number; sessionId: string; createdAt: number };
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { startMcpHttpFixture } from '@momonga/testkit';
 import type { McpHttpFixtureEra } from '@momonga/testkit';
 import { skipCase, titleOf } from './support/cases.ts';
@@ -39,6 +40,7 @@ const toolMessages = (stack: Awaited<ReturnType<typeof runWithRemoteServer>>['st
 describe('mcp: remote servers', () => {
   it.skipIf(skipCase('mcp-remote-modern'))(titleOf('mcp-remote-modern'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { fixture, stack, frames } = await runWithRemoteServer('modern', [
+      toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__echo', 'mcp__remote__mrtr_state'] }, 'call_load'),
       toolCallReply('mcp__remote__echo', { text: 'hi from the model' }, 'call_1'),
       toolCallReply('mcp__remote__mrtr_state', {}, 'call_2'),
     ]);
@@ -61,7 +63,10 @@ describe('mcp: remote servers', () => {
   });
 
   it.skipIf(skipCase('mcp-remote-legacy'))(titleOf('mcp-remote-legacy'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
-    const { fixture, stack, frames } = await runWithRemoteServer('legacy', [toolCallReply('mcp__remote__echo', { text: 'hi legacy' }, 'call_1')]);
+    const { fixture, stack, frames } = await runWithRemoteServer('legacy', [
+      toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__echo'] }, 'call_load'),
+      toolCallReply('mcp__remote__echo', { text: 'hi legacy' }, 'call_1'),
+    ]);
     try {
       expect(frames.at(-1)?.data.to).toBe('COMPLETED');
       expect(toolMessages(stack).some((message) => message.includes('hi legacy'))).toBe(true);

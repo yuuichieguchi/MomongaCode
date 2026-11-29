@@ -44,6 +44,19 @@ export const personOnly = (): ApiError =>
 
 export const notFound = (message: string): ApiError => new ApiError({ status: 404, type: 'not_found', code: 'not_found', message });
 
+export type ClientRefusalCode = 'client_closed' | 'client_attached' | 'client_unknown';
+
+const CLIENT_REFUSAL_TEXTS: Readonly<Record<ClientRefusalCode, (clientId: string) => string>> = {
+  client_closed: (clientId) => `the client record ${clientId} is closed`,
+  client_attached: (clientId) => `the client record ${clientId} still holds an open stream`,
+  client_unknown: (clientId) => `no client record ${clientId} was ever issued`,
+};
+
+export const clientRefused = (code: ClientRefusalCode, clientId: string): ApiError =>
+  code === 'client_unknown'
+    ? new ApiError({ status: 404, type: 'not_found', code, message: CLIENT_REFUSAL_TEXTS[code](clientId) })
+    : new ApiError({ status: 409, type: 'conflict', code, message: CLIENT_REFUSAL_TEXTS[code](clientId) });
+
 export const modelNotConfigured = (message: string): ApiError => new ApiError({ status: 404, type: 'not_found', code: MODEL_NOT_FOUND_CODE, message, param: 'model' });
 
 export const methodNotAllowed = (allowed: readonly string[]): ApiError =>

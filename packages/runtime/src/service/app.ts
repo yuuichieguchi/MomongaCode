@@ -6,14 +6,14 @@ import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
 import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
 import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
-import type { IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
+import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
 import { mentionsOf } from '@momonga/context';
 import type { AttachedMentions } from '@momonga/context';
 import { SkillActivationError, UnknownSkillError, narrowingNotesOf } from '@momonga/skills';
-import { JournalThreadError, SESSION_PAGE_ROWS, inboxRowView, isStoreFullError, knownValue, sameRunRequest } from '@momonga/store';
+import { JournalThreadError, SESSION_PAGE_ROWS, clientRequestAnswer, inboxRowView, isStoreFullError, knownValue, sameRunRequest } from '@momonga/store';
 import type { ContextCharge, ListedSession, Run, RuntimeStore, Session } from '@momonga/store';
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
 import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
@@ -27,6 +27,7 @@ import type { UserCommandRegistry } from './user-shell-routes.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import {
   ApiError,
+  clientRefused,
   conflict,
   issueUnreadable,
   configError,
@@ -69,6 +70,7 @@ import { registerMarkerRoutes } from './markers.ts';
 import { registerRuleRoutes } from './rules.ts';
 import type { MandateRunVerification, PolicyVerification } from '../process/folder-verification.ts';
 import type { GatewayStanding } from '../process/supervised-gateway.ts';
+import { routeClientOf } from './route-client.ts';
 import { registerInputRoutes } from './input-routes.ts';
 import type { McpAdminPort } from './input-routes.ts';
 import { canonicalProject } from './project-query.ts';
@@ -94,6 +96,8 @@ const projectMandateOf = async (delegation: DelegationPort | undefined, cwd: str
   }
 };
 import { readAutoClassifierView } from './auto-classifier-view.ts';
+import { CLIENTS_ROUTE_PREFIX, registerClientRoutes } from './client-routes.ts';
+import type { WakeAdmission, WakeInput } from './hook-host.ts';
 import { isTerminalStatus, toJobView, toAgentView, toRunView, toSessionView, toSkillView } from './views.ts';
 
 export type RunLimitDefaults = { maxSteps: number; maxTotalTokens: number; approvalTtlMs: number; loopThreshold: number };
@@ -169,7 +173,12 @@ export type RunAppDeps = {
   redactor?: Redactor;
   inspectorState?: SessionInspectorState;
   sessionMessaging?: SessionMessagingService;
+  hooks: (session: Session) => Promise<HooksSettings>;
+  shellFolderOf(sessionId: string): string;
+  generation: number;
 };
+
+export type RunRoutes = { app: Hono; acceptWake(input: WakeInput): Promise<WakeAdmission> };
 
 export type Handler = (context: Context) => Response | Promise<Response>;
 
@@ -287,7 +296,9 @@ const parseStatusFilter = (raw: string | null): RunStatus[] | undefined => {
   return statuses as RunStatus[];
 };
 
-export const createRunApp = (deps: RunAppDeps): Hono => {
+export const createRunApp = (deps: RunAppDeps): Hono => createRunRoutes(deps).app;
+
+export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   const { store, notifier } = deps;
   const app = new Hono();
 
@@ -305,12 +316,22 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
 
   const requirePerson = (context: Context): void => requirePersonCapability(context.req.raw, deps.personCapability);
 
+  const clientIdOf = (context: Context, session: Session): string | undefined => routeClientOf(store.clients, context.req.raw, { kind: 'session', sessionId: session.id });
+
+  const refuseClosedClient = (context: Context, routePath: string): void => {
+    const clientId = context.req.header(CLIENT_ID_HEADER);
+    if (clientId === undefined || routePath.startsWith(CLIENTS_ROUTE_PREFIX)) return;
+    const answer = clientRequestAnswer(store.clients.get(clientId)?.state);
+    if (answer.kind === 'refused') throw clientRefused(answer.code, clientId);
+  };
+
   const route: RouteRegistrar = (routePath, handlers, access) => {
     app.all(routePath, (context) => {
       const method = context.req.method;
       const handler = method === 'HEAD' ? handlers['GET'] : handlers[method];
       if (handler === undefined) throw methodNotAllowed(handlers['GET'] === undefined ? Object.keys(handlers) : [...Object.keys(handlers), 'HEAD']);
       if (access?.person.includes(method) === true) requirePerson(context);
+      refuseClosedClient(context, routePath);
       return handler(context);
     });
   };
@@ -689,6 +710,7 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   const createRun: Handler = async (context) => {
     const session = requireSession(context.req.param('id') ?? '');
     requireRootSession(session);
+    const clientId = clientIdOf(context, session);
     const idempotencyKey = parseIdempotencyKey(context.req.header('idempotency-key') ?? null);
     const parsed = await readJson(context.req.raw, JSON_MEDIA_TYPES, PROMPT_BODY_MAX_BYTES);
     const body = validateBody<CreateRunBody>('CreateRunRequest', parsed);
@@ -737,10 +759,12 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
       ...(images.length === 0 ? {} : { images }),
       ...(attachments.length === 0 ? {} : { attachments }),
       ...(terms.mandate === undefined ? {} : { mandate: terms.mandate }),
+      ...(clientId === undefined ? {} : { clientId }),
     };
     const result = issue !== undefined && body.issue?.once === true ? await store.createIssueRunAndEnqueue(session.id, runInput, issue.reference.url) : await store.createRunAndEnqueue(session.id, runInput);
     if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
     if (result.kind === 'key_reused') throw idempotencyKeyReused();
+    if (result.kind === 'client_closed' || result.kind === 'client_unknown') throw clientRefused(result.kind, clientId ?? '');
     if (result.kind === 'already_started') throw conflict('issue_already_started', `the issue ${body.issue?.url ?? ''} was started in this folder before, by run ${result.runId}, and starts once`);
     return json({ run: await reportedView(result.run.id, context.req.raw.signal) }, 202, {
       location: `/v1/runs/${result.run.id}`,
@@ -751,6 +775,7 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   const compactSession: Handler = async (context) => {
     const session = requireSession(context.req.param('id') ?? '');
     requireRootSession(session);
+    const clientId = clientIdOf(context, session);
     refuseNewWork();
     const body = validateBody<CompactSessionRequest>('CompactSessionRequest', await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes));
     const terms = await admittedTermsOf(session, {}, context.req.raw.signal);
@@ -762,9 +787,11 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
       limits: terms.limits,
       pins: compactPinOf(body.instructions),
       history: 'inherit',
+      ...(clientId === undefined ? {} : { clientId }),
     });
     if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
     if (result.kind === 'key_reused') throw idempotencyKeyReused();
+    if (result.kind === 'client_closed' || result.kind === 'client_unknown') throw clientRefused(result.kind, clientId ?? '');
     return json({ run: toRunView(result.run) }, 202, { location: `/v1/runs/${result.run.id}` });
   };
 
@@ -776,6 +803,7 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
   const addInbox: Handler = async (context) => {
     const session = requireSession(context.req.param('id') ?? '');
     requireRootSession(session);
+    const clientId = clientIdOf(context, session);
     refuseRunStartedByInbox(session);
     const body = validateBody<AddInboxBody>('AddInboxRequest', await readJson(context.req.raw, JSON_MEDIA_TYPES, PROMPT_BODY_MAX_BYTES));
     refuseOversizeImages(body.images);
@@ -790,9 +818,11 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
       ...(images.length === 0 ? {} : { images }),
       ...(attached.attachments.length === 0 ? {} : { attachments: attached.attachments }),
       run: { timeoutMs: terms.timeoutMs, limits: terms.limits, pins: {} },
+      ...(clientId === undefined ? {} : { clientId }),
     });
     if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
     if (result.kind === 'full') throw conflict(INBOX_FULL_CODE, inboxFullMessage());
+    if (result.kind === 'client_closed' || result.kind === 'client_unknown') throw clientRefused(result.kind, clientId ?? '');
     return json({ row: inboxRowView(result.row), pending: result.pending.map(inboxRowView) }, 201);
   };
 
@@ -982,6 +1012,67 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
       role: deps.role,
     });
 
+  const hooksOfSession = (sessionId: string): Promise<HooksSettings> => deps.hooks(requireSession(sessionId));
+
+  registerClientRoutes(route, {
+    store,
+    hooksOf: hooksOfSession,
+    shellFolderOf: deps.shellFolderOf,
+    refuseNewWork,
+    maxBodyBytes: deps.maxBodyBytes,
+    holderSignals: [deps.closeSignal, deps.retireSignal],
+    heldStreamOf: (context, options) =>
+      eventStreamResponse({
+        source: { read: () => ({ events: [], endsAt: undefined }), cursorOf: () => 0 },
+        cursor: 0,
+        watch: () => () => undefined,
+        timers: deps.timers,
+        keepAliveMs: deps.keepAliveMs,
+        signals: [...options.holderSignals, context.req.raw.signal],
+        finalFrame: deps.retireFrame,
+        stopping: deps.stopping,
+        onError: deps.onError,
+        opening: options.opening,
+        onClosed: options.onClosed,
+      }),
+    onError: deps.onError,
+  });
+
+  const typedTextRefusalOf = (error: unknown): ApiError | undefined => {
+    if (error instanceof ApiError) return error;
+    if (error instanceof JournalThreadError) return contributionUnavailable(error.message);
+    if (error instanceof Error && isStoreFullError(error)) return runtimeStoreUnwritable(error);
+    if (error instanceof GatewayRequestError && error.status >= 400 && error.status < 600) return gatewayAnswer({ status: error.status, type: error.type, code: error.code, message: error.message });
+    return undefined;
+  };
+
+  const refuseWake = (input: WakeInput, refusal: ApiError): WakeAdmission => {
+    store.hookHost.finish(input.rowId, deps.generation, { kind: 'exited', code: HOOK_BLOCKING_EXIT_CODE });
+    return { kind: 'refused', message: refusal.message };
+  };
+
+  const acceptWake = async (input: WakeInput): Promise<WakeAdmission> => {
+    if (deps.isDraining()) return refuseWake(input, drainingError());
+    let terms: RunTerms;
+    try {
+      terms = await admittedTermsOf(requireSession(input.sessionId), {}, deps.closeSignal);
+    } catch (error) {
+      const refusal = typedTextRefusalOf(error);
+      if (refusal === undefined) throw error;
+      return refuseWake(input, refusal);
+    }
+    if (deps.isDraining()) return refuseWake(input, drainingError());
+    const woke = await store.hookHost.wake(input.rowId, deps.generation, { text: input.text, run: { timeoutMs: terms.timeoutMs, limits: terms.limits, pins: {} } });
+    switch (woke.kind) {
+      case 'accepted':
+        return { kind: 'accepted' };
+      case 'refused':
+        return { kind: 'refused', message: inboxFullMessage() };
+      case 'condition_ended':
+        return { kind: 'condition_ended' };
+    }
+  };
+
   route('/v1/health', { GET: health });
   route('/v1/sessions', { GET: listSessions, POST: createSession }, { person: ['POST'] });
   registerSessionMessagingRoutes(route, { service: sessionMessaging, maxBodyBytes: deps.maxBodyBytes });
@@ -1057,6 +1148,6 @@ export const createRunApp = (deps: RunAppDeps): Hono => {
     return internalErrorResponse();
   });
 
-  return app;
+  return { app, acceptWake };
 };
 

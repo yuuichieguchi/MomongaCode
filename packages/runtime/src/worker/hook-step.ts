@@ -1,6 +1,9 @@
+import { waitUntil } from '@momonga/foundation';
+import type { OutboundNetwork } from '@momonga/foundation';
 import { HOOK_STOPPED_CODE, STOP_HOOK_FEEDBACK_PREFIX, STOP_HOOK_MAX_CONTINUATIONS, USER_PROMPT_BLOCKED_CODE } from '@momonga/protocol';
 import type { HookExecution, HooksSettings, RunEventPayload } from '@momonga/protocol';
-import { runSessionStart, runStop, runUserPromptSubmit, selectHookCommands } from '@momonga/tools';
+import { hookRunModeOf, runSessionStart, runStop, runUserPromptSubmit, sandboxNetworkSettingOf, selectHookCommands } from '@momonga/tools';
+import type { HookDeferral } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
 import type { Session } from '@momonga/store';
 import type { PermissionRule } from '@momonga/config';
@@ -11,6 +14,9 @@ import { heldSessionOf } from './known.ts';
 import type { HeldSession } from './known.ts';
 import { holdSandbox } from './held-sandbox.ts';
 import type { CommandShell, Sandbox } from '@momonga/sandbox';
+import { DEFAULT_CANCEL_POLL_MS } from './claim-control.ts';
+import { eventFactsOf, rootOfRun, runHookIdentityOf, writeDeferral } from './client-hooks.ts';
+import type { EventShell } from './client-hooks.ts';
 
 export const HOOK_CONTEXT_PREFIX = 'hook context';
 
@@ -21,6 +27,32 @@ const contextMessage = (event: string, parts: readonly string[]): RunEventPayloa
 
 const sessionOf = (ctx: ClaimContext): HeldSession => heldSessionOf(ctx.options.store, ctx.run.sessionId);
 
+export type HookContextFacts = { child?: { rootSessionId: string; agent?: { id: string; type: string } }; outboundNetwork?: OutboundNetwork; announceStartWithRows?: true };
+
+const namesHosts = (hooks: HooksSettings): boolean => Object.values(hooks).some((groups) => groups.some((group) => group.hooks.some((command) => command.hosts !== undefined)));
+
+const childFactsOf = (ctx: ClaimContext): NonNullable<HookContextFacts['child']> => {
+  const { root, agent } = runHookIdentityOf(ctx.options.store, ctx.run);
+  return { rootSessionId: root.sessionId, ...(agent === undefined ? {} : { agent }) };
+};
+
+export const hookContextFactsFor = async (ctx: ClaimContext, hooks: HooksSettings): Promise<HookContextFacts> => {
+  const child = isSubagentRun(ctx) ? { child: childFactsOf(ctx) } : {};
+  if (!namesHosts(hooks)) return child;
+  return { ...child, outboundNetwork: await ctx.options.hookOutboundNetwork(ctx.control.signal) };
+};
+
+const lastResponseIdOf = (ctx: ClaimContext): string => {
+  const responded = ctx.options.store.readRunEventsOfTypes(ctx.run.id, ['model.responded']).at(-1);
+  if (responded === undefined || responded.type !== 'model.responded' || responded.response.id === undefined) throw new Error(`run ${ctx.run.id} reached Stop with no model response`);
+  return responded.response.id;
+};
+
+const deferralKeyOf = (ctx: ClaimContext, deferral: HookDeferral): string => {
+  if (deferral.callId !== undefined) return deferral.callId;
+  return deferral.event === 'Stop' ? lastResponseIdOf(ctx) : ctx.run.id;
+};
+
 export const hookRunContextFor = (
   ctx: ClaimContext,
   session: HeldSession,
@@ -30,29 +62,51 @@ export const hookRunContextFor = (
   shell: CommandShell,
   drainIdleMs: number,
   report: (execution: HookExecution) => void,
-): HookRunContext => ({
-  hooks,
-  drainIdleMs,
-  sandbox,
-  shell,
-  sandboxPolicy: policy.sandboxPolicy,
-  env: policy.env,
-  shellHost: ctx.options.tools.shellHost,
-  cwd: ctx.options.tools.sessionState(session).cwd,
-  projectDir: session.cwd,
-  tmpDir: policy.tmpDir,
-  markerDir: ctx.options.tools.markerDir,
-  ...(ctx.options.tools.owners === undefined ? {} : { owners: ctx.options.tools.owners }),
-  ...(ctx.options.tools.lockCapability === undefined ? {} : { lockCapability: ctx.options.tools.lockCapability }),
-  inspector: ctx.options.tools.inspector,
-  runId: ctx.run.id,
-  session: { id: session.id, permissionMode: session.permissionMode },
-  clock: ctx.options.clock,
-  signal: ctx.control.signal,
-  deadlineAt: ctx.run.deadlineAt,
-  started: (start) => ctx.journal.append([{ type: 'hook.started', ...start }]),
-  report,
-});
+  facts: HookContextFacts,
+): HookRunContext => {
+  const { store } = ctx.options;
+  const rootOf = () => rootOfRun(store, ctx.run);
+  const { outboundNetwork } = facts;
+  const shellAtEvent = (): EventShell => ({ cwd: ctx.options.tools.sessionState(session).cwd, permissionMode: session.permissionMode });
+  return {
+    hooks,
+    drainIdleMs,
+    sandbox,
+    shell,
+    sandboxPolicy: policy.sandboxPolicy,
+    env: policy.env,
+    shellHost: ctx.options.tools.shellHost,
+    get cwd(): string {
+      return shellAtEvent().cwd;
+    },
+    projectDir: session.cwd,
+    tmpDir: policy.tmpDir,
+    markerDir: ctx.options.tools.markerDir,
+    ...(ctx.options.tools.owners === undefined ? {} : { owners: ctx.options.tools.owners }),
+    ...(ctx.options.tools.lockCapability === undefined ? {} : { lockCapability: ctx.options.tools.lockCapability }),
+    inspector: ctx.options.tools.inspector,
+    runId: ctx.run.id,
+    session: { id: facts.child === undefined ? session.id : facts.child.rootSessionId, permissionMode: session.permissionMode },
+    ...(facts.child?.agent === undefined ? {} : { agent: facts.child.agent }),
+    sandboxNetwork: sandboxNetworkSettingOf(policy),
+    get outboundNetwork(): OutboundNetwork {
+      if (outboundNetwork === undefined) throw new Error('the outbound network of hooks is read only for a hook that names hosts');
+      return outboundNetwork;
+    },
+    eventFacts: () => eventFactsOf(store, ctx.run, rootOf()),
+    defer: async (deferral) =>
+      writeDeferral(
+        store,
+        { run: ctx.run, root: rootOf(), shell: shellAtEvent(), key: deferralKeyOf(ctx, deferral), announceStart: facts.announceStartWithRows === true && deferral.event === 'SessionStart', append: (payloads) => ctx.journal.append(payloads) },
+        deferral,
+      ),
+    clock: ctx.options.clock,
+    signal: ctx.control.signal,
+    deadlineAt: ctx.run.deadlineAt,
+    started: (start) => ctx.journal.append([{ type: 'hook.started', ...start }]),
+    report,
+  };
+};
 
 type LifecycleHooks = { context: HookRunContext; executions: HookExecution[]; session: HeldSession };
 
@@ -70,11 +124,12 @@ export const withSessionCommands = async <T>(ctx: ClaimContext, work: (commands:
   }
 };
 
-const withLifecycleHooks = <T>(ctx: ClaimContext, hooks: HooksSettings, work: (lifecycle: LifecycleHooks) => Promise<T>): Promise<T> =>
+const withLifecycleHooks = <T>(ctx: ClaimContext, hooks: HooksSettings, work: (lifecycle: LifecycleHooks) => Promise<T>, announceStartWithRows = false): Promise<T> =>
   withSessionCommands(ctx, async ({ session, policy, sandbox, shell }) => {
     const executions: HookExecution[] = [];
     const { bash } = await ctx.options.settings.tools(session, ctx.control.signal);
-    return work({ context: hookRunContextFor(ctx, session, hooks, policy, sandbox, shell, bash.drainIdleMs, (execution) => executions.push(execution)), executions, session });
+    const facts = { ...(await hookContextFactsFor(ctx, hooks)), ...(announceStartWithRows ? { announceStartWithRows: true as const } : {}) };
+    return work({ context: hookRunContextFor(ctx, session, hooks, policy, sandbox, shell, bash.drainIdleMs, (execution) => executions.push(execution), facts), executions, session });
   });
 
 const alreadyRan = (ctx: ClaimContext, event: HookExecution['hookEvent']): boolean => (ctx.journal.state.hookCompletions[event] ?? 0) > 0;
@@ -87,28 +142,75 @@ export const haltRun = (ctx: ClaimContext, event: string, reason: string | undef
 
 const isSubagentRun = (ctx: ClaimContext): boolean => ctx.run.parentRunId !== null;
 
+type StartRowWait = 'reached' | 'deadline';
+
+const waitForStartRows = async (ctx: ClaimContext, sessionId: string): Promise<StartRowWait> => {
+  const { store, clock, timers } = ctx.options;
+  const timing = { now: () => clock.now(), monotonicMs: () => timers.monotonicMs(), setTimeout: timers.setTimeout.bind(timers), clearTimeout: timers.clearTimeout.bind(timers) };
+  const deadline = timers.monotonicMs() + (ctx.run.deadlineAt - clock.now());
+  const reached = async (): Promise<true | undefined> => (store.sessionFacts.startPending(sessionId) ? undefined : true);
+  const waited = await waitUntil(timing, reached, { intervalMs: ctx.options.cancelPollMs ?? DEFAULT_CANCEL_POLL_MS, deadline, signal: ctx.control.signal });
+  if (waited.kind === 'aborted') ctx.control.signal.throwIfAborted();
+  return waited.kind === 'found' ? 'reached' : 'deadline';
+};
+
+const takeHeldStartOutcomes = async (ctx: ClaimContext): Promise<Flow> => {
+  const taken = await ctx.options.store.sessionFacts.takeStartOutcomes(ctx.claim);
+  if (taken.kind === 'lease_lost') return ctx.control.lost();
+  if (taken.outcomes.length === 0) return 'continue';
+  ctx.journal.sync();
+  if (taken.outcomes.some((outcome) => outcome.halt !== undefined)) return 'done';
+  const contexts = taken.outcomes.flatMap((outcome) => (outcome.context === undefined ? [] : contextMessage('SessionStart', [outcome.context])));
+  if (contexts.length > 0) ctx.journal.append(contexts);
+  return 'continue';
+};
+
+const hasCalledModel = (ctx: ClaimContext): boolean => ctx.options.store.readRunEventsOfTypes(ctx.run.id, ['model.requested']).length > 0;
+
 export const runStartHooks = async (ctx: ClaimContext): Promise<Flow> => {
   if (isSubagentRun(ctx)) return 'continue';
   const session = sessionOf(ctx);
+  const calledModel = hasCalledModel(ctx);
+  if (!calledModel) {
+    if ((await waitForStartRows(ctx, session.id)) === 'deadline') return ctx.terminals.finish('STOPPED', { stopReason: 'timeout' });
+    if ((await takeHeldStartOutcomes(ctx)) === 'done') return 'done';
+  }
   const hooks = await ctx.options.settings.hooks(session, ctx.control.signal);
-  const wantsSessionStart = ctx.run.ordinal === 1 && selectHookCommands(hooks, 'SessionStart', 'startup').length > 0 && !alreadyRan(ctx, 'SessionStart');
-  const wantsPrompt = selectHookCommands(hooks, 'UserPromptSubmit', undefined).length > 0 && !alreadyRan(ctx, 'UserPromptSubmit');
+  const announced = ctx.options.store.getSession(session.id)?.startAnnounced === true;
+  const startItems = ctx.run.ordinal === 1 && !announced ? selectHookCommands(hooks, 'SessionStart', 'startup') : [];
+  const startAwaited = startItems.some((command) => hookRunModeOf(command) === 'awaited');
+  const wantsSessionStart = startItems.length > 0 && !alreadyRan(ctx, 'SessionStart');
+  const promptItems = selectHookCommands(hooks, 'UserPromptSubmit', undefined);
+  const wantsPrompt = promptItems.length > 0 && !alreadyRan(ctx, 'UserPromptSubmit');
   if (!wantsSessionStart && !wantsPrompt) return 'continue';
-  return withLifecycleHooks(ctx, hooks, async (lifecycle) => {
-  if (wantsSessionStart) {
-    const started = await runSessionStart(lifecycle.context, 'startup');
-    ctx.journal.append([...lifecycle.executions.splice(0).map(hookCompleted), ...contextMessage('SessionStart', started.context)]);
-    if (started.halt !== undefined) return haltRun(ctx, 'SessionStart', started.halt.reason);
-  }
-  if (wantsPrompt) {
-    const [first] = ctx.options.store.readRunEvents(ctx.run.id, 0, 1);
-    if (first === undefined || first.type !== 'user.message') throw new Error(`run ${ctx.run.id} does not start with a user message`);
-    const result = await runUserPromptSubmit(lifecycle.context, first.text);
-    ctx.journal.append([...lifecycle.executions.splice(0).map(hookCompleted), ...(result.blocked === undefined ? contextMessage('UserPromptSubmit', result.context) : [])]);
-    if (result.blocked !== undefined) return ctx.terminals.finish('FAILED', { error: { code: USER_PROMPT_BLOCKED_CODE, message: result.blocked } });
-  }
-  return 'continue';
-  });
+  return withLifecycleHooks(
+    ctx,
+    hooks,
+    async (lifecycle) => {
+      if (wantsSessionStart) {
+        const started = await runSessionStart(lifecycle.context, 'startup');
+        const records = [...lifecycle.executions.splice(0).map(hookCompleted), ...contextMessage('SessionStart', started.context)];
+        if (startAwaited) ctx.journal.append(records, { announceStart: true });
+        if (started.halt !== undefined) return haltRun(ctx, 'SessionStart', started.halt.reason);
+      }
+      if (wantsPrompt) {
+        const [first] = ctx.options.store.readRunEvents(ctx.run.id, 0, 1);
+        if (first === undefined || first.type !== 'user.message') throw new Error(`run ${ctx.run.id} does not start with a user message`);
+        const result = await runUserPromptSubmit(lifecycle.context, first.text);
+        ctx.journal.append([...lifecycle.executions.splice(0).map(hookCompleted), ...(result.blocked === undefined ? contextMessage('UserPromptSubmit', result.context) : [])]);
+        if (result.blocked !== undefined) return ctx.terminals.finish('FAILED', { error: { code: USER_PROMPT_BLOCKED_CODE, message: result.blocked } });
+      }
+      return 'continue';
+    },
+    wantsSessionStart && !startAwaited,
+  );
+};
+
+export const takePendingContext = async (ctx: ClaimContext): Promise<void> => {
+  const taken = await ctx.options.store.sessionFacts.takePendingContext(ctx.claim);
+  if (taken.kind === 'lease_lost') ctx.control.lost();
+  const messages = taken.items.flatMap((item) => contextMessage(item.event, [item.text]));
+  if (messages.length > 0) ctx.journal.append(messages);
 };
 
 export const runStopHooks = async (ctx: ClaimContext): Promise<'continue' | 'allow'> => {

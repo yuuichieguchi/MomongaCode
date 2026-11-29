@@ -3,10 +3,10 @@ import { SchemaValidatorFailure, canonicalJson, sha256Hex } from '@momonga/found
 import { MAX_TOOL_NAME_CHARS } from '@momonga/protocol';
 import { defineTool, ToolExecutionError, ToolInputRequired, TransientToolError } from '@momonga/tools';
 import type { AnyTool, ToolListOptions, ToolResult, ToolResume, ToolSource, ToolSourceListing, ToolStop } from '@momonga/tools';
-import { McpUnavailableError } from './connection.ts';
+import { McpUnavailableError, McpUnknownToolError } from './connection.ts';
 import { parseElicitationAnswer } from './input-requests.ts';
 import { authorizationRequiredFor, isTransientRemoteFailure } from './remote-errors.ts';
-import { mcpToolIdentity } from './tool-identity.ts';
+import { mcpToolIdentity, remoteToolNameOf } from './tool-identity.ts';
 import { McpInputSuspension, parseCheckpoint } from './suspension.ts';
 import { MCP_IDLE_SETTING_KEYS, MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TIMEOUT_FLOOR_MS, MCP_TOOL_TOTAL_TIMEOUT_MS, MCP_TOTAL_SETTING_KEY, durationText } from './call-bounds.ts';
 import { pollCeilingMs } from './tasks.ts';
@@ -30,6 +30,7 @@ export type McpToolSourceOptions = {
   serverTimeoutMs?: number;
   serverIdleTimeoutMs?: number;
   takeNotices?: () => string[];
+  alwaysLoad?: boolean;
 };
 
 type CallBounds = { idleMs: number | undefined; totalMs: number; idleKey: string };
@@ -145,6 +146,7 @@ const buildTool = (
     inputSchema,
     ...(tool.outputSchema === undefined ? {} : { outputSchema: boundedSchemaCopy(tool.outputSchema) }),
     server,
+    ...(options.alwaysLoad === true ? { alwaysLoad: true } : {}),
     validatorIdentity: mcpToolIdentity(server, tool.name),
     timeoutMs: bounds.totalMs,
     ...(bounds.idleMs === undefined ? {} : { idleTimeoutMs: bounds.idleMs }),
@@ -196,13 +198,18 @@ const buildTool = (
   });
 };
 
-export const createMcpToolSource = (options: McpToolSourceOptions): ToolSource => {
+export type McpToolSource = ToolSource & { unknownTool(listed: AnyTool): ToolExecutionError };
+
+export const createMcpToolSource = (options: McpToolSourceOptions): McpToolSource => {
   const { server, connection } = options;
   const listWithNotices = async (listOptions?: ToolListOptions): Promise<ToolSourceListing> => {
     assertServerNameFits(server);
     let listed: Tool[];
     try {
-      listed = await connection.listTools(listOptions?.signal === undefined ? undefined : { signal: listOptions.signal });
+      listed = await connection.listTools({
+        ...(listOptions?.signal === undefined ? {} : { signal: listOptions.signal }),
+        ...(listOptions?.runStart === undefined ? {} : { runStart: listOptions.runStart }),
+      });
     } catch (error) {
       if (authorizationRequiredFor(error) === undefined) throw error;
       return { tools: [], notices: options.takeNotices?.() ?? [], authorizationRequired: [server] };
@@ -219,11 +226,18 @@ export const createMcpToolSource = (options: McpToolSourceOptions): ToolSource =
         notices.push(`skipped ${JSON.stringify(displayName)}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return { tools, notices: [...notices, ...(options.takeNotices?.() ?? [])] };
+    return { tools, notices: [...notices, ...(options.takeNotices?.() ?? [])], serverInstructions: { name: server, instructions: connection.instructions } };
   };
   return {
     id: `mcp__${server}`,
     list: async (listOptions) => (await listWithNotices(listOptions)).tools,
     listWithNotices,
+    unknownTool: (listed) => {
+      const remoteName = remoteToolNameOf(server, listed.validatorIdentity);
+      if (remoteName === undefined) throw new Error(`${listed.name} is not a tool listed by MCP server "${server}"`);
+      const error = toExecutionError(server, new McpUnknownToolError(server, remoteName), (text) => connection.redact(text));
+      if (error instanceof TransientToolError) throw new Error(`the unknown-tool failure of MCP server "${server}" was classed as transient`);
+      return error;
+    },
   };
 };

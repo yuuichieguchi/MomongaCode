@@ -25,7 +25,7 @@ describe('hookRunContextFor', () => {
     const policy = { sandboxPolicy: {}, env: {}, tmpDir: '/tmp/x' } as never;
     const shell: CommandShell = { description: 'fake-shell', argvOf: (script) => ['/fake/sh', '-c', script], envOf: (env) => ({ ...env }), builtins: new Set<string>() };
 
-    const context = hookRunContextFor(ctx, session as never, {} as never, policy, {} as never, shell, 1000, () => undefined);
+    const context = hookRunContextFor(ctx, session as never, {} as never, policy, {} as never, shell, 1000, () => undefined, {});
 
     expect(context.shellHost).toBe(shellHost);
     expect(context.shell).toBe(shell);

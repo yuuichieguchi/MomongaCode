@@ -20,6 +20,7 @@ const hooksAnswering = (verdict: PreToolHookVerdict): ToolHooks => ({
   matchesPreToolUse: () => true,
   preToolUse: async () => verdict,
   postToolUse: async () => undefined,
+  postToolUseFailure: async () => undefined,
 });
 
 describe('the PowerShell call is decided, bound and spawned in one folder (㉙A ㉚B ⑮B ㉗A)', () => {

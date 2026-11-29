@@ -15,7 +15,7 @@ export const RUNTIME_ENTRY_FLAGS = {
   'sandbox-exec-path': { kind: 'string' },
 } as const satisfies FlagSpec;
 
-export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource };
+export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource; clientReadyBoundOfStallMs: (startupTimeoutMs: number) => Promise<number> };
 
 export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<number> => {
   let stopValues: StopValuesReader | undefined;
@@ -58,6 +58,7 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
         ...(deps.powerShellGrammar === undefined ? {} : { powerShellGrammar: deps.powerShellGrammar }),
         ...(deps.retentionCrashPoint === undefined ? {} : { retentionCrashPoint: deps.retentionCrashPoint }),
         helperSelf: deps.helperSelf,
+        clientReadyBoundOfStallMs: deps.clientReadyBoundOfStallMs,
         fileSystem: deps.fileSystem,
       });
       return { close: handle.close, abort: handle.abort, fatal: handle.fatal };

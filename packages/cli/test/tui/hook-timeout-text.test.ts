@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HOOK_TIMEOUT_TITLE, hookLine } from '../../src/tui/commands/hooks.ts';
 
-const held = (event: string, timeout?: number) => ({ layer: 'user' as const, event, group: 0, hook: 0, matcher: undefined, command: { type: 'command' as const, command: 'echo checked', ...(timeout === undefined ? {} : { timeout }) } });
+const held = (event: string, timeout?: number) => ({ place: { kind: 'layer' as const, layer: 'user' as const }, event, group: 0, hook: 0, matcher: undefined, command: { type: 'command' as const, command: 'echo checked', ...(timeout === undefined ? {} : { timeout }) } });
 
 describe('the hook timeout is stated in seconds with its default (cli-tui-C44, R22-Q19)', () => {
   it('names the unit and the default of an empty value in the label', () => {

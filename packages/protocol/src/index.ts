@@ -220,6 +220,7 @@ export {
   MESSAGE_KEYS,
   SIGN_IN_COMMAND,
   SURFACES,
+  APPROVAL_RESOLVERS,
   TUI_SIGN_IN_COMMAND,
   VOCABULARY,
   WORDS,
@@ -229,7 +230,6 @@ export {
   messageOf,
   notRunWord,
   reopenSessionCommand,
-  shellQuote,
   stopWord,
   withBillingRemedy,
   withSignInRemedy,
@@ -238,7 +238,7 @@ export {
   serverCountText,
   signOutCommand,
 } from './vocabulary.ts';
-export type { BannedUse, BannedVariant, Concept, KeptWork, MessageInput, MessageInputs, MessageKey, Surface, VocabularyRow } from './vocabulary.ts';
+export type { BannedUse, BannedVariant, Concept, KeptWork, MessageInput, MessageInputs, MessageKey, Surface, ApprovalResolver, VocabularyRow } from './vocabulary.ts';
 export { FM_SERVER, MANAGED_DECLARABLE_FIELDS, MANAGED_ENDPOINT_FORMS, MANAGED_READY_LIMIT_MS, MANAGED_RESTART_POLICY, MANAGED_SERVERS, MANAGED_SERVER_ERROR_KINDS, PROBE_KEY_COMPONENTS, SOCKET_PLACEHOLDER, managedServerOf } from './managed-servers.ts';
 export type { ManagedDeclarableField, ManagedEndpointForm, ManagedRecordedDefaults, ManagedServerDescription, ManagedServerErrorKind, ManagedTokenCount, Precondition, PreconditionRule, ProbeKeyComponent } from './managed-servers.ts';
 export {
@@ -471,8 +471,10 @@ export { EVENT_PAYLOAD_RENAMES, withCurrentNames } from './stored-names.ts';
 export type { StoredRenames } from './stored-names.ts';
 export { approvalEndingText, answerText, SURFACE_NAMES } from './approval-ending.ts';
 export type { ApprovalEndingFacts } from './approval-ending.ts';
-export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
-export type { DaemonCurrentFrame, StreamFailedFrame } from './run-api.ts';
+export { CLIENT_ID_HEADER, CLIENT_KINDS, CLIENT_SOURCES, CLIENT_STARTED_AT_PATTERN, SESSION_END_REASONS } from './run-api.ts';
+export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest, MoveClientRequest, SessionEndReason } from './run-api.ts';
+export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
+export type { ClientAttachedFrame, DaemonCurrentFrame, StreamFailedFrame } from './run-api.ts';
 export { INBOX_WITHDRAW_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MODEL_KINDS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
 export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest } from './run-api.ts';
 export type {
@@ -669,15 +671,21 @@ export {
   HOOK_OUTCOMES,
   HOOK_PRE_TOOL_DECISIONS,
   HOOK_MATCHER_EVENTS,
+  HOOK_MATCH_TARGETS,
+  HOOK_RUN_MODES,
   HOOK_STOPPED_CODE,
   USER_PROMPT_BLOCKED_CODE,
   STOP_HOOK_FEEDBACK_PREFIX,
   STOP_HOOK_MAX_CONTINUATIONS,
+  hookDisplayOf,
   hookMatcherError,
   hookMatcherMatches,
+  hookNotificationOf,
   hookTimeoutMs,
+  hookWakeText,
+  permissionRequestDeniedText,
 } from './hooks.ts';
-export type { HookCommand, HookEvent, HookExecution, HookStart, HookMatcherGroup, HookOutcome, HookPreToolDecision, HooksSettings } from './hooks.ts';
+export type { HookCommand, HookDisplay, HookEvent, HookExecution, HookNotification, HookRunMode, HookStart, HookMatcherGroup, HookOutcome, HookPreToolDecision, HooksSettings, HookWait } from './hooks.ts';
 export { FINAL_RULE_VERDICTS, POLICY_REFUTED_CODE, POLICY_VERDICT_NOTICE_CODE, REFUSING_PROPERTIES, RULE_NOTE_KINDS, RULE_VERDICTS, RULE_VERIFY_BUDGET_MS, RULE_VERIFY_LOAD_ALLOWANCE_MS, isFinalRuleVerdict, isPinnedRuleVerdict, isRuleVerdict, policyRefutedMessage, policyVerdictNotice, refusingRefutations, rulePropertyInWords } from './rule-verdict.ts';
 export type { PinnedRuleVerdict, PolicyVerifyRequest, PolicyVerifyResponse, RuleNote, RuleNoteKind, RuleNoteRule, RuleRefutation, RuleVerdict, RuleVerdictKind, RuleVerdictPhase } from './rule-verdict.ts';
 export {

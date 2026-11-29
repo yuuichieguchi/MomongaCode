@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { MCP_MODERN_SERVER_PATH, MODERN_FIXTURE_RECORD_ENV, MODERN_FIXTURE_SETSID_GRANDCHILD_ENV } from '@momonga/testkit';
 import type { ModernFixtureRecord } from '@momonga/testkit';
 import { skipCase, titleOf } from './support/cases.ts';
@@ -42,7 +43,7 @@ describe('mcp: orphaned MCP server tree', () => {
           },
         },
       },
-      script: [toolCallReply('mcp__fx__echo', { text: 'hi' }), textReply('done')],
+      script: [toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__fx__echo'] }), toolCallReply('mcp__fx__echo', { text: 'hi' }), textReply('done')],
     });
     expect(stack.sandbox).toBe(platformSandbox());
     const runtime = createRuntimeClient(home);
@@ -55,10 +56,10 @@ describe('mcp: orphaned MCP server tree', () => {
       expect(frames.at(-1)?.data.to).toBe('COMPLETED');
 
       const calls = chatCompletions(stack.fake);
-      expect(calls).toHaveLength(2);
-      const toolMessage = messagesOf(calls[1]).at(-1);
+      expect(calls).toHaveLength(3);
+      const toolMessage = messagesOf(calls[2]).at(-1);
       expect(toolMessage?.role).toBe('tool');
-      const assistantCallId = precedingAssistantCallId(messagesOf(calls[1]), toolMessage);
+      const assistantCallId = precedingAssistantCallId(messagesOf(calls[2]), toolMessage);
       expect(assistantCallId).toMatch(/^call_[0-9a-f]{32}$/);
       expect(toolMessage?.tool_call_id).toBe(assistantCallId);
       expect(JSON.stringify(toolMessage?.content)).toContain('hi');

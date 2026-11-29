@@ -101,13 +101,13 @@ export type CliPorts = {
   files: CliFiles;
   exec: HostExec;
   hostLaunch: HostLaunch;
-  probe(env: Readonly<Record<string, string>>): WorkspaceProbe;
+  probe(this: Pick<CliPorts, 'cwd'>, env: Readonly<Record<string, string>>): WorkspaceProbe;
   openUrl: OpenUrl;
   secretStore(): SecretStore;
   personCapability(home: string): Promise<string>;
   endpointScope(paths: Pick<MomongaPaths, 'run'>): Promise<EndpointScope>;
   verifyPolicyFiles(options: VerifyPolicyFilesRequest): Promise<VerifyPolicyFilesOutcome>;
-  sandboxCheck(options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
+  sandboxCheck(this: Pick<CliPorts, 'cwd'>, options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
   acpStdio?: () => AcpStdio;
-  handover?: HandoverHost;
+  handover: HandoverHost;
 };

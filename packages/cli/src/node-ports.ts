@@ -359,6 +359,17 @@ export const acpInputOf = (stdin: Readable): AcpInput => {
   };
 };
 
+const isAbsence = (error: unknown): boolean => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+
+export const folderExistsOnDisk = async (folder: string): Promise<boolean> => {
+  try {
+    return (await fs.stat(folder)).isDirectory();
+  } catch (error) {
+    if (isAbsence(error)) return false;
+    throw error;
+  }
+};
+
 export const processHome = (): string => process.env['HOME'] ?? os.homedir();
 
 export const daemonFileSystem: FileSystem = nodeFileSystem;
@@ -394,7 +405,9 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       const { noneSandboxLaunchOf, systemProcessFiles } = await import('@momonga/gateway');
       return noneSandboxLaunchOf({ home: launchHome, platform, env, paths: systemProcessFiles.paths(signal), isUsableBinary: systemProcessFiles.isUsableBinary });
     },
-    probe: nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, process.cwd(), interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort()),
+    probe(env) {
+      return nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, this.cwd, interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort())(env);
+    },
     openUrl: createBrowserOpener({ env: process.env, launch: launchProgram, files: nodeFileSystem }),
     secretStore: () => createPlatformSecretStore(createExecWithStdin(undefined), process.env, { platform: process.platform, uid: process.getuid?.(), realPathOf: (file) => syncPaths.canonicalPath(file) }),
     personCapability: (of) => personCapabilityOf({ files: nodeFileSystem, random: systemRandom, lock: lock() }, of),
@@ -416,9 +429,9 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
         if (stagingDir !== undefined) await nodeFileSystem.rm(stagingDir, { recursive: true }).catch(() => undefined);
       }
     },
-    sandboxCheck: async ({ signal }) => {
+    async sandboxCheck({ signal }) {
       const { runSandboxCheck, formatSandboxCheckReport } = await import('@momonga/tools');
-      const { settings } = await loadSettings({ env: process.env, home, projectDir: process.cwd(), cli: {}, trust: { isTrusted: () => false }, signal });
+      const { settings } = await loadSettings({ env: process.env, home, projectDir: this.cwd, cli: {}, trust: { isTrusted: () => false }, signal });
       const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
       const currentPlatform = hostPlatform();
       const checkBackend = currentPlatform === 'win32' ? 'mxc' : defaultSandboxSetting(currentPlatform);

@@ -3,6 +3,8 @@ import type { Claim, RuntimeStore } from '@momonga/store';
 import type { ServiceTimers } from '../service/timers.ts';
 import { CancelRequestedError, LeaseLostError, ShutdownError } from './errors.ts';
 
+export const DEFAULT_CANCEL_POLL_MS = 250;
+
 export type ClaimControl = {
   readonly signal: AbortSignal;
   readonly recoverySignal: AbortSignal;

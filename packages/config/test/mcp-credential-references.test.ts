@@ -53,7 +53,7 @@ describe('an MCP credential is a reference', () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { mcpServers: { github: { command: 'github-mcp', secretEnv: { GITHUB_TOKEN: 'github.token' } } } });
     const result = await loadWith(tree, {}, {});
-    expect(result.enabled).toEqual([{ name: 'github', scope: 'user', config: { command: 'github-mcp', secretEnv: { GITHUB_TOKEN: 'github.token' } } }]);
+    expect(result.enabled).toEqual([{ name: 'github', scope: 'user', source: userSettingsPath(tree), config: { command: 'github-mcp', secretEnv: { GITHUB_TOKEN: 'github.token' } } }]);
     expect(JSON.stringify(result)).not.toContain(FAKE_TOKEN);
   });
 

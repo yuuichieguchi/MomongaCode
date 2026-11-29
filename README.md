@@ -43,6 +43,7 @@ Open an interactive session in a repository with `momonga`, or run a one-shot pr
 - **Agent Token Efficiency Engineering.** Prompt cache prefix stability, tool deferral, concise tool descriptions, output formatters, loop guidance, and observed capacity checks are on by default and measurable with `momonga eval`, or inspected live in the terminal UI with `/inspect` (`Ctrl+X i`) (wire-level prompt-cache prefix diffs).
 - **Capability-Aware System Prompt Architecture.** Deterministic, capability-driven prompts adapt to each server and model without model-name branches.
 - **Native Inter-Session Messaging.** Discover live peer sessions and same-tree subagents (`/sessions`, `ListSessions`), label sessions (`/rename`), and exchange asynchronous plain-text messages (`SendMessage`, `/sessions send`) governed by `sessions.inbound` approval rules and automatic taint propagation.
+- **Integration Files.** Any program can integrate by installing hooks files in `~/.momonga/hooks/` and MCP files in `~/.momonga/mcp/`: 13 hook events (including `PermissionRequest` hooks that answer an approval, and `async` hooks that never hold a run), client records in hook input, and MCP servers with a `headersHelper`, server instructions and deferred tools. `/hooks` and `/mcp` show the file each row comes from.
 - **Output Clarity Engineering.** Switch response density with `/style` or revise technical answers and files against the codebase with `/polish`.
 
 ## Documentation

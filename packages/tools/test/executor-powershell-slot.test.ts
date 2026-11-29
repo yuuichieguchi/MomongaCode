@@ -27,6 +27,9 @@ const namedHooks = (matcher: string, verdict: PreToolHookVerdict | undefined, po
       postCalls.push(toolName);
       return post;
     },
+    postToolUseFailure: async ({ toolName }) => {
+      postCalls.push(toolName);
+    },
   };
   return { hooks, pre, post: postCalls };
 };

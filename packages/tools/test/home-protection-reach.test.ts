@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, momongaLayout } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, momongaLayout } from '@momonga/foundation';
 import type { ChildProtection } from '@momonga/foundation';
 import type { HooksSettings } from '@momonga/protocol';
 import { DEFAULT_BWRAP_PATH, childProtectionFor, createUnsandboxed } from '@momonga/sandbox';
 import { createToolHooks, hostBashShell, nodeShellHost } from '@momonga/tools';
-import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, testProcessInspector } from '@momonga/testkit';
+import { REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, createTempDir, testProcessInspector, UNCONFIGURED_NETWORK } from '@momonga/testkit';
 import { makeBuiltins, resultOf } from './builtins/fixtures.ts';
 
 const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
@@ -82,6 +82,10 @@ const hookReaches = async (protection: ChildProtection, socketPath: string): Pro
     signal: new AbortController().signal,
     deadlineAt: Date.now() + REAL_PROCESS_TEST_TIMEOUT_MS,
     drainIdleMs: 1000,
+    sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
+    outboundNetwork: UNCONFIGURED_NETWORK,
+    eventFacts: () => ({ stdin: {}, values: undefined }),
+    defer: async () => undefined,
     started: () => undefined,
     report: () => undefined,
   }).preToolUse({ callId: 'c1', toolName: 'Bash', input: { command: 'ls' } });

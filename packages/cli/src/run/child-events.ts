@@ -9,7 +9,7 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'tool.call':
       return { ...event, callId: qualified(event.runId, event.callId), title: `${agent}: ${event.title}` };
     case 'hook.completed':
-      return event.callId === undefined ? event : { ...event, callId: qualified(event.runId, event.callId) };
+      return !('runId' in event) || event.callId === undefined ? event : { ...event, callId: qualified(event.runId, event.callId) };
     case 'tool.permission.classified':
     case 'tool.permission.requested':
     case 'tool.elicitation.requested':
@@ -45,6 +45,7 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'agent.thought.delta':
     case 'model.stream.restarted':
     case 'tool.permission.classifying':
+    case 'tool.permission.hooks_ended':
     case 'hook.started':
     case 'verification.started':
     case 'tool.loaded':

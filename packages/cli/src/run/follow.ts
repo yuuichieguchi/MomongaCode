@@ -47,9 +47,9 @@ export type ReconnectPolicy = {
   signal?: AbortSignal;
 };
 
-type Reconnector = { opened(): void; delivered(): void; reconnect(failure: unknown): Promise<void> };
+export type Reconnector = { opened(): void; delivered(): void; reconnect(failure: unknown): Promise<void> };
 
-const createReconnector = (policy: ReconnectPolicy): Reconnector => {
+export const createReconnector = (policy: ReconnectPolicy): Reconnector => {
   let attempt = 0;
   let lostMs = 0;
   let lostSince: number | undefined;

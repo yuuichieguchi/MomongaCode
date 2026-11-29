@@ -23,21 +23,29 @@ const timeoutShown = (event: string, timeout: number | undefined): string[] => {
   return timeout === undefined ? [] : [`timeout ${timeout} s`];
 };
 
-type Held = { readonly layer: SettingsLayer; readonly event: string; readonly group: number; readonly hook: number; readonly matcher: string | undefined; readonly command: HookCommand };
+type HookPlace = { readonly kind: 'layer'; readonly layer: SettingsLayer } | { readonly kind: 'file'; readonly file: string };
+
+type Held = { readonly place: HookPlace; readonly event: string; readonly group: number; readonly hook: number; readonly matcher: string | undefined; readonly command: HookCommand };
 
 const groupsOf = (value: unknown): HookMatcherGroup[] => (Array.isArray(value) ? (value as HookMatcherGroup[]) : []);
 
-const heldHooks = (snapshot: SettingsSnapshot): Held[] =>
-  snapshot.layers.flatMap((view) => {
-    const hooks = view.document['hooks'];
-    if (!isRecord(hooks)) return [];
-    return Object.entries(hooks).flatMap(([event, groups]) =>
-      groupsOf(groups).flatMap((group, groupIndex) => group.hooks.map((command, hookIndex) => ({ layer: view.layer, event, group: groupIndex, hook: hookIndex, matcher: group.matcher, command }))),
-    );
-  });
+const heldIn = (place: HookPlace, hooks: unknown): Held[] =>
+  isRecord(hooks)
+    ? Object.entries(hooks).flatMap(([event, groups]) =>
+        groupsOf(groups).flatMap((group, groupIndex) => group.hooks.map((command, hookIndex) => ({ place, event, group: groupIndex, hook: hookIndex, matcher: group.matcher, command }))),
+      )
+    : [];
+
+const heldHooks = (snapshot: SettingsSnapshot): Held[] => [
+  ...snapshot.layers.flatMap((view) => heldIn({ kind: 'layer', layer: view.layer }, view.document['hooks'])),
+  ...snapshot.hookFiles.flatMap((hookFile) => heldIn({ kind: 'file', file: hookFile.file }, hookFile.hooks)),
+];
+
+export const readOnlyHookText = (file: string): string => `This hook comes from ${file}. To change or remove it, edit or delete that file.`;
+
 
 export const hookLine = (held: Held): string =>
-  [held.event, held.matcher === undefined || held.matcher === '' ? '*' : held.matcher, held.command.command, ...timeoutShown(held.event, held.command.timeout), held.layer].join('  ');
+  [held.event, held.matcher === undefined || held.matcher === '' ? '*' : held.matcher, held.command.command, ...timeoutShown(held.event, held.command.timeout), held.place.kind === 'layer' ? held.place.layer : held.place.file].join('  ');
 
 const withoutHook = (held: Held) => (current: unknown): unknown => {
   const next = groupsOf(current).flatMap((group, groupIndex) => {
@@ -69,10 +77,10 @@ const askHook = async (context: SlashContext, event: string, before: Asked | und
 
 const groupOf = (asked: Asked): HookMatcherGroup => ({ ...(asked.matcher === undefined ? {} : { matcher: asked.matcher }), hooks: [asked.command] });
 
-const removeHook = (context: SlashContext, held: Held): Promise<Refusal | undefined> => writeSetting(context, held.layer, { kind: 'update', path: ['hooks', held.event], update: withoutHook(held) });
+const removeHook = (context: SlashContext, held: Held, layer: SettingsLayer): Promise<Refusal | undefined> => writeSetting(context, layer, { kind: 'update', path: ['hooks', held.event], update: withoutHook(held) });
 
-const replaceHook = (context: SlashContext, held: Held, asked: Asked): Promise<Refusal | undefined> =>
-  writeSetting(context, held.layer, { kind: 'update', path: ['hooks', held.event], update: (current) => [...groupsOf(withoutHook(held)(current)), groupOf(asked)] });
+const replaceHook = (context: SlashContext, held: Held, layer: SettingsLayer, asked: Asked): Promise<Refusal | undefined> =>
+  writeSetting(context, layer, { kind: 'update', path: ['hooks', held.event], update: (current) => [...groupsOf(withoutHook(held)(current)), groupOf(asked)] });
 
 const addHook = async (context: SlashContext, snapshot: SettingsSnapshot): Promise<Refusal | 'left' | undefined> => {
   const added = await chooseThen(
@@ -93,6 +101,8 @@ const addHook = async (context: SlashContext, snapshot: SettingsSnapshot): Promi
 
 const actOnHook = async (context: SlashContext, held: Held | undefined): Promise<Refusal | 'left' | 'remove' | undefined> => {
   if (held === undefined) return 'left';
+  if (held.place.kind === 'file') return { refused: readOnlyHookText(held.place.file) };
+  const { layer } = held.place;
   const acted = await chooseThen(
     context.overlays.choose,
     () => ({ title: hookLine(held), rows: ENTRY_ACTIONS.map((label) => ({ label })), decideOn: 'enter', escape: 'back', filter: false }),
@@ -101,7 +111,7 @@ const actOnHook = async (context: SlashContext, held: Held | undefined): Promise
       if (chosen === undefined) return 'left';
       if (chosen === 'Remove') return 'remove';
       const asked = await askHook(context, held.event, held);
-      return asked === undefined ? 'left' : replaceHook(context, held, asked);
+      return asked === undefined ? 'left' : replaceHook(context, held, layer, asked);
     },
   );
   return acted === undefined ? 'left' : acted.value;
@@ -120,7 +130,9 @@ export const hooksCommand: SlashCommand = {
       act: (_context, snapshot, index) => actOnHook(context, heldHooks(snapshot)[index]),
       removal: (snapshot, index) => {
         const held = heldHooks(snapshot)[index];
-        return held === undefined ? undefined : { question: removeQuestion(hookLine(held)), remove: () => removeHook(context, held) };
+        if (held === undefined) return undefined;
+        const { place } = held;
+        return place.kind === 'file' ? { refused: readOnlyHookText(place.file) } : { question: removeQuestion(hookLine(held)), remove: () => removeHook(context, held, place.layer) };
       },
     });
   },

@@ -28,7 +28,18 @@ import type { HeadlessReopen, Reopen } from './run/resolve-session.ts';
 import type { ShellPort } from './tui/slash.ts';
 import type { StandardInput } from './ports.ts';
 import { OUTPUT_FORMATS, runHeadless } from './run/headless.ts';
+import { inResumedFolder } from './run/resumed-folder.ts';
+import { splitAtRootDashDash } from './root-dashdash.ts';
 import type { OutputFormat } from './run/headless.ts';
+
+const promptsAfterDashDash = new WeakMap<Command, string>();
+
+export const parseRootProgram = async (program: Command, argv: readonly string[]): Promise<Command> => {
+  const split = splitAtRootDashDash(argv, program);
+  if (split === undefined) return program.parseAsync([...argv], { from: 'user' });
+  if (split.prompt !== undefined) promptsAfterDashDash.set(program, split.prompt);
+  return program.parseAsync(split.options, { from: 'user' });
+};
 
 const LONGEST_PROMPT = `the longest prompt is ${PROMPT_TEXT_MAX_CHARS.toLocaleString('en-US')} characters`;
 
@@ -219,10 +230,11 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .option('--issue <address>', 'run without a terminal UI to resolve an issue on a declared forge, given by its address as the forge shows it (https://<host>/<owner>/<name>/issues/<number>); needs --mandate; the run ends with a pull request that closes the issue and a comment on it')
     .option('--max-cost-usd <usd>', 'the money limit of the run in US dollars; the run stops before a model request that would pass it', moneyArgument)
     .option('--verbose', 'print tool activity to stderr')
-    .addOption(new Option('--resume [session-id]', 'reopen a conversation of this folder by its id or a unique prefix of at least 8 characters; without an id, choose from a list').conflicts('continue'))
+    .addOption(new Option('--resume [session-id]', "reopen a conversation by its id or a unique prefix of at least 8 characters, in its own folder when it belongs to another one; without an id, choose from a list of this folder's conversations").conflicts('continue'))
     .option('--continue', 'reopen the newest conversation of this folder')
     .option('--screen-reader', 'draw the interactive session as plain appended lines for a screen reader')
-    .action(async (prompt: string | undefined, options: RootOptions, command: Command) => {
+    .action(async (positional: string | undefined, options: RootOptions, command: Command) => {
+      const prompt = positional ?? promptsAfterDashDash.get(program);
       if (options.issue !== undefined) {
         if (options.print !== undefined || prompt !== undefined) throw new UsageError(messageOf('issueBesidePrompt', 'cli'));
         if (options.mandate === undefined) throw new UsageError(messageOf('issueNeedsMandate', 'cli'));
@@ -248,6 +260,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         const resumed = headlessReopenOf(reopen);
         const headlessPrompt = async (): Promise<string> => ('issue' in headlessInput ? issueRunInput(headlessInput.issue) : printedPrompt(headlessInput.print, ports.stdin, deps.interrupt));
         const paths = await pathsOf(ports);
+        const moved = await inResumedFolder(ports, paths, resumed);
         const asked = async <T>(ask: (gateway: GatewayClient) => Promise<T>): Promise<T> => {
           const gateway = createGatewayClient({ resolveSocket: sessionSocketResolver(ports, paths, 'gateway') });
           try {
@@ -258,7 +271,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         };
         const capabilitiesOf = (model: string) => asked((gateway) => gateway.capabilitiesOf(model));
         const modelList = () => asked((gateway) => gateway.modelList(deps.interrupt));
-        deps.complete(await runHeadless(ports, paths, { capabilitiesOf, modelList, prompt: headlessPrompt, ...(options.issue === undefined ? {} : { issue: options.issue }), format: options.outputFormat, verbose: options.verbose === true, interrupt: deps.interrupt, ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(resumed === undefined ? {} : { reopen: resumed }) }));
+        deps.complete(await runHeadless(moved.ports, paths, { capabilitiesOf, modelList, prompt: headlessPrompt, ...(options.issue === undefined ? {} : { issue: options.issue }), format: options.outputFormat, verbose: options.verbose === true, interrupt: deps.interrupt, ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(resumed === undefined ? {} : { reopen: resumed }), ...(moved.resumedIn === undefined ? {} : { resumedIn: moved.resumedIn }) }));
         return;
       }
       if (ports.terminal === undefined) {
@@ -266,8 +279,10 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         throw new Error(`the interactive session needs a terminal;${read} pass --print <prompt> to run without one`);
       }
       colourOffWhenAsked(ports.env, ports.terminal);
+      const interactivePaths = await pathsOf(ports);
+      const moved = await inResumedFolder(ports, interactivePaths, reopen);
       const { runInteractive } = await import('./tui/run-interactive.tsx');
-      deps.complete(await runInteractive(ports, await pathsOf(ports), ports.terminal, { ...(prompt === undefined ? {} : { prompt }), ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(reopen === undefined ? {} : { reopen }), ...(backgroundCheck === undefined ? {} : { backgroundCheck }), screenReader: options.screenReader === true }, await deps.update(), createShellPort(given)));
+      deps.complete(await runInteractive(moved.ports, interactivePaths, ports.terminal, { ...(prompt === undefined ? {} : { prompt }), ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(reopen === undefined ? {} : { reopen }), ...(moved.resumedIn === undefined ? {} : { resumedIn: moved.resumedIn }), rootOptions: program.options, ...(backgroundCheck === undefined ? {} : { backgroundCheck }), screenReader: options.screenReader === true }, await deps.update(), createShellPort({ ...given, ports: { ...given.ports, cwd: moved.ports.cwd } })));
     });
 
   program
@@ -424,7 +439,7 @@ export const createShellPort = (given: ProgramDeps): ShellPort => ({
     const sink = { write: io.write };
     const program = buildProgram({ ...given, ports: { ...given.ports, stdout: sink, stderr: sink, terminal: undefined }, interrupt: io.signal, complete: (exitCode) => void (code = exitCode) }, { embedded: true });
     try {
-      await program.parseAsync([...argv], { from: 'user' });
+      await parseRootProgram(program, argv);
     } catch (error) {
       return exitOfFailure(error, sink, io.signal);
     }

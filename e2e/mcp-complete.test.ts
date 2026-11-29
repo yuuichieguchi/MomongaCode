@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { startMcpHttpFixture, startMcpOauthFixture } from '@momonga/testkit';
 import type { McpHttpFixture } from '@momonga/testkit';
 import { skipCase, titleOf } from './support/cases.ts';
@@ -22,6 +23,8 @@ const toolMessages = (stack: Awaited<ReturnType<typeof startStack>>): string[] =
   messagesOf(chatCompletions(stack.fake).at(-1))
     .filter((message) => message.role === 'tool')
     .map((message) => JSON.stringify(message.content));
+
+const loadToolsReply = (name: string) => toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: [name] }, 'call_load');
 
 const startRemote = async (fixture: McpHttpFixture, script: ReturnType<typeof textReply>[]) => {
   const home = await createE2eHome();
@@ -64,6 +67,7 @@ describe('mcp: client gaps', () => {
     const { home, stack } = await startRemote(fixture, [
       toolCallReply('mcp__remote__echo', { text: 'first' }, 'call_1'),
       textReply('needs login'),
+      loadToolsReply('mcp__remote__echo'),
       toolCallReply('mcp__remote__echo', { text: 'after login' }, 'call_2'),
       textReply('done'),
     ]);
@@ -117,7 +121,7 @@ describe('mcp: client gaps', () => {
 
   it.skipIf(skipCase('mcp-elicitation'))(titleOf('mcp-elicitation'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern' });
-    const { home, stack } = await startRemote(fixture, [toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_1'), textReply('done')]);
+    const { home, stack } = await startRemote(fixture, [loadToolsReply('mcp__remote__mrtr_elicit'), toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_1'), textReply('done')]);
     const runtime = createRuntimeClient(home);
     try {
       const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });
@@ -153,7 +157,7 @@ describe('mcp: client gaps', () => {
 
   it.skipIf(skipCase('mcp-task-input'))(titleOf('mcp-task-input'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern', taskPollIntervalMs: 1 });
-    const { home, stack } = await startRemote(fixture, [toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
+    const { home, stack } = await startRemote(fixture, [loadToolsReply('mcp__remote__ask_task'), toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
     const runtime = createRuntimeClient(home);
     try {
       const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });
@@ -178,7 +182,7 @@ describe('mcp: client gaps', () => {
 
   it.skipIf(skipCase('mcp-task-input-cancel-after-crash'))(titleOf('mcp-task-input-cancel-after-crash'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern', taskPollIntervalMs: 1 });
-    const { home, stack } = await startRemote(fixture, [toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
+    const { home, stack } = await startRemote(fixture, [loadToolsReply('mcp__remote__ask_task'), toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
     const runtime = createRuntimeClient(home);
     try {
       const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });
@@ -206,7 +210,7 @@ describe('mcp: client gaps', () => {
 
   it.skipIf(skipCase('mcp-cancel-release-after-crash'))(titleOf('mcp-cancel-release-after-crash'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern', taskPollIntervalMs: 1, holdFirstTaskCancel: true });
-    const { home, stack } = await startRemote(fixture, [toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
+    const { home, stack } = await startRemote(fixture, [loadToolsReply('mcp__remote__ask_task'), toolCallReply('mcp__remote__ask_task', {}, 'call_1'), textReply('done')]);
     const runtime = createRuntimeClient(home);
     try {
       const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });
@@ -238,7 +242,7 @@ describe('mcp: client gaps', () => {
 
   it.skipIf(skipCase('mcp-task-recovery'))(titleOf('mcp-task-recovery'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const fixture = await startMcpHttpFixture({ era: 'modern', taskPollIntervalMs: 1 });
-    const { home, stack } = await startRemote(fixture, [toolCallReply('mcp__remote__long_task', {}, 'call_1'), textReply('done')]);
+    const { home, stack } = await startRemote(fixture, [loadToolsReply('mcp__remote__long_task'), toolCallReply('mcp__remote__long_task', {}, 'call_1'), textReply('done')]);
     const runtime = createRuntimeClient(home);
     try {
       const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });

@@ -204,8 +204,8 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 - **Memory and rules.** Manage project/user memories with `/memory` and standing rules with `/rule` in the session, or with `momonga memory` and `momonga rule` from the shell (see [Why MomongaCode?](#2-why-momongacode)).
 - **Skills and agents.** Load `SKILL.md` skills from `.momonga/skills`, `.agents/skills`, `~/.momonga/skills`, and `~/.agents/skills`. A `general-purpose` subagent is built in. Custom agents are loaded from `.momonga/agents` directories (project and user), and a custom agent named `general-purpose` replaces the built-in one. Set `models.roles.subagent` (via `momonga models role set` with role `subagent`, or `/model` → `Model settings…` → `Models for other roles`) to run model-less subagents—including `general-purpose`—on another configured model (same or different provider), while any `model:` in an agent file (including `model: inherit`) takes precedence. Project skills load only in trusted folders. Each skill is a slash command, `/<skill> <request>`; `/skills` and `/agents` list the files, open one in your editor, or create one from a template, and `/skills inspect [name]` (alias `/skill inspect`) shows skill policy contracts and narrowing notes.
-- **MCP.** Connect to MCP servers over stdio or HTTP (with OAuth). Show, add, remove and authorize servers with `/mcp` in the session, or with `momonga mcp list` and `momonga mcp login <server>` from the shell, and answer pending MCP input prompts with `momonga elicit`.
-- **Hooks.** Run shell hooks on `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, and `SessionStart`. A hook that exits with code `2` blocks the action. `/hooks` shows the hooks by event and adds, edits or removes one.
+- **MCP.** Connect to MCP servers over stdio or HTTP (with OAuth). Show, add, remove and authorize servers with `/mcp` in the session, or with `momonga mcp list` and `momonga mcp login <server>` from the shell, and answer pending MCP input prompts with `momonga elicit`. A program can install servers as files, and a server can supply its headers through a helper command, tell the model how to use it, and keep its tools out of the deferred catalog (see [Integration files](#integration-files)).
+- **Hooks.** Run shell hooks on 13 events, from `PreToolUse` and `PermissionRequest` to `SessionStart` and `Notification`. A hook that exits with code `2` blocks the action on the events that can block. `/hooks` shows the hooks by event with the file each comes from, and adds, edits or removes one that `settings.json` holds. A program can install hooks as files, run them without holding the run (`async`), and wake the session from one (`asyncRewake`); see [Integration files](#integration-files).
 - **Editor integration.** Run `momonga acp` to expose MomongaCode over stdio using the Agent Client Protocol.
 
 ### Observability, delegation & reliability
@@ -226,7 +226,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | Command | What it does |
 | --- | --- |
 | `/clear` | Start a new session; the current one stays reopenable with `/resume`. |
-| `/resume [session-id]` | Reopen an earlier session of this folder, or choose one from a list. |
+| `/resume [session-id]` | Reopen an earlier session of this folder, or choose one from a list; the id of a session of another folder reopens it in that folder. |
 | `/rename [name|--clear]` | Name the active session, or clear its label. |
 | `/sessions` | List live sessions, send asynchronous plain-text messages, set inbound policy, or approve held messages. |
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
@@ -262,8 +262,8 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | `/permissions` | Show and change the start mode, the allow, ask and deny rules, the additional folders and the trust of this folder. |
 | `/policy verify` | Check deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement. |
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
-| `/mcp` | Show the MCP servers with their status, add or remove one, or authorize one. |
-| `/hooks` | Show the hooks by event and add, edit or remove one. |
+| `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
+| `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
 | `/keybindings`, `/theme`, `/tui` | Change the keys, the colours and the screen mode. |
 
 **Runs and cost**
@@ -278,6 +278,15 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | `/delegate <mandate> <request>` | Hand a request over under a mandate of your settings. |
 
 [Slash commands](reference.md#slash-commands) in the reference lists every command with its arguments and subcommands. To view or edit model settings, open `/model` and choose `Model settings…`, or open `Models` inside `/config`.
+
+### Resuming a session
+
+`/resume <id>` and `momonga --resume <id>` reopen a session of this folder, by its id or a unique prefix of at least 8 characters; without an id they list the sessions of this folder to choose from. When no session of this folder matches and exactly one session of another folder does, that session is reopened in its own folder:
+
+- In a running terminal UI, `/resume <id>` restarts the terminal UI in that folder with that session. It is refused while a run is working, as `/resume` is today.
+- At the start of `momonga --resume <id>`, with or without `-p`, the process takes the folder of the session as its folder, asks about the trust of that folder as any start in it does, and prints `Resumed in <folder>.` With `-p` it is one line on stderr, `momonga: Resumed in <folder>.`, in every output format; the terminal UI shows it as a notice.
+- When the folder no longer exists, nothing is resumed and the text is `The folder <folder> of that session no longer exists.`
+- An id that matches more than one session is refused as before, and ACP `session/load` still requires the folder of the editor.
 
 ### Inter-session messaging
 
@@ -299,6 +308,8 @@ Run `/inspect` (or press `Ctrl+X i`) during an interactive session to open the l
 ```text
 momonga [options] [prompt]
 ```
+
+To give the prompt after the options, write `momonga -- <prompt>`: when every argument before the first `--` is a root option, the arguments after it are joined with one space as the prompt and are never matched against subcommand names, so a prompt may begin with a word such as `status`. A prompt given both to `-p` and after `--` is the error of a prompt given twice. `momonga <subcommand> … -- …` is unchanged.
 
 The `momonga` subcommands work from the shell without the terminal UI, for scripts, CI and editors; several of them, such as `momonga memory`, `momonga report` and `momonga cost`, are also slash commands of the same name in the session. [The reference](reference.md) documents every CLI option, subcommand, settings key, environment variable, and exit code directly from the product's own tables. You can also run `momonga <command> --help` for any subcommand.
 
@@ -359,12 +370,207 @@ Completion conditions are fixed when a run starts and come from the union of thr
 | `<project>/.momonga/settings.json` | Project settings (loaded only in trusted folders) |
 | `~/.momonga/projects/<hash>/settings.local.json` | Per-project local overrides stored outside the repository |
 | `<project>/.mcp.json` | Project MCP servers |
+| `~/.momonga/hooks/<name>.json` | Hooks that a program installs, user layer; `/hooks` shows the file of each hook (see [Integration files](#integration-files)) |
+| `~/.momonga/mcp/<name>.json` | MCP servers that a program installs, user layer; `/mcp` shows the file of each server (see [Integration files](#integration-files)) |
 
 Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServers`, `sandboxNetwork`, `sandbox`, `sandboxUnixSockets`, `telemetry`, `projectApprovals`, `projectChecks`, `retention`, `network`, `limits`, `ceilings`, `mandates`, `issues`, `forges`, `operations`, `pricing`, `autoUpdates`, `daemon`, `gateway`, `runtime`, `autoMode`, `security`, or `sessions`; those keys are discarded with a warning.
 
 VIGIL skill contracts and SkillGuard dynamic confinement are enabled by default (`security.vigil`: `true`, `security.skillGuard`: `"fractional"` in user settings). Declarative contracts can appear in `SKILL.md` `policy:` frontmatter (`tools`, `deny`, `paths`, `network`, `trace` with `forbid_flow`, `never_after`, and `require_before`) or in `skillPolicies` and `tracePolicies` in settings, and can only narrow existing permissions monotonically. Inspect the resolved contracts and narrowing notes for this folder in a session with `/skills inspect [name]` (or from the shell with `momonga skill inspect`), and verify them formally with Z3 using `/policy verify` (or `momonga policy verify`).
 
 They also cannot set `tools.ripgrep`, `tui.screen`, `tui.mouse`, or `tui.copyOnSelect`, and cannot set `permissions.defaultMode` to `bypassPermissions` or `auto`. In `env`, only a small allowlist of variable names is kept. Unknown keys are ignored with a warning.
+
+### Integration files
+
+A program can integrate with MomongaCode by installing files; you change no setting. A hooks file holds hooks and an MCP file holds MCP servers. Both belong to the user layer and are read after `settings.json`. They are read with the user settings, so a change applies at the next hook selection (hooks) or the next run start (MCP servers), as a change of `settings.json` does, and nothing that is running is cut. `/hooks` and `/mcp` show the file each row comes from, and a row from one of these files is read only.
+
+#### Hooks files
+
+A hooks file is `~/.momonga/hooks/<name>.json`, for example `~/.momonga/hooks/host.json`, and `/hooks` lists its hooks with that file. It has the shape of the `hooks` key of `settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "host-hook session-start", "keepEnv": ["HOST_SURFACE_ID"] }] }
+    ],
+    "PermissionRequest": [
+      { "matcher": "Bash|Edit", "hooks": [{ "type": "command", "command": "host-hook permission", "hosts": ["127.0.0.1"], "keepEnv": ["HOST_SURFACE_ID"] }] }
+    ],
+    "Notification": [
+      { "hooks": [{ "type": "command", "command": "host-hook notify", "async": true }] }
+    ]
+  }
+}
+```
+
+- `<name>` is the file name without `.json`. Hidden files and files that do not end in `.json` are ignored. Files are read in byte order of `<name>`, so `a.json` comes before `a-b.json`.
+- Hooks merge in the order `settings.json`, the hooks files by name, the settings of the folder, the local settings. Two items of one event are the same hook when their `command` and their way of running (awaited, `async`, `asyncRewake`) are equal; the first in that order runs, with its own `timeout`, `hosts` and `keepEnv`.
+- Each file is a source of its own. The content is strict JSON under the schema of `settings.json`: an unknown key, or an event name that is not one of the 13 below, makes the whole file invalid. An invalid file is ignored as a whole with one line, `Ignored ~/.momonga/hooks/<name>.json: <reason>` (the file is written with its absolute path, and `<reason>` is the message `settings.json` gives for the same defect). It changes nothing of `settings.json` or of the other files. The line is shown once per content of that file per session, where the terminal UI shows the warnings of the user layer when it starts and as a notice of a run. `/hooks`, `/mcp`, `/config`, `-p` at its start and ACP at its start print no such line. A folder that cannot be listed is ignored the same way: `Ignored <folder>: <the system's reason>`.
+- A row of `/hooks` that comes from a hooks file is read only: Enter and the delete key show `This hook comes from <file>. To change or remove it, edit or delete that file.` Rows from `settings.json` are unchanged.
+
+The command item is `{ "type": "command", "command": …, "timeout": …, … }` with these keys:
+
+| Key | Value | Meaning | Layers |
+| --- | --- | --- | --- |
+| `type` | `"command"` | The only type. | all |
+| `command` | text | Run through the session's shell, in the tool sandbox with the network denied; `MOMONGA_PROJECT_DIR` is the folder of the session. | all |
+| `timeout` | seconds | The bound of one execution; 600 by default, 30 for `UserPromptSubmit`. | all |
+| `hosts` | list of hosts | The hosts the command may reach, written as a tool call's `hosts` (a hostname or an IP, optionally with `:port`; no port means every port). | user |
+| `keepEnv` | list of names | Environment names whose value the command gets from the client of the event. | user |
+| `async` | `true` | The event does not wait for the command. | all |
+| `asyncRewake` | `true` | The command can wake the session. | user |
+
+`hosts`, `keepEnv` and `asyncRewake` are honored in the user layer only: `settings.json` and the hooks files. In the settings of a folder or in local settings the item is skipped with one warning line, `Hook "<command>" in <file> was skipped: "<key>" is allowed only in user settings and ~/.momonga/hooks.` An item with both `async` and `asyncRewake` is skipped with `Hook "<command>" in <file> was skipped: "async" and "asyncRewake" cannot be used together.`
+
+##### Events and stdin
+
+Every hook gets one JSON object on stdin. These keys are in all of them: `session_id`, `cwd` (the current folder of the shell), `project_dir` (the folder of the session), `permission_mode` and `hook_event_name`. A relative `file_path` in `tool_input` is as the model wrote it, and the tools resolve it against `project_dir`, never against `cwd`. The events and what each adds:
+
+| Event | Fires | Keys besides the common ones | `matcher` matches |
+| --- | --- | --- | --- |
+| `PreToolUse` | Before a tool call runs. | `tool_name`, `tool_input`, `tool_use_id` | the tool name |
+| `PostToolUse` | After a tool call completed. | `tool_name`, `tool_input`, `tool_use_id`, `tool_response` | the tool name |
+| `PostToolUseFailure` | After a tool call that was tried and did not complete (it failed, timed out or named an unknown tool). A call refused by an approval answer, a `PreToolUse` deny, a rule, the mode or the sandbox gets none. | `tool_name`, `tool_input`, `tool_use_id`, `error` | the tool name |
+| `PermissionRequest` | When an approval that a hook may answer is announced (see below). | `tool_name`, `tool_input` | the tool name |
+| `UserPromptSubmit` | When a prompt is submitted. | `prompt` | nothing: a `matcher` is ignored |
+| `Stop` | When a run ends normally. | `stop_hook_active` | nothing: a `matcher` is ignored |
+| `StopFailure` | When a root run ends `FAILED`. | `reason`: the error code of the run | `reason` |
+| `StopCancelled` | When a root run ends `CANCELLED` or `STOPPED`. | `reason`: the cancel origin or the stop reason | `reason` |
+| `SubagentStart` | When a child run starts. | `agent_id` (the child session id), `agent_type` (the agent name) | `agent_type` |
+| `SubagentStop` | When a child run ends. | `agent_id`, `agent_type` | `agent_type` |
+| `SessionStart` | When a client opens a session (see below). | `source`: `startup`, `resume` or `clear`; `client_id` | `source` |
+| `SessionEnd` | When the record of a client of a session closes. | `reason`: `clear`, `resume`, `prompt_input_exit` or `other`; `client_id` | `reason` |
+| `Notification` | When an approval or an input request waits for you and no `PermissionRequest` hook was selected. | `message`, `notification_type` | `notification_type` |
+
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` run in the run, which waits for them, as before. `PostToolUseFailure`, `StopFailure`, `StopCancelled`, `SubagentStart`, `SubagentStop` and `Notification` only observe: their output is ignored and an error never changes the outcome of the run. Nothing waits for `StopFailure`, `StopCancelled`, `SubagentStart` and `SubagentStop`, and the client never waits for `SessionEnd`. A root run that ends cancels its children that are not finished, so the `SubagentStop` of a cancelled child can come after the end event of its root run.
+
+Inside a child run `session_id` is the session of the root run, with `agent_id` and `agent_type` of the child. Every hook of a root run and of its child runs carries `run_id`, the id of the root run. Every hook of an event whose client record is not closed also carries `client_id`, `client_pid` and `client_started_at`: the record of the client that opened the session (the terminal UI, `-p` or an ACP connection) with its process id and the time its program began, as `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC. `client_pid` is the process whose end means the client is gone. To keep a process id from being taken for the client after the system gave it to another process, read the system's start time of the process that has `client_pid` now, take the earliest time that reading allows, and treat the process as another one when that time is later than `client_started_at`. A client that moves to a newer version keeps its `client_id`; where the move cannot keep the process (Windows) its `client_pid` is a new one from its next hook on. `SessionEnd` is the last event of a record and carries its `client_id`, `client_pid` and `client_started_at`.
+
+`client_id` and `run_id` are lowercase UUIDv7 strings that the store issues, each series strictly increasing as strings within one home; the ids of child runs are not in the series. Delivery order is promised only inside the queue of one session: a consumer orders the rest by these ids. The `SessionEnd` of one client and the `SessionStart` of another can reach a consumer in either order, so pair them by `client_id`.
+
+##### Session events
+
+| When | Event |
+| --- | --- |
+| The terminal UI, `-p` or ACP opens a new session | `SessionStart` with `startup` |
+| `--resume`, `--continue`, `/resume`, ACP `session/load` | `SessionStart` with `resume` |
+| `/clear` | `SessionEnd` with `clear` on the old session, `SessionStart` with `clear` on the new one |
+| The terminal UI exits, `-p` ends, ACP disconnects | `SessionEnd` |
+| The client dies or is ended by a signal, or does not come back within the bound of waiting for it | `SessionEnd` with `other`, once |
+| The client moves to a newer version, or the daemon generation changes and the client reconnects | none |
+| A path that opens no client (a bench, an eval, an issue watch, a Run API caller) | `SessionStart` with `startup` at the first run; no `SessionEnd` |
+| A subagent or a compaction | none |
+
+The additional context, plain stdout, a halt and the records of a `SessionStart` hook that ran when a client opened the session wait on the session and go into the first root run that starts, as the `[SessionStart hook context]` message, or ending that run `FAILED` for a halt. That run waits for a `SessionStart` hook of an earlier open that has not ended; the wait is bounded by that hook's `timeout` and by the run's own deadline.
+
+##### `async` and `asyncRewake`
+
+An `async` item never holds its event: the run and the tool go on at once, and a decision, `continue` and the exit code `2` have no effect.
+
+- The `async` hooks of a session run one at a time, in the order of the events, in file order within one event. At most 256 wait; the one running is not counted. When the queue is full, the oldest waiting hook is dropped and one warning is recorded, `Dropped a queued async hook "<command>" (<event>): the queue of 256 is full.`, at most once per run for hooks of that run and at most once per client for hooks of session events.
+- The queue goes on after the run and after every client is gone, until it is empty. A queued hook runs at most once: when the daemon is stopped, the hooks still waiting are dropped.
+- `additionalContext` and plain stdout become pending context of the session. It is inserted as a message at the next model call of a running root run of that session, or at its next run, in the form `[<Event> hook context]`, a new line and the text.
+- Nothing is shown when it succeeds; an error, a timeout or a start failure shows its failure line.
+
+An `asyncRewake` item can wake the session. It belongs to the client of its event and runs only while that client is a terminal UI that has the session open, with that terminal UI's values: never for `-p` or ACP alone, and when one of two terminal UIs of a session closes, its wake hooks stop while the other's go on. When the client is not such a record when the event happens, the hook does not run.
+
+- Exit code `2` wakes the session; it is not a failure. The text is the stderr of the command with the white space at both ends removed, or its stdout treated the same way when stderr is empty. It is added as queued input, `Hook "<command>" woke the session:`, a new line and that text: it starts at once in an idle session, after the active run otherwise, under the terms text typed during a run gets. A wake that arrives after its client closed wakes nothing.
+- A refused wake (20 inputs already wait, or the daemon takes no new work) is shown as that hook's failure with the refusal as its message. There is no bound on consecutive wakes beyond the 20 waiting inputs and the bounds of each run.
+- Any other exit does nothing; a non-zero exit other than `2`, a signal, a timeout or a start failure shows its failure line. An exit with code `0` shows nothing.
+- After a daemon generation switch the command is started again, with a fresh `timeout`.
+
+##### `PermissionRequest` and `Notification`
+
+`PermissionRequest` fires for every approval that is not for a person alone. Its hooks run in parallel with the prompt of the client, and the first answer wins, whoever gives it: the terminal UI, ACP, `momonga approve` or a hook. A hook answers by printing JSON on stdout:
+
+```json
+{ "hookSpecificOutput": { "decision": { "behavior": "deny", "message": "Not on this surface." } } }
+```
+
+- `allow` answers `allow_once`; `deny` answers `reject_once`, and the model gets `A PermissionRequest hook rejected this call, so it was not run.`, then a new line and the `message` when there is one. Any other `behavior`, or no output, answers nothing. A `message` that is not text makes the output invalid, which is that hook's error and no answer.
+- An answer applies only while the approval is pending. A hook is stopped when the approval ends, or when the client of its run closes. Only awaited items answer: an `async` or `asyncRewake` item of `PermissionRequest` answers nothing and is not waited for.
+- `-p` leaves at once, as before, for an approval no hook may answer (an approval for a person alone, or no `PermissionRequest` hook selected). When a hook may answer, `-p` waits until every such hook has ended; it leaves then if the approval is still pending. The approval line then reads `momonga: approval <id> resolved by a PermissionRequest hook: <answer>; it takes no other answer`, and the line that lists the approval afterwards reads `resolved by a PermissionRequest hook: <answer>`. The prompt of the terminal UI only disappears.
+
+`Notification` is chosen by the kind of wait, never by which hooks were selected:
+
+| Wait | `notification_type` | `message` |
+| --- | --- | --- |
+| An approval for a person alone | `permission_prompt` | `MomongaCode needs your permission to use <tool>` |
+| An effect that is not known | `permission_prompt` | `MomongaCode needs your permission to continue <tool>`, with ` and <N> more` when one wait covers several calls |
+| A form of an MCP server | `elicitation_dialog` | `MomongaCode is waiting for your input for <server>` |
+| A sign-in page of an MCP server | `elicitation_url_dialog` | `MomongaCode is waiting for your input for <server>` |
+
+One input request can carry several requests; there is one `Notification` for the wait, and its type is that of the first request.
+
+##### The hook environment and what is shown
+
+- A hook runs with the environment of the tools: the session's environment minus the names that look like credentials, with `TMPDIR` set to the temporary folder of the session. Every command started from that environment carries `MOMONGACODE=1`, and neither `env` of the settings nor `keepEnv` changes it. This covers the `Bash` and `PowerShell` tools and their background commands, hook commands, `headersHelper` commands, the verification commands of a run, a shell command typed in the terminal UI, and stdio MCP servers. A program that starts `momonga` from such a command can read the marker to know it runs inside MomongaCode.
+- `hosts` opens the network for those hosts only, through the per-command egress proxy of `Bash`, and closes it when the command ends; the lines about connections the proxy refused are recorded with the hook. Without `hosts` the network stays denied. Where the sandbox cannot name hosts (`mxc`, `none`), the rule of tool calls applies: `sandboxNetwork` `ask` or `allow` opens the network, `deny` refuses the hook, which is then recorded as a start failure with the reason of that rule.
+- `keepEnv` names the variables the hook gets from the client of its event, with the value that client had at the event: the client's own environment, where an empty value is a value and a name that is not in it is absent. No value is read from the stored session environment for such a name, so a name that the credential stripping removes can still reach the hook. Other commands see the environment as before; `keepEnv` hides nothing from them. A client whose own environment carries `MOMONGACODE=1` was started by MomongaCode from a command, and it reports no values. After the client closes, hooks of later events and connections opened later get no value.
+- An awaited hook shows one line, as before. An `async` hook shows nothing on success and its failure line otherwise. An `asyncRewake` hook shows no line on exit `2` (the woken run shows the `woke the session` prompt), nothing on exit `0`, and a failure line for any other failure. A command that MomongaCode stopped, because the event it belongs to ended or the daemon stopped, shows nothing.
+
+#### MCP files
+
+An MCP file is `~/.momonga/mcp/<name>.json`, for example `~/.momonga/mcp/host.json`, and `/mcp` lists its servers with that file. It has the shape of the `mcpServers` key of `settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "host": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "X-Surface": "${HOST_SURFACE_ID}" },
+      "headersHelper": "host-mcp-headers",
+      "keepEnv": ["HOST_SURFACE_ID"],
+      "hosts": ["127.0.0.1:8080"],
+      "alwaysLoad": true
+    }
+  }
+}
+```
+
+- The file name, the byte order, the hidden files, the strict JSON and the warning `Ignored ~/.momonga/mcp/<name>.json: <reason>` are those of the hooks files, and a change applies at the next run start. A warning of an MCP file is shown among the MCP warnings of the session, where the warnings of `.mcp.json` are.
+- A server name defined twice: the first in the order `settings.json`, the MCP files by name wins, and each later one is skipped with `MCP server "<name>" in <file> was skipped: the name is already defined in <first file>.`
+- A `/mcp` row from an MCP file is read only: `<name> comes from <file>. To change or remove it, edit or delete that file.` Rows from `settings.json` are unchanged.
+
+The server keys that are new:
+
+| Key | Applies to | Meaning | Layers |
+| --- | --- | --- | --- |
+| `headersHelper` | `http` | A command that prints the headers of each connection. | user |
+| `keepEnv` | `http` | Environment names available to `${VAR}` in `url` and `headers` of this server and to its helper. | user |
+| `hosts` | `http` | The hosts the helper may reach. | user |
+| `alwaysLoad` | every transport | `true` offers the tools of the server in full instead of in the `load_tools` catalog. | all |
+
+A `headersHelper`, `keepEnv` or `hosts` entry in a `.mcp.json` skips the server with `<file>: skipped MCP server "<name>": <key> is only honored in user settings`. In the servers a client passes with one session the request fails with `the MCP servers passed with the session: MCP server "<name>": <key> is only honored in user settings`. On a `stdio` server these keys are schema errors. A declared name with no value and no fallback leaves `${VAR}` unresolved, which fails that server as an unset variable does. Two clients with different values never share a connection.
+
+##### `headersHelper`
+
+- The helper runs each time a connection to the server is opened, through the shell of hooks, in the sandbox of the folder (the folder as its only root, its permission rules, the protection of the home folder, and a temporary folder of its own that is removed when it ends), with the `hosts` and `keepEnv` of its server and an empty stdin. It runs inside `mcp.connectTimeoutMs` (30000 by default). `/mcp`, `/mcp list` and `/mcp login <server>` run it with the values of the client that asks, so they show the real connection state.
+- It prints one JSON object of text values on stdout. Those headers replace the `headers` of the server with the same name, compared without case. The output never enters a log, a journal or the store.
+- A failure fails the connection, with its own text: `headersHelper of MCP server "<name>" printed no JSON object of string values.`, `headersHelper of MCP server "<name>" exited with code <code>.`, `headersHelper of MCP server "<name>" was stopped by signal <SIGNAME>.`, `headersHelper of MCP server "<name>" could not be started: <the system's reason>`; running out of time is the connect timeout. The lines about connections the proxy refused are appended on lines of their own.
+- When the output carried `Authorization` and the server answers 401 or 403 (while connecting, or on a tool call inside a run), the helper runs again once, the connection is opened again once and the call is retried once. A 401 or 403 at any step of that retry shows `MCP server "<name>" rejected the headers from its headersHelper (HTTP <status>).` and the state `unreachable`. Without `Authorization` in the output, a 401 or 403 is handled as without a helper, and a 401 goes to the OAuth of the server as before.
+- `/mcp` shows the state `headers_helper` when the connection succeeded with an `Authorization` the helper supplied. `/mcp login <server>` of such a server opens no browser and prints `<name> authenticates with its headersHelper; there is nothing to sign in to.`
+
+##### Instructions, deferral and servers that cannot be reached
+
+- At each run start, root or child, the instructions that a server gave when it was listed are added to the system context of the run for every server of which a tool is in the run's tool set, as `# MCP Server Instructions`, a blank line, `The following MCP servers have provided instructions for how to use their tools and resources:`, a blank line, and per server `## <server name>`, a new line and its instructions. An instruction longer than 4,096 characters is cut, with `(instructions cut at 4096 characters)` on a line of its own after the kept text.
+- MCP tools are deferred in every run, root and child: the model sees the name and the first line of the description in the `load_tools` catalog. A server with `"alwaysLoad": true` is offered in full, also when the usage rule would defer its tools; the size rule of the catalog still applies. `tools.deferral: false` turns deferral off, for MCP tools as for the others.
+- At each run start the runtime tries to connect every configured server that has no open connection, also while its breaker is open; a success closes the breaker. Calls inside a run keep failing fast while it is open. The warning that a server could not be listed is shown once per session per server; later failures show only in `/mcp`.
+
+#### What changes when you install nothing
+
+With no hooks file, no MCP file and none of the new keys or events in any settings file, MomongaCode behaves as before, except in these places:
+
+- `SessionStart` fires when a client opens a session, with the sources `startup`, `resume` and `clear`.
+- Every hook inside a child run gets the `session_id` of the root session, with `agent_id` and `agent_type` (it was the child session's id).
+- The stdin of every hook has `project_dir`. Hooks of a run also carry `run_id`, and hooks of an event whose client record is not closed also carry `client_id`, `client_pid` and `client_started_at`.
+- `MOMONGACODE=1` is in the environment of every command started from the tool environment and of stdio MCP servers.
+- Root run ids are issued by the store in strictly increasing order (they came from the clock alone).
+- The instructions of MCP servers reach the model, and MCP tools are deferred in root and child runs.
+- The warning that a server could not be listed is shown once per session, and a server is tried at every run start even while its breaker is open.
+- `momonga -- <prompt>` and resuming from another folder work (see [Resuming a session](#resuming-a-session) and [Command line](#command-line)).
+- `/hooks` and `/mcp` show the file each row comes from.
 
 ### Models
 

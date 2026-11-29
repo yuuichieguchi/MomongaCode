@@ -4,6 +4,8 @@ export { createRunNotifier } from './notifier.ts';
 export type { RunNotifier, TouchedScope, Unsubscribe } from './notifier.ts';
 export { SWEEP_INTERVAL_MS, createRunService } from './service.ts';
 export type { RunService, RunServiceOptions } from './service.ts';
+export { startHookHost } from './hook-host.ts';
+export type { HookHost, HookHostOptions, HostCommandEnding, HostCommandRequest, HostExecution, HostNetwork, HostRecord, HostToolEnvironment, WakeAdmission, WakeInput } from './hook-host.ts';
 export { startMemorySweeper } from './memory-sweeper.ts';
 export type { MemorySweeperOptions } from './memory-sweeper.ts';
 export { startFactsSweeper } from './facts-sweeper.ts';

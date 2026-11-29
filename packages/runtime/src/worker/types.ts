@@ -1,4 +1,4 @@
-import type { Clock, RolePort } from '@momonga/foundation';
+import type { Clock, OutboundNetwork, RolePort } from '@momonga/foundation';
 import type { ContextOverflowError, InstructionReader } from '@momonga/context';
 import type { RuntimeStore } from '@momonga/store';
 import type { AgentsPort, GatewayPort, GovernancePort, HistoryPort, MemoryPort, RuleVerifierPort, SessionMessagingPort, SettingsPort, SkillsPort, ToolRuntimePort, TracerLeases } from '../ports.ts';
@@ -37,6 +37,7 @@ export type WorkerOptions = {
   sessionMessaging?: SessionMessagingPort;
   agents?: AgentsPort;
   tools: ToolRuntimePort;
+  hookOutboundNetwork: (signal: AbortSignal) => Promise<OutboundNetwork>;
   ruleVerifier: RuleVerifierPort;
   verificationStop: AbortSignal;
   mandateVerification: MandateRunVerification;

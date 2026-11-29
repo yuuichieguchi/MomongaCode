@@ -28,6 +28,6 @@ describe('the forge credential in the runtime', () => {
     writeUserSettings(f.temp.home, forgeSettings(FORGE_VARIABLE));
     const session = createSession(f.store, f.temp.project, { env: { [FORGE_VARIABLE]: 'forge-value', PLAIN: '1' } });
 
-    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
   });
 });

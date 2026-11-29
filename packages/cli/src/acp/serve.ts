@@ -14,6 +14,8 @@ import { HANDOVER_FORMAT, recordFileOf } from '../handover/record.ts';
 import { adoptionOf, refuseStart } from '../handover/start.ts';
 import { newerListenerOf } from '../handover/stream.ts';
 import { createAcpBridge } from './agent.ts';
+import { ownClientRecord } from '../client/own-record.ts';
+import { createAcpClientRecords } from './client-records.ts';
 import { carriedStream } from './carried-input.ts';
 import { withReplayedInitialize } from './handover.ts';
 
@@ -28,6 +30,12 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
   const runtime = connectSessionRuntime(ports, paths, 'acp', onNewer);
   const gateway = createGatewayClient({ resolveSocket: sessionSocketResolver(ports, paths, 'gateway') });
   const reconnectBoundMs = await daemonReadyBoundMs(ports, stderrStopNotice(ports));
+  const recordsLife = new AbortController();
+  const clientRecords = createAcpClientRecords(async () => {
+    const client = runtime.view();
+    const record = await ownClientRecord(ports, paths.home, { client, kind: 'acp', follows: false, reconnectBoundMs, restoreConnection: restoreDaemon(ports, paths, onNewer), signal: recordsLife.signal });
+    return { record, client };
+  });
   const bridge = createAcpBridge({
     version: ports.version,
     runtime,
@@ -85,6 +93,7 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
         signal,
       }),
     report: (message) => ports.stderr.write(acpDiagnosticText(message)),
+    clientRecords,
   });
   const carried = carriedStream(stdio, adoption.kind === 'record' ? Buffer.from(adoption.record.input, 'base64') : new Uint8Array());
   if (adoption.kind === 'record') carried.hold('adoption');
@@ -110,6 +119,9 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
     release: () => stdio.input.release(),
     resume: () => carried.release('handover'),
     say: (text) => ports.stderr.write(acpDiagnosticText(text)),
+    announceMove: async () => {
+      await clientRecords.announceMoveAll();
+    },
   });
   bridge.onActivity(() => void mover?.check());
   carried.onIdle(() => void mover?.check());
@@ -126,6 +138,8 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
   } finally {
     interrupt.removeEventListener('abort', closeOnInterrupt);
     detach?.();
+    await bridge.released();
+    recordsLife.abort();
     await Promise.all([runtime.close(), gateway.close()]);
   }
   return 0;

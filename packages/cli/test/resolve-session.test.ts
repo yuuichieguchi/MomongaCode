@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionView } from '../src/client/views.ts';
-import { reopenSessionCommand } from '@momonga/protocol';
+import { messageOf, reopenSessionCommand } from '@momonga/protocol';
 import { SessionRefused, continuedSession, resolveSession } from '../src/run/resolve-session.ts';
 import { SESSION } from './fake-backend.ts';
 
@@ -10,6 +10,8 @@ const session = (id: string, overrides: Partial<SessionView> = {}): SessionView 
 
 const HERE = '/work/project';
 
+const FOLDERS_EXIST = async (): Promise<boolean> => true;
+
 describe('the reopen command (9.1)', () => {
   it('is momonga --resume with the full id', () => {
     expect(reopenSessionCommand('0123456789abcdef')).toBe('momonga --resume 0123456789abcdef');
@@ -18,26 +20,26 @@ describe('the reopen command (9.1)', () => {
   it('opens the session with exactly that id', async () => {
     const sessions = stored([session('0123456789abcdef'), session('0123456789abcdef-2')]);
 
-    expect((await resolveSession(sessions, HERE, '0123456789abcdef', 'linux')).id).toBe('0123456789abcdef');
+    expect((await resolveSession(sessions, HERE, '0123456789abcdef', 'linux', FOLDERS_EXIST)).id).toBe('0123456789abcdef');
   });
 
   it('opens the one session a prefix of at least 8 characters names', async () => {
     const sessions = stored([session('0123456789abcdef'), session('fedcba9876543210')]);
 
-    expect((await resolveSession(sessions, HERE, '01234567', 'linux')).id).toBe('0123456789abcdef');
+    expect((await resolveSession(sessions, HERE, '01234567', 'linux', FOLDERS_EXIST)).id).toBe('0123456789abcdef');
   });
 
   it('refuses an id no session has, and a prefix shorter than 8 characters', async () => {
     const sessions = stored([session('0123456789abcdef')]);
 
-    await expect(resolveSession(sessions, HERE, 'ffffffff', 'linux')).rejects.toThrow(new SessionRefused('No session has the id ffffffff.'));
-    await expect(resolveSession(sessions, HERE, '0123456', 'linux')).rejects.toThrow(new SessionRefused('No session has the id 0123456. A shortened id needs at least 8 characters.'));
+    await expect(resolveSession(sessions, HERE, 'ffffffff', 'linux', FOLDERS_EXIST)).rejects.toThrow(new SessionRefused('No session has the id ffffffff.'));
+    await expect(resolveSession(sessions, HERE, '0123456', 'linux', FOLDERS_EXIST)).rejects.toThrow(new SessionRefused('No session has the id 0123456. A shortened id needs at least 8 characters.'));
   });
 
   it('refuses an ambiguous prefix with the matching ids', async () => {
     const sessions = stored([session('0123456789abcdef'), session('0123456700000000'), session('fedcba9876543210')]);
 
-    await expect(resolveSession(sessions, HERE, '01234567', 'linux')).rejects.toThrow(new SessionRefused('01234567 matches more than one session: 0123456789abcdef, 0123456700000000'));
+    await expect(resolveSession(sessions, HERE, '01234567', 'linux', FOLDERS_EXIST)).rejects.toThrow(new SessionRefused('01234567 matches more than one session: 0123456789abcdef, 0123456700000000'));
   });
 
   it('opens the one session of this folder a prefix names, whatever sessions of other folders share it, after one read of the list', async () => {
@@ -45,14 +47,62 @@ describe('the reopen command (9.1)', () => {
     const all = [session('0123456789abcdef'), session('0123456700000000', { cwd: '/work/other' })];
     const sessions = { listSessions: async (cwd?: string) => (lists.push(cwd), all.filter((each) => cwd === undefined || each.cwd === cwd)) };
 
-    expect((await resolveSession(sessions, HERE, '01234567', 'linux')).id).toBe('0123456789abcdef');
+    expect((await resolveSession(sessions, HERE, '01234567', 'linux', FOLDERS_EXIST)).id).toBe('0123456789abcdef');
     expect(lists).toEqual([HERE]);
   });
 
-  it('refuses a session of another folder with the command that reopens it there', async () => {
+  it('opens the one session of another folder that a full id names, after checking that its folder exists', async () => {
+    const asked: string[] = [];
     const sessions = stored([session('0123456789abcdef', { cwd: '/work/other' })]);
 
-    await expect(resolveSession(sessions, HERE, '01234567', 'linux')).rejects.toThrow(new SessionRefused('That session belongs to the folder /work/other. Run: cd /work/other && momonga --resume 0123456789abcdef'));
+    const resolved = await resolveSession(sessions, HERE, '0123456789abcdef', 'linux', async (folder) => (asked.push(folder), true));
+
+    expect(resolved.id).toBe('0123456789abcdef');
+    expect(resolved.cwd).toBe('/work/other');
+    expect(asked).toEqual(['/work/other']);
+  });
+
+  it('opens the one session of another folder that a unique prefix of at least 8 characters names', async () => {
+    const sessions = stored([session('0123456789abcdef', { cwd: '/work/other' }), session('fedcba9876543210', { cwd: '/work/third' })]);
+
+    const resolved = await resolveSession(sessions, HERE, '01234567', 'linux', FOLDERS_EXIST);
+
+    expect(resolved.id).toBe('0123456789abcdef');
+    expect(resolved.cwd).toBe('/work/other');
+  });
+
+  it('refuses a session of another folder whose folder no longer exists', async () => {
+    const sessions = stored([session('0123456789abcdef', { cwd: '/work/other' })]);
+
+    await expect(resolveSession(sessions, HERE, '01234567', 'linux', async () => false)).rejects.toThrow(new SessionRefused('The folder /work/other of that session no longer exists.'));
+  });
+
+  it('refuses a prefix that names sessions of more than one other folder, as today', async () => {
+    const sessions = stored([session('0123456789abcdef', { cwd: '/work/other' }), session('0123456700000000', { cwd: '/work/third' })]);
+
+    await expect(resolveSession(sessions, HERE, '01234567', 'linux', FOLDERS_EXIST)).rejects.toThrow(new SessionRefused('01234567 matches more than one session: 0123456789abcdef, 0123456700000000'));
+  });
+
+  it('refuses a prefix shorter than 8 characters of a session of another folder, as today', async () => {
+    const sessions = stored([session('0123456789abcdef', { cwd: '/work/other' })]);
+
+    await expect(resolveSession(sessions, HERE, '0123456', 'linux', FOLDERS_EXIST)).rejects.toThrow(new SessionRefused('No session has the id 0123456. A shortened id needs at least 8 characters.'));
+  });
+
+  it('does not check any folder for a session of this folder', async () => {
+    const sessions = stored([session('0123456789abcdef')]);
+
+    const resolved = await resolveSession(sessions, HERE, '01234567', 'linux', async () => {
+      throw new Error('the folder of a session of this folder is not checked');
+    });
+
+    expect(resolved.cwd).toBe(HERE);
+  });
+});
+
+describe('the line printed after resuming in another folder (11)', () => {
+  it('is Resumed in <folder>.', () => {
+    expect(messageOf('resumedInFolder', 'cli', { folder: '/work/other' } as never)).toBe('Resumed in /work/other.');
   });
 });
 

@@ -1,6 +1,6 @@
 import { EXIT_CONFIG, EXIT_FAILURE, EXIT_INTERRUPTED, EXIT_OK, EXIT_WAITING_FOR_APPROVAL, isRecord } from '@momonga/foundation';
 import type { MomongaPaths, SandboxNetworkSetting } from '@momonga/foundation';
-import { TARGET_NOT_READY, WORDS, agentReadiness, displayMapOf, approvalEndingText, approvalShownLines, attachRunCommand, budgetSentence, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, readinessShownText, unknownEffectLines, unknownEffectTitle, usdOfNano } from '@momonga/protocol';
+import { TARGET_NOT_READY, WORDS, agentReadiness, displayMapOf, approvalEndingText, approvalShownLines, attachRunCommand, budgetSentence, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, messageOf, readinessShownText, unknownEffectLines, unknownEffectTitle, usdOfNano } from '@momonga/protocol';
 import type { BudgetExhausted, Mandate, MomongaModelEntry, ReasoningEffort, PermissionMode, PermissionOption, PlanAccountRef, PublicRunEvent, QuiescentBehaviour, RunReport, Surface, UnknownEffectCall } from '@momonga/protocol';
 import { RunApiError } from '../client/runtime-client.ts';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
@@ -23,6 +23,8 @@ import { asChildEvent, noEventTypeLeft } from './child-events.ts';
 import { DAEMON_STOPPING_TEXT, followRun } from './follow.ts';
 import { adoptionOf, refuseStart } from '../handover/start.ts';
 import { newerListenerOf, streamMoveOf, streamSurface } from '../handover/stream.ts';
+import { ownClientRecord } from '../client/own-record.ts';
+import type { ClientRecord } from '../client/client-record.ts';
 import type { StreamMove } from '../handover/stream.ts';
 import type { StreamQuiescence, StreamRecord } from '../handover/record.ts';
 import { ensureSessionDaemon } from '../daemon/ensure-daemon.ts';
@@ -46,6 +48,7 @@ export type HeadlessOptions = {
   model?: string;
   effort?: ReasoningEffort;
   reopen?: HeadlessReopen;
+  resumedIn?: string;
   capabilitiesOf(model: string): Promise<MomongaModelEntry['capabilities']>;
   modelList(): Promise<ListedModels>;
   skill?: string;
@@ -161,7 +164,7 @@ export type FrameSink = {
   onUnanswerable(listener: () => void): void;
 };
 
-type Ask = { runId: string; held: boolean; answerWith: string };
+type Ask = { runId: string; held: boolean; hooksMayAnswer: boolean; answerWith: string };
 
 const approveCommand = (approvalId: string): string => `${WORDS.command} approve ${approvalId}`;
 
@@ -184,7 +187,7 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
   const quiescentListeners: Array<(resolved: QuiescentBehaviour | undefined) => void> = [];
   const unanswerableListeners: Array<() => void> = [];
 
-  const unanswerable = (): PendingAsk[] => [...open].flatMap(([id, ask]) => (!ask.held && waitingForPerson.has(ask.runId) ? [{ id, answerWith: ask.answerWith }] : []));
+  const unanswerable = (): PendingAsk[] => [...open].flatMap(([id, ask]) => (!ask.held && !ask.hooksMayAnswer && waitingForPerson.has(ask.runId) ? [{ id, answerWith: ask.answerWith }] : []));
 
   const unknownCallsOf = (callIds: readonly string[]): UnknownEffectCall[] =>
     callIds.map((callId) => {
@@ -193,9 +196,14 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
     });
 
   const track = (event: PublicRunEvent): void => {
-    if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') open.set(event.approvalId, { runId: event.runId, held: false, answerWith: approveCommand(event.approvalId) });
+    if (event.type === 'tool.permission.requested') open.set(event.approvalId, { runId: event.runId, held: false, hooksMayAnswer: event.hooksMayAnswer === true, answerWith: approveCommand(event.approvalId) });
+    else if (event.type === 'tool.unknown.requested') open.set(event.approvalId, { runId: event.runId, held: false, hooksMayAnswer: false, answerWith: approveCommand(event.approvalId) });
+    else if (event.type === 'tool.permission.hooks_ended') {
+      const ask = open.get(event.approvalId);
+      if (ask !== undefined) open.set(event.approvalId, { ...ask, hooksMayAnswer: false });
+    }
     else if (event.type === 'tool.permission.resolved' || event.type === 'tool.permission.cancelled' || event.type === 'tool.unknown.resolved' || event.type === 'tool.unknown.cancelled') open.delete(event.approvalId);
-    else if (event.type === 'tool.elicitation.requested') open.set(event.inputId, { runId: event.runId, held: false, answerWith: `${WORDS.command} elicit ${event.inputId}` });
+    else if (event.type === 'tool.elicitation.requested') open.set(event.inputId, { runId: event.runId, held: false, hooksMayAnswer: false, answerWith: `${WORDS.command} elicit ${event.inputId}` });
     else if (event.type === 'tool.elicitation.resolved' || event.type === 'tool.elicitation.cancelled') open.delete(event.inputId);
     else if (event.type === 'tool.held') {
       const ask = open.get(event.approvalId);
@@ -228,9 +236,11 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
         }
         if (event.status === 'completed' && event.effect?.outcome === 'applied') note(leadWith('momonga: ', event.output.trimEnd().split('\n')));
         break;
-      case 'hook.completed':
-        note(leadWith('momonga: ', describeHook(event, agent)));
+      case 'hook.completed': {
+        const lines = describeHook(event, agent);
+        if (lines.length > 0) note(leadWith('momonga: ', lines));
         break;
+      }
       case 'verification.completed':
         note([`momonga: ${describeVerification(event, agent)}`]);
         break;
@@ -355,6 +365,7 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
       case 'user.compact':
       case 'approval.rule.persisted':
       case 'tool.held.resolved':
+      case 'tool.permission.hooks_ended':
         break;
       default:
         noEventTypeLeft(event);
@@ -431,6 +442,7 @@ export type WatchOptions = {
   interrupt: AbortSignal;
   onInterrupt: 'cancel' | 'detach';
   move?: StreamMove;
+  record?: ClientRecord;
 };
 
 type Leaving = 'quiescent' | 'asked' | 'detached';
@@ -475,6 +487,7 @@ export const watchRun = async (ports: CliPorts, paths: MomongaPaths, options: Wa
       pending: sink.pending,
       quiescence: () => sink.quiescence() ?? options.quiescence,
       say: (text) => ports.stderr.write(noteText([`momonga: ${text}`])),
+      ...(options.record === undefined ? {} : { record: options.record }),
     }),
   );
   const checkMove = (): void => {
@@ -582,17 +595,43 @@ const onNewerOf = (ports: Pick<CliPorts, 'handover'>): { onNewer?: NewerListener
 };
 
 export const resumeStream = async (ports: CliPorts, paths: MomongaPaths, adopted: { record: StreamRecord; file: string }, interrupt: AbortSignal): Promise<number> => {
-  const { record, file } = adopted;
+  const { record } = adopted;
   await ensureSessionDaemon(ports, paths, { signal: interrupt, ...onNewerOf(ports) });
   const client = connectSessionRuntime(ports, paths, 'cli', newerListenerOf(ports));
+  const recordLife = new AbortController();
   try {
-    await client.getRun(record.runId);
-    ports.handover?.removeRecord(file);
-    const move = streamMoveOf(ports, paths, record.kind);
-    return await watchRun(ports, paths, { client, runId: record.runId, format: record.output, verbose: record.verbose, after: record.lastSeq[record.runId] ?? 0, interrupt, onInterrupt: record.kind === 'attach' ? 'detach' : 'cancel', leaveWhenQuiescent: record.kind === 'headless', ...(record.quiescent === undefined ? {} : { quiescence: record.quiescent }), leaveWhenAsked: record.kind === 'headless', ...(move === undefined ? {} : { move }) });
+    const held = record.kind === 'headless' ? await adoptedPrintRecord(ports, paths, client, record, recordLife.signal) : undefined;
+    try {
+      return await followAdopted(ports, paths, client, adopted, interrupt, held);
+    } finally {
+      await held?.detach('other');
+    }
   } finally {
+    recordLife.abort();
     await client.close();
   }
+};
+
+const adoptedPrintRecord = async (ports: CliPorts, paths: MomongaPaths, client: RuntimeClient, record: StreamRecord, signal: AbortSignal): Promise<ClientRecord> => {
+  const held = await ownClientRecord(ports, paths.home, {
+    client,
+    kind: 'print',
+    follows: false,
+    reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home }, stderrStopNotice(ports)),
+    restoreConnection: restoreDaemon(ports, paths, newerListenerOf(ports)),
+    signal,
+  });
+  if (record.clientId === undefined) await held.open({ sessionId: record.session, source: 'resume' });
+  else await held.adopt({ sessionId: record.session, clientId: record.clientId });
+  return held;
+};
+
+const followAdopted = async (ports: CliPorts, paths: MomongaPaths, client: RuntimeClient, adopted: { record: StreamRecord; file: string }, interrupt: AbortSignal, held: ClientRecord | undefined): Promise<number> => {
+  const { record, file } = adopted;
+  await client.getRun(record.runId);
+  ports.handover?.removeRecord(file);
+  const move = streamMoveOf(ports, paths, record.kind);
+  return await watchRun(ports, paths, { client, ...(held === undefined ? {} : { record: held }), runId: record.runId, format: record.output, verbose: record.verbose, after: record.lastSeq[record.runId] ?? 0, interrupt, onInterrupt: record.kind === 'attach' ? 'detach' : 'cancel', leaveWhenQuiescent: record.kind === 'headless', ...(record.quiescent === undefined ? {} : { quiescence: record.quiescent }), leaveWhenAsked: record.kind === 'headless', ...(move === undefined ? {} : { move }) });
 };
 
 export type RefusedResult = { type: 'result'; subtype: 'error'; is_error: true; result: ''; error: { code: string; message: string } };
@@ -642,17 +681,36 @@ export const runHeadless = async (ports: CliPorts, paths: MomongaPaths, options:
   }
   if (session === undefined) return EXIT_INTERRUPTED;
   const opened = session;
+  const recordLife = new AbortController();
   try {
-    const started = await startedRun(ports, opened, options, prompt).catch((error: unknown) => {
-      refusedBeforeRun(ports, options.format, error);
-      throw error;
+    const record = await ownClientRecord(ports, paths.home, {
+      client: opened.client,
+      kind: 'print',
+      follows: false,
+      reconnectBoundMs: await daemonReadyBoundMs(ports, stderrStopNotice(ports)),
+      restoreConnection: restoreDaemon(ports, paths, newerListenerOf(ports)),
+      signal: recordLife.signal,
     });
-    if (started.kind === 'refused') return EXIT_FAILURE;
-    if (started.kind === 'interrupted') return EXIT_INTERRUPTED;
-    return await watchRun(ports, paths, { client: opened.client, runId: started.id, format: options.format, verbose: options.verbose, leaveWhenQuiescent: true, leaveWhenAsked: true, interrupt: options.interrupt, onInterrupt: 'cancel', ...(move === undefined ? {} : { move }) });
+    await record.open({ sessionId: opened.created.session.id, source: options.reopen === undefined ? 'startup' : 'resume' });
+    try {
+      return await printRun(ports, paths, opened, options, prompt, move, record);
+    } finally {
+      await record.detach('other');
+    }
   } finally {
+    recordLife.abort();
     await opened.close();
   }
+};
+
+const printRun = async (ports: CliPorts, paths: MomongaPaths, opened: CliSession, options: HeadlessOptions, prompt: string, move: ReturnType<typeof streamMoveOf>, record: ClientRecord): Promise<number> => {
+  const started = await startedRun(ports, opened, options, prompt).catch((error: unknown) => {
+    refusedBeforeRun(ports, options.format, error);
+    throw error;
+  });
+  if (started.kind === 'refused') return EXIT_FAILURE;
+  if (started.kind === 'interrupted') return EXIT_INTERRUPTED;
+  return await watchRun(ports, paths, { client: opened.client, runId: started.id, format: options.format, verbose: options.verbose, leaveWhenQuiescent: true, leaveWhenAsked: true, interrupt: options.interrupt, onInterrupt: 'cancel', record, ...(move === undefined ? {} : { move }) });
 };
 
 type RunStart = { kind: 'started'; id: string } | { kind: 'refused' } | { kind: 'interrupted' };
@@ -665,6 +723,7 @@ const writeEffortNote = async (ports: Pick<CliPorts, 'stderr'>, options: Pick<He
 };
 
 const startedRun = async (ports: CliPorts, session: CliSession, options: HeadlessOptions, prompt: string): Promise<RunStart> => {
+  if (options.resumedIn !== undefined) ports.stderr.write(noteText([`momonga: ${messageOf('resumedInFolder', 'cli', { folder: options.resumedIn })}`]));
   if (session.created.trustNotice !== undefined) ports.stderr.write(noteText([`momonga: ${session.created.trustNotice}`]));
   const capabilities = await options.capabilitiesOf(session.created.session.model);
   const readiness = agentReadiness(capabilities);

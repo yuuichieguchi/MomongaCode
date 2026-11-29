@@ -33,6 +33,8 @@ export type EventStreamOptions = {
   finalFrame?: () => Uint8Array | undefined;
   stopping: StreamNotice;
   onError: (error: unknown) => void;
+  opening?: Uint8Array;
+  onClosed?: () => void;
 };
 
 type Outcome = 'wake' | 'keepalive' | 'closed';
@@ -50,6 +52,7 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
   let keepAliveHandle: unknown;
   let keepAliveArmed = false;
   let settleWait: ((outcome: Outcome) => void) | undefined;
+  let opening = options.opening;
 
   const unsubscribe = options.watch(() => {
     wakeRequested = true;
@@ -92,6 +95,7 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
     for (const signal of options.signals) signal.removeEventListener('abort', onAbort);
     options.stopping.signal.removeEventListener('abort', onStopping);
     settleWait?.('closed');
+    options.onClosed?.();
   };
 
   for (const signal of options.signals) {
@@ -131,6 +135,11 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
     });
 
   const pullPage = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+    if (opening !== undefined) {
+      controller.enqueue(opening);
+      opening = undefined;
+      return;
+    }
     for (;;) {
       if (cancelled) return;
       if (aborted) {

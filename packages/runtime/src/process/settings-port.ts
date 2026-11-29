@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { INHERITED_CLASSIFIER, appendPermissionRule, approveProjectItems, autoFitKeyOf, readClassifierProbeKeys, ConfigError, settingsWriterPorts, systemFileLockPorts, credentialNamesOf, loadSettings, stripCredentialEnv } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, FlagApproval, KeptLayers, LoadSettingsResult, ResolvedSettings, SettingsUse, TrustOracle, UserLayer, UserSettingsCache } from '@momonga/config';
-import { createBinaryHashCache, createHeldHostReadings, createHostExec, hostPaths, settledOrAborted } from '@momonga/foundation';
+import { TOOL_ENVIRONMENT_MARKER_ENV, createBinaryHashCache, createHeldHostReadings, createHostExec, hostPaths, settledOrAborted } from '@momonga/foundation';
 import type { RuntimeStore, Session } from '@momonga/store';
 import type { SettingsPort, ToolEnv } from '../ports.ts';
 import type { SessionCreateSettings } from '../service/app.ts';
@@ -126,7 +126,8 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock }
   const envFor = async (session: Pick<Session, 'env' | 'cwd'>, signal: AbortSignal): Promise<ToolEnv> => {
     const snapshot = await settledOrAborted(userSnapshot(signal), signal);
     const { settings: userSettings } = snapshot;
-    return Object.freeze(stripCredentialEnv(await sessionEnvOf(session, snapshot, signal), credentialNamesOf(userSettings), userSettings.credentials).env);
+    const stripped = stripCredentialEnv(await sessionEnvOf(session, snapshot, signal), credentialNamesOf(userSettings), userSettings.credentials).env;
+    return Object.freeze({ ...stripped, [TOOL_ENVIRONMENT_MARKER_ENV]: '1' });
   };
 
   const settings: SettingsPort = {

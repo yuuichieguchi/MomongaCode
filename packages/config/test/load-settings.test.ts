@@ -356,15 +356,15 @@ describe('loadSettings hooks', () => {
 
   it('drops an unsupported hook event with a warning', async () => {
     const tree = makeTree();
-    const file = writeJson(userSettingsPath(tree), { hooks: { Notification: [hookGroup('n')], Stop: [hookGroup('s')] } });
+    const file = writeJson(userSettingsPath(tree), { hooks: { PreCompact: [hookGroup('n')], Stop: [hookGroup('s')] } });
     const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(Object.keys(result.settings.hooks)).toEqual(['Stop']);
-    expect(result.warnings.some((w) => w.includes('Notification') && w.includes(file))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('PreCompact') && w.includes(file))).toBe(true);
   });
 
   it.each([
     ['an http hook', { type: 'http', url: 'http://localhost' }],
-    ['a command hook with an unknown field', { type: 'command', command: 'x', async: true }],
+    ['a command hook with an unknown field', { type: 'command', command: 'x', shell: 'zsh' }],
     ['a command hook without a command', { type: 'command' }],
     ['a zero timeout', { type: 'command', command: 'x', timeout: 0 }],
   ])('rejects %s', async (_label, hook) => {

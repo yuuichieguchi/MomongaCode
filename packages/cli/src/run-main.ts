@@ -6,7 +6,7 @@ import { provideEmbeddedWindowsKeeper } from './keeper/host.ts';
 import { daemonFileSystem, nodeHelperHost, nodePorts, processHome } from './node-ports.ts';
 import type { CliPorts } from './ports.ts';
 import { pathsOf } from './paths.ts';
-import { buildProgram, exitOfFailure } from './program.ts';
+import { buildProgram, exitOfFailure, parseRootProgram } from './program.ts';
 import { terminalSink } from './terminal-writer.ts';
 import type { UpdateWiring } from './update/background.ts';
 import { nodeUpdateWiring } from './update/wiring.ts';
@@ -36,7 +36,7 @@ export const runMain = async (version: string, overrides: Partial<CliPorts> = {}
         process.exitCode = code;
       },
     });
-    await program.parseAsync(helperCall === undefined ? given : [HELPER_COMMAND], { from: 'user' });
+    await parseRootProgram(program, helperCall === undefined ? given : [HELPER_COMMAND]);
   } catch (error) {
     process.exitCode = exitOfFailure(error, terminalSink(() => streams.stderr), interrupt.signal);
   }
