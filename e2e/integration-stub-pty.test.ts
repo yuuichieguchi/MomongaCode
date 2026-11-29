@@ -99,6 +99,17 @@ const carried = (record: StubRecord) => ({ tag: record.tag, declared: true, surf
 
 const notCarried = (record: StubRecord) => ({ tag: record.tag, declared: false, surface: '', secondDeclared: false, second: '' });
 
+const CONTRACT_ERROR = 'does not match the Run API contract';
+
+const ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*\u0007|[@-Z\\-_])/g;
+
+const unspaced = (text: string): string => text.replace(/\s+/g, '');
+
+const expectNoContractError = async (pty: PtySession): Promise<void> => {
+  const shown = unspaced((await pty.written()).replace(ESCAPE_SEQUENCE, ''));
+  expect(shown).not.toContain(unspaced(CONTRACT_ERROR));
+};
+
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 describe('integration stub: the terminal UI', () => {
@@ -118,6 +129,7 @@ describe('integration stub: the terminal UI', () => {
         await prompt(pty, fake, 'say hello');
         if (form === 'awaited') expect(JSON.stringify(messagesOf(chatCompletions(fake)[0]))).toContain('stub context for the tui');
         await untilStubRecords(stub, (all) => tagged(all, 'Stop').length === 1, 'the Stop hook of the run, while the terminal UI is open');
+        await expectNoContractError(pty);
         await exitTui(pty);
 
         const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'the SessionEnd hook after /exit');
@@ -138,6 +150,7 @@ describe('integration stub: the terminal UI', () => {
     const pty = await openTui(home);
     await withTuis([pty], async () => {
       const start = await firstStart(stub);
+      await expectNoContractError(pty);
       const product = productPidOf(pty);
       expect(product).toBe(start.stdin['client_pid']);
       signalAlive(product as number, 'SIGTERM');
@@ -173,6 +186,7 @@ describe('integration stub: the terminal UI', () => {
       expect(resumedEnd?.stdin).toMatchObject({ reason: 'resume', client_id: clearedStart?.stdin['client_id'], session_id: clearedStart?.stdin['session_id'] });
       expect(resumedStart?.stdin).toMatchObject({ source: 'resume', session_id: firstSession });
       expect([first, clearedStart].map((record) => record?.stdin['client_id'])).not.toContain(resumedStart?.stdin['client_id']);
+      await expectNoContractError(pty);
 
       await exitTui(pty);
       const final = await untilStubRecords(stub, (all) => tagged(all, 'SessionEnd').length === 3, 'SessionEnd after /exit');
@@ -193,6 +207,9 @@ describe('integration stub: the terminal UI', () => {
       expect(String(woken?.content)).toMatch(new RegExp(`^Hook "${escaped(stub.wakeCommandOf('Stop'))}" woke the session:\\nthe surface has a new message`));
       await untilRunEnds(pty, 'manual');
       await untilStubRecords(stub, (all) => tagged(all, `${STUB_WAKE_TAG}Stop`).length === 2, 'the Stop wake hook of the run the wake started, while the terminal UI is open');
+      await pty.waitFor([{ shows: 'woke the session:', in: 'transcript' }, { shows: 'the surface has a new message', in: 'transcript' }, { shows: 'woken and answering', in: 'transcript' }]);
+      await expectNoContractError(pty);
+      expect(unspaced((await pty.written()).replace(ESCAPE_SEQUENCE, ''))).toContain(unspaced('woken and answering'));
       await exitTui(pty);
       await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'the SessionEnd hook after /exit');
 
@@ -222,6 +239,7 @@ describe('integration stub: the terminal UI', () => {
       await pty.type('read the notes');
       await pty.key('enter', { until: /\d+s · esc to cancel/ });
       await held.waitForRequest({ timeoutMs: E2E_RUN_COMPLETED_BOUND_MS, description: 'the held model request of the run' });
+      await expectNoContractError(pty);
       await exitTui(pty);
       const closed = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'the SessionEnd hook after /exit while the run goes on');
       const end = tagged(closed, 'SessionEnd')[0] as StubRecord;

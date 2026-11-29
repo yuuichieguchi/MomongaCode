@@ -972,32 +972,40 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   },
 };
 
+type SessionEventForm<Type extends SessionEventPayload['type']> = Type extends RunEventPayload['type'] ? 'run-or-session' : 'session';
+
+const SESSION_EVENT_FORMS: { [Type in SessionEventPayload['type']]: SessionEventForm<Type> } = {
+  'mode.changed': 'session',
+  'model.changed': 'session',
+  'inbox.changed': 'session',
+  user_shell: 'session',
+  'memory.judged': 'session',
+  'peer.message.held': 'session',
+  'peer.message.resolved': 'session',
+  'session.updated': 'session',
+  'hook.completed': 'run-or-session',
+  notice: 'run-or-session',
+};
+
+const isSessionEventType = (type: string): type is SessionEventPayload['type'] => Object.hasOwn(SESSION_EVENT_FORMS, type);
+
 const publicEventVariant = (type: keyof typeof PAYLOAD_SCHEMAS): JsonSchema => {
   const schema: PayloadSchema<typeof type> = PAYLOAD_SCHEMAS[type];
   const { properties, required } = schema;
   const exclusive = schema.exclusive === undefined ? {} : atMostOneOf(schema.exclusive);
-  if (
-    type === 'mode.changed' ||
-    type === 'model.changed' ||
-    type === 'inbox.changed' ||
-    type === 'user_shell' ||
-    type === 'memory.judged' ||
-    type === 'peer.message.held' ||
-    type === 'peer.message.resolved' ||
-    type === 'session.updated'
-  ) {
-    return closed(
-      { id: integer, sessionId: string, createdAt: integer, type: constant(type), ...properties },
-      ['id', 'sessionId', 'createdAt', 'type', ...required],
-    );
-  }
-  return {
+  const sessionForm: JsonSchema = {
+    ...closed({ id: integer, sessionId: string, createdAt: integer, type: constant(type), ...properties }, ['id', 'sessionId', 'createdAt', 'type', ...required]),
+    ...exclusive,
+  };
+  const runForm: JsonSchema = {
     ...closed(
       { id: integer, runId: string, sessionId: string, seq: integer, step: nonNegativeInteger, createdAt: integer, type: constant(type), ...properties },
       ['id', 'runId', 'sessionId', 'seq', 'createdAt', 'type', ...required],
     ),
     ...exclusive,
   };
+  if (!isSessionEventType(type)) return runForm;
+  return SESSION_EVENT_FORMS[type] === 'session' ? sessionForm : { oneOf: [runForm, sessionForm] };
 };
 
 export const EVENT_TYPES = Object.keys(PAYLOAD_SCHEMAS) as (keyof typeof PAYLOAD_SCHEMAS)[];
