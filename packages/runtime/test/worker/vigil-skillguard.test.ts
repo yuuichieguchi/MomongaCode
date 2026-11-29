@@ -195,11 +195,11 @@ describe('VIGIL and SkillGuard worker enforcement', () => {
     const settingsFile = path.join(env.home, '.momonga', 'settings.json');
     fs.mkdirSync(path.dirname(guideFile), { recursive: true });
     fs.writeFileSync(guideFile, 'PDF-GUIDE-CONTENT\n');
-    fs.writeFileSync(settingsFile, '{"secret":true}\n');
-    env.settings.extraRules.push(
-      { effect: 'allow', rule: `Read(/${guideFile})` },
-      { effect: 'allow', rule: `Read(/${settingsFile})` },
+    fs.writeFileSync(
+      path.join(env.home, '.momonga', 'skills', 'pdf', 'SKILL.md'),
+      ['---', 'name: pdf', 'description: Work with PDF files', '---', 'Read references/guide.md.'].join('\n'),
     );
+    fs.writeFileSync(settingsFile, '{"secret":true}\n');
 
     env.gateway.script.push(
       callsStep([
@@ -212,6 +212,7 @@ describe('VIGIL and SkillGuard worker enforcement', () => {
     const run = await env.enqueue('read skill guide and settings', { history: 'fresh' });
     await env.runOnce(
       env.worker('w-sg-skills-exempt', {
+        skills: diskSkillsPort(env.home, () => env.settings.trustedValue),
         toolList: () => [...env.toolbox.tools(), readToolFor(env.project)],
         tools: { sandboxes: fixedSandboxBindings(sandboxOf()) },
       }),
@@ -225,7 +226,7 @@ describe('VIGIL and SkillGuard worker enforcement', () => {
     expect(guideDone?.output).toContain('PDF-GUIDE-CONTENT');
 
     const settingsDone = completed.find((e) => e.callId === env.gateway.callId('c_settings'));
-    expect(settingsDone?.denial?.source).toBe('setting');
-    expect(settingsDone?.denial?.reason).toContain('SkillGuard blocked');
+    expect(settingsDone?.denial?.source).toBe('mode');
+    expect(settingsDone?.denial?.reason).toContain('is denied in every permission mode');
   });
 });

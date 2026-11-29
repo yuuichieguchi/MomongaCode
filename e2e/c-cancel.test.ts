@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_WORKER_COUNT } from '../packages/runtime/src/process/start-runtime-process.ts';
 import { readDb } from './support/db.ts';
 import { skipCase, titleOf } from './support/cases.ts';
 import { createE2eHome } from './support/home.ts';
@@ -17,14 +18,27 @@ import {
   E2E_CANCEL_STREAM_BOUND_MS,
   E2E_CANCEL_TERM_BOUND_MS,
   E2E_RECOVERY_BOUND_MS,
+  E2E_READY_DEADLINE_MS,
   E2E_RUN_COMPLETED_BOUND_MS,
+  E2E_SUPERVISOR_CLOSE_BOUND_MS,
   E2E_TEST_TIMEOUT_MS,
+  e2eTestTimeoutMs,
   until,
 } from './support/wait.ts';
 
 const PARTIAL_TEXT = 'partial';
 const TERM_RECEIVED_FILE = 'term-received';
 const TRAP_READY_FILE = 'trap-ready';
+
+const C3_TIMEOUT_MS = e2eTestTimeoutMs(
+  E2E_READY_DEADLINE_MS,
+  ...Array.from({ length: DEFAULT_WORKER_COUNT }, () => E2E_RUN_COMPLETED_BOUND_MS),
+  E2E_CANCEL_TERM_BOUND_MS,
+  E2E_RUN_COMPLETED_BOUND_MS,
+  E2E_RUN_COMPLETED_BOUND_MS,
+  ...Array.from({ length: DEFAULT_WORKER_COUNT }, () => E2E_RECOVERY_BOUND_MS),
+  E2E_SUPERVISOR_CLOSE_BOUND_MS,
+);
 
 const toolGroupsOf = (home: E2eHome): number[] =>
   readDb<{ pgid: number }>(home.paths.databases.runtime, TOOL_GROUPS_SQL).map((row) => Number(row.pgid));
@@ -121,25 +135,31 @@ describe('c: cancel', () => {
     }
   });
 
-  it(titleOf('c3'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it(titleOf('c3'), { timeout: C3_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const stack = await startStack({ home });
     const runtime = createRuntimeClient(home);
-    const hold = stack.fake.hold();
+    const holds = Array.from({ length: DEFAULT_WORKER_COUNT }, () => stack.fake.hold());
     let released = false;
     const releaseOnce = (): void => {
       if (released) return;
       released = true;
-      hold.release();
+      for (const hold of holds) hold.release();
     };
     try {
-      const first = await runtime.createSession({ permissionMode: 'bypassPermissions' });
-      const runA = (await runtime.createRun(first.session.id, 'Say hello')).run;
-      await hold.waitForRequest({ timeoutMs: E2E_RUN_COMPLETED_BOUND_MS, description: 'the held model request' });
+      const sessionIds: string[] = [];
+      const busyRunIds: string[] = [];
+      for (const [index, hold] of holds.entries()) {
+        const { session } = await runtime.createSession({ permissionMode: 'bypassPermissions' });
+        sessionIds.push(session.id);
+        busyRunIds.push((await runtime.createRun(session.id, 'Say hello')).run.id);
+        await hold.waitForRequest({ timeoutMs: E2E_RUN_COMPLETED_BOUND_MS, description: `the held model request of busy run ${index + 1} of ${DEFAULT_WORKER_COUNT}` });
+      }
 
-      const second = await runtime.createSession({ permissionMode: 'bypassPermissions' });
-      expect(second.session.id).not.toBe(first.session.id);
-      const runB = (await runtime.createRun(second.session.id, 'Say hello')).run;
+      const queued = await runtime.createSession({ permissionMode: 'bypassPermissions' });
+      sessionIds.push(queued.session.id);
+      expect(new Set(sessionIds).size).toBe(DEFAULT_WORKER_COUNT + 1);
+      const runB = (await runtime.createRun(queued.session.id, 'Say hello')).run;
       expect((await runtime.getRun(runB.id)).run.status).toBe('QUEUED');
 
       const cancelled = await runtime.cancel(runB.id);
@@ -148,7 +168,7 @@ describe('c: cancel', () => {
       const rowB = await until(() => runRowOf(home, runB.id), { deadlineMs: E2E_RUN_COMPLETED_BOUND_MS, description: `run ${runB.id} row readable` });
       expect(rowB.status).toBe('CANCELLED');
       expect(rowB.lease_owner).toBeNull();
-      expect((await runtime.getRun(runA.id)).run.status).toBe('RUNNING');
+      for (const runId of busyRunIds) expect((await runtime.getRun(runId)).run.status).toBe('RUNNING');
 
       const streamB = runtime.events(runB.id);
       const framesB = await streamB.toEnd(E2E_RUN_COMPLETED_BOUND_MS);
@@ -158,14 +178,16 @@ describe('c: cancel', () => {
       expect(framesOfType(framesB, 'run.status').map((frame) => frame.data.to)).not.toContain('RUNNING');
 
       releaseOnce();
-      const streamA = runtime.events(runA.id);
-      const framesA = await streamA.toEnd(E2E_RECOVERY_BOUND_MS);
-      await streamA.close();
-      expect(framesA.at(-1)?.data.to).toBe('COMPLETED');
+      for (const runId of busyRunIds) {
+        const stream = runtime.events(runId);
+        const frames = await stream.toEnd(E2E_RECOVERY_BOUND_MS);
+        await stream.close();
+        expect(frames.at(-1)?.data.to).toBe('COMPLETED');
+      }
 
       await shutdownBarrier(stack);
       const calls = chatCompletions(stack.fake);
-      expect(calls).toHaveLength(1);
+      expect(calls).toHaveLength(DEFAULT_WORKER_COUNT);
     } finally {
       releaseOnce();
       await runtime.close();
