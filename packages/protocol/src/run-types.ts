@@ -185,7 +185,7 @@ export const MODEL_REJECTION_REASONS = ['counter_mismatch', 'missing_counter', '
 
 export type ModelRejectionReason = (typeof MODEL_REJECTION_REASONS)[number];
 
-export const USAGE_CHARGE_PURPOSES = ['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier'] as const;
+export const USAGE_CHARGE_PURPOSES = ['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier', 'suggestion'] as const;
 
 export type UsageChargePurpose = (typeof USAGE_CHARGE_PURPOSES)[number];
 
@@ -266,7 +266,7 @@ export type InheritedCopyPayload = {
 };
 
 export type RunEventPayload =
-  | { type: 'user.message'; text: string; images?: ImageAttachment[]; source?: InboxDelivery; attachments?: MessageAttachment[]; shell?: UserShellRecord[]; peerSender?: PeerSenderMetadata }
+  | { type: 'user.message'; text: string; images?: ImageAttachment[]; source?: InboxDelivery; attachments?: MessageAttachment[]; shell?: UserShellRecord[]; peerSender?: PeerSenderMetadata; synthetic?: 'completion_feedback' | 'stop_hook' | 'hook_context' | 'command_prompt' }
   | { type: 'run.started'; attempt: number; now: number; pins: Record<string, unknown>; mode?: PermissionMode }
   | { type: 'attempt.failed'; attempt: number; code: string; retryAt: number; limit: number }
   | { type: 'attempt.lost'; lastLiveAt: number }

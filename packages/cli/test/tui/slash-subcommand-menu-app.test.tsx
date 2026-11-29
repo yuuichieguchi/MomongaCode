@@ -18,6 +18,15 @@ describe('the /config notify row', () => {
   });
 });
 
+describe('the /config suggestions row', () => {
+  it('switches prompt suggestions on or off', () => {
+    expect(configCommand.subcommands?.find((row) => row.name === 'suggestions')).toMatchObject({ usage: '[on|off]', description: 'prompt suggestions' });
+    expect(configCommand.description).toContain('suggestions: prompt suggestions');
+    expect(slashMenuEntries('/config suggestions ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/config suggestions on', '/config suggestions off']);
+    expect(slashMenuEntries('/config sug', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/config suggestions']);
+  });
+});
+
 describe('slashMenuEntries after a space', () => {
   it('offers first-level subcommands after a trailing space and filters by prefix', () => {
     const all = slashMenuEntries('/context ', DEFAULT_SLASH_COMMANDS);

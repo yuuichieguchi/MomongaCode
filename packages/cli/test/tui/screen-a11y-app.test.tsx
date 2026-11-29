@@ -36,7 +36,7 @@ const startWith = async (given: { settings?: Partial<ResolvedTuiSettings>; asked
   const terminal = fakeScreenTerminal(given.screen ?? { screen: 'scrollback', columns: 80, rows: 30 });
   const saved: Saved[] = [];
   const tuiSettings: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...given.settings },
+    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given.settings },
     save: async (name, value) => {
       saved.push({ name, value });
     },

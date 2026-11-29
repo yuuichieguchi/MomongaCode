@@ -49,6 +49,11 @@ describe('request building', () => {
     expect(createRunBody('Start over', { history: 'fresh' })).toEqual({ input: 'Start over', history: 'fresh' });
   });
 
+  it('sends the command_prompt marker only when the run asks for it', () => {
+    expect(createRunBody('polish', { synthetic: 'command_prompt' })).toEqual({ input: 'polish', synthetic: 'command_prompt' });
+    expect(createRunBody('polish', {})).toEqual({ input: 'polish' });
+  });
+
   it('adds the skill only when one is named', () => {
     expect(createRunBody('/pdf summarize', { skill: 'pdf' })).toEqual({ input: '/pdf summarize', skill: 'pdf' });
     expect(createRunBody('summarize', { history: 'inherit', skill: 'pdf' })).toEqual({ input: 'summarize', history: 'inherit', skill: 'pdf' });

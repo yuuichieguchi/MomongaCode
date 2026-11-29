@@ -58,6 +58,7 @@ describe('choice-only classifier budget math (J28-B)', () => {
               answers: 'model',
               upstream: 'typesafe/jev-1.14',
               capabilities: choiceCapabilities,
+              sampling: { renders: [] },
             },
           ],
         },

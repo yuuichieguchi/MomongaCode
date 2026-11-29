@@ -146,7 +146,7 @@ describe('run event payloads', () => {
   });
 
   it('defines the conversation and lifecycle payloads', () => {
-    expectTypeOf<Payload<'user.message'>>().toEqualTypeOf<{ type: 'user.message'; text: string; images?: ImageAttachment[]; source?: 'steer' | 'queue'; attachments?: MessageAttachment[]; shell?: UserShellRecord[]; peerSender?: import('@momonga/protocol').PeerSenderMetadata }>();
+    expectTypeOf<Payload<'user.message'>>().toEqualTypeOf<{ type: 'user.message'; text: string; images?: ImageAttachment[]; source?: 'steer' | 'queue'; attachments?: MessageAttachment[]; shell?: UserShellRecord[]; peerSender?: import('@momonga/protocol').PeerSenderMetadata; synthetic?: 'completion_feedback' | 'stop_hook' | 'hook_context' | 'command_prompt' }>();
     expectTypeOf<Payload<'run.started'>>().toEqualTypeOf<{
       type: 'run.started';
       attempt: number;

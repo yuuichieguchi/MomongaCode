@@ -6,6 +6,7 @@ import type { UserInputPort } from '../ports.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 import { conflict, notFound } from './errors.ts';
 import { STREAM_HEADERS } from './event-stream.ts';
+import type { SessionSlotRegistry } from './session-slots.ts';
 import { JSON_MEDIA_TYPES, readJson, validateBody } from './request.ts';
 
 export const USER_SHELL_RUNNING_CODE = 'user_shell_running';
@@ -13,57 +14,9 @@ export const USER_SHELL_RUNNING_CODE = 'user_shell_running';
 export type UserShellRoutesDeps = {
   store: Pick<RuntimeStore, 'getSession' | 'userShell'>;
   userInput: Pick<UserInputPort, 'shell'>;
-  userCommands: UserCommandRegistry;
+  userCommands: SessionSlotRegistry;
   maxBodyBytes: number;
   closeSignal: AbortSignal;
-};
-
-export type UserCommands = {
-  inFlight(): number;
-  ended(): Promise<void>;
-  abortAll(reason: string): Promise<void>;
-};
-
-export type UserCommandRegistry = UserCommands & {
-  start(sessionId: string): AbortSignal | undefined;
-  finish(sessionId: string): void;
-  stop(sessionId: string): boolean;
-};
-
-type RunningCommand = { stop: AbortController; ended: Promise<void>; finished: () => void };
-
-export const createUserCommands = (): UserCommandRegistry => {
-  const running = new Map<string, RunningCommand>();
-  const ended = async (): Promise<void> => {
-    await Promise.all([...running.values()].map((command) => command.ended));
-  };
-  return {
-    inFlight: () => running.size,
-    ended,
-    abortAll: (reason) => {
-      for (const command of running.values()) command.stop.abort(reason);
-      return ended();
-    },
-    start: (sessionId) => {
-      if (running.has(sessionId)) return undefined;
-      const stop = new AbortController();
-      let finished: () => void = () => undefined;
-      const ended = new Promise<void>((resolve) => {
-        finished = resolve;
-      });
-      running.set(sessionId, { stop, ended, finished });
-      return stop.signal;
-    },
-    finish: (sessionId) => {
-      running.get(sessionId)?.finished();
-      running.delete(sessionId);
-    },
-    stop: (sessionId) => {
-      const command = running.get(sessionId);
-      command?.stop.abort();
-      return command !== undefined;
-    },
-  };
 };
 
 const encoder = new TextEncoder();

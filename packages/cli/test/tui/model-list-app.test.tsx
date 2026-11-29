@@ -82,7 +82,7 @@ const openList = async (app: Instance): Promise<string> => {
 const startReading = (options: FakePlanOptions, screenReader: Partial<ResolvedTuiSettings>) => {
   const backend = fakePlanBackend(options);
   const tuiSettings: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...screenReader },
+    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...screenReader },
     save: async () => undefined,
   };
   const terminal = fakeScreenTerminal({ screen: 'scrollback', columns: 160, rows: 40 });

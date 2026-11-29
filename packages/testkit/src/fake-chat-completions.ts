@@ -295,9 +295,14 @@ const TOOL_RESULT_OPENING = `<${TOOL_OUTPUT_TAG} `;
 
 const MALFORMED_JSON = '{"kind": "tool_calls", "calls": [{"name": ';
 
-const readBody = async (request: http.IncomingMessage): Promise<string> => {
+const readBody = async (request: http.IncomingMessage): Promise<string | undefined> => {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
+  try {
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+  } catch (error) {
+    if (request.destroyed) return undefined;
+    throw error;
+  }
   return Buffer.concat(chunks).toString('utf8');
 };
 
@@ -712,6 +717,7 @@ export const startFakeChatCompletions = async (
   const server = http.createServer((request, response) => {
     void (async () => {
       const raw = await readBody(request);
+      if (raw === undefined) return;
       let body: unknown = undefined;
       if (raw.length > 0) {
         try {

@@ -38,7 +38,15 @@ const a11yRows: readonly ConfigRow[] = A11Y_SETTINGS.map(({ name, setting, label
   },
 }));
 
-export const CONFIG_ROWS: readonly ConfigRow[] = [notifyRow, ...a11yRows];
+const suggestionsRow: ConfigRow = {
+  name: 'suggestions',
+  label: 'prompt suggestions',
+  values: SWITCH_WORDS,
+  store: (context, value, signal) => context.display.storeTui('promptSuggestions', value === switchWordOf(true), signal),
+  shown: (context) => switchWordOf(context.display.promptSuggestions()),
+};
+
+export const CONFIG_ROWS: readonly ConfigRow[] = [notifyRow, ...a11yRows, suggestionsRow];
 
 const themeSetting: LiveSetting = {
   name: 'theme',
@@ -48,7 +56,9 @@ const themeSetting: LiveSetting = {
   },
 };
 
-export const liveSettings = (): readonly LiveSetting[] => [...CONFIG_ROWS, themeSetting];
+const promptSuggestionsSetting: LiveSetting = { name: 'prompt-suggestions', store: suggestionsRow.store };
+
+export const liveSettings = (): readonly LiveSetting[] => [...CONFIG_ROWS, themeSetting, promptSuggestionsSetting];
 
 const usageOf = (row: ConfigRow): string => `${row.name} [${row.values.join('|')}]`;
 

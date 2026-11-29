@@ -1,5 +1,6 @@
-import { SAMPLING_FIELDS, acceptedReasoningEfforts, clampReasoningEffort, isReasoningEffort } from '@momonga/protocol';
-import type { AdapterSampling, Capabilities, CreateResponseBody, ReasoningCapability, SamplingField } from '@momonga/protocol';
+import { SAMPLING_FIELDS, acceptedReasoningEfforts, clampReasoningEffort, isReasoningEffort } from './capabilities.ts';
+import type { AdapterSampling, Capabilities, ReasoningCapability, SamplingField } from './capabilities.ts';
+import type { CreateResponseBody } from './open-responses.ts';
 
 export type SamplingRefusal = { field: SamplingField; targetName: string; message: string };
 

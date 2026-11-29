@@ -63,7 +63,7 @@ export type FollowHandlers = {
 
 export type { SessionSummary };
 
-export type StartRunOptions = { skill?: string; images?: readonly ImageAttachment[]; attachMentions?: boolean; mandate?: Mandate };
+export type StartRunOptions = { skill?: string; images?: readonly ImageAttachment[]; attachMentions?: boolean; mandate?: Mandate; synthetic?: 'command_prompt' };
 
 export type UserInputBackend = {
   fileCandidates(signal: AbortSignal): Promise<FileCandidates>;
@@ -115,6 +115,7 @@ export type TuiBackend = {
   compact(instructions?: string): Promise<RunView>;
   follow(runId: string, handlers: FollowHandlers): Promise<RunView>;
   cancel(runId: string): Promise<void>;
+  suggest(runId: string, signal: AbortSignal): Promise<string | null>;
   readonly inbox: BusyInbox;
   readonly userInput: UserInputBackend;
   resolveApproval(approvalId: string, optionId: string): Promise<void>;
@@ -392,6 +393,14 @@ export const createTuiBackend = (
       }),
     cancel: async (runId) => {
       await runtime().cancel(runId);
+    },
+    suggest: async (runId, signal) => {
+      try {
+        const client = runtime();
+        return await client.suggestion(current().id, runId, signal);
+      } catch {
+        return null;
+      }
     },
     inbox: {
       add: (delivery, text, images, attachMentions) => runtime().inboxAdd(current().id, delivery, text, images, attachMentions),

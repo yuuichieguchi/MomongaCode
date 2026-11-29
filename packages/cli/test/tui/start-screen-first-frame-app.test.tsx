@@ -42,7 +42,7 @@ const gate = (): Gate => {
 type Held = { boot?: boolean; opening?: boolean; displays?: boolean };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
   save: async () => undefined,
 });
 

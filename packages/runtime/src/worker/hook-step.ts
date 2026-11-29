@@ -22,7 +22,7 @@ export const HOOK_CONTEXT_PREFIX = 'hook context';
 const hookCompleted = (execution: HookExecution): RunEventPayload => ({ type: 'hook.completed', ...execution });
 
 const contextMessage = (event: string, parts: readonly string[]): RunEventPayload[] =>
-  parts.length === 0 ? [] : [{ type: 'user.message', text: `[${event} ${HOOK_CONTEXT_PREFIX}]\n${parts.join('\n')}` }];
+  parts.length === 0 ? [] : [{ type: 'user.message', text: `[${event} ${HOOK_CONTEXT_PREFIX}]\n${parts.join('\n')}`, synthetic: 'hook_context' }];
 
 const sessionOf = (ctx: ClaimContext): HeldSession => heldSessionOf(ctx.options.store, ctx.run.sessionId);
 
@@ -232,7 +232,7 @@ export const runStopHooks = async (ctx: ClaimContext): Promise<'continue' | 'all
     ]);
     return 'allow';
   }
-  const feedback: RunEventPayload[] = result.continueWith === undefined ? [] : [{ type: 'user.message', text: `${STOP_HOOK_FEEDBACK_PREFIX}${result.continueWith}` }];
+  const feedback: RunEventPayload[] = result.continueWith === undefined ? [] : [{ type: 'user.message', text: `${STOP_HOOK_FEEDBACK_PREFIX}${result.continueWith}`, synthetic: 'stop_hook' }];
   ctx.journal.append([...lifecycle.executions.map(hookCompleted), ...feedback]);
   return result.continueWith === undefined ? 'allow' : 'continue';
   });

@@ -118,6 +118,11 @@ describe('request schemas', () => {
     expect(accepts('CreateRunRequest', { input: 'x', skill: '' })).toBe(false);
   });
 
+  it('accepts the command_prompt marker on a run request and no other marker value', () => {
+    expect(accepts('CreateRunRequest', { input: 'x', synthetic: 'command_prompt' })).toBe(true);
+    for (const other of ['completion_feedback', 'stop_hook', 'hook_context', '', 'COMMAND_PROMPT', true, null]) expect(accepts('CreateRunRequest', { input: 'x', synthetic: other }), String(other)).toBe(false);
+  });
+
   it.each([
     ['maxSteps', 1, 1000],
     ['maxTotalTokens', 1, 100_000_000],

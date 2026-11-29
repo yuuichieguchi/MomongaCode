@@ -390,6 +390,7 @@ describe('/init', () => {
     await started.backend.called('openSession');
     await untilOutput(started.app, FAKE_INIT_INSTRUCTION);
     expect(started.backend.started.map((run) => run.text)).toEqual([FAKE_INIT_INSTRUCTION]);
+    expect(started.backend.started[0]?.options).toMatchObject({ synthetic: 'command_prompt' });
     started.backend.finish(runView());
     started.app.unmount();
   });
@@ -399,6 +400,7 @@ describe('/init', () => {
     await openRun(started);
     await command(started, '/init', TASK_RUNNING);
     expect(started.backend.started.map((run) => run.text)).toEqual(['go']);
+    expect(started.backend.started[0]?.options?.synthetic).toBeUndefined();
     started.backend.finish(runView());
     started.app.unmount();
   });

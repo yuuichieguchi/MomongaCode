@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson, uuidv7 } from '@momonga/foundation';
 import { ESTIMATED_ERROR_SHAPE, EXACT_ERROR_SHAPE, countReplyOf } from '@momonga/protocol';
 import type {
+  AdapterSampling,
   Capabilities,
   CompactRequest,
   CompactResource,
@@ -22,6 +23,8 @@ import type { GatewayCallOptions, GatewayListing, GatewayModel, GatewayPort, Lis
 import { fixtureCompactionContent, usageOf } from '@momonga/testkit';
 import { createRequestValidator } from '../../../gateway/src/core/validation.ts';
 import { deferred } from './deferred.ts';
+
+const NO_SAMPLING_WIRE_FIELD: AdapterSampling = { renders: [] };
 import type { Deferred } from './deferred.ts';
 
 export type RecordedStream = {
@@ -163,7 +166,7 @@ export type FakeGateway = Omit<GatewayPort, 'listing'> & {
   listingCalls: number;
   listed: string[];
   alsoListed: () => readonly string[];
-  memberFacts: Record<string, { adapter: string; upstream: string; answers: 'model' | 'script'; billing?: string; provider?: string }>;
+  memberFacts: Record<string, { adapter: string; upstream: string; answers: 'model' | 'script'; billing?: string; provider?: string; sampling?: AdapterSampling }>;
   billed: { inputPerMTok: number; outputPerMTok: number } | 'unpriced' | undefined;
   prices: PriceTable;
   quotes: string[];
@@ -252,12 +255,17 @@ export const createFakeGateway = (capabilities: Capabilities): FakeGateway => {
       naming: 'account',
       ownName: model,
       capabilities: { ...capabilitiesOfModel },
-      chain: targetsOf(model).map((target) => ({
-        model: target,
-        counter: gateway.counterOf(target),
-        ...(gateway.memberFacts[target] ?? { adapter: FAKE_ADAPTER, upstream: target, answers: 'model' as const }),
-        capabilities: { ...(gateway.capabilitiesByTarget.get(target) ?? capabilitiesOfModel) },
-      })),
+      chain: targetsOf(model).map((target) => {
+        const { sampling, ...facts } = gateway.memberFacts[target] ?? { adapter: FAKE_ADAPTER, upstream: target, answers: 'model' as const, billing: 'metered' };
+        return {
+          model: target,
+          counter: gateway.counterOf(target),
+          ...facts,
+          sampling: sampling ?? NO_SAMPLING_WIRE_FIELD,
+          ...(facts.billing === undefined ? {} : { billed: { billing: facts.billing, upstream: facts.upstream, ...(facts.provider === undefined ? {} : { provider: facts.provider }) } }),
+          capabilities: { ...(gateway.capabilitiesByTarget.get(target) ?? capabilitiesOfModel) },
+        };
+      }),
       ...(gateway.effortsByModel[model] === undefined ? {} : { effort: gateway.effortsByModel[model] }),
     };
   };

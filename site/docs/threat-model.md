@@ -103,6 +103,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/sessions/:id/inspector/context/exclude`, `POST /v1/sessions/:id/inspector/memory/control`
 - `POST /v1/approvals/:id`
 - `POST /v1/sessions/:id/user-shell`, `DELETE /v1/sessions/:id/user-shell`
+- `POST /v1/sessions/:id/suggestion`
 - `POST /v1/mcp/servers/:name/authorization`, `DELETE /v1/mcp/servers/:name/authorization`
 - `POST /v1/sessions/:id/mcp/servers/:name/authorization`, `DELETE /v1/sessions/:id/mcp/servers/:name/authorization`
 - `POST /v1/elicitations/:id`

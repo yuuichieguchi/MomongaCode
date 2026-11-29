@@ -19,6 +19,8 @@ const SEPARATOR = ' · ';
 
 const IMAGE_HINT = 'image input: paste a file path';
 
+export const suggestionHintText = (keys: KeyTable): string => `${keys.hintFor('suggestion.accept')} accept suggestion`;
+
 export type RowSegment = { side: 'left' | 'right'; forms: readonly string[] };
 
 const drawnOf = (shown: readonly string[], sides: readonly RowSegment['side'][], width: number): string | undefined => {

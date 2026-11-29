@@ -29,11 +29,11 @@ export const NUMBER_OPS: Ops<number> = {
   floorDiv: (value, divisor) => Math.floor(value / divisor),
 };
 
-export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; lines: T };
+export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T };
 
-export type Allocation<T> = { header: T; viewport: T; menu: T; waiting: T; lines: T; input: T; footer: T; subagents: T };
+export type Allocation<T> = { header: T; viewport: T; menu: T; waiting: T; lines: T; input: T; footer: T; subagents: T; suggestionHint: T };
 
-export const ALLOCATION_REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents'] as const;
+export const ALLOCATION_REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export const inputRowsCapOf = <T>(ops: Ops<T>, height: T): T => ops.max(ops.lit(1), ops.floorDiv(height, 3));
 
@@ -51,6 +51,7 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
     left = ops.sub(left, given);
     return given;
   };
+  const suggestionHint = take(requests.suggestionHint);
   const inputExtra = panelRows === undefined ? take(ops.sub(ops.min(requests.inputRows, inputRowsCapOf(ops, height)), ops.lit(1))) : zero;
   const subagents = take(ops.min(requests.subagents, subagentRowsCapOf(ops, height)));
   const footerSecond = take(requests.footerSecond);
@@ -68,6 +69,7 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
     input: ops.add(reservedInput, inputExtra),
     footer: ops.add(ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS), footerSecond),
     subagents,
+    suggestionHint,
   };
 };
 

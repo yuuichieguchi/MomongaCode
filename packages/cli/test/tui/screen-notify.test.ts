@@ -11,7 +11,7 @@ const everyCase = () => NOTIFY_MODES.flatMap((notify) => FOCUSES.flatMap((focus)
 describe('the notification setting', () => {
   it('has the values auto, bell and off in that order, and auto is the value without a settings file', () => {
     expect(NOTIFY_MODES).toEqual(['auto', 'bell', 'off']);
-    expect(UNSTORED_TUI_SETTINGS.initial).toEqual({ theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true });
+    expect(UNSTORED_TUI_SETTINGS.initial).toEqual({ theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true });
   });
 });
 

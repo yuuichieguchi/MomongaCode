@@ -33,7 +33,7 @@ describe('context constants', () => {
   });
 
   it('charges a reflection inside the run it follows and lists the charges without a run separately', () => {
-    expect(USAGE_CHARGE_PURPOSES).toEqual(['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier']);
+    expect(USAGE_CHARGE_PURPOSES).toEqual(['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier', 'suggestion']);
     expect(CONTEXT_CHARGE_PURPOSES).toEqual(['guideline']);
   });
 

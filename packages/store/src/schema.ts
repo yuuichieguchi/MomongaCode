@@ -1465,6 +1465,10 @@ const RECONCILED_CALL_IDS = `
 UPDATE events SET call_id = json_extract(payload_json, '$.callId') WHERE type = 'tool.reconciled' AND call_id IS NULL;
 `;
 
+const SUGGESTION_CHARGE_RECORDED = `
+SELECT 'charge purpose: suggestion';
+`;
+
 const SESSION_MESSAGING = `
 ALTER TABLE sessions ADD COLUMN name TEXT;
 ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
@@ -1834,5 +1838,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 61,
     name: 'keep the records of the clients of a session with their declared values, the two series of client and root run ids, the hook commands the hook host runs with the copy of the values of their event, the run-end occurrences, the held SessionStart outcomes and pending context of a session, whether its start was announced, the clients of runs and waiting messages, and whether only a person may answer an approval and the message of its answer; and record the run event type tool.permission.hooks_ended and the session event types hook.completed and notice, so that a build without this migration reads them with tolerance',
     sql: CLIENT_RECORDS_AND_HOOK_HOST,
+  },
+  {
+    version: 62,
+    name: 'record that this build writes the charge purpose suggestion, which a session writes when it asks the model for the next line the person will type after a run ends, so that a build without this migration reads it with tolerance: no table changes',
+    sql: SUGGESTION_CHARGE_RECORDED,
   },
 ];

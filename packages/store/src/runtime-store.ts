@@ -1041,6 +1041,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         ...(input.attachments === undefined || input.attachments.length === 0 ? {} : { attachments: input.attachments }),
         ...(input.peerSender === undefined ? {} : { peerSender: input.peerSender }),
         ...(shell.length === 0 ? {} : { shell }),
+        ...(input.synthetic === undefined ? {} : { synthetic: input.synthetic }),
       },
       ...(input.skill === undefined ? [] : [{ type: 'skill.activated' as const, name: input.skill.name, content: input.skill.content }]),
     ]);

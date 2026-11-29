@@ -52,6 +52,7 @@ export const contextOf = (overrides: Partial<SlashContext> = {}, backendOptions:
       storeNotify: async () => undefined,
       a11y: () => NO_A11Y,
       storedA11y: () => false,
+      promptSuggestions: () => true,
       storeA11y: async () => undefined,
       storeTui: async (name, value) => void recorded.stored.push([name, value]),
       pick: async () => undefined,

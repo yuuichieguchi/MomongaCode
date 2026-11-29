@@ -147,3 +147,25 @@ describe('the key table', () => {
     expect(DEFAULT_KEY_TABLE.actionOf(['inspector'], event)).toBe(action);
   });
 });
+
+describe('the suggestion key context', () => {
+  it('is a context of the key table', () => {
+    expect(KEY_CONTEXTS).toContain('suggestion');
+  });
+
+  it('has the row suggestion.accept bound to right and tab', () => {
+    expect(KEYS.find((row) => row.id === 'suggestion.accept')).toMatchObject({ context: 'suggestion', default: ['right', 'tab'] });
+  });
+
+  it('gives right and tab the accept action only while the suggestion context is in front of chat', () => {
+    expect(DEFAULT_KEY_TABLE.actionOf(['suggestion', 'chat', 'global'], named('right'))).toBe('suggestion.accept');
+    expect(DEFAULT_KEY_TABLE.actionOf(['suggestion', 'chat', 'global'], named('tab'))).toBe('suggestion.accept');
+    expect(DEFAULT_KEY_TABLE.actionOf(['chat', 'global'], named('right'))).toBe('editor.right');
+    expect(DEFAULT_KEY_TABLE.actionOf(['chat', 'global'], named('tab'))).toBe('prompt.queue');
+    expect(DEFAULT_KEY_TABLE.actionOf(['suggestion', 'chat', 'global'], named('left'))).toBe(DEFAULT_KEY_TABLE.actionOf(['chat', 'global'], named('left')));
+  });
+
+  it('names both keys in its hint', () => {
+    expect(DEFAULT_KEY_TABLE.hintFor('suggestion.accept')).toBe('right or tab');
+  });
+});

@@ -16,7 +16,7 @@ export type InputRow = { start: number; end: number; text: string; drawn: string
 
 export type InputLayout = { rows: readonly InputRow[]; caretRow: number; caretCol: number };
 
-const textColumns = (columns: number): number => Math.max(1, columns - BOX_CHROME_COLUMNS - FIRST_PREFIX.length - CURSOR_COLUMNS);
+export const textColumns = (columns: number): number => Math.max(1, columns - BOX_CHROME_COLUMNS - FIRST_PREFIX.length - CURSOR_COLUMNS);
 
 type DrawnCell = { index: number; drawn: string; width: number };
 
@@ -144,9 +144,21 @@ export function EditorView({ editor, columns, rows, hidden, framed }: EditorView
 
 export const CHAT_MARK = '>';
 
-export type InputBoxProps = { editor: EditorState; columns: number; rows: number | undefined; top: number; framed: boolean; mark: string; inactiveHint?: string | undefined };
+export const ghostCells = (remainder: string, columns: number, caretCol: number): string => {
+  const room = columns - caretCol;
+  let used = 0;
+  let cells = '';
+  for (const { segment, width } of segmentsOf(inertText(remainder))) {
+    if (used + width > room) break;
+    used += width;
+    cells += segment;
+  }
+  return cells;
+};
 
-export function InputBox({ editor, columns, rows, top, framed, mark, inactiveHint }: InputBoxProps) {
+export type InputBoxProps = { editor: EditorState; columns: number; rows: number | undefined; top: number; framed: boolean; mark: string; inactiveHint?: string | undefined; ghost?: string | undefined };
+
+export function InputBox({ editor, columns, rows, top, framed, mark, inactiveHint, ghost }: InputBoxProps) {
   const { setCursorPosition } = useCursor();
   const layout = layoutInput(editor.text, editor.cursor, columns);
   const visible = rows ?? layout.rows.length;
@@ -163,6 +175,7 @@ export function InputBox({ editor, columns, rows, top, framed, mark, inactiveHin
       {layout.rows.slice(first, first + visible).map((row, index) => (
         <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
           {placeholder !== undefined && first + index === 0 ? placeholder : `${first + index === 0 ? `${mark} ` : REST_PREFIX}${row.drawn}`}
+          {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns), layout.caretCol)}</Text>}
         </Text>
       ))}
     </Box>

@@ -8,7 +8,7 @@ import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
 const plain = { ctrl: false, alt: false, shift: false };
 const wheel: TerminalEvent = { type: 'mouse', kind: 'wheel', button: 'wheel-up', col: 1, row: 1, ...plain };
 
-const idle: KeyRouteFacts = { trust: false, toolView: false, overlay: undefined, welcome: false, prompt: undefined, detail: false, shellDraft: false, menuOpen: false, agentsChosen: false, fullscreen: true };
+const idle: KeyRouteFacts = { trust: false, toolView: false, overlay: undefined, welcome: false, prompt: undefined, detail: false, shellDraft: false, menuOpen: false, suggestionShown: false, agentsChosen: false, fullscreen: true };
 
 describe('one claim table orders the claims by their priority, never by the order they were made in', () => {
   const offeredIn = (order: readonly ClaimPriority[]): string[] => {
@@ -66,5 +66,21 @@ describe('the keyboard is routed by one value', () => {
     expect(chordContextsOf({ ...idle, agentsChosen: true })).toEqual(['agents', 'viewport', 'chat', 'global']);
     expect(chordContextsOf({ ...idle, menuOpen: true })).toEqual(['menu', 'viewport', 'chat', 'global']);
     expect(chordContextsOf({ ...idle, fullscreen: false })).toEqual(['chat', 'global']);
+  });
+});
+
+describe('the suggestion context', () => {
+  it('stands in front of the chat contexts of the editor only while a suggestion is shown', () => {
+    expect(chordContextsOf({ ...idle, suggestionShown: true })).toEqual(['suggestion', ...chordContextsOf(idle)]);
+    expect(chordContextsOf({ ...idle, suggestionShown: false })).toEqual(chordContextsOf(idle));
+  });
+
+  it('is never in front of a menu, an overlay, a prompt or the shell draft', () => {
+    for (const facts of [
+      { ...idle, menuOpen: true },
+      { ...idle, overlay: 'pick' as const },
+      { ...idle, prompt: 'decision' as const },
+      { ...idle, shellDraft: true },
+    ]) expect(chordContextsOf({ ...facts, suggestionShown: true })).toEqual(chordContextsOf(facts));
   });
 });

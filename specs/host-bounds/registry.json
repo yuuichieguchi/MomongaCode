@@ -175,6 +175,8 @@
     {"name":"STORE_IDENTITY_CHECK_MS","file":"packages/runtime/src/process/constants.ts","kind":"P","owner":"runtime","row":"runtime-store.md"},
     {"name":"TOOL_MARKER_SWEEP_MS","file":"packages/runtime/src/process/constants.ts","kind":"C","owner":"runtime","row":"foundation-supervisor-packaging.md"},
     {"name":"DEFAULT_LEASE_MS","file":"packages/runtime/src/process/start-runtime-process.ts","kind":"P","owner":"runtime","row":"runtime-store.md"},
+    {"name":"MESSAGE_CAP_BYTES","file":"packages/runtime/src/suggestion/request.ts","kind":"stated","owner":"runtime","row":"context.md"},
+    {"name":"TRANSCRIPT_BUDGET_BYTES","file":"packages/runtime/src/suggestion/request.ts","kind":"stated","owner":"runtime","row":"context.md"},
     {"name":"DEFAULT_APPROVAL_TTL_MS","file":"packages/runtime/src/worker/limits.ts","kind":"P","owner":"runtime","row":"runtime-store.md"},
     {"name":"DEFAULT_IDLE_POLL_MS","file":"packages/runtime/src/worker/worker.ts","kind":"C","owner":"runtime","row":"runtime-store.md"},
     {"name":"KERNEL_ARGUMENT_BYTES","file":"packages/sandbox/src/bubblewrap.ts","kind":"stated","owner":"policy-verify-sandbox","row":"linux-sandbox.md"},

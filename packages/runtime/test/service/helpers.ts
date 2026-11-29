@@ -36,6 +36,7 @@ import { fixedSandboxBindings, fixedTracers } from '@momonga/runtime';
 import { UNASKED_COMMANDS } from '../../../store/test/support/unasked.ts';
 import type { MandateRunVerification, PolicyVerification } from '../../src/process/folder-verification.ts';
 import type { GatewayStanding } from '../../src/process/supervised-gateway.ts';
+import type { SessionSlots } from '../../src/service/session-slots.ts';
 
 export const START_MS = 1_800_000_000_000;
 export const LEASE_MS = 30_000;
@@ -512,6 +513,7 @@ export type ServiceOverrides = {
   issues?: IssuePort;
   delegation?: DelegationPort;
   modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; start: string | null }>;
+  gateway?: FakeGateway;
 };
 
 export type IssuePort = Parameters<typeof runtime.createRunService>[0]['issues'];
@@ -538,6 +540,7 @@ export type RunService = {
   stopListening(): void;
   retire(current: { generation: number; version: string } | undefined): Promise<void>;
   close(): Promise<void>;
+  suggestions: SessionSlots;
 };
 
 export type ServiceEnv = Awaited<ReturnType<typeof startService>>;
@@ -679,6 +682,7 @@ export const serviceOptions = (
   files: nodeFileSystem,
   ...(overrides.onRequestEnd === undefined ? {} : { onRequestEnd: overrides.onRequestEnd }),
   ...(overrides.delegation === undefined ? {} : { delegation: overrides.delegation }),
+  ...(overrides.gateway === undefined ? {} : { gateway: overrides.gateway }),
   hooks: noHooks,
   clientReadyBoundMs: 5_000,
   generationIsLive: async () => true,
@@ -854,12 +858,12 @@ export type WorkerKit = {
   runOnce(worker: Worker): Promise<'idle' | 'yielded'>;
 };
 
-export const attachWorkerKit = (env: ServiceEnv): WorkerKit => {
+export const attachWorkerKit = (env: ServiceEnv, shared?: FakeGateway): WorkerKit => {
   const markers = path.join(env.layout.root, 'm');
   fs.mkdirSync(markers, { recursive: true, mode: 0o700 });
   const callLocks = path.join(env.layout.root, 'call-locks');
   fs.mkdirSync(callLocks, { recursive: true, mode: 0o700 });
-  const gateway = createFakeGateway(capabilitiesFor(100_000));
+  const gateway = shared ?? createFakeGateway(capabilitiesFor(100_000));
   const settings = createFakeSettings({ home: env.layout.home, project: env.layout.projectReal });
   const tracer = createFakeTracer();
   const toolbox = createFakeToolbox();

@@ -219,7 +219,11 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 ### Interactive session
 
-`momonga` with no prompt opens the interactive session, where most work happens. Type a request and press Enter; a line that starts with `/` runs a command of the session. Typing `/` lists the commands that match what you have typed, and `/help` lists every command with the keys. The commands you will use most:
+`momonga` with no prompt opens the interactive session, where most work happens. Type a request and press Enter; a line that starts with `/` runs a command of the session. Typing `/` lists the commands that match what you have typed, and `/help` lists every command with the keys.
+
+After a turn ends normally, MomongaCode asks the session's model for the line you are likely to type next and shows it as dim text in the empty input. Press Right or Tab to put it into the input, where you can edit it and send it with Enter. Typing something else hides it, and Esc on the empty input hides it until the next one. The request reuses the turn's own request, so it is one more model request per turn; `/cost --breakdown` lists it as `suggestion`. No suggestion is requested in `plan` mode, after a turn that failed or was cancelled, or on a billed server when the turn's last response reported no cache read. Turn it off with `/config suggestions off` (`tui.promptSuggestions: false`); `/keybindings` changes the keys.
+
+The commands you will use most:
 
 **Session**
 

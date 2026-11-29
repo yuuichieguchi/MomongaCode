@@ -23,7 +23,9 @@ import { registerToolResultRoutes } from './tool-result-routes.ts';
 import { registerInspectorRoutes } from './inspector-routes.ts';
 import { createSessionInspectorState } from './session-inspector-state.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
-import type { UserCommandRegistry } from './user-shell-routes.ts';
+import type { SessionSlotRegistry } from './session-slots.ts';
+import { registerSuggestionRoutes } from './suggestion-routes.ts';
+import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import {
   ApiError,
@@ -154,7 +156,9 @@ export type RunAppDeps = {
   keepAliveMs: number;
   maxBodyBytes: number;
   closeSignal: AbortSignal;
-  userCommands: UserCommandRegistry;
+  userCommands: SessionSlotRegistry;
+  suggestions: SessionSlotRegistry;
+  gateway: SuggestionGateway;
   retireSignal: AbortSignal;
   stopping: StreamNotice;
   retireFrame: () => Uint8Array | undefined;
@@ -759,6 +763,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       ...(images.length === 0 ? {} : { images }),
       ...(attachments.length === 0 ? {} : { attachments }),
       ...(terms.mandate === undefined ? {} : { mandate: terms.mandate }),
+      ...(body.synthetic === undefined ? {} : { synthetic: body.synthetic }),
       ...(clientId === undefined ? {} : { clientId }),
     };
     const result = issue !== undefined && body.issue?.once === true ? await store.createIssueRunAndEnqueue(session.id, runInput, issue.reference.url) : await store.createRunAndEnqueue(session.id, runInput);
@@ -1135,6 +1140,17 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   });
   registerMarkerRoutes(route, { markerDirectories: deps.ignorableMarkerDirectories, owners: deps.markerOwners, files: deps.files });
   registerUserShellRoutes(route, { store, userInput: deps.userInput, userCommands: deps.userCommands, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal });
+  registerSuggestionRoutes(route, {
+    store,
+    gateway: deps.gateway,
+    notifier,
+    suggestions: deps.suggestions,
+    clock: deps.clock,
+    timers: deps.timers,
+    defaults: deps.defaults,
+    maxBodyBytes: deps.maxBodyBytes,
+    closeSignal: deps.closeSignal,
+  });
   registerInputRoutes(route, { store, mcp: deps.mcp, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
 
   app.notFound(() => errorResponse(notFound('no such route')));

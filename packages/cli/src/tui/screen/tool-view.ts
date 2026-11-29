@@ -192,6 +192,7 @@ export type ToolViewHost = {
   frame: SelectFrame;
   yielded: boolean;
   window: ViewWindow | undefined;
+  opening: ToolViewOpening;
   allocation: RowAllocation;
   readStoredResult: StoredResultReader;
   reportError(error: unknown): void;
@@ -200,6 +201,16 @@ export type ToolViewHost = {
 export type ToolView = { shown: boolean; view: ReactNode; showNewest(): void; key(event: KeyEvent, keys: KeyTable): boolean; expandsAt(screenRow: number): boolean };
 
 type Opened = { callId: string; index: number; width: number; lines: () => Iterator<ViewLine>; pager: Pager; top: number };
+
+export type ToolViewOpening = { current: Opened | undefined };
+
+export const useToolViewOpening = (): ToolViewOpening => useRef<Opened | undefined>(undefined);
+
+export const toolViewShown = (opening: ToolViewOpening, store: TranscriptStore, width: number, yielded: boolean): boolean => {
+  const shown = opening.current;
+  if (shown === undefined || yielded) return false;
+  return shown.width === width || toolOf(store, shown.callId) !== undefined;
+};
 
 const toolAt = (store: TranscriptStore, index: number): ToolEntry | undefined => {
   const { entry } = store.at(index);
@@ -216,7 +227,7 @@ const findTool = (store: TranscriptStore, from: number, step: 1 | -1, wanted: (e
 
 export const useToolView = (host: ToolViewHost): ToolView => {
   const { store, terminal, timers, now } = host;
-  const opened = useRef<Opened | undefined>(undefined);
+  const opened = host.opening;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const running = store.state().runningTools.length > 0 && !host.a11y.screenReader;
 

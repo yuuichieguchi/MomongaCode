@@ -177,7 +177,7 @@ describe('readSettingsSnapshot', () => {
     ]);
     expect(snapshot.targets).toEqual(['user', 'project', 'local']);
     expect(snapshot.defaults.autoUpdates).toBe(true);
-    expect(snapshot.defaults.tui).toEqual({ theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true });
+    expect(snapshot.defaults.tui).toEqual({ theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true });
     expect(snapshot.mcpFile).toBe(mcpJsonPath(tree));
   });
 
@@ -211,7 +211,7 @@ describe('tui.screen, tui.mouse and tui.copyOnSelect', () => {
 
   it('default to fullscreen, true and true and take the value of the user file', async () => {
     const tree = makeTree();
-    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true });
+    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true });
     writeJson(userSettingsPath(tree), { tui: { screen: 'scrollback', mouse: false, copyOnSelect: false } });
     expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ screen: 'scrollback', mouse: false, copyOnSelect: false });
   });

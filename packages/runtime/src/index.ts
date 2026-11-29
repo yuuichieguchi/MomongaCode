@@ -38,6 +38,8 @@ export type {
   AppendedRule,
   Clock,
   GatewayCallOptions,
+  KeylessCallOptions,
+  KeylessStreamPort,
   GatewayPort,
   GovernancePort,
   GovernanceSet,

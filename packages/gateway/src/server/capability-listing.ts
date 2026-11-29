@@ -45,6 +45,7 @@ const memberEntryOf = (target: TargetRuntime, capabilities: ListedCapabilities<C
   upstream: target.model,
   ...(target.plan === undefined ? {} : { plan: target.plan }),
   ...(target.keyGroup === undefined ? {} : { key: { group: target.keyGroup } }),
+  sampling: target.adapter.sampling,
   capabilities,
 });
 

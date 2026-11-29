@@ -6,7 +6,7 @@ import { SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS, useZ3 } from '../harness.ts';
 import { ALLOCATION_REGIONS, SCREEN_CONSTANTS, allocateWith, inputRowsCapOf, menuRowsCapOf, proofOps, subagentRowsCapOf } from './screen-model.ts';
 import type { Allocation, Requests } from './screen-model.ts';
 
-const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'lines'] as const;
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines'] as const;
 
 const requestsOf = (arith: ProofArith, prefix: string): Requests<ProofInt> => {
   const entries = REQUEST_NAMES.map((name) => {
@@ -49,6 +49,7 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
           allocation.waiting.le(requests.waiting),
           allocation.subagents.le(arith.min(requests.subagents, subagentRowsCapOf(ops, height))),
           allocation.footer.le(requests.footerSecond.add(SCREEN_CONSTANTS.FOOTER_ROWS)),
+          allocation.suggestionHint.le(requests.suggestionHint),
           allocation.lines.le(requests.lines),
           allocation.menu.le(requests.invitation.add(arith.min(requests.menu, menuRowsCapOf(ops, height)))),
           allocation.input.le(reservedInput.add(arith.max(ctx.Int.val(0), arith.min(requests.inputRows, inputRowsCapOf(ops, height)).sub(1)))),
@@ -69,12 +70,12 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
         const height = heightOf(arith);
         const requests = requestsOf(arith, '');
         const changed = requestsOf(arith, 'changed-');
-        for (const name of ['inputRows', 'subagents', 'footerSecond'] as const) arith.given(changed[name].eq(requests[name]));
+        for (const name of ['inputRows', 'subagents', 'footerSecond', 'suggestionHint'] as const) arith.given(changed[name].eq(requests[name]));
         const panel = withPanel ? arith.int('panel') : undefined;
         if (panel !== undefined) arith.given(panel.ge(0));
         const before = allocateWith(ops, height, requests, panel);
         const after = allocateWith(ops, height, changed, panel);
-        const goal = ctx.And(before.input.eq(after.input), before.footer.eq(after.footer), before.subagents.eq(after.subagents));
+        const goal = ctx.And(before.input.eq(after.input), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
         expect(await prove(arith, goal)).toEqual({ status: 'proved' });
       },
       SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS,

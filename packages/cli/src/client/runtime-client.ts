@@ -57,6 +57,7 @@ import {
   checkRunEvent,
   checkSession,
   checkSkills,
+  checkSuggestion,
   checkSkillsInspect,
   checkTrace,
   checkToolResultPage,
@@ -152,6 +153,7 @@ export type CreateRunOptions = {
   attachMentions?: boolean;
   mandate?: Mandate;
   issue?: string;
+  synthetic?: 'command_prompt';
 };
 
 export type UserShellEnd = { kind: 'refused'; reason: string } | { kind: 'exit'; record: UserShellRecord };
@@ -235,6 +237,7 @@ export type RuntimeClient = {
   lastReflection(project: string): Promise<ReflectionJobView | null>;
   runReflection(runId: string): Promise<RunReflectionView>;
   runAnsweredBy(runId: string): Promise<RunAnsweredByView>;
+  suggestion(sessionId: string, runId: string, signal: AbortSignal): Promise<string | null>;
   memory(id: string): Promise<MemoryView>;
   addMemory(request: AddMemoryRequest): Promise<MemoryView>;
   editMemory(id: string, request: EditMemoryRequest): Promise<MemoryView>;
@@ -305,6 +308,7 @@ export const createRunBody = (input: string, options: CreateRunOptions = {}): Re
   ...(options.attachMentions === true ? { attachMentions: true } : {}),
   ...(options.mandate === undefined ? {} : { mandate: options.mandate }),
   ...(options.issue === undefined ? {} : { issue: { url: options.issue } }),
+  ...(options.synthetic === undefined ? {} : { synthetic: options.synthetic }),
 });
 
 const parsed = (text: string, description: string): unknown => {
@@ -402,7 +406,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     method: string,
     path: string,
     expected: readonly number[],
-    init: { body?: unknown; headers?: Record<string, string>; raw?: true } = {},
+    init: { body?: unknown; headers?: Record<string, string>; raw?: true; signal?: AbortSignal } = {},
   ): Promise<{ response: UdsResponse; body: unknown }> => {
     const description = `${method} ${path}`;
     const headers: Record<string, string> = { ...(await personHeaders()), ...(init.body === undefined ? {} : JSON_HEADERS), ...init.headers };
@@ -422,6 +426,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
             path,
             headers,
             ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+            ...(init.signal === undefined ? {} : { signal: init.signal }),
           });
         } catch (error) {
           if (!restored && options.restoreConnection !== undefined && daemonAbsentCodeOf(error) !== undefined) {
@@ -783,6 +788,12 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     const path = `/v1/runs/${pathSegment(runId)}/answered-by`;
     const { body } = await send('GET', path, [200]);
     return checkRunAnsweredBy(body, `GET ${path}`);
+  };
+
+  const suggestion = async (sessionId: string, runId: string, signal: AbortSignal): Promise<string | null> => {
+    const path = `/v1/sessions/${pathSegment(sessionId)}/suggestion`;
+    const { body } = await send('POST', path, [200], { body: { runId }, signal });
+    return checkSuggestion(body, `POST ${path}`).suggestion;
   };
 
   const runReflection = async (runId: string): Promise<RunReflectionView> => {
@@ -1165,6 +1176,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     lastReflection,
     runReflection,
     runAnsweredBy,
+    suggestion,
     memory,
     addMemory,
     editMemory,

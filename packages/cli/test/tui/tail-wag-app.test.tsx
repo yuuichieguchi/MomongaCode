@@ -46,7 +46,7 @@ const watched = (base?: ScreenTimers): Watched => {
 };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
   save: async () => undefined,
 });
 

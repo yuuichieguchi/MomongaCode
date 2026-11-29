@@ -52,7 +52,9 @@ export type E2eCaseFile =
   | 'policy-fingerprint.test.ts'
   | 'sandbox-off-dialog.test.ts'
   | 'trace-content.test.ts'
-  | 'user-input-daemon.test.ts';
+  | 'user-input-daemon.test.ts'
+  | 'prompt-prefix.test.ts'
+  | 'prompt-suggestions.test.ts';
 
 export const E2E_CASES = [
   { id: 'b1-join', file: 'b1-model-call.test.ts', title: 'b1 join: restarted runtime joins the in-flight upstream call', needsBash: false },
@@ -69,6 +71,16 @@ export const E2E_CASES = [
   { id: 'c3', file: 'c-cancel.test.ts', title: 'c3: cancel of a queued run', needsBash: false },
   { id: 'mt1', file: 'multi-turn.test.ts', title: 'mt1: two sequential runs share the conversation', needsBash: false },
   { id: 'mt1b', file: 'multi-turn.test.ts', title: 'mt1b: the same upstream call id in two runs reaches the model as two different ids', needsBash: false },
+  { id: 'suggestion-hidden-body', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: after a completed TUI turn the next upstream request is the suggestion request, the instruction and one transcript of the person message and the reply, with no tools', needsBash: false },
+  { id: 'suggestion-cost', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: momonga cost --breakdown lists one suggestion call and the footer tokens stay those of the run', needsBash: false },
+  { id: 'suggestion-single-slot', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: with one slot the next run reaches the upstream while the suggestion reply is held, and the held call is closed', needsBash: false },
+  { id: 'suggestion-headless', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: a headless -p run sends no suggestion request', needsBash: false },
+  { id: 'suggestion-acp', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: an ACP prompt sends no suggestion request', needsBash: false },
+  { id: 'suggestion-pty-accept', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: the ghost appears after the turn, tab puts it into the input and enter sends it as the next message', needsBash: false },
+  { id: 'suggestion-pty-none', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: a NONE reply shows nothing', needsBash: false },
+  { id: 'suggestion-billing-guard', file: 'prompt-suggestions.test.ts', title: 'prompt suggestions: on a metered server a suggestion is asked for after every ended run, whether or not the response reported a cache read', needsBash: false },
+  { id: 'prompt-prefix-text', file: 'prompt-prefix.test.ts', title: 'prompt prefix: the first request of the next run starts with the whole last request of a run that answered in one text step', needsBash: false },
+  { id: 'prompt-prefix-tool', file: 'prompt-prefix.test.ts', title: 'prompt prefix: the first request of the next run starts with the whole last request of a run that called one tool', needsBash: false },
   { id: 'mt2-join', file: 'multi-turn.test.ts', title: 'mt2 join: runtime killed during the first model call of an inheriting run', needsBash: false },
   { id: 'mt2-replay', file: 'multi-turn.test.ts', title: 'mt2 replay: the inheriting run response arrived while the runtime was down', needsBash: false },
   { id: 'mt3', file: 'multi-turn.test.ts', title: 'mt3: a cancelled predecessor with partial text is inherited with a merged marker', needsBash: false },

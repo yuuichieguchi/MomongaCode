@@ -104,6 +104,7 @@ export const createPolishCommand = (checkFile?: PolishFileCheck): SlashCommand =
           target: { kind: 'file', path: parsed.filePath },
           ...(parsed.audience === undefined ? {} : { audience: parsed.audience }),
         }),
+        { synthetic: 'command_prompt' },
       );
       return;
     }
@@ -119,6 +120,7 @@ export const createPolishCommand = (checkFile?: PolishFileCheck): SlashCommand =
         target: { kind: 'answer', text: last },
         ...(parsed.audience === undefined ? {} : { audience: parsed.audience }),
       }),
+      { synthetic: 'command_prompt' },
     );
   },
 });

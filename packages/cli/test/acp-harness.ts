@@ -231,6 +231,7 @@ export const fakeRuntime = (): FakeRuntime => {
     modeChanged: undefined,
     modelChanged: undefined,
     health: unexpected('health'),
+    suggestion: unexpected('suggestion'),
     view: () => {
       record('view');
       return runtime;

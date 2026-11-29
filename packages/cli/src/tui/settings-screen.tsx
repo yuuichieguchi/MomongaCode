@@ -101,6 +101,7 @@ export const SETTING_ROWS: Readonly<Record<string, SettingPresentation>> = {
   'tui.reducedMotion': { label: 'Reduced motion', section: 'Display' },
   'tui.notify': { label: 'Notify when a run ends or needs you', section: 'Display' },
   'tui.attachFileMentions': { label: 'Attach @files when sending', section: 'Display' },
+  'tui.promptSuggestions': { label: 'Prompt suggestions', section: 'Display' },
   'context.adaptiveBudget': { label: 'Adaptive budget', section: 'Context' },
   'context.autoCompact': { label: 'Automatic compaction', section: 'Context' },
   'context.compactAt': { label: 'Start compaction at (% of the room above the fixed prefix)', section: 'Context' },

@@ -7,6 +7,7 @@ import { createFakeClock, createFakeTimers, createTempDir } from '@momonga/testk
 import type { FakeClock, FakeTimers } from '@momonga/testkit';
 import { GatewayRequestError, createGatewayClient } from '../../src/gateway-client.ts';
 import { fixedSocket } from '@momonga/foundation';
+import { SAMPLING_FIELDS } from '@momonga/protocol';
 
 export const START_MS = 1_800_000_000_000;
 export const CLIENT_VERSION = '7.7.7';
@@ -184,6 +185,7 @@ export const listedMember = (model: string, capabilities: unknown, counter: unkn
   answers: 'model',
   upstream: model,
   capabilities,
+  sampling: { renders: SAMPLING_FIELDS },
 });
 
 export const listedEntry = (id: string, capabilities: unknown, chain: readonly unknown[] = [listedMember(id, capabilities)]): Record<string, unknown> => ({

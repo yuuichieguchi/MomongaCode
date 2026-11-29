@@ -22,7 +22,7 @@ const namedKey = (name: 'enter' | 'escape' | 'tab' | 'backspace' | 'up'): Termin
 const mouseClick: TerminalEvent = { type: 'mouse', kind: 'press', button: 'left', row: 2, col: 4, ...plain };
 
 const settings = (): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true } satisfies ResolvedTuiSettings,
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true } satisfies ResolvedTuiSettings,
   save: async () => undefined,
 });
 

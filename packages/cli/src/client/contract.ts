@@ -72,6 +72,7 @@ export const checkTraceContent = reportGuard<TraceContentPage>('TraceContentPage
 export const checkCostReport = guard<CostReportView>(RUN_API_SCHEMAS.CostReport);
 export const checkRunAnsweredBy = guard<RunAnsweredByView>(RUN_API_SCHEMAS.RunAnsweredBy);
 export const checkRunReflection = guard<RunReflectionView>(RUN_API_SCHEMAS.RunReflection);
+export const checkSuggestion = guard<{ suggestion: string | null }>(RUN_API_SCHEMAS.SuggestionResponse);
 export const checkCostBreakdown = guard<CostBreakdownView>(RUN_API_SCHEMAS.CostBreakdown);
 export const checkGuidelines = guard<GuidelinesResponse>(RUN_API_SCHEMAS.GuidelinesResponse);
 export const checkGuideline = guard<GuidelineResponse>(RUN_API_SCHEMAS.GuidelineResponse);

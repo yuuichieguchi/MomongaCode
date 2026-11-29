@@ -27,7 +27,7 @@ const SCREEN = { columns: 100, rows: 30, screen: 'scrollback' as const };
 const REFUSED = '/work/project/.momonga/settings.json: Unexpected end of JSON input';
 
 const settings = (given: Partial<ResolvedTuiSettings> = {}): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'scrollback', mouse: true, copyOnSelect: true, attachFileMentions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'scrollback', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
   save: async () => undefined,
 });
 

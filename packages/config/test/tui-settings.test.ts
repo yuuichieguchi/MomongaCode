@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_THEMES, loadSettings, loadUserSettings, writeTuiSetting } from '@momonga/config';
-import { makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
+import { localSettingsPath, makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
 import { testKernelLock } from '@momonga/testkit';
 const UNABORTED = { lock: testKernelLock(), signal: new AbortController().signal };
 
@@ -12,7 +12,7 @@ const userTui = async (tui: Record<string, unknown> | undefined) => {
   return (await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui;
 };
 
-const A11Y_OFF = { screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true };
+const A11Y_OFF = { screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true };
 
 describe('tui.theme and tui.notify', () => {
   it('name the five sets and the three notification values', () => {
@@ -26,7 +26,7 @@ describe('tui.theme and tui.notify', () => {
 
   it('are described by the settings schema under one tui object', () => {
     const tui = SETTINGS_SCHEMA.properties['tui'] as { properties: Record<string, unknown> };
-    expect(Object.keys(tui.properties).sort()).toEqual(['attachFileMentions', 'copyOnSelect', 'mouse', 'notify', 'reducedMotion', 'screen', 'screenReader', 'theme']);
+    expect(Object.keys(tui.properties).sort()).toEqual(['attachFileMentions', 'copyOnSelect', 'mouse', 'notify', 'promptSuggestions', 'reducedMotion', 'screen', 'screenReader', 'theme']);
   });
 
   it.each(TUI_THEMES)('accepts the theme %s', async (theme) => {
@@ -140,5 +140,51 @@ describe('tui.attachFileMentions', () => {
     const tree = makeTree();
     await writeTuiSetting(tree.home, userSettingsPath(tree), 'attachFileMentions', false, UNABORTED);
     expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.attachFileMentions).toBe(false);
+  });
+});
+
+describe('tui.promptSuggestions', () => {
+  const layered = async (layers: { user?: unknown; project?: unknown; local?: unknown }) => {
+    const tree = makeTree();
+    if (layers.user !== undefined) writeJson(userSettingsPath(tree), { tui: { promptSuggestions: layers.user } });
+    if (layers.project !== undefined) writeJson(projectSettingsPath(tree), { tui: { promptSuggestions: layers.project } });
+    if (layers.local !== undefined) writeJson(localSettingsPath(tree), { tui: { promptSuggestions: layers.local } });
+    const { settings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    return settings.tui.promptSuggestions;
+  };
+
+  it('is on by default', async () => {
+    expect((await userTui(undefined)).promptSuggestions).toBe(true);
+    expect(await layered({})).toBe(true);
+  });
+
+  it('is a boolean with default true in the settings schema', () => {
+    const tui = SETTINGS_SCHEMA.properties['tui'] as { properties: Record<string, unknown> };
+    expect(tui.properties['promptSuggestions']).toEqual({ type: 'boolean', default: true });
+  });
+
+  it('can be switched off in the user layer', async () => {
+    expect(await layered({ user: false })).toBe(false);
+  });
+
+  it('can be switched off in the project layer over the user layer', async () => {
+    expect(await layered({ user: true, project: false })).toBe(false);
+  });
+
+  it('can be switched in the local layer over the project layer', async () => {
+    expect(await layered({ project: false, local: true })).toBe(true);
+    expect(await layered({ user: true, project: true, local: false })).toBe(false);
+  });
+
+  it('refuses a value that is not a boolean', async () => {
+    const tree = makeTree();
+    writeJson(userSettingsPath(tree), { tui: { promptSuggestions: 'on' } });
+    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/promptSuggestions');
+  });
+
+  it('is written by the settings writer', async () => {
+    const tree = makeTree();
+    await writeTuiSetting(tree.home, userSettingsPath(tree), 'promptSuggestions', false, UNABORTED);
+    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.promptSuggestions).toBe(false);
   });
 });

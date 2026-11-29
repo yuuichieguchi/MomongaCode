@@ -45,6 +45,7 @@ const unusedDisplay: SlashContext['display'] = {
   storeNotify: async () => undefined,
   a11y: () => NO_A11Y,
   storedA11y: () => false,
+  promptSuggestions: () => true,
   storeA11y: async () => undefined,
   storeTui: async () => undefined,
   pick: async () => undefined,

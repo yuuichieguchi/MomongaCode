@@ -62,6 +62,7 @@ const feedbackFor = (failures: readonly Checked[], unchecked: readonly PinnedCon
     ...failures.map(describeFailure),
     ...unchecked.map((condition) => `- ${condition.command}: failed on the current workspace`),
   ].join('\n'),
+  synthetic: 'completion_feedback',
 });
 
 const reapStaleCheck = async (ctx: ClaimContext, marker: string): Promise<void> => {

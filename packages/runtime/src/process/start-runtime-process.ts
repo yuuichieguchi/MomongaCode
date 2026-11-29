@@ -146,6 +146,7 @@ import { createNetworkDerivation } from './network-derivation.ts';
 import { createToolRuntime, observerStoreRoot } from './tool-runtime.ts';
 
 const USER_COMMANDS_STRAGGLER = 'user-commands';
+const SUGGESTIONS_STRAGGLER = 'suggestions';
 import type { ToolRuntime, ToolRuntimeOptions } from './tool-runtime.ts';
 
 export type StartRuntimeProcessOptions = {
@@ -314,11 +315,15 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       handle = timers.setTimeout(resolve, RUNTIME_ABORT_BUDGET_MS);
     });
     try {
-      await Promise.race([Promise.all([...aborts, ...(service === undefined ? [] : [service.userCommands.abortAll('shutdown')])]), budget]);
+      await Promise.race([Promise.all([...aborts, ...(service === undefined ? [] : [service.userCommands.abortAll('shutdown'), service.suggestions.abortAll('shutdown')])]), budget]);
     } finally {
       timers.clearTimeout(handle);
     }
-    const stragglers = [...unsettled, ...(service !== undefined && service.userCommands.inFlight() > 0 ? [USER_COMMANDS_STRAGGLER] : [])];
+    const stragglers = [
+      ...unsettled,
+      ...(service !== undefined && service.userCommands.inFlight() > 0 ? [USER_COMMANDS_STRAGGLER] : []),
+      ...(service !== undefined && service.suggestions.inFlight() > 0 ? [SUGGESTIONS_STRAGGLER] : []),
+    ];
     if (stragglers.length > 0) logger.warn('abort.stragglers', { count: stragglers.length, ids: stragglers });
     return stragglers;
   };
@@ -330,7 +335,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     });
     try {
       return await Promise.race([
-        Promise.allSettled([...workers.map(({ worker }) => worker.stop()), ...(service === undefined ? [] : [service.userCommands.ended()])]).then(() => 'drained' as const),
+        Promise.allSettled([...workers.map(({ worker }) => worker.stop()), ...(service === undefined ? [] : [service.userCommands.ended(), service.suggestions.ended()])]).then(() => 'drained' as const),
         expired,
         abortRequested.then(() => 'abort' as const),
       ]);
@@ -803,6 +808,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         redactor,
         inspectorState,
         sessionMessaging,
+        gateway: gatewayClient,
         home: canonicalHome,
         lock: kernelLock,
         version,
@@ -1225,7 +1231,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       let announcedRetiring = false;
       const checkRetireExit = (): void => {
         if (phase !== 'running' || lifecycle !== undefined || rolePort.current() !== 'retiring') return;
-        if (stepsInFlight() > 0 || toolRuntime.jobs.liveCount() > 0 || toolRuntime.mcpAdmin.pendingAuthorizations() > 0 || requireService().openRequests() > 0 || requireService().userCommands.inFlight() > 0) return;
+        if (stepsInFlight() > 0 || toolRuntime.jobs.liveCount() > 0 || toolRuntime.mcpAdmin.pendingAuthorizations() > 0 || requireService().openRequests() > 0 || requireService().userCommands.inFlight() > 0 || requireService().suggestions.inFlight() > 0) return;
         requireService().stopListening();
         logger.info('generation.retired', { data: { generation: options.generation } });
         lifecycle = retire(sharedPaths);

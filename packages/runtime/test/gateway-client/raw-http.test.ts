@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { createFakeTimers, waitFor } from '@momonga/testkit';
+import { SAMPLING_FIELDS } from '@momonga/protocol';
 import { dispositionOf } from '../../src/worker/gateway-policy.ts';
 import {
   LISTED_PROVIDER,
@@ -129,7 +130,7 @@ describe('gateway client request headers', () => {
       {
         ...listedView(MAIN),
         capabilities: { contextWindow: 8192 },
-        chain: [{ model: MAIN, counter: 'c'.repeat(64), adapter: 'chat-completions', answers: 'model', upstream: MAIN, capabilities: { contextWindow: 8192 }, billing: 'metered' }],
+        chain: [{ model: MAIN, counter: 'c'.repeat(64), adapter: 'chat-completions', answers: 'model', upstream: MAIN, capabilities: { contextWindow: 8192 }, sampling: { renders: SAMPLING_FIELDS }, billing: 'metered' }],
       },
     ]);
     expect(await client.health()).toMatchObject({ version: '1.0.0', state: 'running' });
@@ -183,8 +184,8 @@ describe('gateway client request headers', () => {
       id: SMALL,
       capabilities: { contextWindow: 2000 },
       chain: [
-        { model: SMALL, counter: '2'.repeat(64), capabilities: { contextWindow: 2000 }, billed: { billing: 'metered', upstream: SMALL } },
-        { model: MAIN, counter: '1'.repeat(64), capabilities: { contextWindow: 8192 }, billed: { billing: 'metered', upstream: MAIN } },
+        { model: SMALL, counter: '2'.repeat(64), capabilities: { contextWindow: 2000 }, sampling: { renders: SAMPLING_FIELDS }, billed: { billing: 'metered', upstream: SMALL } },
+        { model: MAIN, counter: '1'.repeat(64), capabilities: { contextWindow: 8192 }, sampling: { renders: SAMPLING_FIELDS }, billed: { billing: 'metered', upstream: MAIN } },
       ],
       targets: {
         [SMALL]: { adapter: 'chat-completions', model: SMALL, answers: 'model' },

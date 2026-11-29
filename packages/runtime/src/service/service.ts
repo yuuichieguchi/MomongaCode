@@ -22,8 +22,9 @@ import { startClientSweeper } from './client-sweeper.ts';
 import { startHookHost } from './hook-host.ts';
 import type { HookHost, HookHostOptions, HostRecord, WakeAdmission, WakeInput } from './hook-host.ts';
 import type { IssuePort } from './issues.ts';
-import { createUserCommands } from './user-shell-routes.ts';
-import type { UserCommands } from './user-shell-routes.ts';
+import { createSessionSlots } from './session-slots.ts';
+import type { SessionSlots } from './session-slots.ts';
+import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { ModelListing, RunAppDeps, RunLimitDefaults, SessionCreateSettings } from './app.ts';
 import type { DelegationPort } from './delegation.ts';
 import type { McpAdminPort } from './input-routes.ts';
@@ -77,6 +78,7 @@ export type RunServiceOptions = {
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   sessionMessaging?: SessionMessagingService;
   userInput: UserInputPort;
+  gateway: SuggestionGateway;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
   skillFiles: SkillFileSystem;
@@ -115,7 +117,8 @@ export type RunService = {
   beginDraining(): void;
   applyRole(): void;
   openRequests(): number;
-  userCommands: UserCommands;
+  userCommands: SessionSlots;
+  suggestions: SessionSlots;
   stopListening(): void;
   retire(current: DaemonCurrentFrame | undefined): Promise<void>;
   close(): Promise<void>;
@@ -174,7 +177,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     else onError(error);
   };
   const closeController = new AbortController();
-  const userCommands = createUserCommands();
+  const userCommands = createSessionSlots();
+  const suggestions = createSessionSlots();
   const retireController = new AbortController();
   let retireFrame: Uint8Array | undefined;
   let draining = false;
@@ -222,6 +226,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     maxBodyBytes: options.maxBodyBytes ?? TWO_MIB,
     closeSignal: closeController.signal,
     userCommands,
+    suggestions,
+    gateway: options.gateway,
     retireSignal: retireController.signal,
     retireFrame: () => retireFrame,
     stopping: { signal: drainController.signal, frame: STOPPING_FRAME },
@@ -410,6 +416,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     applyRole,
     openRequests: () => openRequests,
     userCommands,
+    suggestions,
     stopListening: () => {
       if (server.listening) server.close();
       server.closeIdleConnections();

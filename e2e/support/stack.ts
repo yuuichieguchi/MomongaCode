@@ -131,6 +131,7 @@ export const baseSettings = (home: E2eHome, sandbox: StackSandbox): Record<strin
   }),
   sandbox,
   tools: { ripgrep: RIPGREP_OF_A_JS_BUNDLE_THAT_EMBEDS_NONE() },
+  tui: { promptSuggestions: false },
 });
 
 const modelsOf = (settings: Readonly<Record<string, unknown>>): StackModels => settings['models'] as StackModels;

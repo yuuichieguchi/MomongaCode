@@ -15,7 +15,7 @@ describe('the model list of a model the gateway is measuring', () => {
       billing: 'local',
       capabilities: measuring,
       state: 'available',
-      chain: [{ model: 'apple/system', counter: '1'.repeat(64), billing: 'local', adapter: 'managed', answers: 'model', upstream: 'system', capabilities: measuring }],
+      chain: [{ model: 'apple/system', counter: '1'.repeat(64), billing: 'local', adapter: 'managed', answers: 'model', upstream: 'system', capabilities: measuring, sampling: { renders: [] } }],
     };
     const listing: MomongaModelList = { object: 'list', data: [entry], start: 'apple/system', roles: {} };
 

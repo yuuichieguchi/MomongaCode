@@ -2,6 +2,7 @@ import { GENERATION_RETIRED_CODE, JsonDepthError, createUdsClient, SSE_EVENT_MAX
 import type { SocketResolver, UdsClient, UdsResponse } from '@momonga/foundation';
 import {
   MODEL_NAMINGS,
+  SAMPLING_FIELDS,
   isReasoningEffort,
   COMPACTION_RESULT_EVENT,
   DEFERRED_HEADER,
@@ -22,7 +23,9 @@ import {
   planAccountRefOf,
 } from '@momonga/protocol';
 import type {
+  AdapterSampling,
   Measuring,
+  SamplingField,
   ReasoningEffort,
   BilledCallsCursorView,
   BilledCallsPageView,
@@ -47,7 +50,7 @@ import type {
 } from '@momonga/protocol';
 import { spanRecordOfView } from '@momonga/observability';
 import type { SpanRecord } from '@momonga/observability';
-import type { Clock, GatewayCallOptions, GatewayPort, TargetFacts } from './ports.ts';
+import type { Clock, GatewayCallOptions, GatewayPort, KeylessCallOptions, TargetFacts } from './ports.ts';
 import { systemTimers } from './service/timers.ts';
 import type { ServiceTimers } from './service/timers.ts';
 
@@ -120,13 +123,13 @@ export type GatewayClientOptions = {
 
 export type ChainMemberBilling = { billing: string; provider?: string; upstream: string };
 
-export type ListedChainMember = { model: string; counter: string; adapter: string; answers: TargetAnswers; upstream: string; capabilities: Record<string, unknown>; billing?: string; provider?: string };
+export type ListedChainMember = { model: string; counter: string; adapter: string; answers: TargetAnswers; upstream: string; capabilities: Record<string, unknown>; sampling: AdapterSampling; billing?: string; provider?: string };
 
 export type ListedGatewayModel = ModelView & { id: string; capabilities: Record<string, unknown>; chain: ListedChainMember[]; effort?: ReasoningEffort };
 
 export type GatewayListing = { models: ListedGatewayModel[]; views: ModelViews; start: string | null; roles: MomongaModelRoles };
 
-export type GatewayChainMember = { model: string; counter: string; capabilities: Capabilities; billed?: ChainMemberBilling };
+export type GatewayChainMember = { model: string; counter: string; capabilities: Capabilities; sampling: AdapterSampling; billed?: ChainMemberBilling };
 
 export type GatewayModel = {
   id: string;
@@ -138,7 +141,8 @@ export type GatewayModel = {
   effort?: ReasoningEffort;
 };
 
-export type GatewayClient = GatewayPort & {
+export type GatewayClient = Omit<GatewayPort, 'stream'> & {
+  stream(body: CreateResponseBody, options: GatewayCallOptions | KeylessCallOptions): AsyncIterable<StreamEvent>;
   models(): Promise<ListedGatewayModel[]>;
   health(): Promise<GatewayHealth>;
   billedCalls(runIds: readonly string[], cursor: BilledCallsCursorView, limit: number, includeRunless: boolean, signal: AbortSignal): Promise<BilledCallsPageView>;
@@ -275,7 +279,20 @@ const MODEL_ROLE_NAMES = ['compaction', 'reflection', 'analysis', 'subagent'] as
 
 const isAnswers = (value: unknown): value is TargetAnswers => (TARGET_ANSWERS as readonly unknown[]).includes(value);
 
+const isSamplingField = (value: unknown): value is SamplingField => (SAMPLING_FIELDS as readonly unknown[]).includes(value);
+
+const isSamplingFields = (value: unknown): value is readonly SamplingField[] => Array.isArray(value) && value.every(isSamplingField);
+
+const adapterSamplingOf = (value: unknown): AdapterSampling | undefined => {
+  if (!isRecord(value) || !isSamplingFields(value['renders'])) return undefined;
+  const bound = value['bound'];
+  if (bound === undefined) return { renders: value['renders'] };
+  if (!isRecord(bound) || typeof bound['label'] !== 'string' || !isSamplingFields(bound['accepts'])) return undefined;
+  return { renders: value['renders'], bound: { label: bound['label'], accepts: bound['accepts'] } };
+};
+
 const listedMemberOf = (member: unknown): ListedChainMember => {
+  const sampling = adapterSamplingOf(isRecord(member) ? member['sampling'] : undefined);
   if (
     !isRecord(member) ||
     typeof member['model'] !== 'string' ||
@@ -283,7 +300,8 @@ const listedMemberOf = (member: unknown): ListedChainMember => {
     typeof member['adapter'] !== 'string' ||
     typeof member['upstream'] !== 'string' ||
     !isAnswers(member['answers']) ||
-    !isRecord(member['capabilities'])
+    !isRecord(member['capabilities']) ||
+    sampling === undefined
   ) {
     throw invalidResponse('the model list holds an entry without its chain members and their counters');
   }
@@ -294,6 +312,7 @@ const listedMemberOf = (member: unknown): ListedChainMember => {
     answers: member['answers'],
     upstream: member['upstream'],
     capabilities: member['capabilities'],
+    sampling,
     ...(typeof member['billing'] === 'string' ? { billing: member['billing'] } : {}),
     ...(typeof member['provider'] === 'string' ? { provider: member['provider'] } : {}),
   };
@@ -402,6 +421,7 @@ export const gatewayModelIn = (listing: GatewayListing, model: string): GatewayM
         model: member.model,
         counter: member.counter,
         capabilities: member.capabilities as Capabilities,
+        sampling: member.sampling,
         ...(member.billing === undefined ? {} : { billed: { billing: member.billing, upstream: member.upstream, ...(member.provider === undefined ? {} : { provider: member.provider }) } }),
       })),
     targets: Object.fromEntries(found.chain.map((member) => [member.model, { adapter: member.adapter, model: member.upstream, answers: member.answers }])),
@@ -482,8 +502,8 @@ export const createGatewayClient = (options: GatewayClientOptions): GatewayClien
     });
   };
 
-  const callHeaders = (call: { idempotencyKey: string; deadlineAt: number; traceparent?: string; runId?: string; sessionId?: string; role?: HeaderRole }): Record<string, string> => ({
-    'idempotency-key': sfString(call.idempotencyKey),
+  const callHeaders = (call: { idempotencyKey?: string; deadlineAt: number; traceparent?: string; runId?: string; sessionId?: string; role?: HeaderRole }): Record<string, string> => ({
+    ...(call.idempotencyKey === undefined ? {} : { 'idempotency-key': sfString(call.idempotencyKey) }),
     'momonga-deadline-ms': String(Math.max(1, call.deadlineAt - clock.now())),
     ...(call.traceparent === undefined ? {} : { traceparent: call.traceparent }),
     ...(call.runId === undefined ? {} : { [RUN_ID_HEADER]: call.runId }),
@@ -556,7 +576,7 @@ export const createGatewayClient = (options: GatewayClientOptions): GatewayClien
     return resource;
   };
 
-  async function* stream(body: CreateResponseBody, call: GatewayCallOptions): AsyncGenerator<StreamEvent> {
+  async function* stream(body: CreateResponseBody, call: GatewayCallOptions | KeylessCallOptions): AsyncGenerator<StreamEvent> {
     call.signal.throwIfAborted();
     assertDeadlineOpen(call.deadlineAt);
     const guard = createGuard(call.signal);

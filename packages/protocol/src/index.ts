@@ -519,6 +519,7 @@ export type {
   SkillsResponse,
 } from './run-api.ts';
 export { assistantTextOf, jsonReplyOf } from './assistant-text.ts';
+export { SUGGESTION_INSTRUCTION, suggestionLineOf } from './suggestion.ts';
 export { jsonReplyPathFor } from './json-reply-path.ts';
 export { BUDGET_CAUSES, BUDGET_DIMENSIONS, BUDGET_EXCEEDED_CODE, QUOTE_ROUTE, fitsCostCeiling, tokenPriceOfQuote, worstCaseUnits, HELD_OUTCOMES, MAX_COST_USD, NANO_PER_USD, PRICE_UNITS_PER_NANO, admitRequest, composeBudget, nanoOfAmount, nanoOfCost, isLegacyPrecisionCost, unitsOfCost, nanoOfDecimal, nanoOfUnits, usdOfNano } from './budget.ts';
 export type { Admission, AdmissionAsk, CallFootprint, BudgetCause, BudgetDimension, BudgetExhausted, ComposedBudget, HeldCallView, HeldOutcome, ModelQuote, RequestBudget, RunUsage, TokenPrice, TreeSpend } from './budget.ts';
@@ -1075,3 +1076,5 @@ export type {
   VigilRequireBeforeCondition,
   VigilTraceCondition,
 } from './skill-policy.ts';
+export { carriesSampling, samplingRefusalOf } from './sampling-refusal.ts';
+export type { SamplingRefusal, SamplingRequest } from './sampling-refusal.ts';

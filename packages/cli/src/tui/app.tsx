@@ -37,6 +37,8 @@ import { createReplayQueue } from './replay.ts';
 import type { ReplayQueue } from './replay.ts';
 import { applyAction, emptyEditor, enterOf, expandedText, heldMessageOf, insertPaste, insertSpan, insertText, isEditorAction, placeCaret, placeMessages, placeText, pushHistory, withHistory } from './editor.ts';
 import type { HeldMessage } from './editor.ts';
+import { acceptOf, ghostOf, suggestionAskOf } from './suggestion.ts';
+import type { SuggestionRunEnd } from './suggestion.ts';
 import { hasMentionToken, imageSpanLabel, NO_CLIPBOARD_PROGRAM_HINT, NO_IMAGE_INPUT_HINT, useAtMenu } from './attach.ts';
 import type { AtAct } from './attach.ts';
 import { leftShell, SHELL_MARK, shellCommandOf, shellEnded, shellFailed, shellHint, shellHistoryText, shellLabel, shellOutput, shellStarted, showShellRecord, typedIntoDraft } from './user-shell.ts';
@@ -52,14 +54,14 @@ import { a11yOf, applyA11y, NOTHING_ASKED, statusLine, statusLines } from './scr
 import type { AskedA11y, StatusFacts, StoredA11y } from './screen/a11y.ts';
 import { AtList, AttachmentLines, heldAttachments } from './screen/attachments.tsx';
 import type { Attachment } from './screen/attachments.tsx';
-import { contextPercentOf, Footer, newlineHintText, planRowFits } from './screen/footer.tsx';
+import { contextPercentOf, Footer, newlineHintText, planRowFits, suggestionHintText } from './screen/footer.tsx';
 import type { FooterModel } from './screen/footer.tsx';
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 import { formatTokens } from '../format-tokens.ts';
 import { HistoryView } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
-import { CHAT_MARK, InputBox, inputContentRows, inputOffsetAt, inputRowsOf, keptDraftLine } from './screen/input-box.tsx';
+import { CHAT_MARK, InputBox, ghostCells, inputContentRows, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, textColumns } from './screen/input-box.tsx';
 import { applyEarlyInput } from './screen/early-input.ts';
 import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
@@ -80,7 +82,7 @@ import { agentHeader, createAgentViews, endStateOf } from './screen/agent-views.
 import { declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWithEffort, shownEffort } from './effort.ts';
 import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx';
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
-import { useToolView } from './screen/tool-view.ts';
+import { toolViewShown, useToolView, useToolViewOpening } from './screen/tool-view.ts';
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
@@ -198,7 +200,12 @@ type ExitAction = Extract<ActionId, 'prompt.interrupt' | 'prompt.exit'>;
 const MENU_CONTEXTS: readonly KeyContext[] = ['menu'];
 const SHELL_CONTEXTS: readonly KeyContext[] = ['shell'];
 const EDITOR_CONTEXTS: readonly KeyContext[] = ['chat', 'global'];
+const SUGGESTION_CONTEXTS: readonly KeyContext[] = ['suggestion'];
 const AGENT_LIST_CONTEXTS: readonly KeyContext[] = ['agents'];
+
+type ShownSuggestion = { readonly text: string; readonly generation: number; readonly dismissed: boolean };
+
+const RUN_ENDS: Readonly<Partial<Record<RunView['status'], SuggestionRunEnd>>> = { COMPLETED: 'completed', FAILED: 'failed', CANCELLED: 'cancelled', STOPPED: 'stopped' };
 
 type Phase = { kind: 'starting' } | { kind: 'trust'; path: string } | { kind: 'welcome' } | { kind: 'unconnected' } | { kind: 'ready' };
 
@@ -319,6 +326,15 @@ export function App(props: AppProps) {
   const capabilities: ChainCapabilities | undefined = model === undefined || isNotListedCapabilities(model.capabilities) ? undefined : model.capabilities;
   const [attachments, setAttachmentsState] = useState<readonly Attachment[]>([]);
   const [attachOn, setAttachOn] = useState(tuiSettings.initial.attachFileMentions);
+  const [, setSuggestionsOnState] = useState(tuiSettings.initial.promptSuggestions);
+  const suggestionsOnRef = useRef(tuiSettings.initial.promptSuggestions);
+  const [, setSuggestionState] = useState<ShownSuggestion | undefined>(undefined);
+  const suggestionRef = useRef<ShownSuggestion | undefined>(undefined);
+  const suggestionGeneration = useRef(0);
+  const suggestionAsk = useRef<AbortController | undefined>(undefined);
+  const renderedGhost = useRef<number | undefined>(undefined);
+  const drawnGhost = useRef<number | undefined>(undefined);
+  const arrivedGhost = useRef<number | undefined>(undefined);
   const imageCount = useRef(0);
   const shellRunning = useRef(false);
   const [reconnectingSince, setReconnectingSince] = useState<number | undefined>(undefined);
@@ -341,6 +357,7 @@ export function App(props: AppProps) {
   const [modelReading, setModelReading] = useState(false);
   const readingRef = useRef(false);
   const switchingRef = useRef(false);
+  const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
   const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
@@ -351,7 +368,7 @@ export function App(props: AppProps) {
   const attachmentsRef = useRef<readonly Attachment[]>([]);
   const [waitingMessages, setWaitingState] = useState<readonly InboxRowView[]>([]);
   const waitingRef = useRef<readonly InboxRowView[]>([]);
-  const lastEndedRun = useRef<string | undefined>(undefined);
+  const lastEndedRun = useRef<RunView | undefined>(undefined);
   const followingQueued = useRef(false);
   const betweenRuns = useRef(false);
   const [profiles, setProfiles] = useState<readonly PlanProfileView[]>([]);
@@ -561,6 +578,47 @@ export function App(props: AppProps) {
     if (!isAbandoned(error)) reportError(error);
   };
 
+  const showSuggestion = (next: ShownSuggestion | undefined): void => {
+    suggestionRef.current = next;
+    setSuggestionState(next);
+  };
+
+  const dropSuggestion = (): void => {
+    suggestionAsk.current?.abort();
+    suggestionAsk.current = undefined;
+    suggestionGeneration.current += 1;
+    showSuggestion(undefined);
+  };
+
+  const dismissSuggestion = (): void => {
+    const shown = suggestionRef.current;
+    if (shown !== undefined) showSuggestion({ ...shown, dismissed: true });
+  };
+
+  const askSuggestion = useEffectEvent((run: RunView, compaction: boolean): void => {
+    const runEnd = RUN_ENDS[run.status];
+    if (run.parentRunId !== null || runEnd === undefined) return;
+    if (!suggestionAskOf({ enabled: suggestionsOnRef.current, screenReader: a11y.screenReader, runEnd, compaction, draft: editorRef.current.text, queued: waitingRef.current.length, mode })) return;
+    const controller = new AbortController();
+    const generation = suggestionGeneration.current;
+    suggestionAsk.current = controller;
+    backend
+      .suggest(run.id, controller.signal)
+      .then((text) => {
+        if (generation !== suggestionGeneration.current) return;
+        suggestionAsk.current = undefined;
+        if (text !== null) showSuggestion({ text, generation, dismissed: false });
+      })
+      .catch(reportError);
+  });
+
+  useEffect(
+    () => () => {
+      suggestionAsk.current?.abort();
+    },
+    [],
+  );
+
   const shownModel = (stored: string): string => displaysRef.current.get(stored) ?? stored;
 
   const displaysSettled = useRef<Promise<void>>(Promise.resolve());
@@ -687,6 +745,7 @@ export function App(props: AppProps) {
     setAgents(fresh);
     seenRootRuns.current.clear();
     externalWakePending.current = false;
+    dropSuggestion();
     chooseRow(undefined);
     store.reset();
     renewHistory();
@@ -1137,7 +1196,7 @@ export function App(props: AppProps) {
     else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui') });
   };
 
-  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined): Promise<void> => {
+  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined): Promise<RunView> => {
     runIdRef.current = runId;
     const followedAt = now();
     const run = await follow(runId, replay);
@@ -1150,6 +1209,7 @@ export function App(props: AppProps) {
     if (stopped !== undefined && plan !== undefined && isUsageLimitCode(stopped.code)) runFlow(() => showUsageLimit(stopped.code, plan));
     else if (stopped !== undefined && plan !== undefined && PLAN_BLOCK_CODES.has(stopped.code)) runFlow(() => showPlanBlock(stopped, plan));
     else showRunEnd(run);
+    return run;
   };
 
   const endReading = (): void => {
@@ -1214,8 +1274,7 @@ export function App(props: AppProps) {
           store.update({ runId: run.id });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
-          await watchRun(run.id, { queue, before, notes }, undefined);
-          await watchQueuedRuns(run.id);
+          askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined)), false);
         }
         before += run.lastSeq;
       }
@@ -1338,23 +1397,23 @@ export function App(props: AppProps) {
     });
   };
 
-  const watchQueuedRuns = async (endedRunId: string): Promise<void> => {
+  const watchQueuedRuns = async (endedRun: RunView): Promise<RunView> => {
     followingQueued.current = true;
     try {
-      for (let ended = endedRunId; ; ) {
+      for (let ended = endedRun; ; ) {
         lastEndedRun.current = ended;
         betweenRuns.current = true;
         await refreshInbox();
-        const next = await backend.inbox.successor(ended);
+        const next = await backend.inbox.successor(ended.id);
         betweenRuns.current = false;
-        if (next === undefined) return;
+        if (next === undefined) return ended;
+        dropSuggestion();
         if (next.parentRunId === null) seenRootRuns.current.add(next.id);
         runLeft(store);
         runCreated(store, next.id, now());
         opSeq.current += 1;
         runSeq.current = opSeq.current;
-        await watchRun(next.id, undefined, undefined);
-        ended = next.id;
+        ended = await watchRun(next.id, undefined, undefined);
       }
     } finally {
       betweenRuns.current = false;
@@ -1367,7 +1426,8 @@ export function App(props: AppProps) {
     if (ended === undefined || followingQueued.current || busyRef.current) return;
     setBusyState(true);
     try {
-      await watchQueuedRuns(ended);
+      const last = await watchQueuedRuns(ended);
+      if (last !== ended) askSuggestion(last, false);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
@@ -1446,7 +1506,8 @@ export function App(props: AppProps) {
     for (const text of shown) note(text);
   };
 
-  const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }): Promise<void> => {
+  const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }, compaction = false): Promise<void> => {
+    dropSuggestion();
     setBusyState(true);
     opSeq.current += 1;
     runSeq.current = opSeq.current;
@@ -1464,8 +1525,8 @@ export function App(props: AppProps) {
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
       runCreated(store, started.id, now());
-      await watchRun(started.id, undefined, resubmit);
-      await watchQueuedRuns(started.id);
+      const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit));
+      askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
@@ -1493,7 +1554,7 @@ export function App(props: AppProps) {
       return { start: () => backend.startRun(text, runOptions), resubmit: runModel === undefined ? undefined : { text, options: runOptions, sessionModel: runModel } };
     });
 
-  const runCompaction = (instructions: string | undefined): Promise<void> => runStarted(() => ({ start: () => backend.compact(instructions), resubmit: undefined }));
+  const runCompaction = (instructions: string | undefined): Promise<void> => runStarted(() => ({ start: () => backend.compact(instructions), resubmit: undefined }), true);
 
   const inspector = useInspector({
     backend,
@@ -1571,7 +1632,13 @@ export function App(props: AppProps) {
         storeTui: async (name, value, signal) => {
           await tuiSettings.save(name, value, signal);
           if (name === 'copyOnSelect') setCopyOnSelect(value);
+          if (name === 'promptSuggestions') {
+            suggestionsOnRef.current = value;
+            setSuggestionsOnState(value);
+            if (!value) dropSuggestion();
+          }
         },
+        promptSuggestions: () => suggestionsOnRef.current,
         storeA11y: async (name, value, signal) => {
           await tuiSettings.save(name, value, signal);
           setStoredA11y((before) => ({ ...before, [name]: value }));
@@ -1614,6 +1681,7 @@ export function App(props: AppProps) {
       note(NO_MODEL_NOTE);
       return;
     }
+    dropSuggestion();
     if (unconfiguredModel.current) {
       replaceEditor(placeMessages(editorRef.current, [held]));
       await flows.modelPicker(sessionModel);
@@ -2043,6 +2111,7 @@ export function App(props: AppProps) {
       const keyArrival = activeKeyArrival.current ?? arrivals.current;
       if (pendingQueue.current?.arrival === keyArrival || working) cancelNewest();
       else if (invitationShown) prompts.dismissInvitation();
+      else if (current.text === '' && drawnGhostNow() !== undefined) dismissSuggestion();
     } else if (action === 'prompt.interrupt') {
       if (starting) finish({});
       else if (armedExit.current?.action === action) exitOnSecondPress(action);
@@ -2062,9 +2131,9 @@ export function App(props: AppProps) {
     else if (action === undefined && typed !== undefined) replaceEditor(typedIntoDraft(current, typed));
   };
 
-  const routeFacts = (): KeyRouteFacts => ({
+  const baseRouteFacts = (): Omit<KeyRouteFacts, 'suggestionShown'> => ({
     trust: phase.kind === 'trust',
-    toolView: toolView.shown,
+    toolView: toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching),
     overlay: prompts.overlayKind(),
     inspector: inspector.shown,
     welcome: phase.kind === 'welcome',
@@ -2076,7 +2145,29 @@ export function App(props: AppProps) {
     fullscreen,
   });
 
-  const onDraftKey = (route: 'shell' | 'menu' | 'editor', event: KeyEvent, pressed: KeyTable, action: ActionId | undefined, typed: string | undefined): void => {
+  const ghostNow = (base: Omit<KeyRouteFacts, 'suggestionShown'>): string | undefined => {
+    const shown = suggestionRef.current;
+    if (shown === undefined || shown.dismissed || !suggestionsOnRef.current || a11y.screenReader || mode === 'plan' || phase.kind !== 'ready' || busyRef.current || shownAgent !== undefined || !inputShown || keyRouteOf({ ...base, suggestionShown: false }) !== 'editor') return undefined;
+    const { text, cursor } = editorRef.current;
+    const remainder = ghostOf(shown.text, text, cursor);
+    if (remainder === undefined) return undefined;
+    return ghostCells(remainder, textColumns(columns), layoutInput(text, cursor, columns).caretCol) === '' ? undefined : remainder;
+  };
+
+  const routeFacts = (): KeyRouteFacts => {
+    const base = baseRouteFacts();
+    return { ...base, suggestionShown: ghostNow(base) !== undefined };
+  };
+
+  const judgedGhost = (): number | undefined => (arrivals.current > 0 ? arrivedGhost.current : drawnGhost.current);
+
+  const drawnGhostNow = (): string | undefined => {
+    const shown = suggestionRef.current;
+    const ghost = ghostNow(baseRouteFacts());
+    return shown !== undefined && ghost !== undefined && judgedGhost() === shown.generation ? ghost : undefined;
+  };
+
+  const onDraftKey = (route: 'shell' | 'menu' | 'suggestion' | 'editor', event: KeyEvent, pressed: KeyTable, action: ActionId | undefined, typed: string | undefined): void => {
     if (route === 'shell') {
       const shellAction = pressed.actionOf(SHELL_CONTEXTS, event);
       if (shellAction === 'shell.run') runShell();
@@ -2095,6 +2186,14 @@ export function App(props: AppProps) {
       if (menuAct?.kind === 'handled') return;
       if (menuAct !== undefined) placeMenuText(menuAct.text);
       if (menuAct?.kind === 'complete') return;
+    }
+    if (route === 'suggestion' && pressed.actionOf(SUGGESTION_CONTEXTS, event) === 'suggestion.accept') {
+      const ghost = drawnGhostNow();
+      if (ghost !== undefined) {
+        replaceEditor(acceptOf(editorRef.current, ghost));
+        showSuggestion(undefined);
+        return;
+      }
     }
     onEditorAction(action, typed);
   };
@@ -2123,6 +2222,7 @@ export function App(props: AppProps) {
       case 'prompt':
       case 'shell':
       case 'menu':
+      case 'suggestion':
       case 'editor':
         if (typed !== undefined) {
           typedRef.current = true;
@@ -2398,6 +2498,8 @@ export function App(props: AppProps) {
           },
           columns,
         );
+  const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
+  const ghost = ghostNow(baseRouteFacts());
   const rowRequests: RowRequests = {
     header: headerText === undefined ? 0 : 1,
     waiting: waiting === undefined || a11y.screenReader ? 0 : 1,
@@ -2406,6 +2508,7 @@ export function App(props: AppProps) {
     menu: !menuShown || invitationInMenu ? 0 : atMenu.open ? atMenu.rows : slashMenu.rows,
     subagents: agentListRequest({ ...listBase, focus: listFocus === undefined ? undefined : 0 }),
     footerSecond: (!fullscreen || planRowFits(planRow, columns) ? (planRow === undefined ? 0 : 1) : 0) + (busyHintRow === undefined ? 0 : 1),
+    suggestionHint: ghost === undefined ? 0 : 1,
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
     panel: shownPanel?.rows,
   };
@@ -2419,7 +2522,6 @@ export function App(props: AppProps) {
   const agentFeed = useMemo(() => createHistoryFeed(), [shownAgent, historyGeneration]);
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
-  const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
   const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
   const listFollows = followedStart !== undefined;
@@ -2454,6 +2556,7 @@ export function App(props: AppProps) {
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
   const pointerAllocation = followRows === undefined ? allocation : { ...allocation, viewport: followRows };
   const toolView = useToolView({
+    opening: toolViewOpening,
     store: viewedLive,
     terminal,
     now,
@@ -2467,6 +2570,7 @@ export function App(props: AppProps) {
     readStoredResult: (stored, offset) => backend.toolResult(stored.runId, stored.callId, offset),
     reportError,
   });
+  renderedGhost.current = ghost === undefined ? undefined : suggestionRef.current?.generation;
   usePromptPointer({
     terminal,
     active: fullscreen && !switching,
@@ -2569,6 +2673,7 @@ export function App(props: AppProps) {
       terminal.input.observeArrivals?.(() => {
         arrivals.current += 1;
         arrivedScreen.current = drawnScreen.current;
+        arrivedGhost.current = drawnGhost.current;
       }),
     [terminal],
   );
@@ -2578,6 +2683,7 @@ export function App(props: AppProps) {
       terminal,
       stop: terminal.input.observeFrames(() => {
         drawnScreen.current = renderedScreen.current;
+        drawnGhost.current = renderedGhost.current;
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
       }),
     };
@@ -2714,7 +2820,7 @@ export function App(props: AppProps) {
               {keptDraft}
             </Text>
           ),
-          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} inactiveHint={inspectorInputHint} /> : null,
+          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} inactiveHint={inspectorInputHint} ghost={ghost} /> : null,
           footer: (
             <>
               <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={fullscreen ? allocation.footer - busyHintRows : 2} keys={keys} />
@@ -2726,6 +2832,12 @@ export function App(props: AppProps) {
             </>
           ),
           subagents: <AgentList {...listFacts} focus={shownFocus} now={now} timers={timers} hovered={shownHover?.place === 'agents' ? shownHover.row : undefined} />,
+          suggestionHint:
+            ghost === undefined ? null : (
+              <Text dimColor wrap="truncate">
+                {suggestionHintText(keys)}
+              </Text>
+            ),
         }}
       />
     </TailPoseContext>

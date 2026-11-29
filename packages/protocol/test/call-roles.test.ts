@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { CALL_ROLES, COMPACTION_ROLE, HEADER_ROLES, RUN_ROLE } from '@momonga/protocol';
 
 describe('the roles of a model call', () => {
-  it('are run, compaction, classifier, reflection and analysis', () => {
-    expect([...CALL_ROLES].sort()).toEqual(['analysis', 'classifier', 'compaction', 'reflection', 'run']);
+  it('are run, compaction, classifier, reflection, analysis and suggestion', () => {
+    expect([...CALL_ROLES].sort()).toEqual(['analysis', 'classifier', 'compaction', 'reflection', 'run', 'suggestion']);
   });
 
   it('derive the run role, the compaction role and the header roles from the one set', () => {

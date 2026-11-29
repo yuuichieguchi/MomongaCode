@@ -29,7 +29,7 @@ const TALL: FakeScreenSize = { columns: 100, rows: 50 };
 const NARROW: FakeScreenSize = { columns: 36, rows: 50 };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
   save: async () => undefined,
 });
 

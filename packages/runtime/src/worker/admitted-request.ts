@@ -1,6 +1,6 @@
 import { budgetSentence, tokenPriceOfQuote, usdOfNano } from '@momonga/protocol';
 import type { BudgetExhausted, CompactRequest, CompactResource, CreateResponseBody, ModelQuote, RequestBudget, StreamEvent } from '@momonga/protocol';
-import type { GatewayCallOptions, GatewayPort } from '../ports.ts';
+import type { GatewayCallOptions, GatewayPort, KeylessCallOptions, KeylessStreamPort } from '../ports.ts';
 import { admitStep, requestBudgetOf, unpaidText } from './budget.ts';
 import type { AdmittedStep, BudgetLedger, BudgetLimits, StepAdmission, StepSize } from './budget.ts';
 
@@ -83,6 +83,11 @@ const requireCeiling = (proof: AdmissionProof, ceiling: CostCeiling | undefined)
 };
 
 export const streamAdmitted = (gateway: Pick<GatewayPort, 'stream'>, proof: AdmissionProof, body: CreateResponseBody, options: GatewayCallOptions): AsyncIterable<StreamEvent> => {
+  requireCeiling(proof, body.momonga);
+  return gateway.stream(body, options);
+};
+
+export const streamAdmittedKeyless = (gateway: KeylessStreamPort, proof: AdmissionProof, body: CreateResponseBody, options: KeylessCallOptions): AsyncIterable<StreamEvent> => {
   requireCeiling(proof, body.momonga);
   return gateway.stream(body, options);
 };

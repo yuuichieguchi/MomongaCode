@@ -44,7 +44,7 @@ const SCREEN_REACHED_BOUND_MS = 3000;
 const storedSettings = (initial: Partial<ResolvedTuiSettings> = {}) => {
   const saved: { name: string; value: string | boolean; aborted: boolean }[] = [];
   const port: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, ...initial },
+    initial: { theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...initial },
     save: async (name, value, signal) => {
       saved.push({ name, value, aborted: signal.aborted });
     },

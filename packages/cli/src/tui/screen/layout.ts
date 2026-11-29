@@ -1,10 +1,10 @@
 import { INPUT_BOX_FRAME_ROWS, SUBAGENT_ROWS_MAX } from './constants.ts';
 
-export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; lines: number; panel: number | undefined };
+export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined };
 
-export type RowAllocation = { header: number; viewport: number; menu: number; waiting: number; lines: number; input: number; footer: number; subagents: number };
+export type RowAllocation = { header: number; viewport: number; menu: number; waiting: number; lines: number; input: number; footer: number; subagents: number; suggestionHint: number };
 
-export const REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents'] as const;
+export const REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Region = (typeof REGIONS)[number];
 
@@ -29,6 +29,7 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
     left -= given;
     return given;
   };
+  const suggestionHint = take(requests.suggestionHint);
   const inputExtra = panel === undefined ? take(Math.min(requests.inputRows, inputRowsCap(height)) - 1) : 0;
   const subagents = take(Math.min(requests.subagents, subagentRowsCap(height)));
   const footerSecond = take(requests.footerSecond);
@@ -37,7 +38,7 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const waiting = take(requests.waiting);
   const menu = invitation + (panel === undefined ? take(Math.min(requests.menu, menuRowsCap(height))) : 0);
   const lines = take(requests.lines);
-  return { header, viewport: VIEWPORT_ROWS + left, menu, waiting, lines, input: reservedInput + inputExtra, footer: FOOTER_ROWS + footerSecond, subagents };
+  return { header, viewport: VIEWPORT_ROWS + left, menu, waiting, lines, input: reservedInput + inputExtra, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
 export const drawnTranscriptRows = (viewport: number, held: number): number => Math.max(VIEWPORT_ROWS, Math.min(viewport, held));

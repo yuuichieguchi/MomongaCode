@@ -766,6 +766,7 @@ export const SETTINGS_SCHEMA = {
         mouse: { type: 'boolean', default: TUI_DEFAULTS.mouse },
         copyOnSelect: { type: 'boolean', default: TUI_DEFAULTS.copyOnSelect },
         attachFileMentions: { type: 'boolean', default: TUI_DEFAULTS.attachFileMentions },
+        promptSuggestions: { type: 'boolean', default: TUI_DEFAULTS.promptSuggestions },
       },
       additionalProperties: false,
     },

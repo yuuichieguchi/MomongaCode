@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
+import { SAMPLING_FIELDS, INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
 import { SCRIPTED_MODEL, SCRIPTED_PROVIDER, createFakeClock, createFakeTimers, testKernelLock } from '@momonga/testkit';
 import type { ActiveSessionView, Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, SendSessionMessageResult, SessionInboundPolicy, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, InboxDelivery, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
@@ -87,6 +87,7 @@ export type FakeBackend = TuiBackend & {
   clientId(): string | undefined;
   called(call: string): Promise<void>;
   readonly started: { text: string; options?: StartRunOptions }[];
+  readonly suggestions: { runId: string; signal: AbortSignal }[];
   readonly followed: string[];
   readonly elicitationAnswers: { inputId: string; responses: Readonly<Record<string, ElicitationAnswerRecord>> }[];
   readonly openedUrls: string[];
@@ -184,6 +185,7 @@ export type FakeBackendOptions = {
   peerMessages?: readonly PeerMessageView[];
   sendSessionMessage?: (to: string, text: string, delivery?: InboxDelivery) => Promise<SendSessionMessageResult> | SendSessionMessageResult;
   onSessionUpdate?: (patch: { name?: string | null; inbound?: SessionInboundPolicy | null }) => void;
+  suggest?: (runId: string, signal: AbortSignal) => Promise<string | null>;
 };
 
 const OLLAMA_DEFAULT_TAG = 'latest';
@@ -204,7 +206,7 @@ export const listedEntryOf = (id: string, capabilities: MomongaModelEntry['chain
     billing: 'local',
     capabilities,
     state: 'available',
-    chain: members.map((member) => ({ model: member, counter: `counter of ${member}`, billing: 'local', adapter: 'chat-completions', answers: 'model', upstream: parseCanon(member)?.ownName ?? member, capabilities })),
+    chain: members.map((member) => ({ model: member, counter: `counter of ${member}`, billing: 'local', adapter: 'chat-completions', answers: 'model', upstream: parseCanon(member)?.ownName ?? member, capabilities, sampling: { renders: SAMPLING_FIELDS } })),
   };
 };
 
@@ -306,6 +308,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   const clientRecordCalls: string[] = [];
   let heldClientId: string | undefined;
   const started: { text: string; options?: StartRunOptions }[] = [];
+  const suggestions: FakeBackend['suggestions'] = [];
   const followed: string[] = [];
   const elicitationAnswers: FakeBackend['elicitationAnswers'] = [];
   const openedUrls: string[] = [];
@@ -467,6 +470,11 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   return {
     cwd: session.cwd,
     calls,
+    suggestions,
+    suggest: async (runId: string, signal: AbortSignal): Promise<string | null> => {
+      suggestions.push({ runId, signal });
+      return options.suggest === undefined ? null : options.suggest(runId, signal);
+    },
     clientRecordCalls,
     clientId: () => heldClientId,
     attachClient: async (source) => {

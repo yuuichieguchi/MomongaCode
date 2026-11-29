@@ -105,6 +105,21 @@ describe('verifiable completion in the worker', () => {
     expect(JSON.stringify(env.gateway.streams[1]?.body.input)).toContain('2 tests failed');
   });
 
+  it('marks the completion condition feedback message as completion feedback and leaves the typed message unmarked', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    env.gateway.script.push(textStep('All done.'), textStep('Really done.'));
+    const run = await enqueueWith(env, 'make the tests pass', { conditions: [{ command: 'exit 1' }] });
+
+    await env.runOnce(workerOf(env));
+
+    const messages = env.ofType(run.id, 'user.message');
+    expect(messages).toHaveLength(2);
+    expect(messages[0]?.text).toBe('make the tests pass');
+    expect(messages[0]).not.toHaveProperty('synthetic');
+    expect(messages[1]?.text.startsWith(feedbackPrefix())).toBe(true);
+    expect(messages[1]).toMatchObject({ type: 'user.message', synthetic: 'completion_feedback' });
+  });
+
   it('counts the output of a check under a call id that the request validation of the gateway accepts, whatever the length of the condition id', async () => {
     const env = await makeEnv({ mode: 'bypassPermissions' });
     env.gateway.script.push(textStep('All done.'), textStep('Really done.'));

@@ -1771,6 +1771,7 @@ export const RUN_API_SCHEMAS = {
         attachMentions: boolean,
         mandate,
         issue: closed({ url: { type: 'string', minLength: 1, pattern: '^https://' }, once: boolean }, ['url']),
+        synthetic: constant('command_prompt'),
       },
       ['input'],
     ),
@@ -2209,6 +2210,8 @@ export const RUN_API_SCHEMAS = {
     ),
   ),
   ContextChargeResponse: root(closed({ charge: contextChargeView }, ['charge'])),
+  SuggestionRequest: root(closed({ runId: { type: 'string', minLength: 1 } }, ['runId'])),
+  SuggestionResponse: root(closed({ suggestion: nullable(string) }, ['suggestion'])),
   GoverningFactView: root(governingFactView),
   AddRuleRequest: root(
     closed(

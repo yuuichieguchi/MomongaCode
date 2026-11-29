@@ -178,6 +178,7 @@ export type CreateRunInput = {
   attachments?: MessageAttachment[];
   peerSender?: PeerSenderMetadata;
   mandate?: Mandate;
+  synthetic?: 'command_prompt';
   clientId?: string;
 };
 

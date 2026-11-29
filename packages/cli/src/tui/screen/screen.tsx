@@ -12,6 +12,7 @@ export type ScreenRegions = {
   input: ReactNode;
   footer: ReactNode;
   subagents: ReactNode;
+  suggestionHint?: ReactNode;
 };
 
 export type ScreenView = 'fullscreen' | 'scrollback' | 'blank';
@@ -59,6 +60,7 @@ export function Screen({ view, columns, rows, allocation, regions, panel, panelF
         {panel ?? regions.input}
         {regions.footer}
         {regions.subagents}
+        {regions.suggestionHint}
       </Box>
     );
   }
@@ -81,6 +83,7 @@ export function Screen({ view, columns, rows, allocation, regions, panel, panelF
       {panelFollows === undefined ? null : <Box flexGrow={1} flexShrink={1} />}
       <Region rows={allocation.footer}>{regions.footer}</Region>
       <Region rows={allocation.subagents}>{regions.subagents}</Region>
+      <Region rows={allocation.suggestionHint}>{regions.suggestionHint}</Region>
     </Box>
   );
 }

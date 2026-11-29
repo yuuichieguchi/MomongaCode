@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TARGET_PROBING_MESSAGE, messageOf } from '@momonga/protocol';
+import { SAMPLING_FIELDS, TARGET_PROBING_MESSAGE, messageOf } from '@momonga/protocol';
 import type { MomongaModelEntry } from '@momonga/protocol';
 import { checkModels, listModels } from '../src/commands/models.ts';
 import { OLLAMA_ADDRESS, homeWith, ollamaFound, shellOf } from './models-shell-harness.ts';
@@ -60,7 +60,7 @@ describe('momonga models prints one aligned table', () => {
       billing: 'metered',
       capabilities: measuring,
       state: 'available',
-      chain: [{ model: 'gpu-box/mystery', counter: '1'.repeat(64), billing: 'metered', adapter: 'chat-completions', answers: 'model', upstream: 'mystery', capabilities: measuring }],
+      chain: [{ model: 'gpu-box/mystery', counter: '1'.repeat(64), billing: 'metered', adapter: 'chat-completions', answers: 'model', upstream: 'mystery', capabilities: measuring, sampling: { renders: SAMPLING_FIELDS } }],
     };
     const harness = shellOf(homeWith(context, undefined), { listing: () => ({ object: 'list', data: [entry], start: null, roles: {} }) });
     await listModels(harness.shell, { json: false });

@@ -53,7 +53,7 @@ export type SlashContext = ModeAvailability & {
   readonly commands: readonly SlashCommand[];
   readonly backend: TuiBackend;
   info(text: string): void;
-  startRun(text: string, options?: { skill?: string; mandate?: Mandate }): Promise<void>;
+  startRun(text: string, options?: { skill?: string; mandate?: Mandate; synthetic?: 'command_prompt' }): Promise<void>;
   compact(instructions: string | undefined): Promise<void>;
   exit(): void;
   setMode(mode: PermissionMode): Promise<void>;

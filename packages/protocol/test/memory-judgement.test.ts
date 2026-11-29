@@ -32,7 +32,7 @@ const VIEW = {
 
 describe('the charge purpose of a memory judgement', () => {
   it('lists memory_classifier after the existing purposes', () => {
-    expect(USAGE_CHARGE_PURPOSES).toEqual(['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier']);
+    expect(USAGE_CHARGE_PURPOSES).toEqual(['compaction', 'permission_classifier', 'rejected_answer', 'reflection', 'memory_classifier', 'suggestion']);
   });
 
   it('accepts a usage.charged event with purpose memory_classifier', () => {

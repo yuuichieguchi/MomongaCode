@@ -14,19 +14,21 @@ afterEach(async () => {
 const makeContext = (lastAnswer?: string) => {
   const infos: string[] = [];
   const started: string[] = [];
+  const startOptions: unknown[] = [];
   const context = {
     info: (text: string) => {
       infos.push(text);
     },
-    startRun: async (text: string) => {
+    startRun: async (text: string, options?: unknown) => {
       started.push(text);
+      startOptions.push(options);
     },
     clipboard: {
       selected: () => undefined,
       lastAnswer: () => lastAnswer,
     },
   } as unknown as SlashContext;
-  return { context, infos, started };
+  return { context, infos, started, startOptions };
 };
 
 describe('/polish command', () => {
@@ -83,5 +85,17 @@ describe('/polish command', () => {
     expect(okCtx.infos).toEqual([]);
     expect(okCtx.started).toHaveLength(1);
     expect(okCtx.started[0]).toContain(existing);
+  });
+
+  it('marks the run on the previous answer as a product-composed prompt', async () => {
+    const { context, startOptions } = makeContext('Previous draft answer.');
+    await createPolishCommand().run('', context);
+    expect(startOptions).toEqual([{ synthetic: 'command_prompt' }]);
+  });
+
+  it('marks the run on a file as a product-composed prompt', async () => {
+    const { context, startOptions } = makeContext();
+    await createPolishCommand(async () => ({ ok: true }) as const).run('README.md', context);
+    expect(startOptions).toEqual([{ synthetic: 'command_prompt' }]);
   });
 });

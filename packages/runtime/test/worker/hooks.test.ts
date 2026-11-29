@@ -57,6 +57,43 @@ describe('worker hooks', () => {
     expect(env.ofType(run.id, 'notice').some((notice) => notice.message.includes('8 times'))).toBe(true);
   });
 
+  it('marks each Stop hook feedback message as written by the stop hook, not by the person', async () => {
+    const env = await makeEnv();
+    env.settings.hooksValue = hooks('Stop', 'echo "keep going" >&2; exit 2');
+    for (let attempt = 0; attempt < 9; attempt += 1) env.gateway.script.push(textStep(`answer ${attempt}`));
+    const run = await env.enqueue('hello');
+    await env.runOnce(workerWithProcesses(env));
+    const messages = env.ofType(run.id, 'user.message');
+    expect(messages[0]?.text).toBe('hello');
+    expect(messages[0]).not.toHaveProperty('synthetic');
+    const feedback = messages.slice(1);
+    expect(feedback).toHaveLength(8);
+    for (const event of feedback) {
+      expect(event.text.startsWith(STOP_HOOK_FEEDBACK_PREFIX)).toBe(true);
+      expect(event).toMatchObject({ type: 'user.message', synthetic: 'stop_hook' });
+    }
+  });
+
+  it('marks the UserPromptSubmit and SessionStart context messages as hook context, not as the person', async () => {
+    const env = await makeEnv();
+    env.settings.hooksValue = {
+      ...hooks('UserPromptSubmit', 'echo "prompt-context"'),
+      ...hooks('SessionStart', 'echo "session-context"', 'startup'),
+    };
+    env.gateway.script.push(textStep('Hi.'));
+    const run = await env.enqueue('hello');
+    await env.runOnce(workerWithProcesses(env));
+    const messages = env.ofType(run.id, 'user.message');
+    const typed = messages.filter((event) => event.text === 'hello');
+    expect(typed).toHaveLength(1);
+    expect(typed[0]).not.toHaveProperty('synthetic');
+    const context = messages.filter((event) => event.text !== 'hello');
+    expect(context.map((event) => event.text.includes('prompt-context') || event.text.includes('session-context'))).toEqual(context.map(() => true));
+    expect(context.some((event) => event.text.includes('prompt-context'))).toBe(true);
+    expect(context.some((event) => event.text.includes('session-context'))).toBe(true);
+    for (const event of context) expect(event).toMatchObject({ type: 'user.message', synthetic: 'hook_context' });
+  });
+
   it('lets a run complete when the Stop hook does not object', async () => {
     const env = await makeEnv();
     env.settings.hooksValue = hooks('Stop', 'true');

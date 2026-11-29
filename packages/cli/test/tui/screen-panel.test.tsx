@@ -15,7 +15,7 @@ import type { SelectSpec } from '../../src/tui/select.tsx';
 const ROWS = 14;
 const COLUMNS = 30;
 
-const none: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, lines: 0, panel: undefined };
+const none: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined };
 
 const rowsOf = (name: string, count: number): ReactNode[] => Array.from({ length: count }, (_, index) => <Text key={index}>{`${name} ${index + 1}`}</Text>);
 

@@ -29,6 +29,7 @@ export type CreateRunBody = {
   attachMentions?: boolean;
   mandate?: Mandate;
   issue?: { url: string; once?: boolean };
+  synthetic?: 'command_prompt';
 };
 
 export type ResolveApprovalBody = { optionId: string };
@@ -61,6 +62,7 @@ type RequestSchemaName =
   | 'RecordContextChargeRequest'
   | 'SendSessionMessageRequest'
   | 'ResolvePeerMessageRequest'
+  | 'SuggestionRequest'
   | 'AttachClientRequest'
   | 'DetachClientRequest'
   | 'MoveClientRequest';
@@ -87,6 +89,7 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   RecordContextChargeRequest: requestValidator(RUN_API_SCHEMAS.RecordContextChargeRequest),
   SendSessionMessageRequest: requestValidator(RUN_API_SCHEMAS.SendSessionMessageRequest),
   ResolvePeerMessageRequest: requestValidator(RUN_API_SCHEMAS.ResolvePeerMessageRequest),
+  SuggestionRequest: requestValidator(RUN_API_SCHEMAS.SuggestionRequest),
   AttachClientRequest: requestValidator(RUN_API_SCHEMAS.AttachClientRequest),
   DetachClientRequest: requestValidator(RUN_API_SCHEMAS.DetachClientRequest),
   MoveClientRequest: requestValidator(RUN_API_SCHEMAS.MoveClientRequest),

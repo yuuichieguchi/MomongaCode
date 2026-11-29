@@ -42,6 +42,12 @@ export type GatewayCallOptions = {
   role?: HeaderRole;
 };
 
+export type KeylessCallOptions = Omit<GatewayCallOptions, 'idempotencyKey'> & { idempotencyKey?: never };
+
+export type KeylessStreamPort = {
+  stream(body: CreateResponseBody, options: KeylessCallOptions): AsyncIterable<StreamEvent>;
+};
+
 export type GatewayPort = {
   stream(body: CreateResponseBody, options: GatewayCallOptions): AsyncIterable<StreamEvent>;
   compact(request: CompactRequest, options: GatewayCallOptions): Promise<CompactResource>;

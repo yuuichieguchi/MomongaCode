@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { EVENT_TYPES, INBOX_DELIVERIES, INBOX_STATES } from '@momonga/protocol';
+import { EVENT_TYPES, INBOX_DELIVERIES, INBOX_STATES, USAGE_CHARGE_PURPOSES } from '@momonga/protocol';
 import { MIGRATIONS } from '../../src/schema.ts';
 
 const RECORDED = {
-  migration: 61,
+  migration: 62,
   eventTypes: [
     'agent.message.delta',
     'agent.thought.delta',
@@ -76,23 +76,23 @@ const RECORDED = {
   ],
   inboxDeliveries: ['steer', 'queue'],
   inboxStates: ['pending', 'delivered', 'withdrawn'],
+  chargePurposes: ['compaction', 'memory_classifier', 'permission_classifier', 'reflection', 'rejected_answer', 'suggestion'],
 };
 
-const RULE = 'a build that writes a new event type or a new stored value also adds a migration, so that an older build reads the newer database with tolerance: add the migration, then record its number and the sets here';
+const RULE = 'a build that writes a new event type, a new charge purpose or a new stored value also adds a migration, so that an older build reads the newer database with tolerance: add the migration, then record its number and the sets here';
 
 describe('the stored closed sets are recorded with the migration that carries them', () => {
-  it('writes no event type and no inbox value beyond those recorded with the newest recording migration', () => {
-    expect({ eventTypes: [...EVENT_TYPES].sort(), inboxDeliveries: [...INBOX_DELIVERIES], inboxStates: [...INBOX_STATES] }, RULE).toEqual({
+  it('writes no event type, no inbox value and no charge purpose beyond those recorded with the newest recording migration', () => {
+    expect({ eventTypes: [...EVENT_TYPES].sort(), inboxDeliveries: [...INBOX_DELIVERIES], inboxStates: [...INBOX_STATES], chargePurposes: [...USAGE_CHARGE_PURPOSES].sort() }, RULE).toEqual({
       eventTypes: RECORDED.eventTypes,
       inboxDeliveries: RECORDED.inboxDeliveries,
       inboxStates: RECORDED.inboxStates,
+      chargePurposes: RECORDED.chargePurposes,
     });
   });
 
   it('has the migration the sets are recorded with, and its name says what it records', () => {
     const migration = MIGRATIONS.find((candidate) => candidate.version === RECORDED.migration);
-    expect(migration?.name).toMatch(/tool\.permission\.hooks_ended/);
-    expect(migration?.name).toMatch(/hook\.completed/);
-    expect(migration?.name).toMatch(/notice/);
+    expect(migration?.name).toMatch(/charge purpose suggestion/);
   });
 });
