@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ClientRecord, RuntimeStore } from '@momonga/store';
+import type { ClientRecord, HostRowInput, RuntimeStore } from '@momonga/store';
 import { harness, newSession, openStoreAt } from './helpers.ts';
-import { STARTED_AT, attach, attachInput, endRow, row, rowsOfEvent } from './client-fixtures.ts';
+import { STARTED_AT, attach, attachInput, closeEveryExpired, endRow, row, rowsOfEvent } from './client-fixtures.ts';
 
 const endRowsFor = (record: ClientRecord) => [endRow(record.clientId, 'other')];
 
@@ -33,8 +33,8 @@ describe('§5.2 every closing writes the SessionEnd rows of the record it closes
     store.clients.streamEnded(a.clientId, 'holder');
     store.clients.streamEnded(b.clientId, 'holder');
     clock.advance(200_000);
-    expect(store.clients.closeExpired(120_000, endRowsFor).sort()).toEqual([a.clientId, b.clientId].sort());
-    expect(store.clients.closeExpired(120_000, endRowsFor)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000, endRowsFor).sort()).toEqual([a.clientId, b.clientId].sort());
+    expect(closeEveryExpired(store, 120_000, endRowsFor)).toEqual([]);
     expect(endFacts(store, session.id).sort((x, y) => (x.pid ?? 0) - (y.pid ?? 0))).toEqual([
       { clientId: a.clientId, reason: 'other', values: { SURFACE_ID: 'a' }, pid: 1, startedAt: STARTED_AT },
       { clientId: b.clientId, reason: 'other', values: { SURFACE_ID: 'b' }, pid: 2, startedAt: STARTED_AT },
@@ -50,19 +50,8 @@ describe('§5.2 every closing writes the SessionEnd rows of the record it closes
     const two = openStoreAt(h.dbPath, h.clock, { generation: 2 });
     two.clients.holderGone(1);
     h.clock.advance(200_000);
-    expect(two.clients.closeExpired(120_000, endRowsFor)).toEqual([record.clientId]);
+    expect(closeEveryExpired(two, 120_000, endRowsFor)).toEqual([record.clientId]);
     expect(rowsOfEvent(two, session.id, 'SessionEnd').map((written) => written.clientId)).toEqual([record.clientId]);
-  });
-
-  it('a close whose rows cannot be written leaves the record not closed and writes no row', () => {
-    const { store, clock } = harness();
-    const session = newSession(store);
-    const record = attach(store, session.id);
-    store.clients.streamEnded(record.clientId, 'holder');
-    clock.advance(200_000);
-    expect(() => store.clients.closeExpired(120_000, () => { throw new Error('selection failed'); })).toThrow('selection failed');
-    expect(store.clients.get(record.clientId)?.state).toBe('awaiting');
-    expect(rowsOfEvent(store, session.id, 'SessionEnd')).toEqual([]);
   });
 
   it('detach, (b) and the bound give at most one set of SessionEnd rows per record', () => {
@@ -72,7 +61,7 @@ describe('§5.2 every closing writes the SessionEnd rows of the record it closes
     store.clients.detach(record.clientId, 'prompt_input_exit', [endRow(record.clientId, 'prompt_input_exit')]);
     store.clients.streamEnded(record.clientId, 'client', [endRow(record.clientId, 'other')]);
     clock.advance(200_000);
-    store.clients.closeExpired(120_000, endRowsFor);
+    closeEveryExpired(store, 120_000, endRowsFor);
     expect(rowsOfEvent(store, session.id, 'SessionEnd').map((written) => written.payload['reason'])).toEqual(['prompt_input_exit']);
   });
 });
@@ -145,5 +134,111 @@ describe('§3.1 what a reconnect updates', () => {
     const result = store.clients.attach(attachInput(other.id, { source: 'reconnect', clientId: record.clientId, kind: 'acp' }));
     expect(result.kind).toBe('attached');
     expect(store.clients.get(record.clientId)).toMatchObject({ sessionId: session.id, kind: 'tui', source: 'resume', state: 'open' });
+  });
+});
+
+type ExpiredList = (boundMs: number) => ClientRecord[];
+type CloseOneExpired = (clientId: string, boundMs: number, rows: readonly HostRowInput[]) => boolean;
+
+const clientsMethod = <T>(store: RuntimeStore, name: string): T => {
+  const method = (store.clients as unknown as Record<string, unknown>)[name];
+  if (typeof method !== 'function') throw new Error(`store.clients has no ${name}`);
+  return (method as (...args: never[]) => unknown).bind(store.clients) as T;
+};
+
+const BOUND_MS = 120_000;
+
+const awaitingRecord = (store: RuntimeStore, sessionId: string, overrides: Parameters<typeof attach>[2] = {}): ClientRecord => {
+  const record = attach(store, sessionId, overrides);
+  store.clients.streamEnded(record.clientId, 'holder');
+  return record;
+};
+
+describe('§3.3 each expired record is closed in its own transaction', () => {
+  it('lists the awaiting records whose bound has passed, and no open, closed or still waiting one', () => {
+    const { store, clock } = harness();
+    const session = newSession(store);
+    const expired = awaitingRecord(store, session.id);
+    const open = attach(store, session.id);
+    const closed = awaitingRecord(store, session.id);
+    store.clients.detach(closed.clientId, 'other');
+    clock.advance(BOUND_MS + 1);
+    const recent = awaitingRecord(store, session.id);
+    expect(clientsMethod<ExpiredList>(store, 'expired')(BOUND_MS).map((record) => record.clientId)).toEqual([expired.clientId]);
+    expect([open.clientId, recent.clientId].map((id) => store.clients.get(id)?.state)).toEqual(['open', 'awaiting']);
+  });
+
+  it('closes one expired record with its rows and leaves another expired record awaiting', () => {
+    const { store, clock } = harness();
+    const one = newSession(store);
+    const two = newSession(store);
+    const first = awaitingRecord(store, one.id, { pid: 1 });
+    const second = awaitingRecord(store, two.id, { pid: 2 });
+    clock.advance(BOUND_MS + 1);
+    expect(clientsMethod<CloseOneExpired>(store, 'closeExpiredOne')(first.clientId, BOUND_MS, [endRow(first.clientId, 'other')])).toBe(true);
+    expect(store.clients.get(first.clientId)?.state).toBe('closed');
+    expect(endFacts(store, one.id)).toEqual([{ clientId: first.clientId, reason: 'other', values: { SURFACE_ID: 'surface-1' }, pid: 1, startedAt: STARTED_AT }]);
+    expect(store.clients.get(second.clientId)?.state).toBe('awaiting');
+    expect(rowsOfEvent(store, two.id, 'SessionEnd')).toEqual([]);
+  });
+
+  it('a record whose rows cannot be written stays awaiting with no row, and the close of another expired record still succeeds', () => {
+    const { store, clock } = harness();
+    const one = newSession(store);
+    const two = newSession(store);
+    const failing = awaitingRecord(store, one.id);
+    const other = awaitingRecord(store, two.id);
+    clock.advance(BOUND_MS + 1);
+    const closeOne = clientsMethod<CloseOneExpired>(store, 'closeExpiredOne');
+    expect(() => closeOne(failing.clientId, BOUND_MS, [row({ kind: 'notAKind' as never, event: 'SessionEnd', clientId: failing.clientId })])).toThrow();
+    expect(store.clients.get(failing.clientId)?.state).toBe('awaiting');
+    expect(rowsOfEvent(store, one.id, 'SessionEnd')).toEqual([]);
+    expect(closeOne(other.clientId, BOUND_MS, [endRow(other.clientId, 'other')])).toBe(true);
+    expect(store.clients.get(other.clientId)?.state).toBe('closed');
+  });
+
+  it('closes a listed record with no rows when it is given none', () => {
+    const { store, clock } = harness();
+    const session = newSession(store);
+    const record = awaitingRecord(store, session.id, { values: { SURFACE_ID: 'kept' } });
+    clock.advance(BOUND_MS + 1);
+    expect(clientsMethod<CloseOneExpired>(store, 'closeExpiredOne')(record.clientId, BOUND_MS, [])).toBe(true);
+    expect(store.clients.get(record.clientId)).toMatchObject({ state: 'closed', values: null });
+    expect(rowsOfEvent(store, session.id, 'SessionEnd')).toEqual([]);
+  });
+
+  it('does not close a record reopened by a reconnect between the listing and the close', () => {
+    const { store, clock } = harness();
+    const session = newSession(store);
+    const record = awaitingRecord(store, session.id);
+    clock.advance(BOUND_MS + 1);
+    expect(clientsMethod<ExpiredList>(store, 'expired')(BOUND_MS).map((listed) => listed.clientId)).toEqual([record.clientId]);
+    store.clients.attach(attachInput(session.id, { source: 'reconnect', clientId: record.clientId }));
+    expect(clientsMethod<CloseOneExpired>(store, 'closeExpiredOne')(record.clientId, BOUND_MS, [endRow(record.clientId, 'other')])).toBe(false);
+    expect(store.clients.get(record.clientId)?.state).toBe('open');
+    expect(rowsOfEvent(store, session.id, 'SessionEnd')).toEqual([]);
+  });
+
+  it('does not close a record that was reopened and is awaiting again within the bound', () => {
+    const { store, clock } = harness();
+    const session = newSession(store);
+    const record = awaitingRecord(store, session.id);
+    clock.advance(BOUND_MS + 1);
+    expect(clientsMethod<ExpiredList>(store, 'expired')(BOUND_MS).map((listed) => listed.clientId)).toEqual([record.clientId]);
+    store.clients.attach(attachInput(session.id, { source: 'reconnect', clientId: record.clientId }));
+    store.clients.streamEnded(record.clientId, 'holder');
+    expect(clientsMethod<CloseOneExpired>(store, 'closeExpiredOne')(record.clientId, BOUND_MS, [endRow(record.clientId, 'other')])).toBe(false);
+    expect(store.clients.get(record.clientId)?.state).toBe('awaiting');
+    expect(rowsOfEvent(store, session.id, 'SessionEnd')).toEqual([]);
+  });
+
+  it('does not close again a record detached between the listing and the close', () => {
+    const { store, clock } = harness();
+    const session = newSession(store);
+    const record = awaitingRecord(store, session.id);
+    clock.advance(BOUND_MS + 1);
+    store.clients.detach(record.clientId, 'prompt_input_exit', [endRow(record.clientId, 'prompt_input_exit')]);
+    expect(clientsMethod<CloseOneExpired>(store, 'closeExpiredOne')(record.clientId, BOUND_MS, [endRow(record.clientId, 'other')])).toBe(false);
+    expect(rowsOfEvent(store, session.id, 'SessionEnd').map((written) => written.payload['reason'])).toEqual(['prompt_input_exit']);
   });
 });

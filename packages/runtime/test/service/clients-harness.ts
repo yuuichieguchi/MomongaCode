@@ -112,6 +112,7 @@ export const startClientsService = async (options: ClientsEnvOptions = {}) => {
   const errors: unknown[] = [];
   const role = mutableRole(options.role ?? 'serving');
   const hooks: { value: HooksSettings } = { value: options.hooks ?? {} };
+  const hooksFailures = new Map<string, Error>();
   const gone = new Set<number>(options.goneGenerations ?? []);
   const hostLog: string[] = [];
   const runner = fakeRunner(hostLog, options.endOnStop === undefined ? {} : { endOnStop: options.endOnStop });
@@ -119,7 +120,11 @@ export const startClientsService = async (options: ClientsEnvOptions = {}) => {
   const notLive: number[] = [...(options.notLiveGenerations ?? [])];
   const service = await launchService({
     ...serviceOptions({ store, clock, home: layout.home, socketPath: layout.socketPath, ports, notifier, errors }, { timers, role: role.port, keepAliveMs: KEEP_ALIVE_MS, sweepIntervalMs: options.sweepIntervalMs ?? SWEEP_MS }),
-    hooks: async (_session: Session) => hooks.value,
+    hooks: async (session: Session) => {
+      const failure = hooksFailures.get(session.id);
+      if (failure !== undefined) throw failure;
+      return hooks.value;
+    },
     clientReadyBoundMs: READY_BOUND_MS,
     generationIsLive: async (generation: number) => !gone.has(generation),
     hookCommands: {
@@ -220,7 +225,7 @@ export const startClientsService = async (options: ClientsEnvOptions = {}) => {
 
   const waitForState = (clientId: string, state: string, description: string): Promise<void> => pollFor(() => stateOf(clientId) === state, 5000, description);
 
-  return { runner, reaped, notLive, layout, dbPath, clock, timers, notifier, store, ports, errors, role, hooks, gone, service, client, closeService, http, as, createSession, openClient, attached, detach, announceMove, stateOf, rowsOf, sweep, waitForState };
+  return { runner, reaped, notLive, layout, dbPath, clock, timers, notifier, store, ports, errors, role, hooks, hooksFailures, gone, service, client, closeService, http, as, createSession, openClient, attached, detach, announceMove, stateOf, rowsOf, sweep, waitForState };
 };
 
 export type ClientsEnv = Awaited<ReturnType<typeof startClientsService>>;

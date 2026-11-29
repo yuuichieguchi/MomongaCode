@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HostRow, RuntimeStore } from '@momonga/store';
 import { createFakeClock } from '@momonga/testkit';
 import { START_MS, enqueue, harness, mustClaim, newSession, openStoreAt } from './helpers.ts';
-import { UUIDV7, attach, attachInput, endRow, row, rowsOfEvent, startRow, timeOf } from './client-fixtures.ts';
+import { UUIDV7, attach, attachInput, endRow, row, rowsOfEvent, startRow, closeEveryExpired, timeOf } from './client-fixtures.ts';
 import { OPTIONS, DIGEST } from './approval-fixture.ts';
 
 const startRows = () => [startRow('startup'), { ...startRow('startup'), command: 'start-two.sh' }];
@@ -149,7 +149,7 @@ describe('§6.5 the event id of a session event is issued in the transaction tha
     store.clients.streamEnded(b.clientId, 'holder');
     const before = issueBetween(store, session.id);
     clock.advance(200_000);
-    expect(store.clients.closeExpired(120_000, (record) => endRowsOf(record.clientId)).sort()).toEqual([a.clientId, b.clientId].sort());
+    expect(closeEveryExpired(store, 120_000, (record) => endRowsOf(record.clientId)).sort()).toEqual([a.clientId, b.clientId].sort());
     const ends = rowsOfEvent(store, session.id, 'SessionEnd');
     const ofA = sharedEventId(ends.filter((written) => written.clientId === a.clientId));
     const ofB = sharedEventId(ends.filter((written) => written.clientId === b.clientId));

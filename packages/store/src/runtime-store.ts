@@ -909,6 +909,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     clock,
     random,
     clients: clientTable,
+    generation: options.generation ?? null,
     transaction,
     approvalPending: (approvalId) => approvalOps.store.get(approvalId)?.status === 'pending',
     runIsTerminal: (runId) => {

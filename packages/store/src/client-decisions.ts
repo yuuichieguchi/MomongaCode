@@ -124,4 +124,8 @@ export const queueDropWarningScope = (row: { runId: string | null; clientId: str
 
 export const orphanedRowFate = (kind: HostRowKind): 'drop' | 'rerun' => (kind === 'queue' ? 'drop' : 'rerun');
 
+export const daemonStart = (startedBefore: boolean, othersLive: readonly boolean[]): boolean => !startedBefore && othersLive.every((live) => !live);
+
+export const boundPassed = (state: ClientState, awaitingSince: number | null, now: number, boundMs: number): boolean => state === 'awaiting' && awaitingSince !== null && now - awaitingSince > boundMs;
+
 export const coldStartRowFate = (kind: HostRowKind, _status: 'waiting' | 'running'): 'drop' | 'keep' => (kind === 'queue' ? 'drop' : 'keep');

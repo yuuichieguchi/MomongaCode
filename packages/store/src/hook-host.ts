@@ -9,6 +9,7 @@ import {
   HOST_ROW_STATUSES,
   carriesClientValues,
   coldStartRowFate,
+  daemonStart,
   orphanedRowFate,
   permissionRowHolds,
   queueAdmission,
@@ -150,6 +151,7 @@ export type HookHostDeps = {
   clock: Clock;
   random: Random;
   clients: ClientTable;
+  generation: number | null;
   transaction: <T>(fn: () => T) => T;
   approvalPending(approvalId: string): boolean;
   runIsTerminal(runId: string): { terminal: boolean; sessionId: string };
@@ -202,6 +204,8 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     occurrence: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE id = :id`),
     occurrencesOf: db.prepare(`SELECT * FROM ${OCCURRENCES} WHERE session_id = :sessionId ORDER BY seq`),
     reachOccurrence: db.prepare(`UPDATE ${OCCURRENCES} SET reached = 1 WHERE id = :id AND reached = 0`),
+    generationStarted: db.prepare('SELECT generation FROM generation_starts WHERE generation = :generation'),
+    recordGenerationStart: db.prepare('INSERT INTO generation_starts (generation) VALUES (:generation)'),
     deleteOccurrenceCopy: db.prepare(
       `UPDATE ${OCCURRENCES} SET values_json = NULL, client_pid = NULL, client_started_at = NULL
        WHERE id = :id AND reached = 1
@@ -398,6 +402,20 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     endRow(row, 'done');
   };
 
+  const ownGeneration = (): number => {
+    if (deps.generation === null) throw new Error('the store was opened with no generation, so the start of a generation cannot be recorded');
+    return deps.generation;
+  };
+
+  const dropAtDaemonStart = (): void => {
+    for (const row of knownRows(acting().unfinished.all())) {
+      if (row.status !== 'waiting' && row.status !== 'running') continue;
+      if (coldStartRowFate(row.kind, row.status) === 'drop') endRow(row, 'dropped');
+    }
+    knownOccurrences(acting().undroppedUnreached.all());
+    acting().dropUnreachedQueues.run();
+  };
+
   const recordResult = (target: { runId: string } | { sessionId: string }, entry: HostRecordEntry): { kind: 'run' } | { kind: 'session' } => {
     const payload = entry.type === 'hook' ? ({ type: 'hook.completed', ...entry.execution } as const) : ({ type: 'notice', level: 'warning', message: entry.message } as const);
     if ('runId' in target) {
@@ -448,24 +466,25 @@ export const createHookRows = (deps: HookHostDeps): HookRows => {
     release: (rowId, generation) => {
       transaction(() => settle(mustRunBy(rowId, generation)));
     },
-    generationGone: (generation) => {
+    generationGone: (generation, rowIds) => {
       transaction(() => {
         for (const row of knownRows(acting().runningOf.all({ generation }))) {
+          if (rowIds !== undefined && !rowIds.includes(row.id)) continue;
           if (orphanedRowFate(row.kind) === 'drop') endRow(row, 'dropped');
           else settle(row);
         }
       });
     },
-    coldStart: () => {
+    generationStarted: (othersLive) =>
       transaction(() => {
-        for (const row of knownRows(acting().unfinished.all())) {
-          if (row.status !== 'waiting' && row.status !== 'running') continue;
-          if (coldStartRowFate(row.kind, row.status) === 'drop') endRow(row, 'dropped');
-        }
-        knownOccurrences(acting().undroppedUnreached.all());
-        acting().dropUnreachedQueues.run();
-      });
-    },
+        const generation = ownGeneration();
+        const startedBefore = sql.generationStarted.get({ generation }) !== undefined;
+        const daemon = daemonStart(startedBefore, othersLive);
+        if (daemon) dropAtDaemonStart();
+        if (!startedBefore) sql.recordGenerationStart.run({ generation });
+        return daemon;
+      }),
+    runningBy: (generation) => knownRows(acting().runningOf.all({ generation })).map((row) => row.id),
     conditionHolds: (rowId) => conditionHolds(mustKnowRow(mustRow(rowId))),
     valuesOf: (rowId) => {
       const row = sql.row.get({ id: rowId });

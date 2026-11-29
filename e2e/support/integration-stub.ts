@@ -131,7 +131,14 @@ const itemOf = (command: string, mode: StubForm | 'rewake', timeout: number): Re
   ...(mode === 'async' ? { async: true } : mode === 'rewake' ? { asyncRewake: true } : {}),
 });
 
-export const readStubRecords = (log: string): StubRecord[] => {
+export const asyncStubItem = (command: string, timeout: number = STUB_HOOK_TIMEOUT_SECONDS): Record<string, unknown> => itemOf(command, 'async', timeout);
+
+export const writeStubHooks = (home: E2eHome, stub: Pick<InstalledStub, 'hooksFile'>, hooks: Readonly<Record<string, readonly Record<string, unknown>[]>>): void => {
+  const groups = Object.fromEntries(Object.entries(hooks).map(([event, items]) => [event, [{ hooks: items }]]));
+  writeInside(home, stub.hooksFile, `${JSON.stringify({ hooks: groups }, null, 2)}\n`, FILE_MODE);
+};
+
+export const readStubRecords =(log: string): StubRecord[] => {
   if (!fs.existsSync(log)) return [];
   return fs
     .readFileSync(log, 'utf8')

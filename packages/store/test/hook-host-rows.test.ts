@@ -132,7 +132,7 @@ describe('§5.2 daemon stop (K18d)', () => {
     h.store.hookHost.start(running.id, 1);
     h.store.close();
     const two = openStoreAt(h.dbPath, h.clock, { generation: 2 });
-    two.hookHost.coldStart();
+    two.hookHost.generationStarted([]);
     expect(two.hookHost.get(running.id)?.status).toBe('dropped');
     expect(two.hookHost.get(waiting.id)?.status).toBe('dropped');
     expect(two.hookHost.get(event.id)?.status).not.toBe('dropped');
@@ -146,7 +146,7 @@ describe('§5.2 daemon stop (K18d)', () => {
     expect((await h.store.transition(claim, ['RUNNING'], 'FAILED', { error: { code: 'x', message: 'y' } })).kind).toBe('ok');
     h.store.close();
     const two = openStoreAt(h.dbPath, h.clock, { generation: 2 });
-    two.hookHost.coldStart();
+    two.hookHost.generationStarted([]);
     const [occurrence] = two.hookHost.occurrences(session.id);
     if (occurrence === undefined) throw new Error('expected an occurrence');
     const reached = two.hookHost.reach(occurrence.id, [row({ kind: 'queue', event: 'StopFailure', runId: run.id }), row({ kind: 'event', event: 'StopFailure', runId: run.id })]);

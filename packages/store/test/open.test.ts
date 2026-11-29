@@ -21,6 +21,7 @@ const EXPECTED_TABLES = [
   'execution_ledger',
   'facts_cursor',
   'fidelity_verdicts',
+  'generation_starts',
   'governing_facts',
   'held_start_outcomes',
   'hook_event_writes',

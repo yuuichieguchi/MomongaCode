@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { harness, newSession, openStoreAt } from './helpers.ts';
-import { STARTED_AT, UUIDV7, attach, attachInput, endRow, rowsOfEvent, startRow } from './client-fixtures.ts';
+import { STARTED_AT, UUIDV7, attach, attachInput, closeEveryExpired, endRow, rowsOfEvent, startRow } from './client-fixtures.ts';
 
 describe('§3.1 a client record', () => {
   it('opens on attach with every reported field and the holder generation', () => {
@@ -81,7 +81,7 @@ describe('§3.3 reconnect', () => {
     store.clients.streamEnded(record.clientId, 'holder');
     store.clients.attach(attachInput(session.id, { source: 'reconnect', clientId: record.clientId }));
     clock.advance(1_000_000);
-    expect(store.clients.closeExpired(120_000)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([]);
     expect(store.clients.get(record.clientId)?.state).toBe('open');
   });
 });
@@ -201,11 +201,11 @@ describe('§3.3 the ready-wait bound of an awaiting record', () => {
     const record = attach(store, session.id);
     store.clients.streamEnded(record.clientId, 'holder');
     clock.advance(119_000);
-    expect(store.clients.closeExpired(120_000)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([]);
     expect(store.clients.get(record.clientId)?.state).toBe('awaiting');
     clock.advance(2_000);
-    expect(store.clients.closeExpired(120_000)).toEqual([record.clientId]);
-    expect(store.clients.closeExpired(120_000)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([record.clientId]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([]);
     expect(store.clients.get(record.clientId)?.state).toBe('closed');
   });
 
@@ -216,7 +216,7 @@ describe('§3.3 the ready-wait bound of an awaiting record', () => {
     clock.advance(500_000);
     store.clients.streamEnded(record.clientId, 'holder');
     clock.advance(1_000);
-    expect(store.clients.closeExpired(120_000)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([]);
   });
 
   it('never closes an open record', () => {
@@ -224,7 +224,7 @@ describe('§3.3 the ready-wait bound of an awaiting record', () => {
     const session = newSession(store);
     const record = attach(store, session.id);
     clock.advance(1_000_000);
-    expect(store.clients.closeExpired(120_000)).toEqual([]);
+    expect(closeEveryExpired(store, 120_000)).toEqual([]);
     expect(store.clients.get(record.clientId)?.state).toBe('open');
   });
 });

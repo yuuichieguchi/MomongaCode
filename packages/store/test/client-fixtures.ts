@@ -39,3 +39,9 @@ export const row = (overrides: Partial<HostRowInput> & Pick<HostRowInput, 'kind'
 export const endRow = (clientId: string, reason: string): HostRowInput => row({ kind: 'event', event: 'SessionEnd', command: 'end.sh', payload: { reason }, clientId });
 
 export const startRow = (source: string): HostRowInput => row({ kind: 'event', event: 'SessionStart', command: 'start.sh', payload: { source }, clientId: null });
+
+export const closeEveryExpired = (store: RuntimeStore, boundMs: number, rowsOf?: (record: ClientRecord) => readonly HostRowInput[]): string[] =>
+  store.clients
+    .expired(boundMs)
+    .filter((record) => store.clients.closeExpiredOne(record.clientId, boundMs, rowsOf === undefined ? [] : rowsOf(record)))
+    .map((record) => record.clientId);
