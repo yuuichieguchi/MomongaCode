@@ -1,5 +1,6 @@
 import { deferredSetOf } from '@momonga/memory';
 import type { Run, RuntimeStore, Session } from '@momonga/store';
+import type { ToolSet } from '@momonga/tools';
 import type { SettingsPort } from '../ports.ts';
 import { readTokenPin } from './pins.ts';
 import { toolUsageWindowOf } from './tool-usage-window.ts';
@@ -54,4 +55,10 @@ export const deferredPinFor = async (input: {
   const { store, settings, session, run, signal } = input;
   if (run.parentRunId !== null || !(await settings.tools(session, signal)).deferral) return {};
   return { deferred: deferredSetOf({ runs: await toolUsageWindowOf(store, session.cwd) }) };
+};
+
+export const claimDeferredOf = (pinned: readonly string[] | undefined, toolSet: Pick<ToolSet, 'tools' | 'get'>): readonly string[] | undefined => {
+  if (pinned === undefined) return undefined;
+  const mcpDeferred = toolSet.tools.filter((tool) => tool.server !== undefined && tool.alwaysLoad !== true).map((tool) => tool.name);
+  return [...new Set([...pinned.filter((name) => toolSet.get(name)?.alwaysLoad !== true), ...mcpDeferred])].sort();
 };

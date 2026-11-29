@@ -60,7 +60,10 @@ type RequestSchemaName =
   | 'AdoptGuidelineRequest'
   | 'RecordContextChargeRequest'
   | 'SendSessionMessageRequest'
-  | 'ResolvePeerMessageRequest';
+  | 'ResolvePeerMessageRequest'
+  | 'AttachClientRequest'
+  | 'DetachClientRequest'
+  | 'MoveClientRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -84,6 +87,9 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   RecordContextChargeRequest: requestValidator(RUN_API_SCHEMAS.RecordContextChargeRequest),
   SendSessionMessageRequest: requestValidator(RUN_API_SCHEMAS.SendSessionMessageRequest),
   ResolvePeerMessageRequest: requestValidator(RUN_API_SCHEMAS.ResolvePeerMessageRequest),
+  AttachClientRequest: requestValidator(RUN_API_SCHEMAS.AttachClientRequest),
+  DetachClientRequest: requestValidator(RUN_API_SCHEMAS.DetachClientRequest),
+  MoveClientRequest: requestValidator(RUN_API_SCHEMAS.MoveClientRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

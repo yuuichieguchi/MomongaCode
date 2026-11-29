@@ -1,10 +1,10 @@
-import { createTempDir, TEST_CHILD_UNPROTECTED } from '@momonga/testkit';
+import { createTempDir, TEST_CHILD_UNPROTECTED, UNCONFIGURED_NETWORK } from '@momonga/testkit';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, EMPTY_PROTECTED_SET } from '@momonga/foundation';
 import * as foundation from '@momonga/foundation';
 import type { MarkerState, ProcessGroupPort, ProcessInspector } from '@momonga/foundation';
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
@@ -97,6 +97,10 @@ const contextFor = (survives: boolean) => {
     clock: { now: () => 0 },
     signal: new AbortController().signal,
     deadlineAt: 60_000,
+    sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
+    outboundNetwork: UNCONFIGURED_NETWORK,
+    eventFacts: () => ({ stdin: {}, values: undefined }),
+    defer: async () => undefined,
     started: () => undefined,
     report: (execution: HookExecution) => void executions.push(execution),
     inspector,

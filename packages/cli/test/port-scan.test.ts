@@ -13,6 +13,7 @@ const HOST_GLOBALS: readonly Rule[] = [
   { names: 'an import of node:timers', pattern: /from 'node:timers(\/promises)?'/ },
   { names: 'process.kill', pattern: /(?<![.\w])process\.kill\b/ },
   { names: 'process.pid', pattern: /(?<![.\w])process\.pid\b/ },
+  { names: 'process.chdir', pattern: /(?<![.\w])process\.chdir\b/ },
   { names: 'process.getuid', pattern: /(?<![.\w])process\.getuid\b/ },
   { names: 'Date.now', pattern: /\bDate\.now\b/ },
   { names: 'randomUUID', pattern: /\brandomUUID\b/ },

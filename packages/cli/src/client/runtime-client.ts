@@ -2,8 +2,8 @@ import type { OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageVie
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
-import { DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
-import type { AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
+import { CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
+import type { AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
   checkActiveSessions,
@@ -168,7 +168,18 @@ export type CreatedSession = { session: SessionView; strippedEnvKeys: string[]; 
 
 export type ResolvedApproval = { approval: ApprovalView; run: RunView };
 
+export type ClientAttached = { readonly type: typeof CLIENT_ATTACHED_EVENT; readonly clientId: string };
+
+export type ClientRecordPort = { ready(): Promise<string | undefined>; renew(): Promise<string | undefined> };
+
+export const CLIENT_REFUSAL_CODES: ReadonlySet<string | undefined> = new Set(['client_closed', 'client_unknown']);
+
 export type RuntimeClient = {
+  clientRecord?: ClientRecordPort;
+  view(): RuntimeClient;
+  attachClient(body: AttachClientRequest, options?: { signal?: AbortSignal }): AsyncGenerator<ClientAttached>;
+  detachClient(clientId: string, reason: SessionEndReason): Promise<void>;
+  announceClientMove(clientId: string): Promise<void>;
   health(): Promise<RunHealth>;
   createSession(input: CreateSessionInput): Promise<CreatedSession>;
   getSession(id: string): Promise<SessionView>;
@@ -275,6 +286,8 @@ export type RuntimeClient = {
 
 const JSON_HEADERS = { 'content-type': 'application/json' } as const;
 
+const CLIENTS_PATH = '/v1/clients';
+
 export const eventsQueryOf = (options: EventsOptions): string => (options.after === undefined ? '' : `?after=${options.after}`);
 
 export const eventsHeadersOf = (options: EventsOptions): Record<string, string> => ({
@@ -362,10 +375,28 @@ export type RunApprovals = { readonly pending: readonly ApprovalView[]; readonly
 
 export type RuntimeClientOptions = { resolveSocket: SocketResolver; clock: Pick<CliClock, 'now' | 'sleep'>; personCapability: () => Promise<string>; surface?: Surface; onMoved?: () => Promise<void>; restoreConnection?: () => Promise<void> };
 
-export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClient => {
-  const http = createUdsClient(options.resolveSocket, { connectTimeoutMs: HOST_READ_BOUND_MS, headersTimeoutMs: HOST_READ_BOUND_MS });
+export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClient =>
+  clientOver(options, createUdsClient(options.resolveSocket, { connectTimeoutMs: HOST_READ_BOUND_MS, headersTimeoutMs: HOST_READ_BOUND_MS }));
+
+type SendAttempt<T> = { kind: 'accepted'; value: T } | { kind: 'refused'; response: UdsResponse; failure: RunApiError };
+
+const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof createUdsClient>): RuntimeClient => {
 
   const personHeaders = async (): Promise<Record<string, string>> => ({ [PERSON_CAPABILITY_HEADER]: await options.personCapability(), ...(options.surface === undefined ? {} : { [SURFACE_HEADER]: options.surface }) });
+
+  const resendWhenMoved = async <T>(attempt: () => Promise<SendAttempt<T>>): Promise<T> => {
+    for (let movedResends = 0; ; ) {
+      const outcome = await attempt();
+      if (outcome.kind === 'accepted') return outcome.value;
+      const { response, failure } = outcome;
+      if (response.status !== 503 || !RESENT_REFUSAL_CODES.has(failure.code) || movedResends >= MOVED_RESENDS) throw failure;
+      const retryAfterMs = parseRetryAfter(response.headers['retry-after'], options.clock.now());
+      if (retryAfterMs === undefined) throw failure;
+      await options.onMoved?.();
+      movedResends += 1;
+      await options.clock.sleep(retryAfterMs);
+    }
+  };
 
   const send = async (
     method: string,
@@ -376,37 +407,45 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
     const description = `${method} ${path}`;
     const headers: Record<string, string> = { ...(await personHeaders()), ...(init.body === undefined ? {} : JSON_HEADERS), ...init.headers };
     const repeatable = REPEATABLE_METHODS.has(method) || (method === 'POST' && headers['idempotency-key'] !== undefined);
+    const record = path.startsWith(CLIENTS_PATH) ? undefined : self.clientRecord;
+    const recordId = record === undefined ? undefined : await record.ready();
+    if (recordId !== undefined) headers[CLIENT_ID_HEADER] = recordId;
+    let renewed = false;
     let socketResends = 0;
     let restored = false;
-    for (let movedResends = 0; ; ) {
-      let response: UdsResponse;
-      try {
-        response = await http.request({
-          method,
-          path,
-          headers,
-          ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        });
-      } catch (error) {
-        if (!restored && options.restoreConnection !== undefined && daemonAbsentCodeOf(error) !== undefined) {
-          restored = true;
-          await options.restoreConnection();
+    return resendWhenMoved(async () => {
+      for (;;) {
+        let response: UdsResponse;
+        try {
+          response = await http.request({
+            method,
+            path,
+            headers,
+            ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+          });
+        } catch (error) {
+          if (!restored && options.restoreConnection !== undefined && daemonAbsentCodeOf(error) !== undefined) {
+            restored = true;
+            await options.restoreConnection();
+            continue;
+          }
+          if (!repeatable || socketResends >= SOCKET_ERROR_RESENDS || socketErrorCodeOf(error) === undefined) throw error;
+          socketResends += 1;
           continue;
         }
-        if (!repeatable || socketResends >= SOCKET_ERROR_RESENDS || socketErrorCodeOf(error) === undefined) throw error;
-        socketResends += 1;
-        continue;
+        const text = await response.text();
+        if (expected.includes(response.status)) return { kind: 'accepted', value: { response, body: response.status === 204 ? undefined : init.raw === true ? text : parsed(text, description) } };
+        const failure = new RunApiError(description, response.status, text);
+        if (record !== undefined && recordId !== undefined && !renewed && CLIENT_REFUSAL_CODES.has(failure.code)) {
+          renewed = true;
+          const renewedId = await record.renew();
+          if (renewedId === undefined) return { kind: 'refused', response, failure };
+          headers[CLIENT_ID_HEADER] = renewedId;
+          continue;
+        }
+        return { kind: 'refused', response, failure };
       }
-      const text = await response.text();
-      if (expected.includes(response.status)) return { response, body: response.status === 204 ? undefined : init.raw === true ? text : parsed(text, description) };
-      const failure = new RunApiError(description, response.status, text);
-      if (response.status !== 503 || !RESENT_REFUSAL_CODES.has(failure.code) || movedResends >= MOVED_RESENDS) throw failure;
-      const retryAfterMs = parseRetryAfter(response.headers['retry-after'], options.clock.now());
-      if (retryAfterMs === undefined) throw failure;
-      await options.onMoved?.();
-      movedResends += 1;
-      await options.clock.sleep(retryAfterMs);
-    }
+    });
   };
 
   const sessionOf = (body: unknown, description: string): SessionView => checkSession(fieldOf(body, 'session', description), description);
@@ -1011,6 +1050,37 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
     }
   }
 
+  async function* attachClient(body: AttachClientRequest, attachOptions: { signal?: AbortSignal } = {}): AsyncGenerator<ClientAttached> {
+    const description = `POST ${CLIENTS_PATH}`;
+    const response = await resendWhenMoved<UdsResponse>(async () => {
+      const answered = await http.request({
+        method: 'POST',
+        path: CLIENTS_PATH,
+        headers: { ...(await personHeaders()), ...JSON_HEADERS, accept: 'text/event-stream' },
+        body: JSON.stringify(body),
+        ...(attachOptions.signal === undefined ? {} : { signal: attachOptions.signal }),
+      });
+      if (answered.status === 201) return { kind: 'accepted', value: answered };
+      return { kind: 'refused', response: answered, failure: new RunApiError(description, answered.status, await answered.text()) };
+    });
+    for await (const event of decodeSse(response.body, { maxEventBytes: SSE_EVENT_MAX_BYTES })) {
+      if (event.event === DAEMON_STOPPING_EVENT) return;
+      if (event.event === DAEMON_CURRENT_EVENT) throw movedOf(event.data, description);
+      if (event.event !== CLIENT_ATTACHED_EVENT) continue;
+      const clientId = fieldOf(parsed(event.data, description), 'clientId', description);
+      if (typeof clientId !== 'string') throw new ContractViolation(description, 'clientId is not a string');
+      yield { type: CLIENT_ATTACHED_EVENT, clientId };
+    }
+  }
+
+  const detachClient = async (clientId: string, reason: SessionEndReason): Promise<void> => {
+    await send('DELETE', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { reason } });
+  };
+
+  const announceClientMove = async (clientId: string): Promise<void> => {
+    await send('PATCH', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { moving: true } });
+  };
+
   async function* streamEvents(runId: string, eventsOptions: EventsOptions = {}): AsyncGenerator<RunEventFrame> {
     yield* openEventStream(`/v1/runs/${pathSegment(runId)}/events`, eventsOptions);
   }
@@ -1019,7 +1089,11 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
     yield* openEventStream(`/v1/sessions/${pathSegment(sessionId)}/events`, eventsOptions);
   }
 
-  return {
+  const self: RuntimeClient = {
+    view: () => clientOver(options, http),
+    attachClient,
+    detachClient,
+    announceClientMove,
     health,
     createSession,
     getSession,
@@ -1140,4 +1214,5 @@ export const createRuntimeClient = (options: RuntimeClientOptions): RuntimeClien
     streamSessionEvents,
     close: () => http.close(),
   };
+  return self;
 };

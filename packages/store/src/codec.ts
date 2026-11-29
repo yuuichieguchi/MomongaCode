@@ -4,6 +4,7 @@ import type { SandboxNetworkSetting } from '@momonga/foundation';
 import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES, SESSION_INBOUND_POLICIES, PEER_MESSAGE_DECISIONS } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, OpaqueEvent, RunEvent, RunEventPayload, RunState, SessionEvent, SessionEventPayload, InboxChangeRow, UserShellRecord, SessionInboundPolicy } from '@momonga/protocol';
 import { InheritanceError } from './inherit.ts';
+import { storedHookExecutionOf, storedNoticeOf } from './hook-records.ts';
 import { DATABASE_NOT_NEWER } from './decode-context.ts';
 import type { DecodeContext } from './decode-context.ts';
 import { hasConsistentSeqs } from './seqs.ts';
@@ -63,6 +64,7 @@ export const decodeSession = (row: Row, context: DecodeContext): Session => {
     mcpServers: expectServerRecords(identity, reader.json('mcp_servers_json')),
     createdAt: reader.number('created_at'),
     fenceNonce: reader.string('fence_nonce'),
+    startAnnounced: reader.flag('start_announced'),
   };
 };
 
@@ -139,6 +141,7 @@ export const decodeRun = (row: Row, context: DecodeContext): Run => {
     parentCallId: reader.nullableString('parent_call_id'),
     origin: storedOneOf(context, 'runs', identity, 'origin', MEMORY_ORIGINS, reader.string('origin')),
     cancelOrigin: decodeCancelOrigin(context, identity, reader.nullableString('cancel_origin')),
+    clientId: reader.nullableString('client_id'),
   };
   if (stopReason !== null) run.stopReason = storedOneOf(context, 'runs', identity, 'stop_reason', STOP_REASONS, stopReason);
   if (errorJson !== null) run.error = decodeRunError(identity, errorJson);
@@ -158,6 +161,7 @@ const EVENT_TYPES: Record<RunEventPayload['type'], true> = {
   'model.stream.restarted': true,
   'tool.call': true,
   'tool.permission.requested': true,
+  'tool.permission.hooks_ended': true,
   'tool.permission.classified': true,
   'tool.permission.classifying': true,
   'hook.started': true,
@@ -216,6 +220,8 @@ const SESSION_EVENT_TYPES: Record<SessionEventPayload['type'], true> = {
   'peer.message.held': true,
   'peer.message.resolved': true,
   'session.updated': true,
+  'hook.completed': true,
+  notice: true,
 };
 
 const isToolFile = (value: unknown): boolean =>
@@ -280,8 +286,9 @@ const withRecordedCosts = (type: string, payload: Record<string, unknown>): Reco
   return { ...payload, response: { ...payload['response'], momonga: withRecordedCostField(payload['response']['momonga']) } };
 };
 
-const decodeRunEvent = (row: Row, identity: string, type: string, payload: Record<string, unknown>): RunEvent => {
+const decodeRunEvent = (row: Row, identity: string, type: string, payload: Record<string, unknown>, context: DecodeContext): RunEvent | OpaqueEvent => {
   const reader = readerFor('events', identity, row);
+  if (type === 'hook.completed' && storedHookExecutionOf(context, 'events', identity, payload) === UNKNOWN_VALUE) return opaqueEventOf(row, identity, type, payload);
   if (type === 'tool.completed' || type === 'tool.reconciled') assertToolFacts(identity, payload);
   if (type === 'context.inherited') assertInheritedForm(identity, payload);
   const envelope = {
@@ -293,7 +300,7 @@ const decodeRunEvent = (row: Row, identity: string, type: string, payload: Recor
     leaseToken: reader.number('lease_token'),
     createdAt: reader.number('created_at'),
   };
-  if (type === 'model.stream.restarted' && payload['itemIds'] === undefined) return decodeRunEvent(row, identity, type, { ...payload, itemIds: [] });
+  if (type === 'model.stream.restarted' && payload['itemIds'] === undefined) return decodeRunEvent(row, identity, type, { ...payload, itemIds: [] }, context);
   const renames = Object.hasOwn(EVENT_PAYLOAD_RENAMES, type) ? EVENT_PAYLOAD_RENAMES[type as RunEventPayload['type']] : undefined;
   return { ...withRecordedCosts(type, renames === undefined ? payload : withCurrentNames(payload, renames)), ...envelope } as RunEvent;
 };
@@ -320,7 +327,7 @@ export const userShellRecordOf = (identity: string, payload: Record<string, unkn
   return { command, exitCode: exitCode as number | null, output, include };
 };
 
-const decodeSessionEvent = (row: Row, identity: string, type: string, payload: Record<string, unknown>, context: DecodeContext): SessionEvent => {
+const decodeSessionEvent = (row: Row, identity: string, type: string, payload: Record<string, unknown>, context: DecodeContext): SessionEvent | OpaqueEvent => {
   const reader = readerFor('events', identity, row);
   const envelope = { id: reader.number('id'), sessionId: reader.string('session_id'), createdAt: reader.number('created_at') };
   if (type === 'model.changed') {
@@ -337,6 +344,14 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
     return { type: 'inbox.changed', pending: pending.map((row) => inboxChangeRowOf(context, identity, row)), ...envelope };
   }
   if (type === 'user_shell') return { type: 'user_shell', ...userShellRecordOf(identity, payload), ...envelope };
+  if (type === 'hook.completed') {
+    const execution = storedHookExecutionOf(context, 'events', identity, payload);
+    return execution === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'hook.completed', ...execution, ...envelope };
+  }
+  if (type === 'notice') {
+    const notice = storedNoticeOf(context, 'events', identity, payload);
+    return notice === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'notice', ...notice, ...envelope };
+  }
   if (type === 'memory.judged') {
     const { memoryId } = payload;
     if (typeof memoryId !== 'string') throw corrupt('events', identity, 'payload_json memoryId must be a string');
@@ -358,10 +373,11 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
   }
   if (type === 'peer.message.resolved') {
     const { messageId, decision } = payload;
-    if (typeof messageId !== 'string' || typeof decision !== 'string' || !(PEER_MESSAGE_DECISIONS as readonly string[]).includes(decision)) {
+    if (typeof messageId !== 'string' || typeof decision !== 'string') {
       throw corrupt('events', identity, 'payload_json of peer.message.resolved must hold messageId and decision');
     }
-    return { type: 'peer.message.resolved', messageId, decision: decision as 'accept' | 'reject', ...envelope };
+    const storedDecision = storedOneOf(context, 'events', identity, 'decision', PEER_MESSAGE_DECISIONS, decision);
+    return storedDecision === UNKNOWN_VALUE ? opaqueEventOf(row, identity, type, payload) : { type: 'peer.message.resolved', messageId, decision: storedDecision, ...envelope };
   }
   if (type === 'session.updated') {
     const { name, inbound } = payload;
@@ -412,7 +428,7 @@ export const decodeStoredEvent = (row: Row, context: DecodeContext): RunEvent | 
     if (context.databaseIsNewer()) return opaqueEventOf(row, identity, type, payload);
     throw corrupt('events', identity, sessionScoped ? `column run_id is NULL but type "${type}" is not a session event type` : `column type has unknown event type "${type}"`);
   }
-  return sessionScoped ? decodeSessionEvent(row, identity, type, payload, context) : decodeRunEvent(row, identity, type, payload);
+  return sessionScoped ? decodeSessionEvent(row, identity, type, payload, context) : decodeRunEvent(row, identity, type, payload, context);
 };
 
 export const isOpaqueEvent = (event: RunEvent | SessionEvent | OpaqueEvent): event is OpaqueEvent => 'opaque' in event;

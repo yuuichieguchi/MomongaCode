@@ -1,5 +1,6 @@
 import type { RunState } from '@momonga/protocol';
 import type { ClaimContext, Flow } from './claim-context.ts';
+import { requestUnknownAck } from './tool-step.ts';
 
 export type UnknownGateDecision = { kind: 'continue' } | { kind: 'wait'; ask: string[] };
 
@@ -13,10 +14,7 @@ export const unknownGate = async (ctx: ClaimContext): Promise<Flow> => {
   const decision = unknownGateDecision(ctx.journal.state.unknownEffects);
   if (decision.kind === 'continue') return 'continue';
   if (decision.ask.length > 0) {
-    const asked = await ctx.options.store.requestUnknownAck(ctx.claim, { callIds: decision.ask });
-    if (asked.kind === 'lease_lost') ctx.control.lost();
-    if (asked.kind === 'run_cancelled') ctx.control.cancelled();
-    ctx.journal.sync();
+    await requestUnknownAck(ctx, decision.ask);
   }
   return ctx.terminals.yieldTo('WAITING_HUMAN');
 };

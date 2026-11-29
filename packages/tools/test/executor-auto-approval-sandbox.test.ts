@@ -66,6 +66,7 @@ describe('without a sandbox, running a command is a question only a person answe
     matchesPreToolUse: () => true,
     preToolUse: async () => ({ decision: 'allow' as const, reason: 'fine' }),
     postToolUse: async () => undefined,
+    postToolUseFailure: async () => undefined,
   });
 
   it.each([

@@ -1,4 +1,4 @@
-import { Client, ProtocolError, SdkError, SdkErrorCode, TRACEPARENT_META_KEY, TRACESTATE_META_KEY, isCallToolResult, isInputRequiredResult } from '@modelcontextprotocol/client';
+import { Client, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, TRACEPARENT_META_KEY, TRACESTATE_META_KEY, isCallToolResult, isInputRequiredResult } from '@modelcontextprotocol/client';
 import type { CallToolResult, Implementation, JSONRPCMessage, ProtocolEra, Tool, Transport } from '@modelcontextprotocol/client';
 import { projectMcpServersFile, stripCredentialEnv } from '@momonga/config';
 import type { CredentialRules, McpServerConfig, McpServerScope } from '@momonga/config';
@@ -6,6 +6,8 @@ import { CircuitBreaker, CredentialStoreError, MCP_CONNECT_TIMEOUT_LIMITS, JsonD
 import type { Clock, FileSystem, OperationLimit, OutboundNetwork, Timing } from '@momonga/foundation';
 import { authorizeMcpServer } from './authorize.ts';
 import { credentialNoticesOf } from './credential-strength.ts';
+import { McpHeadersHelperError, authorizationSourceOf, headersHelperOutcome, helperRejectionText, withHelperHeaders } from './headers-helper.ts';
+import type { McpAuthorizationSource, McpHeadersHelper } from './headers-helper.ts';
 import { CLOSE_LIMIT_LABEL, CONNECT_LIMIT_LABEL, CONNECT_SUBJECT, CREDENTIAL_STORE_WAIT, REQUEST_LIMIT_LABEL, REQUEST_SUBJECT } from './limit-texts.ts';
 import { createMcpOAuthProvider } from './mcp-oauth.ts';
 import type { McpOAuthProvider } from './mcp-oauth.ts';
@@ -53,7 +55,7 @@ export const MRTR_MAX_ROUNDS = 10;
 export const MRTR_STATE_ONLY_PACING_MS = 250;
 export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 
-export type McpAuthProbe = { state: 'not_applicable' | 'static_header' | 'not_required' | 'authorized' | 'required' | 'refused' | 'unreachable'; detail?: string };
+export type McpAuthProbe = { state: 'not_applicable' | 'static_header' | 'headers_helper' | 'not_required' | 'authorized' | 'required' | 'refused' | 'unreachable'; detail?: string };
 
 export type McpServerState = 'idle' | 'connected' | 'disconnected' | 'unavailable' | 'closed';
 
@@ -90,6 +92,8 @@ export type McpCallToolInput = {
   pollCeilingMs?: number;
 };
 
+export type McpListToolsOptions = { signal?: AbortSignal; runStart?: boolean };
+
 export interface McpServerConnection {
   readonly name: string;
   readonly transportKind: McpTransportKind;
@@ -97,7 +101,7 @@ export interface McpServerConnection {
   readonly protocolEra: ProtocolEra | undefined;
   readonly serverInfo: Implementation | undefined;
   readonly instructions: string | undefined;
-  listTools(options?: { signal?: AbortSignal }): Promise<Tool[]>;
+  listTools(options?: McpListToolsOptions): Promise<Tool[]>;
   callTool(input: McpCallToolInput): Promise<CallToolResult>;
   releaseCheckpoint(checkpoint: McpCheckpoint, options?: { signal?: AbortSignal }): Promise<void>;
   cancelOutcome(taskId: string): Promise<boolean> | undefined;
@@ -129,6 +133,7 @@ export type McpConnectionOptions = {
   onNotice?: (message: string) => void;
   credentials?: CredentialRules;
   credentialNames?: readonly string[];
+  headersHelper?: McpHeadersHelper;
 };
 
 export class McpUnavailableError extends Error {
@@ -152,7 +157,28 @@ export class McpUnknownToolError extends Error {
 
 type Attempt = { taskCheckpoint: McpCheckpoint | undefined };
 
-type Session = { client: Client; transport: ConnectionTransport; guarded: GuardedFetch | undefined; tools: Map<string, Tool>; lost: boolean };
+type Session = { client: Client; transport: ConnectionTransport; guarded: GuardedFetch | undefined; tools: Map<string, Tool>; lost: boolean; authorization: McpAuthorizationSource };
+
+type OpenMode = { runStart: boolean; retriesRejection: boolean };
+
+const ORDINARY_OPEN: OpenMode = { runStart: false, retriesRejection: true };
+
+const REJECTION_STATUSES: ReadonlySet<number> = new Set([401, 403]);
+
+const rejectionStatusOf = (error: unknown): number | undefined =>
+  findInCauseChain(error, (candidate): candidate is SdkHttpError => candidate instanceof SdkHttpError && REJECTION_STATUSES.has(candidate.status))?.status;
+
+class HelperHeadersRejected extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.name = 'HelperHeadersRejected';
+    this.status = status;
+  }
+}
+
+type HelperHeaders = { headers: Record<string, string> | undefined; authorization: McpAuthorizationSource };
 
 const describeExit = (transport: ConnectionTransport): string | undefined => {
   const { exit } = transport.diagnostics();
@@ -242,7 +268,7 @@ class ManagedConnection implements McpServerConnection {
   readonly name: string;
 
   private readonly options: McpConnectionOptions;
-  private readonly breaker: CircuitBreaker;
+  private breaker: CircuitBreaker;
   private readonly random: () => number;
   private readonly timers: McpTimers;
   private readonly redactor = createRedactor({ credentials: [] });
@@ -271,15 +297,19 @@ class ManagedConnection implements McpServerConnection {
     this.random = options.random ?? Math.random;
     this.timers = options.timers ?? systemTimers;
     this.inputs = createParkedInputs(options.clock.now(), this.timers);
-    this.breaker = new CircuitBreaker({
-      failureThreshold: FAILURE_THRESHOLD,
-      openMs: options.resetAfterMs ?? DEFAULT_RESET_AFTER_MS,
-      clock: options.clock,
-    });
+    this.breaker = this.closedBreaker();
     for (const credential of configuredCredentialsOf(options.config, options.credentialNames ?? [], options.credentials)) {
       for (const value of credential.redacted) this.trackSecret(value);
       for (const notice of credentialNoticesOf(this.name, credential.label, credential.judged)) options.onNotice?.(notice);
     }
+  }
+
+  private closedBreaker(): CircuitBreaker {
+    return new CircuitBreaker({
+      failureThreshold: FAILURE_THRESHOLD,
+      openMs: this.options.resetAfterMs ?? DEFAULT_RESET_AFTER_MS,
+      clock: this.options.clock,
+    });
   }
 
   get protocolVersion(): string | undefined {
@@ -324,14 +354,18 @@ class ManagedConnection implements McpServerConnection {
   async authState(signal: AbortSignal): Promise<McpAuthProbe> {
     const { config, remote } = this.options;
     if (!('url' in config)) return { state: 'not_applicable' };
-    if (Object.keys(config.headers ?? {}).some((header) => header.toLowerCase() === 'authorization')) return { state: 'static_header' };
+    if (config.headersHelper === undefined && authorizationSourceOf(config.headers, undefined) === 'static_header') return { state: 'static_header' };
     if (remote === undefined) throw new Error(`MCP server "${this.name}" has no credential store configured`);
     const live = this.session;
+    let authorization: McpAuthorizationSource;
     try {
       if (live === undefined) {
-        await this.ensureSessionUnless(signal);
+        authorization = (await this.ensureSessionUnless(signal, ORDINARY_OPEN)).authorization;
         this.breaker.onSuccess();
-      } else await this.listTools({ signal });
+      } else {
+        await this.listTools({ signal });
+        authorization = live.authorization;
+      }
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       if (authorizationRequiredFor(error) !== undefined) {
@@ -342,6 +376,7 @@ class ManagedConnection implements McpServerConnection {
       if (refusal !== undefined) return { state: 'refused', detail: this.redact(refusal.message) };
       return { state: 'unreachable', detail: this.redact(errorMessage(error)) };
     }
+    if (authorization !== 'oauth') return { state: authorization };
     const limit = this.connectLimit(signal);
     try {
       const stored = await remote.credentials.read(credentialKey(this.name, config.url), limit.signal);
@@ -382,12 +417,15 @@ class ManagedConnection implements McpServerConnection {
     this.lastError = null;
   }
 
-  async listTools(options?: { signal?: AbortSignal }): Promise<Tool[]> {
+  async listTools(options?: McpListToolsOptions): Promise<Tool[]> {
     options?.signal?.throwIfAborted();
-    return this.listToolsOf(options?.signal ?? this.lifetime.signal, undefined);
+    const runStart = options?.runStart === true;
+    const tools = await this.listToolsOf(options?.signal ?? this.lifetime.signal, undefined, { ...ORDINARY_OPEN, runStart });
+    if (runStart && this.breaker.state !== 'closed') this.breaker = this.closedBreaker();
+    return tools;
   }
 
-  private listToolsOf(parent: AbortSignal, held: Session | undefined): Promise<Tool[]> {
+  private listToolsOf(parent: AbortSignal, held: Session | undefined, mode: OpenMode = ORDINARY_OPEN): Promise<Tool[]> {
     return this.withinRequestLimit(
       parent,
       async (session, signal) => {
@@ -396,6 +434,7 @@ class ManagedConnection implements McpServerConnection {
         return tools;
       },
       held,
+      mode,
     );
   }
 
@@ -404,7 +443,7 @@ class ManagedConnection implements McpServerConnection {
   }
 
   private callToolInItsScope(input: McpCallToolInput): Promise<CallToolResult> {
-    return this.withLiveSession(input.signal, async (session, attempt) => {
+    return this.withLiveSession(input.signal, ORDINARY_OPEN, true, async (session, attempt) => {
       const timeout = input.timeoutMs;
       const resume = attempt.taskCheckpoint === undefined ? input.resume : { checkpoint: attempt.taskCheckpoint, answers: input.resume?.answers ?? {} };
       const current: McpCallToolInput = { ...input, ...(resume === undefined ? {} : { resume }) };
@@ -458,7 +497,7 @@ class ManagedConnection implements McpServerConnection {
     return createStoreScope(operation, () => this.connectLimit(this.lifetime.signal));
   }
 
-  private async withinRequestLimit<T>(parent: AbortSignal, request: (session: Session, signal: AbortSignal) => Promise<T>, held?: Session): Promise<T> {
+  private async withinRequestLimit<T>(parent: AbortSignal, request: (session: Session, signal: AbortSignal) => Promise<T>, held?: Session, mode: OpenMode = ORDINARY_OPEN): Promise<T> {
     const limit = operationLimit(parent, this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, REQUEST_LIMIT_LABEL, this.timers);
     const scope = this.storeScopeUnder(limit.signal);
     const limited = async (session: Session): Promise<T> => {
@@ -471,7 +510,7 @@ class ManagedConnection implements McpServerConnection {
       }
     };
     try {
-      return await runInStoreScope(scope, () => (held === undefined ? this.withLiveSession(limit.signal, limited) : limited(held)));
+      return await runInStoreScope(scope, () => (held === undefined ? this.withLiveSession(limit.signal, mode, false, limited) : limited(held)));
     } catch (error) {
       throw error === ownLimitOf(limit, parent) ? ((await endedByItsLimit(limit, parent, scope, REQUEST_SUBJECT)) ?? error) : error;
     } finally {
@@ -604,20 +643,40 @@ class ManagedConnection implements McpServerConnection {
       });
   }
 
-  private async withLiveSession<T>(signal: AbortSignal | undefined, operation: (session: Session, attempt: Attempt) => Promise<T>): Promise<T> {
-    const first = await this.ensureSessionUnless(signal);
+  private async withLiveSession<T>(signal: AbortSignal | undefined, mode: OpenMode, retriesRejection: boolean, operation: (session: Session, attempt: Attempt) => Promise<T>): Promise<T> {
+    const first = await this.ensureSessionUnless(signal, mode);
     const attempt: Attempt = { taskCheckpoint: undefined };
     const deliveredBefore = first.transport.toolCallsDelivered();
     try {
       return await this.observed(first, operation(first, attempt));
     } catch (error) {
+      if (retriesRejection && first.authorization === 'headers_helper' && rejectionStatusOf(error) !== undefined) return this.afterRejection(first, signal, operation, attempt);
       if (!this.isExpiredSession(first, error)) throw error;
       const redelivers = first.transport.toolCallsDelivered() > deliveredBefore && attempt.taskCheckpoint === undefined;
       if (redelivers) throw error;
       await this.discardSession(first);
-      const next = await this.ensureSessionUnless(signal);
+      const next = await this.ensureSessionUnless(signal, mode);
       return this.observed(next, operation(next, attempt));
     }
+  }
+
+  private async afterRejection<T>(rejected: Session, signal: AbortSignal | undefined, operation: (session: Session, attempt: Attempt) => Promise<T>, attempt: Attempt): Promise<T> {
+    await this.discardSession(rejected);
+    const next = await this.ensureSessionUnless(signal, { runStart: false, retriesRejection: false });
+    try {
+      return await this.observed(next, operation(next, attempt));
+    } catch (error) {
+      const status = next.authorization === 'headers_helper' ? rejectionStatusOf(error) : undefined;
+      if (status === undefined) throw error;
+      throw this.headersRejected(status);
+    }
+  }
+
+  private headersRejected(status: number): Error {
+    const message = helperRejectionText(this.name, status);
+    this.state = 'disconnected';
+    this.lastError = message;
+    return new Error(message);
   }
 
   private async observed<T>(session: Session, outcome: Promise<T>): Promise<T> {
@@ -705,8 +764,8 @@ class ManagedConnection implements McpServerConnection {
     return failure;
   }
 
-  private async ensureSessionUnless(signal: AbortSignal | undefined): Promise<Session> {
-    const pending = this.ensureSession();
+  private async ensureSessionUnless(signal: AbortSignal | undefined, mode: OpenMode): Promise<Session> {
+    const pending = this.ensureSession(mode);
     if (signal === undefined) return pending;
     pending.catch(() => undefined);
     return new Promise<Session>((resolve, reject) => {
@@ -725,19 +784,19 @@ class ManagedConnection implements McpServerConnection {
     });
   }
 
-  private async ensureSession(): Promise<Session> {
+  private async ensureSession(mode: OpenMode = ORDINARY_OPEN): Promise<Session> {
     if (this.closing !== undefined) throw new Error(`MCP server "${this.name}" connection is closed`);
     if (this.session !== undefined) {
-      this.refuseWhileUnavailable();
+      if (!mode.runStart) this.refuseWhileUnavailable();
       return this.session;
     }
-    this.connecting ??= this.openSession().finally(() => {
+    this.connecting ??= this.openSession(mode).finally(() => {
       this.connecting = undefined;
     });
     return this.connecting;
   }
 
-  private openTransport(): { transport: ConnectionTransport; guarded: GuardedFetch | undefined } {
+  private openTransport(helper: HelperHeaders): { transport: ConnectionTransport; guarded: GuardedFetch | undefined } {
     const { config, scope, remote, projectDir, baseEnv, markers, closeGraceMs } = this.options;
     if (!('url' in config)) {
       const transport = createStdioTransport({
@@ -756,8 +815,7 @@ class ManagedConnection implements McpServerConnection {
     if (remote === undefined) throw new Error(`MCP server "${this.name}" is remote but no credential store was configured`);
     this.lastRoute = connectionRouteOf(config.url, remote.network);
     const guarded = createGuardedFetch({ ...this.guardedScope(), network: remote.network, connectTimeoutMs: this.connectLimitMs(), resolver: remote.resolver });
-    const staticAuthorization = Object.keys(config.headers ?? {}).some((header) => header.toLowerCase() === 'authorization');
-    const authProvider: McpOAuthProvider | undefined = staticAuthorization
+    const authProvider: McpOAuthProvider | undefined = helper.authorization !== 'oauth'
       ? undefined
       : createMcpOAuthProvider({
           server: this.name,
@@ -773,15 +831,16 @@ class ManagedConnection implements McpServerConnection {
           onSecret: (secret) => this.trackSecret(secret),
         });
     try {
-      return { transport: createRemoteTransport({ config, scope, fetch: guarded.fetch, authProvider, timers: this.timers }), guarded };
+      const headers = helper.headers ?? config.headers;
+      return { transport: createRemoteTransport({ config: { ...config, ...(headers === undefined ? {} : { headers }) }, scope, fetch: guarded.fetch, authProvider, timers: this.timers }), guarded };
     } catch (error) {
       void guarded.close();
       throw error;
     }
   }
 
-  private async openSession(): Promise<Session> {
-    this.refuseWhileUnavailable();
+  private async openSession(mode: OpenMode): Promise<Session> {
+    if (!mode.runStart) this.refuseWhileUnavailable();
     if (this.consecutiveFailures > 0) {
       const delay = computeBackoff({
         attempt: this.consecutiveFailures - 1,
@@ -792,10 +851,57 @@ class ManagedConnection implements McpServerConnection {
       if (delay > 0) await pause(this.timers, delay, this.lifetime.signal);
     }
     this.assertOpen();
+    const limit = this.connectLimit(this.lifetime.signal);
+    const scope = this.storeScopeUnder(limit.signal);
+    try {
+      try {
+        return await this.openAttempt(limit, scope);
+      } catch (error) {
+        if (!(error instanceof HelperHeadersRejected) || !mode.retriesRejection) throw error;
+        return await this.openAttempt(limit, scope);
+      }
+    } catch (error) {
+      throw error instanceof HelperHeadersRejected ? this.headersRejected(error.status) : error;
+    } finally {
+      limit.dispose();
+    }
+  }
+
+  private async helperHeaders(signal: AbortSignal): Promise<HelperHeaders> {
+    const { config, headersHelper } = this.options;
+    if (!('url' in config) || config.headersHelper === undefined) return { headers: undefined, authorization: 'url' in config ? authorizationSourceOf(config.headers, undefined) : 'oauth' };
+    if (headersHelper === undefined) throw new Error(`MCP server "${this.name}" has a headersHelper but no helper runner was configured`);
+    const run = await settledOrAborted(headersHelper.run({ server: this.name, command: config.headersHelper, signal }), signal);
+    const outcome = headersHelperOutcome(this.name, run);
+    if (outcome.kind === 'failed') throw new McpHeadersHelperError(outcome.message);
+    for (const [name, value] of Object.entries(outcome.headers)) {
+      if (DESCRIPTIVE_HEADER.test(name) || !(SECRET_HEADER.test(name) || value.length >= MIN_CREDENTIAL_CHARS)) continue;
+      this.trackSecret(value);
+      if (SECRET_HEADER.test(name)) for (const part of value.split(/\s+/).filter((piece) => piece !== '')) this.trackSecret(part);
+    }
+    return { headers: withHelperHeaders(config.headers ?? {}, outcome.headers), authorization: authorizationSourceOf(config.headers, outcome.headers) };
+  }
+
+  private async openAttempt(limit: OperationLimit, scope: StoreScope): Promise<Session> {
+    let helper: HelperHeaders;
+    try {
+      helper = await this.helperHeaders(limit.signal);
+    } catch (error) {
+      if (this.lifetime.signal.aborted) throw error instanceof Error ? error : new Error(String(error));
+      const ended = await endedByItsLimit(limit, this.lifetime.signal, scope, CONNECT_SUBJECT);
+      if (ended !== undefined) {
+        this.countConnectFailure();
+        this.lastError = ended.message;
+        throw ended;
+      }
+      this.state = 'disconnected';
+      this.lastError = errorMessage(error);
+      throw error;
+    }
     const { config } = this.options;
     let opened: ReturnType<ManagedConnection['openTransport']>;
     try {
-      opened = this.openTransport();
+      opened = this.openTransport(helper);
     } catch (error) {
       this.lastError = errorMessage(error);
       throw error;
@@ -820,8 +926,6 @@ class ManagedConnection implements McpServerConnection {
       this.lastError = error.message;
     };
     client.onclose = () => this.handleClose(client, transport);
-    const limit = this.connectLimit(this.lifetime.signal);
-    const scope = this.storeScopeUnder(limit.signal);
     try {
       await runInStoreScope(scope, () => settledOrAborted(client.connect(transport, { timeout: SDK_TIMER_CEILING_MS, signal: limit.signal }), limit.signal));
     } catch (error) {
@@ -831,27 +935,28 @@ class ManagedConnection implements McpServerConnection {
         await guarded?.close();
         throw error instanceof Error ? error : new Error(String(error));
       }
+      const rejectedStatus = helper.authorization === 'headers_helper' ? rejectionStatusOf(error) : undefined;
       const deterministic = deterministicRemoteFailureOf(error);
       const failure = this.failure(transport, (await endedByItsLimit(limit, this.lifetime.signal, scope, CONNECT_SUBJECT)) ?? (deterministic instanceof CredentialStoreError ? deterministic : error));
       this.lastError = failure.message;
       await client.close();
       await guarded?.close();
+      if (rejectedStatus !== undefined && ownLimitOf(limit, this.lifetime.signal) === undefined) {
+        this.state = 'disconnected';
+        throw new HelperHeadersRejected(rejectedStatus);
+      }
       if (deterministic !== undefined) {
         this.state = 'disconnected';
         this.lastError = deterministic.message;
         throw deterministic instanceof McpRemotePolicyError ? deterministic : failure;
       }
-      this.consecutiveFailures += 1;
-      this.breaker.onFailure();
-      this.state = this.breaker.state === 'open' ? 'unavailable' : 'disconnected';
+      this.countConnectFailure();
       throw failure;
-    } finally {
-      limit.dispose();
     }
     this.pendingTransport = undefined;
     this.consecutiveFailures = 0;
     this.lastError = null;
-    const session: Session = { client, transport, guarded, tools: new Map(), lost: false };
+    const session: Session = { client, transport, guarded, tools: new Map(), lost: false, authorization: helper.authorization };
     this.session = session;
     this.lastProtocolVersion = client.getNegotiatedProtocolVersion();
     this.lastProtocolEra = client.getProtocolEra();
@@ -859,6 +964,12 @@ class ManagedConnection implements McpServerConnection {
     this.lastInstructions = client.getInstructions();
     this.state = 'connected';
     return session;
+  }
+
+  private countConnectFailure(): void {
+    this.consecutiveFailures += 1;
+    this.breaker.onFailure();
+    this.state = this.breaker.state === 'open' ? 'unavailable' : 'disconnected';
   }
 
   private assertOpen(): void {

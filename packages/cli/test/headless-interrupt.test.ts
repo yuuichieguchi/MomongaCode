@@ -7,6 +7,7 @@ import { EXIT_INTERRUPTED } from '@momonga/foundation';
 import { runHeadless, watchRun } from '../src/run/headless.ts';
 import { installedProgram, recordingSpawn, virtualClock } from './fake-supervisor.ts';
 import { capabilitiesOf, runView } from './fake-backend.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 describe('an interrupt that arrives before the run is followed', () => {
   it('starts no daemon and no run when it arrived before the daemon was ensured', async (context) => {
@@ -25,6 +26,7 @@ describe('an interrupt that arrives before the run is followed', () => {
       ...installedProgram('1.0.0').ports,
       stdout: { write: () => undefined },
       stderr: { write: () => undefined },
+      handover: fakeHandoverHost(),
     } as unknown as CliPorts;
     const interrupt = new AbortController();
     interrupt.abort();
@@ -47,7 +49,7 @@ describe('an interrupt that arrives before the run is followed', () => {
       streamEvents: async function* () {},
       getRun: async () => runView({ status: 'CANCELLED' }),
     } as unknown as RuntimeClient;
-    const ports = { clock: virtualClock(), random: () => 0.5, stdout: { write: () => undefined }, stderr: { write: () => undefined } } as unknown as CliPorts;
+    const ports = { handover: fakeHandoverHost(), clock: virtualClock(), random: () => 0.5, stdout: { write: () => undefined }, stderr: { write: () => undefined } } as unknown as CliPorts;
     const interrupt = new AbortController();
     interrupt.abort();
 

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { momongaLayout } from '@momonga/foundation';
 import type { CliPorts } from '../src/ports.ts';
+import { heldClientRecord } from './fake-client-record.ts';
+import { freshHome } from './fresh-home.ts';
 import { eventually } from './fake-plan-gateway.tsx';
 
 const AUTHORIZE_URL = 'https://mcp.example.test/authorize?x=1';
@@ -18,6 +20,7 @@ const runtimeClient = {
       }),
   ),
   cancelFolderMcpAuthorization: vi.fn(async () => undefined),
+  ...heldClientRecord(),
 };
 
 vi.mock('../src/daemon/ensure-daemon.ts', async (original) => ({ ...(await original<object>()), ensureCurrentDaemon: async () => undefined }));
@@ -41,7 +44,12 @@ describe('momonga mcp login starts the browser through the opener port (P-C7 row
     const launches: Launch[] = [];
     const stdout = writer();
     const stderr = writer();
+    const home = freshHome();
     const ports = {
+      home,
+      cwd: home,
+      env: {},
+      random: () => 0.5, process: { pid: 4242 },
       stdout,
       stderr,
       clock: { now: () => 0, sleep: async () => undefined },
@@ -50,7 +58,7 @@ describe('momonga mcp login starts the browser through the opener port (P-C7 row
         return Promise.resolve();
       },
     } as unknown as CliPorts;
-    const exit = mcpLogin(ports, momongaLayout('/home/u', process.platform, process.env), 'docs', { openBrowser: true, interrupt: new AbortController().signal });
+    const exit = mcpLogin(ports, momongaLayout(home, process.platform, {}), 'docs', { openBrowser: true, interrupt: new AbortController().signal });
     await eventually(() => runtimeClient.folderMcpAuthorization.mock.calls.length === 1, 'the poll of the authorization');
     const onFailure = launches[0]?.onFailure;
     if (onFailure === undefined) throw new Error('no launch recorded with an onFailure callback');

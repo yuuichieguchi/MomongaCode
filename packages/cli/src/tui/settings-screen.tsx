@@ -490,7 +490,7 @@ type Collection = {
   entries(snapshot: SettingsSnapshot): readonly string[];
   add?(context: SlashContext, snapshot: SettingsSnapshot): Promise<SettingWrite | 'left'>;
   act(context: SlashContext, snapshot: SettingsSnapshot, index: number): Promise<SettingWrite | 'left' | 'remove'>;
-  removal(snapshot: SettingsSnapshot, index: number): Removal | undefined;
+  removal(snapshot: SettingsSnapshot, index: number): Removal | Refusal | undefined;
 };
 
 export type Removal = { readonly question: string; remove(context: SlashContext): Promise<SettingWrite> };
@@ -504,7 +504,8 @@ export const chosenAction = async <Action extends string>(context: SlashContext,
 
 const NOTHING_DONE = 'nothing';
 
-const removeAfterAsking = async (context: SlashContext, removal: Removal | undefined): Promise<SettingWrite | 'left'> => {
+const removeAfterAsking = async (context: SlashContext, removal: Removal | Refusal | undefined): Promise<SettingWrite | 'left'> => {
+  if (removal !== undefined && 'refused' in removal) return removal;
   if (removal === undefined || !(await confirmed(context, removal.question))) return 'left';
   return removal.remove(context);
 };

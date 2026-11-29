@@ -4,7 +4,9 @@ import { canonicalJson, createUnsealedProvenanceKeyProvider, immediateTx, isTran
 import type { DatabaseFileIdentity } from '@momonga/foundation';
 import { createExecutionLedgerStore } from './execution-ledger.ts';
 import {
+  COMPACT_PIN_KEY,
   FIDELITY_FOLD_VERSION,
+  HOOK_STOPPED_CODE,
   INBOX_MAX_PENDING,
   REPORT_PAGE_ROWS,
   MEMORY_ORIGINS,
@@ -24,7 +26,7 @@ import type {
   Admission,
   ApprovalBasis,
   ApprovalShown,
-  Surface,
+  ApprovalResolver,
   CallTiming,
   InputItem,
   LedgerEntryKind,
@@ -84,9 +86,17 @@ import { createTrustStore } from './trust.ts';
 import { createRuleVerdictStore } from './rule-verdicts.ts';
 import { createInboxTable, inboxChangeRow } from './inbox.ts';
 import { createPeerMessagesStore } from './peer-messages.ts';
+import { createClientTable, createClientsStore } from './client-records.ts';
+import { createHookRows } from './hook-host.ts';
+import { createSessionFacts } from './session-facts.ts';
+import { startAnnouncerOf } from './start-announcement.ts';
+import type { TakingRun } from './session-facts.ts';
 import type {
   ActiveSessionRecord,
+  AnnouncedRowInput,
   Approval,
+  ClientNamedRefusal,
+  HostRowsWritten,
   ApprovalView,
   Claim,
   ClaimStatus,
@@ -120,6 +130,7 @@ import type {
   RequestApprovalResult,
   RequestCancelResult,
   ResolveApprovalResult,
+  HookApprovalAnswerResult,
   ResolveElicitationResult,
   RunMutationResult,
   RuntimeStore,
@@ -227,10 +238,10 @@ const CLAIM_ORDER = 'ORDER BY r.available_at, r.created_at, r.rowid';
 const RUN_INSERT_SQL = `
   INSERT INTO runs (
     id, session_id, ordinal, idempotency_key, request_digest, previous_run_id, history_mode, parent_run_id, parent_call_id, status, version, lease_token,
-    available_at, attempts, failed_attempts, cancel_requested, deadline_at, limits_json, usage_json, step, last_seq, pins, dead_letter, created_at, origin
+    available_at, attempts, failed_attempts, cancel_requested, deadline_at, limits_json, usage_json, step, last_seq, pins, dead_letter, created_at, origin, client_id
   ) VALUES (
     :id, :sessionId, :ordinal, :idempotencyKey, :requestDigest, :previousRunId, :historyMode, :parentRunId, :parentCallId, 'QUEUED', 0, 0,
-    :availableAt, 0, 0, 0, :deadlineAt, :limits, :usage, 0, 0, :pins, 0, :createdAt, :origin
+    :availableAt, 0, 0, 0, :deadlineAt, :limits, :usage, 0, 0, :pins, 0, :createdAt, :origin, :clientId
   )
 `;
 
@@ -565,6 +576,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   const lifetime = new AbortController();
   const blobs = createBlobStore(db, clock, blobDirectoryOf(options.path), { fileSystem, fileSystemSync: options.fileSystemSync, random, lock: options.lock });
   const decodeContext = decodeContextOf(db);
+  const announceStart = startAnnouncerOf(db);
   const approvalOps = createApprovalStore(db, clock, random, decodeContext);
   const provenanceKeyProvider = options.provenanceKeyProvider ?? createUnsealedProvenanceKeyProvider();
   const { keepByClassifier, ...memories } = createMemoryStore(db, clock, random, decodeContext, provenanceKeyProvider);
@@ -830,7 +842,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
 
   const withdrawPendingApprovals = (runId: string): RunEventPayload[] =>
     approvalOps.store.listPending(runId).flatMap((approval): RunEventPayload[] => {
-      approvalOps.end(approval.id, 'withdrawn');
+      endApproval(approval.id, 'withdrawn');
       return approvalAnnounced(runId, approval.id) ? [cancelledEvent(approval, 'withdrawn')] : [];
     });
 
@@ -868,6 +880,117 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
 
   const inboxTable = createInboxTable(db, clock, decodeContext);
 
+  const clientTable = createClientTable(db, clock, random);
+
+  const appendToLiveRun = (runId: string, payloads: readonly RunEventPayload[]): void => {
+    const run = requireRun(runId);
+    if (isTerminal(run.status)) throw new Error(`run ${runId} is ${run.status}: a hook result of an ended run is a session event`);
+    writeRun({ ...appendPayloads(run, payloads), version: run.version + 1 });
+  };
+
+  const appendSessionEvent = (sessionId: string, payload: SessionEventPayload): void => {
+    insertEvent({ runId: null, sessionId, seq: null, step: null, leaseToken: null, createdAt: clock.now(), payload });
+  };
+
+  const insertWaiting = (sessionId: string, input: Parameters<typeof inboxTable.insert>[0]): InboxRow => {
+    const added = inboxTable.insert(input);
+    if (inboxTable.sessionHasOpenRun(sessionId)) announceInbox(sessionId);
+    else startNextQueued(sessionId);
+    const row = inboxTable.get(added.id);
+    if (row === undefined) throw new Error(`inbox row ${added.id} vanished after it was written`);
+    return row;
+  };
+
+  const hookRows = createHookRows({
+    db,
+    decodeContext,
+    announceStart,
+    touch: (sessionId) => recordTouch(sessionId, null),
+    clock,
+    random,
+    clients: clientTable,
+    transaction,
+    approvalPending: (approvalId) => approvalOps.store.get(approvalId)?.status === 'pending',
+    runIsTerminal: (runId) => {
+      const run = requireRun(runId);
+      return { terminal: isTerminal(run.status), sessionId: run.sessionId };
+    },
+    appendToRun: appendToLiveRun,
+    appendSessionEvent,
+    originOf: async (sessionId) => originOf(requireSession(sessionId).cwd),
+    inboxFull: (sessionId) => inboxTable.pendingCount(sessionId) >= INBOX_MAX_PENDING,
+    addQueued: (sessionId, input) =>
+      insertWaiting(sessionId, { id: uuidv7(clock, random), sessionId, delivery: 'queue', text: input.text, images: undefined, attachments: undefined, terms: input.terms, origin: input.origin, clientId: input.clientId }),
+  });
+
+  const endApproval = (approvalId: string, status: 'expired' | 'withdrawn' | 'superseded'): void => {
+    approvalOps.end(approvalId, status);
+    hookRows.approvalSettled(approvalId);
+  };
+
+  const requestApprovalRow = (input: Parameters<typeof approvalOps.request>[0]): ReturnType<typeof approvalOps.request> => {
+    const requested = approvalOps.request(input);
+    if (requested.superseded !== undefined) hookRows.approvalSettled(requested.superseded.id);
+    return requested;
+  };
+
+  const refusePermissionRows = (rows: readonly AnnouncedRowInput[], wait: string): void => {
+    if (rows.some((row) => row.kind === 'permission')) throw new Error(`${wait} gets no PermissionRequest, so it takes no permission row`);
+  };
+
+  const announcedRows = (run: Run, approvalId: string, rows: readonly AnnouncedRowInput[]): HostRowsWritten =>
+    rows.length === 0 ? { written: [], dropped: [] } : hookRows.writeRows(rootSessionIdOf(run.sessionId), rows.map((row) => ({ ...row, runId: run.id, approvalId })));
+
+  const takesSessionFacts = (run: Run): boolean => run.parentRunId === null && run.pins[COMPACT_PIN_KEY] === undefined;
+
+  const takingRun = (claim: LeaseFence): TakingRun => {
+    const run = fenced(claim);
+    if (run === undefined) return leaseLost;
+    return takesSessionFacts(run) ? { kind: 'taking', run } : { kind: 'not_taking' };
+  };
+
+  const clientOfRootRun = (sessionId: string, named: string | null): string | null => named ?? clientTable.choiceFor(sessionId);
+
+  const agentTypeOf = (run: Run): { agent_type?: string } => {
+    const agent = run.pins['agent'];
+    return isRecord(agent) && typeof agent['name'] === 'string' ? { agent_type: agent['name'] } : {};
+  };
+
+  const writeSubagentOccurrence = (child: Run, event: 'SubagentStart' | 'SubagentStop'): void => {
+    const root = requireRun(rootRunIdOf(child.id));
+    hookRows.writeOccurrence({ sessionId: root.sessionId, event, payload: { agent_id: child.sessionId, ...agentTypeOf(child) }, runId: root.id, subjectRunId: child.id, clientId: root.clientId });
+  };
+
+  const runEndReason = (run: Run, to: TerminalStatus, patch: StatusPatch): string | undefined => {
+    switch (to) {
+      case 'FAILED':
+        return patch.error?.code;
+      case 'STOPPED':
+        return patch.stopReason;
+      case 'CANCELLED':
+        return run.cancelOrigin === null || run.cancelOrigin === UNKNOWN_VALUE ? undefined : run.cancelOrigin;
+      case 'COMPLETED':
+        return undefined;
+    }
+  };
+
+  const writeRunEndOccurrence = (run: Run, to: TerminalStatus, patch: StatusPatch): void => {
+    if (run.parentRunId !== null) {
+      writeSubagentOccurrence(run, 'SubagentStop');
+      return;
+    }
+    if (to === 'COMPLETED') return;
+    const reason = runEndReason(run, to, patch);
+    hookRows.writeOccurrence({
+      sessionId: run.sessionId,
+      event: to === 'FAILED' ? 'StopFailure' : 'StopCancelled',
+      payload: reason === undefined ? {} : { reason },
+      runId: run.id,
+      subjectRunId: run.id,
+      clientId: run.clientId,
+    });
+  };
+
   const announceInbox = (sessionId: string): InboxRow[] => {
     const pending = inboxTable.pending(sessionId);
     insertEvent({ runId: null, sessionId, seq: null, step: null, leaseToken: null, createdAt: clock.now(), payload: { type: 'inbox.changed', pending: pending.map(inboxChangeRow) } });
@@ -880,7 +1003,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       return userShellRecordOf(identity, expectRecord('events', identity, 'payload_json', readerFor('events', identity, row).json('payload_json')));
     });
 
-  const insertRootRun = (sessionRow: Row, input: CreateRunInput, origin: Stored<MemoryOrigin>, source?: InboxDelivery): Run => {
+  const insertRootRun = (sessionRow: Row, input: CreateRunInput, origin: Stored<MemoryOrigin>, clientId: string | null, source?: InboxDelivery): Run => {
     const session = decodeSession(sessionRow, decodeContext);
     const sessionId = session.id;
     const ordinalRow = sql.nextOrdinal.get({ sessionId });
@@ -888,7 +1011,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     const ordinal = readerFor('runs', sessionId, ordinalRow).number('next');
     const previous = sql.latestRunOfSession.get({ sessionId });
     const shell = pendingUserShell(sessionId);
-    const id = uuidv7(clock, random);
+    const id = clientTable.nextId('run');
     const now = clock.now();
     sql.insertRun.run({
       id,
@@ -907,6 +1030,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       pins: canonicalJson(input.mandate === undefined ? input.pins : { ...input.pins, mandate: input.mandate }),
       createdAt: now,
       origin,
+      clientId,
     });
     const inserted = appendPayloads(requireRun(id), [
       {
@@ -949,6 +1073,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         ...(terms.mandate === undefined ? {} : { mandate: terms.mandate }),
       },
       origin,
+      clientOfRootRun(sessionId, head.clientId),
       'queue',
     );
     announceInbox(sessionId);
@@ -993,6 +1118,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     if (patch.stopReason !== undefined) next.stopReason = patch.stopReason;
     if (patch.error !== undefined) next.error = patch.error;
     writeRun(next);
+    if (isTerminal(to)) writeRunEndOccurrence(run, to, patch);
     if (isTerminal(to) || to === 'CANCELLING') cancelChildren(run.id);
     if (isTerminal(to)) wakeParent(run);
     if (isTerminal(to) && run.parentRunId === null) startNextQueued(run.sessionId);
@@ -1122,12 +1248,12 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     const stop = planStop(run, nowMs);
     if (stop === undefined) return false;
     if (prepared === undefined) throw new StalePreparation(run.id);
-    for (const approvalId of prepared.expiring) approvalOps.end(approvalId, 'expired');
+    for (const approvalId of prepared.expiring) endApproval(approvalId, 'expired');
     changeStatus(run, 'STOPPED', { edges: stop.edges, patch: stop.patch }, prepared.leading, prepared);
     return true;
   };
 
-  const resolveInTransaction = (approvalId: string, optionId: string, now: number, resolvedBy: Surface | undefined): ResolveApprovalResult => {
+  const resolveInTransaction = (approvalId: string, optionId: string, now: number, resolvedBy: ApprovalResolver | undefined, message: string | undefined): ResolveApprovalResult => {
     const approval = approvalOps.store.get(approvalId);
     if (approval === undefined || (approval.kind !== 'permission' && approval.kind !== 'unknown_effect')) return { kind: 'not_found' };
     const announced = approvalAnnounced(approval.runId, approval.id);
@@ -1136,7 +1262,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     const run = requireRun(approval.runId);
     if (run.cancelRequested) return { kind: 'run_cancelled' };
     if (!approval.options.some((option) => option.optionId === optionId)) return { kind: 'option_not_offered' };
-    const resolved = approvalOps.markResolved(approval.id, optionId, resolvedBy);
+    const resolved = approvalOps.markResolved(approval.id, optionId, resolvedBy, message);
+    hookRows.approvalSettled(approval.id);
     const event: RunEventPayload = { type: approval.kind === 'unknown_effect' ? 'tool.unknown.resolved' : 'tool.permission.resolved', approvalId: approval.id, optionId, ...(resolvedBy === undefined ? {} : { resolvedBy }) };
     const settled = run.status === 'WAITING_HUMAN' && approvalOps.store.listPending(run.id).length === 0;
     if (settled) {
@@ -1295,7 +1422,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     return { run: decodeRun(row, decodeContext), requestDigest: readerFor('runs', String(row['id']), row).nullableString('request_digest') };
   };
 
-  type RootRunAnswer<T> = T | NotFound | { kind: 'key_reused' } | { kind: 'existing'; run: Run };
+  type RootRunAnswer<T> = T | NotFound | { kind: 'key_reused' } | { kind: 'existing'; run: Run } | ClientNamedRefusal;
 
   const createRootRun = async <T>(sessionId: string, input: CreateRunInput, insert: (sessionRow: Row, origin: Stored<MemoryOrigin>) => T): Promise<RootRunAnswer<T>> => {
     const asked = sql.selectSession.get({ id: sessionId });
@@ -1304,6 +1431,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     return transaction<RootRunAnswer<T>>(() => {
       const sessionRow = sql.selectSession.get({ id: sessionId });
       if (sessionRow === undefined) return { kind: 'not_found' };
+      const answer = clientTable.answerRequest(input.clientId);
+      if (answer.kind !== 'served') return answer;
       if (input.idempotencyKey !== undefined) {
         const existing = findRunByIdempotencyKey(sessionId, input.idempotencyKey);
         if (existing !== undefined) {
@@ -1318,7 +1447,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     const project = decodeSession(sessionRow, decodeContext).cwd;
     const earlier = issueWatch.issueStartsOf(project).find((start) => start.reference === issue);
     if (earlier !== undefined) return { kind: 'already_started', runId: earlier.startedRunId };
-    const run = insertRootRun(sessionRow, input, origin);
+    if (input.clientId !== undefined) clientTable.recordAct(input.clientId);
+    const run = insertRootRun(sessionRow, input, origin, clientOfRootRun(decodeSession(sessionRow, decodeContext).id, input.clientId ?? null));
     issueWatch.recordIssueStart(project, issue, run.id);
     return { kind: 'created', run };
   };
@@ -1481,8 +1611,11 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       const origin = await originOf(decodeSession(asked, decodeContext).cwd);
       return transaction<InboxAddResult>(() => {
         if (sql.selectSession.get({ id: sessionId }) === undefined) return { kind: 'not_found' };
+        const answer = clientTable.answerRequest(input.clientId);
+        if (answer.kind !== 'served') return answer;
         if (inboxTable.pendingCount(sessionId) >= INBOX_MAX_PENDING) return { kind: 'full' };
-        const added = inboxTable.insert({
+        if (input.clientId !== undefined) clientTable.recordAct(input.clientId);
+        const row = insertWaiting(sessionId, {
           id: uuidv7(clock, random),
           sessionId,
           delivery: input.delivery,
@@ -1492,12 +1625,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           ...(input.peerSender === undefined ? {} : { peerSender: input.peerSender }),
           terms: input.run,
           origin,
+          clientId: input.clientId ?? null,
         });
-        const open = inboxTable.sessionHasOpenRun(sessionId);
-        if (open) announceInbox(sessionId);
-        else startNextQueued(sessionId);
-        const row = inboxTable.get(added.id);
-        if (row === undefined) throw new Error(`inbox row ${added.id} vanished after it was written`);
         return { kind: 'added', row, pending: inboxTable.pending(sessionId) };
       });
     },
@@ -1701,7 +1830,11 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         return { kind: 'ok', session: { ...decodeSession(row, decodeContext), mcpServers: servers } };
       }),
 
-    createRunAndEnqueue: (sessionId, input) => createRootRun(sessionId, input, (sessionRow, origin) => ({ kind: 'created' as const, run: insertRootRun(sessionRow, input, origin) })),
+    createRunAndEnqueue: (sessionId, input) =>
+      createRootRun(sessionId, input, (sessionRow, origin) => {
+        if (input.clientId !== undefined) clientTable.recordAct(input.clientId);
+        return { kind: 'created' as const, run: insertRootRun(sessionRow, input, origin, clientOfRootRun(sessionId, input.clientId ?? null)) };
+      }),
 
     createIssueRunAndEnqueue: (sessionId, input, issue) => createRootRun(sessionId, input, (sessionRow, origin) => insertIssueRun(sessionRow, input, origin, issue)),
 
@@ -1759,6 +1892,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           pins: canonicalJson(input.pins),
           createdAt: now,
           origin,
+          clientId: parent.clientId,
         });
         writeRun(appendPayloads(requireRun(runId), [{ type: 'user.message', text: input.input }]));
         return { kind: 'created', run: requireRun(runId), session: requireSession(sessionId) };
@@ -1852,6 +1986,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         const run = takenFrom === null ? claimed : appendPayloads(claimed, [{ type: 'attempt.lost', lastLiveAt: takenFrom - leaseMs }]);
         if (takenFrom !== null) writeRun(run);
         const status: ClaimStatus = expectOneOf('runs', run.id, 'status', CLAIM_STATUSES, run.status);
+        if (run.parentRunId !== null && !hookRows.subagentStarted(run.id)) writeSubagentOccurrence(run, 'SubagentStart');
         derived.repairPage(run.id, run.lastSeq);
         return { runId: run.id, sessionId: run.sessionId, workerId, leaseToken: run.leaseToken, attempt: run.attempts, status };
       });
@@ -1881,11 +2016,12 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         };
       }),
 
-    append: (claim, events) => {
+    append: (claim, events, appendOptions = {}) => {
       const result = transaction(() => {
         rejectContribution(events);
         const run = fenced(claim);
         if (run === undefined) return leaseLost;
+        if (appendOptions.announceStart === true) announceStart(run.sessionId);
         if (events.length === 0) return { kind: 'ok', lastSeq: run.lastSeq } as const;
         const next = appendPayloads(run, events);
         writeRun(next);
@@ -2053,23 +2189,28 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       return plan.kind === 'ready' ? writeInheritance(claim, plan) : plan.kind === 'conflict' ? conflict(plan.reason) : plan;
     },
 
-    requestApproval: (claim, input) =>
+    requestApproval: (claim, input, rows = []) =>
       derivedReads.write<RequestApprovalResult>({ runTree: claim.runId }, () => {
         const run = fenced(claim);
         if (run === undefined) return leaseLost;
         if (run.cancelRequested) return runCancelled;
-        const requested = approvalOps.request({
+        const humanOnly = input.humanOnly === true;
+        if (humanOnly) refusePermissionRows(rows, 'an approval only a person may answer');
+        const requested = requestApprovalRow({
           runId: run.id,
           callId: input.callId,
           options: input.options,
           subjectDigest: input.event.subjectDigest,
           kind: 'permission',
+          humanOnly,
         });
         const events: RunEventPayload[] = [];
+        let written: HostRowsWritten = { written: [], dropped: [] };
         if (requested.superseded !== undefined && approvalAnnounced(run.id, requested.superseded.id)) {
           events.push(cancelledEvent(requested.superseded, 'superseded'));
         }
         if (requested.created || !approvalAnnounced(run.id, requested.approval.id)) {
+          written = announcedRows(run, requested.approval.id, rows);
           events.push({
             type: 'tool.permission.requested',
             approvalId: requested.approval.id,
@@ -2079,6 +2220,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
             reason: input.event.reason,
             ...(input.event.suggestedRule === undefined ? {} : { suggestedRule: input.event.suggestedRule }),
             shown: input.event.shown,
+            hooksMayAnswer: written.written.some((row) => row.kind === 'permission'),
           });
           if (input.held !== undefined) {
             const { footprint, placeholder } = input.held;
@@ -2089,10 +2231,11 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           }
         }
         if (events.length > 0) writeRun(appendPayloads(run, events));
-        return { kind: 'ok', approval: requested.approval };
+        return { kind: 'ok', approval: requested.approval, rows: written.written, dropped: written.dropped };
       }),
 
-    requestUnknownAck: async (claim, input) => {
+    requestUnknownAck: async (claim, input, rows = []) => {
+      refusePermissionRows(rows, 'an acknowledgement of an unknown effect');
       const [firstCallId] = input.callIds;
       if (firstCallId === undefined) throw new Error(`an unknown effect of run ${claim.runId} names at least one call`);
       return derivedReads.write<RequestApprovalResult>({ runTree: claim.runId }, () => {
@@ -2101,31 +2244,48 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         if (run.cancelRequested) return runCancelled;
         const options = unknownEffectOptions();
         const subjectDigest = sha256Hex(canonicalJson({ unknownEffect: input.callIds }));
-        const requested = approvalOps.request({ runId: run.id, callId: firstCallId, options, subjectDigest, kind: 'unknown_effect' });
+        const requested = requestApprovalRow({ runId: run.id, callId: firstCallId, options, subjectDigest, kind: 'unknown_effect' });
         const events: RunEventPayload[] = [];
+        let written: HostRowsWritten = { written: [], dropped: [] };
         if (requested.superseded !== undefined && approvalAnnounced(run.id, requested.superseded.id)) {
           events.push(cancelledEvent(requested.superseded, 'superseded'));
         }
         if (requested.created || !approvalAnnounced(run.id, requested.approval.id)) {
+          written = announcedRows(run, requested.approval.id, rows);
           events.push({ type: 'tool.unknown.requested', approvalId: requested.approval.id, callIds: input.callIds, options, subjectDigest });
         }
         if (events.length > 0) writeRun(appendPayloads(run, events));
-        return { kind: 'ok', approval: requested.approval };
+        return { kind: 'ok', approval: requested.approval, rows: written.written, dropped: written.dropped };
       });
     },
 
-    resolveApproval: async (approvalId, optionId, resolvedBy) => {
+    resolveApproval: async (approvalId, optionId, resolvedBy, resolution) => {
       const approval = approvalOps.store.get(approvalId);
       if (approval === undefined) return { kind: 'not_found' };
-      return derivedReads.write({ runTree: approval.runId }, () => resolveInTransaction(approvalId, optionId, clock.now(), resolvedBy));
+      return derivedReads.write({ runTree: approval.runId }, () => resolveInTransaction(approvalId, optionId, clock.now(), resolvedBy, resolution?.message));
     },
 
-    requestElicitation: (claim, input) =>
-      derivedReads.write<RequestApprovalResult>({ runTree: claim.runId }, () => {
+    answerApprovalFromHook: async (rowId, optionId, resolution) => {
+      const row = hookRows.store.get(rowId);
+      if (row === undefined) throw new Error(`hook row ${rowId} does not exist`);
+      if (row.kind !== 'permission' || row.approvalId === undefined) throw new Error(`hook row ${rowId} is not a PermissionRequest row with an approval`);
+      const { approvalId } = row;
+      const approval = approvalOps.store.get(approvalId);
+      if (approval === undefined) return { kind: 'not_found' };
+      return derivedReads.write<HookApprovalAnswerResult>({ runTree: approval.runId }, () => {
+        if (!hookRows.store.conditionHolds(rowId)) return { kind: 'condition_ended' };
+        const resolved = resolveInTransaction(approvalId, optionId, clock.now(), 'hook', resolution?.message);
+        return resolved.kind === 'ok' ? { kind: 'applied', approval: resolved.approval, run: resolved.run } : resolved;
+      });
+    },
+
+    requestElicitation: async (claim, input, rows = []) => {
+      refusePermissionRows(rows, 'a request for input');
+      return derivedReads.write<RequestApprovalResult>({ runTree: claim.runId }, () => {
         const run = fenced(claim);
         if (run === undefined) return leaseLost;
         if (run.cancelRequested) return runCancelled;
-        const requested = approvalOps.request({
+        const requested = requestApprovalRow({
           runId: run.id,
           callId: input.callId,
           options: [],
@@ -2134,15 +2294,18 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           elicitation: { server: input.server, requests: input.requests, expiresAt: input.expiresAt },
         });
         const events: RunEventPayload[] = [];
+        let written: HostRowsWritten = { written: [], dropped: [] };
         if (requested.superseded !== undefined && approvalAnnounced(run.id, requested.superseded.id)) {
           events.push(cancelledEvent(requested.superseded, 'superseded'));
         }
         if (requested.created || !approvalAnnounced(run.id, requested.approval.id)) {
+          written = announcedRows(run, requested.approval.id, rows);
           events.push({ type: 'tool.elicitation.requested', inputId: requested.approval.id, callId: input.callId, server: input.server, requests: input.requests });
         }
         if (events.length > 0) writeRun(appendPayloads(run, events));
-        return { kind: 'ok', approval: requested.approval };
-      }),
+        return { kind: 'ok', approval: requested.approval, rows: written.written, dropped: written.dropped };
+      });
+    },
 
     resolveElicitation: async (elicitationId, responses, notices = []) => {
       const now = clock.now();
@@ -2200,7 +2363,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
             const events = ids.map((id) => {
               const approval = approvalOps.store.get(id);
               if (approval === undefined) throw new Error(`approval ${id} vanished while it was asked again`);
-              approvalOps.end(id, 'superseded');
+              endApproval(id, 'superseded');
               return cancelledEvent(approval, 'superseded');
             });
             const run = requireRun(runId);
@@ -2295,7 +2458,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       const origin = await originOf(decodeSession(targetRow, decodeContext).cwd);
       return store.peerMessages.resolve(id, 'accept', (message, sender) => {
         if (inboxTable.pendingCount(message.toSessionId) >= INBOX_MAX_PENDING) return { kind: 'full' };
-        inboxTable.insert({
+        insertWaiting(message.toSessionId, {
           id: uuidv7(clock, random),
           sessionId: message.toSessionId,
           delivery: message.delivery === 'queue' ? 'queue' : 'steer',
@@ -2305,9 +2468,8 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           peerSender: sender,
           terms: acceptTerms,
           origin,
+          clientId: null,
         });
-        if (inboxTable.sessionHasOpenRun(message.toSessionId)) announceInbox(message.toSessionId);
-        else startNextQueued(message.toSessionId);
         return { kind: 'ok' };
       });
     },
@@ -2339,6 +2501,52 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     search: createSearchStore(db, decodeContext, derivedReads),
     runFacts,
     permissionReviews: createPermissionReviewsStore(db, decodeContext, runFacts.calls),
+    generation: options.generation,
+    clients: createClientsStore({
+      db,
+      clock,
+      table: clientTable,
+      generation: options.generation ?? null,
+      transaction,
+      touch: (sessionId) => recordTouch(sessionId, null),
+      rows: { writeRows: (sessionId, rows) => hookRows.writeRows(sessionId, rows).written, closeConditions: hookRows.closeConditions },
+      sessionExists: (sessionId) => sql.selectSession.get({ id: sessionId }) !== undefined,
+      announceStart,
+    }),
+    hookHost: hookRows.store,
+    sessionFacts: createSessionFacts({
+      db,
+      decodeContext,
+      announceStart,
+      clock,
+      transaction,
+      takingRun,
+      appendToClaim: (run, payloads) => {
+        const next = appendPayloads(run, payloads);
+        writeRun(next);
+        derived.repairPage(next.id, next.lastSeq);
+      },
+      withHalt: (claim, plan, commit) =>
+        operate(
+          { runTree: claim.runId },
+          () => {
+            const row = sql.selectRun.get({ id: claim.runId });
+            const run = row === undefined ? undefined : decodeRun(row, decodeContext);
+            if (run === undefined || run.leaseToken !== claim.leaseToken || run.leaseOwner !== claim.workerId || !takesSessionFacts(run)) return undefined;
+            const halt = plan(run);
+            return halt === undefined ? undefined : { runId: run.id, leading: halt.leading, expiring: [] };
+          },
+          (prepared) => {
+            const taking = takingRun(claim);
+            return commit(taking, (halt) => {
+              if (taking.kind !== 'taking') throw new Error(`run ${claim.runId} is not held by this claim, so it cannot be halted`);
+              const halted = moveWorker(taking.run, ['RUNNING'], 'FAILED', { patch: { error: { code: HOOK_STOPPED_CODE, message: halt.message } } }, halt.leading, prepared);
+              if (halted.kind !== 'ok') throw new Error(`run ${taking.run.id} could not be stopped by its held SessionStart outcome: ${halted.kind}`);
+            });
+          },
+        ),
+      startPending: hookRows.startPending,
+    }),
 
     journalFacts: {
       inheritPlan: async (request, signal) => journalPreparer(preparer, 'inheritance plan').inheritPlan(request, signal),

@@ -67,6 +67,7 @@ describe.runIf(process.platform === 'darwin')('T13 every path out of a call that
         throw new Error('pre-hook failed: injected');
       },
       postToolUse: async () => undefined,
+      postToolUseFailure: async () => undefined,
     };
     const harness = makeHarness();
     const tool = makeTool('Slow', { kind: 'execute', sideEffect: 'exec', subjectKind: 'none', execute: async () => ({ status: 'completed', output: 'ran' }) });

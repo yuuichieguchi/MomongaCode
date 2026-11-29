@@ -11,7 +11,7 @@ export type Journal = {
   readonly windowOmitted: boolean;
   needsWindow(): boolean;
   installWindow(reply: InheritedWindowReply): void;
-  append(payloads: readonly RunEventPayload[]): void;
+  append(payloads: readonly RunEventPayload[], options?: { announceStart?: boolean }): void;
   deliverSteering(): void;
   sync(): void;
   verifyLease(): void;
@@ -119,9 +119,9 @@ export const openJournal = async ({ store, claim, signal, lost }: JournalOptions
     verifyLease: () => {
       if (store.append(claim, []).kind === 'lease_lost') lost();
     },
-    append: (payloads) => {
+    append: (payloads, options) => {
       const inheritedCompaction = payloads.some((payload) => payload.type === 'model.requested') ? inheritedCompactionEvent(store, own, journal.state) : undefined;
-      const result = store.append(claim, inheritedCompaction === undefined ? payloads : [inheritedCompaction, ...payloads]);
+      const result = store.append(claim, inheritedCompaction === undefined ? payloads : [inheritedCompaction, ...payloads], options);
       if (result.kind === 'lease_lost') lost();
       sync();
     },

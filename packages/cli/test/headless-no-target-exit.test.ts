@@ -5,6 +5,7 @@ import type { CliPorts } from '../src/ports.ts';
 import { runHeadless } from '../src/run/headless.ts';
 import type { HeadlessOptions } from '../src/run/headless.ts';
 import { virtualClock } from './fake-supervisor.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 vi.mock('../src/run/open-session.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/run/open-session.ts')>();
@@ -30,6 +31,7 @@ describe('momonga -p with no model target exits with the configuration code', ()
       random: () => 0.5,
       stdout: { write: () => undefined },
       stderr: { write: () => undefined },
+      handover: fakeHandoverHost(),
     } as unknown as CliPorts;
     const options = {
       prompt: async () => 'explain the module',

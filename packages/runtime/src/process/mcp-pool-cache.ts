@@ -18,6 +18,7 @@ export type McpPoolCacheOptions = {
 
 export type McpPoolCache = {
   acquire(runId: string, spec: { key: string; create(): McpPool }): { pool: McpPool; changed: boolean };
+  hold(runId: string, spec: { key: string; create(): McpPool }): McpPool;
   release(runId: string): boolean;
   closeAll(graceMs: number): Promise<void>;
   size(): number;
@@ -25,7 +26,7 @@ export type McpPoolCache = {
 
 type Entry = { pool: McpPool; refs: Set<string>; idle?: unknown };
 
-type Reference = { key: string; unwatch(): void };
+type Reference = { key: string; others: Set<string>; unwatch(): void };
 
 export const createMcpPoolCache = ({ store, notifier, timers, logger, report, readCloseGraceMs }: McpPoolCacheOptions): McpPoolCache => {
   const pools = new Map<string, Entry>();
@@ -87,15 +88,26 @@ export const createMcpPoolCache = ({ store, notifier, timers, logger, report, re
     if (reference === undefined) return false;
     reference.unwatch();
     runRefs.delete(runId);
-    const entry = pools.get(reference.key);
-    if (entry !== undefined) {
+    for (const key of [reference.key, ...reference.others]) {
+      const entry = pools.get(key);
+      if (entry === undefined) continue;
       entry.refs.delete(runId);
       if (entry.refs.size === 0 && entry.idle === undefined) {
-        entry.idle = timers.setTimeout(() => closeIdle(reference.key, entry), POOL_IDLE_CLOSE_MS);
+        entry.idle = timers.setTimeout(() => closeIdle(key, entry), POOL_IDLE_CLOSE_MS);
       }
     }
     if (runRefs.size === 0) clearAudit();
     return true;
+  };
+
+  const entryOf = (spec: { key: string; create(): McpPool }): Entry => {
+    let entry = pools.get(spec.key);
+    if (entry === undefined) {
+      entry = { pool: spec.create(), refs: new Set() };
+      pools.set(spec.key, entry);
+    }
+    clearIdle(entry);
+    return entry;
   };
 
   return {
@@ -107,17 +119,21 @@ export const createMcpPoolCache = ({ store, notifier, timers, logger, report, re
         if (existing !== undefined) return { pool: existing.pool, changed: false };
       }
       if (held !== undefined) release(runId);
-      let entry = pools.get(spec.key);
-      if (entry === undefined) {
-        entry = { pool: spec.create(), refs: new Set() };
-        pools.set(spec.key, entry);
-      }
-      clearIdle(entry);
+      const entry = entryOf(spec);
       entry.refs.add(runId);
-      runRefs.set(runId, { key: spec.key, unwatch: notifier.watchRun(runId, () => check(runId)) });
+      runRefs.set(runId, { key: spec.key, others: new Set(), unwatch: notifier.watchRun(runId, () => check(runId)) });
       queueMicrotask(() => check(runId));
       armAudit();
       return { pool: entry.pool, changed: true };
+    },
+    hold: (runId, spec) => {
+      if (closed) throw new Error('the MCP pool cache is closed');
+      const reference = runRefs.get(runId);
+      if (reference === undefined) throw new Error(`run ${runId} holds no MCP pool`);
+      const entry = entryOf(spec);
+      entry.refs.add(runId);
+      if (spec.key !== reference.key) reference.others.add(spec.key);
+      return entry.pool;
     },
     release,
     closeAll: async (graceMs) => {

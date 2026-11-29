@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { itWithDocuments } from '@momonga/testkit';
-import { CONCEPTS, MESSAGE_KEYS, NOT_RUN_REASONS, SURFACES, STOP_REASONS, VOCABULARY, WORDS, attachRunCommand, bannedVariantsIn, budgetSentence, messageOf, notRunWord, reopenSessionCommand, shellQuote, stopWord, withBillingRemedy, withSignInRemedy } from '../src/index.ts';
+import { CONCEPTS, MESSAGE_KEYS, NOT_RUN_REASONS, SURFACES, STOP_REASONS, VOCABULARY, WORDS, attachRunCommand, bannedVariantsIn, budgetSentence, messageOf, notRunWord, reopenSessionCommand, stopWord, withBillingRemedy, withSignInRemedy } from '../src/index.ts';
 import type { BudgetExhausted, VocabularyRow } from '../src/index.ts';
 
 const rowOf = (concept: (typeof CONCEPTS)[number]): VocabularyRow => VOCABULARY[concept];
@@ -79,7 +79,7 @@ describe('messageOf: one builder per message, which names the command of the sur
     expect(messageOf('sessionNotFound', 'cli', { id: 'ffffffff' })).toBe('No session has the id ffffffff.');
     expect(messageOf('sessionIdTooShort', 'cli', { id: '0123456', minimum: 8 })).toBe('No session has the id 0123456. A shortened id needs at least 8 characters.');
     expect(messageOf('sessionAmbiguous', 'cli', { id: 'abcdefgh', matches: ['abcdefgh-1', 'abcdefgh-2'] })).toBe('abcdefgh matches more than one session: abcdefgh-1, abcdefgh-2');
-    expect(messageOf('sessionInOtherFolder', 'cli', { id: 's1', folder: '/work/other', platform: 'darwin' })).toBe('That session belongs to the folder /work/other. Run: cd /work/other && momonga --resume s1');
+    expect(messageOf('sessionFolderGone', 'cli', { folder: '/work/other' })).toBe('The folder /work/other of that session no longer exists.');
     expect(messageOf('noSessionToContinue', 'cli', { folder: '/work/project' })).toBe('No session to continue in the folder /work/project.');
   });
 
@@ -109,7 +109,8 @@ describe('messageOf: one builder per message, which names the command of the sur
       sessionNotFound: (surface) => messageOf('sessionNotFound', surface, { id: 'i' }),
       sessionIdTooShort: (surface) => messageOf('sessionIdTooShort', surface, { id: 'i', minimum: 8 }),
       sessionAmbiguous: (surface) => messageOf('sessionAmbiguous', surface, { id: 'i', matches: ['i1', 'i2'] }),
-      sessionInOtherFolder: (surface) => messageOf('sessionInOtherFolder', surface, { id: 'i', folder: '/f', platform: 'darwin' }),
+      resumedInFolder: (surface) => messageOf('resumedInFolder', surface, { folder: '/f' }),
+      sessionFolderGone: (surface) => messageOf('sessionFolderGone', surface, { folder: '/f' }),
       noSessionToContinue: (surface) => messageOf('noSessionToContinue', surface, { folder: '/f' }),
       notAnId: (surface) => messageOf('notAnId', surface, { value: '..' }),
       optionNeedsPrint: (surface) => messageOf('optionNeedsPrint', surface, { option: '--verbose' }),
@@ -154,12 +155,6 @@ describe('the words of a stop, a not-run reason, the budget, the shell quoting a
     expect(budgetSentence({ dimension: 'cost', cause: 'unpriced', spent: 1, limit: 2 }, format)).toBe(
       'The run stopped at its money limit: a model call has no price, so its cost cannot be counted (1 of 2 used or reserved).',
     );
-  });
-
-  it('quotes an argument in the form of the host shell: the Windows form for win32, the POSIX form elsewhere', () => {
-    expect(shellQuote('a b', 'win32')).toBe('"a b"');
-    expect(shellQuote('a b', 'darwin')).toBe("'a b'");
-    expect(shellQuote('plain', 'win32')).toBe('plain');
   });
 
   it('stores the billing refusal with no surface remedy, and the remedy of the surface is added where the notice is shown', () => {

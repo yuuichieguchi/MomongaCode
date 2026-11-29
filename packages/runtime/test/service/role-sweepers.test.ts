@@ -19,7 +19,7 @@ describe('the sweepers of the service by role (17.2, 20.2, 20.32)', () => {
     expect(released).toEqual([]);
   });
 
-  it('arms the approval, terminal and search sweepers when the role becomes serving, once', async () => {
+  it('arms the approval, terminal, search and client sweepers when the role becomes serving, once', async () => {
     const role = mutableRole('starting');
     const env = await startService({ fakeTimers: true, role: role.port, sweepIntervalMs: SWEEP_MS });
 
@@ -27,13 +27,13 @@ describe('the sweepers of the service by role (17.2, 20.2, 20.32)', () => {
     env.service.applyRole();
     env.service.applyRole();
 
-    expect(sweeperTimers(env)).toBe(3);
+    expect(sweeperTimers(env)).toBe(4);
   });
 
-  it('stops the three sweepers when the role becomes retiring, and the data-version poll goes on', async () => {
+  it('stops the four sweepers when the role becomes retiring, and the data-version poll goes on', async () => {
     const role = mutableRole('serving');
     const env = await startService({ fakeTimers: true, role: role.port, sweepIntervalMs: SWEEP_MS });
-    expect(sweeperTimers(env)).toBe(3);
+    expect(sweeperTimers(env)).toBe(4);
 
     role.set('retiring');
     env.service.applyRole();

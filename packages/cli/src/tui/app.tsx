@@ -103,7 +103,7 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, appearanceOf, applyAppearance, applyTheme } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, blockingPrompt, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, shownRunPhase, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, blockingPrompt, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, shownRunPhase, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
 import type { Entry } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
@@ -115,7 +115,7 @@ import { createHistoryFeed } from './screen/history-feed.ts';
 import { FOLLOWING } from './screen/viewport.ts';
 import type { Position } from './screen/viewport.ts';
 
-export type TuiOutcome = { error?: Error; reopen?: string };
+export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string };
 
 export type AppProps = {
   backend: TuiBackend;
@@ -345,7 +345,7 @@ export function App(props: AppProps) {
   const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
   const initialPromptSent = useRef(false);
-  const exiting = useRef(false);
+  const exitDecided = useRef<Promise<void> | undefined>(undefined);
   const runIdRef = useRef<string | undefined>(undefined);
   const editorRef = useRef<EditorState>(editor);
   const attachmentsRef = useRef<readonly Attachment[]>([]);
@@ -483,12 +483,27 @@ export function App(props: AppProps) {
 
   const append = handover.appendLocal;
 
-  const finish = (outcome: TuiOutcome): void => {
-    exiting.current = true;
-    const opened = openedSession.current;
-    onExit(opened?.hasRun === true ? { ...outcome, reopen: opened.id } : outcome);
-    exit();
+  const decideExit = (outcome: TuiOutcome, detach?: 'prompt_input_exit' | 'resume'): Promise<void> => {
+    exitDecided.current ??= (async () => {
+      const decided = detach === undefined ? outcome : await backend.detachClient(detach).then(() => outcome, (error: unknown): TuiOutcome => ({ error: errorOf(error) }));
+      const opened = openedSession.current;
+      onExit(decided.relaunchResuming === undefined && opened?.hasRun === true ? { ...decided, reopen: opened.id } : decided);
+      exit();
+    })();
+    return exitDecided.current;
   };
+
+  const exiting = (): boolean => exitDecided.current !== undefined;
+
+  const finish = (outcome: TuiOutcome): void => void decideExit(outcome);
+
+  const relaunchResuming = (sessionId: string): Promise<void> => decideExit({ relaunchResuming: sessionId }, 'resume');
+
+  const leaveFromPrompt = (): void => void decideExit({}, 'prompt_input_exit');
+
+  const attachClient = (source: 'startup' | 'resume' | 'clear'): Promise<void> => backend.attachClient(source);
+
+  const adoptClient = (clientId: string): Promise<void> => backend.adoptClient(clientId);
 
   const fail = (error: unknown): void => {
     finish({ error: errorOf(error) });
@@ -796,7 +811,10 @@ export function App(props: AppProps) {
     );
   };
 
-  const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => enterFirstSession(await backend.openSession(chosen, undefined, effort));
+  const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => {
+    await enterFirstSession(await backend.openSession(chosen, undefined, effort));
+    await attachClient('startup');
+  };
 
   const runFlow = (work: () => Promise<void>): void => {
     prompts.flow(work).catch(reportFlowError);
@@ -948,7 +966,7 @@ export function App(props: AppProps) {
     stopActive: () => cancelNewest(),
     reportError,
     fail,
-    exit: () => finish({}),
+    exit: leaveFromPrompt,
     append,
     decideTrust,
     externalEditor,
@@ -1206,10 +1224,10 @@ export function App(props: AppProps) {
       for (const record of await backend.userInput.pendingShell()) showShellRecord(store, record, now());
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       endReading();
-      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
   };
 
@@ -1232,17 +1250,27 @@ export function App(props: AppProps) {
       return;
     }
     const session = await backend.openSession(sessionModelRef.current, mode);
-    clearScreen();
-    await showSession(session);
+    const shown = async (): Promise<void> => {
+      clearScreen();
+      await showSession(session);
+    };
+    await Promise.all([attachClient('clear'), shown()]);
   };
 
   const resumeSession = async (id: string): Promise<void> => {
     if (refusedWhileWorking()) return;
+    const located = await overlayPorts.read(() => backend.locateSession(id));
+    if (located.kind === 'cancelled') return;
+    if (located.value.folder === 'other') {
+      await relaunchResuming(located.value.session.id);
+      return;
+    }
     const read = await overlayPorts.read(() => backend.resumeSession(id));
     if (read.kind === 'cancelled') return;
     await readConversation(read.value, async (session) => {
       clearScreen();
       await showSession(session);
+      await attachClient('resume');
     });
   };
 
@@ -1276,6 +1304,8 @@ export function App(props: AppProps) {
     const enter = async (session: SessionView): Promise<void> => {
       await enterFirstSession(session, replayed.promise);
       restoreInput(record.input);
+      if (record.clientId === undefined) await attachClient('resume');
+      else await adoptClient(record.clientId);
     };
     const caughtUp = (): void => {
       replayed.resolve();
@@ -1302,7 +1332,10 @@ export function App(props: AppProps) {
       if (reopen !== undefined) runFlow(() => pickConversation(resumePorts));
       return;
     }
-    await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id) : await backend.continueSession(), enterFirstSession);
+    await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id) : await backend.continueSession(), async (session) => {
+      await enterFirstSession(session);
+      await attachClient('resume');
+    });
   };
 
   const watchQueuedRuns = async (endedRunId: string): Promise<void> => {
@@ -1337,7 +1370,7 @@ export function App(props: AppProps) {
       await watchQueuedRuns(ended);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       runIdRef.current = undefined;
       setReconnectingSince(undefined);
@@ -1435,14 +1468,14 @@ export function App(props: AppProps) {
       await watchQueuedRuns(started.id);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       promptNotes.current = [];
       runIdRef.current = undefined;
       setReconnectingSince(undefined);
       runLeft(store);
       setBusyState(false);
-      if (externalWakePending.current && !externalWakeRunning.current && !exiting.current) void wakeIdleFromInbox();
+      if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
   };
 
@@ -1514,7 +1547,7 @@ export function App(props: AppProps) {
       },
       compact: runCompaction,
       sessions: { startNew: startNewSession, resume: resumeSession, current: () => openedSession.current?.id, now, columns: () => terminal.state().size.columns },
-      exit: () => finish({}),
+      exit: leaveFromPrompt,
       background: (label, work) => waitFor(commandPhaseText(label), work, label),
       autoMode: props.autoMode ?? unavailableAutoMode,
       shell: props.shell ?? unavailableShell,
@@ -1692,7 +1725,7 @@ export function App(props: AppProps) {
     }
     externalWakeRunning.current = true;
     try {
-      while (!exiting.current && !busyRef.current && !readingRef.current && !switchingRef.current) {
+      while (!exiting() && !busyRef.current && !readingRef.current && !switchingRef.current) {
         externalWakePending.current = false;
         const runs = await backend.runs();
         const unseen = runs.find((run) => run.parentRunId === null && !seenRootRuns.current.has(run.id));
@@ -1704,7 +1737,7 @@ export function App(props: AppProps) {
         await runStarted(() => ({ start: async () => unseen, resubmit: undefined }));
       }
     } catch (error) {
-      if (!exiting.current) reportError(error);
+      if (!exiting()) reportError(error);
     } finally {
       externalWakeRunning.current = false;
     }
@@ -1765,6 +1798,7 @@ export function App(props: AppProps) {
               .then((judgement) => printJudgements(judgement.closed ? [] : [judgement], following.signal))
               .catch(lost);
           },
+          sessionRecord: (event) => foldSessionRecord(store, event),
           peerMessageHeld: (event) => {
             const sender = event.fromName === null ? event.fromSessionId : `${event.fromName} (${event.fromSessionId})`;
             append({
@@ -1779,7 +1813,7 @@ export function App(props: AppProps) {
       )
       .catch(lost);
     return () => following.abort();
-  }, [followedSession, backend]);
+  }, [followedSession, backend, store]);
 
   useEffect(
     () =>
@@ -1893,7 +1927,7 @@ export function App(props: AppProps) {
   const exitOnSecondPress = (action: ExitAction): void => {
     if (armedExit.current?.action === action) {
       disarmExit();
-      finish({});
+      leaveFromPrompt();
       return;
     }
     armedExit.current = { action, timer: timers.setTimeout(disarmExit, EXIT_ARM_MS) };

@@ -6,22 +6,24 @@ import { conflict, invalidRequest, notFound } from './errors.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 import { JSON_MEDIA_TYPES, readJson, validateBody } from './request.ts';
 import type { McpFolderBody, ResolveElicitationBody } from './request.ts';
+import { routeClientOf } from './route-client.ts';
+import type { RouteScope } from './route-client.ts';
 import { toRunView } from './views.ts';
 
 export type McpAdminPort = {
-  servers(sessionId: string, signal: AbortSignal): Promise<McpServerView[]>;
+  servers(sessionId: string, signal: AbortSignal, clientId?: string): Promise<McpServerView[]>;
   warnings(sessionId: string, signal: AbortSignal): Promise<string[]>;
-  startAuthorization(sessionId: string, name: string, signal: AbortSignal): Promise<McpAuthorizationView>;
+  startAuthorization(sessionId: string, name: string, signal: AbortSignal, clientId?: string): Promise<McpAuthorizationView>;
   authorization(sessionId: string, name: string): McpAuthorizationView | undefined;
   cancelAuthorization(sessionId: string, name: string): boolean;
-  folderServers(folder: McpFolderBody, signal: AbortSignal): Promise<McpServerView[]>;
-  startFolderAuthorization(folder: McpFolderBody, name: string, signal: AbortSignal): Promise<McpAuthorizationView>;
+  folderServers(folder: McpFolderBody, signal: AbortSignal, clientId?: string): Promise<McpServerView[]>;
+  startFolderAuthorization(folder: McpFolderBody, name: string, signal: AbortSignal, clientId?: string): Promise<McpAuthorizationView>;
   folderAuthorization(cwd: string, name: string): McpAuthorizationView | undefined;
   cancelFolderAuthorization(cwd: string, name: string): boolean;
 };
 
 export type InputRoutesDeps = {
-  store: Pick<RuntimeStore, 'getRun' | 'elicitationView' | 'pendingElicitationViews' | 'resolveElicitation'>;
+  store: Pick<RuntimeStore, 'getRun' | 'elicitationView' | 'pendingElicitationViews' | 'resolveElicitation' | 'clients'>;
   mcp: McpAdminPort;
   maxBodyBytes: number;
   closeSignal: AbortSignal;
@@ -84,15 +86,22 @@ export const registerInputRoutes = (route: RouteRegistrar, deps: InputRoutesDeps
     }
   };
 
+  const clientIdOf = (context: Parameters<Handler>[0], scope: RouteScope): [] | [string] => {
+    const clientId = routeClientOf(deps.store.clients, context.req.raw, scope);
+    return clientId === undefined ? [] : [clientId];
+  };
+
+  const sessionScopeOf = (context: Parameters<Handler>[0]): RouteScope => ({ kind: 'session', sessionId: context.req.param('id') ?? '' });
+
   const listServers: Handler = async (context) =>
-    json({ servers: await mcp.servers(context.req.param('id') ?? '', AbortSignal.any([deps.closeSignal, context.req.raw.signal])) });
+    json({ servers: await mcp.servers(context.req.param('id') ?? '', AbortSignal.any([deps.closeSignal, context.req.raw.signal]), ...clientIdOf(context, sessionScopeOf(context))) });
 
   const listServerWarnings: Handler = async (context) =>
     json({ warnings: await mcp.warnings(context.req.param('id') ?? '', AbortSignal.any([deps.closeSignal, context.req.raw.signal])) });
 
   const startAuthorization: Handler = async (context) => {
     deps.refuseWhileRetiring();
-    return json({ authorization: await mcp.startAuthorization(context.req.param('id') ?? '', context.req.param('name') ?? '', context.req.raw.signal) }, 202);
+    return json({ authorization: await mcp.startAuthorization(context.req.param('id') ?? '', context.req.param('name') ?? '', context.req.raw.signal, ...clientIdOf(context, sessionScopeOf(context))) }, 202);
   };
 
   const getAuthorization: Handler = (context) => {
@@ -126,11 +135,11 @@ export const registerInputRoutes = (route: RouteRegistrar, deps: InputRoutesDeps
   };
 
   const listFolderServers: Handler = async (context) =>
-    json({ servers: await mcp.folderServers(await folderOfBody(context.req.raw), AbortSignal.any([deps.closeSignal, context.req.raw.signal])) });
+    json({ servers: await mcp.folderServers(await folderOfBody(context.req.raw), AbortSignal.any([deps.closeSignal, context.req.raw.signal]), ...clientIdOf(context, { kind: 'folder' })) });
 
   const startFolderAuthorization: Handler = async (context) => {
     deps.refuseWhileRetiring();
-    return json({ authorization: await mcp.startFolderAuthorization(await folderOfBody(context.req.raw), context.req.param('name') ?? '', context.req.raw.signal) }, 202);
+    return json({ authorization: await mcp.startFolderAuthorization(await folderOfBody(context.req.raw), context.req.param('name') ?? '', context.req.raw.signal, ...clientIdOf(context, { kind: 'folder' })) }, 202);
   };
 
   const getFolderAuthorization: Handler = async (context) => {

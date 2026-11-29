@@ -11,6 +11,7 @@ import { endSessionWhenMovedAway, sessionSocketResolver } from '../daemon/genera
 import type { CliPorts } from '../ports.ts';
 import type { DaemonPorts, NewerListener } from '../daemon/ensure-daemon.ts';
 import { reopenedSession } from './resolve-session.ts';
+import { folderExistsOnDisk } from '../node-ports.ts';
 import type { HeadlessReopen } from './resolve-session.ts';
 import { UsageError } from '../usage-error.ts';
 
@@ -43,7 +44,7 @@ export type TypedSessionOptions = Pick<SessionOptions, 'permissionMode' | 'bypas
 const BYPASS_MODE: PermissionMode = 'bypassPermissions';
 
 export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, typed: TypedSessionOptions): Promise<SessionView> => {
-  const stored = await reopenedSession(client, cwd, platform, reopen);
+  const stored = await reopenedSession(client, cwd, platform, reopen, folderExistsOnDisk);
   const mode = typed.permissionMode ?? stored.permissionMode;
   if (mode === BYPASS_MODE && typed.bypassAllowed !== true) throw new UsageError(messageOf('storedBypassNeedsOptIn', 'cli', { id: stored.id }));
   if (mode === BYPASS_MODE && !stored.bypassAllowed) throw new UsageError(messageOf('bypassNotStarted', 'cli', { id: stored.id }));

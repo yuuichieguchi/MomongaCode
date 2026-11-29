@@ -54,6 +54,8 @@ export type SelfExecutable =
   | { kind: 'single-binary'; execPath: string }
   | { kind: 'script'; execPath: string; script: string };
 
+export type CliProcess = ProcessPort & { chdir(folder: string): void };
+
 export type Sink = { write(text: string): void };
 
 export type AcpInput = { take(): Uint8Array | undefined; arrival(): Promise<'bytes' | 'end'>; pause(): void; resume(): void; release(): void };
@@ -93,7 +95,7 @@ export type CliPorts = {
   timers: CliTimers;
   random: () => number;
   uuid: () => string;
-  process: ProcessPort;
+  process: CliProcess;
   tmpdir: string;
   self: SelfExecutable;
   spawnDetached: SpawnDetached;
@@ -101,13 +103,13 @@ export type CliPorts = {
   files: CliFiles;
   exec: HostExec;
   hostLaunch: HostLaunch;
-  probe(env: Readonly<Record<string, string>>): WorkspaceProbe;
+  probe(this: Pick<CliPorts, 'cwd'>, env: Readonly<Record<string, string>>): WorkspaceProbe;
   openUrl: OpenUrl;
   secretStore(): SecretStore;
   personCapability(home: string): Promise<string>;
   endpointScope(paths: Pick<MomongaPaths, 'run'>): Promise<EndpointScope>;
   verifyPolicyFiles(options: VerifyPolicyFilesRequest): Promise<VerifyPolicyFilesOutcome>;
-  sandboxCheck(options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
+  sandboxCheck(this: Pick<CliPorts, 'cwd'>, options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
   acpStdio?: () => AcpStdio;
-  handover?: HandoverHost;
+  handover: HandoverHost;
 };

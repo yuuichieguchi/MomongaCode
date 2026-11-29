@@ -1,3 +1,4 @@
+import type { ClientRecord } from '../client/client-record.ts';
 import type { MomongaPaths } from '@momonga/foundation';
 import type { NewerListener } from '../daemon/ensure-daemon.ts';
 import type { CliPorts } from '../ports.ts';
@@ -7,21 +8,17 @@ import type { Mover, MoveSurface } from './mover.ts';
 import { HANDOVER_FORMAT, recordFileOf } from './record.ts';
 import { SURFACE_OF_KIND } from './texts.ts';
 
-export type StreamMove = { mover: Pick<Mover, 'attach' | 'check'>; kind: 'attach' | 'headless'; recordFile(session: string): string };
+export type StreamMove = { mover: Pick<Mover, 'attach' | 'check'>; kind: 'attach' | 'headless'; recordFile(session: string, clientId?: string): string };
 
-export const newerListenerOf = (ports: Pick<CliPorts, 'handover'>): NewerListener | undefined => {
-  const mover = ports.handover?.mover;
-  if (mover === undefined) return undefined;
+export const newerListenerOf = (ports: Pick<CliPorts, 'handover'>): NewerListener => {
+  const { mover } = ports.handover;
   return async (version, own) => {
     await mover.learned(version, own);
     return mover.standing(version);
   };
 };
 
-export const streamMoveOf = (ports: Pick<CliPorts, 'handover'>, paths: Pick<MomongaPaths, 'run'>, kind: StreamMove['kind']): StreamMove | undefined => {
-  const mover = ports.handover?.mover;
-  return mover === undefined ? undefined : { mover, kind, recordFile: (session) => recordFileOf(paths, kind, session) };
-};
+export const streamMoveOf = (ports: Pick<CliPorts, 'handover'>, paths: Pick<MomongaPaths, 'run'>, kind: StreamMove['kind']): StreamMove => ({ mover: ports.handover.mover, kind, recordFile: (session, clientId) => recordFileOf(paths, kind, session, clientId) });
 
 export type StreamFacts = {
   move: StreamMove;
@@ -34,6 +31,7 @@ export type StreamFacts = {
   pending(): number;
   quiescence(): StreamQuiescence | undefined;
   say(text: string): void;
+  record?: Pick<ClientRecord, 'clientId' | 'announceMove'>;
 };
 
 export const streamSurface = (facts: StreamFacts): MoveSurface => ({
@@ -41,7 +39,7 @@ export const streamSurface = (facts: StreamFacts): MoveSurface => ({
   kept: () => ({ kind: 'run', runId: facts.runId }),
   recordFile: () => {
     const session = facts.session();
-    return session === undefined ? undefined : facts.move.recordFile(session);
+    return session === undefined ? undefined : facts.move.recordFile(session, facts.record?.clientId);
   },
   quiet: () => facts.pending() === 0,
   snapshot: (toVersion) => {
@@ -59,6 +57,7 @@ export const streamSurface = (facts: StreamFacts): MoveSurface => ({
       output: facts.format,
       verbose: facts.verbose,
       ...(quiescent === undefined ? {} : { quiescent }),
+      ...(facts.record?.clientId === undefined ? {} : { clientId: facts.record.clientId }),
     };
   },
   terminal: () => undefined,
@@ -66,4 +65,5 @@ export const streamSurface = (facts: StreamFacts): MoveSurface => ({
   release: () => undefined,
   resume: () => undefined,
   say: facts.say,
+  ...(facts.record === undefined ? {} : { announceMove: facts.record.announceMove }),
 });

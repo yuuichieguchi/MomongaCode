@@ -31,7 +31,9 @@ import { defaultOutputSettings, mergeOutputSettings } from './output-settings.ts
 import type { ResolvedOutputSettings } from './output-settings.ts';
 import { keyStoreOf, layoutOf } from './layout.ts';
 import { loadLayers, normalizeHooks } from './layers.ts';
-import type { KeptLayers, Layer, TrustOracle, UserLayer } from './layers.ts';
+import type { HookGroupSources, KeptLayers, Layer, TrustOracle, UserLayer } from './layers.ts';
+import { READ_ALL_INTEGRATION_FILES } from './integration-files.ts';
+import { admittedHookItems, cliUserOnlyHookMessage, userOnlyHookKeyOf } from './integration-rules.ts';
 import { EDIT_TOOLS, NEGATION_PREFIX, NETWORK_RULE_SUBJECT, checkRuleText, isPathTool, parseRule, RuleParseError } from './rule.ts';
 import type { PermissionRule, RuleEffect, RuleOrigin } from './rule.ts';
 import { escapePointerSegment } from './json-file.ts';
@@ -55,6 +57,7 @@ export type ResolvedSettings = {
   env: Record<string, string>;
   credentials: Required<CredentialsSettings>;
   hooks: HooksSettings;
+  hookGroupSources: HookGroupSources;
   pendingHooks: PendingHookGroup[];
   autoMode?: AutoModeSettings;
   enabledMcpjsonServers: McpServerApproval[];
@@ -256,6 +259,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     env: {},
     credentials: { env: [], keep: [], valuePatterns: [], plaintextTokenFiles: DEFAULT_PLAINTEXT_TOKEN_FILES },
     hooks: {},
+    hookGroupSources: {},
     pendingHooks: [],
     enabledMcpjsonServers: [],
     disabledMcpjsonServers: [],
@@ -369,8 +373,21 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     if (credentials?.plaintextTokenFiles !== undefined) merged.credentials.plaintextTokenFiles = credentials.plaintextTokenFiles;
     for (const [event, groups] of Object.entries(hooks ?? {})) {
       const key = event as keyof HooksSettings;
-      const admitted = layer.origin === 'project' ? groups.filter((group) => isApprovedHookGroup(key, group, layer.source)) : groups;
-      if (admitted.length > 0) merged.hooks[key] = [...(merged.hooks[key] ?? []), ...admitted];
+      const sources = layer.hookGroupSources?.[key] ?? groups.map(() => layer.source);
+      const admitted: HookGroups = [];
+      const admittedSources: string[] = [];
+      groups.forEach((group, index) => {
+        const source = sources[index] as string;
+        if (layer.origin === 'project' && !isApprovedHookGroup(key, group, source)) return;
+        const kept = admittedHookItems(group, source, layer.origin === 'user', warnings);
+        if (kept === undefined) return;
+        admitted.push(kept);
+        admittedSources.push(source);
+      });
+      if (admitted.length > 0) {
+        merged.hooks[key] = [...(merged.hooks[key] ?? []), ...admitted];
+        merged.hookGroupSources[key] = [...(merged.hookGroupSources[key] ?? []), ...admittedSources];
+      }
     }
     if (autoMode !== undefined) merged.autoMode = autoMode;
     merged.enabledMcpjsonServers.push(...(enabledMcpjsonServers ?? []));
@@ -413,7 +430,7 @@ export const mergeLayers = (layers: Layer[], models: ResolvedModels, home: strin
 
 export const loadSettings = async ({ home, env, projectDir, cli, trust, signal, user, kept, files }: LoadSettingsOptions): Promise<LoadSettingsResult> => {
   const asker = askerOf(signal, files);
-  const loaded = await loadLayers({ home, projectDir, trust, asker, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
+  const loaded = await loadLayers({ home, projectDir, trust, asker, integration: READ_ALL_INTEGRATION_FILES, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
   let cliSettings: Settings;
   const cliWarnings: string[] = [];
   try {
@@ -423,6 +440,12 @@ export const loadSettings = async ({ home, env, projectDir, cli, trust, signal, 
     throw toConfigError(error);
   }
   if (cliSettings.models !== undefined) throw new ConfigError('cli: models settings are only honored in user settings');
+  for (const groups of Object.values(cliSettings.hooks ?? {})) {
+    for (const hook of groups.flatMap((group) => group.hooks)) {
+      const key = userOnlyHookKeyOf(hook);
+      if (key !== undefined) throw new ConfigError(cliUserOnlyHookMessage(key));
+    }
+  }
   const layers: Layer[] = [...loaded.layers, { origin: 'cli', source: 'cli', root: projectDir, ruleRoot: projectDir, settings: cliSettings }];
   const warnings = [...loaded.warnings, ...cliWarnings];
   const rules = layers.flatMap((layer) => parseLayerRules(layer, home, projectDir, warnings));

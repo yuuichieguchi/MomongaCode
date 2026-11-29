@@ -2,7 +2,7 @@ import { editModelsSettings, loadUserModels, loadUserSettings } from '@momonga/c
 import { homeLayout } from '@momonga/foundation';
 import { isModelsRefusal } from '../commands/models.ts';
 import type { ModelsHost } from '../commands/models.ts';
-import { displayMapOf } from '@momonga/protocol';
+import { displayMapOf, messageOf } from '@momonga/protocol';
 import { memoryAutoReviewText } from '../memory/format.ts';
 import { sessionModelOf } from './models/order.ts';
 import type { RuntimeClient } from '../client/runtime-client.ts';
@@ -53,7 +53,11 @@ export const updateNoticeSource =
     return notice === undefined ? [] : [`momonga: ${notice}`];
   };
 
-export type NoticeSourcesOptions = { updateSource?: NoticeSource };
+export const resumedInNoticeSource =
+  (folder: string): NoticeSource =>
+  async () => [messageOf('resumedInFolder', 'cli', { folder })];
+
+export type NoticeSourcesOptions = { updateSource?: NoticeSource; resumedIn?: string };
 
 export const defaultNoticeSources = (
   ports: Pick<CliPorts, 'env' | 'home' | 'interrupt'>,
@@ -61,6 +65,7 @@ export const defaultNoticeSources = (
   lock: ModelsHost['lock'],
   options: NoticeSourcesOptions = {},
 ): readonly NoticeSource[] => [
+  ...(options.resumedIn === undefined ? [] : [resumedInNoticeSource(options.resumedIn)]),
   settingsWarningSource(ports),
   options.updateSource ?? updateNoticeSource(update),
   skillWarningSource,

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readUserStartupStallMsOrDefault, readUserStopValuesOrDefault } from '@momonga/config';
+import { readUserStartupStallMsBounded, readUserStopValuesOrDefault } from '@momonga/config';
 import {
   isProcessAlive,
   CurrentGenerationUnreadableError,
@@ -93,16 +93,8 @@ export const readyBoundOfStallMs = async (startupTimeoutMs: number): Promise<num
   return Math.max(supervisorStartBoundMs(resolveStartTiming({ startupTimeoutMs })), childRestartBoundMs({ policy: DEFAULT_RESTART_POLICY, startupTimeoutMs, stdioFlushMs: STDIO_FLUSH_MS }));
 };
 
-const STARTUP_STALL_READ = 'the read of the start-up stall limit from the user settings';
-
 export const daemonReadyBoundMs = async (ports: Pick<DaemonPorts, 'env' | 'home'>, onNotice: StopNotice): Promise<number> => {
-  const limit = operationLimit(new AbortController().signal, HOST_READ_BOUND_MS, STARTUP_STALL_READ);
-  let startupTimeoutMs: number;
-  try {
-    startupTimeoutMs = await readUserStartupStallMsOrDefault({ env: ports.env, home: ports.home, signal: limit.signal, onNotice });
-  } finally {
-    limit.dispose();
-  }
+  const startupTimeoutMs = await readUserStartupStallMsBounded({ env: ports.env, home: ports.home, signal: new AbortController().signal, onNotice });
   return readyBoundOfStallMs(startupTimeoutMs);
 };
 

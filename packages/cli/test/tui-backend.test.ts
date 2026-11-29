@@ -5,6 +5,7 @@ import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import { PollTimeout } from '../src/poll.ts';
 import type { CliPorts, SelfExecutable } from '../src/ports.ts';
 import { createTuiBackend } from '../src/tui/backend.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 import { installedProgram, recordingSpawn, virtualClock } from './fake-supervisor.ts';
 
 const SELF: SelfExecutable = { kind: 'script', execPath: '/opt/node', script: '/opt/momonga/main.js' };
@@ -19,7 +20,7 @@ describe('the TUI backend', () => {
       void holder.backend?.close();
       return undefined;
     });
-    const ports = { version: '1.2.3', files: nodeFilesLockedBy(testKernelLock), env: { PATH: '/usr/bin' }, home, cwd: home, clock: virtualClock(), self: SELF, spawnDetached: spawn, ...installedProgram('1.2.3').ports } as unknown as CliPorts;
+    const ports = { version: '1.2.3', files: nodeFilesLockedBy(testKernelLock), env: { PATH: '/usr/bin' }, home, cwd: home, clock: virtualClock(), self: SELF, spawnDetached: spawn, handover: fakeHandoverHost(), ...installedProgram('1.2.3').ports } as unknown as CliPorts;
     holder.backend = createTuiBackend(ports, paths, {}, { load: async () => [], append: async () => undefined }, []);
 
     const failure: unknown = await holder.backend.boot().then(
@@ -50,6 +51,7 @@ describe('the TUI backend', () => {
         opened.push({ url, watch });
         onFailure('stand-in failure');
       },
+      handover: fakeHandoverHost(),
       ...installedProgram('1.2.3').ports,
     } as unknown as CliPorts;
     const backend = createTuiBackend(ports, paths, {}, { load: async () => [], append: async () => undefined }, []);

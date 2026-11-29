@@ -23,6 +23,7 @@ export type MoveSurface = {
   resume(): void;
   say(text: string): void;
   announceRestart?(text: string): void;
+  announceMove?(): Promise<void>;
 };
 
 export type MoverPorts = {
@@ -96,6 +97,7 @@ export const createMover = (ports: MoverPorts): Mover => {
     if (on.announceRestart !== undefined) on.announceRestart(restartingText(version));
     else on.say(restartingText(version));
     try {
+      await on.announceMove?.();
       await ports.replace(ports.target(file, on.terminal()), {
         release: () => on.release(),
         relayed: (childPid) => {

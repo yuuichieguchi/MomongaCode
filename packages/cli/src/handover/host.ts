@@ -4,11 +4,12 @@ import type { SelfExecutable } from '../ports.ts';
 import { createMover } from './mover.ts';
 import type { Mover } from './mover.ts';
 import { hostReplace, replaceProcess } from './replace-process.ts';
-import { handoverTarget, takeHandoverStart } from './start.ts';
+import { handoverTarget, resumeRelaunchTarget, takeHandoverStart } from './start.ts';
+import type { RootOptionShape } from '../root-dashdash.ts';
 import type { HandoverStart } from './start.ts';
 import { installedNotNewerReason } from './texts.ts';
 
-export type HandoverHost = { args: readonly string[]; started: HandoverStart | undefined; mover: Mover; removeRecord(file: string): void; relaunch?(): Promise<'relayed'> };
+export type HandoverHost = { args: readonly string[]; started: HandoverStart | undefined; mover: Mover; removeRecord(file: string): void; relaunch?(): Promise<'relayed'>; relaunchResuming(sessionId: string, rootOptions: readonly RootOptionShape[]): Promise<'relayed'> };
 
 export type RecordFiles = { read(file: string): string; write(file: string, text: string): void; remove(file: string): void; handOver(file: string): void };
 
@@ -33,5 +34,7 @@ export const createHandoverHost = ({ version, parties, self, argv, env, execArgv
       hostReplace,
       { release: () => undefined, relayed: () => undefined },
     );
-  return { args, started, mover, removeRecord: files.remove, relaunch };
+  const relaunchResuming = (sessionId: string, rootOptions: readonly RootOptionShape[]): Promise<'relayed'> =>
+    replaceProcess(resumeRelaunchTarget({ self, execArgv, args, env }, sessionId, rootOptions), hostReplace, { release: () => undefined, relayed: () => undefined });
+  return { args, started, mover, removeRecord: files.remove, relaunch, relaunchResuming };
 };

@@ -102,8 +102,8 @@ describe('the in-run readers of the user file all keep the last good copy (Setti
     writeInvalidUserSettings(f.temp.home);
     expect('error' in (await f.cache.load(signalNever()))).toBe(true);
 
-    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
-    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1' });
+    expect(await f.composition.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
+    expect(await f.toolRuntime.port.envFor(session, signalNever())).toEqual({ PLAIN: '1', MOMONGACODE: '1' });
     expect(f.composition.settings.autoModeClassifier()).toBe('x');
     await expect(f.toolRuntime.port.toolSet(runId, { signal: signalNever(), env: Object.freeze({ PLAIN: '1' }) })).resolves.toBeDefined();
   });

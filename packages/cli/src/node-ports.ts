@@ -38,7 +38,7 @@ import {
   personCapabilityOf,
   endpointScopeOf,
 } from '@momonga/foundation';
-import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, ProcessPort, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
+import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
 import { prebuiltLinuxSocketGuard, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
@@ -46,7 +46,8 @@ import type { RecordFiles } from './handover/host.ts';
 import { HANDOVER_RECORD_MAX_BYTES } from './handover/record.ts';
 import { embeddedMxcExecutorSource } from './sandbox-executables/host.ts';
 import type { MxcExecutorSource } from './sandbox-executables/host.ts';
-import type { AcpInput, CliClock, CliFiles, CliPorts, SelfExecutable, SpawnDetached } from './ports.ts';
+import type { AcpInput, CliClock, CliFiles, CliPorts, CliProcess, SelfExecutable, SpawnDetached } from './ports.ts';
+import { folderExistsIn } from './run/folder-exists.ts';
 import { hostSocketGuardSource } from './socket-guard/host.ts';
 import { verifyPolicyFilesOffline } from './verify/host.ts';
 
@@ -132,7 +133,7 @@ const sleep = async (ms: number, signal?: AbortSignal): Promise<void> => {
 
 export const nodeClock: CliClock = { now: () => systemClock.now(), sleep };
 
-export const nodeProcess: ProcessPort = { pid: process.pid, uid: () => process.getuid?.(), kill: (pid, signal) => void process.kill(pid, signal), runState: hostRunStateOf };
+export const nodeProcess: CliProcess = { chdir: (folder) => process.chdir(folder), pid: process.pid, uid: () => process.getuid?.(), kill: (pid, signal) => void process.kill(pid, signal), runState: hostRunStateOf };
 
 export const nodeHelperHost = (): Omit<HelperHost, 'args'> => ({ env: process.env, stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
 
@@ -359,6 +360,8 @@ export const acpInputOf = (stdin: Readable): AcpInput => {
   };
 };
 
+export const folderExistsOnDisk = folderExistsIn(nodeFiles);
+
 export const processHome = (): string => process.env['HOME'] ?? os.homedir();
 
 export const daemonFileSystem: FileSystem = nodeFileSystem;
@@ -394,7 +397,9 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       const { noneSandboxLaunchOf, systemProcessFiles } = await import('@momonga/gateway');
       return noneSandboxLaunchOf({ home: launchHome, platform, env, paths: systemProcessFiles.paths(signal), isUsableBinary: systemProcessFiles.isUsableBinary });
     },
-    probe: nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, process.cwd(), interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort()),
+    probe(env) {
+      return nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, this.cwd, interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort())(env);
+    },
     openUrl: createBrowserOpener({ env: process.env, launch: launchProgram, files: nodeFileSystem }),
     secretStore: () => createPlatformSecretStore(createExecWithStdin(undefined), process.env, { platform: process.platform, uid: process.getuid?.(), realPathOf: (file) => syncPaths.canonicalPath(file) }),
     personCapability: (of) => personCapabilityOf({ files: nodeFileSystem, random: systemRandom, lock: lock() }, of),
@@ -416,9 +421,9 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
         if (stagingDir !== undefined) await nodeFileSystem.rm(stagingDir, { recursive: true }).catch(() => undefined);
       }
     },
-    sandboxCheck: async ({ signal }) => {
+    async sandboxCheck({ signal }) {
       const { runSandboxCheck, formatSandboxCheckReport } = await import('@momonga/tools');
-      const { settings } = await loadSettings({ env: process.env, home, projectDir: process.cwd(), cli: {}, trust: { isTrusted: () => false }, signal });
+      const { settings } = await loadSettings({ env: process.env, home, projectDir: this.cwd, cli: {}, trust: { isTrusted: () => false }, signal });
       const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
       const currentPlatform = hostPlatform();
       const checkBackend = currentPlatform === 'win32' ? 'mxc' : defaultSandboxSetting(currentPlatform);

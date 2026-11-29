@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, hostProcessInspector, hostInspectorPorts, POLL_INTERVAL_MS, systemWaitTiming, waitUntil as foundationWaitUntil } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, hostProcessInspector, hostInspectorPorts, POLL_INTERVAL_MS, systemWaitTiming, waitUntil as foundationWaitUntil } from '@momonga/foundation';
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { Sandbox } from '@momonga/sandbox';
 import { createToolHooks, hostBashShell, nodeShellHost } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
-import { createTempDir, killGroupsForCleanup, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testLocks } from '@momonga/testkit';
+import { createTempDir, killGroupsForCleanup, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testLocks, UNCONFIGURED_NETWORK } from '@momonga/testkit';
 
 const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
@@ -79,6 +79,10 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('a
       signal: new AbortController().signal,
       deadlineAt: Date.now() + 60_000,
       drainIdleMs: 1000,
+      sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
+      outboundNetwork: UNCONFIGURED_NETWORK,
+      eventFacts: () => ({ stdin: {}, values: undefined }),
+      defer: async () => undefined,
       started: () => undefined,
       report: (execution: HookExecution) => void executions.push(execution),
       inspector: hostProcessInspector({ ...hostInspectorPorts(testLocks().capability), capability: notProved } as never),

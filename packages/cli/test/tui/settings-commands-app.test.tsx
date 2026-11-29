@@ -240,7 +240,7 @@ describe('/hooks', () => {
     expect(list).toContain('2. Add');
     await press(started, '2', '› 2. Add');
     const events = await press(started, KEYS.enter, HOOK_EVENT_TITLE);
-    for (const event of ['1. PreToolUse', '2. PostToolUse', '3. UserPromptSubmit', '4. Stop', '5. SessionStart']) expect(events).toContain(event);
+    for (const event of ['1. PreToolUse', '2. PostToolUse', '3. PostToolUseFailure', '4. PermissionRequest', '5. UserPromptSubmit', '6. Stop', '7. StopFailure', '8. StopCancelled', '9. SubagentStart', '10. SubagentStop', '11. SessionStart', '12. SessionEnd', '13. Notification']) expect(events).toContain(event);
     await press(started, KEYS.enter, HOOK_MATCHER_TITLE);
     await press(started, 'Bash(', '> Bash(');
     await press(started, KEYS.enter, (frame) => frame.includes(HOOK_MATCHER_TITLE) && frame.split('\n').some((line, index, lines) => line.includes('> Bash(') && (lines[index + 1] ?? '').trim() !== '' && !(lines[index + 1] ?? '').includes('enter to confirm')));
@@ -284,7 +284,7 @@ describe('/hooks', () => {
     const started = await startAt(place);
     await command(started, '/hooks', HOOKS_TITLE);
     await press(started, KEYS.enter, HOOK_EVENT_TITLE);
-    await press(started, '4', '› 4. Stop');
+    await press(started, '6', '› 6. Stop');
     await press(started, KEYS.enter, HOOK_COMMAND_TITLE);
     await typeInto(started, 'say done', HOOK_TIMEOUT_TITLE);
     started.app.stdin.write(KEYS.enter);

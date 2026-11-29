@@ -7,7 +7,7 @@ import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
 import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
-import { continuedSession, resolveSession } from '../src/run/resolve-session.ts';
+import { continuedSession, locateSession, resolveSession } from '../src/run/resolve-session.ts';
 import type { FollowHandlers, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
 import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
@@ -83,6 +83,8 @@ export type FakeBackend = TuiBackend & {
   readonly listings: number[];
   modelsFile(): string;
   readonly calls: string[];
+  readonly clientRecordCalls: string[];
+  clientId(): string | undefined;
   called(call: string): Promise<void>;
   readonly started: { text: string; options?: StartRunOptions }[];
   readonly followed: string[];
@@ -103,11 +105,15 @@ export type FakeBackend = TuiBackend & {
   readonly judgements: Map<string, MemoryJudgementView>;
   connectSessionStream(): void;
   judgeMemory(memoryId: string): void;
+  emitSessionRecord(event: SessionRecordEvent): void;
 };
 
 export type PeerMessageHeldNotice = Extract<import('@momonga/protocol').SessionEventPayload, { type: 'peer.message.held' }>;
 
+export type SessionRecordEvent = Extract<import('@momonga/protocol').SessionEventPayload, { type: 'hook.completed' | 'notice' }>;
+
 export type SessionStreamHandlers = {
+  sessionRecord(event: SessionRecordEvent): void;
   changed(): void;
   opened(): void;
   memoryJudged(memoryId: string): void;
@@ -297,6 +303,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     return options.settingsPlace;
   };
   const calls: string[] = [];
+  const clientRecordCalls: string[] = [];
+  let heldClientId: string | undefined;
   const started: { text: string; options?: StartRunOptions }[] = [];
   const followed: string[] = [];
   const elicitationAnswers: FakeBackend['elicitationAnswers'] = [];
@@ -459,6 +467,21 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   return {
     cwd: session.cwd,
     calls,
+    clientRecordCalls,
+    clientId: () => heldClientId,
+    attachClient: async (source) => {
+      clientRecordCalls.push(`attach:${source}:${session.id}`);
+      heldClientId = `client-${clientRecordCalls.length}`;
+    },
+    detachClient: async (reason) => {
+      clientRecordCalls.push(`detach:${reason}`);
+      heldClientId = undefined;
+    },
+    announceClientMove: async () => void clientRecordCalls.push('moving'),
+    adoptClient: async (clientId) => {
+      clientRecordCalls.push(`adopt:${clientId}:${session.id}`);
+      heldClientId = clientId;
+    },
     opened,
     detections,
     secrets,
@@ -503,7 +526,11 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     },
     resumeSession: async (id) => {
       record(`resume:${id}`);
-      return adopt(await resolveSession(stored, session.cwd, id, process.platform));
+      return adopt(await resolveSession(stored, session.cwd, id, process.platform, async () => true));
+    },
+    locateSession: async (id) => {
+      record(`locate:${id}`);
+      return locateSession(stored, session.cwd, id, async () => true);
     },
     continueSession: async () => {
       record('continue');
@@ -707,6 +734,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       for (const listener of inboxListeners) listener();
     },
     judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),
+    emitSessionRecord: (event) => latestSessionStream().sessionRecord(event),
     memoryJudgement: async (memoryId: string) => {
       record(`memory-judgement:${memoryId}`);
       await answerLater();

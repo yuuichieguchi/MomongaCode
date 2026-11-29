@@ -62,6 +62,7 @@ const cliPortsFor = (home: string): CliPorts =>
     endpointScope: testEndpointScope,
     verifyPolicyFiles: unusedPort('verifyPolicyFiles'),
     sandboxCheck: unusedPort('sandboxCheck'),
+    handover: unusedPort('handover'),
   }) satisfies CliPorts;
 
 const unexpectedStderr = {

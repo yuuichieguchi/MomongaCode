@@ -35,11 +35,13 @@ describe('loadMcpServers', () => {
       {
         name: 'remote',
         scope: 'user',
+        source: userSettingsPath(tree),
         config: { type: 'http', url: 'http://127.0.0.1:9000/mcp', headers: { Authorization: 'Bearer abc' } },
       },
       {
         name: 'tools',
         scope: 'project',
+        source: mcpJsonPath(tree),
         config: { command: '/opt/bin/server', args: ['--level', 'info', '--port=9000'], env: { KEY: 'abc', MODE: 'dev' }, cwd: '.' },
       },
     ]);
@@ -54,7 +56,7 @@ describe('loadMcpServers', () => {
     const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
     expect(result.failed).toEqual([]);
     expect(result.enabled).toEqual([
-      { name: 'literal', scope: 'user', config: { type: 'stdio', command: 'tool', args: ['${PORT}', '${UNSET_ONE}', 'x${PORT}y', '9000'], env: { TEMPLATE: '${HOME_BIN}/bin' } } },
+      { name: 'literal', scope: 'user', source: userSettingsPath(tree), config: { type: 'stdio', command: 'tool', args: ['${PORT}', '${UNSET_ONE}', 'x${PORT}y', '9000'], env: { TEMPLATE: '${HOME_BIN}/bin' } } },
     ]);
   });
 
@@ -65,7 +67,7 @@ describe('loadMcpServers', () => {
       mcpServers: { db: { command: 'db-mcp', args: ['${DB_HOST}'] }, ok: { command: 'ok-mcp', args: ['${PORT}'] } },
     });
     const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
-    expect(result.enabled).toEqual([{ name: 'ok', scope: 'project', config: { command: 'ok-mcp', args: ['9000'] } }]);
+    expect(result.enabled).toEqual([{ name: 'ok', scope: 'project', source: mcpJsonPath(tree), config: { command: 'ok-mcp', args: ['9000'] } }]);
     expect(result.pendingApproval).toEqual([]);
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0]?.name).toBe('db');
@@ -81,7 +83,7 @@ describe('loadMcpServers', () => {
       },
     });
     const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
-    expect(result.enabled).toEqual([{ name: 'files', scope: 'user', config: { command: '/opt/bin/files' } }]);
+    expect(result.enabled).toEqual([{ name: 'files', scope: 'user', source: userSettingsPath(tree), config: { command: '/opt/bin/files' } }]);
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0]?.name).toBe('gh');
     expect(result.failed[0]?.reason).toContain('GITHUB_TOKEN');

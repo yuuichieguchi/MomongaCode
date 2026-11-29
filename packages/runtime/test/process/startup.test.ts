@@ -532,7 +532,7 @@ describe('startup cancellation through signal (system timers)', () => {
     },
   );
 
-  it('a signal aborted during step 16 is honoured before the ready line', async () => {
+  it('a signal aborted during step 19 (ready) is honoured before the ready line', async () => {
     const temp = sandboxNoneHome();
     const controller = new AbortController();
     const reason = new Error('cancelled at ready');

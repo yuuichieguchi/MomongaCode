@@ -9,6 +9,7 @@ import type { UpdatePorts } from '../src/update/ports.ts';
 import { GITHUB_ENDPOINTS } from '../src/update/source.ts';
 import { UsageError } from '../src/usage-error.ts';
 import { NO_HELPER } from './no-helper.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const seen = vi.hoisted(() => ({ headless: [] as Record<string, unknown>[] }));
 
@@ -35,7 +36,7 @@ const TERMINAL: StandardInput = { isTerminal: true, bytes: async function* () {}
 const run = (stdin: StandardInput, ...args: string[]): Promise<unknown> => {
   const entry = async (): Promise<number> => 0;
   const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
-  const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, stdin } as unknown as CliPorts;
+  const ports = { handover: fakeHandoverHost(), version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, stdin } as unknown as CliPorts;
   const built = buildProgram({
     ports,
     entries,

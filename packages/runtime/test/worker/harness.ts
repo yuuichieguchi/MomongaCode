@@ -402,6 +402,7 @@ export const makeEnv = async (options: EnvOptions = {}) => {
       governance: inertGovernancePort,
       tools: { ...toolRuntime(toolList ?? (() => toolbox.tools())), ...toolOverrides },
       ruleVerifier,
+      hookOutboundNetwork: unconfiguredNetworkOf,
       verificationStop: verificationLifetime.signal,
       mandateVerification: async () => ({ verdict: 'not-needed', solver: 'test-solver', refuted: [], unknown: [], notProved: [] }),
       tracers: fixedTracers(tracer),

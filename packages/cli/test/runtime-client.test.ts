@@ -9,6 +9,8 @@ import { RunApiError, createRunBody, createRuntimeClient, eventsHeadersOf, event
 import { nodeClock } from '../src/node-ports.ts';
 import type { RuntimeClient } from '../src/client/runtime-client.ts';
 import { SESSION, runView } from './fake-backend.ts';
+import { followSession } from '../src/run/follow.ts';
+import { virtualClock } from './fake-supervisor.ts';
 
 const FAKE_PERSON_CAPABILITY = 'f'.repeat(32);
 
@@ -454,5 +456,57 @@ describe('streamEvents', () => {
     const { client } = await serve(context, () => json(400, { error: { type: 'invalid_request_error', code: 'invalid_request', message: 'the event cursor 9 is beyond the last event 3' } }));
 
     await expect(client.streamEvents('run-1', { lastEventId: 9 }).next()).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('streamSessionEvents', () => {
+  const sessionFrame = (id: number, body: Record<string, unknown>): string => `id: ${id}\nevent: ${String(body['type'])}\ndata: ${JSON.stringify({ id, sessionId: 'session-1', createdAt: 1, ...body })}\n\n`;
+
+  it('delivers a session-level hook.completed and notice to the follower without a ContractViolation', async (context) => {
+    const { client, seen } = await serve(context, () => ({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: `${sessionFrame(3, { type: 'hook.completed', hookEvent: 'SessionStart', command: 'stub hook', mode: 'async', outcome: 'success', durationMs: 5 })}${sessionFrame(4, { type: 'notice', level: 'warning', message: 'stub notice' })}${sessionFrame(5, { type: 'mode.changed', mode: 'plan' })}`,
+    }));
+
+    const frames = [];
+    for await (const frame of client.streamSessionEvents('session-1')) frames.push(frame);
+
+    expect(seen[0]?.url).toBe('/v1/sessions/session-1/events');
+    expect(frames.map((frame) => frame.id)).toEqual([3, 4, 5]);
+    expect(frames[0]?.data).toEqual({ id: 3, sessionId: 'session-1', createdAt: 1, type: 'hook.completed', hookEvent: 'SessionStart', command: 'stub hook', mode: 'async', outcome: 'success', durationMs: 5 });
+    expect(frames[1]?.data).toEqual({ id: 4, sessionId: 'session-1', createdAt: 1, type: 'notice', level: 'warning', message: 'stub notice' });
+  });
+
+  it('hands a session-level hook.completed to the onEvent of followSession', async (context) => {
+    const { client } = await serve(context, () => ({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: `${sessionFrame(3, { type: 'hook.completed', hookEvent: 'Stop', command: 'stub hook', mode: 'rewake', outcome: 'success', durationMs: 5 })}${sessionFrame(4, { type: 'mode.changed', mode: 'plan' })}`,
+    }));
+    const stop = new AbortController();
+    const delivered: unknown[] = [];
+
+    const outcome = await followSession({
+      client,
+      clock: virtualClock(),
+      random: () => 0.5,
+      sessionId: 'session-1',
+      after: 0,
+      reconnectBoundMs: 1000,
+      signal: stop.signal,
+      restoreConnection: async () => undefined,
+      onEvent: (frame) => {
+        delivered.push(frame.data);
+        if (delivered.length === 2) stop.abort();
+      },
+      onDaemonStopping: () => undefined,
+    }).catch((error: unknown) => error);
+
+    expect(outcome).not.toBeInstanceOf(ContractViolation);
+    expect(delivered).toEqual([
+      { id: 3, sessionId: 'session-1', createdAt: 1, type: 'hook.completed', hookEvent: 'Stop', command: 'stub hook', mode: 'rewake', outcome: 'success', durationMs: 5 },
+      { id: 4, sessionId: 'session-1', createdAt: 1, type: 'mode.changed', mode: 'plan' },
+    ]);
   });
 });

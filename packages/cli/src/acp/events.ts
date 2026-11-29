@@ -105,6 +105,9 @@ const liveNotice = (features: ClientFeatures, runId: string, seq: number, level:
   { kind: 'update', update: noticeUpdate(features, `${runId}/notice/${seq}`, level, text) },
 ];
 
+const noticeOf = (features: ClientFeatures, event: { runId: string; seq: number } | { sessionId: string; id: number }, level: 'info' | 'warning' | 'error', text: string): Effect[] =>
+  'runId' in event ? liveNotice(features, event.runId, event.seq, level, text) : [{ kind: 'update', update: noticeUpdate(features, `${event.sessionId}/notice/${event.id}`, level, text) }];
+
 const HELD_GOES_ON = 'The run goes on with other work.';
 const HELD_QUIESCENT = 'The run waits for a person: nothing else can proceed.';
 
@@ -290,7 +293,7 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
           ]
         : [];
     case 'notice':
-      return phase === 'live' ? liveNotice(features, event.runId, event.seq, event.level, event.fallback === undefined ? event.message : fallbackNoticeTextOn(event.fallback, 'acp')) : [];
+      return phase === 'live' ? noticeOf(features, event, event.level, event.fallback === undefined ? event.message : fallbackNoticeTextOn(event.fallback, 'acp')) : [];
     case 'mcp.authorization.required':
       return phase === 'live' ? liveNotice(features, event.runId, event.seq, 'warning', `MCP server ${event.server} needs authorization`) : [];
     case 'tool.waiting':
@@ -336,11 +339,14 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
     case 'tool.permission.classifying':
     case 'hook.started':
     case 'verification.started':
+    case 'tool.permission.hooks_ended':
       return [];
     case 'verification.completed':
       return phase === 'live' ? liveNotice(features, event.runId, event.seq, verificationLevel(event), describeVerification(event)) : [];
-    case 'hook.completed':
-      return phase === 'live' ? liveNotice(features, event.runId, event.seq, hookLevel(event), describeHook(event).join('\n')) : [];
+    case 'hook.completed': {
+      const lines = describeHook(event);
+      return phase === 'live' && lines.length > 0 ? noticeOf(features, event, hookLevel(event), lines.join('\n')) : [];
+    }
     case 'tool.permission.classified': {
       const subject = state.calls.get(toolCallIdOf(event.runId, event.callId))?.title ?? event.callId;
       return phase === 'live' ? liveNotice(features, event.runId, event.seq, classificationLevel(event), describeClassification(event, subject)) : [];

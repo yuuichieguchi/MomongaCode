@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { defineProductSchema, mcpConnectTimeoutProblem, stopValueProblem, transportUrlMessage, transportUrlProblem, isRecord } from '@momonga/foundation';
+import { defineProductSchema, hostEntryProblem, mcpConnectTimeoutProblem, stopValueProblem, transportUrlMessage, transportUrlProblem, isRecord } from '@momonga/foundation';
 import type { ProductValidator, SandboxNetworkSetting, StopValueName } from '@momonga/foundation';
 import type { AnthropicApiVersion, CapabilitiesCore, ManagedEndpointForm, DialectDefinition, HooksSettings, ImageCapability, ImageTokenModel, OutputBoundField, OutputFormatterName, ReasoningEffort, SecuritySettings, SessionInboundPolicy, SkillPolicySpec, TargetAnswers, TargetBilling, PermissionMode, VigilTraceCondition } from '@momonga/protocol';
 import { OPERATION_RULE_TOOLS, priceTableProblem } from '@momonga/protocol';
@@ -9,7 +9,7 @@ import { MCP_EXPANSION_PATTERN, mcpServerNameProblem, mcpServerUrlProblem } from
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
-import { BASH_ON_TIMEOUT, ISSUE_AUTHOR_ASSOCIATIONS, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES } from './settings-schema.ts';
+import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES } from './settings-schema.ts';
 import { DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_RETENTION_DAYS } from './setting-defaults.ts';
 import type { OutputSettings } from './output-settings.ts';
 
@@ -35,6 +35,7 @@ export type McpStdioServerConfig = McpServerCallBounds & {
   env?: Record<string, string>;
   secretEnv?: Record<string, string>;
   cwd?: string;
+  alwaysLoad?: boolean;
 };
 
 export type McpOAuthConfig = {
@@ -48,6 +49,10 @@ export type McpRemoteServerConfig = McpServerCallBounds & {
   url: string;
   headers?: Record<string, string>;
   oauth?: McpOAuthConfig;
+  headersHelper?: string;
+  keepEnv?: string[];
+  hosts?: string[];
+  alwaysLoad?: boolean;
 };
 
 export type McpServerConfig = McpStdioServerConfig | McpRemoteServerConfig;
@@ -556,6 +561,19 @@ export type McpServersFile = { mcpServers?: Record<string, unknown> };
 const validateSettings: ProductValidator<Settings> = defineProductSchema('config/settings', SETTINGS_SCHEMA);
 const validateMcpServersFile: ProductValidator<McpServersFile> = defineProductSchema('config/mcp-servers-file', MCP_SERVERS_FILE_SCHEMA);
 const validateMcpServer: ProductValidator<McpServerConfig> = defineProductSchema('config/mcp-server', MCP_SERVER_SCHEMA);
+const validateHooksFile: ProductValidator<Pick<Settings, 'hooks'>> = defineProductSchema('config/hooks-file', HOOKS_FILE_SCHEMA);
+const validateMcpFile: ProductValidator<McpServersFile> = defineProductSchema('config/mcp-file', MCP_FILE_SCHEMA);
+
+const assertHostEntries = (hosts: readonly string[] | undefined, source: string, pointer: string): void => {
+  (hosts ?? []).forEach((entry, index) => {
+    const problem = hostEntryProblem(entry);
+    if (problem !== undefined) throw new ConfigError(invalidSettingsMessage(source, `${pointer}/hosts/${index}`, problem));
+  });
+};
+
+const assertServerHosts = (server: McpServerConfig, source: string, pointer: string): void => {
+  if ('url' in server) assertHostEntries(server.hosts, source, pointer);
+};
 
 const assertNotHttpSse = (server: unknown, source: string, name: string): void => {
   if (isRecord(server) && server['type'] === 'sse') {
@@ -670,10 +688,16 @@ export const assertSettings = (value: unknown, source: string): Settings => {
   (settings.forges ?? []).forEach((forge, index) => {
     if (!isAbsoluteHttpUrl(forge.apiBaseUrl)) throw new ConfigError(`${source}: invalid settings at /forges/${index}/apiBaseUrl: not an absolute http or https URL`);
   });
+  for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
+    groups.forEach((group, groupIndex) => {
+      group.hooks.forEach((hook, hookIndex) => assertHostEntries(hook.hosts, source, `/hooks/${escapePointerSegment(event)}/${groupIndex}/hooks/${hookIndex}`));
+    });
+  }
   for (const [name, server] of Object.entries(settings.mcpServers ?? {})) {
     const pointer = `/mcpServers/${escapePointerSegment(name)}`;
     const nameProblem = mcpServerNameProblem(name);
     if (nameProblem !== undefined) throw new ConfigError(`${source}: invalid settings at ${pointer}: ${nameProblem}`);
+    assertServerHosts(server, source, pointer);
     if (!('url' in server) || MCP_EXPANSION_PATTERN.test(server.url)) continue;
     const urlProblem = mcpServerUrlProblem(server.url, 'user');
     if (urlProblem !== undefined) throw new ConfigError(`${source}: invalid settings at ${pointer}/url: ${urlProblem.message}`);
@@ -702,10 +726,25 @@ export const assertMcpServersFile = (value: unknown, source: string): McpServers
   throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
 };
 
+export const assertHooksFile = (value: unknown, source: string): Settings => {
+  const verdict = validateHooksFile(value);
+  if (!verdict.valid) throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
+  return assertSettings(value, source);
+};
+
+export const assertMcpFile = (value: unknown, source: string): Settings => {
+  const verdict = validateMcpFile(value);
+  if (!verdict.valid) throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
+  return assertSettings(value, source);
+};
+
 export const assertMcpServer = (value: unknown, source: string, name: string): McpServerConfig => {
   assertNotHttpSse(value, source, name);
   const verdict = validateMcpServer(value);
-  if (verdict.valid) return verdict.value;
+  if (verdict.valid) {
+    assertServerHosts(verdict.value, source, `/mcpServers/${escapePointerSegment(name)}`);
+    return verdict.value;
+  }
   const { pointer, reason } = schemaProblemOf(verdict.errors);
   throw new ConfigError(invalidSettingsMessage(source, `/mcpServers/${escapePointerSegment(name)}${pointer === '/' ? '' : pointer}`, reason));
 };

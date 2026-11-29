@@ -94,3 +94,32 @@ export const parseHookOutput = (event: HookEvent, stdout: string): HookOutputRes
   }
   return { ok: true, value };
 };
+
+export type PermissionRequestAnswer =
+  | { answer: 'allow_once' }
+  | { answer: 'reject_once'; message?: string }
+  | { invalid: string };
+
+const parsedObjectOf = (stdout: string): Record<string, unknown> | undefined => {
+  const text = stdout.trim();
+  if (!text.startsWith('{')) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = parseOutsideJson(text);
+  } catch {
+    return undefined;
+  }
+  return isRecord(parsed) ? parsed : undefined;
+};
+
+export const permissionRequestAnswerOf = (stdout: string): PermissionRequestAnswer | undefined => {
+  const specific = parsedObjectOf(stdout)?.['hookSpecificOutput'];
+  if (!isRecord(specific)) return undefined;
+  const decision = specific['decision'];
+  if (!isRecord(decision)) return undefined;
+  const message = optionalString(decision, 'message', 'hookSpecificOutput.decision.');
+  if (isProblem(message)) return { invalid: message.problem };
+  if (decision['behavior'] === 'allow') return { answer: 'allow_once' };
+  if (decision['behavior'] === 'deny') return message === undefined ? { answer: 'reject_once' } : { answer: 'reject_once', message };
+  return undefined;
+};

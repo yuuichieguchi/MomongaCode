@@ -110,7 +110,7 @@ export type ToolContext = ReconcileContext & {
 
 export type OutputCall = { readonly callId: string; readonly tool: string };
 
-export type ToolStop = { bound: CallStop['bound']; ms: number; checkpoint: Record<string, unknown> | undefined };
+export type ToolStop = { bound: CallStop['bound']; ms: number; checkpoint: Record<string, unknown> | undefined; ctx: ToolContext };
 
 export type OutputFit = {
   fits(text: string, call: OutputCall): Promise<boolean>;
@@ -211,6 +211,7 @@ export type ToolBody<Input> = {
   companionOf?: string;
   outputSchema?: Record<string, unknown>;
   server?: string;
+  alwaysLoad?: boolean;
   validatorIdentity?: string;
   timeoutMs: number | ((input: Input, limits: ToolLimits) => number);
   expiry?: 'detach';

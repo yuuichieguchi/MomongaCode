@@ -5,6 +5,7 @@ import { embeddedRipgrepSource } from '../ripgrep/host.ts';
 import { embeddedMxcExecutorSource } from '../sandbox-executables/host.ts';
 import { hostSocketGuardSource } from '../socket-guard/host.ts';
 import { embeddedRuleSolver } from '../verify/host.ts';
+import { readyBoundOfStallMs } from './ensure-daemon.ts';
 import { selfLauncher } from './launcher.ts';
 import { runSupervise } from './supervise.ts';
 
@@ -36,6 +37,7 @@ export const daemonEntries = (self: SelfExecutable, version: string, spawnDetach
       ...(socketGuard === undefined ? {} : { socketGuard }),
       ...(mxcExecutor === undefined ? {} : { mxcExecutor }),
       powerShellGrammar: powerShellGrammarSource(entry, fileSystem),
+      clientReadyBoundOfStallMs: readyBoundOfStallMs,
     });
   },
 });

@@ -52,7 +52,7 @@ export const roleMain = (argv: readonly string[]): Promise<number> => {
   if (role === 'gateway') return runGatewayEntry(io, { version });
   if (role === 'runtime') {
     const retentionCrashPoint = retentionCrashPointOf(rest);
-    return runRuntimeEntry(io, { version, helperSelf: { execPath: process.execPath, script: PRODUCT_ENTRY }, fileSystem: fileSystemOf(rest), ...(retentionCrashPoint === undefined ? {} : { retentionCrashPoint }) });
+    return runRuntimeEntry(io, { version, helperSelf: { execPath: process.execPath, script: PRODUCT_ENTRY }, fileSystem: fileSystemOf(rest), clientReadyBoundOfStallMs: async (startupTimeoutMs) => startupTimeoutMs, ...(retentionCrashPoint === undefined ? {} : { retentionCrashPoint }) });
   }
   throw new Error(`role-main: unknown role ${role}`);
 };

@@ -47,7 +47,7 @@ const toolOf = async (connection: McpServerConnection, settings: { toolIdleTimeo
   return tool;
 };
 
-const stopOf = (bound: ToolStop['bound'], ms: number, checkpoint?: Record<string, unknown>): ToolStop => ({ bound, ms, checkpoint });
+const stopOf = (bound: ToolStop['bound'], ms: number, checkpoint?: Record<string, unknown>): ToolStop => ({ bound, ms, checkpoint, ctx: {} as ToolStop['ctx'] });
 
 describe('G2 test 8: the defaults are decision 8, from one constants file', () => {
   it('waits 5 minutes without progress on a network transport, 30 minutes on stdio, and 100 000 000 ms overall', () => {

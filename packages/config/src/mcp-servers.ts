@@ -16,13 +16,14 @@ import type { McpServerConfig, McpServersFile, Settings } from './settings.ts';
 import { mcpServerNameProblem } from './mcp-server-rules.ts';
 import { DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS } from './setting-defaults.ts';
 import { environmentValueOf, expandVariables } from './expansion.ts';
+import { declaredNamesOfServer, expansionEnvironmentOf, userOnlyServerKeyOf, userOnlyServerText } from './integration-rules.ts';
 
 export const projectMcpServersFile = (projectDir: string): string => path.join(projectDir, '.mcp.json');
 import type { McpServerScope } from './mcp-server-rules.ts';
 
 export type { McpServerScope };
 
-export type McpServerEntry = { name: string; scope: McpServerScope; config: McpServerConfig };
+export type McpServerEntry = { name: string; scope: McpServerScope; source?: string; config: McpServerConfig };
 
 export type McpServerFailure = { name: string; reason: string };
 
@@ -37,6 +38,7 @@ export type LoadMcpServersOptions = {
   env: Readonly<Record<string, string | undefined>>;
   referenceEnv: Readonly<Record<string, string | undefined>>;
   signal: AbortSignal;
+  clientValues?: Readonly<Record<string, string>>;
   user?: UserLayer;
   kept?: KeptLayers;
   sessionServers?: Readonly<Record<string, unknown>>;
@@ -174,8 +176,8 @@ const evaluateProjectServer = (
     if ('secretEnv' in config && config.secretEnv !== undefined) {
       return { kind: 'skipped', warning: `${mcpJson}: skipped MCP server ${JSON.stringify(name)}: secretEnv names an entry of the person's secret store and is only honored in user settings` };
     }
-    const userOnlyBound = userOnlyCallBoundOf(config);
-    if (userOnlyBound !== undefined) return { kind: 'skipped', warning: `${mcpJson}: skipped MCP server ${JSON.stringify(name)}: ${userOnlyBound}` };
+    const userOnly = userOnlyCallBoundOf(config) ?? userOnlyServerKeyTextOf(config);
+    if (userOnly !== undefined) return { kind: 'skipped', warning: `${mcpJson}: skipped MCP server ${JSON.stringify(name)}: ${userOnly}` };
     const digest = approvalDigestOf(config);
     if (!isApproved(digest)) return { kind: 'ok', config, raw: config, digest, approved: false };
     return { kind: 'ok', config: expandServer(config, env, name, mcpJson, refuse), raw: config, digest, approved: true };
@@ -223,7 +225,12 @@ const SESSION_SOURCE = 'the MCP servers passed with the session';
 
 const userOnlyCallBoundOf = (config: McpServerConfig): string | undefined => {
   const key = MCP_SERVER_CALL_BOUND_KEYS.find((bound) => config[bound] !== undefined);
-  return key === undefined ? undefined : `${key} is only honored in user settings`;
+  return key === undefined ? undefined : userOnlyServerText(key);
+};
+
+const userOnlyServerKeyTextOf = (config: McpServerConfig): string | undefined => {
+  const key = userOnlyServerKeyOf(config);
+  return key === undefined ? undefined : userOnlyServerText(key);
 };
 
 export const assertSessionMcpServers = (value: unknown): Record<string, McpServerConfig> => {
@@ -232,17 +239,19 @@ export const assertSessionMcpServers = (value: unknown): Record<string, McpServe
     Object.entries(value).map(([name, config]) => {
       assertServerName(name, SESSION_SOURCE);
       const server = assertMcpServer(config, SESSION_SOURCE, name);
-      const userOnlyBound = userOnlyCallBoundOf(server);
-      if (userOnlyBound !== undefined) throw new Error(`${SESSION_SOURCE}: MCP server ${JSON.stringify(name)}: ${userOnlyBound}`);
+      const userOnly = userOnlyCallBoundOf(server) ?? userOnlyServerKeyTextOf(server);
+      if (userOnly !== undefined) throw new Error(`${SESSION_SOURCE}: MCP server ${JSON.stringify(name)}: ${userOnly}`);
       return [name, server];
     }),
   );
 };
 
-export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEnv, signal, user, kept, sessionServers, recordFlagApprovals }: LoadMcpServersOptions): Promise<LoadMcpServersResult> => {
+const MCP_FILES_ONLY = { hooks: false, mcp: true } as const;
+
+export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEnv, clientValues = {}, signal, user, kept, sessionServers, recordFlagApprovals }: LoadMcpServersOptions): Promise<LoadMcpServersResult> => {
   const asker = askerOf(signal);
-  const loaded = await loadLayersForUser({ home, projectDir, trust, asker, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
-  const warnings = [...loaded.warnings];
+  const loaded = await loadLayersForUser({ home, projectDir, trust, asker, integration: MCP_FILES_ONLY, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
+  const warnings = [...loaded.warnings, ...loaded.mcpWarnings];
   const userSettings = loaded.layers.find((layer) => layer.origin === 'user');
   const approvingSettings = loaded.layers.filter((layer) => layer.origin === 'user' || layer.origin === 'local').map((layer) => layer.settings);
 
@@ -260,9 +269,11 @@ export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEn
     for (const [name, config] of Object.entries(userSettings.settings.mcpServers ?? {})) {
       try {
         seen.add(name);
-        const expanded = tryExpand(() => expandServer(config, referenceEnv, name, userSettings.source, allowAnyVariable));
+        const source = userSettings.serverSources?.[name] ?? userSettings.source;
+        const expansionEnv = expansionEnvironmentOf(declaredNamesOfServer(config), referenceEnv, clientValues);
+        const expanded = tryExpand(() => expandServer(config, expansionEnv, name, source, allowAnyVariable));
         if ('config' in expanded) {
-          enabled.push({ name, scope: 'user', config: expanded.config });
+          enabled.push({ name, scope: 'user', source, config: expanded.config });
           if ('url' in expanded.config && transportUrlProblem(expanded.config.url) === 'cleartext' && !warnings.includes(plainHttpWarningText(name))) warnings.push(plainHttpWarningText(name));
         } else {
           failed.push({ name, reason: expanded.reason });
@@ -310,7 +321,7 @@ export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEn
     if (outcome.kind === 'skipped') warnings.push(outcome.warning);
     else if (outcome.kind === 'unset') failed.push({ name, reason: outcome.reason });
     else if (outcome.approved) {
-      enabled.push({ name, scope: 'project', config: outcome.config });
+      enabled.push({ name, scope: 'project', source: mcpJson, config: outcome.config });
       if (!held.some((approval) => approval.digest === outcome.digest)) approvedByFlag.push({ name, digest: outcome.digest, config: outcome.raw });
     } else {
       const changed = !disabled.has(name) && approvedNames.has(name);

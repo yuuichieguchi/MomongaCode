@@ -233,7 +233,7 @@ export type { SecretBackend, SecretProcessPort, SecretProcessResult, SecretStore
 export { isAcceptableAddress, isLoopbackAddress, isOwnNetworkAddress } from './global-address.ts';
 export { claimsLoopback, normalizedHost, redactedUrl, transportUrlMessage, transportUrlProblem } from './loopback.ts';
 export { matchesNoProxy, routeOf } from './network-route.ts';
-export { EDITOR_ENV_NAMES, ENVIRONMENT_VARIABLES, HOOK_FOLDER_ENV, NETWORK_ENV_NAMES, NO_COLOR_ENV, NO_MOTION_ENV, SCREEN_READER_ENV } from './environment-variables.ts';
+export { EDITOR_ENV_NAMES, ENVIRONMENT_VARIABLES, HOOK_FOLDER_ENV, NETWORK_ENV_NAMES, NO_COLOR_ENV, NO_MOTION_ENV, SCREEN_READER_ENV, TOOL_ENVIRONMENT_MARKER_ENV } from './environment-variables.ts';
 export type { EnvironmentVariableKind } from './environment-variables.ts';
 export { HOST_READ_BOUND_MS } from './host-read-bound.ts';
 export { startSharedCall } from './shared-call.ts';

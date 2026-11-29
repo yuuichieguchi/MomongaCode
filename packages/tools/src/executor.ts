@@ -275,7 +275,7 @@ const allowBasisOf = (decision: Decision): ApprovalBasis => {
 
 const requestedNetworkOf = (subject: PermissionSubject): NetworkScope => networkScopeOfRequest(subject.kind === 'command' ? subject.network : undefined);
 
-const networkSettingOf = (batch: Pick<BatchCore, 'sandboxNetwork'>): SandboxNetworkSetting => batch.sandboxNetwork ?? DEFAULT_SANDBOX_NETWORK;
+export const sandboxNetworkSettingOf = (policy: { sandboxNetwork?: SandboxNetworkSetting | undefined }): SandboxNetworkSetting => policy.sandboxNetwork ?? DEFAULT_SANDBOX_NETWORK;
 
 const requireBasis = (target: GateTarget): ApprovalBasis => {
   if (target.basis === undefined) throw new Error('a call reached execution without a recorded approval basis');
@@ -805,7 +805,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     sandbox: place.sandbox,
     shell: place.shell,
     sandboxPolicy: batch.sandboxPolicy,
-    sandboxNetwork: networkSettingOf(batch),
+    sandboxNetwork: sandboxNetworkSettingOf(batch),
     ...(batch.tmpDir === undefined ? {} : { tmpDir: batch.tmpDir }),
   });
 
@@ -929,7 +929,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     if (admission.kind === 'refused') return deniedOutcome(call.callId, { source: 'sandbox', reason: admission.reason });
     if (subject.kind === 'repo') {
       const reached = networkScopeOfDestinations(subject.destinations, tool.name);
-      const setting = networkSettingOf(batch);
+      const setting = sandboxNetworkSettingOf(batch);
       const operationNetwork = callNetworkOf({ requested: reached, granted: reached, sandbox: place.sandbox.kind, unkeptHosts: setting });
       if (operationNetwork.kind === 'refused') return deniedOutcome(call.callId, { source: 'sandbox', reason: operationNetwork.reason });
       if (operationNetwork.unlimited === true) {
@@ -1036,19 +1036,21 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     if (haltedBatches.has(batch)) return outcome(failedOutcome(call.callId, `${call.name} was not run: a hook stopped the run`));
     const { offered } = batch;
     if (offered !== undefined && !offered.tools.includes(call.name)) {
-      return outcome(
-        failedOutcome(
-          call.callId,
-          offered.catalog.includes(call.name)
-            ? `Tool "${call.name}" is not loaded: load it with LoadTools first`
-            : `Tool "${call.name}" was not offered in the request that produced this call, so it cannot run. Available tools: ${offered.tools.join(', ')}`,
-        ),
+      const refused = failedOutcome(
+        call.callId,
+        offered.catalog.includes(call.name)
+          ? `Tool "${call.name}" is not loaded: load it with LoadTools first`
+          : `Tool "${call.name}" was not offered in the request that produced this call, so it cannot run. Available tools: ${offered.tools.join(', ')}`,
       );
+      if (stage === 'enforce' && batch.toolSet.get(call.name) === undefined) await reportToolFailure(batch, call, call.name, call.arguments, refused);
+      return outcome(refused);
     }
     const tool = batch.toolSet.get(call.name);
     if (tool === undefined) {
       const available = (offered === undefined ? batch.toolSet.tools.map((candidate) => candidate.name) : offered.tools).join(', ');
-      return outcome(failedOutcome(call.callId, `Unknown tool "${call.name}". Available tools: ${available}`));
+      const unknown = failedOutcome(call.callId, `Unknown tool "${call.name}". Available tools: ${available}`);
+      if (stage === 'enforce') await reportToolFailure(batch, call, call.name, call.arguments, unknown);
+      return outcome(unknown);
     }
     const validation = await validateFor(batch, tool, call.arguments);
     if (!validation.ok) return outcome(failedOutcome(call.callId, rejectionOf(batch, tool, validation)));
@@ -1232,7 +1234,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const reconcileCtx: ReconcileContext = {
       ...subjectContextOf(batch, controller.signal),
       ...(batch.tmpDir === undefined ? {} : { tmpDir: batch.tmpDir }),
-      sandboxNetwork: networkSettingOf(batch),
+      sandboxNetwork: sandboxNetworkSettingOf(batch),
       runId: batch.runId,
       step: batch.step,
       callId,
@@ -1497,6 +1499,11 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     }
   };
 
+  const reportToolFailure = async (batch: Pick<BatchCore, 'hooks'>, call: ToolCall, toolName: string, input: unknown, outcome: CallOutcome): Promise<void> => {
+    if (batch.hooks === undefined || outcome.kind !== 'result' || outcome.result.status !== 'failed') return;
+    await batch.hooks.postToolUseFailure({ callId: call.callId, toolName, input, error: outcome.result.output });
+  };
+
   const applyPostToolHooks = async (batch: ExecutionBatchInput, call: ToolCall, tool: AnyTool, input: unknown, result: ToolResult): Promise<ToolResult> => {
     if (batch.hooks === undefined || result.status !== 'completed') return result;
     let hooked: PostToolHookResult | undefined;
@@ -1748,15 +1755,20 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           const hooked = await applyPostToolHooks(batch, call, tool, target.input, settled);
           const { note, ...effects } = observation === undefined || settled.detached === true ? {} : await closeWindow(batch, observation, window, requestedMs);
           const { detached, ...reported } = withNote(hooked, note);
-          return scope.complete(await finalizeResult({ ...reported, ...(detached === true ? {} : facts.command === undefined ? {} : { command: facts.command }), ...effects }, tool, fitOfCall(batch.outputFit, call), batch.runId, batch.formatOutput), reconciled);
+          const completed = scope.complete(await finalizeResult({ ...reported, ...(detached === true ? {} : facts.command === undefined ? {} : { command: facts.command }), ...effects }, tool, fitOfCall(batch.outputFit, call), batch.runId, batch.formatOutput), reconciled);
+          await reportToolFailure(batch, call, policyNameOf(tool), target.input, completed);
+          return completed;
         }
         await settleWithin(timers, running, ABORT_SETTLE_LIMIT_MS);
-        return settleInterrupted(scope, tool, target.input, key, scope.abortReason() === 'timeout' ? 'timeout' : 'cancelled', {
+        const interruption = scope.abortReason() === 'timeout' ? 'timeout' : 'cancelled';
+        const interrupted = await settleInterrupted(scope, tool, executionCtx, target.input, key, interruption, {
           fit: fitOfCall(batch.reconcileFit, call),
           runId: batch.runId,
           leaseLost: () => batch.leaseLost?.() === true,
           ...(batch.formatOutput === undefined ? {} : { formatOutput: batch.formatOutput }),
         });
+        if (interruption === 'timeout') await reportToolFailure(batch, call, policyNameOf(tool), target.input, interrupted);
+        return interrupted;
       };
 
       const leaseHeld = (): boolean => batch.leaseLost?.() !== true;
@@ -1829,11 +1841,11 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     return { outcome: 'unknown', output: interruptedOutput(tool) };
   };
 
-  const interruptedText = async (tool: AnyTool, reason: AbortReason, stop: { bound: CallStop['bound']; ms: number }, record: ToolIdempotencyRecord, settled: ReconcileResult): Promise<string> => {
+  const interruptedText = async (tool: AnyTool, ctx: ToolContext, reason: AbortReason, stop: { bound: CallStop['bound']; ms: number }, record: ToolIdempotencyRecord, settled: ReconcileResult): Promise<string> => {
     const { stopText } = tool;
     if (reason === 'timeout' && stopText !== undefined) {
       const checkpoint = record.meta['checkpoint'];
-      return stopText.call(tool, { bound: stop.bound, ms: stop.ms, checkpoint: isRecord(checkpoint) ? checkpoint : undefined });
+      return stopText.call(tool, { bound: stop.bound, ms: stop.ms, checkpoint: isRecord(checkpoint) ? checkpoint : undefined, ctx });
     }
     const sentence = reason === 'timeout' ? `${tool.name} timed out after ${stop.ms} ms` : `${tool.name} was cancelled`;
     if (settled.outcome === 'unknown') return hasUnknownEffects(tool) ? `${sentence}. ${UNKNOWN_EFFECTS_NOTICE}` : sentence;
@@ -1843,6 +1855,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
   const settleInterrupted = async (
     scope: CallScope,
     tool: AnyTool,
+    executionCtx: ToolContext,
     input: unknown,
     key: string,
     reason: AbortReason,
@@ -1858,7 +1871,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       throw new ReconcileUndecidedError(tool.name, key, error);
     });
     const status = settled.outcome === 'already_applied' ? 'completed' : 'failed';
-    const output = await interruptedText(tool, reason, scope.stop(), record, settled);
+    const output = await interruptedText(tool, executionCtx, reason, scope.stop(), record, settled);
     return scope.complete(await finalizeResult({ status, output, ...diffFieldsOf(settled) }, tool, limits.fit, limits.runId, limits.formatOutput), settled.outcome, reason);
   };
 

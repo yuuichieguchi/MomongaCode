@@ -12,6 +12,7 @@ const EXPECTED_TABLES = [
   'approvals',
   'blob_owners',
   'blobs',
+  'client_records',
   'compaction_guidelines',
   'context_charges',
   'derived_through',
@@ -20,6 +21,12 @@ const EXPECTED_TABLES = [
   'facts_cursor',
   'fidelity_verdicts',
   'governing_facts',
+  'held_start_outcomes',
+  'hook_event_writes',
+  'hook_occurrences',
+  'hook_queue_warnings',
+  'hook_rows',
+  'id_series',
   'idempotency',
   'issue_watch_starts',
   'jobs',
@@ -37,6 +44,7 @@ const EXPECTED_TABLES = [
   'memory_replacements',
   'meter_records',
   'peer_messages',
+  'pending_contexts',
   'permission_reviews',
   'reflection_jobs',
   'retention_sweeps',
@@ -67,6 +75,7 @@ const EXPECTED_TABLES = [
   'started_calls',
   'store_compat',
   'trust',
+  'warned_servers',
 ];
 
 const RUN_COLUMNS = [

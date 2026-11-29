@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { credentialNamesOf, stopValuesOfSettings } from '@momonga/config';
+import type { McpServerEntry, McpServerFailure } from '@momonga/config';
 import {
   canonicalJson,
   createEncryptedCredentialStore,
@@ -20,13 +21,13 @@ import {
   systemRandom,
 } from '@momonga/foundation';
 import type { Clock, CredentialSecretStore, HelperSelf, JsonLogger, KernelLockMechanism, LockCapabilityProbe, MomongaPaths, ProcessInspector, Timing, RolePort, RuleEnforcement, SandboxNetworkSetting, SecretStore, SessionScratch } from '@momonga/foundation';
-import { createMcpPool, inheritedEnvOf, mcpCredentialDirectory, systemResolver } from '@momonga/mcp';
+import { createMcpPool, mcpCredentialDirectory, systemResolver } from '@momonga/mcp';
 import type { McpAuthorizingPool, McpPool, McpPoolOptions, McpRemotePorts, StdioLaunch } from '@momonga/mcp';
 import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
-import { createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
-import type { ChildLaunch, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolSet, UserPolicy, WorkTreeObserver } from '@momonga/tools';
+import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
+import type { AnyTool, ChildLaunch, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
 import type { RunNotifier } from '../service/notifier.ts';
@@ -37,6 +38,9 @@ import type { UserSnapshot } from './settings-port.ts';
 import { createNodeJobMarkerFiles } from './job-marker-files.ts';
 import type { BackgroundJobRegistry } from './background-jobs.ts';
 import { SANDBOX_KILL_GRACE_MS } from './constants.ts';
+import { clientValuesOf, declaredValuesOf, poolKeyPartsOf } from './client-values.ts';
+import { createHeadersHelper } from './mcp-headers-helper.ts';
+import type { HeadersHelperHost } from './mcp-headers-helper.ts';
 import { createMcpAdmin, loadSessionMcpServers } from './mcp-admin.ts';
 import type { McpAdmin } from './mcp-admin.ts';
 import { createMcpPoolCache } from './mcp-pool-cache.ts';
@@ -175,7 +179,26 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     reap: { timing: reapTiming, inspector },
   });
   const readCloseGraceMs = (): number => stopValuesOfSettings(settings.takeUserSnapshot().settings).mcpCloseGraceMs;
+  const helperHost: HeadersHelperHost = {
+    paths,
+    home,
+    lock: kernelLock,
+    fs: policyFilesystem,
+    sandboxes,
+    shellHost: options.shellHost,
+    clock,
+    inspector,
+    owners,
+    drainIdleMs: () => settings.takeUserSnapshot().settings.tools.bash.drainIdleMs,
+    outboundNetwork: async (signal) => (await options.network(signal)).outbound,
+    folderSettings: async (cwd, snapshot, signal) => {
+      const folder = await settings.loadSessionSettings(cwd, snapshot, signal);
+      return { rules: folder.rules, sandboxNetwork: folder.settings.sandboxNetwork };
+    },
+  };
+  const valuesOf = clientValuesOf(store.clients);
   const mcpAdmin = createMcpAdmin({
+    helper: helperHost,
     home,
     store,
     clock,
@@ -226,7 +249,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell, ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }) };
   };
 
-  const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only }) => {
+  const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only, runStart }) => {
     const run = store.getRun(runId);
     if (run === undefined) throw new Error(`run ${runId} does not exist`);
     const session = store.getSession(run.sessionId);
@@ -238,42 +261,134 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     let acquiredHere = false;
     try {
       const loaded = await settings.loadSessionSettings(session.cwd, snapshot, signal);
-      const mcp = await loadSessionMcpServers({ home, settings }, session, env, snapshot, 'read', signal);
-      const sources: McpPool['sources'] = [];
+      const { toolIdleTimeoutNetworkMs, toolIdleTimeoutStdioMs, toolTotalTimeoutMs, connectTimeoutMs } = loaded.settings.mcp;
+      const callBounds = {
+        ...(toolIdleTimeoutNetworkMs === undefined ? {} : { toolIdleTimeoutNetworkMs }),
+        ...(toolIdleTimeoutStdioMs === undefined ? {} : { toolIdleTimeoutStdioMs }),
+        ...(toolTotalTimeoutMs === undefined ? {} : { toolTotalTimeoutMs }),
+        ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }),
+      };
+      const { credentials } = loaded.settings;
+      const credentialNames = credentialNamesOf(loaded.settings);
+      const poolSpecOf = (servers: McpServerEntry[], values: Readonly<Record<string, string>>): { key: string; create(): McpPool } => ({
+        key: sha256Hex(
+          canonicalJson({
+            project: session.cwd,
+            ...poolKeyPartsOf(servers, values, env),
+            trust: trust ?? 'unset',
+            credentials,
+            credentialNames,
+            network: network.identity,
+            ...(Object.keys(callBounds).length === 0 ? {} : { callBounds }),
+          }),
+        ),
+        create: () =>
+          createPool({
+            servers,
+            projectDir: session.cwd,
+            baseEnv: env,
+            files: nodeFileSystem,
+            launch: options.mcpLaunch,
+            clock,
+            clientVersion: options.version,
+            credentials,
+            credentialNames,
+            timers,
+            remote: { ...mcpRemote, network: network.outbound },
+            markers: { dir: paths.markers.mcp, inspector, onWarning: (message) => logger.warn(message) },
+            closeGraceMs: readCloseGraceMs,
+            headersHelper: createHeadersHelper(helperHost, { cwd: session.cwd, env, values, rules: loaded.rules, sandboxNetwork: loaded.settings.sandboxNetwork, servers, connectTimeoutMs }),
+            ...callBounds,
+          }),
+      });
+      const serversFor = (values: Readonly<Record<string, string>>, using: AbortSignal) => loadSessionMcpServers({ home, settings }, session, env, snapshot, 'read', using, values);
+      const listedValues = valuesOf(run.clientId);
+      const mcp = await serversFor(listedValues, signal);
+      const sources: ToolSource[] = [];
       if (mcp.enabled.length > 0) {
-        const servers = mcp.enabled;
-        const { toolIdleTimeoutNetworkMs, toolIdleTimeoutStdioMs, toolTotalTimeoutMs, connectTimeoutMs } = loaded.settings.mcp;
-        const callBounds = {
-          ...(toolIdleTimeoutNetworkMs === undefined ? {} : { toolIdleTimeoutNetworkMs }),
-          ...(toolIdleTimeoutStdioMs === undefined ? {} : { toolIdleTimeoutStdioMs }),
-          ...(toolTotalTimeoutMs === undefined ? {} : { toolTotalTimeoutMs }),
-          ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }),
-        };
-        const { credentials } = loaded.settings;
-        const credentialNames = credentialNamesOf(loaded.settings);
-        const key = sha256Hex(canonicalJson({ project: session.cwd, servers, trust: trust ?? 'unset', env: inheritedEnvOf(env), credentials, credentialNames, network: network.identity, ...(Object.keys(callBounds).length === 0 ? {} : { callBounds }) }));
-        const acquired = mcpPools.acquire(runId, {
-          key,
-          create: () =>
-            createPool({
-              servers,
-              projectDir: session.cwd,
-              baseEnv: env,
-              files: nodeFileSystem,
-              launch: options.mcpLaunch,
-              clock,
-              clientVersion: options.version,
-              credentials,
-              credentialNames,
-              timers,
-              remote: { ...mcpRemote, network: network.outbound },
-              markers: { dir: paths.markers.mcp, inspector, onWarning: (message) => logger.warn(message) },
-              closeGraceMs: readCloseGraceMs,
-              ...callBounds,
-            }),
-        });
+        const listedSpec = poolSpecOf(mcp.enabled, listedValues);
+        const acquired = mcpPools.acquire(runId, listedSpec);
         acquiredHere = acquired.changed;
-        sources.push(...acquired.pool.sources);
+        const poolAtCall = async (values: Readonly<Record<string, string>>, using: AbortSignal): Promise<{ key: string; servers: readonly McpServerEntry[]; failed: readonly McpServerFailure[]; pool: McpPool | undefined }> => {
+          const reloaded = await serversFor(values, using);
+          const spec = poolSpecOf(reloaded.enabled, values);
+          return { key: spec.key, servers: reloaded.enabled, failed: reloaded.failed, pool: reloaded.enabled.length === 0 ? undefined : mcpPools.hold(runId, spec) };
+        };
+        const listedAtCall = new Map<string, Promise<readonly AnyTool[]>>();
+        const toolAtCall = async (server: string, listed: AnyTool, using: AbortSignal): Promise<AnyTool> => {
+          const values = valuesOf(run.clientId);
+          if (canonicalJson(declaredValuesOf(mcp.enabled, values)) === canonicalJson(declaredValuesOf(mcp.enabled, listedValues))) return listed;
+          const current = await poolAtCall(values, using);
+          if (current.key === listedSpec.key) return listed;
+          const index = current.servers.findIndex((entry) => entry.name === server);
+          const source = index === -1 ? undefined : current.pool?.sources[index];
+          if (source === undefined) {
+            const failure = current.failed.find((entry) => entry.name === server);
+            if (failure === undefined) throw new Error(`MCP server ${server} left the configuration of run ${runId}`);
+            throw new ToolExecutionError(`MCP server ${server} was skipped: ${failure.reason}`);
+          }
+          const listingKey = canonicalJson([current.key, server]);
+          const listing = listedAtCall.get(listingKey) ?? source.list({ signal: using });
+          listedAtCall.set(listingKey, listing);
+          let tools: readonly AnyTool[];
+          try {
+            tools = await listing;
+          } catch (error) {
+            listedAtCall.delete(listingKey);
+            if (using.aborted) throw using.reason;
+            throw new ToolExecutionError(error instanceof Error ? error.message : String(error));
+          }
+          const tool = tools.find((candidate) => candidate.name === listed.name);
+          if (tool === undefined) throw source.unknownTool(listed);
+          return tool;
+        };
+        const calledAtCall = (server: string, tool: AnyTool): AnyTool => {
+          const { releaseCheckpoint, stopText } = tool;
+          const ranBy = new WeakMap<ToolContext, AnyTool>();
+          return {
+            ...tool,
+            execute: async (input, ctx, prepared) => {
+              const current = await toolAtCall(server, tool, ctx.signal);
+              ranBy.set(ctx, current);
+              return current.execute(input, ctx, prepared);
+            },
+            ...(releaseCheckpoint === undefined
+              ? {}
+              : {
+                  releaseCheckpoint: async (checkpoint, ctx) => {
+                    const current = await toolAtCall(server, tool, ctx.signal);
+                    if (current.releaseCheckpoint === undefined) throw new Error(`${tool.name} on its current connection has no releaseCheckpoint`);
+                    return current.releaseCheckpoint(checkpoint, ctx);
+                  },
+                }),
+            ...(stopText === undefined
+              ? {}
+              : {
+                  stopText: async (stop) => {
+                    const ran = ranBy.get(stop.ctx) ?? tool;
+                    if (ran.stopText === undefined) throw new Error(`${tool.name} on the connection that ran the call has no stopText`);
+                    return ran.stopText(stop);
+                  },
+                }),
+          };
+        };
+        const listOnce = async (server: string, source: ToolSource, listOptions: ToolListOptions | undefined): Promise<ToolSourceListing> => {
+          try {
+            return source.listWithNotices === undefined ? { tools: await source.list(listOptions), notices: [] } : await source.listWithNotices(listOptions);
+          } catch (error) {
+            if (listOptions?.signal?.aborted === true || store.sessionFacts.warnUnreachable(session.id, server)) throw error;
+            return { tools: [], notices: [] };
+          }
+        };
+        acquired.pool.sources.forEach((source, index) => {
+          const server = mcp.enabled[index]?.name;
+          if (server === undefined) throw new Error(`the MCP pool has more sources than servers`);
+          const listWithNotices = async (listOptions?: ToolListOptions): Promise<ToolSourceListing> => {
+            const listing = await listOnce(server, source, listOptions);
+            return { ...listing, tools: listing.tools.map((tool) => calledAtCall(server, tool)) };
+          };
+          sources.push({ id: source.id, list: async (listOptions) => (await listWithNotices(listOptions)).tools, listWithNotices });
+        });
       } else {
         mcpPools.release(runId);
       }
@@ -283,7 +398,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       if (trust === 'trusted') for (const tool of operationTools.tools(snapshot)) registry.register(tool);
       for (const tool of additionalTools ?? []) registry.register(tool);
       for (const source of sources) registry.addSource(source);
-      const set = await registry.snapshot({ signal, ...(only === undefined ? {} : { only }) });
+      const set = await registry.snapshot({ signal, ...(runStart === undefined ? {} : { runStart }), ...(only === undefined ? {} : { only }) });
 
       const notices = dedupe([
         ...loaded.warnings,

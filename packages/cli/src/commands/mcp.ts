@@ -4,11 +4,14 @@ import { escapeTerminalLine } from '@momonga/protocol';
 import type { McpAuthorizationView, McpServerView } from '@momonga/protocol';
 import { browserNotOpenedLine, cancelledLine } from '../plan/texts.ts';
 import { AUTHORIZATION_POLL_INTERVAL_MS } from '../constants.ts';
-import { mcpLoginCommand } from '../mcp/messages.ts';
+import { headersHelperLoginText, mcpLoginCommand } from '../mcp/messages.ts';
 import { pollUntil } from '../poll.ts';
 import type { CliPorts } from '../ports.ts';
 import type { McpFolder, RuntimeClient } from '../client/runtime-client.ts';
-import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
+import { daemonReadyBoundMs, ensureCurrentDaemon, restoreDaemon } from '../daemon/ensure-daemon.ts';
+import { stderrStopNotice } from '../daemon/stop-notice.ts';
+import { ownClientRecord } from '../client/own-record.ts';
+import type { ClientRecord } from '../client/client-record.ts';
 import { connectRuntime, environmentSnapshot } from '../run/open-session.ts';
 import { escapedLines } from '../terminal-writer.ts';
 
@@ -35,7 +38,7 @@ export const formatMcpServers = (servers: readonly McpServerView[]): string => {
     scope: escapeTerminalLine(server.scope),
     transport: escapeTerminalLine(server.transport),
     auth: escapeTerminalLine(server.auth),
-    detail: escapeTerminalLine([server.url, server.detail, server.auth === 'required' ? `run: ${mcpLoginCommand(server.name)}` : undefined].filter((part) => part !== undefined).join('  ')),
+    detail: escapeTerminalLine([server.url, server.source, server.detail, server.auth === 'required' ? `run: ${mcpLoginCommand(server.name)}` : undefined].filter((part) => part !== undefined).join('  ')),
   }));
   const widths = { name: column(['NAME', ...rows.map((row) => row.name)]), scope: column(['SCOPE', ...rows.map((row) => row.scope)]), transport: column(['TRANSPORT', ...rows.map((row) => row.transport)]), auth: column(['AUTH', ...rows.map((row) => row.auth)]) };
   const line = (row: { name: string; scope: string; transport: string; auth: string; detail: string }): string =>
@@ -43,27 +46,44 @@ export const formatMcpServers = (servers: readonly McpServerView[]): string => {
   return [line({ name: 'NAME', scope: 'SCOPE', transport: 'TRANSPORT', auth: 'AUTH', detail: 'DETAIL' }), ...rows.map(line)].join('\n');
 };
 
-type FolderRuntime = { client: RuntimeClient; folder: McpFolder };
+type FolderRuntime = { client: RuntimeClient; folder: McpFolder; close(): Promise<void> };
 
 const folderRuntime = async (ports: CliPorts, paths: MomongaPaths, signal: AbortSignal): Promise<FolderRuntime> => {
   await ensureCurrentDaemon(ports, paths, { signal });
   const client = connectRuntime(ports, paths);
-  try {
-    return { client, folder: { cwd: ports.cwd, env: await environmentSnapshot(ports, signal) } };
-  } catch (error) {
+  const recordLife = new AbortController();
+  const closeClient = async (): Promise<void> => {
+    recordLife.abort();
     await client.close();
+  };
+  let record: ClientRecord;
+  try {
+    record = await ownClientRecord(ports, paths.home, { client, kind: 'command', follows: false, reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home }, stderrStopNotice(ports)), restoreConnection: restoreDaemon(ports, paths), signal: recordLife.signal });
+    await record.open({ source: 'command' });
+  } catch (error) {
+    await closeClient();
+    throw error;
+  }
+  const close = async (): Promise<void> => {
+    await record.detach('other');
+    await closeClient();
+  };
+  try {
+    return { client, folder: { cwd: ports.cwd, env: await environmentSnapshot(ports, signal) }, close };
+  } catch (error) {
+    await close();
     throw error;
   }
 };
 
 export const mcpList = async (ports: CliPorts, paths: MomongaPaths, json: boolean): Promise<number> => {
-  const { client, folder } = await folderRuntime(ports, paths, ports.interrupt);
+  const { client, folder, close } = await folderRuntime(ports, paths, ports.interrupt);
   try {
     const servers = await client.folderMcpServers(folder);
     ports.stdout.write(`${json ? JSON.stringify(servers) : formatMcpServers(servers)}\n`);
     return 0;
   } finally {
-    await client.close();
+    await close();
   }
 };
 
@@ -77,11 +97,12 @@ const settled = (view: McpAuthorizationView): McpAuthorizationView => {
 };
 
 export const mcpLogin = async (ports: CliPorts, paths: MomongaPaths, server: string, options: McpLoginOptions): Promise<number> => {
-  const { client, folder } = await folderRuntime(ports, paths, options.interrupt);
+  const { client, folder, close } = await folderRuntime(ports, paths, options.interrupt);
   try {
     const started = settled(await client.startFolderMcpAuthorization(folder, server));
     if (started.status === 'completed') {
-      ports.stdout.write(`${escapedLines([`MCP server ${server} is authorized`])}\n`);
+      const helped = (await client.folderMcpServers(folder)).some((view) => view.name === server && view.auth === 'headers_helper');
+      ports.stdout.write(`${escapedLines([helped ? headersHelperLoginText(server) : `MCP server ${server} is authorized`])}\n`);
       return 0;
     }
     if (started.url === undefined) throw new Error(`the runtime started the authorization of MCP server ${server} without an authorization URL`);
@@ -121,6 +142,6 @@ export const mcpLogin = async (ports: CliPorts, paths: MomongaPaths, server: str
     ports.stdout.write(`${escapedLines([`MCP server ${server} is authorized`])}\n`);
     return 0;
   } finally {
-    await client.close();
+    await close();
   }
 };

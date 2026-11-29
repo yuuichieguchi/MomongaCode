@@ -5,14 +5,14 @@ import type { InterruptedWorkItem, RetentionStatusView } from './supervisor-api.
 import { anything, boolean, boundedInteger, closed, constant, enumOf, integer, nonNegativeInteger, nullable, root, storedEnumOf, string } from './schema-helpers.ts';
 import type { JsonSchema } from './schema-helpers.ts';
 import { UNKNOWN_VALUE } from './stored-value.ts';
-import { SURFACES } from './vocabulary.ts';
+import { APPROVAL_RESOLVERS } from './vocabulary.ts';
 import { REASONING_EFFORTS } from './capabilities.ts';
 import { OUTPUT_STYLES } from './output-style.ts';
 import { CONDITION_SOURCES, CONDITION_STATES, CONDITION_WHENS, NOT_RUN_REASONS, QUIESCENT_BEHAVIOURS, REPORT_ANOMALY_CAUSES, RESIDUAL_RISK_CODES, VERIFICATION_OUTCOMES } from './completion.ts';
 import { GOVERNING_ENFORCEMENT_BEHAVIORS, GOVERNING_KINDS } from './governance.ts';
 import { GUIDELINE_TEXT_PATTERN } from './guideline-text.ts';
 import { PLAN_LABEL_PATTERN } from './plan-account.ts';
-import { HOOK_EVENTS, HOOK_OUTCOMES, HOOK_PRE_TOOL_DECISIONS } from './hooks.ts';
+import { HOOK_EVENTS, HOOK_OUTCOMES, HOOK_PRE_TOOL_DECISIONS, HOOK_RUN_MODES } from './hooks.ts';
 import { CHARGE_VIEW_PURPOSES, CONTRIBUTION_KINDS, SUMMARY_SECTION_COVERAGES, SUMMARY_SOURCES } from './context-record.ts';
 import { CACHE_MISS_CAUSES, PREFIX_EVENTS } from './prefix-events.ts';
 import type { PrefixEvent } from './prefix-events.ts';
@@ -657,9 +657,10 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
     required: ['callId', 'providerCallId', 'name', 'kind', 'title'],
   },
   'tool.permission.requested': {
-    properties: { approvalId: string, callId: string, options: { type: 'array', items: permissionOption }, subjectDigest: string, reason: string, suggestedRule: string, shown: approvalShown },
+    properties: { approvalId: string, callId: string, options: { type: 'array', items: permissionOption }, subjectDigest: string, reason: string, suggestedRule: string, shown: approvalShown, hooksMayAnswer: boolean },
     required: ['approvalId', 'callId', 'options', 'subjectDigest', 'reason', 'shown'],
   },
+  'tool.permission.hooks_ended': { properties: { approvalId: string }, required: ['approvalId'] },
   'tool.permission.classified': {
     properties: {
       callId: string,
@@ -679,6 +680,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
     properties: {
       hookEvent: enumOf(HOOK_EVENTS),
       command: string,
+      mode: enumOf(HOOK_RUN_MODES),
       outcome: enumOf(HOOK_OUTCOMES),
       exitCode: integer,
       callId: string,
@@ -693,7 +695,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
     required: ['hookEvent', 'command', 'outcome', 'durationMs'],
   },
   'tool.permission.resolved': {
-    properties: { approvalId: string, optionId: string, rulePersisted: boolean, resolvedBy: enumOf(SURFACES) },
+    properties: { approvalId: string, optionId: string, rulePersisted: boolean, resolvedBy: enumOf(APPROVAL_RESOLVERS) },
     required: ['approvalId', 'optionId'],
   },
   'tool.permission.cancelled': {
@@ -705,7 +707,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
     required: ['approvalId', 'callIds', 'options', 'subjectDigest'],
   },
   'tool.unknown.resolved': {
-    properties: { approvalId: string, optionId: string, resolvedBy: enumOf(SURFACES) },
+    properties: { approvalId: string, optionId: string, resolvedBy: enumOf(APPROVAL_RESOLVERS) },
     required: ['approvalId', 'optionId'],
   },
   'tool.unknown.cancelled': {
@@ -970,32 +972,40 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   },
 };
 
+type SessionEventForm<Type extends SessionEventPayload['type']> = Type extends RunEventPayload['type'] ? 'run-or-session' : 'session';
+
+const SESSION_EVENT_FORMS: { [Type in SessionEventPayload['type']]: SessionEventForm<Type> } = {
+  'mode.changed': 'session',
+  'model.changed': 'session',
+  'inbox.changed': 'session',
+  user_shell: 'session',
+  'memory.judged': 'session',
+  'peer.message.held': 'session',
+  'peer.message.resolved': 'session',
+  'session.updated': 'session',
+  'hook.completed': 'run-or-session',
+  notice: 'run-or-session',
+};
+
+const isSessionEventType = (type: string): type is SessionEventPayload['type'] => Object.hasOwn(SESSION_EVENT_FORMS, type);
+
 const publicEventVariant = (type: keyof typeof PAYLOAD_SCHEMAS): JsonSchema => {
   const schema: PayloadSchema<typeof type> = PAYLOAD_SCHEMAS[type];
   const { properties, required } = schema;
   const exclusive = schema.exclusive === undefined ? {} : atMostOneOf(schema.exclusive);
-  if (
-    type === 'mode.changed' ||
-    type === 'model.changed' ||
-    type === 'inbox.changed' ||
-    type === 'user_shell' ||
-    type === 'memory.judged' ||
-    type === 'peer.message.held' ||
-    type === 'peer.message.resolved' ||
-    type === 'session.updated'
-  ) {
-    return closed(
-      { id: integer, sessionId: string, createdAt: integer, type: constant(type), ...properties },
-      ['id', 'sessionId', 'createdAt', 'type', ...required],
-    );
-  }
-  return {
+  const sessionForm: JsonSchema = {
+    ...closed({ id: integer, sessionId: string, createdAt: integer, type: constant(type), ...properties }, ['id', 'sessionId', 'createdAt', 'type', ...required]),
+    ...exclusive,
+  };
+  const runForm: JsonSchema = {
     ...closed(
       { id: integer, runId: string, sessionId: string, seq: integer, step: nonNegativeInteger, createdAt: integer, type: constant(type), ...properties },
       ['id', 'runId', 'sessionId', 'seq', 'createdAt', 'type', ...required],
     ),
     ...exclusive,
   };
+  if (!isSessionEventType(type)) return runForm;
+  return SESSION_EVENT_FORMS[type] === 'session' ? sessionForm : { oneOf: [runForm, sessionForm] };
 };
 
 export const EVENT_TYPES = Object.keys(PAYLOAD_SCHEMAS) as (keyof typeof PAYLOAD_SCHEMAS)[];
@@ -1433,7 +1443,7 @@ export type RunTraceEvent = { step: number; type: 'tool.loaded'; names: string[]
 
 export type RunTraceView = { runId: string; summary: RunTraceSummary; spans: RunTraceSpan[]; calls?: RunTraceCall[]; events?: RunTraceEvent[] };
 
-export const MCP_AUTH_STATES = ['not_applicable', 'static_header', 'not_required', 'authorized', 'required', 'refused', 'unreachable'] as const;
+export const MCP_AUTH_STATES = ['not_applicable', 'static_header', 'headers_helper', 'not_required', 'authorized', 'required', 'refused', 'unreachable'] as const;
 
 export const MCP_AUTHORIZATION_STATUSES = ['awaiting_user', 'completed', 'failed'] as const;
 
@@ -1459,6 +1469,7 @@ export type McpServerView = {
   approval?: { digest: string; changed: boolean };
   stderrTail?: string;
   exit?: { code: number | null; signal: string | null };
+  source?: string;
 };
 
 export type JobView = {
@@ -1586,6 +1597,10 @@ export const DAEMON_CURRENT_EVENT = 'daemon.current';
 
 export const DAEMON_STOPPING_EVENT = 'daemon.stopping';
 
+export const CLIENT_ATTACHED_EVENT = 'client.attached';
+
+export type ClientAttachedFrame = { clientId: string };
+
 export type DaemonCurrentFrame = { generation: number; version: string };
 
 export const STREAM_FAILED_EVENT = 'stream.failed';
@@ -1659,7 +1674,59 @@ export type InboxWithdrawResponse = { outcome: InboxWithdrawOutcome; row: InboxR
 
 export const SESSION_SANDBOX_NETWORKS = ['deny', 'ask', 'allow'] as const;
 
+export const CLIENT_ID_HEADER = 'momonga-client-id';
+
+export const CLIENT_KINDS = ['tui', 'print', 'acp', 'command'] as const;
+
+export type ClientKind = (typeof CLIENT_KINDS)[number];
+
+export const CLIENT_SOURCES = ['startup', 'resume', 'clear', 'reconnect', 'command'] as const;
+
+export type ClientSource = (typeof CLIENT_SOURCES)[number];
+
+export const SESSION_END_REASONS = ['clear', 'resume', 'prompt_input_exit', 'other'] as const;
+
+export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
+
+export const CLIENT_STARTED_AT_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$';
+
+export type AttachClientRequest = {
+  sessionId?: string;
+  kind: ClientKind;
+  source: ClientSource;
+  follows: boolean;
+  values: Record<string, string>;
+  pid: number;
+  startedAt: string;
+  clientId?: string;
+  replaces?: string;
+};
+
+export type DetachClientRequest = { reason: SessionEndReason };
+
+export type MoveClientRequest = { moving: true };
+
+const clientIdText: JsonSchema = { type: 'string', minLength: 1 };
+
 export const RUN_API_SCHEMAS = {
+  AttachClientRequest: root(
+    closed(
+      {
+        sessionId: clientIdText,
+        kind: enumOf(CLIENT_KINDS),
+        source: enumOf(CLIENT_SOURCES),
+        follows: boolean,
+        values: { type: 'object', additionalProperties: string },
+        pid: integer,
+        startedAt: { type: 'string', pattern: CLIENT_STARTED_AT_PATTERN },
+        clientId: clientIdText,
+        replaces: clientIdText,
+      },
+      ['kind', 'source', 'follows', 'values', 'pid', 'startedAt'],
+    ),
+  ),
+  DetachClientRequest: root(closed({ reason: enumOf(SESSION_END_REASONS) }, ['reason'])),
+  MoveClientRequest: root(closed({ moving: { type: 'boolean', const: true } }, ['moving'])),
   CreateSessionRequest: root(
     closed(
       {
@@ -1756,6 +1823,7 @@ export const RUN_API_SCHEMAS = {
               approval: closed({ digest: string, changed: { type: 'boolean' } }, ['digest', 'changed']),
               stderrTail: string,
               exit: closed({ code: nullable(integer), signal: nullable(string) }, ['code', 'signal']),
+              source: string,
             },
             ['name', 'scope', 'transport', 'auth'],
           ),
@@ -1960,7 +2028,7 @@ export const RUN_API_SCHEMAS = {
         createdAt: integer,
         optionId: string,
         resolvedAt: integer,
-        resolvedBy: storedEnumOf(SURFACES),
+        resolvedBy: storedEnumOf(APPROVAL_RESOLVERS),
         suggestedRule: string,
         reason: string,
         shown: approvalShown,

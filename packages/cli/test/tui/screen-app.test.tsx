@@ -10,6 +10,7 @@ import { SWITCH_CHUNK_ROWS } from '../../src/tui/screen/constants.ts';
 import { createScreenInput } from '../../src/tui/screen/input.ts';
 import { JUMP_TO_BOTTOM } from '../../src/tui/screen/transcript-view.tsx';
 import type { KeyName, TerminalEvent } from '../../src/tui/terminal/events.ts';
+import { fakeHandoverHost } from '../fake-handover-host.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { runView } from '../fake-backend.ts';
 import { frame, runStarted, start } from '../tui-harness.tsx';
@@ -471,7 +472,7 @@ describe('the clipboard of the TUI backend', () => {
       const written: string[] = [];
       const piped: { file: string; args: readonly string[]; payload: string }[] = [];
       const capture = { write: (chunk: string | Uint8Array) => (written.push(String(chunk)), true) };
-      const ports = { version: '1', env: { PATH: directory }, home: '/home/alice', cwd: '/home/alice', clock: { now: () => 0, sleep: async () => undefined }, stdout: capture, stderr: capture, terminal: { stdin: process.stdin, stdout: capture }, files: nodeFiles } as unknown as CliPorts;
+      const ports = { version: '1', env: { PATH: directory }, home: '/home/alice', cwd: '/home/alice', clock: { now: () => 0, sleep: async () => undefined }, stdout: capture, stderr: capture, terminal: { stdin: process.stdin, stdout: capture }, files: nodeFiles, handover: fakeHandoverHost() } as unknown as CliPorts;
       const backend = createTuiBackend(ports, momongaPaths('/home/alice', process.platform, process.env), {}, { load: async () => [], append: async () => undefined }, [], {
         pipe: async (file, args, payload) => void piped.push({ file, args, payload }),
         capture: async () => undefined,

@@ -18,6 +18,9 @@ const fakeHooks = (verdict: PreToolHookVerdict | undefined, post: PostToolHookRe
       seen.push(`post:${callId}:${output}`);
       return post;
     },
+    postToolUseFailure: async ({ callId, error }) => {
+      seen.push(`postFailure:${callId}:${error}`);
+    },
   };
   return { hooks, seen };
 };
@@ -119,6 +122,7 @@ describe('a PostToolUse hook set that fails after the effect', () => {
       postToolUse: async () => {
         throw new Error('the hook runner lost its marker directory');
       },
+      postToolUseFailure: async () => undefined,
     };
     const rules = [ruleFor(harness.layout)('allow', 'Bash(make build)')];
     const outcomes = await harness.executor.runBatch(await harness.input(await toolSetOf(bash(executed)), [call('c1', 'Bash')], { hooks, rules }));
@@ -307,6 +311,7 @@ describe('PreToolUse hook input updates, halting and single execution', () => {
         return verdict;
       },
       postToolUse: async () => undefined,
+      postToolUseFailure: async () => undefined,
     };
     return { hooks, runs: () => runs };
   };
@@ -386,6 +391,7 @@ describe('PreToolUse hook input updates, halting and single execution', () => {
       matchesPreToolUse: () => false,
       preToolUse: async () => undefined,
       postToolUse: async () => ({ halt: { reason: 'enough' } }),
+      postToolUseFailure: async () => undefined,
     };
     const outcomes = await harness.executor.runBatch(
       await harness.input(await toolSetOf(inputBash(executed)), [{ ...call('c1', 'Bash'), arguments: { command: 'a' } }, { ...call('c2', 'Bash'), arguments: { command: 'b' } }], {

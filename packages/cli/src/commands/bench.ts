@@ -45,7 +45,7 @@ const validationLine = (task: TaskValidation): string => {
   return `Task ${task.id}: ${verdict}; labelled ${task.difficulty} by ${task.labelledBy} on ${task.labelledAt}; the reference changes ${countText(files, 'file', 'files')}, ${countText(linesAdded, 'line', 'lines')} added and ${linesRemoved} removed\n`;
 };
 
-const validate = async (ports: Pick<CliPorts, 'stdout' | 'probe' | 'files' | 'tmpdir' | 'env'>, paths: MomongaPaths, benchmarkFile: string): Promise<number> => {
+const validate = async (ports: Pick<CliPorts, 'stdout' | 'probe' | 'files' | 'tmpdir' | 'env' | 'cwd'>, paths: MomongaPaths, benchmarkFile: string): Promise<number> => {
   const { name, tasks } = await validateBenchmark(benchmarkFile, { probe: ports.probe(definedEnvOf(ports.env)), files: ports.files, tmpdir: ports.tmpdir, lock: resolveLayoutLocks(paths).mechanism });
   for (const task of tasks) ports.stdout.write(validationLine(task));
   const wrong = tasks.filter((task) => task.problems.length > 0).length;

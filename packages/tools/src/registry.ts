@@ -7,9 +7,11 @@ import { compileToolSchemas } from './validate.ts';
 import { policyNameOf, TOOL_TIERS } from './types.ts';
 import type { AnyTool } from './types.ts';
 
-export type ToolSourceListing = { tools: AnyTool[]; notices: string[]; authorizationRequired?: string[] };
+export type ServerInstructions = { name: string; instructions: string | undefined };
 
-export type ToolListOptions = { signal?: AbortSignal };
+export type ToolSourceListing = { tools: AnyTool[]; notices: string[]; authorizationRequired?: string[]; serverInstructions?: ServerInstructions };
+
+export type ToolListOptions = { signal?: AbortSignal; runStart?: boolean };
 
 export type SnapshotOptions = ToolListOptions & { only?: readonly string[] };
 
@@ -24,6 +26,7 @@ export type ToolSet = {
   readonly tools: readonly AnyTool[];
   readonly notices: readonly string[];
   readonly authorizationRequired: readonly string[];
+  readonly serverInstructions: readonly ServerInstructions[];
   get(name: string): AnyTool | undefined;
   readonly companions: ReadonlyMap<string, string>;
   readerOf(kind: ReferenceKind): string | undefined;
@@ -59,7 +62,8 @@ const conciseDescriptionOf = (tool: AnyTool): string => {
   return tool.conciseDescription;
 };
 
-const digestOf = (tools: readonly AnyTool[]): string => sha256Hex(canonicalJson(tools.map(digestEntryOf)));
+const digestOf = (tools: readonly AnyTool[], serverInstructions: readonly ServerInstructions[]): string =>
+  sha256Hex(canonicalJson(serverInstructions.length === 0 ? tools.map(digestEntryOf) : [tools.map(digestEntryOf), serverInstructions.map(({ name, instructions }) => [name, instructions ?? null])]));
 
 const conciseSchemaOf = (tool: AnyTool): Record<string, unknown> => {
   const concise = tool.conciseParameterDescriptions ?? {};
@@ -112,17 +116,31 @@ const comparePlacements = (left: PlacedTool, right: PlacedTool): number => {
 
 const placedInFitOrder = (tools: readonly AnyTool[]): PlacedTool[] => placementsOf(tools).sort(comparePlacements);
 
-const buildToolSet = (tools: readonly AnyTool[], notices: readonly string[], authorizationRequired: readonly string[]): ToolSet => {
+type ListedInstructions = { entry: ServerInstructions; tools: readonly string[] };
+
+const instructionsInToolSetOrder = (listed: readonly ListedInstructions[], placedTools: readonly AnyTool[]): ServerInstructions[] => {
+  const instructionsOfTool = new Map(listed.flatMap(({ entry, tools }) => tools.map((name) => [name, entry] as const)));
+  const kept = new Set<ServerInstructions>();
+  for (const tool of placedTools) {
+    const entry = instructionsOfTool.get(tool.name);
+    if (entry !== undefined) kept.add(entry);
+  }
+  return [...kept];
+};
+
+const buildToolSet = (tools: readonly AnyTool[], notices: readonly string[], authorizationRequired: readonly string[], instructionsOf: (placedTools: readonly AnyTool[]) => readonly ServerInstructions[]): ToolSet => {
   const placed = placedInFitOrder(tools);
   const frozenTools = Object.freeze(placed.map(({ tool }) => tool));
   const tierOf = new Map(placed.map(({ tool, tier }) => [tool.name, TOOL_TIERS[tier]!]));
   const frozenNotices = Object.freeze([...notices]);
   const byName = new Map(frozenTools.map((tool) => [tool.name, tool]));
+  const serverInstructions = Object.freeze([...instructionsOf(frozenTools)]);
   return {
-    digest: digestOf(frozenTools),
+    digest: digestOf(frozenTools, serverInstructions),
     tools: frozenTools,
     notices: frozenNotices,
     authorizationRequired: Object.freeze([...authorizationRequired]),
+    serverInstructions,
     get: (name) => byName.get(name),
     readerOf: (kind) => frozenTools.find((tool) => tool.reads === kind)?.name,
     companions: new Map(frozenTools.flatMap((tool) => (tool.companionOf === undefined ? [] : [[tool.name, tool.companionOf] as const]))),
@@ -153,7 +171,7 @@ const buildToolSet = (tools: readonly AnyTool[], notices: readonly string[], aut
 export const extendToolSet = (toolSet: ToolSet, tool: AnyTool): ToolSet => {
   if (toolSet.get(tool.name) !== undefined) throw new Error(`duplicate tool name ${JSON.stringify(tool.name)}`);
   assertRegistrable(tool);
-  const rebuilt = buildToolSet([...toolSet.tools, tool], toolSet.notices, toolSet.authorizationRequired);
+  const rebuilt = buildToolSet([...toolSet.tools, tool], toolSet.notices, toolSet.authorizationRequired, () => toolSet.serverInstructions);
   return { ...rebuilt, digest: toolSet.digest };
 };
 
@@ -176,10 +194,12 @@ export const createToolRegistry = (): ToolRegistry => {
       const taken = new Set(tools.map((tool) => tool.name));
       const notices: string[] = [];
       const authorizationRequired: string[] = [];
+      const listedInstructions: ListedInstructions[] = [];
       for (const source of sources) {
         signal?.throwIfAborted();
-        const listOptions: ToolListOptions = signal === undefined ? {} : { signal };
+        const listOptions: ToolListOptions = { ...(signal === undefined ? {} : { signal }), ...(options?.runStart === undefined ? {} : { runStart: options.runStart }) };
         let listed: AnyTool[];
+        let instructions: ServerInstructions | undefined;
         try {
           if (source.listWithNotices === undefined) {
             listed = await source.list(listOptions);
@@ -187,6 +207,7 @@ export const createToolRegistry = (): ToolRegistry => {
             const listing = await source.listWithNotices(listOptions);
             listed = listing.tools;
             authorizationRequired.push(...(listing.authorizationRequired ?? []));
+            instructions = listing.serverInstructions;
             for (const notice of listing.notices) notices.push(`Tool source ${JSON.stringify(source.id)}: ${notice}`);
           }
         } catch (error) {
@@ -194,6 +215,7 @@ export const createToolRegistry = (): ToolRegistry => {
           notices.push(`Tool source ${JSON.stringify(source.id)} failed to list tools: ${error instanceof Error ? error.message : String(error)}`);
           continue;
         }
+        const accepted: string[] = [];
         for (const tool of listed) {
           if (taken.has(tool.name)) {
             notices.push(`Tool source ${JSON.stringify(source.id)}: skipped ${JSON.stringify(tool.name)} because a tool with that name already exists`);
@@ -207,18 +229,17 @@ export const createToolRegistry = (): ToolRegistry => {
           }
           taken.add(tool.name);
           tools.push(tool);
+          accepted.push(tool.name);
         }
+        if (instructions !== undefined) listedInstructions.push({ entry: instructions, tools: accepted });
       }
       const only = options?.only;
-      if (only === undefined) return buildToolSet(tools, notices, authorizationRequired);
+      if (only === undefined) return buildToolSet(tools, notices, authorizationRequired, (placedTools) => instructionsInToolSetOrder(listedInstructions, placedTools));
       const allowed = new Set(only);
       const unresolved = only.filter((name) => !tools.some((tool) => tool.name === name));
       if (unresolved.length > 0) notices.push(`Tools ${unresolved.map((name) => JSON.stringify(name)).join(', ')} are not available and were left out`);
-      return buildToolSet(
-        tools.filter((tool) => allowed.has(tool.name) || allowed.has(policyNameOf(tool))),
-        notices,
-        authorizationRequired,
-      );
+      const kept = tools.filter((tool) => allowed.has(tool.name) || allowed.has(policyNameOf(tool)));
+      return buildToolSet(kept, notices, authorizationRequired, (placedTools) => instructionsInToolSetOrder(listedInstructions, placedTools));
     },
   };
 };

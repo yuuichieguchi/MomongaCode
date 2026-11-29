@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { FIRST_GENERATION, systemTiming, acquireProcessLock, formatStartRecord, generationLayout, publishCurrentGeneration } from '@momonga/foundation';
-import type { HostExec, HostExecAnswer, MomongaPaths, ProcessLock, ProcessPort } from '@momonga/foundation';
+import type { HostExec, HostExecAnswer, MomongaPaths, ProcessLock } from '@momonga/foundation';
 import { FIDELITY_FOLD_VERSION } from '@momonga/protocol';
 import type { SupervisorChildHealth, SupervisorHealth } from '@momonga/protocol';
-import type { CliClock, DetachedExit, SpawnDetached } from '../src/ports.ts';
+import type { CliClock, CliProcess, DetachedExit, SpawnDetached } from '../src/ports.ts';
 import { testKernelLock, afterMicrotasks, testEndpointScope } from '@momonga/testkit';
 
 export type FakeSupervisorOptions = {
@@ -70,7 +70,10 @@ export type FakeSupervisor = {
 
 const ESRCH = (): Error => Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
 
-export const fakeSupervisorProcesses = (supervisors: () => readonly FakeSupervisor[]): ProcessPort => ({
+export const fakeSupervisorProcesses = (supervisors: () => readonly FakeSupervisor[]): CliProcess => ({
+  chdir: (folder) => {
+    throw new Error(`the fake supervisor processes change no folder, not to ${folder}`);
+  },
   pid: process.pid,
   uid: () => undefined,
   runState: null,

@@ -11,6 +11,7 @@ import type { E2eHome } from './support/home.ts';
 import { PNG_BYTES, WINDOW_WITH_ROOM_FOR_ALL_TOOLS_AND_AN_IMAGE, prepareProduct, requestText, writePng, writeUserSkill } from './support/product.ts';
 import { answerTrust, spawnPty, untilRunEnds } from './support/pty.ts';
 import type { Frame, Proof, PtySession } from './support/pty.ts';
+import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { chatCompletions, textReply, toolCallReply } from './support/upstream.ts';
 import { E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
 
@@ -142,7 +143,14 @@ describe('MCP input in the terminal', () => {
     const fixture = await startMcpHttpFixture({ era: 'modern' });
     try {
       const { home, fake } = await prepareProduct({
-        script: [toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_form'), textReply('form done'), toolCallReply('mcp__remote__mrtr_url', {}, 'call_url'), textReply('link done')],
+        script: [
+          toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__mrtr_elicit'] }, 'call_load_form'),
+          toolCallReply('mcp__remote__mrtr_elicit', {}, 'call_form'),
+          textReply('form done'),
+          toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: ['mcp__remote__mrtr_url'] }, 'call_load_url'),
+          toolCallReply('mcp__remote__mrtr_url', {}, 'call_url'),
+          textReply('link done'),
+        ],
         settings: { mcpServers: { remote: { type: 'http', url: fixture.url } } },
       });
       const pty = await spawnWithFakes(home, ['--dangerously-skip-permissions']);
@@ -156,7 +164,7 @@ describe('MCP input in the terminal', () => {
       await pty.waitForPrompt('1. Submit');
       await pty.key('1', { until: 'form done' });
       await untilRunEnds(pty, 'bypassPermissions');
-      expect(requestText(chatCompletions(fake)[1])).toContain('hello Ada');
+      expect(requestText(chatCompletions(fake)[2])).toContain('hello Ada');
 
       await submit(pty, 'connect my account', 'Connect your account.');
       await pty.waitFor('URL: https://example.test/connect?s=1');
@@ -166,7 +174,7 @@ describe('MCP input in the terminal', () => {
       await pty.key('1', { until: '› 1. Open the URL in the browser and accept' });
       await pty.key('enter', { until: 'link done' });
       expect(fs.readFileSync(path.join(home.root, OPEN_LOG_FILE_NAME), 'utf8')).toBe('https://example.test/connect?s=1\n');
-      expect(requestText(chatCompletions(fake)[3])).toContain('link accept');
+      expect(requestText(chatCompletions(fake)[5])).toContain('link accept');
       await leave(pty);
     } finally {
       await fixture.close();

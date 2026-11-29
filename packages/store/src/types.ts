@@ -9,7 +9,11 @@ import type { PermissionReviewsStore } from './permission-reviews.ts';
 import type { MemoryJudgementsStore } from './memory-judgements.ts';
 import type { InheritPlanReply, InheritPlanRequest, InheritedWindowReply, InheritedWindowRequest } from './inherit-reference.ts';
 import type { UnaskedCommands } from './inherit.ts';
+import type { ClientState, HostRowKind, HostRowStatus } from './client-decisions.ts';
 import type {
+  ApprovalResolver,
+  HookEvent,
+  HookExecution,
   OutputStyle,
   PeerMessageDecision,
   PeerSenderMetadata,
@@ -69,7 +73,6 @@ import type {
   Admission,
   AdmissionAsk,
   RequestBudget,
-  Surface,
   TreeSpend,
 } from '@momonga/protocol';
 
@@ -91,6 +94,7 @@ export type Session = {
   mcpServers: SessionMcpServers;
   createdAt: number;
   fenceNonce: string;
+  startAnnounced: boolean;
 };
 
 export type SessionPageRequest = { cwd?: string; limit: number; cursor: string | null };
@@ -157,6 +161,7 @@ export type Run = {
   parentCallId: string | null;
   origin: Stored<MemoryOrigin>;
   cancelOrigin: Stored<CancelOrigin> | null;
+  clientId: string | null;
   error?: RunError;
 };
 
@@ -173,6 +178,7 @@ export type CreateRunInput = {
   attachments?: MessageAttachment[];
   peerSender?: PeerSenderMetadata;
   mandate?: Mandate;
+  clientId?: string;
 };
 
 export type UserShellStore = {
@@ -194,11 +200,14 @@ export type InboxRow = {
   settledAt: number | null;
   peerSender?: PeerSenderMetadata;
   queued: { terms: QueuedRunTerms; origin: Stored<MemoryOrigin> } | null;
+  clientId: string | null;
 };
 
 export type QueuedRunTerms = { timeoutMs: number; limits: Record<string, unknown>; pins: Record<string, unknown>; mandate?: Mandate };
 
-export type InboxAddInput = { delivery: InboxDelivery; text: string; images?: ImageAttachment[]; attachments?: MessageAttachment[]; peerSender?: PeerSenderMetadata; run: QueuedRunTerms };
+export type InboxAddInput = { delivery: InboxDelivery; text: string; images?: ImageAttachment[]; attachments?: MessageAttachment[]; peerSender?: PeerSenderMetadata; run: QueuedRunTerms; clientId?: string };
+
+export type ClientNamedRefusal = { kind: 'client_closed' } | { kind: 'client_unknown' };
 
 export type ClaimStatus = 'RUNNING' | 'CANCELLING';
 
@@ -218,7 +227,7 @@ export type Conflict = { kind: 'conflict'; reason?: string };
 
 export type NotFound = { kind: 'not_found' };
 
-export type InboxAddResult = { kind: 'added'; row: InboxRow; pending: InboxRow[] } | NotFound | { kind: 'full' };
+export type InboxAddResult = { kind: 'added'; row: InboxRow; pending: InboxRow[] } | NotFound | { kind: 'full' } | ClientNamedRefusal;
 export type InboxWithdrawResult = { kind: 'withdrawn' | 'already_delivered'; row: InboxRow; pending: InboxRow[] } | NotFound;
 export type InboxDeliverResult = { kind: 'ok'; delivered: InboxRow[] } | LeaseLost;
 
@@ -230,7 +239,7 @@ export type InboxStore = {
   successorOf(runId: string): Run | undefined;
 };
 
-export type CreateRunResult = { kind: 'created' | 'existing'; run: Run } | NotFound | { kind: 'key_reused' };
+export type CreateRunResult = { kind: 'created' | 'existing'; run: Run } | NotFound | { kind: 'key_reused' } | ClientNamedRefusal;
 export type CreateIssueRunResult = CreateRunResult | { kind: 'already_started'; runId: string };
 export type RequestCancelResult = { kind: 'ok'; run: Run; changed: boolean } | { kind: 'status_unknown'; run: Run } | NotFound;
 export type SetPermissionModeResult = { kind: 'ok'; session: Session; changed: boolean } | NotFound;
@@ -240,6 +249,11 @@ export type SetEffortResult = { kind: 'ok'; session: Session } | NotFound;
 export type SetOutputStyleResult = { kind: 'ok'; session: Session } | NotFound;
 export type SetSessionMetaResult = { kind: 'ok'; session: Session } | NotFound;
 export type SetSessionMcpServersResult = { kind: 'ok'; session: Session } | NotFound;
+export type HookApprovalAnswerResult =
+  | { kind: 'applied'; approval: Approval; run: Run }
+  | { kind: 'condition_ended' }
+  | Exclude<ResolveApprovalResult, { kind: 'ok' }>;
+
 export type ResolveApprovalResult =
   | { kind: 'ok'; approval: Approval; run: Run }
   | NotFound
@@ -268,7 +282,7 @@ export type AppendResult = { kind: 'ok'; lastSeq: number } | LeaseLost;
 export type RunMutationResult = { kind: 'ok'; run: Run } | LeaseLost | Conflict;
 export type ServiceMutationResult = { kind: 'ok'; run: Run } | Conflict;
 export type RunCancelled = { kind: 'run_cancelled' };
-export type RequestApprovalResult = { kind: 'ok'; approval: Approval } | LeaseLost | RunCancelled;
+export type RequestApprovalResult = { kind: 'ok'; approval: Approval; rows: HostRow[]; dropped: DroppedHostRow[] } | LeaseLost | RunCancelled;
 export type InheritContextResult = { kind: 'inherited' } | { kind: 'already' } | { kind: 'none' } | LeaseLost | Conflict;
 
 export type StatusPatch = { stopReason?: StopReason; error?: RunError };
@@ -336,8 +350,10 @@ type ApprovalRecord = {
   createdAt: number;
   optionId?: string;
   resolvedAt?: number;
-  resolvedBy?: Stored<Surface>;
+  resolvedBy?: Stored<ApprovalResolver>;
   subjectDigest?: string;
+  humanOnly: boolean;
+  resolutionMessage?: string;
 };
 
 export type Approval =
@@ -355,7 +371,7 @@ export type ApprovalView = {
   createdAt: number;
   optionId?: string;
   resolvedAt?: number;
-  resolvedBy?: Stored<Surface>;
+  resolvedBy?: Stored<ApprovalResolver>;
   suggestedRule?: string;
   reason: string;
   shown?: ApprovalShown;
@@ -702,7 +718,7 @@ export type RuntimeStore = {
   claim(workerId: string): Claim | null;
   leasedElsewhere(workerId: string): LeasedElsewhere[];
   heartbeat(claim: Claim): HeartbeatResult;
-  append(claim: Claim, events: readonly RunEventPayload[]): AppendResult;
+  append(claim: Claim, events: readonly RunEventPayload[], options?: { announceStart?: boolean }): AppendResult;
   transition(claim: Claim, from: readonly RunStatus[], to: RunStatus, patch?: StatusPatch, preceding?: readonly RunEventPayload[]): Promise<RunMutationResult>;
   release(claim: Claim, to: RunStatus, availableAt?: number, options?: { refundAttempt?: boolean; awaits?: WaitTargets }): Promise<RunMutationResult>;
   releaseLease(claim: Claim, options: { availableAt: number; refundAttempt?: boolean }): Promise<RunMutationResult>;
@@ -751,13 +767,17 @@ export type RuntimeStore = {
       options: PermissionOption[];
       event: { subjectDigest: string; reason: string; suggestedRule?: string; shown: ApprovalShown };
       held?: { footprint: CallFootprint; placeholder?(approvalId: string): string };
+      humanOnly?: boolean;
     },
+    rows?: readonly AnnouncedRowInput[],
   ): Promise<RequestApprovalResult>;
-  requestUnknownAck(claim: Claim, input: { callIds: string[] }): Promise<RequestApprovalResult>;
-  resolveApproval(approvalId: string, optionId: string, resolvedBy?: Surface): Promise<ResolveApprovalResult>;
+  requestUnknownAck(claim: Claim, input: { callIds: string[] }, rows?: readonly AnnouncedRowInput[]): Promise<RequestApprovalResult>;
+  resolveApproval(approvalId: string, optionId: string, resolvedBy?: ApprovalResolver, options?: { message?: string }): Promise<ResolveApprovalResult>;
+  answerApprovalFromHook(rowId: string, optionId: string, options?: { message?: string }): Promise<HookApprovalAnswerResult>;
   requestElicitation(
     claim: Claim,
     input: { callId: string; expiresAt: number; server: string; requests: ElicitationRequestView[] },
+    rows?: readonly AnnouncedRowInput[],
   ): Promise<RequestApprovalResult>;
   resolveElicitation(elicitationId: string, responses: Record<string, ElicitationAnswerRecord>, notices?: readonly string[]): Promise<ResolveElicitationResult>;
   elicitationView(elicitationId: string): Promise<ElicitationView | undefined>;
@@ -804,8 +824,159 @@ export type RuntimeStore = {
   search: SearchStore;
   runFacts: RunFactsStore;
   permissionReviews: PermissionReviewsStore;
+  readonly generation: number | undefined;
+  clients: ClientsStore;
+  hookHost: HookHostStore;
+  sessionFacts: SessionFactsStore;
   readonly journalFacts: JournalFacts;
   close(): void;
+};
+
+export type ClientKind = 'tui' | 'print' | 'acp' | 'command';
+
+export type ClientSource = 'startup' | 'resume' | 'clear' | 'reconnect' | 'command';
+
+export type ClientValues = Record<string, string>;
+
+export type ClientRecord = {
+  clientId: string;
+  sessionId: string | null;
+  kind: ClientKind;
+  source: Exclude<ClientSource, 'reconnect'>;
+  follows: boolean;
+  values: ClientValues | null;
+  pid: number;
+  startedAt: string;
+  state: ClientState;
+  holder: number | null;
+};
+
+export type AttachClientInput = {
+  sessionId?: string;
+  kind: ClientKind;
+  source: ClientSource;
+  follows: boolean;
+  values: ClientValues;
+  pid: number;
+  startedAt: string;
+  clientId?: string;
+  replaces?: string;
+};
+
+export type HostRowInput = {
+  kind: HostRowKind;
+  event: HookEvent;
+  command: string;
+  payload: Record<string, unknown>;
+  runId: string | null;
+  clientId: string | null;
+  cwd: string;
+  permissionMode: Session['permissionMode'];
+  approvalId?: string;
+  timeout?: number;
+  hosts?: readonly string[];
+  keepEnv?: readonly string[];
+};
+
+export type AnnouncedRowInput = Omit<HostRowInput, 'runId' | 'approvalId'>;
+
+export type HostRow = Omit<HostRowInput, 'kind' | 'event'> & {
+  kind: Stored<HostRowKind>;
+  event: Stored<HookEvent>;
+  id: string;
+  sessionId: string;
+  seq: number;
+  status: Stored<HostRowStatus>;
+  clientPid: number | null;
+  clientStartedAt: string | null;
+};
+
+export type KnownHostRow = HostRow & { kind: HostRowKind; event: HookEvent; status: HostRowStatus; permissionMode: PermissionMode };
+
+export type AttachClientRows = { rows?: readonly HostRowInput[]; replacedRows?: readonly HostRowInput[] };
+
+export type AttachClientResult = { kind: 'attached'; record: ClientRecord; rows: HostRow[] } | { kind: 'refused'; code: 'client_closed' | 'client_attached' | 'client_unknown' };
+
+export type DetachClientResult = { kind: 'closed'; rows: HostRow[] } | { kind: 'unchanged' };
+
+export type ClientsStore = {
+  attach(input: AttachClientInput, rows?: AttachClientRows): AttachClientResult;
+  get(clientId: string): ClientRecord | undefined;
+  detach(clientId: string, reason: string, rows?: readonly HostRowInput[]): DetachClientResult;
+  streamEnded(clientId: string, endedBy: 'holder' | 'client', rows?: readonly HostRowInput[]): 'awaiting' | 'closed';
+  announceMove(clientId: string): void;
+  holders(): number[];
+  holderGone(generation: number): string[];
+  closeExpired(boundMs: number, rowsFor?: (record: ClientRecord) => readonly HostRowInput[]): string[];
+};
+
+export type Occurrence = {
+  id: string;
+  sessionId: string;
+  seq: number;
+  event: Stored<HookEvent>;
+  payload: Record<string, unknown>;
+  runId: string;
+  subjectRunId: string;
+  clientId: string | null;
+  clientPid: number | null;
+  clientStartedAt: string | null;
+};
+
+export type KnownOccurrence = Occurrence & { event: HookEvent };
+
+export type DroppedHostRow = { row: HostRow; warning: string | null };
+
+export type HostRowsWritten = { written: HostRow[]; dropped: DroppedHostRow[] };
+
+export type HostCommandEnding = { kind: 'exited'; code: number } | { kind: 'timed_out' } | { kind: 'signaled'; signal: string } | { kind: 'spawn_error' };
+
+export type HostRowFinished = { kind: 'recorded' | 'condition_ended'; permissionRowsEnded: boolean };
+
+export type WakeResult = { kind: 'accepted'; row: InboxRow } | { kind: 'refused' } | { kind: 'condition_ended' };
+
+export type HostRecordTarget = { runId: string } | { sessionId: string };
+
+export type HostRecordEntry = { type: 'hook'; execution: HookExecution & { mode: NonNullable<HookExecution['mode']> } } | { type: 'warning'; message: string };
+
+export type HostWriteIdentity = { runId: string; event: HookEvent; key: string };
+
+export type HostWriteOptions = { identity?: HostWriteIdentity; announceStart?: boolean };
+
+export type PendingContext = { event: HookEvent; text: string };
+
+export type HookHostStore = {
+  write(sessionId: string, rows: readonly HostRowInput[], options?: HostWriteOptions): HostRowsWritten;
+  rowsOf(sessionId: string): HostRow[];
+  get(rowId: string): HostRow | undefined;
+  startable(generation: number): KnownHostRow[];
+  start(rowId: string, generation: number): { kind: 'started'; row: KnownHostRow } | { kind: 'not_runnable' };
+  finish(rowId: string, generation: number, ending: HostCommandEnding): HostRowFinished;
+  release(rowId: string, generation: number): void;
+  generationGone(generation: number): void;
+  coldStart(): void;
+  conditionHolds(rowId: string): boolean;
+  valuesOf(rowId: string): ClientValues | null;
+  wake(rowId: string, generation: number, input: { text: string; run: QueuedRunTerms }): Promise<WakeResult>;
+  occurrences(sessionId: string): Occurrence[];
+  unreached(): KnownOccurrence[];
+  reach(occurrenceId: string, rows: readonly HostRowInput[]): HostRowsWritten;
+  occurrenceValuesOf(occurrenceId: string): ClientValues | null;
+  record(target: HostRecordTarget, entry: HostRecordEntry): { kind: 'run' } | { kind: 'session' };
+};
+
+export type HeldStartOutcome = { execution: HookExecution; context?: string; halt?: { reason: string } };
+
+export type TakenStartOutcome = HeldStartOutcome & { clientId: string };
+
+export type SessionFactsStore = {
+  announceStart(sessionId: string): boolean;
+  warnUnreachable(sessionId: string, server: string): boolean;
+  holdStartOutcome(sessionId: string, clientId: string, outcome: HeldStartOutcome): void;
+  takeStartOutcomes(claim: Claim): Promise<{ kind: 'taken'; outcomes: TakenStartOutcome[] } | LeaseLost>;
+  startPending(sessionId: string): boolean;
+  addPendingContext(sessionId: string, context: PendingContext): void;
+  takePendingContext(claim: Claim): Promise<{ kind: 'taken'; items: PendingContext[] } | LeaseLost>;
 };
 
 export type IssueStart = { project: string; reference: string; startedRunId: string; createdAt: number };

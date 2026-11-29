@@ -6,6 +6,7 @@ import type { CliPorts } from '../src/ports.ts';
 import { watchRun } from '../src/run/headless.ts';
 import { virtualClock } from './fake-supervisor.ts';
 import { runView } from './fake-backend.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 type Watched = { client: RuntimeClient; cancelled: string[]; following: Promise<void>; streamEnded: Promise<unknown> };
 
@@ -35,7 +36,7 @@ const liveRun = (): Watched => {
 };
 
 const portsOf = (stdout: string[], stderr: string[]): CliPorts =>
-  ({ version: '1.0.0', clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } }) as unknown as CliPorts;
+  ({ version: '1.0.0', handover: fakeHandoverHost(), clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } }) as unknown as CliPorts;
 
 describe('an interrupt of attach', () => {
   it('ends the follow, leaves the run running and says how to follow or cancel it', async (context) => {

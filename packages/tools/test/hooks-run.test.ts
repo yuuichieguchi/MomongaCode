@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, reapMarkerDirectory } from '@momonga/foundation';
+import { DEFAULT_SANDBOX_NETWORK, EMPTY_FILE_RULES, EMPTY_PROTECTED_SET, reapMarkerDirectory } from '@momonga/foundation';
 import type { HookExecution, HooksSettings } from '@momonga/protocol';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { SandboxPolicy } from '@momonga/sandbox';
 import { createToolHooks, hostBashShell, nodeShellHost, runStop, runUserPromptSubmit, runSessionStart } from '@momonga/tools';
 import type { HookRunContext } from '@momonga/tools';
-import { createTempDir, pollUntil, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testProcessInspector } from '@momonga/testkit';
+import { createTempDir, pollUntil, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_CHILD_UNPROTECTED, testProcessInspector, UNCONFIGURED_NETWORK } from '@momonga/testkit';
 
 const HOST_BASH = await hostBashShell(nodeShellHost(), process.env);
 
@@ -58,6 +58,10 @@ const contextFor = (hooks: HooksSettings, overrides: Partial<HookRunContext> = {
     signal: new AbortController().signal,
     deadlineAt: Date.now() + 60_000,
     drainIdleMs: 1000,
+    sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
+    outboundNetwork: UNCONFIGURED_NETWORK,
+    eventFacts: () => ({ stdin: {}, values: undefined }),
+    defer: async () => undefined,
     started: () => undefined,
     report: (execution) => executions.push(execution),
     ...overrides,
@@ -75,6 +79,7 @@ describe('PreToolUse hook processes', () => {
     expect(JSON.parse(fs.readFileSync(out, 'utf8'))).toEqual({
       session_id: 's1',
       cwd: dir,
+      project_dir: dir,
       permission_mode: 'manual',
       hook_event_name: 'PreToolUse',
       tool_name: 'Bash',

@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
-import { loadProjectMandate, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings } from '@momonga/config';
+import { loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings } from '@momonga/config';
 import type { ResolvedSettings, StopValuesReader } from '@momonga/config';
 import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf, sandboxBindingOf } from './sandbox-of.ts';
 import { installPowerShellGrammarAtStart } from './powershell-grammar-start.ts';
@@ -140,6 +140,8 @@ import { runTeardown } from './teardown.ts';
 import type { TeardownStep } from './teardown.ts';
 import { sweepSessionTmp, sweepSpawnTmp } from './tmp-sweep.ts';
 import { reapToolMarkers } from './tool-markers.ts';
+import { reapHookHostMarkers } from './hook-host-markers.ts';
+import { createHookCommands } from './hook-commands.ts';
 import { createNetworkDerivation } from './network-derivation.ts';
 import { createToolRuntime, observerStoreRoot } from './tool-runtime.ts';
 
@@ -177,6 +179,7 @@ export type StartRuntimeProcessOptions = {
   retentionCrashPoint?: () => void;
   createAdminPool?: ToolRuntimeOptions['createAdminPool'];
   credentialSecretStore?: CredentialSecretStore;
+  clientReadyBoundOfStallMs: (startupTimeoutMs: number) => Promise<number>;
 };
 
 export type BundledRipgrepSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => BundledRipgrepResolver;
@@ -419,15 +422,18 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     const own = generationLayout(canonicalHome, options.generation, platform, await endpointScopeOf(sharedPaths, platform, { files: fileSystem, random: systemRandom, lock: kernelLock }));
     const rolePort = options.role ?? createRolePort({ paths: sharedPaths, generation: options.generation, logger });
     await step('role', () => rolePort.refresh());
-    const ignorableMarkerDirectories = async (signal: AbortSignal): Promise<string[]> => {
-      const directories = [paths.markers.root];
+    const otherGenerations = async (signal: AbortSignal): Promise<Array<{ generation: number; live: boolean }>> => {
+      const others: Array<{ generation: number; live: boolean }> = [];
       for (const generation of (await settledOrAborted(fileSystem.readdir(sharedPaths.markers.root), signal)).map(generationOfDirectoryName)) {
         if (generation === undefined || generation === options.generation) continue;
-        if (!(await settledOrAborted(generationIsLive(sharedPaths, generation, { lock: kernelLock }), signal))) directories.push(scopeToGeneration(sharedPaths, generation).markers.root);
+        others.push({ generation, live: await settledOrAborted(generationIsLive(sharedPaths, generation, { lock: kernelLock }), signal) });
       }
-      return directories;
+      return others;
     };
-
+    const ignorableMarkerDirectories = async (signal: AbortSignal): Promise<string[]> => [
+      paths.markers.root,
+      ...(await otherGenerations(signal)).filter((other) => !other.live).map((other) => scopeToGeneration(sharedPaths, other.generation).markers.root),
+    ];
     const lock: ProcessLock = await step('lock', async () => {
       try {
         return await (options.acquireLock ?? ((lockPath: string) => acquireProcessLock(lockPath, undefined, { mechanism: kernelLock })))(own.locks.runtime);
@@ -439,6 +445,11 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       }
     });
     cleanups.push({ name: 'lock', run: () => lock.release() });
+    const coldStart = (await step('generations', () => otherGenerations(lifetime.signal))).every((other) => !other.live);
+    const clientReadyBoundMs = await step('client-ready-bound', async () => {
+      const startupTimeoutMs = await readUserStartupStallMsBounded({ home: canonicalHome, env: process.env, signal: lifetime.signal, onNotice: onWarning });
+      return options.clientReadyBoundOfStallMs(startupTimeoutMs);
+    });
 
     const { cache, settings } = await step('settings', async () => {
       const appliedRecord = process.env[SETTINGS_APPLIED_ENV];
@@ -577,6 +588,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       await reapToolMarkers({ dir: paths.markers.tools, inspector, store, killGraceMs: ABANDON_KILL_GRACE_MS, onWarning, timing: reapTiming, signal, event: 'startup', owners: markerOwners });
       await sweepCallLocks({ dir: paths.callLocks, mechanism: kernelLock });
     });
+
+    if (coldStart) store.hookHost.coldStart();
 
     const traceStore: TraceStore = await step('trace-store', () => openTraceStore({ path: paths.traces.runtime, busyTimeoutMs: storeBusyWaitMs }));
     cleanups.push({ name: 'trace-store', run: () => traceStore.close() });
@@ -901,6 +914,29 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         onRequestEnd: () => onWorkEnded(),
         onError: (error) => logger.error('service error', { err: asError(error) }),
         onFatal: latchFatal,
+        hooks: (session) => settingsComposition.settings.hooks(session, lifetime.signal),
+        clientReadyBoundMs,
+        generationIsLive: (generation) => generationIsLive(sharedPaths, generation, { lock: kernelLock }),
+        hookCommands: {
+          ...createHookCommands({
+            store,
+            tools: toolRuntime.port,
+            settings: settingsComposition.settings,
+            skills: skillsPort,
+            home: canonicalHome,
+            markerDir: paths.markers.tools,
+            shellHost,
+            clock,
+            inspector: toolRuntime.inspector,
+            owners: toolRuntime.owners,
+            drainIdleMs: () => settingsComposition.takeUserSnapshot().settings.tools.bash.drainIdleMs,
+            outboundNetwork: async (requestSignal) => (await networks.networkOf(requestSignal)).outbound,
+            signal: lifetime.signal,
+          }),
+          notLiveGenerations: async () => (await otherGenerations(lifetime.signal)).filter((other) => !other.live).map((other) => other.generation),
+          reapGeneration: (generation) =>
+            reapHookHostMarkers({ sharedPaths, generation, inspector: toolRuntime.inspector, store, killGraceMs: ABANDON_KILL_GRACE_MS, onWarning, timing: reapTiming, signal: lifetime.signal, event: 'startup', owners: toolRuntime.owners }),
+        },
       }),
     );
     service = runService;
@@ -920,6 +956,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           sessionMessaging: sessionMessagingPort,
           agents: agentsPort,
           tools: toolRuntime.port,
+          hookOutboundNetwork: async (requestSignal) => (await networks.networkOf(requestSignal)).outbound,
           ruleVerifier,
           verificationStop: lifetime.signal,
           mandateVerification,

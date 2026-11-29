@@ -10,6 +10,7 @@ import { watchRun } from '../../src/run/headless.ts';
 import type { OutputFormat } from '../../src/run/headless.ts';
 import { virtualClock } from '../fake-supervisor.ts';
 import { runView } from '../fake-backend.ts';
+import { fakeHandoverHost } from '../fake-handover-host.ts';
 
 const frame = (seq: number, event: Record<string, unknown>): RunEventFrame => ({ id: seq, event: String(event['type']), data: { runId: 'run-1', sessionId: 'session-1', step: 1, createdAt: 1, id: seq, seq, ...event } as PublicRunEvent });
 
@@ -30,7 +31,7 @@ const setup = (context: Parameters<typeof withTempDir>[0], frames: readonly RunE
     getRun: async () => runView({ status: 'COMPLETED', sessionId: 'session-1' }),
     childRuns: async () => [],
   } as unknown as RuntimeClient;
-  const ports = { version: '1.2.3', clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
+  const ports = { version: '1.2.3', handover: fakeHandoverHost(), clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } } as unknown as CliPorts;
   return { paths, client, ports, stdout, stderr };
 };
 

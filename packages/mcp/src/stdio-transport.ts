@@ -5,7 +5,7 @@ import type { Readable, Stream, Writable } from 'node:stream';
 import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/client/stdio';
 import type { McpStdioServerConfig } from '@momonga/config';
-import { Deadline, SHUTDOWN_SETTING_LIMITS, claimRetry, groupTerminationBoundMs, hostProcessGroupPort, launchGroupLeader, operationSignal, reapMarkedProcesses, recordMarkerGroup, systemTiming, terminateGroup, type GroupLaunch, type GroupLaunchHost, type ProcessGroupPort, type RetryKind, type TerminateOutcome, type Timing } from '@momonga/foundation';
+import { Deadline, SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, claimRetry, groupTerminationBoundMs, hostProcessGroupPort, launchGroupLeader, operationSignal, reapMarkedProcesses, recordMarkerGroup, systemTiming, terminateGroup, type GroupLaunch, type GroupLaunchHost, type ProcessGroupPort, type RetryKind, type TerminateOutcome, type Timing } from '@momonga/foundation';
 import type { ChildProtection, FileSystem, ProcessInspector } from '@momonga/foundation';
 
 export type StdioLaunch = { protection: ChildProtection; commandOf(argv: readonly string[]): { file: string; args: string[] } };
@@ -57,7 +57,7 @@ const MARKER_FILE_MODE = 0o600;
 
 export function inheritedEnvOf(baseEnv: Readonly<Record<string, string>>): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of DEFAULT_INHERITED_ENV_VARS) {
+  for (const key of [...DEFAULT_INHERITED_ENV_VARS, TOOL_ENVIRONMENT_MARKER_ENV]) {
     const value = baseEnv[key];
     if (value !== undefined && !value.startsWith('()')) env[key] = value;
   }

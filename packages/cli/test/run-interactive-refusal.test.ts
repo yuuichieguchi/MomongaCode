@@ -25,7 +25,7 @@ describe('runInteractive started by a move whose record is refused', () => {
     const ports = { home, cwd: home, env: {}, platform: process.platform, stderr: { write: (text: string) => void stderr.push(text) }, handover: { started } } as unknown as CliPorts;
     const terminal = { stdin: { setRawMode: (on: boolean) => void rawModes.push(on) }, stdout: { fd: descriptor, columns: 80, rows: 24 }, colourOff: () => undefined } as unknown as Terminal;
 
-    const exit = await runInteractive(ports, paths, terminal, {}, undefined as never, undefined as never);
+    const exit = await runInteractive(ports, paths, terminal, { rootOptions: [] }, undefined as never, undefined as never);
 
     expect(exit).toBe(EXIT_FAILURE);
     expect(rawModes).toEqual([false]);

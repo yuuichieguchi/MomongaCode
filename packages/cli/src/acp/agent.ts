@@ -1,5 +1,5 @@
 import { PROTOCOL_VERSION, RequestError, agent } from '@agentclientprotocol/sdk';
-import type { AgentApp, AgentConnection, RequestPermissionRequest, SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { AgentConnection, AnyMessage, McpServer, RequestPermissionRequest, SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
 import { displayMapOf, isOpaqueEvent, messageOf, readMandate, readinessShownText } from '@momonga/protocol';
 import type { ElicitationAnswerRecord, Mandate, ModelViews, Readiness, SkillsResponse } from '@momonga/protocol';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
@@ -8,6 +8,7 @@ import { describeFailure } from '../failure.ts';
 import { formatMemoryJudgement, memoryJudgementLevel, shownModelIn } from '../memory/format.ts';
 import { DAEMON_STOPPING_TEXT, isTerminalStatus } from '../run/follow.ts';
 import type { RunView, SessionView } from '../client/views.ts';
+import type { MessageStream } from './handover.ts';
 import { availableCommandsOf } from './commands.ts';
 import { elicitationAnswerOf, elicitationRequestOf } from './elicitation.ts';
 import { createMapperState, mapChildEvent, mapRunEvent, noticeUpdate } from './events.ts';
@@ -50,12 +51,22 @@ export type AcpDeps = {
   follow(request: FollowRequest): Promise<RunView>;
   followSession(request: FollowSessionRequest): Promise<never>;
   report(message: string): void;
+  clientRecords: AcpClientRecords;
+};
+
+export type AcpClientRecords = {
+  attach(input: { sessionId: string; source: 'startup' | 'resume' }): Promise<RuntimeClient>;
+  adopt(input: { sessionId: string; clientId: string | undefined }): Promise<RuntimeClient>;
+  detach(sessionId: string, reason: 'other'): Promise<void>;
+  detachAll(reason: 'other'): Promise<void>;
+  clientIdOf(sessionId: string): string;
 };
 
 type Turn = { runId: string | undefined; cancelRequested: boolean };
 
 type BridgeSession = {
   readonly id: string;
+  readonly client: RuntimeClient;
   model: string;
   readonly bypassAllowed: boolean;
   skills: Promise<SkillsResponse['skills']> | undefined;
@@ -109,20 +120,60 @@ const featuresOf = (
   elicitation: { form: capabilities?.elicitation?.form != null, url: capabilities?.elicitation?.url != null },
 });
 
-export type AcpHandoverState = { initialize: unknown; sessions: string[]; lastSeq: Record<string, number> };
+export type AcpHandoverState = { initialize: unknown; sessions: string[]; clientIds: string[]; lastSeq: Record<string, number> };
 
 export type AcpBridge = {
-  app: AgentApp;
+  app: { connect(stream: MessageStream): AgentConnection };
   quiet(): boolean;
   snapshot(): AcpHandoverState | undefined;
-  adopt(state: Pick<AcpHandoverState, 'sessions' | 'lastSeq'>): Promise<void>;
+  adopt(state: Pick<AcpHandoverState, 'sessions' | 'lastSeq'> & { clientIds?: readonly string[] }): Promise<void>;
   onActivity(listener: () => void): void;
+  released(): Promise<void>;
 };
+
+const SERVER_PASSING_METHODS: ReadonlySet<string> = new Set(['session/new', 'session/load']);
 
 export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   const app = agent({ name: 'momonga' });
+  const sentServers = new Map<string | number | null, unknown>();
+  const keepSentServers = (message: AnyMessage): void => {
+    if (!('method' in message) || !('id' in message) || !SERVER_PASSING_METHODS.has(message.method) || !isRecord(message.params)) return;
+    sentServers.set(message.id, message.params['mcpServers']);
+  };
+  const forgetAnswered = (message: AnyMessage): void => {
+    if (!('method' in message) && 'id' in message) sentServers.delete(message.id);
+  };
+  const connect = (stream: MessageStream): AgentConnection => {
+    const writer = stream.writable.getWriter();
+    return app.connect({
+      readable: stream.readable.pipeThrough(
+        new TransformStream<AnyMessage, AnyMessage>({
+          transform: (message, controller) => {
+            keepSentServers(message);
+            controller.enqueue(message);
+          },
+        }),
+      ),
+      writable: new WritableStream<AnyMessage>({
+        write: (message) => {
+          forgetAnswered(message);
+          return writer.write(message);
+        },
+        close: () => writer.close(),
+        abort: (reason: unknown) => writer.abort(reason),
+      }),
+    });
+  };
+  const serversAsSent = (requestId: string | number | null, parsed: readonly McpServer[]): McpServer[] => {
+    const sent = sentServers.get(requestId);
+    return parsed.map((server, index) => {
+      const given: unknown = Array.isArray(sent) ? sent[index] : undefined;
+      return isRecord(given) ? ({ ...given, ...server } as McpServer) : server;
+    });
+  };
   const sessions = new Map<string, BridgeSession>();
   let connection: AgentConnection | undefined;
+  let detaching: Promise<void> = Promise.resolve();
   let features: ClientFeatures | undefined;
   let initialize: { params: unknown } | undefined;
   const initialized = Promise.withResolvers<void>();
@@ -252,7 +303,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     session.pendingRequests.set(effect.approvalId, controller);
     try {
       await session.queue.settled();
-      const approval = await durably(session, () => deps.runtime.getApproval(effect.approvalId));
+      const approval = await durably(session, () => session.client.getApproval(effect.approvalId));
       if (approval.status !== 'pending' || controller.signal.aborted) return;
       const request: RequestPermissionRequest = {
         sessionId: session.id,
@@ -262,7 +313,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
       const response = await peer().request('session/request_permission', request, { cancellationSignal: controller.signal });
       if (response.outcome.outcome === 'cancelled') return;
       const { optionId } = response.outcome;
-      await durably(session, () => deps.runtime.resolveApproval(effect.approvalId, optionId));
+      await durably(session, () => session.client.resolveApproval(effect.approvalId, optionId));
     } catch (error) {
       if (error instanceof RequestError && error.code === REQUEST_CANCELLED && controller.signal.aborted) return;
       if (error instanceof RunApiError && error.code === 'approval_not_pending') return;
@@ -297,11 +348,11 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     session.pendingRequests.set(effect.inputId, controller);
     try {
       await session.queue.settled();
-      const view = await durably(session, () => deps.runtime.getElicitation(effect.inputId));
+      const view = await durably(session, () => session.client.getElicitation(effect.inputId));
       if (view.status !== 'pending' || controller.signal.aborted) return;
       const responses: Record<string, ElicitationAnswerRecord> = {};
       for (const request of effect.requests) responses[request.key] = await answerElicitation(session, effect, request, controller.signal);
-      await durably(session, () => deps.runtime.resolveElicitation(effect.inputId, responses));
+      await durably(session, () => session.client.resolveElicitation(effect.inputId, responses));
     } catch (error) {
       if (error instanceof RequestError && error.code === REQUEST_CANCELLED && controller.signal.aborted) return;
       if (error instanceof RunApiError && error.code === 'approval_not_pending') return;
@@ -404,7 +455,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     await caughtUp.promise;
   };
 
-  const register = (view: SessionView): BridgeSession => {
+  const register = (view: SessionView, client: RuntimeClient): BridgeSession => {
     const lifetime = new AbortController();
     const failed = (error: unknown): void => {
       deps.report(`session ${view.id} failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -412,6 +463,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     };
     const session: BridgeSession = {
       id: view.id,
+      client,
       model: view.model,
       bypassAllowed: view.bypassAllowed,
       skills: undefined,
@@ -435,6 +487,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
             if (frame.data.type === 'mode.changed' || frame.data.type === 'model.changed') handleFrame(session, frame, 0);
             if (!isOpaqueEvent(frame.data)) {
               if (frame.data.type === 'memory.judged') judged(session, frame.data.memoryId);
+              else if ((frame.data.type === 'hook.completed' || frame.data.type === 'notice') && !('runId' in frame.data)) handleFrame(session, frame, 0);
               else if (frame.data.type === 'peer.message.held') {
                 const held = frame.data;
                 const sender = held.fromName === null ? held.fromSessionId : `${held.fromName} (${held.fromSessionId})`;
@@ -458,7 +511,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     return session;
   };
 
-  const skillsOf = (session: BridgeSession): Promise<SkillsResponse['skills']> => (session.skills ??= durably(session, () => deps.runtime.skills(session.id)).then((listed) => listed.skills));
+  const skillsOf = (session: BridgeSession): Promise<SkillsResponse['skills']> => (session.skills ??= durably(session, () => session.client.skills(session.id)).then((listed) => listed.skills));
 
   const skillNamesOf = async (session: BridgeSession): Promise<string[]> => (await skillsOf(session)).map((skill) => skill.name);
 
@@ -478,7 +531,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   const cancelTurnOf = async (session: BridgeSession, turn: Turn): Promise<void> => {
     turn.cancelRequested = true;
     const { runId } = turn;
-    if (runId !== undefined) await durably(session, () => deps.runtime.cancel(runId));
+    if (runId !== undefined) await durably(session, () => session.client.cancel(runId));
   };
 
   app.onConnect((opened) => {
@@ -487,17 +540,19 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
       'abort',
       () => {
         for (const session of sessions.values()) session.lifetime.abort(new Error('the ACP connection closed'));
+        detaching = deps.clientRecords.detachAll('other');
       },
       { once: true },
     );
   });
 
-  const adoptSession = async (id: string, seen: Readonly<Record<string, number>>): Promise<void> => {
+  const adoptSession = async (id: string, clientId: string | undefined, seen: Readonly<Record<string, number>>): Promise<void> => {
     await deps.daemonReady();
-    const view = await deps.runtime.getSession(id);
-    const session = register(view);
+    const client = await deps.clientRecords.adopt({ sessionId: id, clientId });
+    const view = await client.getSession(id);
+    const session = register(view, client);
     await skillsOf(session);
-    for (const run of await deps.runtime.listRuns(view.id)) {
+    for (const run of await client.listRuns(view.id)) {
       const through = seen[run.id] ?? 0;
       if (!isTerminalStatus(run.status)) await replayRun(session, run, through, through);
     }
@@ -506,7 +561,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   const adopt: AcpBridge['adopt'] = async (state) => {
     await initialized.promise;
     for (const [runId, seq] of Object.entries(state.lastSeq)) lastSeq.set(runId, seq);
-    for (const id of state.sessions) await adoptSession(id, state.lastSeq);
+    for (const [index, id] of state.sessions.entries()) await adoptSession(id, state.clientIds?.[index], state.lastSeq);
     active();
   };
 
@@ -527,19 +582,34 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     };
   });
 
-  app.onRequest('session/new', async ({ params }) => {
-    const mcpServers = mcpServersOf(params.mcpServers);
+  app.onRequest('session/new', async ({ params, requestId }) => {
+    const mcpServers = mcpServersOf(serversAsSent(requestId, params.mcpServers));
     await deps.daemonReady();
     const created = await viaRunApi(deps.runtime.createSession({ cwd: params.cwd, env: await deps.environment(), mcpServers, terminalUi: false }));
     const listing = await listModels();
-    const session = register(created.session);
+    const session = register(created.session, await deps.clientRecords.attach({ sessionId: created.session.id, source: 'startup' }));
     announceAfterResponse(session, listing, created.trustNotice === undefined ? [] : [noticeUpdate(clientFeatures(), `${session.id}/trust`, 'warning', created.trustNotice)]);
     return { sessionId: session.id, modes: modeStateOf({ ...session, permissionMode: created.session.permissionMode }), configOptions: await configOptionsOf(listing, session) };
   });
 
-  app.onRequest('session/load', async ({ params }) => {
+  const loadedSession = async (id: string, client: RuntimeClient, mcpServers: ReturnType<typeof mcpServersOf>): Promise<{ session: BridgeSession; listing: ModelListing; view: SessionView }> => {
+    const view = await viaRunApi(client.setMcpServers(id, mcpServers));
+    const listing = await listModels();
+    const session = register(view, client);
+    try {
+      for (const run of await session.client.listRuns(view.id)) await replayRun(session, run);
+      await session.queue.settled();
+    } catch (error) {
+      sessions.delete(session.id);
+      session.lifetime.abort(error);
+      throw error;
+    }
+    return { session, listing, view };
+  };
+
+  app.onRequest('session/load', async ({ params, requestId }) => {
     if (sessions.get(params.sessionId)?.lifetime.signal.aborted === false) throw RequestError.invalidRequest({ sessionId: params.sessionId }, `session ${params.sessionId} is already loaded on this connection`);
-    const mcpServers = mcpServersOf(params.mcpServers);
+    const mcpServers = mcpServersOf(serversAsSent(requestId, params.mcpServers));
     await deps.daemonReady();
     const existing = await deps.runtime.getSession(params.sessionId).catch((error: unknown) => {
       if (error instanceof RunApiError && error.status === 404) throw RequestError.sessionNotFound(params.sessionId);
@@ -548,17 +618,11 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     if ((await deps.canonicalCwd(params.cwd)) !== existing.cwd) {
       throw RequestError.invalidParams({ cwd: params.cwd, sessionCwd: existing.cwd }, `session ${existing.id} belongs to ${existing.cwd}, not ${params.cwd}`);
     }
-    const view = await viaRunApi(deps.runtime.setMcpServers(existing.id, mcpServers));
-    const listing = await listModels();
-    const session = register(view);
-    try {
-      for (const run of await deps.runtime.listRuns(view.id)) await replayRun(session, run);
-      await session.queue.settled();
-    } catch (error) {
-      sessions.delete(session.id);
-      session.lifetime.abort(error);
+    const client = await deps.clientRecords.attach({ sessionId: existing.id, source: 'resume' });
+    const { session, listing, view } = await loadedSession(existing.id, client, mcpServers).catch(async (error: unknown) => {
+      await deps.clientRecords.detach(existing.id, 'other');
       throw error;
-    }
+    });
     announceAfterResponse(session, listing, []);
     return { modes: modeStateOf({ ...session, permissionMode: view.permissionMode }), configOptions: await configOptionsOf(listing, session) };
   });
@@ -566,7 +630,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   app.onRequest('session/set_mode', async ({ params }) => {
     const session = sessionOf(params.sessionId);
     const mode = selectableModeOf(session, params.modeId);
-    await viaRunApi(deps.runtime.setPermissionMode(session.id, mode));
+    await viaRunApi(session.client.setPermissionMode(session.id, mode));
     return {};
   });
 
@@ -579,7 +643,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
       return { configOptions: await optionsOf(views, session) };
     }
     const model = selectableModelOf(views, { configId: params.configId, value: params.value });
-    const view = await viaRunApi(deps.runtime.setModel(session.id, model));
+    const view = await viaRunApi(session.client.setModel(session.id, model));
     applyModel(session, view.model);
     return { configOptions: await optionsOf(views, session) };
   });
@@ -596,9 +660,9 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     try {
       const prompt = promptInputOf(params.prompt, await skillNamesOf(session));
       const declared = mandateOfMeta(params._meta);
-      const { run } = await viaRunApi(deps.runtime.createRun(session.id, prompt.input, { ...(prompt.skill === undefined ? {} : { skill: prompt.skill }), ...declared }));
+      const { run } = await viaRunApi(session.client.createRun(session.id, prompt.input, { ...(prompt.skill === undefined ? {} : { skill: prompt.skill }), ...declared }));
       turn.runId = run.id;
-      if (turn.cancelRequested) await durably(session, () => deps.runtime.cancel(run.id));
+      if (turn.cancelRequested) await durably(session, () => session.client.cancel(run.id));
       let finished: RunView;
       try {
         finished = await followInto(session, run.id, 0);
@@ -621,12 +685,13 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   });
 
   return {
-    app,
+    app: { connect },
     quiet,
-    snapshot: () => (initialize === undefined ? undefined : { initialize: initialize.params, sessions: liveSessions().map((session) => session.id), lastSeq: Object.fromEntries(lastSeq) }),
+    snapshot: () => (initialize === undefined ? undefined : { initialize: initialize.params, sessions: liveSessions().map((session) => session.id), clientIds: liveSessions().map((session) => deps.clientRecords.clientIdOf(session.id)), lastSeq: Object.fromEntries(lastSeq) }),
     adopt,
     onActivity: (listener) => {
       activityListeners.add(listener);
     },
+    released: () => detaching,
   };
 };

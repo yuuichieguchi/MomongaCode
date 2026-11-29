@@ -7,6 +7,7 @@ import { DAEMON_STOPPING_TEXT } from '../src/run/follow.ts';
 import { watchRun } from '../src/run/headless.ts';
 import { virtualClock } from './fake-supervisor.ts';
 import { runView } from './fake-backend.ts';
+import { fakeHandoverHost } from './fake-handover-host.ts';
 
 const stoppingTwice = (): RuntimeClient =>
   ({
@@ -19,7 +20,7 @@ const stoppingTwice = (): RuntimeClient =>
   }) as unknown as RuntimeClient;
 
 const portsOf = (stdout: string[], stderr: string[]): CliPorts =>
-  ({ version: '1.0.0', clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } }) as unknown as CliPorts;
+  ({ version: '1.0.0', handover: fakeHandoverHost(), clock: virtualClock(), random: () => 0.5, stdout: { write: (text: string) => void stdout.push(text) }, stderr: { write: (text: string) => void stderr.push(text) } }) as unknown as CliPorts;
 
 describe('a daemon stop under a headless run or attach (real-use-30, one rule for every reader)', () => {
   for (const format of ['text', 'json'] as const) {

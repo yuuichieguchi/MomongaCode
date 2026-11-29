@@ -1,4 +1,4 @@
-import type { OutputStyle, ReasoningEffort, ApprovalShown, ApprovalStatus, AutoClassifierView, ElicitationRequestView, PermissionMode, PermissionOption, PlanAccountRef, RunStatus, SessionInboundPolicy, StopReason, Stored, Surface, ToolKind, RunReport } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, ApprovalResolver, ApprovalShown, ApprovalStatus, AutoClassifierView, ElicitationRequestView, PermissionMode, PermissionOption, PlanAccountRef, RunStatus, SessionInboundPolicy, StopReason, Stored, ToolKind, RunReport } from '@momonga/protocol';
 
 export type SessionView = {
   readonly id: string;
@@ -67,7 +67,7 @@ export type ApprovalView = {
   readonly createdAt: number;
   readonly optionId?: string;
   readonly resolvedAt?: number;
-  readonly resolvedBy?: Stored<Surface>;
+  readonly resolvedBy?: Stored<ApprovalResolver>;
   readonly suggestedRule?: string;
   readonly reason: string;
   readonly shown?: ApprovalShown;

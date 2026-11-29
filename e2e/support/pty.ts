@@ -271,6 +271,10 @@ export const answerTrust = async (pty: PtySession, answer: 'trust' | 'decline'):
   return pty.key('enter', { until: { lacks: TRUST_PROMPT } });
 };
 
+const hostPids = new WeakMap<PtySession, number>();
+
+export const ptyHostPidOf = (session: PtySession): number | undefined => hostPids.get(session);
+
 export const spawnPty = async (home: E2eHome, args: readonly string[], env: Readonly<Record<string, string>> = {}, options: { fakes?: true; bundle?: string; executable?: string } = {}): Promise<PtySession> => {
   requirePosixHost('the pty helper (e2e/support/pty.ts)');
   const [file, argv] = commandOf(options, args, options.fakes === true ? CLI_FAKES_BUNDLE : CLI_BUNDLE);
@@ -294,5 +298,6 @@ export const spawnPty = async (home: E2eHome, args: readonly string[], env: Read
     terminal.dispose();
     inputPipe.assertHealthy();
   });
+  if (child.pid !== undefined) hostPids.set(session, child.pid);
   return session;
 };

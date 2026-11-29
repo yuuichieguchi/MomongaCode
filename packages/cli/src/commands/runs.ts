@@ -21,16 +21,16 @@ export class UnknownOption extends Error {
 export type AttachOptions = { runId?: string; format: OutputFormat; after: number; verbose: boolean; interrupt: AbortSignal };
 
 export const attachRun = async (ports: CliPorts, paths: MomongaPaths, options: AttachOptions): Promise<number> => {
-  const adoption = adoptionOf(ports.handover?.started, ['attach']);
+  const adoption = adoptionOf(ports.handover.started, ['attach']);
   if (adoption.kind === 'refused') return refuseStart({ stderr: ports.stderr }, adoption);
   if (adoption.kind === 'record') return resumeStream(ports, paths, adoption, options.interrupt);
   const onNewer = newerListenerOf(ports);
-  await ensureSessionDaemon(ports, paths, onNewer === undefined ? {} : { onNewer });
+  await ensureSessionDaemon(ports, paths, { onNewer });
   const client = connectSessionRuntime(ports, paths, 'cli', onNewer);
   const move = streamMoveOf(ports, paths, 'attach');
   try {
     const runId = options.runId ?? (await latestRunIdOf(client, ports.cwd));
-    return await watchRun(ports, paths, { client, runId, format: options.format, verbose: options.verbose, after: options.after, interrupt: options.interrupt, onInterrupt: 'detach', ...(move === undefined ? {} : { move }) });
+    return await watchRun(ports, paths, { client, runId, format: options.format, verbose: options.verbose, after: options.after, interrupt: options.interrupt, onInterrupt: 'detach', move });
   } finally {
     await client.close();
   }

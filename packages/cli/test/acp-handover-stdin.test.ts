@@ -94,6 +94,7 @@ const serve = (home: string, started: HandoverHost['started']): Served => {
   const input = scriptedInput();
   const output = recordedOutput();
   const removed: string[] = [];
+  const relaunchedResuming: string[] = [];
   let attached: MoveSurface | undefined;
   const handover: HandoverHost = {
     args: ['acp'],
@@ -109,6 +110,10 @@ const serve = (home: string, started: HandoverHost['started']): Served => {
       refuse: () => undefined,
     },
     removeRecord: (file) => void removed.push(file),
+    relaunchResuming: async (sessionId) => {
+      relaunchedResuming.push(sessionId);
+      return 'relayed';
+    },
   };
   const ports = { acpStdio: () => ({ input, output: output.stream }), version: '1.0.0', clock: { now: () => 41 }, stderr: { write: () => undefined }, handover } as unknown as CliPorts;
   const interrupt = new AbortController();
