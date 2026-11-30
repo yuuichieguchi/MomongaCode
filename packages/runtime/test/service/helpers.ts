@@ -687,6 +687,7 @@ export const serviceOptions = (
   clientReadyBoundMs: 5_000,
   generationIsLive: async () => true,
   hookCommands: unusedHookCommands(base.store),
+  lifetime: new AbortController().signal,
   onError: (error: unknown) => base.errors.push(error),
   ...(base.fatals === undefined ? {} : { onFatal: (error: Error) => base.fatals?.push(error) }),
 });

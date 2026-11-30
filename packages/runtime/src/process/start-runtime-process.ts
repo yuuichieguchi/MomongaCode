@@ -921,6 +921,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         onRequestEnd: () => onWorkEnded(),
         onError: (error) => logger.error('service error', { err: asError(error) }),
         onFatal: latchFatal,
+        lifetime: lifetime.signal,
         hooks: (session) => settingsComposition.settings.hooks(session, lifetime.signal),
         clientReadyBoundMs,
         generationIsLive: (generation) => generationIsLive(sharedPaths, generation, { lock: kernelLock }),
