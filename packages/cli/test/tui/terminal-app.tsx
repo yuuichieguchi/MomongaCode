@@ -5,6 +5,8 @@ import type { ReactNode } from 'react';
 import { systemTiming } from '@momonga/foundation';
 import { pollUntil } from '@momonga/testkit';
 import { createTerminalScreen } from '@momonga/testkit/terminal-screen';
+import type { TerminalScreen } from '@momonga/testkit/terminal-screen';
+import xterm from '@xterm/headless';
 import { App } from '../../src/tui/app.tsx';
 import type { TuiMovePort } from '../../src/tui/handover.ts';
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
@@ -35,6 +37,7 @@ export type ModedTerminalApp = TerminalApp & {
   modes(): readonly TerminalModeName[][];
   settled(): Promise<void>;
   lend(foreign: string): Lent;
+  resize(columns: number, rows: number): Promise<void>;
 };
 
 type Ports = { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string; move?: TuiMovePort };
@@ -49,8 +52,47 @@ const InkReach = ({ onInk, children }: { readonly onInk: (suspend: () => Promise
 
 const sequenceOf = (name: TerminalModeName, side: 'enter' | 'leave'): string => TERMINAL_MODES.find((mode) => mode.name === name)?.[side] ?? '';
 
+const SCROLLBACK_LINES = 1000;
+
+type ResizableScreen = TerminalScreen & { resize(columns: number, rows: number): void };
+
+const resizableScreen = ({ columns, rows }: { readonly columns: number; readonly rows: number }): ResizableScreen => {
+  const terminal = new xterm.Terminal({ cols: columns, rows, allowProposedApi: true, scrollback: SCROLLBACK_LINES, convertEol: true });
+  let shownRows = rows;
+  let shownColumns = columns;
+  const bufferLine = (index: number): string => {
+    const line = terminal.buffer.active.getLine(index);
+    if (line === undefined) throw new Error(`the terminal buffer has no line ${index}; it has ${terminal.buffer.active.length}`);
+    return line.translateToString(true, 0, shownColumns).trimEnd();
+  };
+  const lineAt = (row: number): string => {
+    if (row < 0 || row >= shownRows) throw new Error(`the terminal screen has no row ${row}; it has ${shownRows}`);
+    return bufferLine(terminal.buffer.active.viewportY + row);
+  };
+  return {
+    write: (bytes) => new Promise<void>((resolve) => terminal.write(bytes, resolve)),
+    text: () => Array.from({ length: shownRows }, (_, row) => lineAt(row)),
+    lineAt,
+    inverseAt: (row, column) => (terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.getCell(column)?.isInverse() ?? 0) !== 0,
+    everyLine: () => Array.from({ length: terminal.buffer.active.length }, (_, index) => bufferLine(index)),
+    cursor: () => ({ row: terminal.buffer.active.cursorY, column: terminal.buffer.active.cursorX }),
+    onAnswer: (listener) => {
+      terminal.onData(listener);
+    },
+    dispose: () => terminal.dispose(),
+    resize: (nextColumns, nextRows) => {
+      terminal.resize(nextColumns, nextRows);
+      shownRows = nextRows;
+      shownColumns = nextColumns;
+    },
+  };
+};
+
+type InkStdout = EventEmitter & { columns: number; rows: number };
+
 export const startOnModedTerminal = async (size: { columns: number; rows: number; screen: ScreenMode }, options: FakeBackendOptions, ports?: Ports & { onWrite?: (text: string) => void }): Promise<ModedTerminalApp> => {
-  const shown = createTerminalScreen(size);
+  const shown = resizableScreen(size);
+  let inkStdout: InkStdout | undefined;
   let pending: Promise<void> = Promise.resolve();
   let bytes = '';
   const toTerminal = (text: string): void => {
@@ -83,9 +125,18 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
   };
   if (size.screen === 'fullscreen') terminal.enable('alt-screen');
   let suspendInk: (() => Promise<InkSuspension>) | undefined;
-  const app = await startWith(size, options, ports, { shown, terminal, toTerminal, pendingNow: () => pending, maxFps: MAX_FPS, onInk: (suspend) => void (suspendInk = suspend) });
+  const app = await startWith(size, options, ports, { shown, terminal, toTerminal, pendingNow: () => pending, maxFps: MAX_FPS, onInk: (suspend) => void (suspendInk = suspend), onStdout: (stdout) => void (inkStdout = stdout) });
   return {
     ...app,
+    resize: async (columns, rows) => {
+      if (inkStdout === undefined) throw new Error('the harness reached no stdout of Ink');
+      await pending;
+      shown.resize(columns, rows);
+      inkStdout.columns = columns;
+      inkStdout.rows = rows;
+      terminal.resize(columns, rows);
+      inkStdout.emit('resize');
+    },
     lend: (foreign) => {
       if (suspendInk === undefined) throw new Error('the harness reached no Ink suspension');
       const held = suspendInk();
@@ -125,7 +176,7 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
 
 const QUIET_POLLS = 5;
 
-type Wiring = { shown: ReturnType<typeof createTerminalScreen>; terminal: ReturnType<typeof fakeScreenTerminal>; toTerminal(text: string): void; pendingNow(): Promise<void>; maxFps?: number; onInk?: (suspend: () => Promise<InkSuspension>) => void };
+type Wiring = { shown: TerminalScreen; terminal: ReturnType<typeof fakeScreenTerminal>; toTerminal(text: string): void; pendingNow(): Promise<void>; maxFps?: number; onInk?: (suspend: () => Promise<InkSuspension>) => void; onStdout?: (stdout: InkStdout) => void };
 
 export const startOnTerminal = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports?: { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string }): Promise<TerminalApp> => {
   const shown = createTerminalScreen(size);
@@ -140,7 +191,7 @@ export const startOnTerminal = async (size: { columns: number; rows: number }, o
   });
 };
 
-const startWith = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports: Ports | undefined, { shown, terminal, toTerminal, pendingNow, maxFps, onInk }: Wiring): Promise<TerminalApp> => {
+const startWith = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports: Ports | undefined, { shown, terminal, toTerminal, pendingNow, maxFps, onInk, onStdout }: Wiring): Promise<TerminalApp> => {
   const stdout = Object.assign(new EventEmitter(), {
     isTTY: true,
     columns: size.columns,
@@ -152,6 +203,7 @@ const startWith = async (size: { columns: number; rows: number }, options: FakeB
       return true;
     },
   });
+  onStdout?.(stdout);
   const stdin = Object.assign(new EventEmitter(), { isTTY: false, setEncoding: () => undefined, setRawMode: () => undefined, ref: () => undefined, unref: () => undefined, read: () => null, resume: () => undefined, pause: () => undefined });
   const backend = fakeBackend(options);
   const app = <App backend={backend} terminal={terminal} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} startup={{ version: '1.2.3', home: options.settingsPlace?.home ?? '/home/none' }} onExit={() => undefined} {...(ports?.shell === undefined ? {} : { shell: ports.shell })} {...(ports?.tuiSettings === undefined ? {} : { tuiSettings: ports.tuiSettings })} {...(ports?.move === undefined ? {} : { move: ports.move })} />;

@@ -33,6 +33,8 @@ export type KeptClick = { readonly kind: 'row'; readonly id: string } | { readon
 
 export type KeptInput = { readonly kind: 'key'; readonly event: KeyEvent; readonly pressed: KeyTable } | { readonly kind: 'paste'; readonly text: string } | { readonly kind: 'click'; readonly target: KeptClick };
 
+export type PaintedSize = { readonly columns: number; readonly rows: number };
+
 export type SettingsScreenHost = {
   readonly backend: TuiBackend;
   readonly keys: KeyTable;
@@ -42,6 +44,7 @@ export type SettingsScreenHost = {
   productPanel(): boolean;
   drawn(): boolean;
   handOver(input: KeptInput): void;
+  size(): PaintedSize;
 };
 
 export type SettingsScreenController = {
@@ -54,6 +57,8 @@ export type SettingsScreenController = {
   pointed(target: KeptClick): void;
   hover(row: number): boolean;
   framed(): void;
+  paintedSize(): PaintedSize | undefined;
+  paintedAt(size: PaintedSize): void;
   view(height: number, columns: number): ReactNode;
 };
 
@@ -72,6 +77,7 @@ type Opened = {
   view: ScreenView;
   notice: string;
   phase: Phase;
+  paintedSize: PaintedSize;
 };
 
 type Area = { readonly height: number; readonly columns: number };
@@ -522,7 +528,7 @@ export const useSettingsScreen = (host: SettingsScreenHost): SettingsScreenContr
   };
 
   const open = (context: SlashContext, live: readonly LiveSetting[]): Promise<void> => {
-    const current: Opened = { context, live, closed: Promise.withResolvers<void>(), read: undefined, usability: new Map(), view: INITIAL_VIEW, notice: '', phase: { kind: 'checking' } };
+    const current: Opened = { context, live, closed: Promise.withResolvers<void>(), read: undefined, usability: new Map(), view: INITIAL_VIEW, notice: '', phase: { kind: 'checking' }, paintedSize: hostRef.current.size() };
     opened.current = current;
     redraw();
     const { backend } = hostRef.current;
@@ -568,6 +574,13 @@ export const useSettingsScreen = (host: SettingsScreenHost): SettingsScreenContr
     pointed,
     hover,
     framed,
+    paintedSize: () => opened.current?.paintedSize,
+    paintedAt: (size) => {
+      const current = opened.current;
+      if (current === undefined) return;
+      current.paintedSize = size;
+      redraw();
+    },
     view: (height, columns) => {
       area.current = { height, columns };
       const current = opened.current;

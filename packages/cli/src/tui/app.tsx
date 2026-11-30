@@ -197,6 +197,14 @@ const PLAN_BLOCK_SCREEN = 'plan-block';
 const TOOL_VIEW_SCREEN = 'tool-view';
 const SETTINGS_SCREEN = 'settings';
 const SWAPPING_SCREEN = 'swapping';
+const EMPTY_SCREEN = '\u001b[H\u001b[J';
+
+type Size = { readonly columns: number; readonly rows: number };
+
+const sizeChanged = (now: Size, painted: Size | undefined): boolean => painted === undefined || now.columns !== painted.columns || now.rows !== painted.rows;
+
+const paintDue = (shown: boolean, screen: ScreenMode, size: Size, altScreenHeld: boolean, painted: Size | undefined): boolean =>
+  (screen === 'scrollback' && shown) !== altScreenHeld || (shown && sizeChanged(size, painted));
 
 export const exitHint = (key: string): string => `Press ${key} again to exit`;
 
@@ -1048,6 +1056,7 @@ export function App(props: AppProps) {
     productPanel: () => productPanelShown(),
     drawn: () => screenNow() === drawnScreen.current,
     handOver: (input) => handOverKept(input),
+    size: () => terminal.state().size,
   });
 
   const resubmitAfterSignIn = async (): Promise<void> => {
@@ -2488,6 +2497,31 @@ export function App(props: AppProps) {
     else onPaste(input.text);
   };
 
+  const paintIsDue = (): boolean => {
+    const now = terminal.state();
+    return paintDue(settings.shown(), now.screen, now.size, altScreenHeld.current, settings.paintedSize());
+  };
+
+  const paintSettings = (): void => {
+    if (!paintIsDue()) return;
+    const now = terminal.state();
+    const shown = settings.shown();
+    const wantsAltScreen = now.screen === 'scrollback' && shown;
+    if (wantsAltScreen && !altScreenHeld.current) terminal.enable('alt-screen');
+    if (!wantsAltScreen && altScreenHeld.current && now.screen === 'scrollback') {
+      shownFeedRef.current.catchUp();
+      terminal.disable('alt-screen');
+    }
+    if (terminal.state().enabled.includes('alt-screen')) stdout.write(EMPTY_SCREEN);
+    altScreenHeld.current = wantsAltScreen;
+    setAltScreenShown(wantsAltScreen);
+    if (shown) settings.paintedAt(now.size);
+  };
+
+  const paintIfDue = useEffectEvent((): void => {
+    if (paintIsDue()) suspendTerminal(paintSettings).catch(reportError);
+  });
+
   const arrive = useEffectEvent((): void => {
     arrivals.current += 1;
     arrivedScreen.current = drawnScreen.current;
@@ -2520,23 +2554,7 @@ export function App(props: AppProps) {
   const fullscreen = terminalState.screen === 'fullscreen';
   const panelFacts = { trustPath: phase.kind === 'trust' ? phase.path : undefined, ready: phase.kind === 'ready' };
   const settingsShown = settings.shown();
-  const settingsInAltScreen = terminalState.screen === 'scrollback' && settingsShown;
-  const swappingScreens = settingsInAltScreen !== altScreenShown;
-  const switchAltScreen = (): void => {
-    const wanted = terminal.state().screen === 'scrollback' && settings.shown();
-    if (wanted === altScreenHeld.current) return;
-    if (wanted) terminal.enable('alt-screen');
-    else {
-      shownFeedRef.current.catchUp();
-      terminal.disable('alt-screen');
-    }
-    altScreenHeld.current = wanted;
-    setAltScreenShown(wanted);
-  };
-  const holdForSwitch = useEffectEvent((): Promise<void> => suspendTerminal(switchAltScreen));
-  useEffect(() => {
-    if (swappingScreens) holdForSwitch().catch(reportError);
-  }, [swappingScreens, settingsInAltScreen]);
+  const swappingScreens = paintDue(settingsShown, terminalState.screen, terminalState.size, altScreenShown, settings.paintedSize());
   useEffect(
     () => () => {
       if (altScreenHeld.current) terminal.disable('alt-screen');
@@ -2783,6 +2801,7 @@ export function App(props: AppProps) {
         drawnGhost.current = renderedGhost.current;
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
         settings.framed();
+        if (renderedScreen.current === SWAPPING_SCREEN) queueMicrotask(() => paintIfDue());
       }),
     };
   }

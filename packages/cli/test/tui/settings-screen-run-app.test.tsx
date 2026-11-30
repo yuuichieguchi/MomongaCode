@@ -55,8 +55,8 @@ const onTerminal = (shown: readonly string[], text: string): boolean => shown.so
 const closedOnTerminal = (shown: readonly string[]): boolean => !onTerminal(shown, TITLE_ROW) && onTerminal(shown, CHAT_FOOTER);
 const selectedOnTerminal = (label: string) => (shown: readonly string[]): boolean => shown.some((line) => line.replace(/^[│\s]*/, '').startsWith(`› ${label}`));
 
-const withChat = async (place: ReturnType<typeof freshPlace>, screen: 'scrollback' | 'fullscreen', tuiSettings?: TuiSettingsPort): Promise<ModedTerminalApp> => {
-  const app = await startOnModedTerminal({ columns: 100, rows: 30, screen }, { settingsPlace: { home: place.home, projectDir: place.project } }, tuiSettings === undefined ? undefined : { tuiSettings });
+const withChat = async (place: ReturnType<typeof freshPlace>, screen: 'scrollback' | 'fullscreen', tuiSettings?: TuiSettingsPort, size: { columns: number; rows: number } = { columns: 100, rows: 30 }): Promise<ModedTerminalApp> => {
+  const app = await startOnModedTerminal({ ...size, screen }, { settingsPlace: { home: place.home, projectDir: place.project } }, tuiSettings === undefined ? undefined : { tuiSettings });
   onTestFinished(() => app.close());
   await app.settled();
   await app.type(QUESTION, (shown) => onTerminal(shown, QUESTION), 'the question is typed');
@@ -885,5 +885,151 @@ describe('a save through the click', () => {
     expect(rowValueOf(driver.frameNow(), 'Automatic updates')).toBe('on');
     expect(stored(place.userFile)).toEqual({ autoUpdates: true });
     driver.app.unmount();
+  });
+});
+
+describe('a resize of the terminal while /config is open (case 43, R1.1)', () => {
+  type Size = { readonly columns: number; readonly rows: number };
+  type Setup = 'list' | 'searched' | 'sub';
+  const START: Size = { columns: 80, rows: 30 };
+  const ERASE_UP = `${ESC}[2K${ESC}[1A`;
+  const SEARCH_TEXT = 'auto';
+  const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+
+  const settingsDrawn = (shown: readonly string[]): boolean => onTerminal(shown, TITLE_ROW) && onTerminal(shown, 'Search settings') && onTerminal(shown, '↑/↓ to move');
+
+  const selectedRowOf = (shown: readonly string[]): string => shown.find((line) => /^[│\s]*› /.test(line)) ?? '';
+
+  const intoState = async (app: ModedTerminalApp, setup: Setup): Promise<void> => {
+    if (setup === 'searched') {
+      await app.type(SEARCH_TEXT, (shown) => shown.some((line) => line.includes(`│ ${SEARCH_TEXT}`)), 'the search holds text');
+      await app.settled();
+      const first = selectedRowOf(app.screen());
+      await app.type(KEYS.down, (shown) => selectedRowOf(shown) !== '' && selectedRowOf(shown) !== first, 'a row other than the first is selected');
+      await app.settled();
+    }
+    if (setup === 'sub') {
+      await app.type(KEYS.up, (shown) => onTerminal(shown, '←/→ to switch tabs'), 'the tabs are focused');
+      await app.type(KEYS.right, (shown) => onTerminal(shown, 'Open the settings file'), 'the Advanced tab is shown');
+      await app.type(KEYS.down, selectedOnTerminal('Open the settings file'), 'the first row is selected');
+      await app.type(KEYS.down.repeat(ADVANCED_LABELS.indexOf('Forget after (days)')), selectedOnTerminal('Forget after (days)'), 'the number row is selected');
+      await app.type(KEYS.enter, (shown) => onTerminal(shown, 'a whole number from 1'), 'the input box opened');
+      await app.settled();
+    }
+  };
+
+  const openAt = async (screen: 'fullscreen' | 'scrollback', size: Size, setup: Setup): Promise<ModedTerminalApp> => {
+    const app = await withChat(freshPlace(), screen, undefined, size);
+    await app.type('/config', (shown) => onTerminal(shown, '/config'), 'the command is typed');
+    await app.type(KEYS.enter, settingsDrawn, 'the settings screen opened');
+    await app.settled();
+    await intoState(app, setup);
+    return app;
+  };
+
+  const rowsDiffering = (actual: readonly string[], expected: readonly string[]): string => {
+    const length = Math.max(actual.length, expected.length);
+    const differing = Array.from({ length }, (_, row) => row).filter((row) => actual[row] !== expected[row]);
+    if (differing.length === 0) return 'none';
+    return differing.map((row) => `row ${row + 1}: ${JSON.stringify(actual[row])} where the control shows ${JSON.stringify(expected[row])}`).join('\n');
+  };
+
+  const resizeThrough = async (app: ModedTerminalApp, sizes: readonly Size[]): Promise<void> => {
+    for (const size of sizes) {
+      await app.resize(size.columns, size.rows);
+      await app.settled();
+    }
+  };
+
+  const expectNothingOutsideSpans = (bytes: string, from: number): void => {
+    const enters = indexesOf(bytes, ALT_ENTER, 0);
+    const leaves = indexesOf(bytes, ALT_LEAVE, 0);
+    expect(enters.filter((at) => at < from).length).toBe(1);
+    const outside = leaves.filter((leaveAt) => leaveAt >= from).map((leaveAt) => bytes.slice(leaveAt, enters.find((at) => at > leaveAt) ?? bytes.length));
+    expect(outside.flatMap((part) => [TITLE_ROW, SETTINGS_ROW, LIST_HINT, 'Search settings', HOME_CURSOR].filter((text) => part.includes(text)))).toEqual([]);
+  };
+
+  const sequences: readonly { readonly name: string; readonly sizes: readonly Size[] }[] = [
+    { name: 'a width shrink 80×30 → 60×30', sizes: [{ columns: 60, rows: 30 }] },
+    { name: 'a width shrink and grow back 80×30 → 60×30 → 80×30', sizes: [{ columns: 60, rows: 30 }, { columns: 80, rows: 30 }] },
+    { name: 'a width and height change 80×30 → 100×24 → 80×30', sizes: [{ columns: 100, rows: 24 }, { columns: 80, rows: 30 }] },
+    { name: 'a height-only change 80×30 → 80×20 → 80×30', sizes: [{ columns: 80, rows: 20 }, { columns: 80, rows: 30 }] },
+  ];
+
+  it('the harness resize behaves as the real terminal: a width decrease erases up, draws a frame of the old width, then patches it from a cursor-up', async () => {
+    const app = await openAt('fullscreen', START, 'list');
+    const from = app.bytes().length;
+    await app.resize(60, 30);
+    await app.settled();
+    const written = app.bytes().slice(from);
+    const eraseRun = written.match(new RegExp(`(?:${ERASE_UP.replaceAll('[', '\\[')})+`))?.[0] ?? '';
+    expect(eraseRun.length / ERASE_UP.length).toBeGreaterThanOrEqual(START.rows - 1);
+    const afterErase = written.slice(written.indexOf(eraseRun) + eraseRun.length);
+    expect(afterErase.split('\n').some((line) => line.replace(ANSI, '').replace(/\s+$/, '').length > 60)).toBe(true);
+    expect(/\u001b\[\d*A/.test(afterErase)).toBe(true);
+  });
+
+  for (const screen of ['fullscreen', 'scrollback'] as const) {
+    for (const sequence of sequences) {
+      it(`${sequence.name} in ${screen} mode leaves the settings screen as a session started at that size shows it`, async () => {
+        const app = await openAt(screen, START, 'list');
+        const from = app.bytes().length;
+        await resizeThrough(app, sequence.sizes);
+        const target = sequence.sizes.at(-1) ?? START;
+        const control = await openAt(screen, target, 'list');
+        expect(rowsDiffering(app.screen(), control.screen())).toBe('none');
+        if (screen === 'scrollback') expectNothingOutsideSpans(app.bytes(), from);
+      });
+    }
+
+    for (const setup of ['sub', 'searched'] as const) {
+      it(`80×30 → 100×24 → 80×30 in ${screen} mode with ${setup === 'sub' ? "a number row's input box open" : 'text in the search and a row other than the first selected'} leaves the screen as a session started at that size shows it`, async () => {
+        const app = await openAt(screen, START, setup);
+        const from = app.bytes().length;
+        await resizeThrough(app, [{ columns: 100, rows: 24 }, { columns: 80, rows: 30 }]);
+        const control = await openAt(screen, START, setup);
+        expect(rowsDiffering(app.screen(), control.screen())).toBe('none');
+        if (screen === 'scrollback') expectNothingOutsideSpans(app.bytes(), from);
+      });
+    }
+  }
+
+  it('a width shrink followed at once by Esc in fullscreen mode leaves the chat as a session started at that size shows it', async () => {
+    const app = await openAt('fullscreen', START, 'list');
+    await app.resize(60, 30);
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    const control = await withChat(freshPlace(), 'fullscreen', undefined, { columns: 60, rows: 30 });
+    expect(rowsDiffering(app.screen(), control.screen())).toBe('none');
+  });
+
+  it('a width shrink followed at once by Esc in scrollback mode leaves no settings row in the terminal and the chat rows each once', async () => {
+    const app = await openAt('scrollback', START, 'list');
+    const from = app.bytes().length;
+    await app.resize(60, 30);
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    const buffer = app.everyLine();
+    expect(buffer.filter((line) => [TITLE_ROW, SETTINGS_ROW, 'Search settings', 'Output style', '↑/↓ to move'].some((text) => line.includes(text)))).toEqual([]);
+    expect([QUESTION, ANSWER].map((text) => buffer.filter((line) => line.includes(text)).length)).toEqual([1, 1]);
+    expectNothingOutsideSpans(app.bytes(), from);
+  });
+
+  it('a width shrink while the terminal is lent writes nothing, leaves no error note, and after the return shows the settings screen as a session started at that size', async () => {
+    const app = await openAt('scrollback', START, 'list');
+    const from = app.bytes().length;
+    const lent = app.lend('');
+    await app.resize(60, 30);
+    await app.settled();
+    expect(lent.writtenWhileLent()).toBe('');
+    await lent.giveBack();
+    await app.type('', settingsDrawn, 'the settings screen is drawn again');
+    await app.settled();
+    const control = await openAt('scrollback', { columns: 60, rows: 30 }, 'list');
+    expect(rowsDiffering(app.screen(), control.screen())).toBe('none');
+    expectNothingOutsideSpans(app.bytes(), from);
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    expect(app.everyLine().filter((line) => /error|failed/i.test(line))).toEqual([]);
   });
 });
