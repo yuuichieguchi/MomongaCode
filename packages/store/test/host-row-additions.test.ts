@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COMPACT_PIN_KEY } from '@momonga/protocol';
 import type { Claim, HostRow, RuntimeStore } from '@momonga/store';
 import { enqueue, harness, mustClaim, newSession, openStoreAt } from './helpers.ts';
-import { attach, endRow, row } from './client-fixtures.ts';
+import { attach, closeEveryExpired, endRow, row } from './client-fixtures.ts';
 
 const ITEM = { timeout: 30, hosts: ['api.example.com'], keepEnv: ['SURFACE_ID'] } as const;
 
@@ -54,7 +54,7 @@ describe('§5.2 a row carries its item as selected at its event', () => {
     expect(read).not.toHaveProperty('keepEnv');
   });
 
-  it('carries them on rows written by attach, detach, closeExpired and reach', async () => {
+  it('carries them on rows written by attach, detach, closeExpiredOne and reach', async () => {
     const { store, clock } = harness();
     const session = newSession(store);
     const attached = store.clients.attach({ sessionId: session.id, kind: 'tui', source: 'startup', follows: true, values: {}, pid: 1, startedAt: '2026-11-28T11:34:59.845Z' }, { rows: [row({ kind: 'event', event: 'SessionStart', ...ITEM })] });
@@ -66,7 +66,7 @@ describe('§5.2 a row carries its item as selected at its event', () => {
     const b = attach(store, session.id);
     store.clients.streamEnded(b.clientId, 'holder');
     clock.advance(200_000);
-    store.clients.closeExpired(120_000, (record) => [{ ...endRow(record.clientId, 'other'), ...ITEM, timeout: 7 }]);
+    closeEveryExpired(store, 120_000, (record) => [{ ...endRow(record.clientId, 'other'), ...ITEM, timeout: 7 }]);
     expect(store.hookHost.rowsOf(session.id).filter((candidate) => candidate.clientId === b.clientId).map((candidate) => candidate.timeout)).toEqual([7]);
     await enqueue(store, session.id);
     const claim = mustClaim(store, 'w1');

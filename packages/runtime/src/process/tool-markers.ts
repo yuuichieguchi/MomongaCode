@@ -80,7 +80,10 @@ export const reapToolMarkers = async ({
         await settle.remove();
         return undefined;
       }
-      if (state !== 'held') return undefined;
+      if (state !== 'held') {
+        unreaped.push(marker);
+        return undefined;
+      }
       const keyed = IDEMPOTENCY_KEY.test(name);
       const lookup = keyed ? store.idempotency.get(name) : undefined;
       let pgid: number | undefined;
@@ -100,7 +103,10 @@ export const reapToolMarkers = async ({
     const plans = (await Promise.all(unsettled.map(planOf))).filter((plan): plan is Plan => plan !== undefined);
 
     const reapPlan = async ({ marker, mode, pgid }: Plan): Promise<boolean> => {
-      if ((await claimRetry(marker, event, { signal })) !== 'claimed') return false;
+      if ((await claimRetry(marker, event, { signal })) !== 'claimed') {
+        unreaped.push(marker);
+        return false;
+      }
       const { removed } = await reap({
         marker,
         ...(pgid === undefined ? {} : { pgid }),

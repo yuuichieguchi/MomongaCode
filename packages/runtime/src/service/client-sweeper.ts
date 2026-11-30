@@ -1,6 +1,6 @@
 import type { HooksSettings } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
-import { eventShellOf, hostRowsOf } from './host-rows.ts';
+import { reportUnreadAfterClose, rowsOfEnding, sessionEndRowsOf } from './host-rows.ts';
 import type { ShellFolderOf } from './host-rows.ts';
 import type { ServiceTimers } from './timers.ts';
 
@@ -15,30 +15,19 @@ export type ClientSweeperOptions = {
   onError: (error: unknown) => void;
 };
 
-class SettingsNotRead extends Error {
-  readonly sessionId: string;
-
-  constructor(sessionId: string) {
-    super(`the hook settings of session ${sessionId} were not read before the sweep`);
-    this.sessionId = sessionId;
-  }
-}
-
-export const closeExpiredClients = async (options: Pick<ClientSweeperOptions, 'store' | 'clientReadyBoundMs' | 'hooksOf' | 'shellFolderOf'>): Promise<string[]> => {
-  const settings = new Map<string, HooksSettings>();
-  for (;;) {
+export const closeExpiredClients = async (options: Pick<ClientSweeperOptions, 'store' | 'clientReadyBoundMs' | 'hooksOf' | 'shellFolderOf' | 'onError'>): Promise<string[]> => {
+  const closed: string[] = [];
+  for (const record of options.store.clients.expired(options.clientReadyBoundMs)) {
     try {
-      return options.store.clients.closeExpired(options.clientReadyBoundMs, (record) => {
-        if (record.sessionId === null) return [];
-        const hooks = settings.get(record.sessionId);
-        if (hooks === undefined) throw new SettingsNotRead(record.sessionId);
-        return hostRowsOf(hooks, 'SessionEnd', { reason: 'other' }, { runId: null, clientId: record.clientId, ...eventShellOf(options.store, options.shellFolderOf, record.sessionId) });
-      });
+      const ending = await sessionEndRowsOf(options, record.sessionId, record.clientId, 'other');
+      const closedNow = options.store.clients.closeExpiredOne(record.clientId, options.clientReadyBoundMs, rowsOfEnding(ending));
+      reportUnreadAfterClose(ending, closedNow, options.onError);
+      if (closedNow) closed.push(record.clientId);
     } catch (error) {
-      if (!(error instanceof SettingsNotRead)) throw error;
-      settings.set(error.sessionId, await options.hooksOf(error.sessionId));
+      options.onError(error);
     }
   }
+  return closed;
 };
 
 export const startClientSweeper = (options: ClientSweeperOptions): { close(): Promise<void> } => {
@@ -50,6 +39,10 @@ export const startClientSweeper = (options: ClientSweeperOptions): { close(): Pr
   const sweepOnce = async (): Promise<void> => {
     try {
       await closeExpiredClients(options);
+    } catch (error) {
+      onError(error);
+    }
+    try {
       await options.hookWork();
     } catch (error) {
       onError(error);

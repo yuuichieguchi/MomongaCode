@@ -30,12 +30,16 @@ export type EventStreamOptions = {
   timers: ServiceTimers;
   keepAliveMs: number;
   signals: readonly AbortSignal[];
+  holderSignals?: readonly AbortSignal[];
   finalFrame?: () => Uint8Array | undefined;
   stopping: StreamNotice;
   onError: (error: unknown) => void;
   opening?: Uint8Array;
-  onClosed?: () => void;
+  onHolderEnded?: () => void;
+  onClosed?: (ending: StreamEnding) => void;
 };
+
+export type StreamEnding = { holderEnded: boolean };
 
 type Outcome = 'wake' | 'keepalive' | 'closed';
 
@@ -53,6 +57,14 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
   let keepAliveArmed = false;
   let settleWait: ((outcome: Outcome) => void) | undefined;
   let opening = options.opening;
+  let holderEnded = false;
+  const holderSignals = options.holderSignals ?? [];
+
+  const endByHolder = (): void => {
+    if (holderEnded) return;
+    holderEnded = true;
+    options.onHolderEnded?.();
+  };
 
   const unsubscribe = options.watch(() => {
     wakeRequested = true;
@@ -62,12 +74,20 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
   let stoppingDue = options.stopping.signal.aborted;
   const onStopping = (): void => {
     stoppingDue = true;
+    endByHolder();
     settleWait?.('wake');
   };
-  if (!stoppingDue) options.stopping.signal.addEventListener('abort', onStopping, { once: true });
+  if (stoppingDue) endByHolder();
+  else options.stopping.signal.addEventListener('abort', onStopping, { once: true });
 
   const onAbort = (): void => {
     aborted = true;
+    settleWait?.('closed');
+  };
+
+  const onHolderAbort = (): void => {
+    aborted = true;
+    endByHolder();
     settleWait?.('closed');
   };
 
@@ -93,14 +113,22 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
     disarmKeepAlive();
     unsubscribe();
     for (const signal of options.signals) signal.removeEventListener('abort', onAbort);
+    for (const signal of holderSignals) signal.removeEventListener('abort', onHolderAbort);
     options.stopping.signal.removeEventListener('abort', onStopping);
     settleWait?.('closed');
-    options.onClosed?.();
+    options.onClosed?.({ holderEnded });
   };
 
   for (const signal of options.signals) {
     if (signal.aborted) aborted = true;
     else signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  for (const signal of holderSignals) {
+    if (signal.aborted) {
+      aborted = true;
+      endByHolder();
+    } else signal.addEventListener('abort', onHolderAbort, { once: true });
   }
 
   const nextPage = (): Page => {

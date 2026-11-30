@@ -465,6 +465,8 @@ Inside a child run `session_id` is the session of the root run, with `agent_id` 
 | A path that opens no client (a bench, an eval, an issue watch, a Run API caller) | `SessionStart` with `startup` at the first run; no `SessionEnd` |
 | A subagent or a compaction | none |
 
+The one exception to a `SessionEnd` for a closed record: when the hook settings of the session cannot be read at the moment its record closes, the record is closed all the same, no `SessionEnd` hook runs for it, also not later, and the error is in the runtime log.
+
 The additional context, plain stdout, a halt and the records of a `SessionStart` hook that ran when a client opened the session wait on the session and go into the first root run that starts, as the `[SessionStart hook context]` message, or ending that run `FAILED` for a halt. That run waits for a `SessionStart` hook of an earlier open that has not ended; the wait is bounded by that hook's `timeout` and by the run's own deadline.
 
 ##### `async` and `asyncRewake`

@@ -1465,6 +1465,12 @@ const RECONCILED_CALL_IDS = `
 UPDATE events SET call_id = json_extract(payload_json, '$.callId') WHERE type = 'tool.reconciled' AND call_id IS NULL;
 `;
 
+const GENERATION_STARTS = `
+CREATE TABLE generation_starts (
+  generation INTEGER PRIMARY KEY
+);
+`;
+
 const EVENT_IDS = `
 CREATE TABLE event_id_series (
   series TEXT PRIMARY KEY CHECK (series = 'event'),
@@ -1857,5 +1863,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 63,
     name: 'keep the third series of the home, the event ids, in its own table, and give the hook rows and the run-end occurrences the event id of their firing; a row or occurrence written before keeps NULL and is run with no event id',
     sql: EVENT_IDS,
+  },
+  {
+    version: 64,
+    name: 'record the generations whose start was handled, so that a later process of a generation already started is not taken for a daemon start and drops no waiting async hook',
+    sql: GENERATION_STARTS,
   },
 ];

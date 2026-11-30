@@ -59,7 +59,6 @@ describe('§6.5 the migration of event ids', () => {
   it('is migration 63, after the last migration of main, which stays as it is', () => {
     expect(migrationOf(MAIN_LAST_MIGRATION)).toBeDefined();
     expect(migrationOf(EVENT_ID_MIGRATION)).toBeDefined();
-    expect(MIGRATIONS.at(-1)?.version).toBe(EVENT_ID_MIGRATION);
   });
 
   it('has only additive forms', () => {

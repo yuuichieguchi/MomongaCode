@@ -38,6 +38,7 @@ import type { ServiceTimers } from './timers.ts';
 import type { ReportRouteDeps } from './report-routes.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { SessionMessagingService } from './session-messaging.ts';
+import { reportOutsideLifetimeEnd } from './lifetime-report.ts';
 
 export { SWEEP_INTERVAL_MS };
 
@@ -105,6 +106,7 @@ export type RunServiceOptions = {
   onRequestEnd?: () => void;
   onError?: (error: unknown) => void;
   onFatal?: (error: Error) => void;
+  lifetime: AbortSignal;
   hooks: (session: Session) => Promise<HooksSettings>;
   clientReadyBoundMs: number;
   generationIsLive: (generation: number) => Promise<boolean>;
@@ -172,10 +174,10 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   const timers = options.timers ?? systemTimers;
   const onError = options.onError ?? reportToStderr;
   const { onFatal } = options;
-  const report = (error: unknown): void => {
+  const report = reportOutsideLifetimeEnd(options.lifetime, (error) => {
     if (onFatal !== undefined && isFatalStoreError(error)) onFatal(asError(error));
     else onError(error);
-  };
+  });
   const closeController = new AbortController();
   const userCommands = createSessionSlots();
   const suggestions = createSessionSlots();

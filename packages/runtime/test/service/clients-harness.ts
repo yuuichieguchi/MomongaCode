@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from 'vitest';
-import { BUSY_WAIT_LIMIT_MS, createUdsClient, fixedSocket, nodeFileSystem, nodeFileSystemSync, systemRandom } from '@momonga/foundation';
+import { BUSY_WAIT_LIMIT_MS, settledOrAborted, createUdsClient, fixedSocket, nodeFileSystem, nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import type { GenerationRole } from '@momonga/foundation';
 import type { HooksSettings } from '@momonga/protocol';
 import { openRuntimeStore } from '@momonga/store';
@@ -79,6 +79,10 @@ export type ClientsEnvOptions = {
   hooks?: HooksSettings;
   goneGenerations?: readonly number[];
   notLiveGenerations?: readonly number[];
+  lifetime?: AbortSignal;
+  held?: readonly ('generations' | 'reap')[];
+  generationsFailure?: Error;
+  reapFailure?: Error;
   endOnStop?: boolean;
   shellFolderOf?: (sessionId: string) => string;
   sweepIntervalMs?: number;
@@ -112,22 +116,47 @@ export const startClientsService = async (options: ClientsEnvOptions = {}) => {
   const errors: unknown[] = [];
   const role = mutableRole(options.role ?? 'serving');
   const hooks: { value: HooksSettings } = { value: options.hooks ?? {} };
+  const hooksFailures = new Map<string, Error>();
+  const hooksHeld = new Set<string>();
+  const hooksWaiting: string[] = [];
   const gone = new Set<number>(options.goneGenerations ?? []);
   const hostLog: string[] = [];
   const runner = fakeRunner(hostLog, options.endOnStop === undefined ? {} : { endOnStop: options.endOnStop });
   const reaped: number[] = [];
   const notLive: number[] = [...(options.notLiveGenerations ?? [])];
+  const lifetime = options.lifetime ?? new AbortController().signal;
+  const held = new Set(options.held ?? []);
+  const waiting: string[] = [];
+  const heldOnLifetime = <T>(name: string): Promise<T> => {
+    waiting.push(name);
+    return settledOrAborted(new Promise<T>(() => {}), lifetime);
+  };
   const service = await launchService({
     ...serviceOptions({ store, clock, home: layout.home, socketPath: layout.socketPath, ports, notifier, errors }, { timers, role: role.port, keepAliveMs: KEEP_ALIVE_MS, sweepIntervalMs: options.sweepIntervalMs ?? SWEEP_MS }),
-    hooks: async (_session: Session) => hooks.value,
+    hooks: async (session: Session) => {
+      const failure = hooksFailures.get(session.id);
+      if (failure !== undefined) throw failure;
+      if (hooksHeld.has(session.id)) {
+        hooksWaiting.push(session.id);
+        return settledOrAborted(new Promise<HooksSettings>(() => {}), lifetime);
+      }
+      return hooks.value;
+    },
+    lifetime,
     clientReadyBoundMs: READY_BOUND_MS,
     generationIsLive: async (generation: number) => !gone.has(generation),
     hookCommands: {
       toolEnvironmentOf: async () => TOOL_ENVIRONMENT,
       shellFolderOf: options.shellFolderOf ?? shellFolderOfSession(store),
       runCommand: runner.runCommand,
-      notLiveGenerations: async () => notLive,
-      reapGeneration: async (generation: number) => {
+      notLiveGenerations: async (): Promise<readonly number[]> => {
+        if (options.generationsFailure !== undefined) throw options.generationsFailure;
+        if (held.has('generations')) return heldOnLifetime('generations');
+        return notLive;
+      },
+      reapGeneration: async (generation: number): Promise<void> => {
+        if (options.reapFailure !== undefined) throw options.reapFailure;
+        if (held.has('reap')) return heldOnLifetime(`reap ${generation}`);
         reaped.push(generation);
       },
     },
@@ -220,7 +249,7 @@ export const startClientsService = async (options: ClientsEnvOptions = {}) => {
 
   const waitForState = (clientId: string, state: string, description: string): Promise<void> => pollFor(() => stateOf(clientId) === state, 5000, description);
 
-  return { runner, reaped, notLive, layout, dbPath, clock, timers, notifier, store, ports, errors, role, hooks, gone, service, client, closeService, http, as, createSession, openClient, attached, detach, announceMove, stateOf, rowsOf, sweep, waitForState };
+  return { runner, reaped, notLive, layout, dbPath, clock, timers, notifier, store, ports, errors, role, hooks, hooksFailures, hooksHeld, hooksWaiting, waiting, gone, service, client, closeService, http, as, createSession, openClient, attached, detach, announceMove, stateOf, rowsOf, sweep, waitForState };
 };
 
 export type ClientsEnv = Awaited<ReturnType<typeof startClientsService>>;

@@ -1,5 +1,6 @@
+import { ConfigError } from '@momonga/config';
 import { HOOK_MATCH_TARGETS } from '@momonga/protocol';
-import type { HookEvent, HookRunMode, HooksSettings } from '@momonga/protocol';
+import type { HookEvent, HookRunMode, HooksSettings, SessionEndReason } from '@momonga/protocol';
 import type { HostRowInput, HostRowKind, RuntimeStore } from '@momonga/store';
 import { hookRunModeOf, selectHookCommands } from '@momonga/tools';
 
@@ -38,3 +39,21 @@ export const hostRowsOf = (hooks: HooksSettings, event: HookEvent, payload: Reco
     ...(command.hosts === undefined ? {} : { hosts: command.hosts }),
     ...(command.keepEnv === undefined ? {} : { keepEnv: command.keepEnv }),
   }));
+
+export type SessionEndSource = { store: Pick<RuntimeStore, 'getSession'>; hooksOf(sessionId: string): Promise<HooksSettings>; shellFolderOf: ShellFolderOf };
+
+export const sessionEndRowsOf = async (source: SessionEndSource, sessionId: string | null, clientId: string, reason: SessionEndReason): Promise<HostRowInput[] | ConfigError> => {
+  if (sessionId === null) return [];
+  const hooks = await source.hooksOf(sessionId).catch((error: unknown) => {
+    if (error instanceof ConfigError) return error;
+    throw error;
+  });
+  if (hooks instanceof ConfigError) return hooks;
+  return hostRowsOf(hooks, 'SessionEnd', { reason }, { runId: null, clientId, ...eventShellOf(source.store, source.shellFolderOf, sessionId) });
+};
+
+export const rowsOfEnding = (ending: HostRowInput[] | ConfigError): HostRowInput[] => (ending instanceof ConfigError ? [] : ending);
+
+export const reportUnreadAfterClose = (ending: HostRowInput[] | ConfigError, closed: boolean, onError: (error: unknown) => void): void => {
+  if (closed && ending instanceof ConfigError) onError(ending);
+};
