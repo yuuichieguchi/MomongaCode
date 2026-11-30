@@ -1,13 +1,21 @@
 import fs from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runView } from '../fake-backend.ts';
 import type { FakeBackend } from '../fake-backend.ts';
-import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
+import { FRAME_BOUND_MS, KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { frame as runFrame } from '../tui-harness.tsx';
+import { pollUntil } from '@momonga/testkit';
+import { createTerminalScreen } from '@momonga/testkit/terminal-screen';
+import type { TerminalScreen } from '@momonga/testkit/terminal-screen';
+import { KEPT_DRAFT_LABEL } from '../../src/tui/screen/input-box.tsx';
+import type { TuiMovePort, TuiSurface } from '../../src/tui/handover.ts';
+import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
+import { startOnModedTerminal } from './terminal-app.tsx';
+import type { ModedTerminalApp } from './terminal-app.tsx';
 import { hold, inputLineOf } from './keys-shown-screen.tsx';
-import type { AtRealTiming } from './keys-shown-screen.tsx';
+import type { AtRealTiming, Held } from './keys-shown-screen.tsx';
 import { freshPlace, localFileOf, stored, writeSettings } from './settings-harness.tsx';
-import { ADVANCED_LABELS, CHAT_FOOTER, LIST_HINT, TITLE_ROW, begin, chatShown, isSelected, linesOf, listedLabels, openSettings, rowShows, rowValueOf, settingsOpen, toLast } from './settings-screen-harness.tsx';
+import { ADVANCED_LABELS, CHAT_FOOTER, LIST_HINT, TITLE_ROW, begin, chatShown, isSelected, linesOf, listedLabels, openSettings, realTuiPort, rowShows, rowValueOf, settingsOpen, toLast } from './settings-screen-harness.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
@@ -33,6 +41,102 @@ const working = async (driver: AtRealTiming): Promise<void> => {
   await driver.submit('the long task');
   await driver.until(() => driver.backend.started.length === 1, 'the run started');
   await driver.settled();
+};
+
+const ALT_ENTER = `${ESC}[?1049h`;
+const ALT_LEAVE = `${ESC}[?1049l`;
+const MOUSE_ENTER = `${ESC}[?1000;1002;1003;1006h`;
+const KITTY_ESCAPE = `${ESC}[27u`;
+const QUESTION = 'what is the answer';
+const ANSWER = 'The answer is forty-two.';
+const SETTINGS_ROW = 'Automatic updates';
+
+const onTerminal = (shown: readonly string[], text: string): boolean => shown.some((line) => line.includes(text));
+const closedOnTerminal = (shown: readonly string[]): boolean => !onTerminal(shown, TITLE_ROW) && onTerminal(shown, CHAT_FOOTER);
+const selectedOnTerminal = (label: string) => (shown: readonly string[]): boolean => shown.some((line) => line.replace(/^[│\s]*/, '').startsWith(`› ${label}`));
+
+const withChat = async (place: ReturnType<typeof freshPlace>, screen: 'scrollback' | 'fullscreen', tuiSettings?: TuiSettingsPort): Promise<ModedTerminalApp> => {
+  const app = await startOnModedTerminal({ columns: 100, rows: 30, screen }, { settingsPlace: { home: place.home, projectDir: place.project } }, tuiSettings === undefined ? undefined : { tuiSettings });
+  onTestFinished(() => app.close());
+  await app.settled();
+  await app.type(QUESTION, (shown) => onTerminal(shown, QUESTION), 'the question is typed');
+  await app.type(KEYS.enter, () => true, 'the question is sent');
+  await pollUntil(async () => app.backend.followed.length === 1, { description: 'the run is followed', boundMs: FRAME_BOUND_MS });
+  app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: ANSWER }));
+  app.backend.finish(runView());
+  await app.type('', (shown) => onTerminal(shown, ANSWER), 'the answer is shown');
+  await app.settled();
+  return app;
+};
+
+const openOnTerminal = async (app: ModedTerminalApp, quiet = true): Promise<void> => {
+  await app.type('/config', (shown) => onTerminal(shown, '/config'), 'the command is typed');
+  await app.type(KEYS.enter, (shown) => onTerminal(shown, TITLE_ROW) && onTerminal(shown, LIST_HINT), 'the settings screen opened');
+  if (quiet) await app.settled();
+};
+
+const expectAltBeforeSettings = (written: string): void => {
+  const settingsAt = written.indexOf(SETTINGS_ROW);
+  expect(settingsAt).toBeGreaterThanOrEqual(0);
+  const enterAt = written.indexOf(ALT_ENTER);
+  expect(enterAt).toBeGreaterThanOrEqual(0);
+  expect(enterAt).toBeLessThan(settingsAt);
+};
+
+const expectRestored = (app: ModedTerminalApp, from: number, before: readonly string[], lines: number): void => {
+  const written = app.bytes().slice(from);
+  const leaveAt = written.lastIndexOf(ALT_LEAVE);
+  expect(leaveAt).toBeGreaterThan(written.lastIndexOf(SETTINGS_ROW));
+  expect(app.screen()).toEqual(before);
+  expect(app.everyLine().filter((line) => line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT))).toEqual([]);
+  expect(app.everyLine().length).toBe(lines);
+};
+
+const HOME_CURSOR = `${ESC}[H`;
+
+const replay = async (bytes: string): Promise<TerminalScreen> => {
+  const screen = createTerminalScreen({ columns: 100, rows: 30 });
+  await screen.write(bytes);
+  return screen;
+};
+
+const indexesOf = (text: string, part: string, from: number): number[] => {
+  const found: number[] = [];
+  for (let at = text.indexOf(part, from); at >= 0; at = text.indexOf(part, at + 1)) found.push(at);
+  return found;
+};
+
+const isLiveOrSettingsRow = (line: string): boolean => line.startsWith('│ >') || line.includes('/config') || line.includes(CHAT_FOOTER) || line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT);
+
+const expectSwitchesInOrder = async (bytes: string, from: number): Promise<void> => {
+  const enters = indexesOf(bytes, ALT_ENTER, from);
+  const leaves = indexesOf(bytes, ALT_LEAVE, from);
+  expect(enters.length).toBeGreaterThan(0);
+  expect(leaves.length).toBe(enters.length);
+  for (const enterAt of enters) {
+    const shown = await replay(bytes.slice(0, enterAt));
+    const lines = shown.everyLine();
+    shown.dispose();
+    expect(lines.filter(isLiveOrSettingsRow)).toEqual([]);
+  }
+  for (const leaveAt of leaves) {
+    const nextEnter = enters.find((at) => at > leaveAt) ?? bytes.length;
+    const after = bytes.slice(leaveAt, nextEnter);
+    expect([TITLE_ROW, SETTINGS_ROW, LIST_HINT, HOME_CURSOR].filter((text) => after.includes(text))).toEqual([]);
+  }
+};
+
+const keptBehindSave = async (place: ReturnType<typeof freshPlace>): Promise<AtRealTiming & { saving: Held }> => {
+  const driver = await begin(place);
+  await working(driver);
+  await openSettings(driver);
+  await toLast(driver, 'Automatic updates');
+  ask(driver.backend);
+  await driver.pause(100);
+  const saving = hold(driver.backend, 'editSettings');
+  driver.app.stdin.write(KEYS.right);
+  await driver.until(() => saving.calls() === 1, 'the step save started');
+  return { ...driver, saving };
 };
 
 const rowAt = (frame: string, label: string): number => frame.split('\n').findIndex((line) => line.includes(label));
@@ -111,6 +215,259 @@ describe('scrollback mode (cases 36 and 37)', () => {
     driver.app.unmount();
   });
 
+  it('R1.1: opening /config in scrollback mode enters the alternate screen before any settings row is written, and closing leaves it and shows the terminal row for row as it was, three times over', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const before = app.screen();
+    const lines = app.everyLine().length;
+    expect(before.some((line) => line.includes(ANSWER))).toBe(true);
+    for (let round = 0; round < 3; round += 1) {
+      const from = app.bytes().length;
+      await openOnTerminal(app);
+      expectAltBeforeSettings(app.bytes().slice(from));
+      await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+      await app.settled();
+      expectRestored(app, from, before, lines);
+    }
+  });
+
+  it('R1.1: closing /config in scrollback mode after a number row\'s input box was opened and closed shows the terminal as it was', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const before = app.screen();
+    const lines = app.everyLine().length;
+    const from = app.bytes().length;
+    await openOnTerminal(app);
+    await app.type(KEYS.up, (shown) => shown.some((line) => line.includes('←/→ to switch tabs')), 'the tabs are focused');
+    await app.type(KEYS.right, (shown) => shown.some((line) => line.includes('Open the settings file')), 'the Advanced tab is shown');
+    await app.type(KEYS.down, selectedOnTerminal('Open the settings file'), 'the first row is selected');
+    await app.type(KEYS.down.repeat(ADVANCED_LABELS.indexOf('Forget after (days)')), selectedOnTerminal('Forget after (days)'), 'the number row is selected');
+    await app.type(KEYS.enter, (shown) => shown.some((line) => line.includes('a whole number from 1')), 'the input box opened');
+    await app.type(KITTY_ESCAPE, (shown) => !shown.some((line) => line.includes('a whole number from 1')) && shown.some((line) => line.includes(LIST_HINT)), 'the input box closed');
+    await app.settled();
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    expectAltBeforeSettings(app.bytes().slice(from));
+    expectRestored(app, from, before, lines);
+  });
+
+  it('R1.1: closing /config in scrollback mode by an Esc kept behind a save shows the terminal as it was', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const before = app.screen();
+    const lines = app.everyLine().length;
+    const from = app.bytes().length;
+    await openOnTerminal(app);
+    await app.type(KEYS.end, selectedOnTerminal('Automatic updates'), 'the last row is selected');
+    await app.settled();
+    const saving = hold(app.backend, 'editSettings');
+    await app.type(KEYS.right, () => true, 'the step is pressed');
+    await pollUntil(async () => saving.calls() === 1, { description: 'the step save started', boundMs: FRAME_BOUND_MS });
+    await app.type(KITTY_ESCAPE, () => true, 'the Esc is pressed');
+    saving.release();
+    await app.type('', closedOnTerminal, 'the kept Esc closed the settings screen');
+    await app.settled();
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
+    expectAltBeforeSettings(app.bytes().slice(from));
+    expectRestored(app, from, before, lines);
+  });
+
+  it('R1.1: screen-reader display, which runs in scrollback mode, shows the terminal as it was when /config closes', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { tui: { screenReader: true } });
+    const app = await withChat(place, 'scrollback', await realTuiPort(place));
+    const before = app.screen();
+    const lines = app.everyLine().length;
+    const from = app.bytes().length;
+    await openOnTerminal(app);
+    expectAltBeforeSettings(app.bytes().slice(from));
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    expectRestored(app, from, before, lines);
+  });
+
+  it('R1.1, case 38: a run\'s rows that settle while /config is open in scrollback mode are in the normal screen after it closes, each once and in order, under the rows shown before', async () => {
+    const place = freshPlace();
+    const app = await startOnModedTerminal({ columns: 100, rows: 30, screen: 'scrollback' }, { settingsPlace: { home: place.home, projectDir: place.project } });
+    onTestFinished(() => app.close());
+    await app.settled();
+    await app.type(QUESTION, (shown) => onTerminal(shown, QUESTION), 'the question is typed');
+    await app.type(KEYS.enter, () => true, 'the question is sent');
+    await pollUntil(async () => app.backend.followed.length === 1, { description: 'the run is followed', boundMs: FRAME_BOUND_MS });
+    const parts = ['first part of the answer', 'second part of the answer', 'third part of the answer'];
+    app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: parts[0] }));
+    await app.type('', (shown) => onTerminal(shown, parts[0] ?? ''), 'the first part is shown');
+    const from = app.bytes().length;
+    await openOnTerminal(app, false);
+    app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: parts[1] }));
+    await app.type('', () => true, 'the second part was given');
+    app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm3', text: parts[2] }));
+    app.backend.finish(runView());
+    await app.settled();
+    await app.type(KITTY_ESCAPE, (shown) => closedOnTerminal(shown) && onTerminal(shown, parts[2] ?? ''), 'the settings screen closed');
+    await app.settled();
+    const written = app.bytes().slice(from);
+    const enterAt = written.indexOf(ALT_ENTER);
+    const leaveAt = written.lastIndexOf(ALT_LEAVE);
+    expect(enterAt).toBeGreaterThanOrEqual(0);
+    expect(leaveAt).toBeGreaterThan(enterAt);
+    for (const part of parts.slice(1)) {
+      const between = written.slice(enterAt, leaveAt);
+      expect(between.includes(part)).toBe(false);
+      expect(written.indexOf(part, leaveAt)).toBeGreaterThan(leaveAt);
+    }
+    const buffer = app.everyLine();
+    const rows = [QUESTION, ...parts].map((text) => buffer.flatMap((line, index) => (line.includes(text) ? [index] : [])));
+    expect(rows.map((found) => found.length)).toEqual([1, 1, 1, 1]);
+    const order = rows.map((found) => found[0] ?? -1);
+    expect([...order].sort((left, right) => left - right)).toEqual(order);
+    expect(buffer.filter((line) => line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT))).toEqual([]);
+    const after = buffer.slice((order.at(-1) ?? 0) + 1).find((line) => line.trim() !== '') ?? '';
+    expect(after).toMatch(/^\s*(╭|│ >|> |>$)/);
+  });
+
+  it('R1.1 at real timing: with no run, /config, Enter and Esc sent at once erase the live rows before the switch, write nothing of the settings screen after it, and leave the terminal as before', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const before = app.everyLine();
+    const beforeScreen = app.screen();
+    const from = app.bytes().length;
+    await app.type(`/config${KEYS.enter}`, (shown) => onTerminal(shown, TITLE_ROW) || app.bytes().slice(from).includes(ALT_ENTER), 'the settings screen is asked for');
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    const written = app.bytes();
+    await expectSwitchesInOrder(written, from);
+    const replayed = await replay(written);
+    expect(replayed.everyLine()).toEqual(before);
+    expect(replayed.text()).toEqual(beforeScreen);
+    replayed.dispose();
+  });
+
+  it('R1.1 at real timing: while a run streams parts back to back, /config with Enter at once and an Esc during the stream erase the live rows before each switch and write no settings row after the leave', async () => {
+    const place = freshPlace();
+    const app = await startOnModedTerminal({ columns: 100, rows: 30, screen: 'scrollback' }, { settingsPlace: { home: place.home, projectDir: place.project } });
+    onTestFinished(() => app.close());
+    await app.settled();
+    await app.type(QUESTION, (shown) => onTerminal(shown, QUESTION), 'the question is typed');
+    await app.type(KEYS.enter, () => true, 'the question is sent');
+    await pollUntil(async () => app.backend.followed.length === 1, { description: 'the run is followed', boundMs: FRAME_BOUND_MS });
+    const part = (index: number): string => `streamed part ${String(index).padStart(2, '0')}`;
+    let sent = 0;
+    const stream = async (count: number): Promise<void> => {
+      for (let index = 0; index < count; index += 1) {
+        app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: `m${sent}`, text: part(sent) }));
+        sent += 1;
+        await app.type('', () => true, 'a part was written');
+      }
+    };
+    await stream(3);
+    await app.type('', (shown) => onTerminal(shown, part(2)), 'the first parts are shown');
+    const from = app.bytes().length;
+    const opening = stream(20);
+    await app.type(`/config${KEYS.enter}`, () => true, 'the settings screen is asked for');
+    await opening;
+    await app.type('', (shown) => onTerminal(shown, TITLE_ROW), 'the settings screen opened');
+    const closing = stream(20);
+    await app.type(KITTY_ESCAPE, () => true, 'the Esc is pressed');
+    await closing;
+    app.backend.finish(runView());
+    await app.type('', (shown) => closedOnTerminal(shown) && onTerminal(shown, part(sent - 1)), 'the settings screen closed after the stream');
+    await app.settled();
+    await expectSwitchesInOrder(app.bytes(), from);
+    const buffer = app.everyLine();
+    const found = Array.from({ length: sent }, (_, index) => buffer.flatMap((line, at) => (line.includes(part(index)) ? [at] : [])));
+    expect(found.map((rows) => rows.length)).toEqual(Array.from({ length: sent }, () => 1));
+    const order = found.map((rows) => rows[0] ?? -1);
+    expect([...order].sort((left, right) => left - right)).toEqual(order);
+    expect(buffer.filter((line) => line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT))).toEqual([]);
+  });
+
+  const lentWhileOpen = async (foreign: readonly string[]) => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const before = app.everyLine();
+    const beforeScreen = app.screen();
+    await openOnTerminal(app);
+    const lent = app.lend(foreign.map((line) => `${line}\r\n`).join(''));
+    await app.settled();
+    const whileLent = lent.writtenWhileLent();
+    const back = app.bytes().length;
+    await lent.giveBack();
+    const redrawnScreen = await app.type('', (shown) => onTerminal(shown, TITLE_ROW) && onTerminal(shown, LIST_HINT), 'the settings screen is drawn again');
+    await app.settled();
+    const redrawn = app.bytes().slice(back);
+    const enabledAfterReturn = app.modes().at(-1) ?? [];
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    return { app, before, beforeScreen, whileLent, redrawn, redrawnScreen, enabledAfterReturn };
+  };
+
+  const expectLentAndBack = (given: Awaited<ReturnType<typeof lentWhileOpen>>): void => {
+    expect(given.whileLent).toBe('');
+    expect(given.enabledAfterReturn).toContain('alt-screen');
+    expect(onTerminal(given.redrawnScreen, TITLE_ROW)).toBe(true);
+    expect(given.redrawn.includes(ALT_LEAVE)).toBe(false);
+  };
+
+  const lentWithoutSettings = async (foreign: readonly string[]): Promise<ModedTerminalApp> => {
+    const app = await withChat(freshPlace(), 'scrollback');
+    const lent = app.lend(foreign.map((line) => `${line}\r\n`).join(''));
+    await app.settled();
+    await lent.giveBack();
+    await app.type('', closedOnTerminal, 'the chat is drawn again');
+    await app.settled();
+    return app;
+  };
+
+  const expectAsWithoutSettings = async (given: Awaited<ReturnType<typeof lentWhileOpen>>, foreign: readonly string[]): Promise<void> => {
+    const control = await lentWithoutSettings(foreign);
+    const after = given.app.everyLine();
+    expect(foreign.map((line) => control.everyLine().filter((shown) => shown.includes(line)).length)).toEqual(foreign.map(() => 1));
+    expect(foreign.map((line) => after.filter((shown) => shown.includes(line)).length)).toEqual(foreign.map(() => 1));
+    expect(after).toEqual(control.everyLine());
+    expect(given.app.screen()).toEqual(control.screen());
+  };
+
+  it('R1.1: when the terminal is lent to a program while /config is open in scrollback mode, the product writes nothing until it is back, then draws the settings screen again in the alternate screen, and Esc leaves the terminal as before', async () => {
+    const given = await lentWhileOpen([]);
+    expectLentAndBack(given);
+    expect(given.app.everyLine()).toEqual(given.before);
+    expect(given.app.screen()).toEqual(given.beforeScreen);
+  });
+
+  it('R1.1: lines a lent program printed in the normal screen while /config was open end up, after the close, exactly as the same lend leaves them with /config never opened', async () => {
+    const foreign = ['waiting for the editor', 'the editor closed'];
+    const given = await lentWhileOpen(foreign);
+    expectLentAndBack(given);
+    await expectAsWithoutSettings(given, foreign);
+  });
+
+  it('R1.1: in fullscreen mode opening and closing /config writes no alternate-screen enter or leave, the terminal staying in it', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'fullscreen');
+    const from = app.bytes().length;
+    const modesFrom = app.modes().length;
+    await openOnTerminal(app);
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    const written = app.bytes().slice(from);
+    expect(written.includes(ALT_ENTER)).toBe(false);
+    expect(written.includes(ALT_LEAVE)).toBe(false);
+    expect(app.modes().slice(modesFrom).every((enabled) => enabled.includes('alt-screen'))).toBe(true);
+  });
+
+  it('case 36: scrollback mode enters no mouse mode while /config is open', async () => {
+    const place = freshPlace();
+    const app = await withChat(place, 'scrollback');
+    const from = app.bytes().length;
+    const modesFrom = app.modes().length;
+    await openOnTerminal(app);
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    expect(app.bytes().slice(from).includes(MOUSE_ENTER)).toBe(false);
+    expect(app.modes().slice(modesFrom).some((enabled) => enabled.includes('mouse'))).toBe(false);
+  });
+
   it('takes no mouse click (case 36)', async () => {
     const place = freshPlace();
     const driver = await begin(place, { screen: { screen: 'scrollback', columns: 100, rows: 30 } });
@@ -123,6 +480,68 @@ describe('scrollback mode (cases 36 and 37)', () => {
     expect(isSelected('Output style')(driver.frameNow())).toBe(true);
     driver.app.unmount();
   });
+});
+
+describe('no update handover while the settings screen is open', () => {
+  const moving = () => {
+    const surfaces: TuiSurface[] = [];
+    const port: TuiMovePort = {
+      attach: (surface) => {
+        surfaces.push(surface);
+        return () => undefined;
+      },
+      check: () => undefined,
+      probe: () => undefined,
+    };
+    const surface = (): TuiSurface => {
+      const found = surfaces.at(-1);
+      if (found === undefined) throw new Error('the app attached no surface');
+      return found;
+    };
+    return { port, surface };
+  };
+
+  it('is not quiet in scrollback mode at any write from the Enter of /config until the alternate screen is left after Esc, and is quiet once the chat is drawn again', async () => {
+    const move = moving();
+    const place = freshPlace();
+    const recorded: { text: string; quiet: boolean }[] = [];
+    let recording = false;
+    const app = await startOnModedTerminal(
+      { columns: 100, rows: 30, screen: 'scrollback' },
+      { settingsPlace: { home: place.home, projectDir: place.project } },
+      { move: move.port, onWrite: (text) => void (recording && recorded.push({ text, quiet: move.surface().quiet('live') })) },
+    );
+    onTestFinished(() => app.close());
+    await app.settled();
+    expect(move.surface().quiet('live')).toBe(true);
+    await app.type('/config', (shown) => onTerminal(shown, '/config'), 'the command is typed');
+    await app.settled();
+    recording = true;
+    await app.type(KEYS.enter, (shown) => onTerminal(shown, TITLE_ROW) && onTerminal(shown, LIST_HINT), 'the settings screen opened');
+    await app.settled();
+    const escAt = recorded.length;
+    await app.type(KITTY_ESCAPE, closedOnTerminal, 'the settings screen closed');
+    await app.settled();
+    recording = false;
+    const leaveAt = recorded.findIndex((written, index) => index >= escAt && written.text.includes(ALT_LEAVE));
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(leaveAt).toBeGreaterThanOrEqual(0);
+    expect(recorded.slice(0, leaveAt).flatMap((written, index) => (written.quiet ? [index] : []))).toEqual([]);
+    expect(move.surface().quiet('live')).toBe(true);
+  });
+
+  for (const screen of ['fullscreen', 'scrollback'] as const) {
+    it(`is not quiet with /config open and nothing else on screen in ${screen} mode, and is quiet again after Esc`, async () => {
+      const move = moving();
+      const driver = await begin(freshPlace(), { extra: { move: move.port }, screen: { screen, columns: 100, rows: 30 } });
+      expect(move.surface().quiet('live')).toBe(true);
+      await openSettings(driver);
+      expect(move.surface().quiet('live')).toBe(false);
+      await driver.step(KEYS.escape, chatShown);
+      expect(move.surface().quiet('live')).toBe(true);
+      driver.app.unmount();
+    });
+  }
 });
 
 describe('while a run works (cases 38 to 41)', () => {
@@ -156,23 +575,86 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.app.unmount();
   });
 
-  it('gives a key kept behind a save to the waiting question after a kept Esc closes the screen (case 15, R4.3)', async () => {
+  it('R4.3, R4.2 "Closed, inputs still kept": a 1 kept behind a save and a kept Esc does not answer the waiting question, it goes to the chat draft, and a 1 pressed on the drawn question answers it', async () => {
     const place = freshPlace();
-    const driver = await begin(place);
-    await working(driver);
-    await openSettings(driver);
-    await toLast(driver, 'Automatic updates');
-    ask(driver.backend);
-    await driver.pause(100);
-    const saving = hold(driver.backend, 'editSettings');
-    driver.app.stdin.write(KEYS.right);
+    const driver = await keptBehindSave(place);
     driver.app.stdin.write(KEYS.escape);
     driver.app.stdin.write('1');
     await driver.pause(300);
     expect(approvals(driver.backend)).toEqual([]);
-    saving.release();
-    await driver.until(() => approvals(driver.backend).includes('approve:ap1:o1'), 'the kept key answered the question');
+    driver.saving.release();
+    await driver.until((frame) => frame.includes(`${KEPT_DRAFT_LABEL}1`) || approvals(driver.backend).length > 0, 'the kept inputs were handed over');
+    await driver.settled();
+    const shown = driver.frameNow();
+    expect(approvals(driver.backend)).toEqual([]);
+    expect(settingsOpen(shown)).toBe(false);
+    expect(shown).toContain(APPROVAL);
+    expect(shown).toContain(`${KEPT_DRAFT_LABEL}1`);
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
+    driver.app.stdin.write('1');
+    await driver.until(() => approvals(driver.backend).length > 0, 'the fresh 1 answered the question');
+    expect(approvals(driver.backend)).toEqual(['approve:ap1:o1']);
+    driver.app.unmount();
+  });
+
+  it('R4.3, R4.2 "Closed, inputs still kept": an Enter kept behind a save and a kept Esc does not answer the waiting question and puts nothing in the draft, and an Enter pressed on the drawn question answers it', async () => {
+    const place = freshPlace();
+    const driver = await keptBehindSave(place);
+    driver.app.stdin.write(KEYS.escape);
+    driver.app.stdin.write(KEYS.enter);
+    await driver.pause(300);
+    driver.saving.release();
+    await driver.until((frame) => (!settingsOpen(frame) && frame.includes(APPROVAL)) || approvals(driver.backend).length > 0, 'the screen closed');
+    await driver.settled();
+    await driver.pause(300);
+    const shown = driver.frameNow();
+    expect(approvals(driver.backend)).toEqual([]);
+    expect(shown).toContain(APPROVAL);
+    expect(shown).not.toContain(KEPT_DRAFT_LABEL);
+    driver.app.stdin.write(KEYS.enter);
+    await driver.until(() => approvals(driver.backend).length > 0, 'the fresh Enter answered the question');
+    expect(approvals(driver.backend)).toEqual(['approve:ap1:o1']);
+    driver.app.unmount();
+  });
+
+  it('R4.3, R4.2 "Closed, inputs still kept": a paste kept behind a save and a kept Esc goes to the chat draft and does not answer the waiting question', async () => {
+    const place = freshPlace();
+    const driver = await keptBehindSave(place);
+    driver.app.stdin.write(KEYS.escape);
+    driver.app.stdin.write(`${ESC}[200~yes${ESC}[201~`);
+    await driver.pause(300);
+    driver.saving.release();
+    await driver.until((frame) => (!settingsOpen(frame) && frame.includes(APPROVAL)) || approvals(driver.backend).length > 0, 'the screen closed');
+    await driver.settled();
+    await driver.pause(300);
+    const shown = driver.frameNow();
+    expect(approvals(driver.backend)).toEqual([]);
+    expect(shown).toContain(APPROVAL);
+    expect(linesOf(shown).map((line) => line.trim()).filter((line) => line.includes(KEPT_DRAFT_LABEL))).toEqual([`${KEPT_DRAFT_LABEL}yes`]);
+    driver.app.unmount();
+  });
+
+  it('R4.2 "unless a screen the product raised is showing": a 1 pressed on the drawn question answers it at once while typed characters kept behind a save are still being handed over', async () => {
+    const place = freshPlace();
+    const driver = await keptBehindSave(place);
+    const typed = 'abcdefghijkl';
+    driver.app.stdin.write(KEYS.escape);
+    for (const character of typed) driver.app.stdin.write(character);
+    await driver.pause(300);
+    const since = driver.mark();
+    driver.saving.release();
+    await driver.until((frame) => (!settingsOpen(frame) && frame.includes(APPROVAL)) || approvals(driver.backend).length > 0, 'the question is drawn');
+    driver.app.stdin.write('1');
+    await driver.until(() => approvals(driver.backend).length > 0, 'the fresh 1 answered the question');
+    const answeredAt = since().findIndex((frame) => !settingsOpen(frame) && !frame.includes(APPROVAL));
+    const beforeAnswer = answeredAt < 0 ? since() : since().slice(0, answeredAt);
+    expect(approvals(driver.backend)).toEqual(['approve:ap1:o1']);
+    expect(beforeAnswer.some((frame) => frame.includes(`${KEPT_DRAFT_LABEL}${typed}`))).toBe(false);
+    driver.backend.emit(runFrame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
+    await driver.untilShown((frame) => !frame.includes(APPROVAL));
+    await driver.settled();
+    await driver.pause(300);
+    expect(linesOf(driver.frameNow()).map((line) => line.trim()).filter((line) => line.includes(typed))).toEqual([`> ${typed}`]);
     driver.app.unmount();
   });
 
@@ -215,22 +697,21 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.app.unmount();
   });
 
-  it('R4.2, R4.3: a ↓ kept behind a held save stays kept while the usage-limit list is raised, and goes to that list once the save ends', async () => {
-    const place = freshPlace();
+  const limitRow = (frame: string): string => linesOf(frame).find((line) => /^\s*› /.test(line) && (line.includes('Manage usage') || line.includes('Dismiss') || /\d\./.test(line))) ?? '';
+
+  const raisedOverKept = async (place: ReturnType<typeof freshPlace>, kept: string): Promise<{ driver: AtRealTiming; saving: Held; before: string }> => {
     const driver = await begin(place);
     await working(driver);
     await openSettings(driver);
     await toLast(driver, 'Automatic updates');
     const saving = hold(driver.backend, 'editSettings');
     driver.app.stdin.write(KEYS.right);
-    await driver.pause(50);
-    expect(saving.calls()).toBe(1);
-    driver.app.stdin.write(KEYS.down);
+    await driver.until(() => saving.calls() === 1, 'the step save started');
+    driver.app.stdin.write(kept);
     await driver.pause(50);
     driver.backend.finish(USAGE_LIMIT);
     const raised = await driver.untilShown(LIMIT_LIST);
     await driver.settled();
-    const limitRow = (frame: string): string => linesOf(frame).find((line) => /^\s*› /.test(line) && (line.includes('Manage usage') || line.includes('Dismiss') || /\d\./.test(line))) ?? '';
     const before = limitRow(raised);
     expect(before).not.toBe('');
     await driver.pause(300);
@@ -238,14 +719,41 @@ describe('while a run works (cases 38 to 41)', () => {
     expect(limitRow(driver.frameNow())).toBe(before);
     expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
     expect(rowValueOf(driver.frameNow(), 'Automatic updates')).toBe('on');
+    return { driver, saving, before };
+  };
+
+  it('R4.3, R4.2 "A screen the product raised is showing": a ↓ kept behind a held save does not move the raised usage-limit list once the save ends, and a ↓ pressed then does', async () => {
+    const place = freshPlace();
+    const { driver, saving, before } = await raisedOverKept(place, KEYS.down);
     saving.release();
     await driver.until(() => fs.existsSync(place.userFile), 'the step save is written');
-    await driver.until((frame) => limitRow(frame) !== before, 'the kept ↓ reached the raised list');
-    const after = driver.frameNow();
+    await driver.settled();
+    await driver.pause(300);
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
-    expect(LIMIT_LIST(after)).toBe(true);
-    expect(limitRow(after)).not.toBe(before);
-    expect(limitRow(after)).not.toBe('');
+    expect(LIMIT_LIST(driver.frameNow())).toBe(true);
+    expect(limitRow(driver.frameNow())).toBe(before);
+    driver.app.stdin.write(KEYS.down);
+    const moved = await driver.until((frame) => limitRow(frame) !== before, 'the fresh ↓ moved the list');
+    expect(LIMIT_LIST(moved)).toBe(true);
+    expect(limitRow(moved)).not.toBe('');
+    driver.app.stdin.write('2');
+    await driver.untilShown((frame) => !LIMIT_LIST(frame) && settingsOpen(frame) && frame.includes(LIST_HINT));
+    await driver.settled();
+    expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
+    driver.app.unmount();
+  });
+
+  it('R4.3, R4.2 "A screen the product raised is showing": an Enter kept behind a held save does not answer the raised usage-limit list once the save ends', async () => {
+    const place = freshPlace();
+    const { driver, saving, before } = await raisedOverKept(place, KEYS.enter);
+    saving.release();
+    await driver.until(() => fs.existsSync(place.userFile), 'the step save is written');
+    await driver.settled();
+    await driver.pause(300);
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
+    expect(LIMIT_LIST(driver.frameNow())).toBe(true);
+    expect(limitRow(driver.frameNow())).toBe(before);
+    expect(driver.backend.openedUrls).toEqual([]);
     driver.app.unmount();
   });
 

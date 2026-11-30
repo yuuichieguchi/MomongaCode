@@ -17,6 +17,8 @@ Targets(v) ==
 
 BoundedSeq(S, n) == UNION {[1..k -> S] : k \in 0..n}
 
+KeyIn(s) == \E i \in 1..Len(s) : s[i] = "key"
+
 TypeOK ==
     /\ file \in Values
     /\ target \in {"none", "Plain", "Confirm"}
@@ -146,7 +148,7 @@ CloseScreen(rest) ==
     /\ queue' = <<>>
     /\ IF perm = "waiting"
           THEN /\ perm' = "shown"
-               /\ inputBox' = inputBox
+               /\ inputBox' = (inputBox \/ KeyIn(rest))
           ELSE /\ perm' = perm
                /\ inputBox' = (inputBox \/ rest # <<>>)
     /\ UNCHANGED <<file, target, busy, dialog, drawn, aside, chat, layered>>
@@ -381,6 +383,14 @@ AsideNeverHandedToLaterScreen ==
 
 KeptNotToUndrawn ==
     [][queue # <<>> /\ ~aside /\ queue' = Tail(queue) => dialog = "none" \/ drawn]_vars
+
+CloseNeverAnswers == open /\ ~open' => (perm = "waiting" => perm' = "shown") /\ (perm = "none" => perm' = "none")
+
+KeptNeverAnswers == [][CloseNeverAnswers]_vars
+
+CloseKeepsText == open /\ ~open' /\ queue # <<>> /\ KeyIn(Tail(queue)) => inputBox'
+
+KeptTextToDraft == [][CloseKeepsText]_vars
 
 EverySaveEnds == [](busy = "save" => <>(busy # "save"))
 

@@ -9,6 +9,7 @@ export type HistoryFeed = {
   next(source: ViewSource, settled: SettledAt): Row[];
   handed(): number;
   live(source: ViewSource, settled: SettledAt): Row[];
+  catchUp(): void;
 };
 
 export const createHistoryFeed = (printed = 0): HistoryFeed => {
@@ -59,6 +60,9 @@ export const createHistoryFeed = (printed = 0): HistoryFeed => {
         rows.push(...(partial?.index === index ? all.slice(partial.offset) : all));
       }
       return rows;
+    },
+    catchUp: () => {
+      caughtUp = false;
     },
   };
 };

@@ -39,7 +39,7 @@ export type SettingsScreenHost = {
   readonly screenReader: boolean;
   flow<T>(work: () => Promise<T>): Promise<T>;
   overlayKind(): Overlay['kind'] | undefined;
-  raisedOnTop(): boolean;
+  productPanel(): boolean;
   drawn(): boolean;
   handOver(input: KeptInput): void;
 };
@@ -199,11 +199,11 @@ export const useSettingsScreen = (host: SettingsScreenHost): SettingsScreenContr
 
   const mayHandOver = (): boolean => {
     const current = opened.current;
-    const { overlayKind, raisedOnTop, drawn } = hostRef.current;
+    const { overlayKind, productPanel, drawn } = hostRef.current;
     if (current !== undefined) {
       const { phase } = current;
       if (holdsInputs(phase)) return false;
-      if (phase.kind === 'opening' && !raisedOnTop()) {
+      if (phase.kind === 'opening' && !productPanel()) {
         const top = overlayKind();
         if (top === undefined || top === 'kept') return false;
       }
@@ -280,7 +280,7 @@ export const useSettingsScreen = (host: SettingsScreenHost): SettingsScreenContr
     const saveEnded = async (notice: string): Promise<void> => {
       if (opened.current !== current) return;
       current.notice = notice;
-      const screenUp = hostRef.current.overlayKind() !== undefined && !hostRef.current.raisedOnTop();
+      const screenUp = hostRef.current.overlayKind() !== undefined && !hostRef.current.productPanel();
       if (!screenUp) enter(current, { kind: 'reading' });
       const read = await readSettings(backend, current.context);
       if (opened.current !== current) return;
@@ -541,7 +541,7 @@ export const useSettingsScreen = (host: SettingsScreenHost): SettingsScreenContr
   };
 
   const joinsKept = (input: KeptInput): boolean => {
-    if (handing.current || kept.current.length === 0 || hostRef.current.raisedOnTop()) return false;
+    if (handing.current || kept.current.length === 0 || hostRef.current.productPanel()) return false;
     keep(input);
     return true;
   };
