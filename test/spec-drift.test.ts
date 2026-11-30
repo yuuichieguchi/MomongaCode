@@ -84,6 +84,7 @@ const UNMODELLED_EVENT_TYPES = [
   'tool.permission.classified',
   'tool.permission.classifying',
   'tool.permission.hooks_ended',
+  'tool.unclassified',
   'tool.updated',
   'usage.charged',
   'usage.updated',

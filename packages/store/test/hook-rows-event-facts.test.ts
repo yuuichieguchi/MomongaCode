@@ -3,7 +3,7 @@ import type { Claim, HostRow, HostRowInput, RuntimeStore } from '@momonga/store'
 import { harness, mustClaim, newSession, openStoreAt, rawDb } from './helpers.ts';
 import { UNKNOWN_VALUE } from '@momonga/protocol';
 import { recordNewerMigration } from './compat/fixtures.ts';
-import { attach, row } from './client-fixtures.ts';
+import { attach, closeEveryExpired, row } from './client-fixtures.ts';
 import { EXPIRES_MS, INPUT_REQUESTS } from './approval-fixture.ts';
 
 const SUB = '/work/a/sub';
@@ -108,14 +108,14 @@ describe('§6.5 a host row keeps the cwd and permission_mode of its event', () =
     ]);
   });
 
-  it('clients.closeExpired persists them on its rows', () => {
+  it('clients.closeExpiredOne persists them on its rows', () => {
     const { store, clock } = harness({ generation: 1 });
     const session = newSession(store);
     const record = attach(store, session.id);
     store.clients.announceMove(record.clientId);
     expect(store.clients.streamEnded(record.clientId, 'holder')).toBe('awaiting');
     clock.advance(10_000);
-    const closed = store.clients.closeExpired(1_000, (expired) => [row({ kind: 'event', event: 'SessionEnd', command: 'end.sh', payload: { reason: 'other' }, clientId: expired.clientId, cwd: SUB, permissionMode: 'bypassPermissions' })]);
+    const closed = closeEveryExpired(store, 1_000, (expired) => [row({ kind: 'event', event: 'SessionEnd', command: 'end.sh', payload: { reason: 'other' }, clientId: expired.clientId, cwd: SUB, permissionMode: 'bypassPermissions' })]);
     expect(closed).toEqual([record.clientId]);
     expect(factsOf(store.hookHost.rowsOf(session.id))).toEqual([{ command: 'end.sh', cwd: SUB, permissionMode: 'bypassPermissions' }]);
   });

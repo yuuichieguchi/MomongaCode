@@ -51,7 +51,7 @@ describe('§5.2 the rows of one event of a run are written once', () => {
     h.store.hookHost.write(session.id, [asyncRow(run.id)], { identity });
     h.store.close();
     const two = openStoreAt(h.dbPath, h.clock, { generation: 2 });
-    two.hookHost.coldStart();
+    two.hookHost.generationStarted([]);
     expect(two.hookHost.rowsOf(session.id).map((written) => written.status)).toEqual(['dropped']);
     expect(two.hookHost.write(session.id, [asyncRow(run.id)], { identity })).toEqual({ written: [], dropped: [] });
   });

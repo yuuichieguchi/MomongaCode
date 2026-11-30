@@ -34,14 +34,14 @@ type PendingCall = RunState['pendingCalls'][string];
 const toolRefusedInJournal = (ctx: ClaimContext, toolKey: string): boolean =>
   ctx.journal.state.notes.some((note) => note.code === TOOL_VALIDATOR_FAILED_CODE && note.toolKey === toolKey);
 
-const callPayload = async (ctx: ClaimContext, display: DisplayContext, item: { call_id: string; name: string; arguments: string }): Promise<RunEventPayload> => {
+const callPayloads = async (ctx: ClaimContext, display: DisplayContext, item: { call_id: string; name: string; arguments: string }): Promise<RunEventPayload[]> => {
   const parsed = parseBoundedJson(item.arguments);
   const rawInput = parsed.kind === 'value' ? parsed.value : parsed.text;
   const tool = ctx.toolSet.get(item.name);
   const validation = tool === undefined || toolRefusedInJournal(ctx, toolRefusalKey(tool)) ? undefined : await validateToolInput(tool, rawInput, { signal: ctx.control.signal });
   const input = validation?.ok === true ? validation.value : undefined;
   const locations = tool !== undefined && input !== undefined ? tool.locations?.(input, display) : undefined;
-  return {
+  const call: RunEventPayload = {
     type: 'tool.call',
     callId: item.call_id,
     providerCallId: item.call_id,
@@ -51,6 +51,7 @@ const callPayload = async (ctx: ClaimContext, display: DisplayContext, item: { c
     title: tool !== undefined && input !== undefined ? await tool.title(input, display) : item.name,
     ...(locations === undefined ? {} : { locations }),
   };
+  return tool?.effectUnclassified === true ? [call, { type: 'tool.unclassified', callId: item.call_id }] : [call];
 };
 
 export const recordCalls = async (ctx: ClaimContext, leading: readonly RunEventPayload[] = []): Promise<void> => {
@@ -59,7 +60,7 @@ export const recordCalls = async (ctx: ClaimContext, leading: readonly RunEventP
   const session = heldSessionOf(ctx.options.store, ctx.run.sessionId);
   const display: DisplayContext = { ...ctx.options.tools.sessionState(session), paths: hostPaths(ctx.control.signal) };
   for (const { item } of ownEntries(ctx.journal.state)) {
-    if (item.type === 'function_call' && pendingCalls[item.call_id] === undefined) payloads.push(await callPayload(ctx, display, item));
+    if (item.type === 'function_call' && pendingCalls[item.call_id] === undefined) payloads.push(...(await callPayloads(ctx, display, item)));
   }
   if (payloads.length > 0) ctx.journal.append(payloads);
 };

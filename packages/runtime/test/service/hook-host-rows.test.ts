@@ -328,7 +328,7 @@ describe('§5.2 daemon stop (K18d)', () => {
     await one.host.stop();
     one.store.close();
     const store = openStoreAt(one.dbPath!, one.clock, { generation: 2 });
-    store.hookHost.coldStart();
+    store.hookHost.generationStarted([]);
     const two = hostHarness({ generation: 2, store, clock: one.clock, notLive: [1] });
     await two.tick();
     expect(written.map((candidate) => two.store.hookHost.get(candidate.id)?.status)).toEqual(['dropped', 'dropped', 'running']);
@@ -337,7 +337,7 @@ describe('§5.2 daemon stop (K18d)', () => {
 
   it('runs a queue row written after a cold start generation started, before its host started', async () => {
     const base = harness({ generation: 1 });
-    base.store.hookHost.coldStart();
+    base.store.hookHost.generationStarted([]);
     const session = newSession(base.store);
     const { written } = base.store.hookHost.write(session.id, [row({ kind: 'queue', command: 'fresh.sh' })]);
     const h = hostHarness({ store: base.store, clock: base.clock });

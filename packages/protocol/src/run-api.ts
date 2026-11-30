@@ -661,6 +661,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
     required: ['approvalId', 'callId', 'options', 'subjectDigest', 'reason', 'shown'],
   },
   'tool.permission.hooks_ended': { properties: { approvalId: string }, required: ['approvalId'] },
+  'tool.unclassified': { properties: { callId: string }, required: ['callId'] },
   'tool.permission.classified': {
     properties: {
       callId: string,

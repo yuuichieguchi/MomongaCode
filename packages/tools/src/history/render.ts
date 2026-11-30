@@ -129,6 +129,8 @@ const eventText = (event: RunEvent, ownRun: boolean, inputs: ReturnType<typeof c
       return `approval ${event.approvalId} withdrawn: ${event.reason}`;
     case 'tool.permission.hooks_ended':
       return `approval ${event.approvalId}: its PermissionRequest hooks ended`;
+    case 'tool.unclassified':
+      return `tool call ${event.callId}: its effect on the workspace is not classified`;
     case 'tool.unknown.requested':
       return `approval asked for calls of unknown effect: ${event.callIds.join(', ')}`;
     case 'tool.unknown.resolved':

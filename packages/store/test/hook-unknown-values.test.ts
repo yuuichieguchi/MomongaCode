@@ -42,7 +42,7 @@ describe('a hook row holding a value a newer build wrote', () => {
       expect(store.hookHost.rowsOf(session.id).map((stored) => stored.id)).toEqual([future.id, known.id]);
       expect(store.hookHost.startable(1).map((stored) => stored.id)).toEqual([known.id]);
       expect(store.hookHost.start(future.id, 1)).toEqual({ kind: 'not_runnable' });
-      store.hookHost.coldStart();
+      store.hookHost.generationStarted([]);
       store.hookHost.generationGone(1);
       expect(storedRow(dbPath, future.id)).toEqual(before);
     });
@@ -68,7 +68,7 @@ describe('a hook row with an unknown event is left as stored by the paths that e
     const [future, known] = store.hookHost.write(session.id, [row({ kind: 'queue', command: 'future.sh' }), row({ kind: 'queue', command: 'known.sh' })]).written;
     if (future === undefined || known === undefined) throw new Error('expected two rows');
     markNewer(dbPath, future.id);
-    store.hookHost.coldStart();
+    store.hookHost.generationStarted([]);
     expect(store.hookHost.get(future.id)?.status).toBe('waiting');
     expect(store.hookHost.get(known.id)?.status).toBe('dropped');
   });
@@ -94,7 +94,7 @@ describe('a hook occurrence holding an event a newer build wrote', () => {
     insertOccurrence(dbPath, session.id, 'FutureEvent', true);
     expect(store.hookHost.occurrences(session.id).map((occurrence) => occurrence.event)).toEqual([UNKNOWN_VALUE]);
     expect(store.hookHost.unreached()).toEqual([]);
-    store.hookHost.coldStart();
+    store.hookHost.generationStarted([]);
     expect(rawDb(dbPath).prepare('SELECT reached, queue_dropped FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ reached: 0, queue_dropped: 0 });
     expect(() => store.hookHost.reach('occ-future', [])).toThrow(/holds a value this build does not know; it is left as it is/);
     expect(rawDb(dbPath).prepare('SELECT reached FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ reached: 0 });
@@ -209,7 +209,7 @@ describe('a hook row whose client_state a newer build wrote', () => {
     expect(store.hookHost.startable(1).map((stored) => stored.id)).toEqual([known.id]);
     expect(store.hookHost.start(future.id, 1)).toEqual({ kind: 'not_runnable' });
     expect(() => store.hookHost.conditionHolds(future.id)).toThrow(/holds a value this build does not know; it is left as it is/);
-    store.hookHost.coldStart();
+    store.hookHost.generationStarted([]);
     expect(rawDb(dbPath).prepare('SELECT * FROM hook_rows WHERE id = ?').get(future.id)).toEqual(before);
   });
 
@@ -296,7 +296,7 @@ describe('one rule for a hook row a newer build wrote, whichever field it is in'
       const before = [queued.id, running.id, wake.id].map((id) => storedWhole(dbPath, id));
       store.clients.detach(client.clientId, 'other');
       store.hookHost.generationGone(1);
-      store.hookHost.coldStart();
+      store.hookHost.generationStarted([]);
       expect([queued.id, running.id, wake.id].map((id) => storedWhole(dbPath, id))).toEqual(before);
     });
 
@@ -316,7 +316,7 @@ describe('an unreached occurrence whose copied client state a newer build wrote'
     const { store, dbPath } = harness({ generation: 1 });
     const session = newSession(store);
     insertOccurrence(dbPath, session.id, 'StopFailure', true, 'fromANewerBuild');
-    store.hookHost.coldStart();
+    store.hookHost.generationStarted([]);
     expect(rawDb(dbPath).prepare('SELECT reached, queue_dropped FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ reached: 0, queue_dropped: 0 });
   });
 });
@@ -374,7 +374,7 @@ describe('a hook row or occurrence out of its set in a database that is not newe
 
   it('a cold start throws', () => {
     const { store } = corruptRows();
-    expect(() => store.hookHost.coldStart()).toThrow(CORRUPT);
+    expect(() => store.hookHost.generationStarted([])).toThrow(CORRUPT);
   });
 
   it('a gone generation throws', () => {
@@ -397,7 +397,7 @@ describe('a hook row or occurrence out of its set in a database that is not newe
       const { store, dbPath } = harness({ generation: 1 });
       const session = newSession(store);
       insertOccurrence(dbPath, session.id, event, false, clientState);
-      expect(() => store.hookHost.coldStart()).toThrow(new RegExp(`is corrupt: column ${name} has unexpected value "fromANewerBuild"`));
+      expect(() => store.hookHost.generationStarted([])).toThrow(new RegExp(`is corrupt: column ${name} has unexpected value "fromANewerBuild"`));
       expect(rawDb(dbPath).prepare('SELECT queue_dropped FROM hook_occurrences WHERE id = ?').get('occ-future')).toEqual({ queue_dropped: 0 });
     });
   }

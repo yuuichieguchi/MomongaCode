@@ -450,7 +450,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       }
     });
     cleanups.push({ name: 'lock', run: () => lock.release() });
-    const coldStart = (await step('generations', () => otherGenerations(lifetime.signal))).every((other) => !other.live);
+    const othersLive = (await step('generations', () => otherGenerations(lifetime.signal))).map((other) => other.live);
     const clientReadyBoundMs = await step('client-ready-bound', async () => {
       const startupTimeoutMs = await readUserStartupStallMsBounded({ home: canonicalHome, env: process.env, signal: lifetime.signal, onNotice: onWarning });
       return options.clientReadyBoundOfStallMs(startupTimeoutMs);
@@ -594,7 +594,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       await sweepCallLocks({ dir: paths.callLocks, mechanism: kernelLock });
     });
 
-    if (coldStart) store.hookHost.coldStart();
+    store.hookHost.generationStarted(othersLive);
+    store.clients.holderGone(options.generation);
 
     const traceStore: TraceStore = await step('trace-store', () => openTraceStore({ path: paths.traces.runtime, busyTimeoutMs: storeBusyWaitMs }));
     cleanups.push({ name: 'trace-store', run: () => traceStore.close() });
@@ -920,6 +921,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         onRequestEnd: () => onWorkEnded(),
         onError: (error) => logger.error('service error', { err: asError(error) }),
         onFatal: latchFatal,
+        lifetime: lifetime.signal,
         hooks: (session) => settingsComposition.settings.hooks(session, lifetime.signal),
         clientReadyBoundMs,
         generationIsLive: (generation) => generationIsLive(sharedPaths, generation, { lock: kernelLock }),

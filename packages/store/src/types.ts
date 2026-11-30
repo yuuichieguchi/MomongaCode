@@ -897,7 +897,7 @@ export type KnownHostRow = HostRow & { kind: HostRowKind; event: HookEvent; stat
 
 export type AttachClientRows = { rows?: readonly HostRowInput[]; replacedRows?: readonly HostRowInput[] };
 
-export type AttachClientResult = { kind: 'attached'; record: ClientRecord; rows: HostRow[] } | { kind: 'refused'; code: 'client_closed' | 'client_attached' | 'client_unknown' };
+export type AttachClientResult = { kind: 'attached'; record: ClientRecord; rows: HostRow[]; replacedClosed: boolean } | { kind: 'refused'; code: 'client_closed' | 'client_attached' | 'client_unknown' };
 
 export type DetachClientResult = { kind: 'closed'; rows: HostRow[] } | { kind: 'unchanged' };
 
@@ -905,11 +905,12 @@ export type ClientsStore = {
   attach(input: AttachClientInput, rows?: AttachClientRows): AttachClientResult;
   get(clientId: string): ClientRecord | undefined;
   detach(clientId: string, reason: string, rows?: readonly HostRowInput[]): DetachClientResult;
-  streamEnded(clientId: string, endedBy: 'holder' | 'client', rows?: readonly HostRowInput[]): 'awaiting' | 'closed';
+  streamEnded(clientId: string, endedBy: 'holder' | 'client', rows?: readonly HostRowInput[]): 'awaiting' | 'closed' | 'already_closed';
   announceMove(clientId: string): void;
   holders(): number[];
   holderGone(generation: number): string[];
-  closeExpired(boundMs: number, rowsFor?: (record: ClientRecord) => readonly HostRowInput[]): string[];
+  expired(boundMs: number): ClientRecord[];
+  closeExpiredOne(clientId: string, boundMs: number, rows: readonly HostRowInput[]): boolean;
 };
 
 export type Occurrence = {
@@ -957,8 +958,9 @@ export type HookHostStore = {
   start(rowId: string, generation: number): { kind: 'started'; row: KnownHostRow } | { kind: 'not_runnable' };
   finish(rowId: string, generation: number, ending: HostCommandEnding): HostRowFinished;
   release(rowId: string, generation: number): void;
-  generationGone(generation: number): void;
-  coldStart(): void;
+  generationGone(generation: number, rowIds?: readonly string[]): void;
+  generationStarted(othersLive: readonly boolean[]): boolean;
+  runningBy(generation: number): string[];
   conditionHolds(rowId: string): boolean;
   valuesOf(rowId: string): ClientValues | null;
   wake(rowId: string, generation: number, input: { text: string; run: QueuedRunTerms }): Promise<WakeResult>;

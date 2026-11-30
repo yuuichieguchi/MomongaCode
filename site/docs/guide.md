@@ -349,7 +349,7 @@ Completion conditions are fixed when a run starts and come from the union of thr
 
 1. **The request:** `--until` and `--require` flags on `momonga -p`, or a mandate passed by an ACP client or bench task.
 2. **The agent definition:** `conditions` and `requirements` in a custom agent's front matter (set `inherit: false` on a request or agent to use only its own conditions).
-3. **Settings and project checks:** Commands listed in `verification.commands` plus any folder check you accepted. These apply only when a run edits the workspace—read-only questions do not trigger test suites. By default, `verification.commands` is empty.
+3. **Settings and project checks:** Commands listed in `verification.commands` plus any folder check you accepted. These apply only when a run edits the workspace—read-only questions do not trigger test suites. A call to an MCP tool counts as an edit only when MomongaCode itself saw files of the project change during the call; MCP calls it saw no change from, including every call in a folder that is not a trusted git repository, do not. By default, `verification.commands` is empty.
 
 **How checks run:**
 - Once the model stops, MomongaCode executes every owed condition itself. A command the model ran during its own turn never counts as proof, even if it exited `0`.
@@ -464,6 +464,8 @@ Inside a child run `session_id` is the session of the root run, with `agent_id` 
 | The client moves to a newer version, or the daemon generation changes and the client reconnects | none |
 | A path that opens no client (a bench, an eval, an issue watch, a Run API caller) | `SessionStart` with `startup` at the first run; no `SessionEnd` |
 | A subagent or a compaction | none |
+
+The one exception to a `SessionEnd` for a closed record: when the hook settings of the session cannot be read at the moment its record closes, the record is closed all the same, no `SessionEnd` hook runs for it, also not later, and the error is in the runtime log.
 
 The additional context, plain stdout, a halt and the records of a `SessionStart` hook that ran when a client opened the session wait on the session and go into the first root run that starts, as the `[SessionStart hook context]` message, or ending that run `FAILED` for a halt. That run waits for a `SessionStart` hook of an earlier open that has not ended; the wait is bounded by that hook's `timeout` and by the run's own deadline.
 

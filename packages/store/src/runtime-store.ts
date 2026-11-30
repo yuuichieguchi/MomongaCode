@@ -31,6 +31,7 @@ import type {
   InputItem,
   LedgerEntryKind,
   MemoryOrigin,
+  MutationFacts,
   ElicitationAnswerRecord,
   ElicitationRequestView,
   InboxDelivery,
@@ -751,12 +752,12 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     if (Number(result.changes) !== 1) throw new Error(`run ${run.id} could not be written`);
   };
 
-  const callMutationFacts = (runId: string, callId: string): { rejected: boolean; sideEffect?: SideEffect; basis?: ApprovalBasis } => {
-    const { sideEffect, basis } = derivedSnapshot.read((view) => view.toolCallContextOf(runId, callId));
+  const callMutationFacts = (runId: string, callId: string): MutationFacts => {
+    const context = derivedSnapshot.read((view) => view.toolCallContextOf(runId, callId));
     const approvalRow = sql.resolvedApprovalOfCall.get({ runId, callId });
     const optionId = approvalRow === undefined ? null : readerFor('approvals', callId, approvalRow).nullableString('option_id');
     const rejected = typeof optionId === 'string' && optionId.startsWith('reject');
-    return { rejected, ...(sideEffect === undefined ? {} : { sideEffect }), ...(basis === undefined ? {} : { basis }) };
+    return { rejected, ...context };
   };
 
   const ledgerPayloadOf = (runId: string, payload: Extract<RunEventPayload, { type: LedgerEntryKind }>): Record<string, unknown> => {
@@ -909,6 +910,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     clock,
     random,
     clients: clientTable,
+    generation: options.generation ?? null,
     transaction,
     approvalPending: (approvalId) => approvalOps.store.get(approvalId)?.status === 'pending',
     runIsTerminal: (runId) => {

@@ -37,6 +37,7 @@ export const RUN_REPORT_EVENT_TYPES = [
   'run.started',
   'run.status',
   'tool.call',
+  'tool.unclassified',
   'tool.permission.requested',
   'tool.permission.resolved',
   'tool.started',
@@ -134,6 +135,11 @@ export const createRunReportFold = (): RunReportFold => {
         if (approval === undefined || !approval.rejecting.has(event.optionId)) break;
         const call = knownCall(event, approval.callId);
         if (call !== undefined) call.rejected = true;
+        break;
+      }
+      case 'tool.unclassified': {
+        const call = knownCall(event, event.callId);
+        if (call !== undefined) call.effectUnclassified = true;
         break;
       }
       case 'tool.started': {

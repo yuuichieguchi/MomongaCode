@@ -366,6 +366,7 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
       case 'approval.rule.persisted':
       case 'tool.held.resolved':
       case 'tool.permission.hooks_ended':
+      case 'tool.unclassified':
         break;
       default:
         noEventTypeLeft(event);

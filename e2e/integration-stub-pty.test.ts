@@ -3,17 +3,26 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from '@momonga/testkit/child-process';
 import type { FakeScriptEntry } from '@momonga/testkit';
+import { SWEEP_INTERVAL_MS } from '@momonga/foundation';
+import { keptSettingsDirectory } from '@momonga/config';
+import { DEFAULT_RESTART_POLICY, STDIO_FLUSH_MS, childRestartBoundMs } from '@momonga/supervisor';
+import { readyBoundOfStallMs } from '../packages/cli/src/daemon/ensure-daemon.ts';
 import { runCli, stopDaemonCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
 import type { E2eHome } from './support/home.ts';
-import { CLIENT_STARTED_AT_SHAPE, EVENT_ID_SHAPE, STUB_DECLARED_NAME, STUB_FORMS, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, eventIdOf, wakeItemsApartFromTheirEvent, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
+import { CLIENT_STARTED_AT_SHAPE, EVENT_ID_SHAPE, STUB_DECLARED_NAME, STUB_HOOK_SETTLED_BOUND_MS, asyncStubItem, writeStubHooks, STUB_FORMS, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, eventIdOf, wakeItemsApartFromTheirEvent, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
 import type { InstallStubOptions, InstalledStub, StubRecord } from './support/integration-stub.ts';
 import { answerTrust, ptyHostPidOf, spawnPty, untilRunEnds } from './support/pty.ts';
 import type { PtySession } from './support/pty.ts';
 import { baseSettings, sandboxChoiceOf, startUpstream, writeSettingsFile } from './support/stack.ts';
 import { chatCompletions, messagesOf, textReply, toolCallReply } from './support/upstream.ts';
-import { E2E_KILLED_GONE_BOUND_MS, E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
+import { readLog } from './support/log-reader.ts';
+import { processRunning } from './support/process.ts';
+import { createSupervisorClient, pidOf } from './support/supervisor-client.ts';
+import type { SupervisorClient } from './support/supervisor-client.ts';
+import type { SupervisorHealth } from '@momonga/protocol';
+import { E2E_KILLED_GONE_BOUND_MS, E2E_MARGIN_MS, E2E_RUN_COMPLETED_BOUND_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS, E2E_TEST_TIMEOUT_MS, e2eTestTimeoutMs, until } from './support/wait.ts';
 
 const TUI_SURFACE = 'surface-tui';
 const TUI_SECOND = 'second-tui';
@@ -21,11 +30,11 @@ const surfaceEnv = { [STUB_DECLARED_NAME]: TUI_SURFACE, [STUB_SECOND_DECLARED_NA
 
 type Prepared = { home: E2eHome; stub: InstalledStub; fake: Awaited<ReturnType<typeof startUpstream>> };
 
-const prepare = async (stubOptions: InstallStubOptions, script: FakeScriptEntry[]): Promise<Prepared> => {
+const prepare = async (stubOptions: InstallStubOptions, script: FakeScriptEntry[], extraSettings: Readonly<Record<string, unknown>> = {}): Promise<Prepared> => {
   const home = await createE2eHome();
   const stub = installStub(home, stubOptions);
   const fake = await startUpstream(home, { home, script });
-  writeSettingsFile(home, baseSettings(home, sandboxChoiceOf({ home, needsBash: true }).kind));
+  writeSettingsFile(home, { ...baseSettings(home, sandboxChoiceOf({ home, needsBash: true }).kind), ...extraSettings });
   return { home, stub, fake };
 };
 
@@ -111,6 +120,34 @@ const expectNoContractError = async (pty: PtySession): Promise<void> => {
 };
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const SHORT_STALL_MS = 20_000;
+const SHORT_STALL_SETTINGS = { daemon: { startupStallMs: SHORT_STALL_MS } };
+const SHORT_RESTART_BOUND_MS = childRestartBoundMs({ policy: DEFAULT_RESTART_POLICY, startupTimeoutMs: SHORT_STALL_MS, stdioFlushMs: STDIO_FLUSH_MS }) + E2E_MARGIN_MS;
+const CLOSED_AFTER_BOUND_MS = SHORT_RESTART_BOUND_MS + (await readyBoundOfStallMs(SHORT_STALL_MS)) + SWEEP_INTERVAL_MS + STUB_HOOK_SETTLED_BOUND_MS;
+const CRASH_TIMEOUT_MS = e2eTestTimeoutMs(E2E_TEST_TIMEOUT_MS, CLOSED_AFTER_BOUND_MS);
+
+const clientStateOf = (home: E2eHome, start: StubRecord): string | undefined =>
+  readDb<{ state: string }>(home.paths.databases.runtime, 'SELECT state FROM client_records WHERE client_id = ?', String(start.stdin['client_id']))[0]?.state;
+
+const withSupervisor = async <T>(home: E2eHome, body: (supervisor: SupervisorClient) => Promise<T>): Promise<T> => {
+  const supervisor = createSupervisorClient(home);
+  try {
+    return await body(supervisor);
+  } finally {
+    await supervisor.close();
+  }
+};
+
+const killRuntimeOnly = async (supervisor: SupervisorClient, onceGone: () => void = () => undefined): Promise<{ before: SupervisorHealth; after: SupervisorHealth }> => {
+  const before = await supervisor.health();
+  const killed = pidOf(before, 'runtime');
+  process.kill(killed, 'SIGKILL');
+  await until(() => !processRunning(killed), { deadlineMs: E2E_KILLED_GONE_BOUND_MS, description: 'the killed runtime process to be gone' });
+  onceGone();
+  await supervisor.untilChild('runtime', (child) => child.state === 'ready' && child.pid !== undefined && child.pid !== killed, SHORT_RESTART_BOUND_MS);
+  return { before, after: await supervisor.health() };
+};
 
 describe('integration stub: the terminal UI', () => {
   for (const form of STUB_FORMS) {
@@ -297,5 +334,160 @@ describe('integration stub: the terminal UI', () => {
       expect(tagged(ended, 'SessionEnd')).toHaveLength(1);
       expect(tagged(ended, 'SessionEnd')[0]?.stdin['client_id']).toBe(start.stdin['client_id']);
     });
+  });
+
+  it('a daemon stop while a held run drains, with the terminal UI open, fires no SessionEnd, and after the restore no SessionStart and the same client_id', { timeout: e2eTestTimeoutMs(E2E_TEST_TIMEOUT_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS) }, async () => {
+    const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('the held answer'), textReply('after the restore')]);
+    const held = fake.hold();
+
+    const pty = await openTui(home);
+    await withTuis([pty], async () => {
+      const start = await firstStart(stub);
+      await pty.type('hold this run');
+      await pty.key('enter', { until: /\d+s · esc to cancel/ });
+      await held.waitForRequest({ timeoutMs: E2E_RUN_COMPLETED_BOUND_MS, description: 'the held model request of the run' });
+      const stopping = stopDaemonCli(home, []);
+      await pty.waitFor({ shows: 'The daemon is stopping.', in: 'transcript' });
+      held.release();
+      await stopping;
+      await prompt(pty, fake, 'are you back');
+      const records = await untilStubRecords(stub, (all) => tagged(all, 'UserPromptSubmit').length === 2 && tagged(all, 'Stop').some((record) => record.stdin['run_id'] === tagged(all, 'UserPromptSubmit')[1]?.stdin['run_id']), 'the Stop hook of the run after the restore');
+      expect(tagged(records, 'SessionEnd')).toEqual([]);
+      expect(tagged(records, 'SessionStart')).toHaveLength(1);
+      expect(tagged(records, 'UserPromptSubmit')[1]?.stdin['client_id']).toBe(start.stdin['client_id']);
+      await exitTui(pty);
+      const ended = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'SessionEnd after /exit');
+      expect(tagged(ended, 'SessionEnd').map((record) => record.stdin['client_id'])).toEqual([start.stdin['client_id']]);
+    });
+  });
+
+  it('a runtime process killed alone and started again in the same generation fires no SessionEnd and no SessionStart for the open terminal UI, whose next hooks carry the same client_id', { timeout: CRASH_TIMEOUT_MS }, async () => {
+    const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('after the crash')], SHORT_STALL_SETTINGS);
+
+    const pty = await openTui(home);
+    await withTuis([pty], () =>
+      withSupervisor(home, async (supervisor) => {
+        const start = await firstStart(stub);
+        const { before, after } = await killRuntimeOnly(supervisor);
+        expect(typeof before.generation).toBe('number');
+        expect(after.generation).toBe(before.generation);
+        await prompt(pty, fake, 'are you back');
+        const records = await untilStubRecords(stub, (all) => tagged(all, 'Stop').length === 1, 'the Stop hook of the run after the runtime was started again');
+        expect(tagged(records, 'SessionEnd')).toEqual([]);
+        expect(tagged(records, 'SessionStart')).toHaveLength(1);
+        for (const tag of ['UserPromptSubmit', 'Stop']) expect(tagged(records, tag)[0]?.stdin['client_id'], tag).toBe(start.stdin['client_id']);
+        expect((await supervisor.health()).generation).toBe(before.generation);
+      }),
+    );
+  });
+
+  it('a runtime process killed alone together with its terminal UI gets one SessionEnd other for that client after the ready-wait bound', { timeout: CRASH_TIMEOUT_MS }, async () => {
+    const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')], SHORT_STALL_SETTINGS);
+
+    const pty = await openTui(home);
+    await withTuis([pty], () =>
+      withSupervisor(home, async (supervisor) => {
+        const start = await firstStart(stub);
+        const product = productPidOf(pty);
+        expect(product).toBe(start.stdin['client_pid']);
+        await killRuntimeOnly(supervisor, () => signalAlive(product as number, 'SIGKILL'));
+        expect(clientStateOf(home, start)).toBe('awaiting');
+        expect(tagged(stub.records(), 'SessionEnd')).toEqual([]);
+        await stopTui(pty);
+        const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionEnd'), 'the SessionEnd hook after the ready-wait bound', CLOSED_AFTER_BOUND_MS);
+        const ends = tagged(records, 'SessionEnd');
+        expect(ends.map((record) => ({ reason: record.stdin['reason'], client_id: record.stdin['client_id'] }))).toEqual([{ reason: 'other', client_id: start.stdin['client_id'] }]);
+        expect(tagged(records, 'SessionStart')).toHaveLength(1);
+      }),
+    );
+  });
+
+  it('a runtime process killed alone stops the async hook it ran and never runs it again, runs the two waiting behind it in order, and a later daemon stop and start drops the waiting ones', { timeout: CRASH_TIMEOUT_MS + E2E_SUPERVISOR_CLOSE_BOUND_MS }, async () => {
+    const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('first'), textReply('second'), textReply('third')], SHORT_STALL_SETTINGS);
+    const blocking = path.join(stub.dir, 'blocking');
+    const blockerPid = path.join(stub.dir, 'blocker.pid');
+    fs.writeFileSync(blocking, '');
+    const blocker = `${stub.commandOf('Blocker')}; echo $$ > '${blockerPid}'; while [ -f '${blocking}' ]; do sleep 0.1; done`;
+    writeStubHooks(home, stub, {
+      SessionStart: [asyncStubItem(stub.commandOf('SessionStart'))],
+      SessionEnd: [asyncStubItem(stub.commandOf('SessionEnd'))],
+      UserPromptSubmit: [asyncStubItem(blocker, 60), asyncStubItem(stub.commandOf('Waiting1')), asyncStubItem(stub.commandOf('Waiting2'))],
+    });
+    const queued = (records: readonly StubRecord[], runId: unknown): string[] => records.filter((record) => ['Blocker', 'Waiting1', 'Waiting2'].includes(record.tag) && record.stdin['run_id'] === runId).map((record) => record.tag);
+    const runningPid = async (description: string): Promise<number> =>
+      until(() => {
+        const text = fs.existsSync(blockerPid) ? fs.readFileSync(blockerPid, 'utf8').trim() : '';
+        return text === '' ? undefined : Number(text);
+      }, { deadlineMs: STUB_HOOK_SETTLED_BOUND_MS, description });
+
+    const pty = await openTui(home);
+    await withTuis([pty], () =>
+      withSupervisor(home, async (supervisor) => {
+        await firstStart(stub);
+        await prompt(pty, fake, 'first');
+        const firstPid = await runningPid('the blocking async hook of the first run to be running');
+        const firstRun = recordsTagged(stub, 'Blocker')[0]?.stdin['run_id'];
+        expect(queued(stub.records(), firstRun)).toEqual(['Blocker']);
+        await killRuntimeOnly(supervisor);
+        await until(() => !processRunning(firstPid), { deadlineMs: SHORT_RESTART_BOUND_MS, description: 'the process of the blocking hook the killed runtime ran to be gone' });
+        await untilStubRecords(stub, (all) => queued(all, firstRun).includes('Waiting2'), 'the two waiting async hooks of the first run to run after the restart', SHORT_RESTART_BOUND_MS);
+        expect(queued(stub.records(), firstRun)).toEqual(['Blocker', 'Waiting1', 'Waiting2']);
+
+        fs.rmSync(blockerPid);
+        await prompt(pty, fake, 'second');
+        const secondPid = await runningPid('the blocking async hook of the second run to be running');
+        const secondRun = recordsTagged(stub, 'Blocker')[1]?.stdin['run_id'];
+        expect(queued(stub.records(), secondRun)).toEqual(['Blocker']);
+        await stopDaemonCli(home, []);
+        await until(() => !processRunning(secondPid), { deadlineMs: E2E_KILLED_GONE_BOUND_MS, description: 'the process of the blocking hook of the second run to be gone after the daemon stop' });
+        fs.rmSync(blocking);
+        await prompt(pty, fake, 'third');
+        const thirdRun = await until(() => {
+          const third = recordsTagged(stub, 'Blocker')[2];
+          return third === undefined ? undefined : third.stdin['run_id'];
+        }, { deadlineMs: STUB_HOOK_SETTLED_BOUND_MS, description: 'the blocking async hook of the third run' });
+        const records = await untilStubRecords(stub, (all) => queued(all, thirdRun).includes('Waiting2'), 'the async hooks of the third run after the daemon start');
+        expect(queued(records, secondRun)).toEqual(['Blocker']);
+        expect(queued(records, thirdRun)).toEqual(['Blocker', 'Waiting1', 'Waiting2']);
+        expect(queued(records, firstRun)).toEqual(['Blocker', 'Waiting1', 'Waiting2']);
+      }),
+    );
+  });
+
+  it('the hook settings of the session unreadable at /exit, with no last good copy left: the terminal UI exits, no SessionEnd fires then or after the settings are readable again, and the runtime log has one error for that close', { timeout: CRASH_TIMEOUT_MS }, async () => {
+    const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')], SHORT_STALL_SETTINGS);
+    const projectSettings = path.join(home.project, '.momonga', 'settings.json');
+    const unreadErrors = (): unknown[] => readLog(home.paths.logFiles.runtime).filter((record) => record.level === 'error' && JSON.stringify(record).includes(projectSettings));
+
+    const pty = await openTui(home);
+    const start = await withTuis([pty], () =>
+      withSupervisor(home, async (supervisor) => {
+        const first = await firstStart(stub);
+        fs.mkdirSync(path.dirname(projectSettings), { recursive: true });
+        fs.writeFileSync(projectSettings, '{ not json');
+        fs.rmSync(keptSettingsDirectory(home.home), { recursive: true, force: true });
+        await killRuntimeOnly(supervisor);
+        await until(() => clientStateOf(home, first) === 'open', { deadlineMs: SHORT_RESTART_BOUND_MS, description: 'the terminal UI to reconnect to the runtime started again' });
+        await exitTui(pty);
+        await until(() => (unreadErrors().length > 0 ? true : undefined), { deadlineMs: STUB_HOOK_SETTLED_BOUND_MS, description: 'the error about the unreadable settings in the runtime log' });
+        expect(clientStateOf(home, first)).toBe('closed');
+        return first;
+      }),
+    );
+    expect(unreadErrors()).toHaveLength(1);
+    expect(tagged(stub.records(), 'SessionEnd')).toEqual([]);
+    fs.rmSync(projectSettings);
+
+    const second = await spawnPty(home, [], surfaceEnv);
+    await withTuis([second], async () => {
+      await second.waitFor({ shows: 'mode: manual', in: 'footer' });
+      await untilStubRecords(stub, (all) => tagged(all, 'SessionStart').length === 2, 'the SessionStart hook of the new terminal UI');
+      await exitTui(second);
+      const records = await untilStubRecords(stub, (all) => tagged(all, 'SessionEnd').length > 0, 'the SessionEnd hook of the new terminal UI');
+      const newClient = tagged(records, 'SessionStart')[1]?.stdin['client_id'];
+      expect(newClient).not.toBe(start.stdin['client_id']);
+      expect(tagged(records, 'SessionEnd').map((record) => record.stdin['client_id'])).toEqual([newClient]);
+    });
+    expect(unreadErrors()).toHaveLength(1);
   });
 });

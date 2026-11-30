@@ -271,3 +271,22 @@ describe('the report of a run whose pinned mandate is malformed', () => {
     expect(() => buildRunReport(journal([{ type: 'user.message', text: 'fix the bug' }, scopeOnly]))).toThrow(/the mandate pinned for this run is malformed/);
   });
 });
+
+describe('the report counts a call whose effect is unclassified only with an observed change', () => {
+  const look = (callId: string, extra: Record<string, unknown>): RunEventPayload[] => [
+    asPayload({ type: 'tool.call', callId, providerCallId: callId, name: 'mcp__srv__look', kind: 'other', sideEffect: 'write', title: 'srv: look', rawInput: {} }),
+    asPayload({ type: 'tool.unclassified', callId }),
+    asPayload({ type: 'tool.started', callId, idemKey: `k-${callId}`, basis: 'rule' }),
+    asPayload({ type: 'tool.completed', callId, status: 'completed', output: 'ok', ...extra }),
+  ];
+  const reportOf = (extra: Record<string, unknown>): Report => buildRunReport(materializeEvents([...startedWithout(), ...look('m1', extra), ended('COMPLETED')]));
+
+  it('does not count it without an observation or with equal trees', () => {
+    expect(reportOf({}).changes.mutatingCalls).toBe(0);
+    expect(reportOf({ observedTrees: { from: 'tree-a', to: 'tree-a' } }).changes.mutatingCalls).toBe(0);
+  });
+
+  it('counts it with an observed change', () => {
+    expect(reportOf({ observedTrees: { from: 'tree-a', to: 'tree-b' } }).changes.mutatingCalls).toBe(1);
+  });
+});

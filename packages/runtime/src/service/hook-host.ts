@@ -217,6 +217,7 @@ export const startHookHost = (options: HookHostOptions): HookHost => {
   const { store, generation } = options;
   const executions = new Map<string, Execution>();
   const reaped = new Set<number>();
+  let leftByPredecessor: readonly string[] | undefined;
   let phase: 'serving' | 'retiring' | 'stopped' = 'serving';
   let ticking: Promise<void> = Promise.resolve();
 
@@ -368,6 +369,13 @@ export const startHookHost = (options: HookHostOptions): HookHost => {
     }
   };
 
+  const settleLeftByPredecessor = async (left: readonly string[]): Promise<void> => {
+    if (left.length === 0) return;
+    await options.reapGeneration(generation);
+    store.hookHost.generationGone(generation, left);
+    leftByPredecessor = [];
+  };
+
   const stopEndedConditions = (): void => {
     for (const entry of executions.values()) {
       if ((entry.row.kind === 'permission' || entry.row.kind === 'wake') && !store.hookHost.conditionHolds(entry.row.id)) stopEntry(entry, 'condition');
@@ -384,7 +392,9 @@ export const startHookHost = (options: HookHostOptions): HookHost => {
 
   const tickOnce = async (): Promise<void> => {
     if (!serving()) return;
+    leftByPredecessor ??= store.hookHost.runningBy(generation);
     await reapGone().catch(options.onError);
+    await settleLeftByPredecessor(leftByPredecessor).catch(options.onError);
     await reachHookOccurrences(options, serving);
     if (!serving()) return;
     stopEndedConditions();

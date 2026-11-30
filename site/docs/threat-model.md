@@ -173,7 +173,7 @@ Configured MCP credentials of 8 or more characters are replaced with `[redacted]
 
 **What counts as a credential:**
 
-- **Remote HTTP headers:** Any non-descriptive header (excluding headers like `Accept`, `Content-Type`, and `User-Agent`) whose name contains `auth`, `token`, `key`, `secret`, `cookie`, or `password` (case-insensitive), or whose value is 8+ characters. For headers matching those name keywords, individual 8+ character words inside the value (such as the token after `Bearer`) are redacted as well.
+- **Remote HTTP headers** (the configured `headers` and the headers a `headersHelper` prints): a header whose name contains `auth`, `token`, `key`, `secret`, `cookie`, or `password` (case-insensitive). Individual 8+ character words inside the value (such as the token after `Bearer`) are redacted as well. A header with any other name is not treated as a credential, whatever its value: give a header that carries a secret a name that contains one of these words.
 - **OAuth secrets** returned during an MCP server sign-in flow.
 - **Stdio `env` variables** classified as credentials (non-credential `env` variables are passed through without redaction). A variable is treated as a credential when any of the following holds:
   - It is listed in `credentials.env` (exact name or `*` pattern) or referenced by `apiKeyEnv` on a model connection whose adapter is neither `fm` nor `ollama` (`credentials.keep` cannot override this).
@@ -184,7 +184,7 @@ Configured MCP credentials of 8 or more characters are replaced with `[redacted]
 **Known limits of redaction:**
 
 - **Guessable values.** Redaction hides a secret from output, but an injected model can probe a tool that echoes input to test candidate strings until `[redacted]` comes back. Passwords appearing on a pinned common-password list (per NIST SP 800-63B section 5.1.1.2) could be discovered quickly. MomongaCode still accepts them (since you may not control the service's password) and prints a notice naming the server and header/variable—never the value.
-- **Short values.** Values shorter than 8 characters are not redacted because short substrings appear naturally in normal text. MomongaCode accepts them and prints a notice naming the server and header/variable. (Headers whose names do not match the credential keywords and whose values are under 8 characters are neither redacted nor flagged.)
+- **Short values.** Values shorter than 8 characters are not redacted because short substrings appear naturally in normal text. MomongaCode accepts them and prints a notice naming the server and header/variable. (Headers whose names do not match the credential keywords are neither redacted nor flagged.)
 - **Inspected token.** For headers matching the credential keywords, both notices inspect the last word of the value (e.g., the token after `Bearer`), not the full header string.
 - **Transformed values.** Only exact configured strings are replaced. Encoded, split, or case-altered copies returned by a server will not be redacted.
 

@@ -340,6 +340,7 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
     case 'hook.started':
     case 'verification.started':
     case 'tool.permission.hooks_ended':
+    case 'tool.unclassified':
       return [];
     case 'verification.completed':
       return phase === 'live' ? liveNotice(features, event.runId, event.seq, verificationLevel(event), describeVerification(event)) : [];

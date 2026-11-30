@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson } from '@momonga/foundation';
 import type { Clock, Random } from '@momonga/foundation';
-import { CLIENT_STATES, clientEnding, clientRequestAnswer, clientlessChoice, detachAnswer, nextSeriesId, reconnectAnswer } from './client-decisions.ts';
+import { CLIENT_STATES, boundPassed, clientEnding, clientRequestAnswer, clientlessChoice, detachAnswer, nextSeriesId, reconnectAnswer } from './client-decisions.ts';
 import type { ClientEndingKind, ClientState } from './client-decisions.ts';
 import { expectOneOf, expectStringRecord, readerFor } from './rows.ts';
 import type { Row } from './rows.ts';
@@ -190,15 +190,19 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
     if (current === undefined) throw new Error('a reconnect was answered reopen for a record that was never issued');
     sql.reopen.run({ clientId: current.clientId, follows: input.follows ? 1 : 0, values: valuesOf(input.values), pid: input.pid, startedAt: input.startedAt, holder: deps.generation });
     const record = mustGet(current.clientId);
-    return { kind: 'attached', record: publicClient(record), rows: rowsFor(record, inputs) };
+    return { kind: 'attached', record: publicClient(record), rows: rowsFor(record, inputs), replacedClosed: false };
+  };
+
+  const closeReplaced = (replaces: string | undefined, replaced: readonly HostRowInput[]): boolean => {
+    const leaving = replaces === undefined ? undefined : table.get(replaces);
+    if (leaving === undefined || detachAnswer(leaving.state) === 'unchanged') return false;
+    end(leaving, 'detach', replaced);
+    return true;
   };
 
   const open = (input: AttachClientInput, inputs: readonly HostRowInput[], replaced: readonly HostRowInput[]): AttachClientResult => {
     if (input.sessionId !== undefined && !deps.sessionExists(input.sessionId)) throw new Error(`a client attaches to the session ${input.sessionId}, which does not exist`);
-    if (input.replaces !== undefined) {
-      const leaving = table.get(input.replaces);
-      if (leaving !== undefined && detachAnswer(leaving.state) === 'close') end(leaving, 'detach', replaced);
-    }
+    const replacedClosed = closeReplaced(input.replaces, replaced);
     const source = expectOneOf(TABLE, 'attach', 'source', RECORD_SOURCES, input.source);
     const clientId = table.nextId('client');
     sql.insert.run({
@@ -219,7 +223,7 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
       if (input.sessionId !== undefined) deps.announceStart(input.sessionId);
     }
     const record = mustGet(clientId);
-    return { kind: 'attached', record: publicClient(record), rows: rowsFor(record, inputs) };
+    return { kind: 'attached', record: publicClient(record), rows: rowsFor(record, inputs), replacedClosed };
   };
 
   return {
@@ -239,6 +243,7 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
       transaction(() => {
         const record = table.get(clientId);
         if (record === undefined) throw new Error(`the stream of client record ${clientId} ended, and no such record was issued`);
+        if (record.state === 'closed') return 'already_closed';
         const { state } = end(record, endedBy === 'holder' ? 'holder_ended' : 'stream_ended', inputs);
         if (state === 'open') throw new Error(`the stream of client record ${clientId} ended and left it open`);
         return state;
@@ -255,17 +260,21 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
           return record.clientId;
         }),
       ),
-    closeExpired: (boundMs, rowsOf) =>
+    expired: (boundMs) => {
+      const now = clock.now();
+      return sql.awaiting
+        .all()
+        .map(decodeClient)
+        .filter((record) => boundPassed(record.state, record.awaitingSince, now, boundMs))
+        .map(publicClient);
+    },
+    closeExpiredOne: (clientId, boundMs, inputs) =>
       transaction(() => {
-        const now = clock.now();
-        return sql.awaiting
-          .all()
-          .map(decodeClient)
-          .filter((record) => record.awaitingSince !== null && now - record.awaitingSince > boundMs)
-          .map((record) => {
-            end(record, 'bound_passed', rowsOf === undefined ? [] : rowsOf(publicClient(record)));
-            return record.clientId;
-          });
+        const record = table.get(clientId);
+        if (record === undefined) throw new Error(`the expired client record ${clientId} vanished`);
+        if (!boundPassed(record.state, record.awaitingSince, clock.now(), boundMs)) return false;
+        end(record, 'bound_passed', inputs);
+        return true;
       }),
   };
 };

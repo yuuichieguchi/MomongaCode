@@ -19,6 +19,7 @@ type Call = {
   end: Record<string, unknown>;
   started: boolean;
   rejected?: boolean;
+  effectUnclassified?: true;
   mutates: boolean;
 };
 
@@ -36,6 +37,19 @@ export const write = (file: string): Step => ({
   end: { type: 'tool.completed', status: 'completed', output: 'ok', files: [{ path: `${PROJECT}/${file}`, sha256: 'aa', access: 'write' }] satisfies ToolFile[] },
   started: true,
   mutates: true,
+});
+
+export const unclassified = (end: Record<string, unknown>, mutates: boolean): Step => ({
+  step: 'call',
+  name: 'mcp__srv__look',
+  kind: 'other',
+  sideEffect: 'write',
+  basis: 'rule',
+  rawInput: {},
+  end: { type: 'tool.completed', status: 'completed', output: 'ok', ...end },
+  started: true,
+  effectUnclassified: true,
+  mutates,
 });
 
 export const read = (file: string, sha256 = 'bb'): Step => ({
@@ -139,6 +153,7 @@ export const journal = (conditions: readonly Condition[] | undefined, steps: rea
       rawInput: step.rawInput,
       ...(step.locations === undefined ? {} : { locations: step.locations }),
     });
+    if (step.effectUnclassified === true) events.push({ type: 'tool.unclassified', callId });
     if (step.rejected === true) {
       events.push({ type: 'tool.permission.requested', approvalId: `a-${callId}`, callId, options: [{ optionId: 'no', name: 'No', kind: 'reject_once' }], subjectDigest: 'd', reason: 'ask', shown: { title: 'approval', input: {} } });
       events.push({ type: 'tool.permission.resolved', approvalId: `a-${callId}`, optionId: 'no' });

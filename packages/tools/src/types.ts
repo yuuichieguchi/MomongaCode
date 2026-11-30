@@ -217,6 +217,7 @@ export type ToolBody<Input> = {
   expiry?: 'detach';
   idleTimeoutMs?: number;
   startsProcesses?: true;
+  effectUnclassified?: true;
   stopText?(stop: ToolStop): Promise<string>;
   title(input: Input, ctx: DisplayContext): Awaitable<string>;
   locations?(input: Input, ctx: DisplayContext): { path: string; line?: number }[];

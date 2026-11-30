@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isVerifiedSuccess } from '@momonga/memory';
-import { bash, check, commandThrough, journal, observedWrites, read, reconciled, standing, write } from './verdict-journal.ts';
+import { bash, check, commandThrough, journal, observedWrites, read, reconciled, standing, unclassified, write } from './verdict-journal.ts';
 import type { Step } from './verdict-journal.ts';
 
 const COMMANDS = ['npm test', 'pytest'];
@@ -206,5 +206,16 @@ describe('a run whose pinned mandate is malformed', () => {
   it('is refused, not judged, when its mandate pin has no completion', () => {
     const events = journal(undefined, []).map((event) => (event.type === 'run.started' ? { ...event, pins: { mandate: { scope: { allow: ['Read'] } } } } : event));
     expect(() => isVerifiedSuccess({ status: 'COMPLETED', events, commands: COMMANDS, manifests: MANIFESTS })).toThrow(/the mandate pinned for this run is malformed/);
+  });
+});
+
+describe('isVerifiedSuccess and a call whose effect is unclassified', () => {
+  it('does not let an unclassified call without an observed change make a passing check out of date', () => {
+    expect(verdict([write('src/a.ts'), ...pass(), unclassified({}, false)])).toBe(true);
+    expect(verdict([write('src/a.ts'), ...pass(), unclassified({ observedTrees: { from: 'tree-a', to: 'tree-a' } }, false)])).toBe(true);
+  });
+
+  it('lets an unclassified call with an observed change make a passing check out of date', () => {
+    expect(verdict([write('src/a.ts'), ...pass(), unclassified({ observedTrees: { from: 'tree-a', to: 'tree-b' } }, true)])).toBe(false);
   });
 });

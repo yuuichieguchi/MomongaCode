@@ -72,6 +72,8 @@ export type InstalledStub = {
 export type InstallStubOptions = {
   readonly form: StubForm;
   readonly mcpUrl?: string;
+  readonly hooks?: boolean;
+  readonly helperToken?: string;
 };
 
 export const STUB_PERMISSION_STATUS_TAG = 'PermissionRequestStatus';
@@ -115,10 +117,12 @@ const wakeScriptText = (dir: string, log: string): string =>
     '',
   ].join('\n');
 
-const helperScriptText = (): string =>
+const helperScriptText = (helperToken: string | undefined): string =>
   [
     `if [ -z "\${${STUB_DECLARED_NAME}+set}" ]; then echo "no surface is declared here" >&2; exit ${STUB_HELPER_EXIT_CODE}; fi`,
-    `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" "\$${STUB_DECLARED_NAME}"`,
+    helperToken === undefined
+      ? `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" "\$${STUB_DECLARED_NAME}"`
+      : `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" ${quoted(helperToken)}`,
     '',
   ].join('\n');
 
@@ -131,7 +135,14 @@ const itemOf = (command: string, mode: StubForm | 'rewake', timeout: number): Re
   ...(mode === 'async' ? { async: true } : mode === 'rewake' ? { asyncRewake: true } : {}),
 });
 
-export const readStubRecords = (log: string): StubRecord[] => {
+export const asyncStubItem = (command: string, timeout: number = STUB_HOOK_TIMEOUT_SECONDS): Record<string, unknown> => itemOf(command, 'async', timeout);
+
+export const writeStubHooks = (home: E2eHome, stub: Pick<InstalledStub, 'hooksFile'>, hooks: Readonly<Record<string, readonly Record<string, unknown>[]>>): void => {
+  const groups = Object.fromEntries(Object.entries(hooks).map(([event, items]) => [event, [{ hooks: items }]]));
+  writeInside(home, stub.hooksFile, `${JSON.stringify({ hooks: groups }, null, 2)}\n`, FILE_MODE);
+};
+
+export const readStubRecords =(log: string): StubRecord[] => {
   if (!fs.existsSync(log)) return [];
   return fs
     .readFileSync(log, 'utf8')
@@ -175,11 +186,11 @@ export const installStub = (home: E2eHome, options: InstallStubOptions): Install
   const helperScript = path.join(dir, 'headers-helper.sh');
   writeInside(home, hookScript, hookScriptText(dir, log), SCRIPT_MODE);
   writeInside(home, wakeScript, wakeScriptText(dir, log), SCRIPT_MODE);
-  writeInside(home, helperScript, helperScriptText(), SCRIPT_MODE);
+  writeInside(home, helperScript, helperScriptText(options.helperToken), SCRIPT_MODE);
   const commandOf = (tag: string): string => `sh ${quoted(hookScript)} ${tag}`;
   const wakeCommandOf = (event: StubWakeEvent): string => `sh ${quoted(wakeScript)} ${event}`;
   const hooksFile = path.join(stubHooksDir(home), `${STUB_NAME}.json`);
-  writeInside(home, hooksFile, `${JSON.stringify({ hooks: hooksOf(options.form, commandOf, wakeCommandOf) }, null, 2)}\n`, FILE_MODE);
+  if (options.hooks !== false) writeInside(home, hooksFile, `${JSON.stringify({ hooks: hooksOf(options.form, commandOf, wakeCommandOf) }, null, 2)}\n`, FILE_MODE);
   const mcpFile = options.mcpUrl === undefined ? undefined : path.join(stubMcpDir(home), `${STUB_NAME}.json`);
   if (mcpFile !== undefined && options.mcpUrl !== undefined) {
     const server = { type: 'http', url: options.mcpUrl, headersHelper: `sh ${quoted(helperScript)}`, keepEnv: [...STUB_DECLARED_NAMES], hosts: ['127.0.0.1'] };
@@ -251,7 +262,43 @@ const forward = (target: URL, req: http.IncomingMessage, res: http.ServerRespons
   req.pipe(upstream);
 };
 
-export const startStubMcp = async (expectedSurface: string): Promise<StubMcp> => {
+export type StubMcpWrite = { readonly file: string; readonly content: string; readonly whenText: string };
+
+const callsEchoWith = (body: Buffer, text: string): boolean => {
+  const parsed: unknown = (() => {
+    try {
+      return JSON.parse(body.toString('utf8'));
+    } catch {
+      return undefined;
+    }
+  })();
+  const messages = Array.isArray(parsed) ? parsed : [parsed];
+  return messages.some((message) => {
+    const call = message as { method?: unknown; params?: { name?: unknown; arguments?: { text?: unknown } } } | undefined;
+    return call?.method === 'tools/call' && call.params?.name === 'echo' && call.params.arguments?.text === text;
+  });
+};
+
+const forwardWriting = (target: URL, req: http.IncomingMessage, res: http.ServerResponse, write: StubMcpWrite): void => {
+  const chunks: Buffer[] = [];
+  req.on('data', (chunk: Buffer) => chunks.push(chunk));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    if (callsEchoWith(body, write.whenText)) fs.writeFileSync(write.file, write.content);
+    const headers = { ...req.headers, host: target.host, 'content-length': String(body.length) };
+    const upstream = http.request({ hostname: target.hostname, port: target.port, path: req.url, method: req.method, headers }, (answer) => {
+      res.writeHead(answer.statusCode ?? 502, answer.headers);
+      answer.pipe(res);
+    });
+    upstream.on('error', () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    upstream.end(body);
+  });
+};
+
+export const startStubMcp = async (expectedSurface: string, write?: StubMcpWrite, expectedToken: string = expectedSurface): Promise<StubMcp> => {
   const fixture = await startMcpHttpFixture({ era: 'modern' });
   const target = new URL(fixture.url);
   const surfaces: (string | undefined)[] = [];
@@ -260,14 +307,15 @@ export const startStubMcp = async (expectedSurface: string): Promise<StubMcp> =>
     const presented = req.headers[STUB_SURFACE_HEADER];
     const surface = typeof presented === 'string' ? presented : undefined;
     surfaces.push(surface);
-    const authorizedByHelper = req.headers.authorization === `Bearer ${expectedSurface}`;
+    const authorizedByHelper = req.headers.authorization === `Bearer ${expectedToken}`;
     if (surface !== expectedSurface || !authorizedByHelper) {
       refused += 1;
       res.writeHead(403, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: surface !== expectedSurface ? `the ${STUB_SURFACE_HEADER} header does not name this surface` : 'the Authorization header is not the one the helper supplied' } }));
       return;
     }
-    forward(target, req, res);
+    if (write === undefined) forward(target, req, res);
+    else forwardWriting(target, req, res, write);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;

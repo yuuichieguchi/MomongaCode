@@ -27,6 +27,7 @@ export const columnsOf = (payload: RunEventPayload | SessionEventPayload): Event
     case 'tool.elicitation.requested':
       return { ...NO_COLUMNS, callId: payload.callId, approvalId: payload.inputId };
     case 'tool.reconciled':
+    case 'tool.unclassified':
       return { ...NO_COLUMNS, callId: payload.callId };
     case 'tool.unknown.requested':
       return { ...NO_COLUMNS, callId: payload.callIds[0] ?? null, approvalId: payload.approvalId };

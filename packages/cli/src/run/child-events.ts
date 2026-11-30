@@ -46,6 +46,7 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'model.stream.restarted':
     case 'tool.permission.classifying':
     case 'tool.permission.hooks_ended':
+    case 'tool.unclassified':
     case 'hook.started':
     case 'verification.started':
     case 'tool.loaded':

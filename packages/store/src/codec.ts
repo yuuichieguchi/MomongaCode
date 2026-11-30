@@ -162,6 +162,7 @@ const EVENT_TYPES: Record<RunEventPayload['type'], true> = {
   'tool.call': true,
   'tool.permission.requested': true,
   'tool.permission.hooks_ended': true,
+  'tool.unclassified': true,
   'tool.permission.classified': true,
   'tool.permission.classifying': true,
   'hook.started': true,
@@ -494,6 +495,7 @@ const isPendingCall = (value: unknown): boolean =>
   PENDING_STATUSES.some((status) => status === value['status']) &&
   (value['subjectDigest'] === undefined || typeof value['subjectDigest'] === 'string') &&
   (value['sideEffect'] === undefined || SIDE_EFFECTS.some((effect) => effect === value['sideEffect'])) &&
+  (value['effectUnclassified'] === undefined || value['effectUnclassified'] === true) &&
   (value['basis'] === undefined || APPROVAL_BASES.some((basis) => basis === value['basis'])) &&
   (value['suggestedRule'] === undefined || typeof value['suggestedRule'] === 'string') &&
   (value['classification'] === undefined ||

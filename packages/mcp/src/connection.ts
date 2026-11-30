@@ -2,10 +2,11 @@ import { Client, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, TRACEPAREN
 import type { CallToolResult, Implementation, JSONRPCMessage, ProtocolEra, Tool, Transport } from '@modelcontextprotocol/client';
 import { projectMcpServersFile, stripCredentialEnv } from '@momonga/config';
 import type { CredentialRules, McpServerConfig, McpServerScope } from '@momonga/config';
-import { CircuitBreaker, CredentialStoreError, MCP_CONNECT_TIMEOUT_LIMITS, JsonDepthError, MIN_CREDENTIAL_CHARS, OperationLimitError, checkJsonDepth, createRedactor, computeBackoff, limitEndOf, limitEndText, operationLimit, routeOf, settledOrAborted, systemTiming } from '@momonga/foundation';
+import { CircuitBreaker, CredentialStoreError, MCP_CONNECT_TIMEOUT_LIMITS, JsonDepthError, OperationLimitError, checkJsonDepth, createRedactor, computeBackoff, limitEndOf, limitEndText, operationLimit, routeOf, settledOrAborted, systemTiming } from '@momonga/foundation';
 import type { Clock, FileSystem, OperationLimit, OutboundNetwork, Timing } from '@momonga/foundation';
 import { authorizeMcpServer } from './authorize.ts';
 import { credentialNoticesOf } from './credential-strength.ts';
+import { secretHeaderOf } from './header-secret.ts';
 import { McpHeadersHelperError, authorizationSourceOf, headersHelperOutcome, helperRejectionText, withHelperHeaders } from './headers-helper.ts';
 import type { McpAuthorizationSource, McpHeadersHelper } from './headers-helper.ts';
 import { CLOSE_LIMIT_LABEL, CONNECT_LIMIT_LABEL, CONNECT_SUBJECT, CREDENTIAL_STORE_WAIT, REQUEST_LIMIT_LABEL, REQUEST_SUBJECT } from './limit-texts.ts';
@@ -47,8 +48,6 @@ const DEFAULT_RESET_AFTER_MS = 60_000;
 const FAILURE_THRESHOLD = 3;
 const BACKOFF_BASE_MS = 200;
 const BACKOFF_MAX_MS = 5000;
-const SECRET_HEADER = /auth|token|key|secret|cookie|password/i;
-const DESCRIPTIVE_HEADER = /^(accept(-charset|-encoding|-language)?|content-(type|language)|cache-control|user-agent)$/i;
 const SDK_TIMER_CEILING_MS = 2_147_483_647;
 
 export const MRTR_MAX_ROUNDS = 10;
@@ -216,13 +215,10 @@ type ConfiguredCredential = { label: string; redacted: readonly string[]; judged
 
 const configuredCredentialsOf = (config: McpServerConfig, names: readonly string[], rules: CredentialRules | undefined): ConfiguredCredential[] => {
   if (!('command' in config)) {
-    return Object.entries(config.headers ?? {})
-      .filter(([header, value]) => !DESCRIPTIVE_HEADER.test(header) && (SECRET_HEADER.test(header) || value.length >= MIN_CREDENTIAL_CHARS))
-      .map(([header, value]) => {
-        if (!SECRET_HEADER.test(header)) return { label: `header ${header}`, redacted: [value], judged: value };
-        const parts = value.split(/\s+/).filter((part) => part !== '');
-        return { label: `header ${header}`, redacted: [value, ...parts], judged: parts.at(-1) ?? value };
-      });
+    return Object.entries(config.headers ?? {}).flatMap(([header, value]) => {
+      const secret = secretHeaderOf(header, value);
+      return secret === undefined ? [] : [{ label: `header ${header}`, redacted: secret.values, judged: secret.judged }];
+    });
   }
   const env = config.env ?? {};
   const withheld = new Set(stripCredentialEnv(env, names, rules).removed);
@@ -875,9 +871,7 @@ class ManagedConnection implements McpServerConnection {
     const outcome = headersHelperOutcome(this.name, run);
     if (outcome.kind === 'failed') throw new McpHeadersHelperError(outcome.message);
     for (const [name, value] of Object.entries(outcome.headers)) {
-      if (DESCRIPTIVE_HEADER.test(name) || !(SECRET_HEADER.test(name) || value.length >= MIN_CREDENTIAL_CHARS)) continue;
-      this.trackSecret(value);
-      if (SECRET_HEADER.test(name)) for (const part of value.split(/\s+/).filter((piece) => piece !== '')) this.trackSecret(part);
+      for (const secret of secretHeaderOf(name, value)?.values ?? []) this.trackSecret(secret);
     }
     return { headers: withHelperHeaders(config.headers ?? {}, outcome.headers), authorization: authorizationSourceOf(config.headers, outcome.headers) };
   }
