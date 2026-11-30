@@ -73,6 +73,7 @@ export type InstallStubOptions = {
   readonly form: StubForm;
   readonly mcpUrl?: string;
   readonly hooks?: boolean;
+  readonly helperToken?: string;
 };
 
 export const STUB_PERMISSION_STATUS_TAG = 'PermissionRequestStatus';
@@ -116,10 +117,12 @@ const wakeScriptText = (dir: string, log: string): string =>
     '',
   ].join('\n');
 
-const helperScriptText = (): string =>
+const helperScriptText = (helperToken: string | undefined): string =>
   [
     `if [ -z "\${${STUB_DECLARED_NAME}+set}" ]; then echo "no surface is declared here" >&2; exit ${STUB_HELPER_EXIT_CODE}; fi`,
-    `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" "\$${STUB_DECLARED_NAME}"`,
+    helperToken === undefined
+      ? `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" "\$${STUB_DECLARED_NAME}"`
+      : `printf '{"${STUB_SURFACE_HEADER}":"%s","Authorization":"Bearer %s"}' "\$${STUB_DECLARED_NAME}" ${quoted(helperToken)}`,
     '',
   ].join('\n');
 
@@ -183,7 +186,7 @@ export const installStub = (home: E2eHome, options: InstallStubOptions): Install
   const helperScript = path.join(dir, 'headers-helper.sh');
   writeInside(home, hookScript, hookScriptText(dir, log), SCRIPT_MODE);
   writeInside(home, wakeScript, wakeScriptText(dir, log), SCRIPT_MODE);
-  writeInside(home, helperScript, helperScriptText(), SCRIPT_MODE);
+  writeInside(home, helperScript, helperScriptText(options.helperToken), SCRIPT_MODE);
   const commandOf = (tag: string): string => `sh ${quoted(hookScript)} ${tag}`;
   const wakeCommandOf = (event: StubWakeEvent): string => `sh ${quoted(wakeScript)} ${event}`;
   const hooksFile = path.join(stubHooksDir(home), `${STUB_NAME}.json`);
@@ -295,7 +298,7 @@ const forwardWriting = (target: URL, req: http.IncomingMessage, res: http.Server
   });
 };
 
-export const startStubMcp = async (expectedSurface: string, write?: StubMcpWrite): Promise<StubMcp> => {
+export const startStubMcp = async (expectedSurface: string, write?: StubMcpWrite, expectedToken: string = expectedSurface): Promise<StubMcp> => {
   const fixture = await startMcpHttpFixture({ era: 'modern' });
   const target = new URL(fixture.url);
   const surfaces: (string | undefined)[] = [];
@@ -304,7 +307,7 @@ export const startStubMcp = async (expectedSurface: string, write?: StubMcpWrite
     const presented = req.headers[STUB_SURFACE_HEADER];
     const surface = typeof presented === 'string' ? presented : undefined;
     surfaces.push(surface);
-    const authorizedByHelper = req.headers.authorization === `Bearer ${expectedSurface}`;
+    const authorizedByHelper = req.headers.authorization === `Bearer ${expectedToken}`;
     if (surface !== expectedSurface || !authorizedByHelper) {
       refused += 1;
       res.writeHead(403, { 'content-type': 'application/json' });

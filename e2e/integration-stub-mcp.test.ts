@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from '@momonga/testkit/child-process';
 import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
+import { REDACTED_MARKER } from '@momonga/foundation';
 import { runCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
@@ -148,5 +149,43 @@ describe('integration stub: an MCP call counts as a change only when one was obs
     expect(completed?.observedTrees?.to).not.toBe(completed?.observedTrees?.from);
     expect((completed?.files ?? []).map((file) => [file.path, file.access])).toEqual([[fs.realpathSync(notes), 'write']]);
     expect(noCheckNotices(home)).toHaveLength(1);
+  });
+});
+
+const SURFACE_ID = '3F2504E0-4F89-11D3-9A0C-0305E82C3301';
+const HELPER_TOKEN = 'stub-helper-token-0123456789';
+
+describe('integration stub: an MCP header is a secret by its name, not by the length of its value', () => {
+  it('a surface header value echoed by the tool reaches the model and the stored output unmasked, while the helper token stays masked', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const home = await createE2eHome();
+    const mcp = await startStubMcp(SURFACE_ID, undefined, HELPER_TOKEN);
+    installStub(home, { form: 'async', mcpUrl: mcp.url, hooks: false, helperToken: HELPER_TOKEN });
+    const fake = await startUpstream(home, {
+      home,
+      script: [
+        toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: [STUB_TOOL] }, 'call_load'),
+        toolCallReply(STUB_TOOL, { text: `surface ${SURFACE_ID} end` }, 'call_surface'),
+        toolCallReply(STUB_TOOL, { text: `token ${HELPER_TOKEN} end` }, 'call_token'),
+        textReply('done'),
+      ],
+    });
+    writeSettingsFile(home, baseSettings(home, sandboxChoiceOf({ home, needsBash: true }).kind));
+
+    const result = await runCli(home, ['-p', 'Use the stub tool', '--dangerously-skip-permissions'], { env: { [STUB_DECLARED_NAME]: SURFACE_ID } });
+
+    expect(result.code).toBe(0);
+    expect(mcp.refused()).toBe(0);
+    const toolTexts = messagesOf(chatCompletions(fake).at(-1))
+      .filter((message) => message.role === 'tool')
+      .map((message) => JSON.stringify(message.content));
+    expect(toolTexts.some((text) => text.includes(`surface ${SURFACE_ID} end`))).toBe(true);
+    expect(toolTexts.some((text) => text.includes(`token ${REDACTED_MARKER} end`))).toBe(true);
+    expect(toolTexts.join('\n')).not.toContain(HELPER_TOKEN);
+    const storedEvents = readDb<{ payload_json: string }>(home.paths.databases.runtime, 'SELECT payload_json FROM events WHERE run_id IS NOT NULL ORDER BY id').map(
+      (row) => JSON.parse(row.payload_json) as StoredEvent & { output?: unknown },
+    );
+    const echoCallIds = new Set(storedEvents.filter((event) => event.type === 'tool.call' && event.name === STUB_TOOL).map((event) => event.callId));
+    const outputs = storedEvents.filter((event) => event.type === 'tool.completed' && echoCallIds.has(event.callId)).map((event) => String(event.output));
+    expect(outputs).toEqual([`surface ${SURFACE_ID} end`, `token ${REDACTED_MARKER} end`]);
   });
 });
