@@ -1484,6 +1484,10 @@ const SUGGESTION_CHARGE_RECORDED = `
 SELECT 'charge purpose: suggestion';
 `;
 
+const TOOL_UNCLASSIFIED_RECORDED = `
+SELECT 'run event type: tool.unclassified';
+`;
+
 const SESSION_MESSAGING = `
 ALTER TABLE sessions ADD COLUMN name TEXT;
 ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
@@ -1868,5 +1872,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 64,
     name: 'record the generations whose start was handled, so that a later process of a generation already started is not taken for a daemon start and drops no waiting async hook',
     sql: GENERATION_STARTS,
+  },
+  {
+    version: 65,
+    name: 'record the run event type tool.unclassified, which a run writes after the tool.call of a tool whose effect on the workspace the product cannot classify, so that a build without this migration reads it with tolerance: no table changes',
+    sql: TOOL_UNCLASSIFIED_RECORDED,
   },
 ];

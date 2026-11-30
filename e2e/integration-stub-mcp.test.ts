@@ -1,8 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { execFileSync } from '@momonga/testkit/child-process';
 import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { runCli } from './support/cli.ts';
+import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
+import type { E2eHome } from './support/home.ts';
 import { STUB_DECLARED_NAME, STUB_HELPER_EXIT_CODE, STUB_NAME, installStub, startStubMcp } from './support/integration-stub.ts';
+import type { StubMcpWrite } from './support/integration-stub.ts';
 import { baseSettings, sandboxChoiceOf, startUpstream, writeSettingsFile } from './support/stack.ts';
 import { chatCompletions, messagesOf, textReply, toolCallReply } from './support/upstream.ts';
 import { E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
@@ -59,5 +65,88 @@ describe('integration stub: the MCP server of an mcp file', () => {
     const marked = await runCli(home, ['mcp', 'list'], { env: { [STUB_DECLARED_NAME]: SURFACE, MOMONGACODE: '1' } });
     expect(marked.stdout).toMatch(new RegExp(`^${STUB_NAME}\\s.*\\sunreachable(\\s|$)`, 'm'));
     expect(`${marked.stdout}${marked.stderr}`).toContain(`headersHelper of MCP server "${STUB_NAME}" exited with code ${STUB_HELPER_EXIT_CODE}.`);
+  });
+});
+
+const WRITE_TEXT = 'write the notes';
+
+const gitIn = (home: E2eHome, ...args: string[]): string =>
+  execFileSync('git', args, {
+    cwd: home.project,
+    encoding: 'utf8',
+    env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: home.home, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  }).trim();
+
+const trustedRepository = async (home: E2eHome): Promise<void> => {
+  gitIn(home, 'init', '-q', '--initial-branch=main');
+  gitIn(home, 'config', 'user.name', 'Momonga E2E');
+  gitIn(home, 'config', 'user.email', 'e2e@example.invalid');
+  fs.writeFileSync(path.join(home.project, 'a.txt'), 'a\n');
+  gitIn(home, 'add', 'a.txt');
+  gitIn(home, 'commit', '-q', '-m', 'base');
+  const decided = await runCli(home, ['trust', home.project, '--set', 'trusted']);
+  expect(decided.code).toBe(0);
+};
+
+const noCheckNotices = (home: E2eHome): unknown[] =>
+  readDb<{ payload_json: string }>(home.paths.databases.runtime, "SELECT payload_json FROM events WHERE type = 'notice' ORDER BY id")
+    .map((row) => JSON.parse(row.payload_json) as { code?: string })
+    .filter((notice) => notice.code === 'no_check_declared');
+
+type StoredEvent = { type: string; callId?: string; name?: string; observedTrees?: { from: string; to: string }; files?: { path: string; access: string }[] };
+
+const echoEvents = (home: E2eHome): StoredEvent[] => {
+  const events = readDb<{ payload_json: string }>(home.paths.databases.runtime, 'SELECT payload_json FROM events WHERE run_id IS NOT NULL ORDER BY id').map((row) => JSON.parse(row.payload_json) as StoredEvent);
+  const call = events.findIndex((event) => event.type === 'tool.call' && event.name === STUB_TOOL);
+  const callId = events[call]?.callId;
+  expect(typeof callId).toBe('string');
+  expect(events[call + 1]).toMatchObject({ type: 'tool.unclassified', callId });
+  return events.filter((event) => event.callId === callId);
+};
+
+const echoCompleted = (home: E2eHome): StoredEvent | undefined => echoEvents(home).find((event) => event.type === 'tool.completed');
+
+const oneStubCall = async (home: E2eHome, text: string, write?: StubMcpWrite) => {
+  const mcp = await startStubMcp(SURFACE, write);
+  installStub(home, { form: 'async', mcpUrl: mcp.url, hooks: false });
+  await startUpstream(home, {
+    home,
+    script: [toolCallReply(LOAD_TOOLS_TOOL_NAME, { names: [STUB_TOOL] }, 'call_load'), toolCallReply(STUB_TOOL, { text }, 'call_echo'), textReply('done')],
+  });
+  writeSettingsFile(home, baseSettings(home, sandboxChoiceOf({ home, needsBash: true }).kind));
+  return runCli(home, ['-p', 'Use the stub tool', '--dangerously-skip-permissions'], { env: { [STUB_DECLARED_NAME]: SURFACE } });
+};
+
+describe('integration stub: an MCP call counts as a change only when one was observed', () => {
+  it('outside a git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const home = await createE2eHome();
+    const result = await oneStubCall(home, 'just looking');
+    expect(result.code).toBe(0);
+    expect(noCheckNotices(home)).toEqual([]);
+  });
+
+  it('in a trusted git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const home = await createE2eHome();
+    await trustedRepository(home);
+    const result = await oneStubCall(home, 'just looking');
+    expect(result.code).toBe(0);
+    const completed = echoCompleted(home);
+    expect(completed?.observedTrees?.from).toBeTypeOf('string');
+    expect(completed?.observedTrees?.to).toBe(completed?.observedTrees?.from);
+    expect(completed?.files ?? []).toEqual([]);
+    expect(noCheckNotices(home)).toEqual([]);
+  });
+
+  it('in a trusted git repository, a stub tool call that writes a file in the project ends with the no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const home = await createE2eHome();
+    await trustedRepository(home);
+    const notes = path.join(home.project, 'notes.txt');
+    const result = await oneStubCall(home, WRITE_TEXT, { file: notes, content: 'notes\n', whenText: WRITE_TEXT });
+    expect(result.code).toBe(0);
+    expect(fs.readFileSync(notes, 'utf8')).toBe('notes\n');
+    const completed = echoCompleted(home);
+    expect(completed?.observedTrees?.to).not.toBe(completed?.observedTrees?.from);
+    expect((completed?.files ?? []).map((file) => [file.path, file.access])).toEqual([[fs.realpathSync(notes), 'write']]);
+    expect(noCheckNotices(home)).toHaveLength(1);
   });
 });

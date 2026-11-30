@@ -99,6 +99,7 @@ describe('run event payloads', () => {
       | 'tool.call'
       | 'tool.permission.requested'
       | 'tool.permission.hooks_ended'
+      | 'tool.unclassified'
       | 'tool.permission.classified'
       | 'hook.completed'
       | 'tool.permission.resolved'
@@ -480,6 +481,7 @@ describe('RunState', () => {
           arguments: unknown;
           status: 'requested' | 'awaiting_approval' | 'awaiting_input' | 'started' | 'completed' | 'reconciled';
           sideEffect?: 'read_only' | 'write' | 'exec';
+          effectUnclassified?: true;
           basis?: ApprovalBasis;
           idemKey?: string;
           awaiting?: ToolAwait;

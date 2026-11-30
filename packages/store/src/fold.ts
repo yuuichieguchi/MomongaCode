@@ -132,6 +132,7 @@ const withCall = (state: RunState, callId: string, eventType: string, update: (c
 const mutationFactsOf = (call: PendingCall) => ({
   ...(call.sideEffect === undefined ? {} : { sideEffect: call.sideEffect }),
   ...(call.basis === undefined ? {} : { basis: call.basis }),
+  ...(call.effectUnclassified === true ? { effectUnclassified: true as const } : {}),
   rejected: call.resolution?.kind === 'reject_once' || call.resolution?.kind === 'reject_always',
 });
 
@@ -510,6 +511,8 @@ const applyEvent = (state: RunState, event: RunEvent): RunState => {
         toolCallCounts: { ...state.toolCallCounts, [key]: (state.toolCallCounts[key] ?? 0) + 1 },
       };
     }
+    case 'tool.unclassified':
+      return withCall(state, event.callId, event.type, (call) => ({ ...call, effectUnclassified: true }));
     case 'tool.permission.classified': {
       const { subjectDigest } = event;
       if (typeof subjectDigest !== 'string') return state;

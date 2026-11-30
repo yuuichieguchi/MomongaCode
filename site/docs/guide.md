@@ -349,7 +349,7 @@ Completion conditions are fixed when a run starts and come from the union of thr
 
 1. **The request:** `--until` and `--require` flags on `momonga -p`, or a mandate passed by an ACP client or bench task.
 2. **The agent definition:** `conditions` and `requirements` in a custom agent's front matter (set `inherit: false` on a request or agent to use only its own conditions).
-3. **Settings and project checks:** Commands listed in `verification.commands` plus any folder check you accepted. These apply only when a run edits the workspace—read-only questions do not trigger test suites. By default, `verification.commands` is empty.
+3. **Settings and project checks:** Commands listed in `verification.commands` plus any folder check you accepted. These apply only when a run edits the workspace—read-only questions do not trigger test suites. A call to an MCP tool counts as an edit only when MomongaCode itself saw files of the project change during the call; MCP calls it saw no change from, including every call in a folder that is not a trusted git repository, do not. By default, `verification.commands` is empty.
 
 **How checks run:**
 - Once the model stops, MomongaCode executes every owed condition itself. A command the model ran during its own turn never counts as proof, even if it exited `0`.

@@ -142,6 +142,7 @@ const buildTool = (
     description: describe(tool),
     kind: 'other',
     sideEffect: 'write',
+    effectUnclassified: true,
     subjectKind: 'mcp',
     inputSchema,
     ...(tool.outputSchema === undefined ? {} : { outputSchema: boundedSchemaCopy(tool.outputSchema) }),

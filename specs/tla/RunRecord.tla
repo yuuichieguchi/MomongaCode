@@ -63,7 +63,7 @@ ProtocolEvent ==
 KindsTheFoldNeverReads == {"Q"}
 
 FoldReadsOutsideModel ==
-    {"tool.call", "verification.completed", "tool.held", "tool.held.resolved", "run.quiescent",
+    {"tool.call", "tool.unclassified", "verification.completed", "tool.held", "tool.held.resolved", "run.quiescent",
      "tool.permission.requested", "tool.permission.resolved", "tool.unknown.requested",
      "tool.elicitation.requested", "mcp.authorization.required"}
 
