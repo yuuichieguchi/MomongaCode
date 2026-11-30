@@ -6,9 +6,9 @@ CONSTANTS MaxQueued
 Values == {"Plain", "Confirm", "Unusable"}
 Kinds == {"step", "enter", "esc", "ctrlc", "key", "move"}
 
-VARIABLES file, target, open, busy, dialog, notice, search, queue, inputBox, chat, perm, layered
+VARIABLES file, target, open, busy, dialog, drawn, notice, search, queue, aside, inputBox, chat, perm, layered
 
-vars == <<file, target, open, busy, dialog, notice, search, queue, inputBox, chat, perm, layered>>
+vars == <<file, target, open, busy, dialog, drawn, notice, search, queue, aside, inputBox, chat, perm, layered>>
 
 Targets(v) ==
     CASE v = "Plain" -> {"Confirm"}
@@ -21,11 +21,13 @@ TypeOK ==
     /\ file \in Values
     /\ target \in {"none", "Plain", "Confirm"}
     /\ open \in BOOLEAN
-    /\ busy \in {"idle", "check", "save"}
+    /\ busy \in {"idle", "check", "opening", "save", "read"}
     /\ dialog \in {"none", "question", "saveTo"}
+    /\ drawn \in BOOLEAN
     /\ notice \in {"empty", "info", "fail"}
     /\ search \in BOOLEAN
     /\ queue \in BoundedSeq(Kinds, MaxQueued)
+    /\ aside \in BOOLEAN
     /\ inputBox \in BOOLEAN
     /\ chat \in BOOLEAN
     /\ perm \in {"none", "waiting", "shown"}
@@ -37,9 +39,11 @@ Init ==
     /\ open = FALSE
     /\ busy = "idle"
     /\ dialog = "none"
+    /\ drawn = FALSE
     /\ notice = "empty"
     /\ search = FALSE
     /\ queue = <<>>
+    /\ aside = FALSE
     /\ inputBox = FALSE
     /\ chat = FALSE
     /\ perm = "none"
@@ -51,73 +55,89 @@ OpenScreen ==
     /\ perm # "shown"
     /\ open' = TRUE
     /\ busy' = "check"
-    /\ UNCHANGED <<file, target, dialog, notice, search, queue, inputBox, chat, perm, layered>>
-
-Arrive(k) ==
-    /\ open
-    /\ Len(queue) < MaxQueued
-    /\ queue' = Append(queue, k)
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<file, target, dialog, drawn, notice, search, queue, aside, inputBox, chat, perm, layered>>
 
 ArriveClosed ==
     /\ ~open
     /\ perm # "shown"
     /\ inputBox' = TRUE
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, queue, chat, perm, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, queue, aside, chat, perm, layered>>
 
 CheckEnd ==
     /\ busy = "check"
     /\ busy' = "idle"
-    /\ UNCHANGED <<file, target, open, dialog, notice, search, queue, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<file, target, open, dialog, drawn, notice, search, queue, aside, inputBox, chat, perm, layered>>
 
 SaveSucceeds ==
     /\ busy = "save"
-    /\ busy' = "idle"
+    /\ busy' = "read"
     /\ target' = "none"
     /\ file' = target
     /\ notice' \in {"empty", "info"}
-    /\ UNCHANGED <<open, dialog, search, queue, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<open, dialog, drawn, search, queue, aside, inputBox, chat, perm, layered>>
 
 SaveOverridden ==
     /\ busy = "save"
     /\ layered
-    /\ busy' = "idle"
+    /\ busy' = "read"
     /\ target' = "none"
     /\ notice' = "info"
-    /\ UNCHANGED <<file, open, dialog, search, queue, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<file, open, dialog, drawn, search, queue, aside, inputBox, chat, perm, layered>>
 
 SaveFails ==
     /\ busy = "save"
-    /\ busy' = "idle"
+    /\ busy' = "read"
     /\ target' = "none"
     /\ notice' = "fail"
-    /\ UNCHANGED <<file, open, dialog, search, queue, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<file, open, dialog, drawn, search, queue, aside, inputBox, chat, perm, layered>>
 
 SaveEnd == SaveSucceeds \/ SaveOverridden \/ SaveFails
+
+ReadEnd ==
+    /\ busy = "read"
+    /\ busy' = "idle"
+    /\ UNCHANGED <<file, target, open, dialog, drawn, notice, search, queue, aside, inputBox, chat, perm, layered>>
 
 StartSave(t, rest) ==
     /\ busy' = "save"
     /\ dialog' = "none"
+    /\ drawn' = FALSE
     /\ target' = t
     /\ queue' = rest
+    /\ aside' = FALSE
     /\ UNCHANGED <<file, open, notice, search, inputBox, chat, perm, layered>>
 
-ShowDialog(d, t, rest) ==
+OpenDialog(d, t, rest) ==
+    /\ busy' = "idle"
     /\ dialog' = d
+    /\ drawn' = FALSE
     /\ target' = t
     /\ queue' = rest
-    /\ UNCHANGED <<file, open, busy, notice, search, inputBox, chat, perm, layered>>
+    /\ aside' = FALSE
+    /\ UNCHANGED <<file, open, notice, search, inputBox, chat, perm, layered>>
 
-CancelDialog(rest) == ShowDialog("none", "none", rest)
+EndAction(rest) ==
+    /\ busy' = "read"
+    /\ dialog' = "none"
+    /\ drawn' = FALSE
+    /\ target' = "none"
+    /\ queue' = rest
+    /\ aside' = FALSE
+    /\ UNCHANGED <<file, open, notice, search, inputBox, chat, perm, layered>>
+
+Begin(rest) ==
+    /\ busy' = "opening"
+    /\ queue' = rest
+    /\ UNCHANGED <<file, target, open, dialog, drawn, notice, search, aside, inputBox, chat, perm, layered>>
 
 Ignore(rest) ==
     /\ queue' = rest
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, inputBox, chat, perm, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, aside, inputBox, chat, perm, layered>>
 
 ToInputBox(rest) ==
     /\ queue' = rest
     /\ inputBox' = TRUE
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, chat, perm, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, aside, chat, perm, layered>>
 
 CloseScreen(rest) ==
     /\ open' = FALSE
@@ -129,68 +149,116 @@ CloseScreen(rest) ==
                /\ inputBox' = inputBox
           ELSE /\ perm' = perm
                /\ inputBox' = (inputBox \/ rest # <<>>)
-    /\ UNCHANGED <<file, target, busy, dialog, chat, layered>>
+    /\ UNCHANGED <<file, target, busy, dialog, drawn, aside, chat, layered>>
 
 AfterConfirm(t, rest) ==
-    IF layered THEN ShowDialog("saveTo", t, rest) ELSE StartSave(t, rest)
+    IF layered THEN OpenDialog("saveTo", t, rest) ELSE StartSave(t, rest)
 
-StepValue(rest) ==
+ResolveStep ==
     \E t \in Targets(file) :
-        IF t = "Confirm" THEN ShowDialog("question", t, rest) ELSE AfterConfirm(t, rest)
+        IF t = "Confirm"
+           THEN OpenDialog("question", t, IF aside THEN <<>> ELSE queue)
+           ELSE IF layered
+                   THEN OpenDialog("saveTo", t, IF aside THEN <<>> ELSE queue)
+                   ELSE StartSave(t, queue)
+
+Resolve ==
+    /\ open
+    /\ busy = "opening"
+    /\ \/ ResolveStep
+       \/ EndAction(queue)
 
 OnList(k, rest) ==
-    CASE k \in {"step", "enter"} -> StepValue(rest)
+    CASE k \in {"step", "enter"} -> Begin(rest)
       [] k = "esc" -> IF search
                       THEN /\ search' = FALSE
                            /\ queue' = rest
-                           /\ UNCHANGED <<file, target, open, busy, dialog, notice, inputBox, chat, perm, layered>>
+                           /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, aside, inputBox, chat, perm, layered>>
                       ELSE CloseScreen(rest)
       [] k = "ctrlc" -> CloseScreen(rest)
       [] k = "key" -> /\ search' = TRUE
                       /\ queue' = rest
-                      /\ UNCHANGED <<file, target, open, busy, dialog, notice, inputBox, chat, perm, layered>>
+                      /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, aside, inputBox, chat, perm, layered>>
       [] k = "move" -> Ignore(rest)
 
 OnQuestion(k, rest) ==
-    CASE k = "enter" -> \/ CancelDialog(rest)
+    CASE k = "enter" -> \/ EndAction(rest)
                         \/ AfterConfirm(target, rest)
-      [] k \in {"esc", "ctrlc"} -> CancelDialog(rest)
+      [] k \in {"esc", "ctrlc"} -> EndAction(rest)
       [] k \in {"step", "move"} -> Ignore(rest)
       [] k = "key" -> ToInputBox(rest)
 
 OnSaveTo(k, rest) ==
     CASE k = "enter" -> StartSave(target, rest)
-      [] k \in {"esc", "ctrlc"} -> CancelDialog(rest)
+      [] k \in {"esc", "ctrlc"} -> EndAction(rest)
       [] k \in {"step", "move"} -> Ignore(rest)
       [] k = "key" -> ToInputBox(rest)
 
-Process ==
+Dispatch(k, rest) ==
+    CASE dialog = "none" -> OnList(k, rest)
+      [] dialog = "question" -> OnQuestion(k, rest)
+      [] dialog = "saveTo" -> OnSaveTo(k, rest)
+
+TakesInput == busy = "idle" /\ (dialog = "none" \/ drawn)
+
+UpNotDrawn == busy = "idle" /\ dialog # "none" /\ ~drawn
+
+ActNow(k) ==
     /\ open
-    /\ busy = "idle"
+    /\ TakesInput
+    /\ queue = <<>>
+    /\ Dispatch(k, <<>>)
+
+Keep(k) ==
+    /\ open
+    /\ Len(queue) < MaxQueued
+    /\ ~aside
+    /\ \/ busy \in {"check", "save", "read"}
+       \/ (queue # <<>> /\ ~UpNotDrawn)
+    /\ queue' = Append(queue, k)
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, aside, inputBox, chat, perm, layered>>
+
+SetAside(k) ==
+    /\ open
+    /\ busy = "opening"
+    /\ Len(queue) < MaxQueued
+    /\ (aside \/ queue = <<>>)
+    /\ queue' = Append(queue, k)
+    /\ aside' = TRUE
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, inputBox, chat, perm, layered>>
+
+Arrive(k) == ActNow(k) \/ Keep(k) \/ SetAside(k)
+
+HandOver ==
+    /\ open
+    /\ TakesInput
     /\ queue # <<>>
-    /\ LET k == Head(queue)
-           rest == Tail(queue)
-       IN CASE dialog = "none" -> OnList(k, rest)
-            [] dialog = "question" -> OnQuestion(k, rest)
-            [] dialog = "saveTo" -> OnSaveTo(k, rest)
+    /\ Dispatch(Head(queue), Tail(queue))
+
+Draw ==
+    /\ open
+    /\ dialog # "none"
+    /\ ~drawn
+    /\ drawn' = TRUE
+    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, queue, aside, inputBox, chat, perm, layered>>
 
 PermArrive ==
     /\ open
     /\ perm = "none"
     /\ perm' = "waiting"
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, queue, inputBox, chat, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, queue, aside, inputBox, chat, layered>>
 
 ShowPerm ==
     /\ ~open
     /\ dialog = "none"
     /\ perm = "waiting"
     /\ perm' = "shown"
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, queue, inputBox, chat, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, queue, aside, inputBox, chat, layered>>
 
 AnswerPerm ==
     /\ perm = "shown"
     /\ perm' = "none"
-    /\ UNCHANGED <<file, target, open, busy, dialog, notice, search, queue, inputBox, chat, layered>>
+    /\ UNCHANGED <<file, target, open, busy, dialog, drawn, notice, search, queue, aside, inputBox, chat, layered>>
 
 Next ==
     \/ OpenScreen
@@ -198,7 +266,10 @@ Next ==
     \/ ArriveClosed
     \/ CheckEnd
     \/ SaveEnd
-    \/ Process
+    \/ ReadEnd
+    \/ Resolve
+    \/ Draw
+    \/ HandOver
     \/ PermArrive
     \/ ShowPerm
     \/ AnswerPerm
@@ -208,7 +279,10 @@ Spec ==
     /\ [][Next]_vars
     /\ WF_vars(SaveEnd)
     /\ WF_vars(CheckEnd)
-    /\ WF_vars(Process)
+    /\ WF_vars(ReadEnd)
+    /\ WF_vars(Resolve)
+    /\ WF_vars(Draw)
+    /\ WF_vars(HandOver)
     /\ WF_vars(ShowPerm)
 
 ClosedIsIdle ==
@@ -228,9 +302,15 @@ NothingInChat == chat = FALSE
 
 PermShownAtClose == ~open => perm # "waiting"
 
-SaveEnds == busy = "save" /\ busy' = "idle"
+AsideOnlyWhileOpening ==
+    /\ aside => (busy = "opening" /\ queue # <<>>)
+    /\ drawn => dialog # "none"
+
+SaveEnds == busy = "save" /\ busy' = "read"
 
 Appended == Len(queue') = Len(queue) + 1 /\ SubSeq(queue', 1, Len(queue)) = queue
+
+AsideDropped == aside /\ queue' = <<>> /\ dialog' # "none"
 
 FileChangesOnlyOnSuccess ==
     [][file' # file => SaveEnds /\ notice' # "fail"]_vars
@@ -244,22 +324,63 @@ NoCloseDuringSave ==
 NoReopenWhileSave ==
     [][~open /\ open' => busy = "idle"]_vars
 
-NotActedWhileBusy ==
-    [][busy # "idle" =>
-         /\ open' = open
+NotActedStep ==
+    busy \in {"check", "save", "read"} =>
+        (/\ open' = open
          /\ dialog' = dialog
          /\ search' = search
          /\ inputBox' = inputBox
-         /\ (queue' = queue \/ Appended)]_vars
+         /\ (queue' = queue \/ Appended))
 
-QueueInOrder ==
-    [][\/ queue' = queue
-       \/ Appended
-       \/ (queue # <<>> /\ queue' = Tail(queue))
-       \/ (queue # <<>> /\ queue' = <<>> /\ ~open' /\ (Len(queue) > 1 => inputBox' \/ perm' = "shown"))]_vars
+NotActedWhileBusy == [][NotActedStep]_vars
+
+OpeningStep ==
+    busy = "opening" =>
+        (/\ open' = open
+         /\ search' = search
+         /\ inputBox' = inputBox
+         /\ (queue' = queue \/ Appended \/ AsideDropped))
+
+OpeningActsOnNothing == [][OpeningStep]_vars
+
+QueueStep ==
+    \/ queue' = queue
+    \/ Appended
+    \/ (queue # <<>> /\ queue' = Tail(queue))
+    \/ AsideDropped
+    \/ (queue # <<>> /\ queue' = <<>> /\ ~open' /\ (Len(queue) > 1 => (inputBox' \/ perm' = "shown")))
+
+QueueInOrder == [][QueueStep]_vars
 
 NoticeChangesOnlyAtEndOrClose ==
     [][notice' # notice => SaveEnds \/ (open /\ ~open')]_vars
+
+KeptLeavesScreen ==
+    Appended =>
+        (/\ open' = open
+         /\ busy' = busy
+         /\ dialog' = dialog
+         /\ drawn' = drawn
+         /\ target' = target
+         /\ search' = search
+         /\ inputBox' = inputBox)
+
+ShortenedOnce ==
+    Len(queue') < Len(queue) =>
+        (\/ queue' = Tail(queue)
+         \/ AsideDropped
+         \/ (~open' /\ queue' = <<>>))
+
+NeverActedAndKept == [][KeptLeavesScreen /\ ShortenedOnce]_vars
+
+OneActionAtATime ==
+    [][busy' = "opening" /\ busy # "opening" => busy = "idle" /\ dialog = "none"]_vars
+
+AsideNeverHandedToLaterScreen ==
+    [][aside /\ dialog' # "none" => queue' = <<>>]_vars
+
+KeptNotToUndrawn ==
+    [][queue # <<>> /\ ~aside /\ queue' = Tail(queue) => dialog = "none" \/ drawn]_vars
 
 EverySaveEnds == [](busy = "save" => <>(busy # "save"))
 
@@ -268,6 +389,8 @@ EveryCheckEnds == [](busy = "check" => <>(busy # "check"))
 Delivered == queue # <<>> /\ (queue' = Tail(queue) \/ (~open' /\ queue' = <<>>))
 
 HeadDelivered == []<>(queue = <<>>) \/ []<><<Delivered>>_vars
+
+AsideResolves == aside ~> ~aside
 
 PermShownAfterClose == (perm = "waiting" /\ ~open /\ dialog = "none") ~> (perm = "shown")
 

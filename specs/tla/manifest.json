@@ -2430,6 +2430,11 @@
         "whether another settings file overrides the setting (layered) is one boolean chosen at the start; when it is TRUE, Save to: comes before the save",
         "the notice line is empty, info or fail; its text is not modelled",
         "the permission question is one value (none, waiting behind the screen, shown); the input box and the chat are booleans",
+        "the screen's one state is busy (idle, check, opening, save, read), as Phase in packages/cli/src/tui/settings/use-settings-screen.tsx (Phase, act, run); a step or Enter on the list enters opening, and the action then opens a screen, starts its save, or ends without either, which reads the settings again; every save end is followed by a read",
+        "inputs that arrive while opening with nothing kept are one queue with a flag (aside): they are dropped when the action opens a screen and become kept inputs, in order, when its save starts or it ends without a screen or a save",
+        "a screen of the action (the No/Yes question or Save to:) is up but not drawn, then drawn (drawn); a new input arriving while it is up but not drawn is dropped as the product's judge drops it, and is not represented, since a dropped input changes nothing; a kept input is handed over only when the screen is idle and the screen that takes it is drawn, as in packages/cli/src/tui/settings/use-settings-screen.tsx (mayHandOver, handOverNext) and packages/cli/src/tui/app.tsx (handOverKept); a kept layer counts as not drawn for every action",
+        "answering a screen and starting its save is one step: packages/cli/src/tui/settings/use-settings-screen.tsx (rowBackground) closes the answered screen and enters saving in one synchronous step, and before it the answered screen is a kept layer on which a new input is dropped by the judge, which changes nothing",
+        "closing the screen while inputs are still kept is one step (CloseScreen): the kept inputs leave the queue together, and the step sets only whether text reached the input box or the question that waited is shown; that they are handed over one per frame, in order, to whatever is then drawn is not represented",
         "the state space is bounded by the constants of its configurations; the row SettingsScreen sets MaxQueued = 1, the row SettingsScreen.deep sets MaxQueued = 3, the row SettingsScreen.live sets MaxQueued = 2"
       ],
       "notProved": [
@@ -2437,6 +2442,10 @@
         "that nothing goes to the chat beyond the model itself: no action of the model sets chat, so NothingInChat holds by construction",
         "the rendering of the screen, the text of the notice and of the questions, and the search rule",
         "behaviour beyond the constants of its configurations",
+        "raised screens (usage limit, plan block) that take inputs at once in any state, and the screens of link rows with their own saves and waits (R4.10): neither is in the model",
+        "clicks, wheel steps, hover and pastes as inputs of their own, and the exceptions the judge keeps for Esc",
+        "that the drawn frame comes eventually: the model assumes it under weak fairness on Draw, as it assumes the end of every read (ReadEnd) and every opening (Resolve)",
+        "the R4.2 row for a closed screen with inputs still kept: that those inputs reach the input box or the waiting question one per frame and in their order, and what each does there; QueueInOrder, NeverActedAndKept and HeadDelivered accept the one closing step that empties the queue",
         "that the code, packages/cli/src/tui/settings/use-settings-screen.tsx (useSettingsScreen), follows the model: no tie test refers to the module"
       ]
     },
@@ -8569,13 +8578,13 @@
       "expect": "holds",
       "args": [],
       "tier": "every-run",
-      "distinctStates": 3664,
-      "measuredSeconds": 1.87,
+      "distinctStates": 4648,
+      "measuredSeconds": 2.94,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 3.02,
-      "budgetCpuSeconds": 10,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 38.49 right after the run; the load at start was not read)",
-      "identity": "726ecff0fd62cbeea378f37773939ea4c476ec1abc260e8153ad21a82cc8a4d7"
+      "measuredCpuSeconds": 6.07,
+      "budgetCpuSeconds": 16,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.42 read after the three runs; the load at the start was not read)",
+      "identity": "3d1384da72824f8b24c479a15add186d9e0136c37d04ca83595aab65b6e930d5"
     },
     {
       "config": "SettingsScreen.deep",
@@ -8583,13 +8592,13 @@
       "expect": "holds",
       "args": [],
       "tier": "deep",
-      "distinctStates": 134704,
-      "measuredSeconds": 2.3,
+      "distinctStates": 277528,
+      "measuredSeconds": 2.95,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 9.13,
-      "budgetCpuSeconds": 22,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 22.92 right after the run; the load at start was not read)",
-      "identity": "7289551e7ae86a1af9bdecff719cd2ce6263fbe9d44653020761df3e0816d1d2"
+      "measuredCpuSeconds": 12.07,
+      "budgetCpuSeconds": 28,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.42 read after the three runs; the load at the start was not read)",
+      "identity": "b9a5a44063ebd259c0e15ca0cb414a9f71ff8da047811a1ae5f725d2f0e56844"
     },
     {
       "config": "SettingsScreen.live",
@@ -8600,13 +8609,13 @@
         "final"
       ],
       "tier": "deep",
-      "distinctStates": 22384,
-      "measuredSeconds": 2.43,
+      "distinctStates": 45976,
+      "measuredSeconds": 4,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 10.18,
-      "budgetCpuSeconds": 24,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 18.77 at start)",
-      "identity": "c22cfa898e8d0e8b1ae57bbe6d23a9a729906da1ec2170f34a5aa558fa277fce"
+      "measuredCpuSeconds": 17.07,
+      "budgetCpuSeconds": 38,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.42 read after the three runs; the load at the start was not read)",
+      "identity": "c57dd57eb273bf0a4944f418a0511e0cff5a468875197851f9a8a6230a115b92"
     },
     {
       "config": "SettingsSwap",

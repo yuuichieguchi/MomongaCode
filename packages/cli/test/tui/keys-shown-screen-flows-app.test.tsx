@@ -241,7 +241,7 @@ describe('a second enter after a screen opened with no wait, where the rule deci
       saving.release();
       await driver.untilShown((frame) => frame.includes('Settings   General   Advanced') && !frame.includes('a whole number from 1'));
       expect(since().some((frame) => frame.includes('saving the setting'))).toBe(false);
-      expect(screenHead(driver.frameNow())).toBe('Forget after (days)');
+      expect(screenHead(driver.frameNow())).toBe('Settings General Advanced / › Forget after (days) 90 ›');
       driver.app.unmount();
     });
   }

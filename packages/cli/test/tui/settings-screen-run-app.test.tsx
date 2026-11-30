@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { runView } from '../fake-backend.ts';
 import type { FakeBackend } from '../fake-backend.ts';
@@ -5,14 +6,15 @@ import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { frame as runFrame } from '../tui-harness.tsx';
 import { hold, inputLineOf } from './keys-shown-screen.tsx';
 import type { AtRealTiming } from './keys-shown-screen.tsx';
-import { freshPlace, stored } from './settings-harness.tsx';
-import { CHAT_FOOTER, LIST_HINT, TITLE_ROW, begin, chatShown, isSelected, linesOf, listedLabels, openSettings, rowShows, rowValueOf, settingsOpen, toLast } from './settings-screen-harness.tsx';
+import { freshPlace, localFileOf, stored, writeSettings } from './settings-harness.tsx';
+import { ADVANCED_LABELS, CHAT_FOOTER, LIST_HINT, TITLE_ROW, begin, chatShown, isSelected, linesOf, listedLabels, openSettings, rowShows, rowValueOf, settingsOpen, toLast } from './settings-screen-harness.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
 const ESC = '\u001b';
 const click = (col: number, row: number): string => `${ESC}[<0;${col};${row}M${ESC}[<0;${col};${row}m`;
-const wheelDown = (col: number, row: number): string => `${ESC}[<65;${col};${row}M`;
+const hover = (col: number, row: number): string => `${ESC}[<35;${col};${row}M`;
+const wheelDown =(col: number, row: number): string => `${ESC}[<65;${col};${row}M`;
 
 const ALLOW = { optionId: 'o1', name: 'Allow once', kind: 'allow_once' };
 const REJECT = { optionId: 'o3', name: 'Reject once', kind: 'reject_once' };
@@ -66,6 +68,31 @@ describe('the mouse in fullscreen (case 35)', () => {
     driver.app.stdin.write(wheelDown(6, row + 2).repeat(5));
     const after = await driver.untilShown((shown) => !shown.includes('Open the settings file'));
     expect(settingsOpen(after)).toBe(true);
+    driver.app.unmount();
+  });
+});
+
+describe('hovering while an action is under way (R4.2)', () => {
+  it('R4.2 "Hovering does nothing": a pointer over another row while the settings are read again after its input box closed does not move the selection', async () => {
+    const driver = await begin(freshPlace());
+    await openSettings(driver);
+    await driver.step(KEYS.up, (shown) => shown.includes('←/→ to switch tabs'));
+    await driver.step(KEYS.right, (shown) => shown.includes('Open the settings file'));
+    await driver.step(KEYS.down, isSelected('Open the settings file'));
+    const frame = await driver.step(KEYS.down.repeat(ADVANCED_LABELS.indexOf('Forget after (days)')), isSelected('Forget after (days)'));
+    const row = rowAt(frame, '  Reflection  ');
+    expect(row).toBeGreaterThan(0);
+    await driver.step(KEYS.enter, 'a whole number from 1');
+    const reading = hold(driver.backend, 'settings');
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    expect(reading.calls()).toBe(1);
+    expect(driver.frameNow()).not.toContain('a whole number from 1');
+    expect(isSelected('Forget after (days)')(driver.frameNow())).toBe(true);
+    driver.app.stdin.write(hover(10, row + 1));
+    await driver.pause(300);
+    expect(isSelected('Forget after (days)')(driver.frameNow())).toBe(true);
+    reading.release();
     driver.app.unmount();
   });
 });
@@ -164,6 +191,86 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.app.unmount();
   });
 
+  it('R4.2, R10, case 40: the usage-limit list raised while a step save is held open takes its keys at once, not after the save', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await working(driver);
+    await openSettings(driver);
+    await toLast(driver, 'Automatic updates');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    expect(saving.calls()).toBe(1);
+    driver.backend.finish(USAGE_LIMIT);
+    await driver.untilShown(LIMIT_LIST);
+    await driver.settled();
+    driver.app.stdin.write('2');
+    await driver.untilShown((frame) => !LIMIT_LIST(frame));
+    expect(LIMIT_LIST(driver.frameNow())).toBe(false);
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    expect(rowValueOf(driver.frameNow(), 'Automatic updates')).toBe('on');
+    saving.release();
+    await driver.untilShown(rowShows('Automatic updates', 'off'));
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
+    driver.app.unmount();
+  });
+
+  it('R4.2, R4.3: a ↓ kept behind a held save stays kept while the usage-limit list is raised, and goes to that list once the save ends', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await working(driver);
+    await openSettings(driver);
+    await toLast(driver, 'Automatic updates');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    expect(saving.calls()).toBe(1);
+    driver.app.stdin.write(KEYS.down);
+    await driver.pause(50);
+    driver.backend.finish(USAGE_LIMIT);
+    const raised = await driver.untilShown(LIMIT_LIST);
+    await driver.settled();
+    const limitRow = (frame: string): string => linesOf(frame).find((line) => /^\s*› /.test(line) && (line.includes('Manage usage') || line.includes('Dismiss') || /\d\./.test(line))) ?? '';
+    const before = limitRow(raised);
+    expect(before).not.toBe('');
+    await driver.pause(300);
+    expect(LIMIT_LIST(driver.frameNow())).toBe(true);
+    expect(limitRow(driver.frameNow())).toBe(before);
+    expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
+    expect(rowValueOf(driver.frameNow(), 'Automatic updates')).toBe('on');
+    saving.release();
+    await driver.until(() => fs.existsSync(place.userFile), 'the step save is written');
+    await driver.until((frame) => limitRow(frame) !== before, 'the kept ↓ reached the raised list');
+    const after = driver.frameNow();
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
+    expect(LIMIT_LIST(after)).toBe(true);
+    expect(limitRow(after)).not.toBe(before);
+    expect(limitRow(after)).not.toBe('');
+    driver.app.unmount();
+  });
+
+  it('section 4.3 Order, R4.2: with a ↓ kept behind a held save, a key the raised usage-limit list acts on acts at once', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await working(driver);
+    await openSettings(driver);
+    await toLast(driver, 'Automatic updates');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => saving.calls() === 1, 'the step save started');
+    driver.app.stdin.write(KEYS.down);
+    driver.backend.finish(USAGE_LIMIT);
+    await driver.untilShown(LIMIT_LIST);
+    await driver.settled();
+    driver.app.stdin.write('2');
+    await driver.untilShown((frame) => !LIMIT_LIST(frame));
+    expect(saving.calls()).toBe(1);
+    expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
+    saving.release();
+    await driver.untilShown((frame) => rowShows('Automatic updates', 'off')(frame) && isSelected('Output style')(frame));
+    driver.app.unmount();
+  });
+
   it('closes with Ctrl+C during a run and does not cancel the run (case 41)', async () => {
     const driver = await begin(freshPlace());
     await working(driver);
@@ -172,6 +279,80 @@ describe('while a run works (cases 38 to 41)', () => {
     await driver.untilShown(chatShown);
     await driver.settled();
     expect(driver.backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
+    driver.app.unmount();
+  });
+});
+
+describe('a kept click is the row it pointed at (section 4.3)', () => {
+  const noticeRows = (frame: string): number => linesOf(frame).findIndex((line) => line.trimStart().startsWith('╭')) - 1;
+
+  const withWrappedNotice = async (place: ReturnType<typeof freshPlace>) => {
+    writeSettings(localFileOf(place), { context: { cachePrefix: true } });
+    const driver = await begin(place, { screen: { columns: 80, rows: 40 } });
+    await openSettings(driver);
+    await driver.step(KEYS.up, (shown) => shown.includes('←/→ to switch tabs'));
+    await driver.step(KEYS.right, (shown) => shown.includes('Open the settings file'));
+    await driver.step(KEYS.down, isSelected('Open the settings file'));
+    await driver.step(KEYS.down.repeat(ADVANCED_LABELS.indexOf('Cache prefix')), isSelected('Cache prefix'));
+    await driver.step(KEYS.enter, (shown) => /› (3\. )?local/.test(shown));
+    await driver.step(KEYS.up.repeat(2), (shown) => /› (1\. )?user/.test(shown));
+    await driver.step(KEYS.enter, (shown) => shown.includes('Saved to user.') && !shown.includes('Save to:'));
+    await driver.step(KEYS.home + KEYS.up, (shown) => shown.includes('←/→ to switch tabs'));
+    await driver.step(KEYS.left, (shown) => shown.includes('Copy on select'));
+    await driver.step(KEYS.down, isSelected('Output style'));
+    const noticed = await toLast(driver, 'Automatic updates');
+    expect(noticed).toContain('Saved to user.');
+    return { driver, noticed };
+  };
+
+  it('section 4.3: a click on Copy on select during a save that shrinks the notice acts on Copy on select, not on the row that moved under the pointer', async () => {
+    const place = freshPlace();
+    const { driver, noticed } = await withWrappedNotice(place);
+    expect(noticeRows(noticed)).toBeGreaterThanOrEqual(2);
+    const row = rowAt(driver.frameNow(), 'Copy on select');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => saving.calls() === 1, 'the step save started');
+    driver.app.stdin.write(click(6, row + 1));
+    await driver.settled();
+    expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
+    saving.release();
+    await driver.until((frame) => rowValueOf(frame, 'Automatic updates') === 'off', 'the step save ended');
+    await driver.settled();
+    await driver.until((frame) => saving.calls() === 2 && JSON.stringify(stored(place.userFile)).includes('"tui"') && rowValueOf(frame, 'Copy on select') === 'off', 'the kept click saved Copy on select and the row shows it');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(saving.calls()).toBe(2);
+    expect(stored(place.userFile)).toEqual({ context: { cachePrefix: false }, autoUpdates: false, tui: { copyOnSelect: false } });
+    expect(isSelected('Copy on select')(after)).toBe(true);
+    expect(rowValueOf(after, 'Copy on select')).toBe('off');
+    expect(noticeRows(after)).toBeLessThan(noticeRows(noticed));
+    expect(rowValueOf(after, 'Attach @files when sending')).toBe('on');
+    expect(stored(place.userFile)).toEqual({ context: { cachePrefix: false }, autoUpdates: false, tui: { copyOnSelect: false } });
+    driver.app.unmount();
+  });
+
+  it('section 4.3: a click kept behind a kept Esc does nothing after the screen closed', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    const frame = await openSettings(driver);
+    const row = rowAt(frame, 'Copy on select');
+    await toLast(driver, 'Automatic updates');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => saving.calls() === 1, 'the step save started');
+    driver.app.stdin.write(KEYS.escape);
+    driver.app.stdin.write(click(6, row + 1));
+    await driver.settled();
+    saving.release();
+    await driver.untilShown(chatShown);
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(inputLineOf(after).trimEnd()).toBe('>');
+    expect(after).not.toContain('Copy on select');
+    expect(driver.backend.started).toEqual([]);
+    expect(saving.calls()).toBe(1);
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });
 });

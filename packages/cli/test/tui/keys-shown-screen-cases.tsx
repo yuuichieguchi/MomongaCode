@@ -874,7 +874,7 @@ export const SECOND_ENTER: Readonly<Record<string, { readonly opened: string; re
   "/login: OpenAI-compatible API → Address field": { opened: "Address: / >", acted: "Address: / >" },
   "/login provider flow: Rename account → its text field": { opened: "Rename account chatgpt / > chatgpt", acted: "Rename account chatgpt / > chatgpt" },
   "/login provider flow: Add another account → the label field": { opened: "Label for the new account or workspace / The workspace is chosen in the browser; each account or workspace is saved under its own label.", acted: ">" },
-  "/config: the Sandbox row → the question before the sandbox is turned off": { opened: "Run commands without a sandbox? / › 1. No", acted: "Sandbox" },
+  "/config: the Sandbox row → the question before the sandbox is turned off": { opened: "Run commands without a sandbox? / › 1. No", acted: "Settings General Advanced / › Sandbox seatbelt" },
   "/config collection: Verification commands → its collection list": { opened: "Verification commands (user) / › 1. Add", acted: "Verification commands / >" },
   "/config collection: Add → its text field": { opened: "Verification commands / >", acted: "Verification commands / >" },
   "/config collection: Add of a form (Prices) → its first field": { opened: "Prices: Provider / >", acted: "Prices: Provider / >" },

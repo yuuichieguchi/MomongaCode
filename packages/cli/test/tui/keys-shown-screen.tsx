@@ -138,7 +138,7 @@ const openedScreenRows = (rows: readonly string[]): readonly string[] => {
   const shown = rows.map((row) => row.trimEnd());
   let end = shown.length;
   while (end > 0 && (shown[end - 1] ?? '').trim() === '') end -= 1;
-  if (SETTINGS_SCREEN_HINT_END.test(shown[end - 1] ?? '')) return boxedRows(rows, first);
+  if (SETTINGS_SCREEN_HINT_END.test(shown[end - 1] ?? '')) return [SETTINGS_SCREEN_TITLE, shown.find((row, index) => index > searchEnd && row.startsWith('› ')) ?? '› (no row selected)'];
   let start = end;
   while (start > searchEnd + 1 && (shown[start - 1] ?? '').trim() !== '') start -= 1;
   return shown.slice(start, end);

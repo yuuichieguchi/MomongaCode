@@ -287,10 +287,8 @@ export const shownValue = (value: unknown): string => {
 
 const APPLIES_LABELS: Readonly<Record<SettingReadPoint, string>> = { operation: APPLIES_NOW, start: APPLIES_NEXT_SESSION, 'daemon-start': APPLIES_NEXT_DAEMON_START };
 
-export const appliesLabelOf = (key: string, table: Readonly<Record<string, SettingReadPoint>>): string => APPLIES_LABELS[settingReadPointOf(key, table)];
-
-export const appliesLaterOf = (key: string): string | undefined => {
-  const point = settingReadPointOf(key, SETTING_READ_POINTS);
+export const appliesLaterOf = (key: string, table: Readonly<Record<string, SettingReadPoint>> = SETTING_READ_POINTS): string | undefined => {
+  const point = settingReadPointOf(key, table);
   return point === 'operation' ? undefined : APPLIES_LABELS[point];
 };
 

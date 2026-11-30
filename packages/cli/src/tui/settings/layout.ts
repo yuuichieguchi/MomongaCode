@@ -1,6 +1,7 @@
 import { escapeTerminalBlock } from '@momonga/protocol';
 import { displayWidth, withoutTabs, wrapLine } from '../screen/wrap.ts';
 import { selectedText } from '../select.tsx';
+import { SETTINGS_TITLE } from '../settings-screen.tsx';
 import type { ListedItem, SettingsEntry, SettingsTab } from './entries.ts';
 import { rowLines } from './row-lines.ts';
 
@@ -10,7 +11,6 @@ export type ScreenView = { readonly tab: SettingsTab; readonly focus: Focus; rea
 
 export const INITIAL_VIEW: ScreenView = { tab: 'general', focus: 'list', search: '', selected: undefined, top: 0, scrolled: false };
 
-export const TITLE = 'Settings';
 export const TAB_NAMES: Readonly<Record<SettingsTab, string>> = { general: 'General', advanced: 'Advanced' };
 export const TITLE_GAP = '   ';
 export const SEARCH_PLACEHOLDER = 'Search settings…';
@@ -45,9 +45,10 @@ export type ShownLine = { readonly text: string; readonly kind: 'heading' | 'row
 
 const itemLines = (item: ListedItem, number: number, selected: boolean, valueColumn: number, width: number, screenReader: boolean): ShownLine[] => {
   if (item.kind === 'heading') return [{ text: item.label, kind: 'heading' }];
-  const prefix = screenReader ? `${number}. ` : selected ? SELECTED_PREFIX : PLAIN_PREFIX;
+  if (screenReader) return [{ text: `${number}. ${rowTextOf(item.entry)}`, kind: 'row', entry: item.entry.id }];
+  const prefix = selected ? SELECTED_PREFIX : PLAIN_PREFIX;
   const room = Math.max(1, width - displayWidth(prefix));
-  const kind = selected && !screenReader ? 'selected' : 'row';
+  const kind = selected ? 'selected' : 'row';
   return rowLines(shownLabel(item.entry), shownValue(item.entry), valueColumn, room).map((line, index) => ({ text: `${index === 0 ? prefix : ' '.repeat(displayWidth(prefix))}${line}`, kind, entry: item.entry.id }));
 };
 
@@ -127,7 +128,7 @@ export const screenLayout = (input: LayoutInput): ScreenLayout => {
 };
 
 export const tabAt = (column: number): SettingsTab | undefined => {
-  let start = displayWidth(TITLE) + TITLE_GAP.length;
+  let start = displayWidth(SETTINGS_TITLE) + TITLE_GAP.length;
   for (const tab of ['general', 'advanced'] as const) {
     const end = start + displayWidth(TAB_NAMES[tab]);
     if (column >= start && column < end) return tab;

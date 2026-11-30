@@ -302,9 +302,10 @@ describe('/config, the settings screen', () => {
     await press(started, `${CLEAR}{"mine":`, '> {"mine":');
     await press(started, SUBMIT, /Unexpected end of JSON input|JSON/);
     await press(started, '7}', '> {"mine":7}');
-    const refused = await press(started, SUBMIT, '/models/dialects/mine');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('/models/dialects/mine') && frame.includes('> {"mine":7}'));
     expect(unwrapped(refused)).toContain('invalid settings at /models/dialects/mine: must be object');
     expect(refused).toContain('> {"mine":7}');
+    expect(noticeOf(refused)).toContain('invalid settings at /models/dialects/mine');
     expect(fs.existsSync(place.userFile)).toBe(false);
     started.app.unmount();
   });
@@ -327,8 +328,9 @@ describe('/config, the settings screen', () => {
     await press(started, KEYS.enter, /> \{\n {2}\}/);
     const pasted = await press(started, `${KEYS.pasteStart}"mine": {"type": "object"}${KEYS.pasteEnd}`, '"mine": {"type": "object"}}');
     expect(pasted).not.toContain('invalid settings');
-    const refused = await press(started, SUBMIT, 'invalid settings at /models/dialects/mine');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('invalid settings at /models/dialects/mine') && frame.includes('"mine": {"type": "object"}}'));
     expect(refused).toContain('"mine": {"type": "object"}}');
+    expect(noticeOf(refused)).toContain('invalid settings at /models/dialects/mine');
     expect(fs.existsSync(place.userFile)).toBe(false);
     started.app.unmount();
   });
@@ -460,8 +462,10 @@ describe('/config, the settings screen', () => {
     const editor = await openRow(started, MANDATE_ROW, STRUCTURED_LINES[0]);
     expect(editor).toContain('> {}');
     await press(started, `${CLEAR}{"allow":["Bash"]}`, '> {"allow":["Bash"]}');
-    const refused = await press(started, SUBMIT, 'can only be declared in the user settings');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('can only be declared in the user settings') && frame.includes('> {"allow":["Bash"]}'));
     expect(unwrapped(refused)).toContain(`${mandateFile}: allow can only be declared in the user settings`);
+    expect(refused).toContain('> {"allow":["Bash"]}');
+    expect(noticeOf(refused)).toContain('can only be declared in the user settings');
     expect(fs.existsSync(mandateFile)).toBe(false);
     await press(started, `${CLEAR}{"steps":5}`, '> {"steps":5}');
     await press(started, SUBMIT, (frame) => backToTheScreen(frame) && frame.includes('steps 5'));

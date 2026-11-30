@@ -83,7 +83,7 @@ import { declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWi
 import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx';
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
 import { useSettingsScreen } from './settings/use-settings-screen.tsx';
-import type { HeldInput } from './settings/use-settings-screen.tsx';
+import type { KeptInput } from './settings/use-settings-screen.tsx';
 import { toolViewShown, useToolView, useToolViewOpening } from './screen/tool-view.ts';
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
@@ -1040,7 +1040,9 @@ export function App(props: AppProps) {
     screenReader: a11y.screenReader,
     flow: prompts.flow,
     overlayKind: () => prompts.overlayKind(),
-    deliver: (input) => deliverHeld(input),
+    raisedOnTop: () => raisedOnTop(),
+    drawn: () => screenNow() === drawnScreen.current,
+    handOver: (input) => handOverKept(input),
   });
 
   const resubmitAfterSignIn = async (): Promise<void> => {
@@ -2395,8 +2397,9 @@ export function App(props: AppProps) {
     void waitUntilRenderFlush().then(step);
   };
 
+  const raisedOnTop = (): boolean => prompts.overlayKind() !== undefined && prompts.isProductPanel(false);
+
   const onKey = (event: KeyEvent, pressed: KeyTable): void => {
-    if (settings.takes({ kind: 'key', event, pressed })) return;
     const arrival = arrivals.current;
     if (pendingQueue.current !== undefined && pendingQueue.current.arrival !== arrival && !drainingKeys.current && followingKeys.current.length === 0) {
       pendingQueue.current = undefined;
@@ -2406,6 +2409,7 @@ export function App(props: AppProps) {
       drainFollowingKeys();
       return;
     }
+    if (settings.joinsKept({ kind: 'key', event, pressed })) return;
     if (shouldDeferAfterKept()) {
       deferAfterKept({ kind: 'key', event, pressed, arrival });
       return;
@@ -2452,7 +2456,7 @@ export function App(props: AppProps) {
   };
 
   const onPaste = (text: string): void => {
-    if (settings.takes({ kind: 'paste', text })) return;
+    if (settings.joinsKept({ kind: 'paste', text })) return;
     if (shouldDeferAfterKept()) {
       deferAfterKept({ kind: 'paste', text });
       return;
@@ -2460,13 +2464,22 @@ export function App(props: AppProps) {
     deliverPaste(text);
   };
 
-  const settingsPointerTakes = (): boolean => settings.shown() && prompts.overlayKind() === undefined && terminal.state().screen === 'fullscreen';
+  const settingsDrawn = (): boolean => screenNow() === SETTINGS_SCREEN && screenNow() === drawnScreen.current;
 
-  const deliverHeld = (input: HeldInput): void => {
-    if (input.kind === 'key') actOnKey(input.event, input.pressed);
-    else if (input.kind === 'paste') deliverPaste(input.text);
-    else if (settingsPointerTakes()) settings.pointer(input.event);
+  const settingsPointerTakes = (): boolean => settingsDrawn() && terminal.state().screen === 'fullscreen';
+
+  const handOverKept = (input: KeptInput): void => {
+    arrive();
+    if (input.kind === 'key') onKey(input.event, input.pressed);
+    else if (input.kind === 'paste') onPaste(input.text);
+    else if (settingsDrawn()) settings.pointed(input.target);
   };
+
+  const arrive = useEffectEvent((): void => {
+    arrivals.current += 1;
+    arrivedScreen.current = drawnScreen.current;
+    arrivedGhost.current = drawnGhost.current;
+  });
 
   const onTyped = useEffectEvent((event: TerminalEvent): boolean => {
     move?.probe();
@@ -2639,7 +2652,7 @@ export function App(props: AppProps) {
   const onSettingsPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (event.type !== 'mouse' || !settings.shown()) return false;
     if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row)?.region === 'input') return false;
-    if (!settings.takes({ kind: 'mouse', event }) && settingsPointerTakes()) settings.pointer(event);
+    if (settingsPointerTakes()) settings.pointer(event);
     return true;
   });
   useEffect(() => terminal.input.claim('settings', (event) => onSettingsPointer(event)), [terminal]);
@@ -2716,11 +2729,7 @@ export function App(props: AppProps) {
   useEffect(() => terminal.input.claim('chord', (event) => onChord(event)), [terminal]);
   useEffect(
     () =>
-      terminal.input.observeArrivals?.(() => {
-        arrivals.current += 1;
-        arrivedScreen.current = drawnScreen.current;
-        arrivedGhost.current = drawnGhost.current;
-      }),
+      terminal.input.observeArrivals?.(() => arrive()),
     [terminal],
   );
   if (frameWatch.current?.terminal !== terminal) {
@@ -2731,6 +2740,7 @@ export function App(props: AppProps) {
         drawnScreen.current = renderedScreen.current;
         drawnGhost.current = renderedGhost.current;
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
+        settings.framed();
       }),
     };
   }

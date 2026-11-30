@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import { ConfigError, TUI_THEMES } from '@momonga/config';
+import { DEFAULT_LOCK_TIMEOUT_MS, LockWaitTimeoutError } from '@momonga/foundation';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExternalEditorPort } from '../../src/tui/external-editor.ts';
+import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
-import { hold, inputLineOf } from './keys-shown-screen.tsx';
+import { hold, inputLineOf, screenHead } from './keys-shown-screen.tsx';
 import type { AtRealTiming } from './keys-shown-screen.tsx';
 import { freshPlace, localFileOf, stored, writeSettings } from './settings-harness.tsx';
+import type { Place } from './settings-harness.tsx';
 import {
   ADVANCED_LABELS,
   APPLIES_NEXT_SESSION_TEXT,
@@ -17,6 +20,7 @@ import {
   TITLE_ROW,
   begin,
   chatShown,
+  realTuiPort,
   descriptionAreaOf,
   descriptionOf,
   isSelected,
@@ -52,6 +56,64 @@ const noticeOf = (frame: string): string => {
   const lines = linesOf(frame);
   const box = lines.findIndex((line) => line.trimStart().startsWith('╭'));
   return lines.slice(1, box < 0 ? 2 : box).map((line) => line.trim()).filter((line) => line !== '').join(' ');
+};
+
+const oneLineNoticeOf = (frame: string): string => {
+  const lines = linesOf(frame);
+  expect(lines[0]?.trim()).toBe(TITLE_ROW);
+  expect(lines.findIndex((line) => line.trimStart().startsWith('╭'))).toBe(2);
+  return (lines[1] ?? '').trim();
+};
+
+const squashed = (text: string): string => text.replace(/\s+/g, '');
+
+const failingWith = (driver: AtRealTiming, error: Error): { release(): void; calls(): number } => {
+  const backend = driver.backend as unknown as { editSettings: (...given: unknown[]) => Promise<unknown> };
+  const original = backend.editSettings;
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  backend.editSettings = async (...given: unknown[]) => {
+    calls += 1;
+    if (calls > 1) return original.apply(backend, given);
+    await gate.promise;
+    throw error;
+  };
+  return { release: () => gate.resolve(), calls: () => calls };
+};
+
+const lockRanOut = (place: Place): LockWaitTimeoutError => new LockWaitTimeoutError(place.userFile, DEFAULT_LOCK_TIMEOUT_MS, String(process.pid));
+
+const failingTuiPort = async (place: Place, error: Error): Promise<{ port: TuiSettingsPort; release(): void; calls(): number }> => {
+  const real = await realTuiPort(place);
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  const port: TuiSettingsPort = {
+    initial: real.initial,
+    save: async () => {
+      calls += 1;
+      await gate.promise;
+      throw error;
+    },
+  };
+  return { port, release: () => gate.resolve(), calls: () => calls };
+};
+
+const onAdvanced = async (driver: AtRealTiming, label: string): Promise<string> => {
+  await openSettings(driver);
+  await driver.step(KEYS.up, (frame) => frame.includes('←/→ to switch tabs'));
+  await driver.step(KEYS.right, (frame) => frame.includes('Open the settings file'));
+  await driver.step(KEYS.down, isSelected('Open the settings file'));
+  return driver.step(KEYS.down.repeat(ADVANCED_LABELS.indexOf(label)), isSelected(label));
+};
+
+const PERMISSIONS_ROW = 'Start mode, rules and directories';
+const START_MODE_SAVED = 'applies from the next session';
+const SAVING_INDICATOR = 'saving the setting';
+
+const toStartModeChooser = async (driver: AtRealTiming): Promise<void> => {
+  await driver.step(KEYS.enter, (frame) => /› (1\. )?Start mode {2}/.test(frame));
+  await driver.step(KEYS.enter, (frame) => frame.includes('Start mode') && /› (\d+\. )?manual/.test(frame));
+  await driver.step(KEYS.down, (frame) => !/› (\d+\. )?manual/.test(frame));
 };
 
 const onUpdates = async (driver: AtRealTiming): Promise<string> => {
@@ -334,7 +396,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     expect(driver.frameNow()).not.toContain(DISK_FULL);
     expect(fs.existsSync(place.userFile)).toBe(false);
     await openSettings(driver);
-    expect(noticeOf(driver.frameNow())).toBe('');
+    expect(oneLineNoticeOf(driver.frameNow())).toBe('');
     expect(driver.frameNow()).not.toContain(DISK_FULL);
     driver.app.unmount();
   });
@@ -364,7 +426,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.pause(100);
     failing.release();
     const failed = await driver.untilShown((frame) => frame.includes(DISK_FULL));
-    expect(noticeOf(failed)).toContain(DISK_FULL);
+    expect(oneLineNoticeOf(failed)).toBe(DISK_FULL);
     expect(rowValueOf(failed, 'Automatic updates')).toBe('on');
     expect(fs.existsSync(place.userFile)).toBe(false);
     await driver.step(KEYS.up, isSelected('Sandbox'));
@@ -372,7 +434,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.step(KEYS.down, isSelected('Automatic updates'));
     const saved = await driver.step(KEYS.right, rowShows('Automatic updates', 'off'));
     expect(saved).not.toContain(DISK_FULL);
-    expect(noticeOf(saved)).toBe('');
+    expect(oneLineNoticeOf(saved)).toBe('');
     driver.app.unmount();
   });
 
@@ -428,7 +490,7 @@ describe('the notice line (cases 21 to 25)', () => {
     await openSettings(driver);
     await driver.step('Automatic compaction', (frame) => searchBoxOf(frame).startsWith('Automatic compaction'));
     const frame = await driver.step(KEYS.right, rowShows('Automatic compaction', 'off'));
-    expect(noticeOf(frame)).toBe('');
+    expect(oneLineNoticeOf(frame)).toBe('');
     expect(frame).not.toContain('applies now');
     driver.app.unmount();
   });
@@ -439,7 +501,7 @@ describe('the notice line (cases 21 to 25)', () => {
       await openSettings(driver);
       await driver.step(label, (frame) => searchBoxOf(frame).startsWith(label));
       const frame = await driver.step(KEYS.right, (shown) => shown.includes(APPLIES_NEXT_SESSION_TEXT));
-      expect(noticeOf(frame)).toBe(APPLIES_NEXT_SESSION_TEXT);
+      expect(oneLineNoticeOf(frame)).toBe(APPLIES_NEXT_SESSION_TEXT);
       driver.app.unmount();
     });
   }
@@ -453,7 +515,7 @@ describe('the notice line (cases 21 to 25)', () => {
     const closed = await driver.step(KEYS.escape, chatShown);
     expect(closed).not.toContain(APPLIES_NEXT_SESSION_TEXT);
     const reopened = await openSettings(driver);
-    expect(noticeOf(reopened)).toBe('');
+    expect(oneLineNoticeOf(reopened)).toBe('');
     driver.app.unmount();
   });
 
@@ -463,7 +525,7 @@ describe('the notice line (cases 21 to 25)', () => {
     await driver.step(KEYS.enter, 'concise');
     await driver.step(KEYS.down, (frame) => /› (\d+\. )?concise/.test(frame));
     const back = await driver.step(KEYS.enter, (frame) => settingsOpen(frame) && frame.includes(LIST_HINT) && frame.includes('style: concise; saved'));
-    expect(noticeOf(back)).toBe('style: concise; saved');
+    expect(oneLineNoticeOf(back)).toBe('style: concise; saved');
     const closed = await driver.step(KEYS.escape, chatShown);
     expect(closed).not.toContain('style: concise');
     driver.app.unmount();
@@ -544,6 +606,545 @@ describe('the chat is not drawn while the screen is open', () => {
     const closed = await driver.step(KEYS.escape, chatShown);
     expect(inputLineOf(closed).trimEnd()).toBe('>');
     expect(selectedLine(closed)).toBe('');
+    driver.app.unmount();
+  });
+});
+
+describe('a kept Enter that opens a screen gives the next kept keys to that screen (R4.2, R4.3)', () => {
+  it('R4.2, R4.3: ↓ Enter 6 4 Enter kept behind a step save open the input box of Reflection token limit, type 64 into it and confirm it with one more save', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Reflection');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    expect(saving.calls()).toBe(1);
+    driver.app.stdin.write(KEYS.down);
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write('6');
+    driver.app.stdin.write('4');
+    driver.app.stdin.write(KEYS.enter);
+    await driver.pause(300);
+    expect(isSelected('Reflection')(driver.frameNow())).toBe(true);
+    const since = driver.mark();
+    saving.release();
+    await driver.until((frame) => saving.calls() === 2 && fs.existsSync(place.userFile) && rowValueOf(frame, 'Reflection token limit') === '64 ›', 'the kept keys saved 64 and the row shows it');
+    const after = driver.frameNow();
+    expect(since().some((frame) => inputLineOf(frame).trimEnd() === '> 64')).toBe(true);
+    expect(searchBoxOf(after).trim()).toBe('Search settings…');
+    expect(after).not.toContain('a whole number from 1');
+    expect(isSelected('Reflection token limit')(after)).toBe(true);
+    expect(rowValueOf(after, 'Reflection token limit')).toBe('64 ›');
+    expect(saving.calls()).toBe(2);
+    expect(stored(place.userFile)).toEqual({ memory: { reflection: { enabled: false, maxTokens: 64 } } });
+    driver.app.unmount();
+  });
+
+  it('R4.2, R4.3: ↑ ↑ Enter Enter kept behind a step save open the list editor of Verification commands and its Add field', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Require a completion condition');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    expect(saving.calls()).toBe(1);
+    driver.app.stdin.write(KEYS.up);
+    driver.app.stdin.write(KEYS.up);
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write(KEYS.enter);
+    await driver.pause(300);
+    expect(isSelected('Require a completion condition')(driver.frameNow())).toBe(true);
+    saving.release();
+    await driver.until((frame) => screenHead(frame) === 'Verification commands / >', 'the kept Enters opened the list editor and its Add field');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(screenHead(after)).toBe('Verification commands / >');
+    expect(searchBoxOf(after).trim()).toBe('Search settings…');
+    expect(isSelected('Verification commands')(after)).toBe(true);
+    expect(saving.calls()).toBe(1);
+    driver.app.unmount();
+  });
+});
+
+describe('no input is dropped while an action is under way with no other screen up (R4.2)', () => {
+  it('R4.2: an Esc pressed while the settings are read again after an input box closed closes the screen once the read ends', async () => {
+    const driver = await begin(freshPlace());
+    await onAdvanced(driver, 'Forget after (days)');
+    await driver.step(KEYS.enter, 'a whole number from 1');
+    const reading = hold(driver.backend, 'settings');
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    expect(reading.calls()).toBe(1);
+    expect(driver.frameNow()).not.toContain('a whole number from 1');
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    reading.release();
+    await driver.untilShown(chatShown);
+    expect(chatShown(driver.frameNow())).toBe(true);
+    driver.app.unmount();
+  });
+
+  it('R4.2, R10: a digit in the same write as the Enter that opens the input box of a number row is dropped: not in the input box, not in the search box, nothing saved', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Forget after (days)');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.oneWrite(`${KEYS.enter}7`);
+    await driver.untilShown('a whole number from 1');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(searchBoxOf(after).trim()).toBe('Search settings…');
+    expect(inputLineOf(after).trimEnd()).toBe('> 90');
+    expect(saving.calls()).toBe(0);
+    expect(fs.existsSync(place.userFile)).toBe(false);
+    saving.release();
+    driver.app.unmount();
+  });
+
+  it('R4.2, R10: ↓ and Enter in the same write as the Enter that opens a list editor are dropped: the editor is open on its first row, the settings selection has not moved, no second screen opened', async () => {
+    const driver = await begin(freshPlace());
+    await onAdvanced(driver, 'Verification commands');
+    driver.oneWrite(`${KEYS.enter}${KEYS.down}${KEYS.enter}`);
+    await driver.untilShown('Verification commands (user)');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(screenHead(after)).toBe('Verification commands (user) / › 1. Add');
+    expect(isSelected('Verification commands')(after)).toBe(true);
+    expect(after).not.toContain('Verification manifests (user)');
+    expect(searchBoxOf(after).trim()).toBe('Search settings…');
+    driver.app.unmount();
+  });
+});
+
+describe('every failure of a save leaves the screen open with the old value and the reason on the notice line (R4.7, cases 16, 17)', () => {
+  const THEME_REFUSED = 'the theme could not be written';
+
+  for (const [label, steps, old] of [['Theme', 1, 'auto'], ['Notify when a run ends or needs you', 2, 'auto']] as const) {
+    it(`R4.7, case 16: ${label}, written without Save to:, keeps its old value when the store fails with an ordinary Error`, async () => {
+      const place = freshPlace();
+      const failing = await failingTuiPort(place, new Error(THEME_REFUSED));
+      const driver = await begin(place, { extra: { tuiSettings: failing.port } });
+      await openSettings(driver);
+      await driver.step(KEYS.down.repeat(steps), isSelected(label));
+      expect(rowValueOf(driver.frameNow(), label)).toBe(old);
+      driver.app.stdin.write(KEYS.right);
+      await driver.pause(100);
+      expect(failing.calls()).toBe(1);
+      failing.release();
+      await driver.until((frame) => chatShown(frame) || noticeOf(frame).includes(THEME_REFUSED), 'the failed save ended');
+      const after = driver.frameNow();
+      expect(settingsOpen(after)).toBe(true);
+      expect(rowValueOf(after, label)).toBe(old);
+      expect(oneLineNoticeOf(after)).toBe(THEME_REFUSED);
+      const closed = await driver.step(KEYS.escape, chatShown);
+      expect(closed).not.toContain(THEME_REFUSED);
+      driver.app.unmount();
+    });
+  }
+
+  it('R4.7, R4.8, case 17: a step save whose wait for the settings lock runs out keeps the old value and shows the lock’s sentence', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onUpdates(driver);
+    const timedOut = lockRanOut(place);
+    const failing = failingWith(driver, timedOut);
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(100);
+    expect(failing.calls()).toBe(1);
+    failing.release();
+    await driver.until((frame) => chatShown(frame) || squashed(noticeOf(frame)).includes(squashed(timedOut.message)), 'the failed save ended');
+    const after = driver.frameNow();
+    expect(settingsOpen(after)).toBe(true);
+    expect(rowValueOf(after, 'Automatic updates')).toBe('on');
+    expect(squashed(noticeOf(after))).toBe(squashed(timedOut.message));
+    expect(fs.existsSync(place.userFile)).toBe(false);
+    const closed = await driver.step(KEYS.escape, chatShown);
+    expect(closed).not.toContain('timed out after');
+    driver.app.unmount();
+  });
+
+  it('R4.7, R4.8, case 17: a number confirmed in its input box whose wait for the settings lock runs out keeps the old value and shows the lock’s sentence', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Forget after (days)');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    const timedOut = lockRanOut(place);
+    const failing = failingWith(driver, timedOut);
+    driver.app.stdin.write(KEYS.enter);
+    await driver.pause(100);
+    expect(failing.calls()).toBe(1);
+    failing.release();
+    await driver.until((frame) => chatShown(frame) || squashed(noticeOf(frame)).includes(squashed(timedOut.message)), 'the failed save ended');
+    const after = driver.frameNow();
+    expect(settingsOpen(after)).toBe(true);
+    expect(rowValueOf(after, 'Forget after (days)')).toBe('90 ›');
+    expect(squashed(noticeOf(after))).toContain(squashed(timedOut.message));
+    expect(fs.existsSync(place.userFile)).toBe(false);
+    driver.app.unmount();
+  });
+
+  it('R4.7, case 14: an Esc kept during a save that fails on the lock closes the screen at once after the failure, and nothing goes to the chat', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onUpdates(driver);
+    const failing = failingWith(driver, lockRanOut(place));
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    failing.release();
+    await driver.untilShown(chatShown);
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(chatShown(after)).toBe(true);
+    expect(after).not.toContain('timed out after');
+    expect(inputLineOf(after).trimEnd()).toBe('>');
+    driver.app.unmount();
+  });
+
+  it('R4.7, case 14: an Esc kept during a Theme save that fails with an ordinary Error closes the screen at once, and nothing goes to the chat', async () => {
+    const place = freshPlace();
+    const failing = await failingTuiPort(place, new Error(THEME_REFUSED));
+    const driver = await begin(place, { extra: { tuiSettings: failing.port } });
+    await openSettings(driver);
+    await driver.step(KEYS.down, isSelected('Theme'));
+    driver.app.stdin.write(KEYS.right);
+    await driver.pause(50);
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    failing.release();
+    await driver.untilShown(chatShown);
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(chatShown(after)).toBe(true);
+    expect(after).not.toContain(THEME_REFUSED);
+    driver.app.unmount();
+  });
+});
+
+describe('the rows are read again when a save made inside an opened screen ends, while that screen is still up (R4.6, R8.1)', () => {
+  it('R4.6: an entry added in the list editor of Verification commands shows on its row above the editor before the editor closes', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Verification commands');
+    expect(rowValueOf(driver.frameNow(), 'Verification commands')).toBe('not set ›');
+    await driver.step(KEYS.enter, 'Verification commands (user)');
+    await driver.step(KEYS.enter, (frame) => screenHead(frame) === 'Verification commands / >');
+    await driver.step('npm test', (frame) => inputLineOf(frame).trimEnd() === '> npm test');
+    await driver.step(KEYS.enter, (frame) => screenHead(frame).startsWith('Verification commands (user)') && frame.includes('npm test'));
+    await driver.until(() => fs.existsSync(place.userFile) && JSON.stringify(stored(place.userFile)).includes('npm test'), 'the entry is written');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(stored(place.userFile)).toEqual({ verification: { commands: ['npm test'] } });
+    expect(screenHead(after).startsWith('Verification commands (user)')).toBe(true);
+    expect(rowValueOf(after, 'Verification commands')).toBe('npm test ›');
+    driver.app.unmount();
+  });
+
+  it('R4.6, R11: a start mode saved in /permissions opened from /config reads the rows again while /permissions is still up', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await openSettings(driver);
+    await driver.step(KEYS.down.repeat(10), isSelected(PERMISSIONS_ROW));
+    await toStartModeChooser(driver);
+    writeSettings(place.userFile, { autoUpdates: false });
+    await driver.step(KEYS.enter, 'Save to:');
+    await driver.step(KEYS.enter, (frame) => frame.includes(START_MODE_SAVED) && /› (1\. )?Start mode {2}/.test(frame));
+    await driver.until(() => JSON.stringify(stored(place.userFile)).includes('defaultMode'), 'the start mode is written');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(/› (1\. )?Start mode {2}/.test(after)).toBe(true);
+    expect(rowValueOf(after, 'Automatic updates')).toBe('off');
+    driver.app.unmount();
+  });
+});
+
+describe('a save that has nothing to say clears the notice (R5.4)', () => {
+  it('R5.4: the Mouse notice is gone after a start mode saved in /permissions opened from /config', async () => {
+    const driver = await begin(freshPlace(), { live: true });
+    await openSettings(driver);
+    await driver.step(KEYS.down.repeat(6), isSelected('Mouse'));
+    const noticed = await driver.step(KEYS.right, APPLIES_NEXT_SESSION_TEXT);
+    expect(oneLineNoticeOf(noticed)).toBe(APPLIES_NEXT_SESSION_TEXT);
+    await driver.step(KEYS.down.repeat(4), isSelected(PERMISSIONS_ROW));
+    await toStartModeChooser(driver);
+    await driver.step(KEYS.enter, 'Save to:');
+    await driver.step(KEYS.enter, (frame) => /› (1\. )?Start mode {2}/.test(frame) && frame.includes(`${START_MODE_SAVED}`) && !frame.includes('Save to:'));
+    const back = await driver.step(KEYS.escape, (frame) => settingsOpen(frame) && frame.includes(LIST_HINT));
+    expect(oneLineNoticeOf(back)).toBe('');
+    driver.app.unmount();
+  });
+});
+
+describe('link screens keep their own behaviour during their saves (R4.10, R1.7)', () => {
+  const heldStartModeSave = async (driver: AtRealTiming): Promise<{ during: string; afterEsc: string; release(): void }> => {
+    await driver.step(KEYS.enter, 'Save to:');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.enter);
+    await driver.pause(300);
+    expect(saving.calls()).toBe(1);
+    const during = driver.frameNow();
+    driver.app.stdin.write(KEYS.escape);
+    await driver.pause(300);
+    return { during, afterEsc: driver.frameNow(), release: saving.release };
+  };
+
+  it('R4.10: a held start mode save in /permissions shows the same indicator and Esc does the same from /config as from /permissions itself', async () => {
+    const own = await begin(freshPlace());
+    await own.submit('/permissions');
+    await own.untilShown((frame) => /› (1\. )?Start mode {2}/.test(frame));
+    await own.settled();
+    await own.step(KEYS.enter, (frame) => /› (\d+\. )?manual/.test(frame));
+    await own.step(KEYS.down, (frame) => !/› (\d+\. )?manual/.test(frame));
+    const alone = await heldStartModeSave(own);
+    alone.release();
+    own.app.unmount();
+    expect(alone.during).toContain(SAVING_INDICATOR);
+
+    const linked = await begin(freshPlace());
+    await openSettings(linked);
+    await linked.step(KEYS.down.repeat(10), isSelected(PERMISSIONS_ROW));
+    await toStartModeChooser(linked);
+    const fromConfig = await heldStartModeSave(linked);
+    expect(fromConfig.during).toContain(SAVING_INDICATOR);
+    expect(fromConfig.afterEsc.includes(SAVING_INDICATOR)).toBe(alone.afterEsc.includes(SAVING_INDICATOR));
+    expect(/› (1\. )?Start mode {2}/.test(fromConfig.afterEsc)).toBe(/› (1\. )?Start mode {2}/.test(alone.afterEsc));
+    fromConfig.release();
+    linked.app.unmount();
+  });
+});
+
+describe('a save closes the answered screen first (section 4.3, R4.2)', () => {
+  it('section 4.3, R4.2: the input box of Forget after (days) is gone while its save runs; ↓ and Esc pressed then are kept and act after the save', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Forget after (days)');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.enter);
+    await driver.until(() => saving.calls() === 1, 'the save started');
+    await driver.settled();
+    const during = driver.frameNow();
+    expect(during).not.toContain('a whole number from 1');
+    expect(linesOf(during).some((line) => line.trim() === '> 30')).toBe(false);
+    expect(settingsOpen(during)).toBe(true);
+    expect(rowValueOf(during, 'Forget after (days)')).toBe('90 ›');
+    driver.app.stdin.write(KEYS.down);
+    await driver.settled();
+    expect(isSelected('Forget after (days)')(driver.frameNow())).toBe(true);
+    driver.app.stdin.write(KEYS.escape);
+    await driver.settled();
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    const since = driver.mark();
+    saving.release();
+    await driver.untilShown(chatShown);
+    await driver.settled();
+    const frames = since();
+    const shownNew = frames.findIndex((frame) => rowValueOf(frame, 'Forget after (days)') === '30 ›');
+    const moved = frames.findIndex((frame) => isSelected('Repository facts')(frame));
+    expect(shownNew).toBeGreaterThanOrEqual(0);
+    expect(moved).toBeGreaterThanOrEqual(shownNew);
+    expect(stored(place.userFile)).toEqual({ memory: { forgetAfterDays: 30 } });
+    expect(driver.frameNow()).not.toContain('Forget after');
+    driver.app.unmount();
+  });
+
+  it('section 4.3, R4.2: the No/Yes question of Sandbox is gone while the save Yes started runs', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { sandbox: 'seatbelt' });
+    const driver = await begin(place);
+    await sandboxRow(driver);
+    await driver.step(KEYS.right, SANDBOX_QUESTION);
+    await driver.step(KEYS.down, (frame) => /› (2\. )?Yes/.test(frame));
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.enter);
+    await driver.until(() => saving.calls() === 1, 'the save started');
+    await driver.settled();
+    const during = driver.frameNow();
+    expect(during).not.toContain(SANDBOX_QUESTION);
+    expect(settingsOpen(during)).toBe(true);
+    expect(rowValueOf(during, 'Sandbox')).toBe('seatbelt');
+    saving.release();
+    await driver.untilShown(rowShows('Sandbox', 'none'));
+    driver.app.unmount();
+  });
+
+  it('section 4.3, R4.2: Save to: is gone while the save it chose runs', async () => {
+    const place = freshPlace();
+    writeSettings(localFileOf(place), { context: { cachePrefix: true } });
+    const driver = await begin(place);
+    await openSettings(driver);
+    await driver.step('Cache prefix', (frame) => searchBoxOf(frame).startsWith('Cache prefix'));
+    await driver.step(KEYS.enter, (frame) => /› (3\. )?local/.test(frame));
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.enter);
+    await driver.until(() => saving.calls() === 1, 'the save started');
+    await driver.settled();
+    const during = driver.frameNow();
+    expect(during).not.toContain('Save to:');
+    expect(settingsOpen(during)).toBe(true);
+    expect(rowValueOf(during, 'Cache prefix')).toBe('on (local file)');
+    saving.release();
+    await driver.untilShown(rowShows('Cache prefix', 'off (local file)'));
+    driver.app.unmount();
+  });
+});
+
+describe('a key pressed on the screen that is then answered acts on nothing (R4.2)', () => {
+  it('R4.2: a ↓ in the same write as the Enter that confirms the input box of Forget after (days) does not move the selection', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Forget after (days)');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    driver.oneWrite(`${KEYS.enter}${KEYS.down}`);
+    await driver.untilShown((frame) => rowValueOf(frame, 'Forget after (days)') === '30 ›' && !frame.includes('a whole number from 1'));
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(isSelected('Forget after (days)')(after)).toBe(true);
+    expect(searchBoxOf(after).trim()).toBe('Search settings…');
+    expect(stored(place.userFile)).toEqual({ memory: { forgetAfterDays: 30 } });
+    driver.app.unmount();
+  });
+});
+
+type HostFiles = { readTextIfPresent(file: string): Promise<string | undefined> };
+type HostWithFiles = { readonly files: HostFiles };
+
+const heldModelsRead = (driver: AtRealTiming): { release(): void; calls(): number } => {
+  const backend = driver.backend as unknown as { modelsHost: (...given: unknown[]) => HostWithFiles };
+  const original = backend.modelsHost;
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  backend.modelsHost = (...given: unknown[]) => {
+    const host = original.apply(backend, given);
+    const readTextIfPresent = async (file: string): Promise<string | undefined> => {
+      calls += 1;
+      await gate.promise;
+      return host.files.readTextIfPresent(file);
+    };
+    return { ...host, files: { ...host.files, readTextIfPresent } };
+  };
+  return { release: () => gate.resolve(), calls: () => calls };
+};
+
+const heldEachEdit = (driver: AtRealTiming): { release(call: number): void; calls(): number } => {
+  const backend = driver.backend as unknown as { editSettings: (...given: unknown[]) => Promise<unknown> };
+  const original = backend.editSettings;
+  const gates: PromiseWithResolvers<void>[] = [];
+  const gateOf = (call: number): PromiseWithResolvers<void> => {
+    while (gates.length < call) gates.push(Promise.withResolvers<void>());
+    return gates[call - 1] as PromiseWithResolvers<void>;
+  };
+  let calls = 0;
+  backend.editSettings = async (...given: unknown[]) => {
+    calls += 1;
+    await gateOf(calls).promise;
+    return original.apply(backend, given);
+  };
+  return { release: (call) => gateOf(call).resolve(), calls: () => calls };
+};
+
+describe('an input pressed while an action is opening (R4.2 Opening row, section 4.3)', () => {
+  it('R4.2 Opening → its save starts: a ↓ pressed while Auto review reads the settings acts once, after the save, on the row showing its new value', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { memory: { autoReview: true } });
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Auto review');
+    expect(rowValueOf(driver.frameNow(), 'Auto review')).toBe('on');
+    const reading = heldModelsRead(driver);
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => reading.calls() === 1, 'Auto review reads the settings');
+    driver.app.stdin.write(KEYS.down);
+    await driver.settled();
+    const during = driver.frameNow();
+    expect(isSelected('Auto review')(during)).toBe(true);
+    expect(rowValueOf(during, 'Auto review')).toBe('on');
+    expect(stored(place.userFile)).toEqual({ memory: { autoReview: true } });
+    reading.release();
+    await driver.until((frame) => rowValueOf(frame, 'Auto review') === 'off' && !isSelected('Auto review')(frame), 'the save ended and the kept ↓ acted');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(stored(place.userFile)).toEqual({ memory: { autoReview: false } });
+    expect(rowValueOf(after, 'Auto review')).toBe('off');
+    expect(isSelected('Verification commands')(after)).toBe(true);
+    driver.app.unmount();
+  });
+
+  it('R4.2 Opening → it ends without a screen and without a save (openEdit refuses a settings file that is not a JSON object): x pressed during the read reaches the chat once, nothing is saved', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { memory: { autoReview: true } });
+    const driver = await begin(place);
+    await onAdvanced(driver, 'Auto review');
+    const reading = heldModelsRead(driver);
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => reading.calls() === 1, 'Auto review reads the settings');
+    fs.writeFileSync(place.userFile, '[]');
+    driver.app.stdin.write('x');
+    await driver.settled();
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    expect(isSelected('Auto review')(driver.frameNow())).toBe(true);
+    reading.release();
+    await driver.untilShown(chatShown);
+    await driver.settled();
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> x');
+    expect(fs.readFileSync(place.userFile, 'utf8')).toBe('[]');
+    driver.app.unmount();
+  });
+
+  it('R4.2 link row with its own wait, section 4.3 "A kept layer counts as not drawn yet": a ↓ kept behind /permissions’ own save moves its highlight once that save ends', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onUpdates(driver);
+    const saving = heldEachEdit(driver);
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => saving.calls() === 1, 'save 1 started');
+    driver.app.stdin.write(KEYS.up.repeat(5));
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write(KEYS.down);
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write(KEYS.enter);
+    driver.app.stdin.write(KEYS.down);
+    await driver.settled();
+    expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
+    saving.release(1);
+    await driver.until((frame) => saving.calls() === 2 && frame.includes(SAVING_INDICATOR), '/permissions started its own save and shows its wait');
+    await driver.settled();
+    expect(driver.frameNow()).toContain(SAVING_INDICATOR);
+    saving.release(2);
+    await driver.until((frame) => !frame.includes(SAVING_INDICATOR) && JSON.stringify(stored(place.userFile)).includes('defaultMode') && /› (\d+\. )?(Start mode|Allow rules) {2}/.test(frame), '/permissions shows its list again');
+    await driver.settled();
+    const after = driver.frameNow();
+    expect(linesOf(after).map((line) => line.trim()).filter((line) => /^(› )?(\d+\. )?(Start mode|Allow rules) {2}/.test(line))).toEqual([expect.stringMatching(/^(1\. )?Start mode {2}/), expect.stringMatching(/^› (2\. )?Allow rules {2}0$/)]);
+    expect(saving.calls()).toBe(2);
+    driver.app.unmount();
+  });
+});
+
+describe('order of inputs behind kept ones (R4.2, section 4.3 "Order")', () => {
+  it('section 4.3 Order: c typed right after the save ends does not overtake the kept a and b', async () => {
+    const place = freshPlace();
+    const driver = await begin(place);
+    await onUpdates(driver);
+    const saving = hold(driver.backend, 'editSettings');
+    driver.app.stdin.write(KEYS.right);
+    await driver.until(() => saving.calls() === 1, 'the save started');
+    driver.app.stdin.write(KEYS.escape);
+    driver.app.stdin.write('ab');
+    await driver.settled();
+    expect(settingsOpen(driver.frameNow())).toBe(true);
+    saving.release();
+    driver.app.stdin.write('c');
+    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame).trimEnd().length >= 5);
+    await driver.settled();
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> abc');
+    expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });
 });

@@ -245,6 +245,33 @@ describe('search (cases 26 to 28, 32, 33)', () => {
     expect(fs.existsSync(place.userFile) ? JSON.stringify(JSON.parse(fs.readFileSync(place.userFile, 'utf8'))) : '').toBe(JSON.stringify({ tui: { screenReader: true } }));
     driver.app.unmount();
   });
+
+  for (const columns of [40, 80]) {
+    it(`R2.6: in the screen-reader display at ${columns} columns each row is one line, number, label, two spaces and value, with no value column and no value on a line of its own`, async () => {
+      const place = freshPlace();
+      writeSettings(place.userFile, { tui: { screenReader: true } });
+      const driver = await begin(place, { live: true, ready: (frame) => frame.includes('>'), screen: { columns, rows: 40 } });
+      await driver.submit('/config');
+      const opened = await driver.untilShown((frame) => frame.includes('Settings') && /\d+\. Output style/.test(frame));
+      await driver.settled();
+      const lines = linesOf(driver.frameNow()).map((line) => line.trim());
+      const notify = lines.findIndex((line) => /^(› )?3\. Notify when a run ends or needs you/.test(line));
+      expect(notify).toBeGreaterThan(0);
+      expect(lines[notify + 1]).toMatch(/^(› )?4\. Screen-reader display/);
+      expect(lines.some((line) => line === 'auto')).toBe(false);
+      const full = `3. Notify when a run ends or needs you  auto`;
+      const shown = lines[notify]?.replace(/^› /, '') ?? '';
+      if (columns >= full.length) expect(shown).toBe(full);
+      else {
+        expect(shown.startsWith('3. Notify when a run ends or needs you')).toBe(true);
+        expect(shown.endsWith('…')).toBe(true);
+        expect(shown.length).toBeLessThanOrEqual(columns);
+      }
+      expect(lines.find((line) => /^(› )?2\. Theme/.test(line))?.replace(/^› /, '')).toBe('2. Theme  auto');
+      expect(opened).toContain('selected: Output style');
+      driver.app.unmount();
+    });
+  }
 });
 
 describe('moving (cases 29 to 31, 49)', () => {
