@@ -33,6 +33,7 @@ import { ownClientRecord } from '../client/own-record.ts';
 import type { ClientRecord } from '../client/client-record.ts';
 import { newerListenerOf } from '../handover/stream.ts';
 import { folderExistsOnDisk } from '../node-ports.ts';
+import { embeddedMxcExecutorSource } from '../sandbox-executables/host.ts';
 import { locateSession } from '../run/resolve-session.ts';
 import type { LocatedSession } from '../run/resolve-session.ts';
 import { sessionSocketResolver } from '../daemon/generations.ts';
@@ -51,6 +52,8 @@ import { connectSessionRuntime, environmentSnapshot, reopenedAsTyped, runBoundsO
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from './screen/file-links.ts';
 import type { FileLinkPlace, FileLinkPorts, FileLinks } from './screen/file-links.ts';
+
+export type SandboxUsability = { usable: true } | { usable: false; reason: string };
 
 export type FollowHandlers = {
   onEvent(frame: RunEventFrame): void;
@@ -159,6 +162,7 @@ export type TuiBackend = {
   readonly plan: PlanGatewayClient;
   health(): Promise<GatewayHealth>;
   sandbox(): Promise<SandboxKind>;
+  sandboxUsability(kind: SandboxKind, signal: AbortSignal): Promise<SandboxUsability>;
   startSignInListener: StartSignInListener;
   signInTimers: SignInWaitTimers;
   modelList(): Promise<MomongaModelList>;
@@ -270,6 +274,12 @@ export const createTuiBackend = (
     plan,
     health: () => withGateway((gateway) => gateway.health()),
     sandbox: async () => (await runtime().health()).sandbox,
+    sandboxUsability: async (kind, signal) => {
+      const { nodeSandboxUsability } = await import('@momonga/runtime');
+      const mxcSource = embeddedMxcExecutorSource();
+      const usability = nodeSandboxUsability({ platform: ports.platform, env: ports.env, timing: ports.timers, ...(mxcSource === undefined ? {} : { mxcExecutable: () => mxcSource(paths, resolveLayoutLocks(paths)) }) });
+      return usability(kind, AbortSignal.any([closing.signal, signal]));
+    },
     startSignInListener: loopbackSignInListener(ports.timers, closing.signal),
     signInTimers: ports.timers,
     modelList: () => withGateway((gateway) => gateway.modelList(closing.signal)),

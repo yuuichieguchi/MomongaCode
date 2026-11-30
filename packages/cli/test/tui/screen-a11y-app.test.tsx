@@ -1,6 +1,7 @@
-import { SCRIPTED_MODEL } from '@momonga/testkit';
+import { SCRIPTED_MODEL, testKernelLock } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
 import { systemTiming } from '@momonga/foundation';
+import { writeTuiSetting } from '@momonga/config';
 import type { ResolvedTuiSettings } from '@momonga/config';
 import { App } from '../../src/tui/app.tsx';
 import type { AppProps } from '../../src/tui/app.tsx';
@@ -10,18 +11,21 @@ import type { ScreenTimers } from '../../src/tui/screen/timers.ts';
 import { SPINNER_FRAMES, SPINNER_MS } from '../../src/tui/screen/waiting-row.tsx';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
+import { isSelected, rowValueOf } from './settings-screen-harness.tsx';
 import { KEYS, renderObservable, untilFrame, untilOutput, settleAtOnce } from '../ink-helpers.ts';
 import { frame } from '../tui-harness.tsx';
 import { fakeScreenTerminal } from './screen-fakes.ts';
 import { freshPlace } from './settings-harness.tsx';
+import type { Place } from './settings-harness.tsx';
 
 const GLYPHS = new RegExp(`[${SPINNER_FRAMES.join('')}]`);
 const BOX = /[│─╭╮╰╯]/;
 
 type Saved = { name: string; value: unknown };
 
-const startWith = async (given: { settings?: Partial<ResolvedTuiSettings>; asked?: AskedA11y; backend?: FakeBackendOptions; screen?: Parameters<typeof fakeScreenTerminal>[0]; extra?: Partial<AppProps> } = {}) => {
-  const base = fakeBackend(given.backend ?? {});
+const startWith = async (given: { settings?: Partial<ResolvedTuiSettings>; asked?: AskedA11y; backend?: FakeBackendOptions; screen?: Parameters<typeof fakeScreenTerminal>[0]; extra?: Partial<AppProps>; place?: Place } = {}) => {
+  const place = given.place;
+  const base = fakeBackend({ ...given.backend, ...(place === undefined ? {} : { settingsPlace: { home: place.home, projectDir: place.project } }) });
   const modelRead = Promise.withResolvers<void>();
   const backend = {
     ...base,
@@ -37,8 +41,9 @@ const startWith = async (given: { settings?: Partial<ResolvedTuiSettings>; asked
   const saved: Saved[] = [];
   const tuiSettings: TuiSettingsPort = {
     initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given.settings },
-    save: async (name, value) => {
+    save: async (name, value, signal) => {
       saved.push({ name, value });
+      if (place !== undefined) await writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal });
     },
   };
   const delays: number[] = [];
@@ -286,54 +291,59 @@ describe('reduced motion on the screen', () => {
 });
 
 describe('the two switches from inside the TUI', () => {
-  it('/config reduced-motion stores the value and applies it at once', async () => {
-    const started = await startWith({});
+  const openScreen = async (started: Started): Promise<void> => {
+    await command(started, '/config');
+    await untilFrame(started.app, (shown) => shown.includes('Settings') && shown.includes('Output style'));
+  };
+
+  it('Reduced motion on the settings screen stores the value and applies it at once', async () => {
+    const started = await startWith({ place: freshPlace() });
     await untilFrame(started.app, 'mode: manual');
-    await command(started, '/config reduced-motion');
-    await untilOutput(started.app, 'reduced-motion: off');
-    await command(started, '/config reduced-motion on');
-    await untilOutput(started.app, 'reduced-motion: on');
+    await openScreen(started);
+    started.app.stdin.write(KEYS.down.repeat(4));
+    await untilFrame(started.app, (shown) => isSelected('Reduced motion')(shown));
+    started.app.stdin.write(KEYS.right);
+    await untilFrame(started.app, (shown) => rowValueOf(shown, 'Reduced motion') === 'on');
     expect(started.saved).toEqual([{ name: 'reducedMotion', value: true }]);
+    started.app.stdin.write(KEYS.escape);
+    await untilFrame(started.app, 'mode: manual');
+    expect(started.app.lastFrame()).not.toContain('reduced-motion: on');
     await running(started);
     started.backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd' }));
     await untilFrame(started.app, '• waiting for the model');
     started.app.unmount();
   });
 
-  it('/config screen-reader stores the value, leaves the full screen and draws the plain display at once', async () => {
-    const started = await startWith({ screen: { screen: 'fullscreen', columns: 80, rows: 30 } });
+  it('Screen-reader display on the settings screen stores the value, leaves the full screen and draws the plain display at once', async () => {
+    const started = await startWith({ place: freshPlace(), screen: { screen: 'fullscreen', columns: 80, rows: 30 } });
     await untilFrame(started.app, 'mode: manual (shift+tab)');
-    await command(started, '/config screen-reader on');
-    await untilOutput(started.app, 'screen-reader: on');
+    await openScreen(started);
+    started.app.stdin.write(KEYS.down.repeat(3));
+    await untilFrame(started.app, (shown) => isSelected('Screen-reader display')(shown));
+    started.app.stdin.write(KEYS.right);
+    await untilFrame(started.app, (shown) => shown.includes('selected: Screen-reader display') && started.terminal.screens.length > 0);
     expect(started.saved).toEqual([{ name: 'screenReader', value: true }]);
-    await untilOutput(started.app, 'screen: scrollback');
     expect(started.terminal.screens).toEqual(['scrollback']);
-    const plain = await untilFrame(started.app, (shown) => !shown.includes('(shift+tab)') && !BOX.test(shown));
+    started.app.stdin.write(KEYS.escape);
+    const plain = await untilFrame(started.app, (shown) => shown.includes('mode: manual') && !shown.includes('(shift+tab)') && !BOX.test(shown));
     expect(plain).not.toContain('›');
-    await command(started, '/config screen-reader off');
-    await untilOutput(started.app, 'screen-reader: off');
+    expect(plain).not.toContain('screen-reader: on');
+    await openScreen(started);
+    started.app.stdin.write(KEYS.down.repeat(3));
+    await untilFrame(started.app, (shown) => shown.includes('selected: Screen-reader display'));
+    started.app.stdin.write(KEYS.right);
+    await untilFrame(started.app, (shown) => isSelected('Screen-reader display')(shown));
     expect(started.saved).toEqual([{ name: 'screenReader', value: true }, { name: 'screenReader', value: false }]);
+    started.app.stdin.write(KEYS.escape);
     await untilFrame(started.app, 'mode: manual (shift+tab)');
     started.app.unmount();
   });
 
-  it('says when a switch is on for this session by the flag or the environment while its setting is off', async () => {
-    const started = await startWith({ asked: { screenReaderFlag: true, env: {} } });
-    await untilOutput(started.app, 'mode: manual · tokens: 0');
-    await command(started, '/config screen-reader');
-    await untilOutput(started.app, 'screen-reader: off (on in this session)');
-    await command(started, '/config reduced-motion');
-    await untilOutput(started.app, 'reduced-motion: off (on in this session)');
-    started.app.unmount();
-  });
-
-  it('refuses a value that is neither on nor off and names every row in the usage', async () => {
-    const started = await startWith({});
+  it('/config with a switch name and a value after it opens the settings screen and stores nothing', async () => {
+    const started = await startWith({ place: freshPlace() });
     await untilFrame(started.app, 'mode: manual');
-    await command(started, '/config screen-reader maybe');
-    await untilOutput(started.app, 'unknown screen-reader value maybe; available: on, off');
-    await command(started, '/config nothing');
-    await untilOutput(started.app, 'usage: /config notify [auto|bell|off]\n/config screen-reader [on|off]\n/config reduced-motion [on|off]');
+    await command(started, '/config screen-reader on');
+    await untilFrame(started.app, (shown) => shown.includes('Search settings…'));
     expect(started.saved).toEqual([]);
     started.app.unmount();
   });

@@ -2421,6 +2421,35 @@
       ]
     },
     {
+      "module": "SettingsScreen",
+      "abstractions": [
+        "the setting being changed is one value of three kinds: Plain steps to its next value with no question, Confirm is reached only after the No/Yes question, and Unusable is a current value the screen cannot keep (a Sandbox kind that cannot be used here), from which a step goes to a usable one; the other rows, the order of the values and the values themselves are not modelled",
+        "an input is one of six kinds (step, enter, esc, ctrlc, key, move): key stands for every input that types text, move for every input that only moves the highlight; a paste and a click are not kinds of their own",
+        "the Sandbox checks are one step (busy = check) that starts when the screen opens and ends at some later step; which checks run, their answers and their 5 s bounds (BWRAP_PROBE_BOUND_MS, MXC_PROBE_TIMEOUT_MS) are not modelled, only that the check ends",
+        "a save ends in one of three ways chosen freely: it succeeds (the file takes the value), another settings file overrides the value (the file is unchanged and the notice says so), or it fails (the file is unchanged and the notice gives the reason); the settings lock and its 10 s wait are not modelled, only that the save ends",
+        "whether another settings file overrides the setting (layered) is one boolean chosen at the start; when it is TRUE, Save to: comes before the save",
+        "the notice line is empty, info or fail; its text is not modelled",
+        "the permission question is one value (none, waiting behind the screen, shown); the input box and the chat are booleans",
+        "the screen's one state is busy (idle, check, opening, save, read), as Phase in packages/cli/src/tui/settings/use-settings-screen.tsx (Phase, act, run); a step or Enter on the list enters opening, and the action then opens a screen, starts its save, or ends without either, which reads the settings again; every save end is followed by a read",
+        "inputs that arrive while opening with nothing kept are one queue with a flag (aside): they are dropped when the action opens a screen and become kept inputs, in order, when its save starts or it ends without a screen or a save",
+        "a screen of the action (the No/Yes question or Save to:) is up but not drawn, then drawn (drawn); a new input arriving while it is up but not drawn is dropped as the product's judge drops it, and is not represented, since a dropped input changes nothing; a kept input is handed over only when the screen is idle and the screen that takes it is drawn, as in packages/cli/src/tui/settings/use-settings-screen.tsx (mayHandOver, handOverNext) and packages/cli/src/tui/app.tsx (handOverKept); a kept layer counts as not drawn for every action",
+        "answering a screen and starting its save is one step: packages/cli/src/tui/settings/use-settings-screen.tsx (rowBackground) closes the answered screen and enters saving in one synchronous step, and before it the answered screen is a kept layer on which a new input is dropped by the judge, which changes nothing",
+        "closing the screen while inputs are still kept is one step (CloseScreen): the kept inputs leave the queue together; if no permission question waited, the step sets whether they reached the input box; if one waited, the step shows it and sets the input box only when a kept input types text (key), because the product hands every kept input to its rule for an input pressed before a screen was drawn (packages/cli/src/tui/screen/use-prompts.tsx (undrawnKey, undrawnPaste)): text (key) goes to the draft; enter, step and move do nothing; a kept esc or ctrlc gets the product's rule for that key pressed before the question was drawn, which stops or interrupts the run that asked; the model has no run, so it leaves the question shown at the close step and does not represent that the question then goes away with its run; no kept input answers the question (KeptNeverAnswers), which is answered only by a later input (AnswerPerm); that the inputs are handed over one per frame, in order, is not represented",
+        "the state space is bounded by the constants of its configurations; the row SettingsScreen sets MaxQueued = 1, the row SettingsScreen.deep sets MaxQueued = 3, the row SettingsScreen.live sets MaxQueued = 2"
+      ],
+      "notProved": [
+        "that the Sandbox checks and the save end within their bounds: the model proves only that they end (EverySaveEnds, EveryCheckEnds, under weak fairness)",
+        "that nothing goes to the chat beyond the model itself: no action of the model sets chat, so NothingInChat holds by construction",
+        "the rendering of the screen, the text of the notice and of the questions, and the search rule",
+        "behaviour beyond the constants of its configurations",
+        "raised screens (usage limit, plan block) that take inputs at once in any state, and the screens of link rows with their own saves and waits (R4.10): neither is in the model",
+        "clicks, wheel steps, hover and pastes as inputs of their own, and the exceptions the judge keeps for Esc",
+        "that the drawn frame comes eventually: the model assumes it under weak fairness on Draw, as it assumes the end of every read (ReadEnd) and every opening (Resolve)",
+        "the R4.2 row for a closed screen with inputs still kept: that those inputs are handed over one per frame and in their order, the draft's text, and what a kept Esc or Ctrl+C does after the close (the run that asked is stopped or interrupted and its question goes away); the model proves only that closing never answers a question (KeptNeverAnswers) and that typed text reaches the draft (KeptTextToDraft); QueueInOrder, NeverActedAndKept and HeadDelivered accept the one closing step that empties the queue",
+        "that the code, packages/cli/src/tui/settings/use-settings-screen.tsx (useSettingsScreen), follows the model: no tie test refers to the module"
+      ]
+    },
+    {
       "module": "SettingsSwap",
       "abstractions": [
         "a settings version is a number and a broken file is a flag: the settings content is not modelled",
@@ -8542,6 +8571,51 @@
       "budgetCpuSeconds": 22,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.10 at start)",
       "identity": "64500b996d76a6ffb4636b16a83ebba51cf824fbd8f3a46bbc2d39259343aa39"
+    },
+    {
+      "config": "SettingsScreen",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 4648,
+      "measuredSeconds": 1.72,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 4.04,
+      "budgetCpuSeconds": 12,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 16.10 at start)",
+      "identity": "c07c165629f474f4907cf06b6f9fd42f12e76747e9b369b4d43c9e662597eab4"
+    },
+    {
+      "config": "SettingsScreen.deep",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 277528,
+      "measuredSeconds": 3.34,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 12.81,
+      "budgetCpuSeconds": 29,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.41 at start)",
+      "identity": "2a157d8eb6c3603b1cb0c9a940dbbc7a2d4d733a65ad75085baf491a88469fea"
+    },
+    {
+      "config": "SettingsScreen.live",
+      "role": "check",
+      "expect": "holds",
+      "args": [
+        "-lncheck",
+        "final"
+      ],
+      "tier": "deep",
+      "distinctStates": 45976,
+      "measuredSeconds": 4.24,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 17.29,
+      "budgetCpuSeconds": 38,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 15.37 at start)",
+      "identity": "71b972198a8cbc2474a0c899819f51e8f7ef74030f5b6aff51814f7349028c1e"
     },
     {
       "config": "SettingsSwap",

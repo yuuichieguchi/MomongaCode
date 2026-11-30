@@ -16,6 +16,9 @@
       "packages/cli/src/plan/sign-in.ts": {
         "gateway": 1
       },
+      "packages/cli/src/tui/settings/entries.ts": {
+        "project": 1
+      },
       "packages/config/src/user-settings.ts": {
         "limit": 1
       },

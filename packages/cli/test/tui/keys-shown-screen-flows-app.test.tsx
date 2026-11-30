@@ -4,6 +4,7 @@ import { NOTHING_HELD, PROBE, hold, highlighted, inputLineOf, screenHead, shownL
 import type { AtRealTiming } from './keys-shown-screen.tsx';
 import { SECOND_ENTER, transitions } from './keys-shown-screen-cases.tsx';
 import type { Transition } from './keys-shown-screen-cases.tsx';
+import { NO_MATCH, rowValueOf, searchBoxOf } from './settings-screen-harness.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -63,7 +64,27 @@ describe('between two screens of a flow, the screen showing stays until the next
         driver.app.unmount();
       });
 
-      if (transition.holdOn !== undefined) it('2: characters, digits and enter pressed during the wait reach no draft, no later screen and are not replayed', async () => {
+      if (transition.holdOn !== undefined && transition.keptDuringSave === true) it('2: characters, digits and enter pressed during the save are kept and act in order after it: the characters go into the search box, enter finds no row, nothing reaches the draft', async () => {
+        const { driver, held } = await opened(transition);
+        go(driver, transition);
+        await driver.burst([[PROBE, 0], ['1', 10], [KEYS.enter, 10]]);
+        await driver.pause(50);
+        expect(searchBoxOf(driver.frameNow())).toBe(transition.row);
+        expect(held.calls()).toBe(1);
+        held.release();
+        await driver.untilShown((frame) => searchBoxOf(frame) === `${transition.row}${PROBE}1`);
+        await driver.pause(300);
+        expect(searchBoxOf(driver.frameNow())).toBe(`${transition.row}${PROBE}1`);
+        expect(driver.frameNow()).toContain(NO_MATCH);
+        expect(held.calls()).toBe(1);
+        await leave(driver);
+        expect(driver.frameNow()).toContain('mode: manual');
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+        expect(driver.backend.started).toEqual([]);
+        driver.app.unmount();
+      });
+
+      if (transition.holdOn !== undefined && transition.keptDuringSave !== true) it('2: characters, digits and enter pressed during the wait reach no draft, no later screen and are not replayed', async () => {
         const { driver, held } = await opened(transition);
         go(driver, transition);
         await driver.burst([[PROBE, 0], ['1', 10], [KEYS.enter, 10]]);
@@ -116,7 +137,22 @@ describe('between two screens of a flow, the screen showing stays until the next
           driver.app.unmount();
         });
       }
-      if (transition.holdOn !== undefined) for (const gap of [0, 20, 60, 150]) {
+      if (transition.holdOn !== undefined && transition.keptDuringSave === true) for (const gap of [0, 20, 60, 150]) {
+        it(`4: a second enter ${gap} ms after the first is kept and acts on the row once the save has ended: the value turns back`, async () => {
+          const { driver, held } = await opened(transition);
+          go(driver, transition);
+          await driver.burst([[KEYS.enter, gap]]);
+          await driver.pause(50);
+          expect(held.calls()).toBe(1);
+          held.release();
+          await driver.until((frame) => held.calls() === 2 && rowValueOf(frame, transition.row) === 'on', 'the second save turned the row back');
+          await driver.pause(300);
+          expect(held.calls()).toBe(2);
+          expect(rowValueOf(driver.frameNow(), transition.row)).toBe('on');
+          driver.app.unmount();
+        });
+      }
+      if (transition.holdOn !== undefined && transition.keptDuringSave !== true) for (const gap of [0, 20, 60, 150]) {
         it(`4: a second enter ${gap} ms after the first does nothing: the next screen shows and is unanswered`, async () => {
           const { driver, held } = await opened(transition);
           go(driver, transition);
@@ -193,18 +229,19 @@ describe('a second enter after a screen opened with no wait, where the rule deci
   });
 
   for (const gap of [20, 60, 150]) {
-    it(`Forget after (days): a second enter ${gap} ms after the first saves the value shown; the save is drawn as the waiting screen of the field, then the Settings list`, async () => {
+    it(`Forget after (days): a second enter ${gap} ms after the first saves the value shown; no frame says the setting is being saved, then the settings screen is back with its search`, async () => {
       const transition = rowOf(FORGET_ROW);
       const { driver } = await opened(transition);
       const saving = hold(driver.backend, 'editSettings');
+      const since = driver.mark();
       go(driver, transition);
       await driver.burst([[KEYS.enter, gap]]);
       await driver.pause(100);
-      expect(shownLines(driver.frameNow())).toEqual(['Forget after (days)', 'saving the setting']);
       expect(saving.calls()).toBe(1);
       saving.release();
-      await driver.untilShown((frame) => frame.includes('filter:'));
-      expect(screenHead(driver.frameNow())).toBe('Settings / filter:');
+      await driver.untilShown((frame) => frame.includes('Settings   General   Advanced') && !frame.includes('a whole number from 1'));
+      expect(since().some((frame) => frame.includes('saving the setting'))).toBe(false);
+      expect(screenHead(driver.frameNow())).toBe('Settings General Advanced / › Forget after (days) 90 ›');
       driver.app.unmount();
     });
   }

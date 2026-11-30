@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
+import { searchBoxOf } from './settings-screen-harness.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { command, freshPlace, press, startAt, stored, writeSettings } from './settings-harness.tsx';
 import type { Started } from './settings-harness.tsx';
 
-const open = (started: Started): Promise<string> => command(started, '/config', SETTINGS_TITLE);
+const open = (started: Started): Promise<string> => command(started, '/config', 'Search settings…');
 
 const openRow = async (started: Started, label: string, shown: string): Promise<string> => {
-  await press(started, label, `filter: ${label}`);
+  await press(started, label, (frame) => searchBoxOf(frame).startsWith(label));
   return press(started, KEYS.enter, shown);
 };
 

@@ -91,6 +91,14 @@ describe('the five Windows rows of the table: the setting and the probe decide t
     expect(host.warnings).toEqual([]);
   });
 
+  it('keeps the failed access of a missing launcher as the cause of its ConfigError', async () => {
+    const host = await windowsHost({ ...(await reasonProbe(NO_FEATURE)), sandboxExecPath: '/nonexistent/sandbox-exec' });
+    const error = await failureOf(host.sandboxOf('seatbelt', signal(), true));
+    expect(error instanceof ConfigError).toBe(true);
+    expect((error as Error).cause).toBeInstanceOf(Error);
+    expect(((error as Error).cause as NodeJS.ErrnoException).code).toBe('ENOENT');
+  });
+
   it('(unchanged) seatbelt on Windows whose launcher is missing: today\'s ConfigError naming the launchers looked for', async () => {
     const host = await windowsHost({ ...(await reasonProbe(NO_FEATURE)), sandboxExecPath: '/nonexistent/sandbox-exec' });
     const error = await failureOf(host.sandboxOf('seatbelt', signal(), true));

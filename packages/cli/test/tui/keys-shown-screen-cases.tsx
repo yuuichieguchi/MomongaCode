@@ -6,7 +6,8 @@ import { RESUME_PICKER_TITLE } from '../../src/tui/commands/resume.ts';
 import { AGENTS_TITLE } from '../../src/tui/commands/agents.ts';
 import { CREATE_FROM_TEMPLATE_ROW, OPEN_IN_EDITOR_ROW, SKILLS_TITLE, TEMPLATE_NAME_TITLE } from '../../src/tui/commands/skills.ts';
 import { HISTORY_SEARCH_TITLE } from '../../src/tui/app.tsx';
-import { OPEN_FILE_TITLE, OPEN_SETTINGS_FILE_ROW, SAVING_SETTING, SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
+import { OPEN_FILE_TITLE, OPEN_SETTINGS_FILE_ROW } from '../../src/tui/settings-screen.tsx';
+import { isSelected, rowValueOf, searchBoxOf } from './settings-screen-harness.tsx';
 import { CHECKING_PHASE, SEARCHING_PHASE } from '../../src/tui/models/texts.ts';
 import { RESET_ALL_QUESTION } from '../../src/tui/commands/keybindings.ts';
 import { createKeyBindings } from '../../src/tui/keys/store.ts';
@@ -100,8 +101,8 @@ export const toRow = async (driver: AtRealTiming, label: string): Promise<void> 
 };
 
 const filterTo = async (driver: AtRealTiming, label: string): Promise<void> => {
-  await driver.step(label, `filter: ${label}`);
-  await driver.untilShown(highlighted(label));
+  await driver.step(label, (frame) => searchBoxOf(frame).startsWith(label));
+  await driver.untilShown(isSelected(label));
   await driver.settled();
 };
 
@@ -139,7 +140,7 @@ const mcpGiven = (): StartGiven => {
   const given = settingsGiven((place) => writeSettings(place.userFile, { mcpServers: { files: { command: 'npx' } } }));
   return { ...given, options: { ...given.options, mcpServers: [{ name: 'files', scope: 'user', transport: 'stdio', auth: 'not_required' }, { name: 'tracker', scope: 'project', transport: 'http', url: 'https://tracker.example/mcp', auth: 'required', approval: { digest: 'a'.repeat(64), changed: false } }] } };
 };
-const SETTINGS = (frame: string): boolean => frame.includes(SETTINGS_TITLE) && frame.includes('filter:');
+const SETTINGS = (frame: string): boolean => frame.includes('Settings   General   Advanced');
 
 export type Transition = {
   readonly flow: string;
@@ -155,6 +156,7 @@ export type Transition = {
   readonly read?: boolean;
   readonly waitScreen?: readonly [string, string];
   readonly field?: boolean;
+  readonly keptDuringSave?: boolean;
 };
 
 const notPrevious = (previous: Shown, next: Shown) => (frame: string): boolean => shows(next)(frame) && !shows(previous)(frame);
@@ -386,29 +388,15 @@ export const transitions: readonly Transition[] = [
   },
   {
     flow: '/config',
-    step: 'a choice setting (Sandbox) → its choices',
-    given: () => settingsGiven(),
+    step: 'the Sandbox row → the question before the sandbox is turned off',
+    given: () => settingsGiven((place) => writeSettings(place.userFile, { sandbox: 'seatbelt' })),
     reach: async (driver) => {
       await opened(driver, '/config', SETTINGS);
       await filterTo(driver, 'Sandbox');
     },
     previous: SETTINGS,
-    next: (frame) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
-    row: 'Sandbox',
-  },
-  {
-    flow: '/config',
-    step: 'the none choice → the question before the sandbox is turned off',
-    given: () => settingsGiven(),
-    reach: async (driver) => {
-      await opened(driver, '/config', SETTINGS);
-      await filterTo(driver, 'Sandbox');
-      await driver.step(KEYS.enter, '4. none');
-      await toRow(driver, 'none');
-    },
-    previous: (frame) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
     next: 'Run commands without a sandbox?',
-    row: 'none',
+    row: 'Sandbox',
   },
   {
     flow: '/config',
@@ -444,10 +432,10 @@ export const transitions: readonly Transition[] = [
       await filterTo(driver, 'Automatic compaction');
     },
     previous: SETTINGS,
-    next: (frame) => SETTINGS(frame) && /Automatic compaction\s+off\s+user/.test(frame),
+    next: (frame) => SETTINGS(frame) && rowValueOf(frame, 'Automatic compaction') === 'off',
     row: 'Automatic compaction',
     holdOn: (driver) => hold(driver.backend, 'editSettings'),
-    waitScreen: [SETTINGS_TITLE, SAVING_SETTING],
+    keptDuringSave: true,
   },
   {
     flow: '/config collection',
@@ -886,7 +874,7 @@ export const SECOND_ENTER: Readonly<Record<string, { readonly opened: string; re
   "/login: OpenAI-compatible API → Address field": { opened: "Address: / >", acted: "Address: / >" },
   "/login provider flow: Rename account → its text field": { opened: "Rename account chatgpt / > chatgpt", acted: "Rename account chatgpt / > chatgpt" },
   "/login provider flow: Add another account → the label field": { opened: "Label for the new account or workspace / The workspace is chosen in the browser; each account or workspace is saved under its own label.", acted: ">" },
-  "/config: the none choice → the question before the sandbox is turned off": { opened: "Run commands without a sandbox? / › 1. No", acted: "Settings / filter:" },
+  "/config: the Sandbox row → the question before the sandbox is turned off": { opened: "Run commands without a sandbox? / › 1. No", acted: "Settings General Advanced / › Sandbox seatbelt" },
   "/config collection: Verification commands → its collection list": { opened: "Verification commands (user) / › 1. Add", acted: "Verification commands / >" },
   "/config collection: Add → its text field": { opened: "Verification commands / >", acted: "Verification commands / >" },
   "/config collection: Add of a form (Prices) → its first field": { opened: "Prices: Provider / >", acted: "Prices: Provider / >" },

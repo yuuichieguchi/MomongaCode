@@ -3,13 +3,13 @@ import path from 'node:path';
 import { loadUserSettings, writeTuiSetting } from '@momonga/config';
 import { OUTPUT_FORMATTERS } from '@momonga/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { MANDATE_ROW, OPEN_FILE_TITLE, ADD_ROW, APPLIES_NEXT_DAEMON_START, APPLIES_NEXT_SESSION, APPLIES_NOW, SETTINGS_LINKS, OPEN_SETTINGS_FILE_ROW, SAVE_TO_TITLE, SETTINGS_TITLE, SETTING_ROWS, STRUCTURED_LINES, settingLeaves, settingsLinkLabel } from '../../src/tui/settings-screen.tsx';
+import { MANDATE_ROW, OPEN_FILE_TITLE, ADD_ROW, APPLIES_NEXT_DAEMON_START, APPLIES_NEXT_SESSION, SETTINGS_LINKS, SAVE_TO_TITLE, SETTING_ROWS, STRUCTURED_LINES, settingLeaves, settingsLinkLabel } from '../../src/tui/settings-screen.tsx';
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import type { ExternalEditorPort } from '../../src/tui/external-editor.ts';
-import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
-import { startOnTerminal } from './terminal-app.tsx';
+import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { command, freshPlace, localFileOf, outputHolds, press, startAt, stored, typeInto, unwrapped, writeSettings } from './settings-harness.tsx';
 import type { Place, Started } from './settings-harness.tsx';
+import { DESCRIBED_ROWS, LIST_HINT, SEARCH_PLACEHOLDER, rowValueOf, searchBoxOf } from './settings-screen-harness.tsx';
 import { testKernelLock } from '@momonga/testkit';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
@@ -18,12 +18,24 @@ const CLEAR = `${KEYS.ctrlA}${KEYS.ctrlK}`;
 const LONG_PROGRAM = '/opt/tools/search/bin/ripgrep-from-the-team-share';
 const SUBMIT = `${KEYS.ctrlX}${KEYS.enter}`;
 
-const open = (started: Started): Promise<string> => command(started, '/config', SETTINGS_TITLE);
+const open = (started: Started): Promise<string> => command(started, '/config', SEARCH_PLACEHOLDER);
 
-const openRow = async (started: Started, label: string, shown: string | RegExp): Promise<string> => {
-  await press(started, label, `filter: ${label}`);
+const search = (started: Started, label: string): Promise<string> => press(started, label, (frame) => searchBoxOf(frame).startsWith(label));
+
+const openRow = async (started: Started, label: string, shown: string | RegExp | ((frame: string) => boolean)): Promise<string> => {
+  await search(started, label);
   return press(started, KEYS.enter, shown);
 };
+
+const shows = (label: string, value: string) => (frame: string): boolean => rowValueOf(frame, label) === value;
+
+const noticeOf = (frame: string): string => {
+  const lines = frame.split('\n');
+  const box = lines.findIndex((line) => line.trimStart().startsWith('╭'));
+  return lines.slice(1, box < 0 ? 2 : box).map((line) => line.trim()).filter((line) => line !== '').join(' ');
+};
+
+const backToTheScreen = (frame: string): boolean => frame.includes(LIST_HINT) || frame.includes('esc: clear the search');
 
 const realPort = async (place: Place): Promise<TuiSettingsPort> => ({
   initial: (await loadUserSettings({ env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui,
@@ -31,64 +43,38 @@ const realPort = async (place: Place): Promise<TuiSettingsPort> => ({
 });
 
 describe('/config, the settings screen', () => {
-  it('lists every setting of the schema that has a row, with its value and where the value comes from', async () => {
-    const place = freshPlace();
-    writeSettings(place.userFile, { autoUpdates: false });
-    writeSettings(place.projectFile, { context: { loopGuidance: true } });
-    const started = await startAt(place);
-    await open(started);
-    const frame = await untilFrame(started.app, 'type to filter · esc: go back');
+  it('has a description row for every setting of the schema that has a row and for every link', () => {
+    const labels = DESCRIBED_ROWS.map((row) => row.label);
     const rows = settingLeaves().flatMap((leaf) => (SETTING_ROWS[leaf.key] === undefined ? [] : [SETTING_ROWS[leaf.key]?.label ?? '']));
     expect(rows.length).toBeGreaterThan(40);
-    for (const label of rows) expect(frame, label).toContain(label);
-    expect(frame).toContain(`1. ${OPEN_SETTINGS_FILE_ROW}`);
-    expect(frame).toContain('Notify when a run ends or needs you  auto  default');
-    expect(frame).toContain('Screen-reader display  off  default');
-    expect(frame).toContain('Reduced motion  off  default');
-    expect(frame).toContain('Screen mode at start  fullscreen  default');
-    expect(frame).toContain('Mouse  on  default');
-    expect(frame).toContain('Copy on select  on  default');
-    expect(frame).toContain('Automatic updates  off  user');
-    expect(frame).toContain('Loop guidance  on  project');
-    expect(frame).toContain('Schema dialects  none  default');
-    expect(frame).toContain('Reasoning effort of a model with none saved  medium  default');
-    expect(frame).toContain('Sandbox  ');
-    for (const link of Object.values(SETTINGS_LINKS)) expect(frame).toContain(settingsLinkLabel(link));
-    expect(frame).toContain('up/down to move · enter to choose · type to filter · esc: go back');
+    for (const label of rows) expect(labels, label).toContain(label);
+    for (const link of Object.values(SETTINGS_LINKS)) expect(labels).toContain(settingsLinkLabel(link));
+  });
+
+  it('shows each value in effect, with a note only for the project and the local file', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { autoUpdates: false });
+    writeSettings(place.projectFile, { context: { loopGuidance: false } });
+    const started = await startAt(place);
+    const frame = await open(started);
+    expect(rowValueOf(frame, 'Automatic updates')).toBe('off');
+    expect(rowValueOf(frame, 'Notify when a run ends or needs you')).toBe('auto');
+    expect(rowValueOf(await search(started, 'Loop guidance'), 'Loop guidance')).toBe('off (project file)');
+    await press(started, KEYS.escape, (shown) => searchBoxOf(shown).trim() === SEARCH_PLACEHOLDER);
+    expect(rowValueOf(await search(started, 'Schema dialects'), 'Schema dialects')).toBe('none ›');
     started.app.unmount();
   });
 
-  it('toggles a switch in place, writes it to the user file and says when the change applies', async () => {
+  it('toggles a switch in place, writes it to the user file and says nothing for a change that applies now', async () => {
     const place = freshPlace();
     const started = await startAt(place);
     await open(started);
-    await openRow(started, 'Automatic compaction', `Automatic compaction  off  user  ${APPLIES_NOW}`);
+    const compaction = await openRow(started, 'Automatic compaction', shows('Automatic compaction', 'off'));
+    expect(compaction).not.toContain('applies');
     expect(stored(place.userFile)).toEqual({ context: { autoCompact: false } });
-    await openRow(started, 'Automatic updates', `Automatic updates  off  user  ${APPLIES_NOW}`);
+    await press(started, KEYS.escape, (frame) => searchBoxOf(frame).trim() === SEARCH_PLACEHOLDER);
+    await openRow(started, 'Automatic updates', shows('Automatic updates', 'off'));
     expect(stored(place.userFile)).toEqual({ context: { autoCompact: false }, autoUpdates: false });
-    started.app.unmount();
-  });
-
-  it('opens the selection for a value with fixed choices and asks before the sandbox is turned off', async () => {
-    const place = freshPlace();
-    const started = await startAt(place);
-    await open(started);
-    const choices = await openRow(started, 'Sandbox', '4. none');
-    expect(choices).toContain('1. seatbelt');
-    expect(choices).toContain('2. bubblewrap');
-    expect(choices).toContain('3. mxc');
-    await press(started, '4', '› 4. none');
-    const question = await press(started, KEYS.enter, 'Run commands without a sandbox?');
-    expect(question).toContain('› 1. No');
-    expect(question).toContain('2. Yes');
-    await press(started, KEYS.enter, SETTINGS_TITLE);
-    expect(fs.existsSync(place.userFile)).toBe(false);
-    await press(started, KEYS.enter, '4. none');
-    await press(started, '4', '› 4. none');
-    await press(started, KEYS.enter, 'Run commands without a sandbox?');
-    await press(started, '2', '› 2. Yes');
-    await press(started, KEYS.enter, `Sandbox  none  user  ${APPLIES_NOW}`);
-    expect(stored(place.userFile)).toEqual({ sandbox: 'none' });
     started.app.unmount();
   });
 
@@ -102,7 +88,7 @@ describe('/config, the settings screen', () => {
     await press(started, KEYS.enter, 'expected a whole number from 1');
     expect(fs.existsSync(place.userFile)).toBe(false);
     await press(started, `${CLEAR}30`, '> 30');
-    await press(started, KEYS.enter, `Forget after (days)  30  user  ${APPLIES_NOW}`);
+    await press(started, KEYS.enter, shows('Forget after (days)', '30 ›'));
     expect(stored(place.userFile)).toEqual({ memory: { forgetAfterDays: 30 } });
     started.app.unmount();
   });
@@ -113,7 +99,8 @@ describe('/config, the settings screen', () => {
     const started = await startAt(place);
     await open(started);
     expect(SETTING_ROWS['context.compactAt']).toMatchObject({ label, section: 'Context' });
-    await press(started, label, `${label}  70  default`);
+    await search(started, label);
+    expect(rowValueOf(started.app.lastFrame() ?? '', label)).toBe('70 ›');
     const prompt = await press(started, KEYS.enter, 'a whole number from 1 to 100');
     expect(prompt).toContain('enter to confirm · esc: go back');
     for (const refused of ['0', '101', '70.5', 'seventy']) {
@@ -122,54 +109,35 @@ describe('/config, the settings screen', () => {
       expect(fs.existsSync(place.userFile), refused).toBe(false);
     }
     await press(started, `${CLEAR}50`, '> 50');
-    await press(started, KEYS.enter, `${label}  50  user  ${APPLIES_NOW}`);
+    await press(started, KEYS.enter, shows(label, '50 ›'));
     expect(stored(place.userFile)).toEqual({ context: { compactAt: 50 } });
     started.app.unmount();
   });
 
   const WRITES = [
-    { key: 'daemon.startupStallMs', filter: 'daemon process', edit: `${CLEAR}45000${KEYS.enter}`, value: '45000  user', applies: APPLIES_NEXT_DAEMON_START, stored: { daemon: { startupStallMs: 45000 } } },
-    { key: 'tui.mouse', filter: 'Mouse', edit: '', value: 'off  user', applies: APPLIES_NEXT_SESSION, stored: { tui: { mouse: false } } },
-    { key: 'tools.bash.drainIdleMs', filter: 'read no further', edit: `${CLEAR}2500${KEYS.enter}`, value: '2500  user', applies: APPLIES_NOW, stored: { tools: { bash: { drainIdleMs: 2500 } } } },
-    { key: 'tools.ripgrep', filter: 'ripgrep', edit: `${CLEAR}${LONG_PROGRAM}${KEYS.enter}`, value: `${LONG_PROGRAM}  user`, applies: APPLIES_NOW, stored: { tools: { ripgrep: LONG_PROGRAM } } },
+    { key: 'daemon.startupStallMs', edit: `${CLEAR}45000${KEYS.enter}`, value: '45000 ›', notice: APPLIES_NEXT_DAEMON_START, stored: { daemon: { startupStallMs: 45000 } } },
+    { key: 'tui.mouse', edit: '', value: 'off', notice: APPLIES_NEXT_SESSION, stored: { tui: { mouse: false } } },
+    { key: 'tools.bash.drainIdleMs', edit: `${CLEAR}2500${KEYS.enter}`, value: '2500 ›', notice: '', stored: { tools: { bash: { drainIdleMs: 2500 } } } },
+    { key: 'tools.ripgrep', edit: `${CLEAR}${LONG_PROGRAM}${KEYS.enter}`, value: `${LONG_PROGRAM} ›`, notice: '', stored: { tools: { ripgrep: LONG_PROGRAM } } },
   ] as const;
 
-  const packedText = (text: string): string => text.replace(/\s+/g, '');
-
-  const insideFrame = (line: string): string => line.replace(/^│ ?/, '').replace(/ *│ *$/, '');
-
-  const keyShown = (shownKey: string, label: string): boolean => {
-    const key = shownKey.replace(/^ *\d+\. /, '');
-    if (key === label) return true;
-    const [head, tail] = key.split('…');
-    const lastSegment = label.slice(label.lastIndexOf(' ') + 1);
-    return head !== undefined && tail !== undefined && head.length > 0 && label.startsWith(head) && label.endsWith(tail) && tail.endsWith(lastSegment);
-  };
-
-  for (const size of [{ columns: 100, rows: 40 }, { columns: 40, rows: 24 }, { columns: 40, rows: 12 }, { columns: 40, rows: 16 }, { columns: 40, rows: 30 }]) {
-    describe(`at ${size.columns}x${size.rows} on a terminal, the written row shows its key, its whole value and the whole applies text`, () => {
+  for (const size of [{ columns: 140, rows: 40 }, { columns: 100, rows: 24 }, { columns: 100, rows: 16 }]) {
+    describe(`at ${size.columns}x${size.rows}, the written row shows its whole value and the notice line says when it applies`, () => {
       for (const write of WRITES) {
         it(`for ${write.key}`, async () => {
           const place = freshPlace();
           const label = SETTING_ROWS[write.key]?.label ?? '';
-          const app = await startOnTerminal(size, { settingsPlace: { home: place.home, projectDir: place.project } });
-          await app.type('/config', (lines) => lines.some((line) => line.includes('/config')), 'the command is typed');
-          await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes(SETTINGS_TITLE)) && lines.some((line) => line.includes('filter:')), 'the settings list is on the screen');
-          await app.type(write.filter, (lines) => lines.some((line) => line.includes(`filter: ${write.filter}`)), 'the filter is typed');
-          await app.type(KEYS.enter, (lines) => write.edit === '' || !lines.some((line) => line.includes(`filter: ${write.filter}`)), 'the row opens');
-          if (write.edit !== '') await app.type(write.edit, (lines) => lines.some((line) => line.includes('filter: ')), 'the value is entered');
-          const shown = (await app.type('', (lines) => lines.some((line) => line.includes(write.applies)) && lines.some((line) => line.includes('to move') || (size.rows < 16 && line.includes('more lines'))), 'the applies text and the keys are shown')).map(insideFrame);
-          const selected = shown.findIndex((line) => line.startsWith('› '));
-          expect(selected, shown.join('\n')).toBeGreaterThanOrEqual(0);
-          const row = shown[selected] ?? '';
-          const block = shown.slice(selected, selected + 6);
-          const valueOnRow = row.includes(`  ${write.value}`);
-          expect(valueOnRow || packedText(block.slice(1).join('')).includes(packedText(write.value)), shown.join('\n')).toBe(true);
-          expect(keyShown(valueOnRow ? row.slice(2, row.indexOf(`  ${write.value}`)) : row.slice(2).trim(), label), shown.join('\n')).toBe(true);
-          expect(block.some((line) => line.trim() === write.applies || line.endsWith(`  ${write.applies}`)), shown.join('\n')).toBe(true);
-          expect(shown.some((line) => line.includes('to move') || (size.rows < 16 && line.includes('more lines'))), shown.join('\n')).toBe(true);
+          const started = await startAt(place, {}, undefined, { size });
+          await open(started);
+          await search(started, label.slice(0, 18));
+          if (write.edit === '') await press(started, KEYS.enter, shows(label, write.value));
+          else {
+            await press(started, KEYS.enter, (frame) => !backToTheScreen(frame));
+            await press(started, write.edit, (frame) => backToTheScreen(frame) && rowValueOf(frame, label) === write.value);
+          }
+          expect(noticeOf(started.app.lastFrame() ?? '')).toBe(write.notice);
           expect(stored(place.userFile)).toEqual(write.stored);
-          app.close();
+          started.app.unmount();
         });
       }
     });
@@ -188,9 +156,10 @@ describe('/config, the settings screen', () => {
     await open(started);
     await openRow(started, 'ripgrep program', '> bundled');
     await press(started, `${CLEAR}rg`, '> rg');
-    const refused = await press(started, KEYS.enter, 'invalid settings at /tools/ripgrep');
-    expect(unwrapped(refused)).toContain(`${place.userFile}: invalid settings at /tools/ripgrep: must be "bundled", "system" or an absolute path; got "rg"`);
-    expect(refused).toContain('ripgrep program  bundled  default');
+    const refused = await press(started, KEYS.enter, (frame) => backToTheScreen(frame) && noticeOf(frame).includes('invalid settings at /tools/ripgrep'));
+    expect(noticeOf(refused)).toBe(`${place.userFile}: invalid settings at /tools/ripgrep: must be "bundled", "system" or an absolute path; got "rg"`);
+    expect(rowValueOf(refused, 'ripgrep program')).toBe('bundled ›');
+    expect(refused).not.toContain('> rg');
     expect(fs.existsSync(place.userFile)).toBe(false);
     started.app.unmount();
   });
@@ -218,7 +187,7 @@ describe('/config, the settings screen', () => {
     await press(started, '2', '› 2. Yes');
     await press(started, KEYS.enter, '1. npm run lint');
     expect(stored(place.userFile)).toEqual({ verification: { commands: ['npm run lint'] } });
-    await press(started, KEYS.escape, `Verification commands  npm run lint  user  ${APPLIES_NOW}`);
+    await press(started, KEYS.escape, (frame) => backToTheScreen(frame) && rowValueOf(frame, 'Verification commands') === 'npm run lint ›');
     started.app.unmount();
   });
 
@@ -289,12 +258,12 @@ describe('/config, the settings screen', () => {
     expect(target).toContain('1. user');
     expect(target).toContain('› 2. project');
     expect(target).toContain('3. local');
-    await press(started, KEYS.enter, `Loop guidance  off  project  ${APPLIES_NOW}`);
+    await press(started, KEYS.enter, shows('Loop guidance', 'off (project file)'));
     expect(stored(place.projectFile)).toEqual({ context: { loopGuidance: false } });
     expect(fs.existsSync(place.userFile)).toBe(false);
     await press(started, KEYS.enter, SAVE_TO_TITLE);
     await press(started, '3', '› 3. local');
-    await press(started, KEYS.enter, 'Loop guidance  on  local');
+    await press(started, KEYS.enter, shows('Loop guidance', 'on (local file)'));
     expect(stored(localFileOf(place))).toEqual({ context: { loopGuidance: true } });
     started.app.unmount();
   });
@@ -304,7 +273,7 @@ describe('/config, the settings screen', () => {
     writeSettings(place.userFile, { context: { cachePrefix: true } });
     const started = await startAt(place);
     await open(started);
-    await openRow(started, 'Cache prefix', `Cache prefix  off  user  ${APPLIES_NOW}`);
+    await openRow(started, 'Cache prefix', shows('Cache prefix', 'off'));
     expect(stored(place.userFile)).toEqual({ context: { cachePrefix: false } });
     started.app.unmount();
   });
@@ -319,8 +288,8 @@ describe('/config, the settings screen', () => {
     const frame = await press(started, KEYS.enter, `Saved to user.`);
     expect(stored(place.userFile)).toEqual({ context: { cachePrefix: false } });
     expect(unwrapped(frame).replaceAll(' ', '')).toContain(`local sets it in ${localFileOf(place)}, so the value in effect is still on.`.replaceAll(' ', ''));
-    expect(unwrapped(frame)).toContain('Cache prefix on local');
-    expect(unwrapped(frame)).not.toContain(APPLIES_NOW);
+    expect(rowValueOf(frame, 'Cache prefix')).toBe('on (local file)');
+    expect(frame).not.toContain('applies now');
     started.app.unmount();
   });
 
@@ -333,9 +302,10 @@ describe('/config, the settings screen', () => {
     await press(started, `${CLEAR}{"mine":`, '> {"mine":');
     await press(started, SUBMIT, /Unexpected end of JSON input|JSON/);
     await press(started, '7}', '> {"mine":7}');
-    const refused = await press(started, SUBMIT, '/models/dialects/mine');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('/models/dialects/mine') && frame.includes('> {"mine":7}'));
     expect(unwrapped(refused)).toContain('invalid settings at /models/dialects/mine: must be object');
     expect(refused).toContain('> {"mine":7}');
+    expect(noticeOf(refused)).toContain('invalid settings at /models/dialects/mine');
     expect(fs.existsSync(place.userFile)).toBe(false);
     started.app.unmount();
   });
@@ -358,8 +328,9 @@ describe('/config, the settings screen', () => {
     await press(started, KEYS.enter, /> \{\n {2}\}/);
     const pasted = await press(started, `${KEYS.pasteStart}"mine": {"type": "object"}${KEYS.pasteEnd}`, '"mine": {"type": "object"}}');
     expect(pasted).not.toContain('invalid settings');
-    const refused = await press(started, SUBMIT, 'invalid settings at /models/dialects/mine');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('invalid settings at /models/dialects/mine') && frame.includes('"mine": {"type": "object"}}'));
     expect(refused).toContain('"mine": {"type": "object"}}');
+    expect(noticeOf(refused)).toContain('invalid settings at /models/dialects/mine');
     expect(fs.existsSync(place.userFile)).toBe(false);
     started.app.unmount();
   });
@@ -389,7 +360,7 @@ describe('/config, the settings screen', () => {
     await openRow(started, 'Forget after (days)', 'a whole number from 1');
     await press(started, `${CLEAR}10${KEYS.left}`, '> 10');
     await press(started, `${KEYS.pasteStart}2${KEYS.pasteEnd}`, '> 120');
-    await press(started, KEYS.enter, 'Forget after (days)  120  user');
+    await press(started, KEYS.enter, shows('Forget after (days)', '120 ›'));
     expect(stored(place.userFile)).toEqual({ memory: { forgetAfterDays: 120 } });
     started.app.unmount();
   });
@@ -399,12 +370,13 @@ describe('/config, the settings screen', () => {
     writeSettings(place.userFile, { projectChecks: { '/work/a': { commands: ['npm test'] }, '/work/b': { declined: true } } });
     const externalEditor: ExternalEditorPort = { edit: async () => ({ kind: 'edited', text: '{"/work/a": {"commands": ["npm run check"]}}' }), open: () => Promise.reject(new Error('no file is opened in this test')) };
     const started = await startAt(place, {}, undefined, { externalEditor });
-    const listed = await open(started);
-    expect(listed).toContain('Check commands by folder  /work/a, /work/b  user');
+    await open(started);
+    expect(rowValueOf(await search(started, 'Check commands by folder'), 'Check commands by folder')).toBe('/work/a, /work/b ›');
+    await press(started, KEYS.escape, (frame) => searchBoxOf(frame).trim() === SEARCH_PLACEHOLDER);
     const editor = await openRow(started, 'Check commands by folder', STRUCTURED_LINES[0]);
     expect(editor).toContain('"/work/a"');
     await press(started, KEYS.ctrlG, 'npm run check');
-    await press(started, SUBMIT, 'Check commands by folder  /work/a  user');
+    await press(started, SUBMIT, shows('Check commands by folder', '/work/a ›'));
     expect(stored(place.userFile)).toEqual({ projectChecks: { '/work/a': { commands: ['npm run check'] } } });
     started.app.unmount();
   });
@@ -426,30 +398,31 @@ describe('/config, the settings screen', () => {
     started.app.unmount();
   });
 
-  it('changes a display setting through the screen, stored in the user file and in force at once', async () => {
+  it('changes a display setting with → on its row, stored in the user file and in force at once', async () => {
     const place = freshPlace();
     const started = await startAt(place, {}, await realPort(place));
     await open(started);
-    const choices = await openRow(started, 'Notify when a run ends', '2. bell');
-    expect(choices).toMatch(/1\. auto[\s\S]*2\. bell[\s\S]*3\. off/);
-    await press(started, '2', '› 2. bell');
-    await press(started, KEYS.enter, `Notify when a run ends or needs you  bell  user  ${APPLIES_NOW}`);
+    await search(started, 'Notify when a run ends');
+    const bell = await press(started, KEYS.right, shows('Notify when a run ends or needs you', 'bell'));
+    expect(noticeOf(bell)).toBe('');
     expect(stored(place.userFile)).toEqual({ tui: { notify: 'bell' } });
-    await press(started, KEYS.escape, (frame) => !frame.includes(SETTINGS_TITLE));
-    await command(started, '/config notify', '> /config notify');
-    await untilOutput(started.app, 'notify: bell');
+    await press(started, KEYS.escape, (frame) => searchBoxOf(frame).trim() === SEARCH_PLACEHOLDER);
+    await press(started, KEYS.escape, 'mode: manual');
+    await open(started);
+    expect(rowValueOf(started.app.lastFrame() ?? '', 'Notify when a run ends or needs you')).toBe('bell');
     started.app.unmount();
   });
 
-  it('stores the three screen settings that are read at start', async () => {
+  it('stores the three screen settings that are read at start and says they apply from the next session', async () => {
     const place = freshPlace();
     const started = await startAt(place);
     await open(started);
-    await openRow(started, 'Mouse', `Mouse  off  user  ${APPLIES_NEXT_SESSION}`);
-    await openRow(started, 'Copy on select', `Copy on select  off  user  ${APPLIES_NEXT_SESSION}`);
-    await openRow(started, 'Screen mode at start', '2. scrollback');
-    await press(started, '2', '› 2. scrollback');
-    await press(started, KEYS.enter, `Screen mode at start  scrollback  user  ${APPLIES_NEXT_SESSION}`);
+    for (const [label, value] of [['Mouse', 'off'], ['Copy on select', 'off'], ['Screen mode at start', 'scrollback']] as const) {
+      await search(started, label);
+      const frame = await press(started, KEYS.right, shows(label, value));
+      expect(noticeOf(frame)).toBe(APPLIES_NEXT_SESSION);
+      await press(started, KEYS.escape, (shown) => searchBoxOf(shown).trim() === SEARCH_PLACEHOLDER);
+    }
     expect(stored(place.userFile)).toEqual({ tui: { mouse: false, copyOnSelect: false, screen: 'scrollback' } });
     expect((await loadUserSettings({ env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ mouse: false, copyOnSelect: false, screen: 'scrollback' });
     started.app.unmount();
@@ -460,13 +433,13 @@ describe('/config, the settings screen', () => {
     const openedFiles: string[] = [];
     const started = await startAt(place, {}, undefined, { externalEditor: { edit: () => Promise.reject(new Error('not edited')), open: async (file) => { openedFiles.push(file); return { kind: 'opened' }; } } });
     await open(started);
-    const files = await press(started, KEYS.enter, OPEN_FILE_TITLE);
+    const files = await openRow(started, 'Open the settings file', OPEN_FILE_TITLE);
     expect(files).toContain('1. user');
     expect(files).toContain('2. project');
     expect(files).toContain('3. local');
     expect(files).toContain('4. .mcp.json');
     expect(unwrapped(files)).toContain(`local: ${localFileOf(place)}`);
-    await press(started, KEYS.enter, SETTINGS_TITLE);
+    await press(started, KEYS.enter, backToTheScreen);
     expect(openedFiles).toEqual([place.userFile]);
     started.app.unmount();
   });
@@ -475,8 +448,9 @@ describe('/config, the settings screen', () => {
     const place = freshPlace();
     const started = await startAt(place, {}, undefined, { externalEditor: { edit: () => Promise.reject(new Error('not edited')), open: async () => ({ kind: 'unset' }) } });
     await open(started);
-    await press(started, KEYS.enter, OPEN_FILE_TITLE);
-    await press(started, KEYS.enter, `Set $VISUAL or $EDITOR to open ${place.userFile}`);
+    await openRow(started, 'Open the settings file', OPEN_FILE_TITLE);
+    const back = await press(started, KEYS.enter, `Set $VISUAL or $EDITOR to open ${place.userFile}`);
+    expect(backToTheScreen(back)).toBe(true);
     started.app.unmount();
   });
 
@@ -488,11 +462,13 @@ describe('/config, the settings screen', () => {
     const editor = await openRow(started, MANDATE_ROW, STRUCTURED_LINES[0]);
     expect(editor).toContain('> {}');
     await press(started, `${CLEAR}{"allow":["Bash"]}`, '> {"allow":["Bash"]}');
-    const refused = await press(started, SUBMIT, 'can only be declared in the user settings');
+    const refused = await press(started, SUBMIT, (frame) => frame.includes('can only be declared in the user settings') && frame.includes('> {"allow":["Bash"]}'));
     expect(unwrapped(refused)).toContain(`${mandateFile}: allow can only be declared in the user settings`);
+    expect(refused).toContain('> {"allow":["Bash"]}');
+    expect(noticeOf(refused)).toContain('can only be declared in the user settings');
     expect(fs.existsSync(mandateFile)).toBe(false);
     await press(started, `${CLEAR}{"steps":5}`, '> {"steps":5}');
-    await press(started, SUBMIT, `${MANDATE_ROW}  steps 5`);
+    await press(started, SUBMIT, (frame) => backToTheScreen(frame) && frame.includes('steps 5'));
     expect(stored(mandateFile)).toEqual({ steps: 5 });
     started.app.unmount();
   });
@@ -501,7 +477,7 @@ describe('/config, the settings screen', () => {
     const started = await startAt(freshPlace(), { trust: { path: '/work', decision: 'untrusted' } });
     const frame = await open(started);
     expect(frame).not.toContain(MANDATE_ROW);
-    await press(started, 'mandate', 'filter: mandate');
+    await search(started, 'mandate');
     expect(started.app.lastFrame() ?? '').not.toContain(MANDATE_ROW);
     started.app.unmount();
   });
@@ -510,7 +486,7 @@ describe('/config, the settings screen', () => {
     const started = await startAt(freshPlace());
     await open(started);
     await openRow(started, 'Start mode, rules', 'Always protected');
-    await press(started, KEYS.escape, SETTINGS_TITLE);
+    await press(started, KEYS.escape, backToTheScreen);
     started.app.unmount();
   });
 });

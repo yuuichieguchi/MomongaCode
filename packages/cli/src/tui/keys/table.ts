@@ -2,7 +2,7 @@ import type { KeyEvent, KeyModifiers } from '../terminal/events.ts';
 import { NEWLINE_HINT } from '../terminal/negotiation.ts';
 import type { NegotiationState } from '../terminal/negotiation.ts';
 
-export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'global'] as const;
+export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'settings', 'global'] as const;
 
 export type KeyContext = (typeof KEY_CONTEXTS)[number];
 
@@ -106,6 +106,18 @@ export const KEYS = [
   { id: 'inspector.search', context: 'inspector', default: ['/'], description: 'search memory' },
   { id: 'inspector.edit', context: 'inspector', default: ['e'], description: 'edit memory' },
   { id: 'inspector.delete', context: 'inspector', default: ['d'], description: 'retire memory' },
+  { id: 'settings.up', context: 'settings', default: ['up'], description: 'the row above; above the first row, the tabs' },
+  { id: 'settings.down', context: 'settings', default: ['down'], description: 'the row below; below the last row, the first row' },
+  { id: 'settings.left', context: 'settings', default: ['left'], description: 'the previous value, or the previous tab on the tabs' },
+  { id: 'settings.right', context: 'settings', default: ['right'], description: 'the next value, or the next tab on the tabs' },
+  { id: 'settings.pageUp', context: 'settings', default: ['pageup'], description: 'move up by a page' },
+  { id: 'settings.pageDown', context: 'settings', default: ['pagedown'], description: 'move down by a page' },
+  { id: 'settings.first', context: 'settings', default: ['home'], description: 'move to the first row' },
+  { id: 'settings.last', context: 'settings', default: ['end'], description: 'move to the last row' },
+  { id: 'settings.decide', context: 'settings', default: ['enter'], description: 'the next value, or open the screen of the row' },
+  { id: 'settings.escape', context: 'settings', default: ['escape'], description: 'clear the search, or close the settings screen' },
+  { id: 'settings.interrupt', context: 'settings', default: ['ctrl+c'], description: 'interrupt' },
+  { id: 'settings.deleteBack', context: 'settings', default: ['backspace'], description: 'delete the last character of the search' },
   { id: 'screen.repaint', context: 'global', default: ['ctrl+l'], description: 'repaint the screen' },
   { id: 'screen.suspend', context: 'global', default: ['ctrl+z'], description: 'suspend' },
 ] as const satisfies readonly KeyRow[];

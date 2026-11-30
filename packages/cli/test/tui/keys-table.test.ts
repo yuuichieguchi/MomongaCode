@@ -169,3 +169,37 @@ describe('the suggestion key context', () => {
     expect(DEFAULT_KEY_TABLE.hintFor('suggestion.accept')).toBe('right or tab');
   });
 });
+
+describe('the settings key context', () => {
+  it('is a context of the key table', () => {
+    expect(KEY_CONTEXTS).toContain('settings');
+  });
+
+  it.each<[string, KeyEvent]>([
+    ['up', named('up')],
+    ['down', named('down')],
+    ['left', named('left')],
+    ['right', named('right')],
+    ['page up', named('pageup')],
+    ['page down', named('pagedown')],
+    ['first', named('home')],
+    ['last', named('end')],
+    ['decide', named('enter')],
+    ['escape', named('escape')],
+    ['interrupt', text('c', { ctrl: true })],
+    ['delete back', named('backspace')],
+  ])('binds the %s key in the settings context alone', (_name, event) => {
+    expect(DEFAULT_KEY_TABLE.actionOf(['settings'], event)).toBeDefined();
+  });
+
+  it('gives left and right a different action from up and down, and Escape a different one from Ctrl+C', () => {
+    const of = (event: KeyEvent): string | undefined => DEFAULT_KEY_TABLE.actionOf(['settings'], event);
+    const actions = [of(named('up')), of(named('down')), of(named('left')), of(named('right'))];
+    expect(new Set(actions).size).toBe(4);
+    expect(of(named('escape'))).not.toBe(of(text('c', { ctrl: true })));
+  });
+
+  it('binds no printable key, so space, digits and letters such as j and k go to the search', () => {
+    for (const typed of [' ', '3', 'j', 'k', 'a', 'q']) expect(DEFAULT_KEY_TABLE.actionOf(['settings'], text(typed)), typed).toBeUndefined();
+  });
+});

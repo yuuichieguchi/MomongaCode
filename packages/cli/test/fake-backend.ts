@@ -186,6 +186,18 @@ export type FakeBackendOptions = {
   sendSessionMessage?: (to: string, text: string, delivery?: InboxDelivery) => Promise<SendSessionMessageResult> | SendSessionMessageResult;
   onSessionUpdate?: (patch: { name?: string | null; inbound?: SessionInboundPolicy | null }) => void;
   suggest?: (runId: string, signal: AbortSignal) => Promise<string | null>;
+  sandboxUsability?: Readonly<Partial<Record<FakeSandboxKind, FakeSandboxUsability>>>;
+};
+
+export type FakeSandboxKind = 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
+
+export type FakeSandboxUsability = { usable: true } | { usable: false; reason: string };
+
+export const MAC_SANDBOX_USABILITY: Readonly<Record<FakeSandboxKind, FakeSandboxUsability>> = {
+  seatbelt: { usable: true },
+  bubblewrap: { usable: false, reason: 'bwrap is not available at /usr/bin/bwrap; the sandbox launchers looked for are /usr/bin/sandbox-exec (seatbelt) and /usr/bin/bwrap (bubblewrap)' },
+  mxc: { usable: false, reason: 'this build has no Windows sandbox program' },
+  none: { usable: true },
 };
 
 const OLLAMA_DEFAULT_TAG = 'latest';
@@ -1079,6 +1091,10 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       activeRequests: 0,
     }),
     sandbox: async () => 'seatbelt',
+    sandboxUsability: async (kind: FakeSandboxKind) => {
+      record(`sandbox-usability:${kind}`);
+      return { ...MAC_SANDBOX_USABILITY, ...options.sandboxUsability }[kind];
+    },
     startSignInListener: async () => {
       throw new Error('the fake backend opens no sign-in listener');
     },

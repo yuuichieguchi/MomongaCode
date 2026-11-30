@@ -25,6 +25,7 @@ export type ScreenProps = {
   regions: ScreenRegions;
   panel: ReactNode | undefined;
   panelFollows: number | undefined;
+  settings?: ReactNode;
 };
 
 function Region({ rows, children }: { rows: number; children: ReactNode }) {
@@ -47,8 +48,22 @@ function NewestRows({ children }: { children: ReactNode }) {
   );
 }
 
-export function Screen({ view, columns, rows, allocation, regions, panel, panelFollows }: ScreenProps) {
+export function Screen({ view, columns, rows, allocation, regions, panel, panelFollows, settings }: ScreenProps) {
   if (view === 'blank') return <Box />;
+  if (settings !== undefined) {
+    return (
+      <Box flexDirection="column" width={columns} {...(view === 'fullscreen' ? { height: rows, overflow: 'hidden' } : {})}>
+        {settings}
+        {panel === undefined ? null : (
+          <Box maxHeight={panelRowsCap(rows)} flexShrink={0} flexDirection="column" overflow="hidden">
+            <Box flexDirection="column" flexShrink={0} width={columns}>
+              {panel}
+            </Box>
+          </Box>
+        )}
+      </Box>
+    );
+  }
   if (view === 'scrollback') {
     return (
       <Box flexDirection="column">

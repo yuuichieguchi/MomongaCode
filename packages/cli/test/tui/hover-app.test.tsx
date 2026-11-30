@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SCRIPTED_MODEL } from '@momonga/testkit';
-import { SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
 import { slashMatches } from '../../src/tui/screen/menu.tsx';
 import { MODE_PICKER_TITLE } from '../../src/tui/slash.ts';
 import type { SlashCommand } from '../../src/tui/slash.ts';
@@ -63,12 +62,12 @@ describe('the row under the mouse pointer', () => {
     const place = freshPlace();
     const app = await startOnTerminal(SIZE, { settingsPlace: { home: place.home, projectDir: place.project } });
     await app.type('/config', (lines) => lines.some((line) => line.includes('/config')), 'the command is typed');
-    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes(SETTINGS_TITLE)), 'the settings list is shown');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Search settings…')), 'the settings screen is shown');
     const filtered = await app.type('Automatic', (lines) => lines.some((line) => line.includes('Automatic updates')) && lines.some((line) => line.includes('› ') && line.includes('Automatic compaction')), 'the list is filtered');
     const second = rowOf(filtered, 'Automatic updates');
     await app.type(hover(10, second + 1), (lines) => (lines[second] ?? '').includes('› '), 'the chosen row follows the pointer');
-    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Automatic updates  off  user')), 'Enter decides the hovered row');
-    expect(app.screen().join('\n')).not.toContain('Automatic compaction  off  user');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => /^› Automatic updates\s+off\s*$/.test(line)), 'Enter changes the hovered row');
+    expect(app.screen().some((line) => /Automatic compaction\s+off\s*$/.test(line))).toBe(false);
     app.close();
   });
 
@@ -88,11 +87,11 @@ describe('the row under the mouse pointer', () => {
 
     const app = await startOnTerminal(SIZE, { settingsPlace: { home: place.home, projectDir: place.project } });
     await app.type('/config', (lines) => lines.some((line) => line.includes('/config')), 'the command is typed');
-    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes(SETTINGS_TITLE)), 'the settings list is shown');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Search settings…')), 'the settings screen is shown');
     const filtered = await app.type('Automatic', (lines) => lines.some((line) => line.includes('Automatic updates')) && lines.some((line) => line.includes('› ') && line.includes('Automatic compaction')), 'the list is filtered');
     const second = rowOf(filtered, 'Automatic updates');
     await app.type(hover(10, second + 1), (lines) => (lines[second] ?? '').includes('› '), 'hover moves to Automatic updates');
-    await app.type(click(10, second + 1), (lines) => lines.some((line) => line.includes('Automatic updates  off  user')), 'left click decides the hovered settings row');
+    await app.type(click(10, second + 1), (lines) => lines.some((line) => /^› Automatic updates\s+off\s*$/.test(line)), 'left click changes the hovered settings row');
     app.close();
   });
 
