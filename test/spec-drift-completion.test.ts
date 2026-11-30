@@ -26,7 +26,7 @@ const listedIn = (name: string, section: 'INVARIANTS' | 'PROPERTIES'): readonly 
 
 const gateEntries = manifest.entries.filter((entry) => entry.config.split('.')[0] === 'CompletionGate');
 
-const SWITCHES = ['ModelEvidence', 'StaleKept', 'CountStarted', 'RerunNoMutation', 'LateUncounted'] as const;
+const SWITCHES = ['ModelEvidence', 'StaleKept', 'CountStarted', 'RerunNoMutation', 'LateUncounted', 'ClassCounted'] as const;
 
 describe('CompletionGate.tla against the tables of the code, in both directions', () => {
   it('names the stop reason the code stops an unmet completion with', () => {
@@ -52,6 +52,19 @@ describe('CompletionGate.tla against the tables of the code, in both directions'
     expect(completionMutates(readOnly, { mutated: true })).toBe(true);
     const mutating = stringsIn(definitionIn(gate, 'MutatingReconciled')).sort();
     for (const outcome of ['already_applied', 'not_applied', 'unknown'] as const) expect(reconciliationMutates(write, outcome), outcome).toBe(mutating.includes(outcome));
+  });
+
+  it('counts an unclassified call only with an observed change, as the model keeps the unobserved shape out of Writes', () => {
+    const unclassified = { sideEffect: 'write' as const, rejected: false, effectUnclassified: true as const };
+    const observedChange = { observedTrees: { from: 'tree-a', to: 'tree-b' } };
+    expect(completionMutates(unclassified, { status: 'completed' })).toBe(false);
+    expect(completionMutates(unclassified, { status: 'failed' })).toBe(false);
+    expect(completionMutates(unclassified, { status: 'completed', ...observedChange })).toBe(true);
+    for (const outcome of ['already_applied', 'not_applied', 'unknown'] as const) expect(reconciliationMutates(unclassified, outcome), outcome).toBe(false);
+    expect(stringsIn(definitionIn(gate, 'UnobservedShapes'))).toContain('unobserved');
+    expect(stringsIn(definitionIn(gate, 'Writes'))).toContain('unobserved');
+    expect(definitionIn(gate, 'Writes')).toMatch(/e\.o \\notin \{[^}]*"unobserved"[^}]*\}/);
+    expect(stringsIn(definitionIn(gate, 'MutationShapes'))).not.toContain('unobserved');
   });
 
   it('owes a condition as conditionOwed does: required by always or a mutation, and settled only by a pass at the current mutation', () => {
@@ -80,10 +93,11 @@ describe('the configurations of CompletionGate', () => {
     'CompletionGate.startedCounts': { switch: 'CountStarted', violates: 'StartedNotCounted' },
     'CompletionGate.rerunNoMutation': { switch: 'RerunNoMutation', violates: 'RerunNeedsMutation' },
     'CompletionGate.lateMutationUncounted': { switch: 'LateUncounted', violates: 'CompletionNeedsCheck' },
+    'CompletionGate.classCounted': { switch: 'ClassCounted', violates: 'UnobservedNotMutation' },
   };
 
   it('lists the check configurations and one evidence configuration per switch', () => {
-    expect(gateEntries.filter((entry) => entry.role === 'check').map((entry) => entry.config).sort()).toEqual(['CompletionGate', 'CompletionGate.hooks', 'CompletionGate.live', 'CompletionGate.undeclared']);
+    expect(gateEntries.filter((entry) => entry.role === 'check').map((entry) => entry.config).sort()).toEqual(['CompletionGate', 'CompletionGate.hooks', 'CompletionGate.live', 'CompletionGate.probe', 'CompletionGate.undeclared', 'CompletionGate.unobserved']);
     expect(gateEntries.filter((entry) => entry.role === 'evidence').map((entry) => entry.config).sort()).toEqual(Object.keys(evidence).sort());
   });
 
@@ -106,8 +120,8 @@ describe('the configurations of CompletionGate', () => {
   });
 
   it('checks every invariant in the safety configurations and the liveness with -lncheck final', () => {
-    const invariants = ['TypeOK', 'CompletionNeedsCheck', 'UnverifiedOnlyWithoutCheck', 'StaleResultNotKept', 'StoppedHasWitness', 'StartedNotCounted', 'RerunNeedsMutation', 'DeclarationImmutable'];
-    for (const name of ['CompletionGate', 'CompletionGate.hooks', 'CompletionGate.undeclared']) expect(listedIn(name, 'INVARIANTS'), name).toEqual(invariants);
+    const invariants = ['TypeOK', 'CompletionNeedsCheck', 'UnverifiedOnlyWithoutCheck', 'StaleResultNotKept', 'StoppedHasWitness', 'StartedNotCounted', 'RerunNeedsMutation', 'DeclarationImmutable', 'UnobservedNotMutation'];
+    for (const name of ['CompletionGate', 'CompletionGate.hooks', 'CompletionGate.undeclared', 'CompletionGate.unobserved', 'CompletionGate.probe']) expect(listedIn(name, 'INVARIANTS'), name).toEqual(invariants);
     expect(listedIn('CompletionGate.live', 'PROPERTIES')).toEqual(['Terminates']);
     expect(gateEntries.find((entry) => entry.config === 'CompletionGate.live')?.args).toEqual(['-lncheck', 'final']);
   });

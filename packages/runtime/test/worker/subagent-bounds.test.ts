@@ -135,7 +135,7 @@ describe('G3: the subagent wait is bounded by the bounds of the child steps (R-G
     expect(env.run(child.id).status).toBe('COMPLETED');
     await untilTerminal(env, worker, parent.id);
     expect(env.ofType(parent.id, 'tool.completed')).toMatchObject([
-      { status: 'completed', output: 'the job did not answer\nResidual risk:\n- no_condition_declared_after_mutation: 1\n- mutation_without_known_paths: 1\n- unknown_effect_calls: 1' },
+      { status: 'completed', output: 'the job did not answer\nResidual risk:\n- unknown_effect_calls: 1' },
     ]);
   });
 

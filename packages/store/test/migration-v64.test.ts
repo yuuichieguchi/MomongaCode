@@ -27,9 +27,8 @@ const generationStarted = (store: RuntimeStore, othersLive: readonly boolean[]):
 describe('migration 64: the record of the generations whose start was handled', () => {
   const migration = MIGRATIONS.find((candidate) => candidate.version === VERSION);
 
-  it('is the newest migration and passes the migration form', () => {
+  it('passes the migration form', () => {
     if (migration === undefined) throw new Error(`no migration ${VERSION}`);
-    expect(Math.max(...MIGRATIONS.map((candidate) => candidate.version))).toBe(VERSION);
     expect(migrationFormViolations(migration.sql)).toEqual([]);
   });
 
@@ -65,6 +64,6 @@ describe('migration 64: the record of the generations whose start was handled', 
     expect(generationStarted(store, [])).toBe(true);
     expect(store.hookHost.get(waiting.id)?.status).toBe('dropped');
     store.close();
-    expect(rawDb(dbPath).prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.['version']).toBe(VERSION);
+    expect(rawDb(dbPath).prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.['version']).toBe(MIGRATIONS.at(-1)?.version);
   });
 });

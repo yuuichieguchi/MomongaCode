@@ -43,6 +43,7 @@ export const FACTS_EVENT_TYPES = [
   'run.status',
   'model.responded',
   'tool.call',
+  'tool.unclassified',
   'tool.started',
   'tool.completed',
   'tool.reconciled',
@@ -187,6 +188,11 @@ export const createFactsFold = (): FactsFold => {
         if (event.sideEffect !== 'read_only') sideEffecting.add(event.callId);
         calls.set(event.callId, { rejected: false, ...(event.sideEffect === undefined ? {} : { sideEffect: event.sideEffect }) });
         break;
+      case 'tool.unclassified': {
+        const unclassifiedCall = calls.get(event.callId);
+        if (unclassifiedCall !== undefined) unclassifiedCall.effectUnclassified = true;
+        break;
+      }
       case 'verification.completed': {
         const passed = event.outcome === 'passed';
         rounds.outcomes.set(event.round, (rounds.outcomes.get(event.round) ?? true) && passed);

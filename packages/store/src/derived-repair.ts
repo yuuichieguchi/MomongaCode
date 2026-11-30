@@ -222,7 +222,7 @@ export type DerivedSnapshotView = {
   pinnedDigestsOf(runId: string): { seq: number; pinnedDigest: string | null }[];
   callOwnersOf(sessionId: string, callId: string): string[];
   toolCallOf(runId: string, callId: string): RunEvent | undefined;
-  toolCallContextOf(runId: string, callId: string): { sideEffect?: SideEffect; basis?: ApprovalBasis };
+  toolCallContextOf(runId: string, callId: string): { sideEffect?: SideEffect; basis?: ApprovalBasis; effectUnclassified?: true };
 };
 
 export type DerivedSnapshot = {
@@ -248,7 +248,7 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
     ),
     toolCallContext: db.prepare(
       `SELECT e.*, ${pastMark(APPEND_TIME_RECORDS_DERIVATION)} AS past FROM events e
-       WHERE e.run_id = :runId AND e.type IN ('tool.call', 'tool.started') AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
+       WHERE e.run_id = :runId AND e.type IN ('tool.call', 'tool.unclassified', 'tool.started') AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
        ORDER BY e.seq`,
     ),
   };
@@ -279,13 +279,19 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
     toolCallContextOf: (runId, callId) => {
       let sideEffect: SideEffect | undefined;
       let basis: ApprovalBasis | undefined;
+      let effectUnclassified = false;
       for (const row of sql.toolCallContext.all({ runId, callId })) {
         if (!isCall(runId, callId, row)) continue;
         const event = derivedEventOf(row);
         if (event.type === 'tool.call' && event.sideEffect !== undefined) sideEffect = event.sideEffect;
+        if (event.type === 'tool.unclassified') effectUnclassified = true;
         if (event.type === 'tool.started' && event.basis !== undefined) basis = event.basis;
       }
-      return { ...(sideEffect === undefined ? {} : { sideEffect }), ...(basis === undefined ? {} : { basis }) };
+      return {
+        ...(sideEffect === undefined ? {} : { sideEffect }),
+        ...(basis === undefined ? {} : { basis }),
+        ...(effectUnclassified ? { effectUnclassified: true as const } : {}),
+      };
     },
   };
 

@@ -305,8 +305,10 @@
       "module": "CompletionGate",
       "abstractions": [
         "a check is one condition atom (always or after a mutation): its command and output are not modelled",
-        "mutations, model runs, hooks and crashes are bounded counters",
-        "the state space is bounded by the constants of its configurations; the base row CompletionGate sets AlwaysConds = {c1}, MutationConds = {c2}, CheckDeclared = TRUE, MaxMutations = 2, MaxModelRuns = 1, MaxCrashes = 1, MaxHooks = 0, ModelEvidence = FALSE, StaleKept = FALSE, CountStarted = FALSE, RerunNoMutation = FALSE, LateUncounted = FALSE"
+        "mutations, model runs, hooks, crashes and calls without an observed change are bounded counters",
+        "a call of a tool whose effect the product cannot classify is a completion that counts (the shape write) when its completion carries an observed change of the work tree, and otherwise a completion or reconciliation tagged unobserved that is never a mutation; whether a change was observed is decided in MomongaCode-docs/design/MutationObserved.tla",
+        "the tag unobserved is explored only in CompletionGate.unobserved and CompletionGate.classCounted (one condition after a mutation, at most one mutation, one hook, no crash, no model run); the rows with MaxUnobserved = 0 do not explore it together with crashes, model runs or two conditions",
+        "the state space is bounded by the constants of its configurations; the base row CompletionGate sets AlwaysConds = {c1}, MutationConds = {c2}, CheckDeclared = TRUE, MaxMutations = 2, MaxModelRuns = 1, MaxCrashes = 1, MaxHooks = 0, ModelEvidence = FALSE, StaleKept = FALSE, CountStarted = FALSE, RerunNoMutation = FALSE, LateUncounted = FALSE, MaxUnobserved = 0, ClassCounted = FALSE"
       ],
       "notProved": [
         "that a declared check is a correct test of the person's goal",
@@ -577,6 +579,7 @@
       "module": "HeldApproval",
       "abstractions": [
         "a held call is its state, its landed effect and its decision: the tool's input and output are not modelled",
+        "a held call is a call of a tool whose effect the product can classify; for a held call of a tool it cannot classify, a change the observation did not see is not a mutation by the rule, and such calls are not modelled",
         "runs, calls and crashes are bounded (Runs, Calls, MaxCrashes)",
         "the state space is bounded by the constants of its configurations; the base row HeldApproval sets Runs = 1, Calls = {c1, c2}, MaxCrashes = 1, LateFactsDropped = FALSE, LateNoItem = FALSE"
       ],
@@ -5415,12 +5418,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 423685,
-      "measuredSeconds": 7.04,
+      "measuredSeconds": 7.51,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 33.36,
-      "budgetCpuSeconds": 70,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.57 at start)",
-      "identity": "83f45280379359a8cb3f11740abe3a10c5190a6bdd8060acef3ccede6b042efd"
+      "measuredCpuSeconds": 36.38,
+      "budgetCpuSeconds": 76,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.26 at start)",
+      "identity": "0716204265f5689fe7f2a4de7b5f34bfcd69d0e587eb732da230dab654c894fb"
     },
     {
       "config": "RunRecord.deep",
@@ -5429,12 +5432,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 1200836,
-      "measuredSeconds": 17.36,
+      "measuredSeconds": 18.13,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 87.03,
-      "budgetCpuSeconds": 178,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.09 at start)",
-      "identity": "62982918e1951be7212e932b67e29fabf6e96608b3efadb4554c76ad0d55badc"
+      "measuredCpuSeconds": 92.87,
+      "budgetCpuSeconds": 189,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.23 at start)",
+      "identity": "6933510b9d72ade4ad8d1ad1b8d5766f49f077c385e9b3e0ed55f93b9ddb8202"
     },
     {
       "config": "RunRecord.calls",
@@ -5443,12 +5446,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 51475,
-      "measuredSeconds": 2.54,
+      "measuredSeconds": 2.85,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 9.71,
-      "budgetCpuSeconds": 23,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.01 at start)",
-      "identity": "ada457a5e03d79abc8b27bfd115f4723728431b1a81199b579a32d5e16d36f9f"
+      "measuredCpuSeconds": 11.76,
+      "budgetCpuSeconds": 27,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.26 at start)",
+      "identity": "d10bd3cd1cb7f9cb736f6ee8d27b2962848418fd6e8143c94a7109e835be8e79"
     },
     {
       "config": "RunRecord.callsDeep",
@@ -5457,12 +5460,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 8358120,
-      "measuredSeconds": 144.05,
+      "measuredSeconds": 149.69,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 739.71,
-      "budgetCpuSeconds": 1483,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.07 at start)",
-      "identity": "51374b4eff3e5cf42f052f1e3b2aa7c59fe4bf9e454f3645ab6ca4761c7b6e38"
+      "measuredCpuSeconds": 764.8,
+      "budgetCpuSeconds": 1533,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.84 at start)",
+      "identity": "6df2a8279dc4c12f06f0de8bb6e1aff2d8a7e6845172ea3fc131fc7ab84f7811"
     },
     {
       "config": "RunRecord.noFailedRecord",
@@ -5474,12 +5477,12 @@
       "args": [],
       "tier": "every-run",
       "distinctStates": 37,
-      "measuredSeconds": 1.43,
+      "measuredSeconds": 1.56,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.02,
-      "budgetCpuSeconds": 8,
-      "note": "measured cold (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.33 at start)",
-      "identity": "4a17746abf19f71eb07318abe8c62c7e05351c08fe9e1bb1c18280134ba654d3"
+      "measuredCpuSeconds": 2.66,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.17 at start)",
+      "identity": "84f26f7920659c1501a52c6245ee13898dafaf876c2cb2164e2357d297207c26"
     },
     {
       "config": "RunRecord.noFailedRequeueOrder",
@@ -5490,13 +5493,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 112,
-      "measuredSeconds": 1.44,
+      "distinctStates": 113,
+      "measuredSeconds": 1.34,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.21,
+      "measuredCpuSeconds": 2.32,
       "budgetCpuSeconds": 8,
-      "note": "measured cold (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.22 at start)",
-      "identity": "dffeccdd3e60a16403cf2156b52d867aa3a3bd3785f4b51ec471cc48e3cfcbb0"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.99 at start)",
+      "identity": "b31c6759392e1f48e5cf972457c5d30980977db90f234cd2a659af8c0ba684f1"
     },
     {
       "config": "RunRecord.noLostRecord",
@@ -5507,13 +5510,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 143,
-      "measuredSeconds": 1.2,
+      "distinctStates": 141,
+      "measuredSeconds": 1.48,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.83,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.92 at start)",
-      "identity": "6ffc11b3ca51cae65c40e8a992ea90c594135fcbabf555d55dc69a0daef78608"
+      "measuredCpuSeconds": 2.5,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.99 at start)",
+      "identity": "7523e39cb1b6c41e2c7b3fe4a51d58dbdcd7f71dadb1f613d992e30935409e98"
     },
     {
       "config": "RunRecord.carrier",
@@ -5524,13 +5527,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 292,
-      "measuredSeconds": 1.44,
+      "distinctStates": 285,
+      "measuredSeconds": 1.38,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.15,
+      "measuredCpuSeconds": 2.47,
       "budgetCpuSeconds": 8,
-      "note": "measured cold (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.02 at start)",
-      "identity": "acb9d2892cbe0311ba195e55f98fa63b4f7900490a20a3b38c93edfb63c457ac"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.99 at start)",
+      "identity": "7109a4924fc88df0955cb546eb1c4948721b0216ee4d25c6c4c4542080670671"
     },
     {
       "config": "RunRecord.carrierLatest",
@@ -5541,13 +5544,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 1225,
-      "measuredSeconds": 1.21,
+      "distinctStates": 1147,
+      "measuredSeconds": 1.45,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.29,
-      "budgetCpuSeconds": 8,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.89 at start)",
-      "identity": "bff0bf133f8d56192effc3b61a67e20481f7183d3920e943f983dede32116285"
+      "measuredCpuSeconds": 2.83,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.91 at start)",
+      "identity": "6789fda01a8ac40bf855483cb6275bff80a31b922daa6b86658686b03d20674e"
     },
     {
       "config": "RunRecord.carrierNoLost",
@@ -5558,13 +5561,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 2969,
-      "measuredSeconds": 1.26,
+      "distinctStates": 2191,
+      "measuredSeconds": 1.52,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.44,
-      "budgetCpuSeconds": 8,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.4 at start)",
-      "identity": "91030c88e0ba2ca994cd799045c675904deaa68b03db7f8fd61805b10d251e6c"
+      "measuredCpuSeconds": 3.62,
+      "budgetCpuSeconds": 11,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.91 at start)",
+      "identity": "7049c86ccf87b68f333ac555914f20c5437188b590d72e11e95afd7e482d49ec"
     },
     {
       "config": "RunRecord.stopAsProgress",
@@ -5574,14 +5577,14 @@
         "exitCode": 12
       },
       "args": [],
-      "tier": "every-run",
-      "distinctStates": 257,
-      "measuredSeconds": 1.18,
+      "tier": "deep",
+      "distinctStates": 291,
+      "measuredSeconds": 1.37,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.79,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.3 at start)",
-      "identity": "893d504807cd375eccd80408193cf4155264babc75ce84b226d7efde4e72c035"
+      "measuredCpuSeconds": 2.63,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.91 at start)",
+      "identity": "6cdec9bd99998322172aabae9b579bdf5786662515a15f3f5ea3175963cd67cc"
     },
     {
       "config": "RunRecord.requestAsProgress",
@@ -5592,13 +5595,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 778,
-      "measuredSeconds": 1.22,
+      "distinctStates": 754,
+      "measuredSeconds": 1.43,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.1,
-      "budgetCpuSeconds": 8,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.54 at start)",
-      "identity": "6ee5a9d82d72976e94a4d4586b4889278101395e37a581bfea3aaa6131156b51"
+      "measuredCpuSeconds": 2.86,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.16 at start)",
+      "identity": "55c16e268fa705683284c3b4724a1b3ccaf6f910f325cba930bbbb8ab95b5d23"
     },
     {
       "config": "RunRecord.perRecord",
@@ -5608,14 +5611,14 @@
         "exitCode": 12
       },
       "args": [],
-      "tier": "deep",
-      "distinctStates": 265,
-      "measuredSeconds": 1.23,
+      "tier": "every-run",
+      "distinctStates": 283,
+      "measuredSeconds": 1.37,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.03,
+      "measuredCpuSeconds": 2.46,
       "budgetCpuSeconds": 8,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.47 at start)",
-      "identity": "6a551d06f359b2984ad63a73cb988770053a2e3f1c5c5d7a839df7805f9eb0b6"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.16 at start)",
+      "identity": "04e154180b5055fb88944fd9adfba257a12fda60e2c7453332407f59306b3c1a"
     },
     {
       "config": "RunRecord.refunds",
@@ -5626,13 +5629,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 862,
-      "measuredSeconds": 1.19,
+      "distinctStates": 935,
+      "measuredSeconds": 1.46,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.17,
-      "budgetCpuSeconds": 8,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.35 at start)",
-      "identity": "e139ad075b604de6179622f716245e082a6a932646a1f4947ac7b439ffd41976"
+      "measuredCpuSeconds": 2.83,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.16 at start)",
+      "identity": "fda0144ec4109891e1409c0892e5ce30b457534f52ccc8d1c50102a17bdcf13c"
     },
     {
       "config": "RunRecord.asWritten",
@@ -5643,13 +5646,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 280,
-      "measuredSeconds": 1.21,
+      "distinctStates": 283,
+      "measuredSeconds": 1.38,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.98,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.92 at start)",
-      "identity": "f9ec3d7c28002ddcc2d5ed106e57f2ff8ce6db6a1000007347896f837d189aed"
+      "measuredCpuSeconds": 2.48,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.39 at start)",
+      "identity": "54d4523028fd0e7654368f51db7c08edaf53e6a486031e36b1ddbb381fc6c759"
     },
     {
       "config": "RunRecord.owedFirst",
@@ -5660,13 +5663,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 43757,
-      "measuredSeconds": 2.08,
+      "distinctStates": 44292,
+      "measuredSeconds": 2.5,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 7.41,
-      "budgetCpuSeconds": 18,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.5 at start)",
-      "identity": "5e9461ec723a2ac3ef73711d14561ab35736eb8ee8c390ce40bf0aca9f0442f8"
+      "measuredCpuSeconds": 9.86,
+      "budgetCpuSeconds": 23,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.39 at start)",
+      "identity": "40b0d1db6cca3ff4f637ba42dbc697c9e7cb80b6716cc0e5949bcdfec7611861"
     },
     {
       "config": "RunRecord.closeFirst",
@@ -5677,13 +5680,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 8903,
-      "measuredSeconds": 1.57,
+      "distinctStates": 9961,
+      "measuredSeconds": 1.85,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 4.41,
-      "budgetCpuSeconds": 12,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.84 at start)",
-      "identity": "a09f01d33878b8f40968f52d5aec617f01c2d2ad8c9778880fd40a83727766c2"
+      "measuredCpuSeconds": 6.37,
+      "budgetCpuSeconds": 16,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.39 at start)",
+      "identity": "45f747b856aab54a5ff01b2eec631fdeca5f26637c3c686cecb16207d86766fd"
     },
     {
       "config": "RunRecord.closeNonOwed",
@@ -5694,13 +5697,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 8938,
-      "measuredSeconds": 1.54,
+      "distinctStates": 8832,
+      "measuredSeconds": 1.92,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 4.12,
-      "budgetCpuSeconds": 12,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.74 at start)",
-      "identity": "8db172dab87fc0c09d30f7915941e97e558020052516fbd3d29d897836dd4f2f"
+      "measuredCpuSeconds": 6.8,
+      "budgetCpuSeconds": 17,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.76 at start)",
+      "identity": "5f43c8e03f2314b7c84d9292eb8b9ab139e33ffd604d411c1f38c41714cecd5d"
     },
     {
       "config": "RunRecord.callFlag",
@@ -5711,13 +5714,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 9478,
-      "measuredSeconds": 1.78,
+      "distinctStates": 9665,
+      "measuredSeconds": 1.84,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 5.61,
-      "budgetCpuSeconds": 15,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.27 at start)",
-      "identity": "2e8ecf6c3c70521ecbed1546ad38f3e4c16a94450a494c36e27b3fd88541a2d3"
+      "measuredCpuSeconds": 6.35,
+      "budgetCpuSeconds": 16,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.76 at start)",
+      "identity": "b42918246ec86c722c96903ed62ddf2373e78ec8b084e3f9157504f510d3f790"
     },
     {
       "config": "FactsSweeper",
@@ -10978,12 +10981,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 483290,
-      "measuredSeconds": 22.6,
+      "measuredSeconds": 17.23,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 79.91,
-      "budgetCpuSeconds": 163,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 33.63 at start)",
-      "identity": "87d4186ef4e0c72859510eba86d327f0a7b735611c14895d446bae0021d9e037"
+      "measuredCpuSeconds": 84.97,
+      "budgetCpuSeconds": 173,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.28 at start)",
+      "identity": "a897d0f197b0d637c890c48bbb36308c72f25e4f27a6c7f0f25da63c32959918"
     },
     {
       "config": "CompletionGate.hooks",
@@ -10992,12 +10995,12 @@
       "args": [],
       "tier": "deep",
       "distinctStates": 985905,
-      "measuredSeconds": 44.38,
+      "measuredSeconds": 36.25,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 163.25,
-      "budgetCpuSeconds": 330,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 34.30 at start)",
-      "identity": "fc08e910618b0e699fe3b6b58e6a9d408d299858dd73befb7e829ec00caca9fc"
+      "measuredCpuSeconds": 176.05,
+      "budgetCpuSeconds": 356,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.66 at start)",
+      "identity": "17045ed8efb1f98f272ebf53837421d4924557303a11c3a230604f2f8f2f8994"
     },
     {
       "config": "CompletionGate.undeclared",
@@ -11006,12 +11009,12 @@
       "args": [],
       "tier": "every-run",
       "distinctStates": 105,
-      "measuredSeconds": 1.15,
+      "measuredSeconds": 1.37,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.47,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.62 at start)",
-      "identity": "5e4cf019686f681b2c833abc7ee7c93c949fb338695a275b07f44392b6e6064c"
+      "measuredCpuSeconds": 2.27,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.59 at start)",
+      "identity": "15b076716f69c2e33c22932cc2482b6c68d9d5371b6892f57886ff057817ed98"
     },
     {
       "config": "CompletionGate.live",
@@ -11023,12 +11026,12 @@
       ],
       "tier": "deep",
       "distinctStates": 985905,
-      "measuredSeconds": 113.83,
+      "measuredSeconds": 57.21,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 288.81,
-      "budgetCpuSeconds": 581,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 43.71 at start)",
-      "identity": "d0a2df35ee350b304d12f40a381c089eb7c07dd082240d87ec35bc50bf97d98a"
+      "measuredCpuSeconds": 246.18,
+      "budgetCpuSeconds": 496,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.86 at start)",
+      "identity": "294e793213bf26599e5ac46e9e27fa969670394744f4e5715b184cc57b7686cb"
     },
     {
       "config": "CompletionGate.modelEvidence",
@@ -11039,13 +11042,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 271,
-      "measuredSeconds": 1.11,
+      "distinctStates": 258,
+      "measuredSeconds": 1.32,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.54,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.87 at start)",
-      "identity": "055abd528c903bd2f5299b3b569203a39a88166aa712ea01b25832bb8c9f2878"
+      "measuredCpuSeconds": 2.24,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.02 at start)",
+      "identity": "318740de1b8d9b04945ef7c79a030a3e5f22ad51df4b5675464330d42658d206"
     },
     {
       "config": "CompletionGate.staleKept",
@@ -11056,13 +11059,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 4313,
-      "measuredSeconds": 1.31,
+      "distinctStates": 4082,
+      "measuredSeconds": 1.46,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.53,
-      "budgetCpuSeconds": 9,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 3.92 at start)",
-      "identity": "f33afabd8bc8cb11442ce99683268f479e8946c102a38f7d5f70cc312a49fa9d"
+      "measuredCpuSeconds": 3.41,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.62 at start)",
+      "identity": "191c88e23797cc927b154815055714213492041eed5d9827cbbcadd593bc818a"
     },
     {
       "config": "CompletionGate.startedCounts",
@@ -11073,13 +11076,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 112,
-      "measuredSeconds": 1.12,
+      "distinctStates": 113,
+      "measuredSeconds": 1.32,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.52,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.54 at start)",
-      "identity": "8812324663100c42a860cb75cc57ac5e931bc33d5db79b4aa4292bf9e508aedc"
+      "measuredCpuSeconds": 2.2,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.62 at start)",
+      "identity": "728cf3a83530e47eedd1bdd103daaf468170d15283c4119880e221e9481b06ea"
     },
     {
       "config": "CompletionGate.rerunNoMutation",
@@ -11090,13 +11093,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 3417,
-      "measuredSeconds": 1.35,
+      "distinctStates": 3218,
+      "measuredSeconds": 1.48,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.71,
-      "budgetCpuSeconds": 9,
-      "note": "measured cold by formal-models-W14 (reuse off, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 6.43 at start)",
-      "identity": "2fb6c446c4c6d1ab3a59cd6865dd2e15f1d134c3786298c97ddd5232997977cd"
+      "measuredCpuSeconds": 3.45,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.62 at start)",
+      "identity": "2f10dcefad17a659a094cc993bffe2848bb4e6005c5a914a1505d156a61f1bc0"
     },
     {
       "config": "CompletionGate.lateMutationUncounted",
@@ -11107,13 +11110,58 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 760,
-      "measuredSeconds": 1.58,
+      "distinctStates": 873,
+      "measuredSeconds": 1.36,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.56,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 42.18 at start)",
-      "identity": "b7c7b816db6b8d191503347afc01787b9a44114f111b0c718c42db2fba998401"
+      "measuredCpuSeconds": 2.41,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.05 at start)",
+      "identity": "4a2eb7ba2737e63b9c6c8b94c38a1915a8fd87c5ea2fd1025e3fdc3d9b38146e"
+    },
+    {
+      "config": "CompletionGate.probe",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 10,
+      "measuredSeconds": 1.33,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.15,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 3.99 at start)",
+      "identity": "45cf6fedf535db0514bfe7afc82610fe113e30c5ea2571b217ed79ece136b343"
+    },
+    {
+      "config": "CompletionGate.unobserved",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 448,
+      "measuredSeconds": 1.48,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 3.38,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.54 at start)",
+      "identity": "54add5e506d0b6a21f9dff9a355627b335a322cbe1b5a128ffa9228711df5852"
+    },
+    {
+      "config": "CompletionGate.classCounted",
+      "role": "evidence",
+      "expect": {
+        "violates": "UnobservedNotMutation",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 9,
+      "measuredSeconds": 1.28,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.1,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.54 at start)",
+      "identity": "cba8c6b9538f74ce2b7672ffba470db6b54aaa70dae27339dc5992dea58f25a8"
     },
     {
       "config": "HeldApproval",

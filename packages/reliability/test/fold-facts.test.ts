@@ -576,3 +576,27 @@ describe('decision 53: an episode closes at the first progress after which no ow
     expect(facts.recoveries).toEqual([expect.objectContaining({ progressAt: T0 + 1300, outcome: 'recovered' })]);
   });
 });
+
+describe('foldFacts: a call whose effect is unclassified', () => {
+  const unclassifiedCall = (callId: string): ReturnType<typeof toolCall> => ({ ...toolCall(callId, 'write'), name: 'mcp__srv__look', kind: 'other' }) as ReturnType<typeof toolCall>;
+  const unclassifiedOf = (callId: string): ReturnType<typeof toolCall> => ({ type: 'tool.unclassified', callId }) as unknown as ReturnType<typeof toolCall>;
+  const completedWith = (callId: string, extra: Record<string, unknown>): ReturnType<typeof toolCompleted> => ({ ...toolCompleted(callId), ...extra }) as ReturnType<typeof toolCompleted>;
+  const runWith = (completion: ReturnType<typeof toolCompleted>): RunFacts =>
+    fold('r1', [
+      [T0, started(1)],
+      [T0 + 1000, unclassifiedCall('c1')],
+      [T0 + 1000, unclassifiedOf('c1')],
+      [T0 + 1010, toolStarted('c1')],
+      [T0 + 1100, completion],
+      [T0 + 2000, terminal('COMPLETED')],
+    ]);
+
+  it('is not a mutation without an observed change', () => {
+    expect(runWith(toolCompleted('c1')).mutated).toBe(false);
+    expect(runWith(completedWith('c1', { observedTrees: { from: 'tree-a', to: 'tree-a' } })).mutated).toBe(false);
+  });
+
+  it('is a mutation with an observed change', () => {
+    expect(runWith(completedWith('c1', { observedTrees: { from: 'tree-a', to: 'tree-b' } })).mutated).toBe(true);
+  });
+});

@@ -54,6 +54,7 @@ export type VerifiedSuccessAnalysis = { verified: boolean; passingChecks: Passin
 export const VERIFIED_SUCCESS_EVENT_TYPES = [
   'run.started',
   'tool.call',
+  'tool.unclassified',
   'tool.permission.requested',
   'tool.permission.resolved',
   'tool.started',
@@ -113,6 +114,11 @@ export const createVerifiedSuccessFold = (input: Pick<VerifiedSuccessInput, 'com
         const approval = approvals.get(event.approvalId);
         const call = approval === undefined ? undefined : calls.get(approval.callId);
         if (approval !== undefined && call !== undefined && approval.rejecting.has(event.optionId)) call.rejected = true;
+        return;
+      }
+      case 'tool.unclassified': {
+        const call = calls.get(event.callId);
+        if (call !== undefined) call.effectUnclassified = true;
         return;
       }
       case 'tool.started': {

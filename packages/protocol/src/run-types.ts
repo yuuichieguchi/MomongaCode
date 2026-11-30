@@ -309,6 +309,7 @@ export type RunEventPayload =
       hooksMayAnswer?: boolean;
     }
   | { type: 'tool.permission.hooks_ended'; approvalId: string }
+  | { type: 'tool.unclassified'; callId: string }
   | {
       type: 'tool.permission.classified';
       callId: string;
@@ -575,6 +576,7 @@ export type RunState = {
       arguments: unknown;
       status: PendingCallStatus;
       sideEffect?: SideEffect;
+      effectUnclassified?: true;
       basis?: ApprovalBasis;
       idemKey?: string;
       awaiting?: ToolAwait;

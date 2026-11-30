@@ -161,18 +161,31 @@ export const openRoundOf = (state: VerificationState, mutationSeq: number): numb
   return rounds.length === 0 ? undefined : Math.max(...rounds);
 };
 
-export type MutationFacts = { sideEffect?: SideEffect; basis?: ApprovalBasis; rejected: boolean };
+export type MutationFacts = { sideEffect?: SideEffect; basis?: ApprovalBasis; rejected: boolean; effectUnclassified?: true };
 
 const mayWrite = (call: MutationFacts): boolean => call.sideEffect !== 'read_only' && call.basis !== 'read_only';
 
-export const completionMutates = (call: MutationFacts, event: { status?: 'completed' | 'failed'; denial?: unknown; mutated?: true; workspaceUnchanged?: true }): boolean => {
+type CompletionObservation = {
+  status?: 'completed' | 'failed';
+  denial?: unknown;
+  mutated?: true;
+  workspaceUnchanged?: true;
+  observedTrees?: { from: string; to: string };
+  files?: readonly { access: string }[];
+};
+
+const observedChange = (event: CompletionObservation): boolean =>
+  event.observedTrees !== undefined && (event.observedTrees.from !== event.observedTrees.to || (event.files ?? []).some((file) => file.access !== 'read'));
+
+export const completionMutates = (call: MutationFacts, event: CompletionObservation): boolean => {
   if (event.denial !== undefined || call.rejected) return false;
+  if (call.effectUnclassified === true) return observedChange(event);
   if (event.status === 'failed' && event.workspaceUnchanged === true && event.mutated !== true) return false;
   return event.mutated === true || mayWrite(call);
 };
 
 export const reconciliationMutates = (call: MutationFacts, outcome: 'already_applied' | 'not_applied' | 'unknown'): boolean =>
-  outcome !== 'not_applied' && !call.rejected && mayWrite(call);
+  call.effectUnclassified !== true && outcome !== 'not_applied' && !call.rejected && mayWrite(call);
 
 export const conditionOwed = (condition: { when: ConditionWhen }, lastMutationSeq: number, result: ConditionResult | undefined): boolean =>
   (condition.when === 'always' || lastMutationSeq > 0) && !(result?.outcome === 'passed' && result.mutationSeq === lastMutationSeq);

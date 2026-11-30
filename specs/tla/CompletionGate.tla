@@ -13,7 +13,9 @@ CONSTANTS
     StaleKept,
     CountStarted,
     RerunNoMutation,
-    LateUncounted
+    LateUncounted,
+    MaxUnobserved,
+    ClassCounted
 
 ASSUME /\ AlwaysConds \cap MutationConds = {}
        /\ CheckDeclared \in BOOLEAN
@@ -26,6 +28,8 @@ ASSUME /\ AlwaysConds \cap MutationConds = {}
        /\ CountStarted \in BOOLEAN
        /\ RerunNoMutation \in BOOLEAN
        /\ LateUncounted \in BOOLEAN
+       /\ MaxUnobserved \in Nat
+       /\ ClassCounted \in BOOLEAN
 
 Conds == IF CheckDeclared THEN AlwaysConds \cup MutationConds ELSE {}
 
@@ -40,6 +44,8 @@ WhenValues == {"always", "after_mutation"}
 MutatingReconciled == {"already_applied", "unknown"}
 
 MutationShapes == {<<"tool.completed", "write">>, <<"tool.reconciled", "unknown">>, <<"tool.completed", "late">>}
+
+UnobservedShapes == {<<"tool.completed", "unobserved">>, <<"tool.reconciled", "unobserved">>}
 
 NoCond == "-"
 
@@ -58,10 +64,12 @@ RunStarted == [Ev("run.started", NoCond, 0, "-", 0) EXCEPT !.d = Declared]
 -----------------------------------------------------------------------------
 
 Writes(e) ==
-    \/ e.k = "tool.completed" /\ e.o # "read_only"
+    \/ e.k = "tool.completed" /\ e.o \notin {"read_only", "unobserved"}
     \/ e.k = "tool.reconciled" /\ e.o \in MutatingReconciled
 
-IsMutation(e) == Writes(e) /\ ~(LateUncounted /\ e.o = "late")
+IsMutation(e) == (Writes(e) \/ (ClassCounted /\ e.o = "unobserved")) /\ ~(LateUncounted /\ e.o = "late")
+
+Unobserved == Cardinality({i \in DOMAIN j : j[i].o = "unobserved"})
 
 LastMut == Cardinality({i \in DOMAIN j : IsMutation(j[i])})
 
@@ -145,6 +153,12 @@ Mutate ==
     /\ \E s \in MutationShapes : j' = Append(j, Ev(s[1], NoCond, 0, s[2], 0))
     /\ UNCHANGED <<status, reason, unverified, pc, wc, wdecl, crashes>>
 
+CallUnobserved ==
+    /\ pc = "work"
+    /\ Unobserved < MaxUnobserved
+    /\ \E s \in UnobservedShapes : j' = Append(j, Ev(s[1], NoCond, 0, s[2], 0))
+    /\ UNCHANGED <<status, reason, unverified, pc, wc, wdecl, crashes>>
+
 ModelRun ==
     /\ pc = "work"
     /\ ModelRuns < MaxModelRuns
@@ -205,7 +219,7 @@ Terminated ==
     /\ status # "RUNNING"
     /\ UNCHANGED vars
 
-StepNoCrash == Takeover \/ Mutate \/ ModelRun \/ StopAttempt \/ StartCheck \/ FinishCheck \/ Decide
+StepNoCrash == Takeover \/ Mutate \/ CallUnobserved \/ ModelRun \/ StopAttempt \/ StartCheck \/ FinishCheck \/ Decide
 
 Next == StepNoCrash \/ Crash \/ Terminated
 
@@ -247,6 +261,10 @@ DeclarationImmutable ==
     /\ j[1].d = Declared
     /\ pc # "none" => wdecl = Declared
     /\ \A i \in DOMAIN j : i > 1 => j[i].k # "run.started"
+
+UnobservedNotMutation ==
+    /\ LastMut <= TrueMut
+    /\ \A c \in Conds : Required(c) => RequiredAt(c, TrueMut)
 
 TerminalNeverChanges == [][status # "RUNNING" => (status' = status /\ j' = j /\ reason' = reason)]_vars
 

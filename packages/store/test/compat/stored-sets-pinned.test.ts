@@ -3,7 +3,7 @@ import { EVENT_TYPES, INBOX_DELIVERIES, INBOX_STATES, USAGE_CHARGE_PURPOSES } fr
 import { MIGRATIONS } from '../../src/schema.ts';
 
 const RECORDED = {
-  migration: 62,
+  migration: 65,
   eventTypes: [
     'agent.message.delta',
     'agent.thought.delta',
@@ -61,6 +61,7 @@ const RECORDED = {
     'tool.permission.resolved',
     'tool.reconciled',
     'tool.started',
+    'tool.unclassified',
     'tool.unknown.cancelled',
     'tool.unknown.requested',
     'tool.unknown.resolved',
@@ -93,6 +94,6 @@ describe('the stored closed sets are recorded with the migration that carries th
 
   it('has the migration the sets are recorded with, and its name says what it records', () => {
     const migration = MIGRATIONS.find((candidate) => candidate.version === RECORDED.migration);
-    expect(migration?.name).toMatch(/charge purpose suggestion/);
+    expect(migration?.name).toMatch(/run event type tool.unclassified/);
   });
 });

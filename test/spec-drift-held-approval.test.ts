@@ -85,6 +85,15 @@ describe('HeldApproval.tla against the tables of the code, in both directions', 
     expect(mutating).toEqual(setOf(gate, 'MutatingReconciled'));
     for (const outcome of ['already_applied', 'not_applied', 'unknown'] as const) expect(reconciliationMutates(write, outcome), outcome).toBe(mutating.includes(outcome));
     expect(completionMutates(write, {})).toBe(true);
+    expect(completionMutates(write, { status: 'completed' })).toBe(true);
+    expect(completionMutates(write, { status: 'failed' })).toBe(true);
+  });
+
+  it('keeps IsMutation of the model about classified calls: the reconciliation of an unclassified call is not a mutation', () => {
+    const unclassified = { sideEffect: 'write' as const, rejected: false, effectUnclassified: true as const };
+    expect(stringsIn(definitionIn(held, 'IsMutation'))).toEqual(['tool.completed', 'write', 'tool.reconciled']);
+    for (const outcome of ['already_applied', 'not_applied', 'unknown'] as const) expect(reconciliationMutates(unclassified, outcome), outcome).toBe(false);
+    expect(completionMutates(unclassified, { status: 'completed' })).toBe(false);
   });
 
   it('lists one holding row, the deep row and one evidence row per dropped fact, each switch on only in its evidence', () => {
