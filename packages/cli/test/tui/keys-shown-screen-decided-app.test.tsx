@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { CREATE_FROM_TEMPLATE_ROW, SKILLS_TITLE, TEMPLATE_NAME_TITLE } from '../../src/tui/commands/skills.ts';
-import { SAVING_SETTING, SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
+import { isSelected, searchBoxOf } from './settings-screen-harness.tsx';
 import { createKeyBindings } from '../../src/tui/keys/store.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { PROBE, highlighted, inputLineOf, shows, startAtRealTiming } from './keys-shown-screen.tsx';
@@ -115,12 +115,12 @@ const settingsPlace = () => {
 };
 
 const filterTo = async (driver: AtRealTiming, label: string): Promise<void> => {
-  await driver.step(label, `filter: ${label}`);
-  await driver.untilShown(highlighted(label));
+  await driver.step(label, (frame) => searchBoxOf(frame).startsWith(label));
+  await driver.untilShown(isSelected(label));
   await driver.settled();
 };
 
-const SETTINGS = (frame: string): boolean => frame.includes(SETTINGS_TITLE) && frame.includes('filter:');
+const SETTINGS = (frame: string): boolean => frame.includes('Settings   General   Advanced');
 
 const oneWrites = (): readonly OneWrite[] => {
   const forget = settingsPlace();
@@ -191,7 +191,7 @@ const oneWrites = (): readonly OneWrite[] => {
       untouched: () => keys.written.length === 0,
     },
     {
-      next: 'a list whose esc goes back (the choices of Sandbox in /config)',
+      next: 'a question whose esc goes back (the question before none on the Sandbox row of /config)',
       given: () => sandbox.given,
       reach: async (driver) => {
         await driver.submit('/config');
@@ -200,7 +200,7 @@ const oneWrites = (): readonly OneWrite[] => {
         await filterTo(driver, 'Sandbox');
       },
       previous: SETTINGS,
-      opened: (frame: string) => frame.includes('1. seatbelt') && frame.includes('3. mxc') && frame.includes('4. none'),
+      opened: 'Run commands without a sandbox?',
       row: 'Sandbox',
       untouched: () => !fs.existsSync(sandbox.userFile),
     },
@@ -373,7 +373,7 @@ describe('an enter right after a list is drawn again takes the highlighted row',
     const since = driver.mark();
     driver.app.stdin.write(KEYS.enter);
     await driver.pause(500);
-    expect(since().some((frame) => frame.includes(SAVING_SETTING))).toBe(true);
+    expect(since().some((frame) => frame.includes('saving the setting'))).toBe(false);
     driver.app.unmount();
   });
 

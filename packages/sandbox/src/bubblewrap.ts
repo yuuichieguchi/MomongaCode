@@ -439,7 +439,7 @@ export type BubblewrapProbe = { ok: true } | { ok: false; stderr: string };
 
 export type BubblewrapProbeOptions = { signal: AbortSignal; run?: ProbeRunner };
 
-const nodeProbeRunner: ProbeRunner = (file, args, signal) =>
+export const nodeProbeRunner: ProbeRunner = (file, args, signal) =>
   new Promise((resolve, reject) => {
     const child = spawn(file, [...args], { stdio: ['ignore', 'ignore', 'pipe'], signal, killSignal: 'SIGKILL' });
     const stderr: Buffer[] = [];

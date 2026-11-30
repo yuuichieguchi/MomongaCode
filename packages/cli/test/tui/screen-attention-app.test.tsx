@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { render } from 'ink';
 import { systemTiming } from '@momonga/foundation';
+import { writeTuiSetting } from '@momonga/config';
 import type { ResolvedTuiSettings } from '@momonga/config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../src/tui/app.tsx';
@@ -14,10 +15,13 @@ import { titleSequence } from '../../src/tui/terminal/title.ts';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { fakeBackend, runView } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
+import { isSelected, rowValueOf } from './settings-screen-harness.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS, renderObservable, untilFrame, untilOutput, settleAtOnce } from '../ink-helpers.ts';
 import { frame } from '../tui-harness.tsx';
 import { fakeScreenTerminal } from './screen-fakes.ts';
-import { createFakeClock, pollUntil } from '@momonga/testkit';
+import { createFakeClock, pollUntil, testKernelLock } from '@momonga/testkit';
+import { freshPlace } from './settings-harness.tsx';
+import type { Place } from './settings-harness.tsx';
 import { manualClock } from './screen-clock.ts';
 import type { ManualClock } from './screen-clock.ts';
 import type { FakeClock } from '@momonga/testkit';
@@ -41,18 +45,19 @@ const until = (met: () => boolean, what: string): Promise<void> => pollUntil(met
 
 const SCREEN_REACHED_BOUND_MS = 3000;
 
-const storedSettings = (initial: Partial<ResolvedTuiSettings> = {}) => {
+const storedSettings = (initial: Partial<ResolvedTuiSettings> = {}, place?: Place) => {
   const saved: { name: string; value: string | boolean; aborted: boolean }[] = [];
   const port: TuiSettingsPort = {
     initial: { theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...initial },
     save: async (name, value, signal) => {
       saved.push({ name, value, aborted: signal.aborted });
+      if (place !== undefined) await writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal });
     },
   };
   return { port, saved };
 };
 
-type StartGiven = { scrollback?: boolean; attentionTerminal?: AttentionTerminal; timers?: ScreenTimers; unstored?: boolean; clock?: FakeClock; before?: (backend: ReturnType<typeof fakeBackend>, terminal: ReturnType<typeof fakeScreenTerminal>) => void };
+type StartGiven = { place?: Place; scrollback?: boolean; attentionTerminal?: AttentionTerminal; timers?: ScreenTimers; unstored?: boolean; clock?: FakeClock; before?: (backend: ReturnType<typeof fakeBackend>, terminal: ReturnType<typeof fakeScreenTerminal>) => void };
 
 const routed = (base: ScreenTimers, manual: ManualClock): ScreenTimers => {
   const owned = new WeakSet<object>();
@@ -71,7 +76,7 @@ const routed = (base: ScreenTimers, manual: ManualClock): ScreenTimers => {
 };
 
 const start = async (options: FakeBackendOptions = {}, initial: Partial<ResolvedTuiSettings> = {}, given: StartGiven = {}) => {
-  const backend = fakeBackend({ session: { cwd: HOSTILE_FOLDER }, ...options });
+  const backend = fakeBackend({ session: { cwd: HOSTILE_FOLDER }, ...(given.place === undefined ? {} : { settingsPlace: { home: given.place.home, projectDir: given.place.project } }), ...options });
   const terminal = fakeScreenTerminal({ ...(given.scrollback === true ? { screen: 'scrollback' } : {}), columns: 100, rows: 30 });
   const disabled: string[] = [];
   const disable = terminal.disable;
@@ -81,7 +86,7 @@ const start = async (options: FakeBackendOptions = {}, initial: Partial<Resolved
   };
   given.before?.(backend, terminal);
   const clock = given.clock ?? createFakeClock(CLOCK_START_MS);
-  const settings = storedSettings(initial);
+  const settings = storedSettings(initial, given.place);
   const manual = manualClock(0);
   const app = renderObservable(
     <App
@@ -99,6 +104,25 @@ const start = async (options: FakeBackendOptions = {}, initial: Partial<Resolved
 };
 
 type Started = Awaited<ReturnType<typeof start>>;
+
+const NOTIFY_ROW = 'Notify when a run ends or needs you';
+
+const notifyRow = async (started: Started): Promise<string> => {
+  await submit(started, '/config');
+  await untilFrame(started.app, isSelected('Output style'));
+  started.app.stdin.write(KEYS.down.repeat(2));
+  return untilFrame(started.app, isSelected(NOTIFY_ROW));
+};
+
+const notifyThroughTheScreen = async (started: Started, to: 'auto' | 'bell' | 'off'): Promise<void> => {
+  const shown = rowValueOf(await notifyRow(started), NOTIFY_ROW);
+  const ring = ['auto', 'bell', 'off'];
+  const forward = (ring.indexOf(to) - ring.indexOf(shown ?? 'auto') + 3) % 3;
+  started.app.stdin.write(forward === 2 ? KEYS.left : KEYS.right);
+  await untilFrame(started.app, (frame) => rowValueOf(frame, NOTIFY_ROW) === to);
+  started.app.stdin.write(KEYS.escape);
+  await untilFrame(started.app, 'mode: manual');
+};
 
 const untilTitle = async (started: Started, title: string, what: string): Promise<void> => {
   await until(() => started.terminal.titles.at(-1) === title, what);
@@ -354,10 +378,9 @@ describe('the notification setting in the running screen', () => {
   });
 
   it('with nothing stored, auto is in force and focus reporting is turned on', async () => {
-    const started = await ready({}, {}, { unstored: true });
+    const started = await ready({}, {}, { unstored: true, place: freshPlace() });
     expect(started.terminal.state().enabled).toContain('focus');
-    await submit(started, '/config notify');
-    await untilOutput(started.app, 'notify: auto');
+    expect(rowValueOf(await notifyRow(started), NOTIFY_ROW)).toBe('auto');
     started.app.unmount();
   });
 
@@ -491,15 +514,11 @@ describe('the notification setting in the running screen', () => {
     started.app.unmount();
   });
 
-  it.each([
-    { to: 'bell', stored: 'notify: bell' },
-    { to: 'off', stored: 'notify: off' },
-  ] as const)('sends the desktop notification decided under auto when the setting changes to $to within 100 ms', async ({ to, stored }) => {
-    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: OSC9_TERMINAL });
+  it.each([{ to: 'bell' }, { to: 'off' }] as const)('sends the desktop notification decided under auto when the setting changes to $to on the settings screen within 100 ms', async ({ to }) => {
+    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: OSC9_TERMINAL, place: freshPlace() });
     started.terminal.emit(focus('out'));
     await finishDone(started);
-    await submit(started, `/config notify ${to}`);
-    await untilOutput(started.app, stored);
+    await notifyThroughTheScreen(started, to);
     expect(started.terminal.notifications).toEqual([]);
     await afterTheDelay(started, 1);
     started.manual.advance(1000);
@@ -592,10 +611,9 @@ describe('the notification setting in the running screen', () => {
   });
 
   it('switching from auto to bell keeps focus reporting on and the last report, so the next run end rings', async () => {
-    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: OSC9_TERMINAL });
+    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: OSC9_TERMINAL, place: freshPlace() });
     started.terminal.emit(focus('out'));
-    await submit(started, '/config notify bell');
-    await untilOutput(started.app, 'notify: bell');
+    await notifyThroughTheScreen(started, 'bell');
     expect(started.saved).toEqual([{ name: 'notify', value: 'bell', aborted: false }]);
     await finishDone(started);
     await afterTheDelay(started, 1);
@@ -607,16 +625,16 @@ describe('the notification setting in the running screen', () => {
   });
 
   it('switching to off turns focus reporting off and forgets the last report', async () => {
-    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: BELL_TERMINAL });
+    const started = await ready({}, { notify: 'auto' }, { attentionTerminal: BELL_TERMINAL, place: freshPlace() });
     started.terminal.emit(focus('out'));
-    await submit(started, '/config notify off');
+    await notifyThroughTheScreen(started, 'off');
     await until(() => started.saved.length === 1, 'off is stored');
     await until(() => !started.terminal.state().enabled.includes('focus'), 'focus reporting is off');
     expect(started.disabled).toEqual(['focus']);
     await finishDone(started);
     await nothingAfterTheDelay(started);
     expect(started.terminal.bells).toEqual([]);
-    await submit(started, '/config notify auto');
+    await notifyThroughTheScreen(started, 'auto');
     await until(() => started.terminal.state().enabled.includes('focus'), 'focus reporting is on again');
     await finishDone(started, 'again');
     await nothingAfterTheDelay(started);
@@ -830,12 +848,11 @@ describe('the notification setting in the running screen', () => {
     started.app.unmount();
   });
 
-  it('refuses a value that is not one of the three and names them', async () => {
-    const started = await ready();
+  it('/config notify osc9 opens the settings screen and stores nothing', async () => {
+    const started = await ready({}, {}, { place: freshPlace() });
     await submit(started, '/config notify osc9');
-    await untilOutput(started.app, 'unknown notify value osc9; available: auto, bell, off');
-    await submit(started, '/config nothing');
-    await untilOutput(started.app, 'usage: /config notify [auto|bell|off]');
+    const frame = await untilFrame(started.app, isSelected('Output style'));
+    expect(frame).not.toContain('unknown notify value');
     expect(started.saved).toEqual([]);
     started.app.unmount();
   });

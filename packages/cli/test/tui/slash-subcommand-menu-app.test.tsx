@@ -11,19 +11,14 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const SIZE = { columns: 100, rows: 30 };
 
-describe('the /config notify row', () => {
-  it('is named for a run that ends or needs you, with the three values in order', () => {
-    expect(configCommand.subcommands?.find((row) => row.name === 'notify')).toMatchObject({ usage: '[auto|bell|off]', description: 'notify when a run ends or needs you' });
-    expect(configCommand.description).toContain('notify: notify when a run ends or needs you');
-  });
-});
-
-describe('the /config suggestions row', () => {
-  it('switches prompt suggestions on or off', () => {
-    expect(configCommand.subcommands?.find((row) => row.name === 'suggestions')).toMatchObject({ usage: '[on|off]', description: 'prompt suggestions' });
-    expect(configCommand.description).toContain('suggestions: prompt suggestions');
-    expect(slashMenuEntries('/config suggestions ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/config suggestions on', '/config suggestions off']);
-    expect(slashMenuEntries('/config sug', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/config suggestions']);
+describe('the /config command', () => {
+  it('has no subcommands, is described as opening the settings screen and offers no menu after a space', () => {
+    expect(configCommand.subcommands ?? []).toEqual([]);
+    expect(configCommand.description).toBe('open the settings screen');
+    expect(slashMenuEntries('/config ', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
+    expect(slashMenuEntries('/config sug', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
+    expect(slashMenuEntries('/config notify ', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
+    expect(slashMenuEntries('/conf', DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({ key: 'config', runText: '/config', continueOnEnter: false });
   });
 });
 
@@ -64,8 +59,6 @@ describe('slashMenuEntries after a space', () => {
     expect(slashMenuEntries('/context guideline l', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/context guideline list', '/context guideline rollback']);
     expect(slashMenuEntries('/context guideline li', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/context guideline list']);
     expect(slashMenuEntries('/tui mouse ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/tui mouse on', '/tui mouse off']);
-    expect(slashMenuEntries('/config notify ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/config notify auto', '/config notify bell', '/config notify off']);
-    expect(slashMenuEntries('/config notify', DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({ key: '/config notify', continueOnEnter: false });
     expect(slashMenuEntries('/memory review', DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({ key: '/memory review', continueOnEnter: false });
   });
 
@@ -102,7 +95,6 @@ describe('slashMenuEntries after a space', () => {
       ['/effort ', '/effort reset'],
       ['/theme ', '/theme dark'],
       ['/tui ', '/tui mouse'],
-      ['/config ', '/config notify'],
     ] as const) {
       expect(slashMenuEntries(prefix, DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toContain(expected);
     }
@@ -191,12 +183,9 @@ describe('staged slash subcommand completion in the terminal UI', () => {
     await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /tui mouse off')), 'down arrow highlights off');
     await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Mouse: off')), 'Enter executes /tui mouse off');
     expect(saved).toEqual([['mouse', false]]);
-    await app.type('/config notify', (lines) => lines.some((line) => line.includes('› /config notify')), 'standalone parent menu row renders');
-    await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('› /config notify auto')) && lines.some((line) => line.includes('/config notify bell')) && lines.some((line) => line.includes('/config notify off')), 'Tab on standalone parent opens child choices');
-    await app.type('\u001b[27u', (lines) => !lines.some((line) => line.includes('/config notify bell')) && lines.some((line) => line.includes('> /config notify ')), 'Escape closes subcommand menu and keeps typed text');
-    await app.type(KEYS.ctrlC, (lines) => !lines.some((line) => line.includes('> /config notify')), 'Ctrl+C clears draft');
-    await app.type('/config notify', (lines) => lines.some((line) => line.includes('› /config notify')), 'standalone parent reopens cleanly');
-    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('notify: auto')), 'Enter on standalone parent /config notify shows current value without mutating');
+    await app.type('/config', (lines) => lines.some((line) => line.includes('› /config')) && lines.some((line) => line.includes('open the settings screen')), 'the /config row shows its description');
+    await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('> /config')) && !lines.some((line) => line.includes('/config notify')), 'Tab completes /config and opens no subcommand menu');
+    await app.type(KEYS.ctrlC, (lines) => !lines.some((line) => line.includes('> /config')), 'Ctrl+C clears draft');
     expect(saved).toEqual([['mouse', false]]);
     await app.type('/context imp', (lines) => lines.some((line) => line.includes('› /context improve')), 'prefix filters /context improve');
     await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('> /context improve ')) && !lines.some((line) => line.includes('› /context improve')), 'Tab on leaf subcommand completes with space and closes menu');

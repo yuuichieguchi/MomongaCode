@@ -18,6 +18,7 @@ import { startingModelSetText } from './models/texts.ts';
 import { acceptedEffortsOf, declaredReasoning, effortRefusalText } from './effort.ts';
 import { effortAnswerText, unknownEffortText, writeModelEffort } from './commands/effort.ts';
 import type { OverlayPorts } from './picker.tsx';
+import type { LiveSetting } from './settings-screen.tsx';
 import type { NegotiationState } from './terminal/negotiation.ts';
 import type { ScreenMode } from './terminal/modes.ts';
 
@@ -74,6 +75,7 @@ export type SlashContext = ModeAvailability & {
   status(): readonly string[];
   readonly sessions: SessionsPort;
   openInspector?(tab?: string): void;
+  openSettings?(live: readonly LiveSetting[]): Promise<void>;
 };
 
 export type SlashSubcommand = {

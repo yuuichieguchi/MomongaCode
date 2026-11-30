@@ -4,7 +4,6 @@ import { ConfigError, EVERY_MODEL_EFFORT_LABEL, ModelsEditRefused, SETTINGS_SCHE
 import type { ProjectMandateState, SettingReadPoint, SettingsLayer, SettingsOperation, SettingsShadow, SettingsSnapshot } from '@momonga/config';
 import { JsonDepthError, isRecord, parseOutsideJson } from '@momonga/foundation';
 import { openInEditor } from './external-editor.ts';
-import type { PickRow } from './picker.tsx';
 import { switchWordOf } from './screen/a11y.ts';
 import { runModelsHub } from './models/hub.ts';
 import { openEdit } from './models/context.ts';
@@ -290,39 +289,9 @@ const APPLIES_LABELS: Readonly<Record<SettingReadPoint, string>> = { operation: 
 
 export const appliesLabelOf = (key: string, table: Readonly<Record<string, SettingReadPoint>>): string => APPLIES_LABELS[settingReadPointOf(key, table)];
 
-export const settingRowValue = (value: unknown, source: SettingSource): string => [shownValue(value), source].join('  ');
-
-type Listed = { readonly kind: 'heading' } | { readonly kind: 'open' } | { readonly kind: 'mandate' } | { readonly kind: 'setting'; readonly leaf: SettingLeaf; readonly presentation: SettingPresentation } | { readonly kind: 'link'; readonly link: SettingsLink };
-
-export const settingsRows = (snapshot: SettingsSnapshot, commands: readonly { readonly name: string }[], written: string | undefined, mandate?: ProjectMandateState): { rows: PickRow[]; listed: Listed[] } => {
-  const leaves = settingLeaves();
-  const rows: PickRow[] = [{ label: OPEN_SETTINGS_FILE_ROW }];
-  const listed: Listed[] = [{ kind: 'open' }];
-  for (const section of SETTING_SECTIONS) {
-    const links = Object.values(SETTINGS_LINKS).filter((link) => link.section === section);
-    const settings = leaves.flatMap((leaf) => {
-      const presentation = SETTING_ROWS[leaf.key];
-      return presentation?.section === section ? [{ leaf, presentation }] : [];
-    });
-    if (links.length + settings.length === 0) continue;
-    rows.push({ label: section, separator: true });
-    listed.push({ kind: 'heading' });
-    for (const link of links) {
-      const known = link.command === undefined || commands.some((candidate) => candidate.name === link.command);
-      rows.push({ label: settingsLinkLabel(link), ...(known ? {} : { disabled: true }) });
-      listed.push({ kind: 'link', link });
-    }
-    for (const { leaf, presentation } of settings) {
-      const { value, source } = currentOf(snapshot, leaf.path);
-      rows.push({ label: presentation.label, value: settingRowValue(value ?? presentation.standing, source), ...(written === leaf.key ? { kept: appliesLabelOf(leaf.key, SETTING_READ_POINTS) } : {}) });
-      listed.push({ kind: 'setting', leaf, presentation });
-    }
-    if (section === MANDATE_SECTION && mandate !== undefined) {
-      rows.push({ label: mandateRowLabel(mandate) });
-      listed.push({ kind: 'mandate' });
-    }
-  }
-  return { rows, listed };
+export const appliesLaterOf = (key: string): string | undefined => {
+  const point = settingReadPointOf(key, SETTING_READ_POINTS);
+  return point === 'operation' ? undefined : APPLIES_LABELS[point];
 };
 
 export const settingsFileLines = (snapshot: SettingsSnapshot): string[] => [...snapshot.layers.map((view) => (view.layer === 'user' ? settingsFileLine(view.file) : `${view.layer}: ${view.file}`)), ...(snapshot.mcpFile === undefined ? [] : [`.mcp.json: ${snapshot.mcpFile}`])];
@@ -388,7 +357,7 @@ export const confirmed = async (context: SlashContext, question: string): Promis
   return choice?.index === CONFIRM_ROWS.indexOf('Yes');
 };
 
-type Outcome = { readonly kind: 'left' } | { readonly kind: 'written'; readonly note?: string } | { readonly kind: 'refused'; readonly sentence: string };
+export type Outcome = { readonly kind: 'left' } | { readonly kind: 'written'; readonly note?: string } | { readonly kind: 'refused'; readonly sentence: string };
 
 const LEFT: Outcome = { kind: 'left' };
 
@@ -458,11 +427,21 @@ const editScalar = async (context: SlashContext, snapshot: SettingsSnapshot, lea
   return saveScalar(context, snapshot, leaf, presentation, live, source, chosen);
 };
 
+const liveWritten = async (context: SlashContext, leaf: SettingLeaf): Promise<Outcome> => {
+  const snapshot = await context.backend.settings();
+  const { value, source } = currentOf(snapshot, leaf.path);
+  const shadow = source === 'user' ? undefined : snapshot.layers.find((view) => view.layer === source);
+  return shadow === undefined ? { kind: 'written' } : { kind: 'written', note: shadowedText('user', { layer: shadow.layer, file: shadow.file }, shownValue(value)) };
+};
+
+export const saveSteppedValue = (context: SlashContext, snapshot: SettingsSnapshot, leaf: SettingLeaf, presentation: SettingPresentation, live: readonly LiveSetting[], value: unknown): Promise<Outcome> =>
+  saveScalar(context, snapshot, leaf, presentation, liveOf(leaf, live), currentOf(snapshot, leaf.path).source, { value });
+
 const saveScalar = async (context: SlashContext, snapshot: SettingsSnapshot, leaf: SettingLeaf, presentation: SettingPresentation, live: LiveSetting | undefined, source: SettingSource, chosen: { value: unknown }): Promise<Outcome> => {
   if (presentation.confirm !== undefined && chosen.value === presentation.confirm.value && !(await confirmed(context, presentation.confirm.question))) return LEFT;
   if (live !== undefined && chosen.value !== undefined) {
     await context.background(SAVING_SETTING, (signal) => live.store(context, wordOf(chosen.value), signal));
-    return { kind: 'written' };
+    return liveWritten(context, leaf);
   }
   const ownWriter = OWN_WRITERS[leaf.key];
   if (ownWriter !== undefined) return ownWriter(context, chosen.value);
@@ -786,14 +765,14 @@ const editStructured = async (context: SlashContext, snapshot: SettingsSnapshot,
   }
 };
 
-const MANDATE_SECTION: SettingSection = 'Budget and delegation';
+export const MANDATE_SECTION: SettingSection = 'Budget and delegation';
 
 const shownEntry = (value: unknown): string => (Array.isArray(value) ? value.map(String).join(', ') : String(value));
 
-export const mandateRowLabel = (mandate: ProjectMandateState): string => {
-  if (!mandate.found) return `${MANDATE_ROW}  ${NOT_SET}`;
+export const mandateRowValue = (mandate: ProjectMandateState): string => {
+  if (!mandate.found) return NOT_SET;
   const entries = isRecord(mandate.document) ? Object.entries(mandate.document).map(([key, value]) => `${key} ${shownEntry(value)}`) : [];
-  return [MANDATE_ROW, entries.length === 0 ? NONE : entries.join('; '), ...(mandate.approval === 'approved' ? [] : [MANDATE_NOT_APPROVED])].join('  ');
+  return [entries.length === 0 ? NONE : entries.join('; '), ...(mandate.approval === 'approved' ? [] : [MANDATE_NOT_APPROVED])].join('  ');
 };
 
 const editMandate = async (context: SlashContext, mandate: ProjectMandateState): Promise<Outcome> => {
@@ -886,38 +865,23 @@ const openLink = async (context: SlashContext, link: SettingsLink): Promise<void
   await context.commands.find((command) => command.name === link.command)?.run('', context);
 };
 
-export const runSettingsScreen = async (context: SlashContext, live: readonly LiveSetting[]): Promise<void> => {
-  let at = 0;
-  let written: string | undefined;
-  let sentence: string | undefined;
-  for (;;) {
-    const snapshot = await context.backend.settings();
-    const mandate = snapshot.targets.includes('project') ? await context.backend.projectMandate() : undefined;
-    const { rows, listed } = settingsRows(snapshot, context.commands, written, mandate);
-    const acted = await chooseThen(
-      context.overlays.choose,
-      () => ({ title: SETTINGS_TITLE, lines: sentence === undefined ? [] : [sentence], rows, initial: at, decideOn: 'enter', escape: 'back', filter: true }),
-      async (choice): Promise<{ readonly written: string | undefined; readonly sentence: string | undefined } | undefined> => {
-        const chosen = listed[choice.index];
-        if (chosen === undefined || chosen.kind === 'heading') return undefined;
-        at = choice.index;
-        if (chosen.kind === 'open') {
-          await openSettingsFile(context, snapshot);
-          return { written, sentence };
-        }
-        if (chosen.kind === 'mandate') {
-          const outcome = mandate === undefined ? LEFT : await editMandate(context, mandate);
-          return { written: undefined, sentence: outcome.kind === 'refused' ? outcome.sentence : undefined };
-        }
-        if (chosen.kind === 'link') {
-          await openLink(context, chosen.link);
-          return { written, sentence };
-        }
-        const outcome = await editSetting(context, snapshot, chosen.leaf, chosen.presentation, live);
-        return { written: outcome.kind === 'written' && outcome.note === undefined ? chosen.leaf.key : undefined, sentence: sentenceOf(outcome) };
-      },
-    );
-    if (acted?.value === undefined) return;
-    ({ written, sentence } = acted.value);
+export type OpenedTarget =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'mandate'; readonly mandate: ProjectMandateState }
+  | { readonly kind: 'setting'; readonly leaf: SettingLeaf; readonly presentation: SettingPresentation }
+  | { readonly kind: 'link'; readonly link: SettingsLink };
+
+export const openSettingTarget = async (context: SlashContext, snapshot: SettingsSnapshot, target: OpenedTarget, live: readonly LiveSetting[]): Promise<Outcome | undefined> => {
+  switch (target.kind) {
+    case 'open':
+      await openSettingsFile(context, snapshot);
+      return undefined;
+    case 'mandate':
+      return editMandate(context, target.mandate);
+    case 'link':
+      await openLink(context, target.link);
+      return undefined;
+    case 'setting':
+      return editSetting(context, snapshot, target.leaf, target.presentation, live);
   }
 };

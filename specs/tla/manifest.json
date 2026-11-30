@@ -2418,6 +2418,26 @@
       ]
     },
     {
+      "module": "SettingsScreen",
+      "abstractions": [
+        "the setting being changed is one value of three kinds: Plain steps to its next value with no question, Confirm is reached only after the No/Yes question, and Unusable is a current value the screen cannot keep (a Sandbox kind that cannot be used here), from which a step goes to a usable one; the other rows, the order of the values and the values themselves are not modelled",
+        "an input is one of six kinds (step, enter, esc, ctrlc, key, move): key stands for every input that types text, move for every input that only moves the highlight; a paste and a click are not kinds of their own",
+        "the Sandbox checks are one step (busy = check) that starts when the screen opens and ends at some later step; which checks run, their answers and their 5 s bounds (BWRAP_PROBE_BOUND_MS, MXC_PROBE_TIMEOUT_MS) are not modelled, only that the check ends",
+        "a save ends in one of three ways chosen freely: it succeeds (the file takes the value), another settings file overrides the value (the file is unchanged and the notice says so), or it fails (the file is unchanged and the notice gives the reason); the settings lock and its 10 s wait are not modelled, only that the save ends",
+        "whether another settings file overrides the setting (layered) is one boolean chosen at the start; when it is TRUE, Save to: comes before the save",
+        "the notice line is empty, info or fail; its text is not modelled",
+        "the permission question is one value (none, waiting behind the screen, shown); the input box and the chat are booleans",
+        "the state space is bounded by the constants of its configurations; the row SettingsScreen sets MaxQueued = 1, the row SettingsScreen.deep sets MaxQueued = 3, the row SettingsScreen.live sets MaxQueued = 2"
+      ],
+      "notProved": [
+        "that the Sandbox checks and the save end within their bounds: the model proves only that they end (EverySaveEnds, EveryCheckEnds, under weak fairness)",
+        "that nothing goes to the chat beyond the model itself: no action of the model sets chat, so NothingInChat holds by construction",
+        "the rendering of the screen, the text of the notice and of the questions, and the search rule",
+        "behaviour beyond the constants of its configurations",
+        "that the code, packages/cli/src/tui/settings/use-settings-screen.tsx (useSettingsScreen), follows the model: no tie test refers to the module"
+      ]
+    },
+    {
       "module": "SettingsSwap",
       "abstractions": [
         "a settings version is a number and a broken file is a flag: the settings content is not modelled",
@@ -8539,6 +8559,51 @@
       "budgetCpuSeconds": 22,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.10 at start)",
       "identity": "64500b996d76a6ffb4636b16a83ebba51cf824fbd8f3a46bbc2d39259343aa39"
+    },
+    {
+      "config": "SettingsScreen",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 3664,
+      "measuredSeconds": 1.87,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 3.02,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 38.49 right after the run; the load at start was not read)",
+      "identity": "726ecff0fd62cbeea378f37773939ea4c476ec1abc260e8153ad21a82cc8a4d7"
+    },
+    {
+      "config": "SettingsScreen.deep",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 134704,
+      "measuredSeconds": 2.3,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 9.13,
+      "budgetCpuSeconds": 22,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 22.92 right after the run; the load at start was not read)",
+      "identity": "7289551e7ae86a1af9bdecff719cd2ce6263fbe9d44653020761df3e0816d1d2"
+    },
+    {
+      "config": "SettingsScreen.live",
+      "role": "check",
+      "expect": "holds",
+      "args": [
+        "-lncheck",
+        "final"
+      ],
+      "tier": "deep",
+      "distinctStates": 22384,
+      "measuredSeconds": 2.43,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 10.18,
+      "budgetCpuSeconds": 24,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 18.77 at start)",
+      "identity": "c22cfa898e8d0e8b1ae57bbe6d23a9a729906da1ec2170f34a5aa558fa277fce"
     },
     {
       "config": "SettingsSwap",

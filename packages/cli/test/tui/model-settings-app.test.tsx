@@ -43,7 +43,7 @@ describe('the model settings are reached from /model and /config, never from /mo
   it('/config has a Models entry that opens the Models screen, and esc comes back to the settings', async () => {
     const app = await started();
     await app.type(`/config${KEYS.enter}`, shows(SETTINGS_TITLE), 'the settings open');
-    const filtered = await app.type('Models', (lines) => lines.some((line) => /› +\d+\. Models\s*│?\s*$/.test(line)), 'the Models entry is chosen by the filter');
+    const filtered = await app.type('Models', (lines) => lines.some((line) => /^› Models ›\s*$/.test(line)), 'the Models entry is chosen by the search');
     expect(filtered.join('\n')).not.toContain('/models');
     await app.type(KEYS.enter, shows('Wait limits'), 'the Models screen opens');
     await app.type(ESC_KEY, (lines) => shows(SETTINGS_TITLE)(lines) && hides('Wait limits')(lines), 'esc comes back to the settings');

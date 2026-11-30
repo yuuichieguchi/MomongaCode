@@ -120,12 +120,33 @@ export const highlighted = (label: string) => (frame: string): boolean => frame.
 
 export const PROBE = 'zq7';
 
+const SETTINGS_SCREEN_TITLE = 'Settings   General   Advanced';
+
+const SETTINGS_SCREEN_HINT_END = /esc: (close|clear the search)$/;
+
+const boxedRows = (rows: readonly string[], start: number): readonly string[] => {
+  const end = rows.findIndex((row, index) => index > start && row.startsWith('╰'));
+  return rows.slice(start + 1, end);
+};
+
+const openedScreenRows = (rows: readonly string[]): readonly string[] => {
+  const first = rows.findIndex((row) => row.startsWith('╭'));
+  if (!rows.some((row) => row.includes(SETTINGS_SCREEN_TITLE))) return boxedRows(rows, first);
+  const searchEnd = rows.findIndex((row, index) => index > first && row.startsWith('╰'));
+  const below = rows.findIndex((row, index) => index > searchEnd && row.startsWith('╭'));
+  if (below >= 0) return boxedRows(rows, below);
+  const shown = rows.map((row) => row.trimEnd());
+  let end = shown.length;
+  while (end > 0 && (shown[end - 1] ?? '').trim() === '') end -= 1;
+  if (SETTINGS_SCREEN_HINT_END.test(shown[end - 1] ?? '')) return boxedRows(rows, first);
+  let start = end;
+  while (start > searchEnd + 1 && (shown[start - 1] ?? '').trim() !== '') start -= 1;
+  return shown.slice(start, end);
+};
+
 export const screenHead = (frame: string): string => {
   const rows = frame.split('\n');
-  const start = rows.findIndex((row) => row.startsWith('╭'));
-  const end = rows.findIndex((row, index) => index > start && row.startsWith('╰'));
-  return rows
-    .slice(start + 1, end)
+  return openedScreenRows(rows)
     .map((row) => row.replace(/^│ ?/, '').replace(/\s*│?\s*$/, ''))
     .filter((row) => row !== '')
     .slice(0, 2)

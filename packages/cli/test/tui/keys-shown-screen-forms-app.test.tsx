@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { HOOKS_TITLE, HOOK_COMMAND_TITLE, HOOK_EVENT_TITLE, HOOK_MATCHER_TITLE, HOOK_TIMEOUT_TITLE } from '../../src/tui/commands/hooks.ts';
 import { ADD_HTTP_ROW, ADD_STDIO_ROW, MCP_ARGUMENTS_TITLE, MCP_COMMAND_TITLE, MCP_ENVIRONMENT_TITLE, MCP_NAME_TITLE, MCP_SECRETS_TITLE } from '../../src/tui/commands/mcp.ts';
-import { SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
+import { searchBoxOf } from './settings-screen-harness.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { highlighted, inputLineOf, shows, startAtRealTiming } from './keys-shown-screen.tsx';
 import type { AtRealTiming, Shown, StartGiven } from './keys-shown-screen.tsx';
@@ -32,7 +32,7 @@ const placed = (): { start: StartGiven; untouched: (driver: AtRealTiming) => boo
 
 const noSecret = (options: FakePlanOptions) => (): { start: StartGiven; untouched: (driver: AtRealTiming) => boolean } => ({ start: { options }, untouched: (driver: AtRealTiming) => !driver.backend.calls.some((call) => call.startsWith('secret:')) });
 
-const SETTINGS = (frame: string): boolean => frame.includes(SETTINGS_TITLE) && frame.includes('filter:');
+const SETTINGS = (frame: string): boolean => frame.includes('Settings   General   Advanced');
 const ADD_WAYS = (frame: string): boolean => frame.includes('Search this computer for model servers') && !frame.includes('Servers');
 
 const openAdd = async (driver: AtRealTiming): Promise<void> => {
@@ -59,7 +59,7 @@ const forms: readonly Form[] = [
       await driver.submit('/config');
       await driver.untilShown(SETTINGS);
       await driver.settled();
-      await driver.step('Prices', 'filter: Prices');
+      await driver.step('Prices', (frame) => searchBoxOf(frame).startsWith('Prices'));
       await driver.step(KEYS.enter, 'Prices (user)');
       await toRow(driver, 'Add');
     },

@@ -84,3 +84,34 @@ describe('the suggestion context', () => {
     ]) expect(chordContextsOf({ ...facts, suggestionShown: true })).toEqual(chordContextsOf(facts));
   });
 });
+
+describe('the settings route', () => {
+  const open: KeyRouteFacts = { ...idle, settings: true };
+
+  it('comes right after an overlay: an overlay opened from the settings screen takes the keys first, and the settings screen comes before the inspector, the welcome, a run prompt and the editor', () => {
+    expect(keyRouteOf(open)).toBe('settings');
+    expect(keyRouteOf({ ...open, overlay: 'pick' })).toBe('overlay');
+    expect(keyRouteOf({ ...open, overlay: 'text' })).toBe('overlay');
+    expect(keyRouteOf({ ...open, trust: true })).toBe('trust');
+    expect(keyRouteOf({ ...open, toolView: true })).toBe('tool-view');
+    expect(keyRouteOf({ ...open, inspector: true })).toBe('settings');
+    expect(keyRouteOf({ ...open, welcome: true })).toBe('settings');
+    expect(keyRouteOf({ ...open, prompt: 'decision' })).toBe('settings');
+    expect(keyRouteOf({ ...open, prompt: 'fields' })).toBe('settings');
+    expect(keyRouteOf({ ...open, menuOpen: true, suggestionShown: true, shellDraft: true, agentsChosen: true })).toBe('settings');
+  });
+
+  it('checks a chord against the settings context and none of the chat contexts', () => {
+    const contexts = chordContextsOf(open);
+    expect(contexts).toContain('settings');
+    expect(contexts).not.toContain('chat');
+    expect(contexts).not.toContain('select');
+    expect(chordContextsOf({ ...open, overlay: 'pick' })).toEqual(['select']);
+  });
+
+  it('routes as before when the settings screen is closed', () => {
+    expect(keyRouteOf({ ...idle, settings: false, prompt: 'decision' })).toBe('prompt');
+    expect(keyRouteOf({ ...idle, settings: false })).toBe('editor');
+    expect(chordContextsOf({ ...idle, settings: false })).toEqual(chordContextsOf(idle));
+  });
+});

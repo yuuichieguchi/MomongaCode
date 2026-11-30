@@ -5,15 +5,21 @@ import { createTempDir, removeTempDir, testKernelLock } from '@momonga/testkit';
 import type { LocalServerDetection, PlanCatalogEntry } from '@momonga/protocol';
 import { describe, expect, it } from 'vitest';
 import type { TuiBackend } from '../src/tui/backend.ts';
-import { folderTrustFakes } from './fake-backend.ts';
 import { runAddFlow } from '../src/tui/models/add.ts';
 import { runModelsHub } from '../src/tui/models/hub.ts';
 import { runBillingFlow, runClassifierFlow, runFallbackFlow, runRoleFlow, runStartFlow, runTimeoutsFlow } from '../src/tui/models/order.ts';
 import { ADD_TITLE, HUB_ACTIONS } from '../src/tui/models/texts.ts';
 import { createPlanFlows } from '../src/tui/plan-flows.ts';
-import { SETTING_ROWS, currentOf, runSettingsScreen, settingLeaves, settingsFileLines, settingsRows, shownValue } from '../src/tui/settings-screen.tsx';
+import { SETTING_ROWS, currentOf, settingLeaves, settingsFileLines, shownValue } from '../src/tui/settings-screen.tsx';
 import type { SettingLeaf } from '../src/tui/settings-screen.tsx';
-import type { SlashContext } from '../src/tui/slash.ts';
+import { listedItems, settingsEntries } from '../src/tui/settings/entries.ts';
+import { KEYS } from './ink-helpers.ts';
+import { screenHead, shownLines } from './tui/keys-shown-screen.tsx';
+import type { AtRealTiming } from './tui/keys-shown-screen.tsx';
+import { toRow } from './tui/keys-shown-screen-cases.tsx';
+import { freshPlace, localFileOf, stored, writeSettings } from './tui/settings-harness.tsx';
+import type { Place } from './tui/settings-harness.tsx';
+import { begin, isSelected, linesOf, openSettings, rowValueOf, searchBoxOf, settingsOpen } from './tui/settings-screen-harness.tsx';
 import { CHATGPT, account, fakePlanBackend } from './fake-plan-gateway.tsx';
 import { LLAMA_SERVER, OLLAMA_ADDRESS, S1, S2, S3, S4, ollamaFound, threeModels } from './models-shell-harness.ts';
 import { NO, YES, flowOf, untilAborted } from './tui-models-harness.ts';
@@ -416,22 +422,21 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
     expect(writtenOf(harness).models).toMatchObject({ headersTimeoutMs: 120000, idleTimeoutMs: 600000 });
   });
 
-  it('row 15: the schema dialects of the settings screen are written by the one writer, which refuses an invalid object', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: /^Schema dialects/ }, { type: '{"mine": 5}' }]);
-    const project = path.join(harness.place.home, 'project');
-    fs.mkdirSync(project);
-    const before = harness.bytes();
-    const slash = {
-      ...harness.context,
-      commands: [],
-      backend: { ...harness.context.backend, ...folderTrustFakes({ settingsPlace: () => ({ home: harness.place.home, projectDir: project }), trust: undefined, trustItems: undefined, cwd: () => project, record: () => undefined }), settings: async () => readSettingsSnapshot({ env: process.env, home: harness.place.home, projectDir: project, trusted: true, signal: new AbortController().signal }) },
-      background: (_label: string, work: (signal: AbortSignal) => Promise<unknown>) => work(new AbortController().signal),
-    } as unknown as SlashContext;
-    await runSettingsScreen(slash, []);
-    const prompts = harness.prompts();
-    expect(prompts[0]?.title).toBe('Schema dialects');
-    expect(prompts).toHaveLength(2);
-    expect(harness.bytes()).toBe(before);
+  it('row 15: the schema dialects of the settings screen are written by the one writer, which refuses an invalid object', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, threeModels());
+    const before = fs.readFileSync(place.userFile, 'utf8');
+    const driver = await begin(place);
+    await openSettings(driver);
+    await driver.step('Schema dialects', (frame) => searchBoxOf(frame).startsWith('Schema dialects'));
+    await driver.untilShown(isSelected('Schema dialects'));
+    await driver.step(KEYS.enter, (frame) => screenHead(frame).startsWith('Schema dialects'));
+    const typed = await driver.step(`${KEYS.ctrlA}${KEYS.ctrlK}{"mine": 5}`, '{"mine": 5}');
+    const linesBefore = shownLines(typed).length;
+    const refused = await driver.step(`${KEYS.ctrlX}${KEYS.enter}`, (frame) => screenHead(frame).startsWith('Schema dialects') && frame.includes('{"mine": 5}') && shownLines(frame).length > linesBefore);
+    expect(settingsOpen(refused)).toBe(true);
+    expect(fs.readFileSync(place.userFile, 'utf8')).toBe(before);
+    driver.app.unmount();
   });
 
   it('row 16: the Models screen shows its servers, then its models with the start model and what needs a sign-in, then what can be changed, under three headings', async (context) => {
@@ -618,269 +623,265 @@ describe('the row Auto review of the settings screen, section Memory', () => {
   const ROWS = ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b'];
   const SESSION = 'ollama/gemma-3-4b:latest';
 
-  const settingsOf = (harness: FlowHarness): SlashContext => {
-    const project = path.join(harness.place.home, 'project');
-    fs.mkdirSync(project);
-    const place = { home: harness.place.home, projectDir: project };
-    return {
-      ...harness.context,
-      commands: [],
-      backend: {
-        ...harness.context.backend,
-        ...folderTrustFakes({ settingsPlace: () => place, trust: undefined, trustItems: undefined, cwd: () => project, record: () => undefined }),
-        settings: async () => readSettingsSnapshot({ env: process.env, home: harness.place.home, projectDir: project, trusted: true, signal: new AbortController().signal }),
-        editSettings: (layer: Parameters<typeof editSettings>[1], operation: Parameters<typeof editSettings>[2], signal: AbortSignal) => editSettings(place, layer, operation, { env: process.env, trusted: true, lock: testKernelLock(), signal }),
-      },
-      background: (_label: string, work: (signal: AbortSignal) => Promise<unknown>) => work(new AbortController().signal),
-    } as unknown as SlashContext;
+  type Seeds = { readonly project?: unknown; readonly local?: unknown; readonly model?: string };
+
+  const onScreen = async (user: unknown, { project, local, model = SESSION }: Seeds = {}): Promise<{ place: Place; driver: AtRealTiming }> => {
+    const place = freshPlace();
+    writeSettings(place.userFile, user);
+    if (project !== undefined) writeSettings(place.projectFile, project);
+    if (local !== undefined) writeSettings(localFileOf(place), local);
+    const driver = await begin(place, { options: { session: { model } } });
+    await openSettings(driver);
+    return { place, driver };
   };
 
-  const titles = (harness: FlowHarness): (string | undefined)[] => harness.picks().map((pick) => pick.title);
+  const selectRow = async (driver: AtRealTiming, label: string): Promise<string> => {
+    await driver.step(label, (frame) => searchBoxOf(frame).startsWith(label));
+    for (let step = 0; step < 12 && !isSelected(label)(driver.frameNow()); step += 1) await driver.step(KEYS.down, () => true);
+    return driver.untilShown(isSelected(label));
+  };
 
-  type Save = { labels: string[]; phases: string[]; kept: (string | undefined)[] };
+  const userMemory = (place: Place): unknown => (stored(place.userFile) as Record<string, unknown>)['memory'];
 
-  const savingOf = async (harness: FlowHarness, row: string): Promise<Save> => {
-    const slash = settingsOf(harness) as unknown as Record<string, unknown> & { overlays: FlowHarness['context']['overlays'] };
-    const labels: string[] = [];
-    const kept: (string | undefined)[] = [];
-    const { overlays } = slash;
-    await runSettingsScreen(
-      {
-        ...slash,
-        background: (label: string, work: (signal: AbortSignal) => Promise<unknown>) => (labels.push(label), work(new AbortController().signal)),
-        overlays: { ...overlays, choose: (request: Parameters<typeof overlays.choose>[0]) => (request.title === 'Settings' && kept.push((request.rows.find((entry) => entry.label === row) as { kept?: string } | undefined)?.kept), overlays.choose(request)) },
-      } as unknown as SlashContext,
-      [],
-    );
-    return { labels, phases: [...harness.phases], kept };
+  const showedAny = (frames: readonly string[], text: string): boolean => frames.some((frame) => frame.includes(text));
+
+  const noticeOf = (frame: string): string => {
+    const lines = linesOf(frame);
+    const box = lines.findIndex((line) => line.trimStart().startsWith('╭'));
+    return lines.slice(1, box < 0 ? 2 : box).map((line) => line.trim()).filter((line) => line !== '').join(' ');
   };
 
   it.for([
     ['only the switch is written', { memory: { autoReviewModel: 'ollama/qwen3.8:27b' } }],
     ['the model of the session is written too', {}],
-  ] as const)('saves Auto review the way an ordinary toggle row saves when %s', async ([, memory], context) => {
-    const ordinary = await savingOf(flowOf(context, threeModels(), [{ pick: 'Repository facts' }], { model: SESSION }), 'Repository facts');
-    const auto = await savingOf(flowOf(context, { ...threeModels(), ...memory }, [{ pick: 'Auto review' }], { model: SESSION }), 'Auto review');
-    expect(ordinary.labels.length).toBeGreaterThan(0);
-    expect(auto.labels).toEqual(ordinary.labels);
-    expect(auto.phases).toEqual(ordinary.phases);
-    expect(ordinary.kept[1]).toBeDefined();
-    expect(auto.kept[1]).toBeDefined();
+  ] as const)('saves Auto review the way an ordinary toggle row saves when %s: no question, no Save to:, the row turns over and the notice line says the same', async ([, memory]) => {
+    const saved = async (user: unknown, label: string): Promise<{ notice: string; frames: readonly string[] }> => {
+      const { driver } = await onScreen(user);
+      await selectRow(driver, label);
+      const since = driver.mark();
+      const turned = await driver.step(KEYS.enter, (frame) => rowValueOf(frame, label) === 'on');
+      const notice = noticeOf(turned);
+      driver.app.unmount();
+      return { notice, frames: since() };
+    };
+    const ordinary = await saved({ ...threeModels(), memory: { repositoryFacts: false } }, 'Repository facts');
+    const auto = await saved({ ...threeModels(), ...memory }, 'Auto review');
+    expect(auto.notice).toBe(ordinary.notice);
+    for (const frames of [ordinary.frames, auto.frames]) {
+      expect(showedAny(frames, 'Save to:')).toBe(false);
+      expect(showedAny(frames, TITLE)).toBe(false);
+    }
   });
 
-  it('lists the row Auto review under the heading Memory', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    await runSettingsScreen(settingsOf(harness), []);
-    const rows = harness.picks()[0]?.rows ?? [];
-    expect(rows).toContain('Auto review');
-    expect(rows.indexOf('Auto review')).toBeGreaterThan(rows.indexOf('Memory'));
+  it('lists the row Auto review under the heading Memory', async () => {
+    const place = freshPlace();
+    writeSettings(place.userFile, threeModels());
+    const snapshot = await readSettingsSnapshot({ env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
+    const items = listedItems(settingsEntries(snapshot, [], undefined), 'advanced', '');
+    const memory = items.findIndex((item) => item.kind === 'heading' && item.label === 'Memory');
+    const row = items.findIndex((item) => item.kind === 'row' && item.entry.label === 'Auto review');
+    const nextHeading = items.findIndex((item, index) => index > memory && item.kind === 'heading');
+    expect(memory).toBeGreaterThanOrEqual(0);
+    expect(row).toBeGreaterThan(memory);
+    expect(row).toBeLessThan(nextHeading);
   });
 
-  it('turning it on with no model set writes the model of the session with the switch to the user settings, without a selection', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Auto review' }], { model: SESSION });
-    await runSettingsScreen(settingsOf(harness), []);
-    expect(harness.written()['memory']).toEqual({ autoReview: true, autoReviewModel: SESSION });
-    expect(titles(harness)).not.toContain(TITLE);
-    expect(titles(harness)).not.toContain('Save to:');
+  it('turning it on with no model set writes the model of the session with the switch to the user settings, without a selection', async () => {
+    const { place, driver } = await onScreen(threeModels());
+    await selectRow(driver, 'Auto review');
+    const since = driver.mark();
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: SESSION });
+    expect(showedAny(since(), TITLE)).toBe(false);
+    expect(showedAny(since(), 'Save to:')).toBe(false);
+    driver.app.unmount();
   });
 
-  it('turning it on with a model set keeps that model', async (context) => {
-    const harness = flowOf(context, { ...threeModels(), memory: { autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' } }, [{ pick: 'Auto review' }], { model: SESSION });
-    await runSettingsScreen(settingsOf(harness), []);
-    expect(harness.written()['memory']).toEqual({ autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' });
-    expect(titles(harness)).not.toContain(TITLE);
+  it('turning it on with a model set keeps that model', async () => {
+    const { place, driver } = await onScreen({ ...threeModels(), memory: { autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' } });
+    await selectRow(driver, 'Auto review');
+    const since = driver.mark();
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' });
+    expect(showedAny(since(), TITLE)).toBe(false);
+    driver.app.unmount();
   });
 
-  it('turning it off keeps the model', async (context) => {
-    const harness = flowOf(context, { ...threeModels(), memory: { autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' } }, [{ pick: 'Auto review' }], { model: SESSION });
-    await runSettingsScreen(settingsOf(harness), []);
-    expect(harness.written()['memory']).toEqual({ autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' });
-    expect(titles(harness)).not.toContain(TITLE);
+  it('turning it off keeps the model', async () => {
+    const { place, driver } = await onScreen({ ...threeModels(), memory: { autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' } });
+    await selectRow(driver, 'Auto review');
+    const since = driver.mark();
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'off');
+    expect(userMemory(place)).toEqual({ autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' });
+    expect(showedAny(since(), TITLE)).toBe(false);
+    driver.app.unmount();
   });
 
-  it('turning it on with no model set while the session has no model opens the selection, and choosing a row writes the model and the switch', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Auto review' }, { pick: 'lmstudio/gemma-3-4b' }]);
-    await runSettingsScreen(settingsOf(harness), []);
-    expect(harness.picks().find((pick) => pick.title === TITLE)?.rows).toEqual(ROWS);
-    expect(harness.written()['memory']).toEqual({ autoReview: true, autoReviewModel: 'lmstudio/gemma-3-4b' });
+  it('turning it on with no model set while the session has no model opens the selection, and choosing a row writes the model and the switch', async () => {
+    const { place, driver } = await onScreen(threeModels(), { model: '' });
+    await selectRow(driver, 'Auto review');
+    const selection = await driver.step(KEYS.enter, TITLE);
+    const at = ROWS.map((row) => selection.split('\n').findIndex((line) => new RegExp(`\\d+\\. ${row.replaceAll('/', '\\/').replaceAll('.', '\\.')}\\b`).test(line)));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect(at).toEqual([...at].toSorted((left, right) => left - right));
+    await toRow(driver, 'lmstudio/gemma-3-4b');
+    await driver.step(KEYS.enter, (frame) => !frame.includes(TITLE) && rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: 'lmstudio/gemma-3-4b' });
+    driver.app.unmount();
   });
 
-  it('Escape on that selection changes nothing', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Auto review' }, { leave: true }]);
-    const before = harness.bytes();
-    await runSettingsScreen(settingsOf(harness), []);
-    expect(titles(harness)).toContain(TITLE);
-    expect(harness.bytes()).toBe(before);
+  it('Escape on that selection changes nothing', async () => {
+    const { place, driver } = await onScreen(threeModels(), { model: '' });
+    const before = fs.readFileSync(place.userFile, 'utf8');
+    await selectRow(driver, 'Auto review');
+    await driver.step(KEYS.enter, TITLE);
+    await driver.step(KEYS.escape, (frame) => !frame.includes(TITLE) && isSelected('Auto review')(frame));
+    expect(rowValueOf(driver.frameNow(), 'Auto review')).toBe('off');
+    expect(fs.readFileSync(place.userFile, 'utf8')).toBe(before);
+    driver.app.unmount();
   });
 
-  const placeOf = (harness: FlowHarness) => ({ home: harness.place.home, projectDir: path.join(harness.place.home, 'project') });
-
-  const shownOf = async (harness: FlowHarness, row: string, before?: (place: ReturnType<typeof placeOf>) => Promise<void>, seen: string[] = []): Promise<(string | undefined)[]> => {
-    const slash = settingsOf(harness) as unknown as Record<string, unknown> & { overlays: FlowHarness['context']['overlays'] };
-    if (before !== undefined) await before(placeOf(harness));
-    const shown: (string | undefined)[] = [];
-    const { overlays } = slash;
-    await runSettingsScreen(
-      {
-        ...slash,
-        overlays: { ...overlays, choose: (request: Parameters<typeof overlays.choose>[0]) => (seen.push(JSON.stringify(request)), request.title === 'Settings' && shown.push((request.rows.find((entry) => entry.label === row && entry.separator !== true) as { value?: string } | undefined)?.value), overlays.choose(request)) },
-      } as unknown as SlashContext,
-      [],
-    );
-    seen.push(...harness.infos);
-    return shown;
+  const entryOf = async (place: Place, label: string): Promise<{ value: string; source: string }> => {
+    const snapshot = await readSettingsSnapshot({ env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
+    const entry = settingsEntries(snapshot, [], undefined).find((candidate) => candidate.label === label);
+    if (entry === undefined || entry.target.kind !== 'setting') throw new Error(`no setting row ${label}`);
+    return { value: entry.value, source: currentOf(snapshot, entry.target.leaf.path).source };
   };
 
-  const projectFile = (place: ReturnType<typeof placeOf>): string => path.join(place.projectDir, '.momonga', 'settings.json');
-
-  const writeProject = (document: unknown) => async (place: ReturnType<typeof placeOf>): Promise<void> => {
-    fs.mkdirSync(path.dirname(projectFile(place)), { recursive: true });
-    fs.writeFileSync(projectFile(place), `${JSON.stringify(document, null, 2)}\n`);
+  const seeded = (user: unknown, files: { project?: unknown; local?: unknown }): Place => {
+    const place = freshPlace();
+    writeSettings(place.userFile, user);
+    if (files.project !== undefined) writeSettings(place.projectFile, files.project);
+    if (files.local !== undefined) writeSettings(localFileOf(place), files.local);
+    return place;
   };
 
-  const writeLocal = (document: { memory: { autoReview: boolean } }) => async (place: ReturnType<typeof placeOf>): Promise<void> => {
-    await editSettings(place, 'local', { kind: 'addRule', effect: 'allow', rule: 'Read' }, { env: process.env, trusted: true, lock: testKernelLock(), signal: new AbortController().signal });
-    const file = localFile(place);
-    fs.writeFileSync(file, `${JSON.stringify({ ...(JSON.parse(fs.readFileSync(file, 'utf8')) as object), ...document }, null, 2)}\n`);
+  const SETS_IT_IN = /sets it in/;
+
+  it('shows the state in force, off from the default, when only the project settings turn it on', async () => {
+    expect(await entryOf(seeded(threeModels(), { project: { memory: { autoReview: true } } }), 'Auto review')).toEqual({ value: 'off', source: 'default' });
+  });
+
+  it('Enter turns on the state in force in the user settings when only the project settings turn it on, leaving the project file alone', async () => {
+    const { place, driver } = await onScreen(threeModels(), { project: { memory: { autoReview: true } } });
+    const projectBefore = fs.readFileSync(place.projectFile, 'utf8');
+    expect(rowValueOf(await selectRow(driver, 'Auto review'), 'Auto review')).toBe('off');
+    const since = driver.mark();
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: SESSION });
+    expect(fs.readFileSync(place.projectFile, 'utf8')).toBe(projectBefore);
+    expect(showedAny(since(), 'Save to:')).toBe(false);
+    expect(await entryOf(place, 'Auto review')).toEqual({ value: 'on', source: 'user' });
+    driver.app.unmount();
+  });
+
+  it('shows on from the user settings over a project false, and Enter writes off to the user settings', async () => {
+    const user = { ...threeModels(), memory: { autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' } };
+    const project = { memory: { autoReview: false } };
+    expect(await entryOf(seeded(user, { project }), 'Auto review')).toEqual({ value: 'on', source: 'user' });
+    const { place, driver } = await onScreen(user, { project });
+    expect(rowValueOf(await selectRow(driver, 'Auto review'), 'Auto review')).toBe('on');
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'off');
+    expect(userMemory(place)).toEqual({ autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' });
+    driver.app.unmount();
+  });
+
+  it('shows the state in force, off from the default, when only the local settings turn it on', async () => {
+    expect(await entryOf(seeded(threeModels(), { local: { memory: { autoReview: true } } }), 'Auto review')).toEqual({ value: 'off', source: 'default' });
+  });
+
+  it('the row ripgrep program shows the value in force, the default, when only the project settings set it', async () => {
+    expect(await entryOf(seeded(threeModels(), { project: { tools: { ripgrep: '/opt/fake/project-rg' } } }), 'ripgrep program')).toEqual({ value: 'bundled', source: 'default' });
+  });
+
+  it('a path typed on the row ripgrep program goes to the user settings without Save to: when only the project settings set it, no sentence says the project sets it, and the row shows the typed path from the user settings', async () => {
+    const { place, driver } = await onScreen(threeModels(), { project: { tools: { ripgrep: '/opt/fake/project-rg' } } });
+    const projectBefore = fs.readFileSync(place.projectFile, 'utf8');
+    await selectRow(driver, 'ripgrep program');
+    const since = driver.mark();
+    await driver.step(KEYS.enter, '> bundled');
+    await driver.step(`${KEYS.ctrlA}${KEYS.ctrlK}/opt/fake/user-rg`, '> /opt/fake/user-rg');
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'ripgrep program') === '/opt/fake/user-rg ›');
+    expect(showedAny(since(), 'Save to:')).toBe(false);
+    expect(since().some((frame) => SETS_IT_IN.test(frame))).toBe(false);
+    expect((stored(place.userFile) as Record<string, unknown>)['tools']).toEqual({ ripgrep: '/opt/fake/user-rg' });
+    expect(fs.readFileSync(place.projectFile, 'utf8')).toBe(projectBefore);
+    expect(await entryOf(place, 'ripgrep program')).toEqual({ value: '/opt/fake/user-rg', source: 'user' });
+    driver.app.unmount();
+  });
+
+  it('the row Mouse shows the default when only the project settings turn it off', async () => {
+    expect(await entryOf(seeded(threeModels(), { project: { tui: { mouse: false } } }), 'Mouse')).toEqual({ value: 'on', source: 'default' });
+  });
+
+  it('the row Repository facts, honoured in the project settings, still shows the project value with the note of the project file', async () => {
+    expect(await entryOf(seeded(threeModels(), { project: { memory: { repositoryFacts: false } } }), 'Repository facts')).toEqual({ value: 'off (project file)', source: 'project' });
+  });
+
+  const userTurn = async (label: string, project: unknown, act: (driver: AtRealTiming) => Promise<void>, from: string, to: string): Promise<{ place: Place; frames: readonly string[]; projectBefore: string; projectAfter: string }> => {
+    const { place, driver } = await onScreen(threeModels(), { project });
+    const projectBefore = fs.readFileSync(place.projectFile, 'utf8');
+    expect(rowValueOf(await selectRow(driver, label), label)).toBe(from);
+    const since = driver.mark();
+    await act(driver);
+    await driver.untilShown((frame) => rowValueOf(frame, label) === to);
+    const frames = since();
+    driver.app.unmount();
+    return { place, frames, projectBefore, projectAfter: fs.readFileSync(place.projectFile, 'utf8') };
   };
 
-  const localFile = (place: ReturnType<typeof placeOf>): string => {
-    const projects = path.join(place.home, '.momonga', 'projects');
-    const [hashed] = fs.readdirSync(projects);
-    return path.join(projects, hashed ?? '', 'settings.local.json');
+  const pressEnter = async (driver: AtRealTiming): Promise<void> => {
+    driver.app.stdin.write(KEYS.enter);
   };
-
-  type Seeded = { file: string; bytes: string };
-
-  const seeding = (seed: (place: ReturnType<typeof placeOf>) => Promise<void>, fileOf: (place: ReturnType<typeof placeOf>) => string, seeded: Seeded) => async (place: ReturnType<typeof placeOf>): Promise<void> => {
-    await seed(place);
-    seeded.file = fileOf(place);
-    seeded.bytes = fs.readFileSync(seeded.file, 'utf8');
-  };
-
-  it('shows the state in force, off from the default, when only the project settings turn it on', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    const shown = await shownOf(harness, 'Auto review', writeProject({ memory: { autoReview: true } }));
-    expect(shown[0]).toBe('off  default');
-  });
-
-  it('Enter turns on the state in force in the user settings when only the project settings turn it on, leaving the project file alone', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Auto review' }], { model: SESSION });
-    let projectBefore: string | undefined;
-    let projectPath = '';
-    const shown = await shownOf(harness, 'Auto review', async (place) => {
-      await writeProject({ memory: { autoReview: true } })(place);
-      projectPath = projectFile(place);
-      projectBefore = fs.readFileSync(projectPath, 'utf8');
-    });
-    expect(harness.written()['memory']).toEqual({ autoReview: true, autoReviewModel: SESSION });
-    expect(fs.readFileSync(projectPath, 'utf8')).toBe(projectBefore);
-    expect(titles(harness)).not.toContain('Save to:');
-    expect(shown[1]).toBe('on  user');
-  });
-
-  it('shows on from the user settings over a project false, and Enter writes off to the user settings', async (context) => {
-    const harness = flowOf(context, { ...threeModels(), memory: { autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' } }, [{ pick: 'Auto review' }], { model: SESSION });
-    const shown = await shownOf(harness, 'Auto review', writeProject({ memory: { autoReview: false } }));
-    expect(shown[0]).toBe('on  user');
-    expect(harness.written()['memory']).toEqual({ autoReview: false, autoReviewModel: 'ollama/qwen3.8:27b' });
-  });
-
-  it('shows the state in force, off from the default, when only the local settings turn it on', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    const shown = await shownOf(harness, 'Auto review', writeLocal({ memory: { autoReview: true } }));
-    expect(shown[0]).toBe('off  default');
-  });
-
-  it('the row ripgrep program shows the value in force, the default, when only the project settings set it', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    const shown = await shownOf(harness, 'ripgrep program', writeProject({ tools: { ripgrep: '/opt/fake/project-rg' } }));
-    expect(shown[0]).toBe('bundled  default');
-  });
-
-  it('a path typed on the row ripgrep program goes to the user settings without Save to: when only the project settings set it', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'ripgrep program' }, { type: '/opt/fake/user-rg' }], { model: SESSION });
-    let projectBefore: string | undefined;
-    let projectPath = '';
-    await shownOf(harness, 'ripgrep program', async (place) => {
-      await writeProject({ tools: { ripgrep: '/opt/fake/project-rg' } })(place);
-      projectPath = projectFile(place);
-      projectBefore = fs.readFileSync(projectPath, 'utf8');
-    });
-    expect(titles(harness)).not.toContain('Save to:');
-    expect(harness.written()['tools']).toEqual({ ripgrep: '/opt/fake/user-rg' });
-    expect(fs.readFileSync(projectPath, 'utf8')).toBe(projectBefore);
-  });
-
-  it('the row Mouse shows the default when only the project settings turn it off', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    const shown = await shownOf(harness, 'Mouse', writeProject({ tui: { mouse: false } }));
-    expect(shown[0]).toBe('on  default');
-  });
-
-  it('the row Repository facts, honoured in the project settings, still shows the project value', async (context) => {
-    const harness = flowOf(context, threeModels(), [], { model: SESSION });
-    const shown = await shownOf(harness, 'Repository facts', writeProject({ memory: { repositoryFacts: false } }));
-    expect(shown[0]).toBe('off  project');
-  });
-
-  it('after a path typed on the row ripgrep program, no sentence says the project sets it, and the row shows the typed path from the user settings', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'ripgrep program' }, { type: '/opt/fake/user-rg' }], { model: SESSION });
-    const seen: string[] = [];
-    const shown = await shownOf(harness, 'ripgrep program', writeProject({ tools: { ripgrep: '/opt/fake/project-rg' } }), seen);
-    expect(seen.join('\n').match(/[^"]*sets it in[^"]*/g) ?? []).toEqual([]);
-    expect(shown.at(-1)).toBe('/opt/fake/user-rg  user');
-  });
 
   it.for([
     ['Mouse', { mouse: false }, { mouse: false }],
     ['Copy on select', { copyOnSelect: false }, { copyOnSelect: false }],
-  ] as const)('Enter on the row %s turns over the value in force into the user settings when only the project settings set it', async ([row, project, written], context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: row }], { model: SESSION });
-    const seen: string[] = [];
-    const seeded: Seeded = { file: '', bytes: '' };
-    const shown = await shownOf(harness, row, seeding(writeProject({ tui: project }), projectFile, seeded), seen);
-    expect(shown[0]).toBe('on  default');
-    expect(titles(harness)).not.toContain('Save to:');
-    expect(harness.written()['tui']).toEqual(written);
-    expect(seen.join('\n').match(/[^"]*sets it in[^"]*/g) ?? []).toEqual([]);
-    expect(fs.readFileSync(seeded.file, 'utf8')).toBe(seeded.bytes);
+  ] as const)('Enter on the row %s turns over the value in force into the user settings when only the project settings set it', async ([row, project, written]) => {
+    const turned = await userTurn(row, { tui: project }, pressEnter, 'on', 'off');
+    expect(showedAny(turned.frames, 'Save to:')).toBe(false);
+    expect((stored(turned.place.userFile) as Record<string, unknown>)['tui']).toEqual(written);
+    expect(turned.frames.some((frame) => SETS_IT_IN.test(frame))).toBe(false);
+    expect(turned.projectAfter).toBe(turned.projectBefore);
   });
 
-  it('the row Screen mode at start shows the default and a chosen mode goes to the user settings when only the project settings set it', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Screen mode at start' }, { pick: 'scrollback' }], { model: SESSION });
-    const seen: string[] = [];
-    const seeded: Seeded = { file: '', bytes: '' };
-    const shown = await shownOf(harness, 'Screen mode at start', seeding(writeProject({ tui: { screen: 'scrollback' } }), projectFile, seeded), seen);
-    expect(shown[0]).toBe('fullscreen  default');
-    expect(titles(harness)).not.toContain('Save to:');
-    expect(harness.written()['tui']).toEqual({ screen: 'scrollback' });
-    expect(seen.join('\n').match(/[^"]*sets it in[^"]*/g) ?? []).toEqual([]);
-    expect(fs.readFileSync(seeded.file, 'utf8')).toBe(seeded.bytes);
+  it('the row Screen mode at start shows the default and the next mode goes to the user settings when only the project settings set it', async () => {
+    const turned = await userTurn('Screen mode at start', { tui: { screen: 'scrollback' } }, pressEnter, 'fullscreen', 'scrollback');
+    expect(showedAny(turned.frames, 'Save to:')).toBe(false);
+    expect((stored(turned.place.userFile) as Record<string, unknown>)['tui']).toEqual({ screen: 'scrollback' });
+    expect(turned.frames.some((frame) => SETS_IT_IN.test(frame))).toBe(false);
+    expect(turned.projectAfter).toBe(turned.projectBefore);
   });
 
   it.for([
-    ['Sandbox', { sandbox: 'bubblewrap' }, [{ pick: 'none' }, { pick: 'Yes' }], (written: Record<string, unknown>) => written['sandbox'], 'none', 'none  user'],
-    ['Automatic updates', { autoUpdates: false }, [], (written: Record<string, unknown>) => written['autoUpdates'], false, 'off  user'],
-    ['Retention of every store (days)', { retention: { days: 30 } }, [{ type: '45' }], (written: Record<string, unknown>) => (written['retention'] as Record<string, unknown> | undefined)?.['days'], 45, '45  user'],
-  ] as const)('a change on the user-only row %s while only the project settings set it goes to the user settings without Save to:', async ([row, project, steps, writtenOf, written, after], context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: row }, ...steps], { model: SESSION });
-    const seen: string[] = [];
-    const seeded: Seeded = { file: '', bytes: '' };
-    const shown = await shownOf(harness, row, seeding(writeProject(project), projectFile, seeded), seen);
-    expect(titles(harness)).not.toContain('Save to:');
-    expect(writtenOf(harness.written())).toBe(written);
-    expect(fs.readFileSync(seeded.file, 'utf8')).toBe(seeded.bytes);
-    expect(seen.join('\n').match(/[^"]*sets it in[^"]*/g) ?? []).toEqual([]);
-    expect(shown.at(-1)).toBe(after);
+    ['Sandbox', { sandbox: 'bubblewrap' }, 'seatbelt', 'none', async (driver: AtRealTiming) => {
+      await driver.step(KEYS.enter, 'Run commands without a sandbox?');
+      await driver.step(KEYS.down, (frame) => /› (2\. )?Yes/.test(frame));
+      driver.app.stdin.write(KEYS.enter);
+    }, (written: Record<string, unknown>) => written['sandbox'], 'none'],
+    ['Automatic updates', { autoUpdates: false }, 'on', 'off', pressEnter, (written: Record<string, unknown>) => written['autoUpdates'], false],
+    ['Retention of every store (days)', { retention: { days: 30 } }, 'not set ›', '45 ›', async (driver: AtRealTiming) => {
+      await driver.step(KEYS.enter, 'enter to confirm');
+      await driver.step(`${KEYS.ctrlA}${KEYS.ctrlK}45`, '> 45');
+      driver.app.stdin.write(KEYS.enter);
+    }, (written: Record<string, unknown>) => (written['retention'] as Record<string, unknown> | undefined)?.['days'], 45],
+  ] as const)('a change on the user-only row %s while only the project settings set it goes to the user settings without Save to:', async ([row, project, from, to, act, writtenOf, written]) => {
+    const turned = await userTurn(row, project, act, from, to);
+    expect(showedAny(turned.frames, 'Save to:')).toBe(false);
+    expect(writtenOf(stored(turned.place.userFile) as Record<string, unknown>)).toBe(written);
+    expect(turned.projectAfter).toBe(turned.projectBefore);
+    expect(turned.frames.some((frame) => SETS_IT_IN.test(frame))).toBe(false);
+    expect((await entryOf(turned.place, row)).source).toBe('user');
   });
 
-  it('Enter on Auto review while only the local settings turn it on turns it on in the user settings and leaves the local file alone', async (context) => {
-    const harness = flowOf(context, threeModels(), [{ pick: 'Auto review' }], { model: SESSION });
-    const seeded: Seeded = { file: '', bytes: '' };
-    await shownOf(harness, 'Auto review', seeding(writeLocal({ memory: { autoReview: true } }), localFile, seeded));
-    expect(harness.written()['memory']).toEqual({ autoReview: true, autoReviewModel: SESSION });
-    expect(fs.readFileSync(seeded.file, 'utf8')).toBe(seeded.bytes);
+  it('Enter on Auto review while only the local settings turn it on turns it on in the user settings and leaves the local file alone', async () => {
+    const { place, driver } = await onScreen(threeModels(), { local: { memory: { autoReview: true } } });
+    const localBefore = fs.readFileSync(localFileOf(place), 'utf8');
+    await selectRow(driver, 'Auto review');
+    await driver.step(KEYS.enter, (frame) => rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: SESSION });
+    expect(fs.readFileSync(localFileOf(place), 'utf8')).toBe(localBefore);
+    driver.app.unmount();
   });
 });
 
@@ -948,7 +949,7 @@ describe('every row of the settings screen shows the value the loader has in for
 
   const rowOf = async (home: string, project: string, label: string): Promise<string | undefined> => {
     const snapshot = await readSettingsSnapshot({ env: process.env, home, projectDir: project, trusted: true, signal: signal() });
-    return settingsRows(snapshot, [], undefined).rows.find((row) => row.label === label && row.separator !== true)?.value;
+    return settingsEntries(snapshot, [], undefined).find((entry) => entry.label === label)?.value;
   };
 
   const checked = async (leaf: SettingLeaf, label: string): Promise<Checked | { skipped: string }> => {
@@ -977,7 +978,7 @@ describe('every row of the settings screen shows the value the loader has in for
       const loaded = await loadSettings({ env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
       const honoured = JSON.stringify(valueAt(loaded.settings, leaf.path)) === JSON.stringify(chosen.value);
       const received = (await rowOf(home, project, label)) ?? '';
-      const expected = honoured ? `${shownValue(chosen.value)}  project` : (untouched ?? 'no row');
+      const expected = honoured ? `${shownValue(chosen.value)} (project file)` : (untouched ?? 'no row');
       return { key: leaf.key, label, expected, received };
     } finally {
       removeTempDir(root);

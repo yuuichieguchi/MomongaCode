@@ -66,7 +66,7 @@ import { applyEarlyInput } from './screen/early-input.ts';
 import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
-import type { RowRequests } from './screen/layout.ts';
+import type { RowAllocation, RowRequests } from './screen/layout.ts';
 import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, naturalRows, panelRowsCap, regionAt } from './screen/layout.ts';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS } from './select.tsx';
@@ -82,6 +82,8 @@ import { agentHeader, createAgentViews, endStateOf } from './screen/agent-views.
 import { declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWithEffort, shownEffort } from './effort.ts';
 import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx';
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
+import { useSettingsScreen } from './settings/use-settings-screen.tsx';
+import type { HeldInput } from './settings/use-settings-screen.tsx';
 import { toolViewShown, useToolView, useToolViewOpening } from './screen/tool-view.ts';
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
@@ -90,7 +92,7 @@ import type { ScreenTimers } from './screen/timers.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
 import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
-import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashRegistry } from './slash.ts';
+import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
 import { extractSelection } from './screen/selection.ts';
 import { COPY_MAX_BYTES } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
@@ -192,6 +194,7 @@ const isPlainKey = (event: KeyEvent, name: 'enter' | 'escape'): boolean => 'name
 const USAGE_LIMIT_SCREEN = 'usage-limit';
 const PLAN_BLOCK_SCREEN = 'plan-block';
 const TOOL_VIEW_SCREEN = 'tool-view';
+const SETTINGS_SCREEN = 'settings';
 
 export const exitHint = (key: string): string => `Press ${key} again to exit`;
 
@@ -1031,6 +1034,14 @@ export function App(props: AppProps) {
     externalEditor,
   });
   const { overlayPorts, overlay } = prompts;
+  const settings = useSettingsScreen({
+    backend,
+    keys,
+    screenReader: a11y.screenReader,
+    flow: prompts.flow,
+    overlayKind: () => prompts.overlayKind(),
+    deliver: (input) => deliverHeld(input),
+  });
 
   const resubmitAfterSignIn = async (): Promise<void> => {
     const kept = signInFailedRun.current;
@@ -1583,7 +1594,7 @@ export function App(props: AppProps) {
       commandOutput(NEEDS_SESSION_NOTE);
       return true;
     }
-    const ran = command.run(parsed.args, {
+    const context: SlashContext = {
       mode,
       model: sessionModel,
       effort: sessionEffort,
@@ -1654,6 +1665,7 @@ export function App(props: AppProps) {
       openInspector: (tab) => {
         if (phaseRef.current !== 'starting') inspector.open(tab);
       },
+      openSettings: (live) => settings.open(context, live),
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));
@@ -1663,8 +1675,8 @@ export function App(props: AppProps) {
       },
       setModel: applyModel,
       showAutoNotice,
-    });
-    await ran;
+    };
+    await command.run(parsed.args, context);
     return true;
   };
 
@@ -2135,6 +2147,7 @@ export function App(props: AppProps) {
     trust: phase.kind === 'trust',
     toolView: toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching),
     overlay: prompts.overlayKind(),
+    settings: settings.shown(),
     inspector: inspector.shown,
     welcome: phase.kind === 'welcome',
     prompt: prompts.promptStage(),
@@ -2211,6 +2224,9 @@ export function App(props: AppProps) {
       case 'overlay':
         prompts.overlayKey(event, pressed);
         return;
+      case 'settings':
+        settings.key(event, pressed);
+        return;
       case 'inspector':
         inspector.key(event, pressed);
         return;
@@ -2237,6 +2253,7 @@ export function App(props: AppProps) {
 
   const screenNow = (): string => {
     if (toolView.shown) return TOOL_VIEW_SCREEN;
+    if (settings.shown() && prompts.overlayKind() === undefined) return SETTINGS_SCREEN;
     const base = prompts.screenId(phase.kind === 'trust');
     if (base !== 'prompt') return base;
     if (inspector.shown) return 'inspector';
@@ -2379,6 +2396,7 @@ export function App(props: AppProps) {
   };
 
   const onKey = (event: KeyEvent, pressed: KeyTable): void => {
+    if (settings.takes({ kind: 'key', event, pressed })) return;
     const arrival = arrivals.current;
     if (pendingQueue.current !== undefined && pendingQueue.current.arrival !== arrival && !drainingKeys.current && followingKeys.current.length === 0) {
       pendingQueue.current = undefined;
@@ -2417,6 +2435,10 @@ export function App(props: AppProps) {
       prompts.undrawnPaste(text);
       return;
     }
+    if (activeScreen === SETTINGS_SCREEN) {
+      settings.paste(text);
+      return;
+    }
     if (prompts.paste(text)) return;
     if (activeScreen !== 'prompt' && activeScreen !== 'starting') return;
     disarmExit();
@@ -2430,11 +2452,20 @@ export function App(props: AppProps) {
   };
 
   const onPaste = (text: string): void => {
+    if (settings.takes({ kind: 'paste', text })) return;
     if (shouldDeferAfterKept()) {
       deferAfterKept({ kind: 'paste', text });
       return;
     }
     deliverPaste(text);
+  };
+
+  const settingsPointerTakes = (): boolean => settings.shown() && prompts.overlayKind() === undefined && terminal.state().screen === 'fullscreen';
+
+  const deliverHeld = (input: HeldInput): void => {
+    if (input.kind === 'key') actOnKey(input.event, input.pressed);
+    else if (input.kind === 'paste') deliverPaste(input.text);
+    else if (settingsPointerTakes()) settings.pointer(input.event);
   };
 
   const onTyped = useEffectEvent((event: TerminalEvent): boolean => {
@@ -2462,7 +2493,8 @@ export function App(props: AppProps) {
   const planRow = phase.kind !== 'ready' || servedProfile === undefined ? undefined : `${sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel)} · ${servedProfile.messages.planInUseLabel} · ${servedProfile.messages.manageUsageLabel}: ${servedProfile.usageUrl}`;
   const fullscreen = terminalState.screen === 'fullscreen';
   const panelFacts = { trustPath: phase.kind === 'trust' ? phase.path : undefined, ready: phase.kind === 'ready' };
-  const shownPanel = prompts.panel(panelFacts);
+  const settingsShown = settings.shown();
+  const shownPanel = settingsShown && prompts.overlayKind() === undefined ? undefined : prompts.panel(panelFacts);
   const panel = shownPanel?.view;
   const conversationArea = !beforeConversation;
   const inputShown = conversationArea && panel === undefined;
@@ -2513,6 +2545,8 @@ export function App(props: AppProps) {
     panel: shownPanel?.rows,
   };
   const allocation = allocate(rows, rowRequests);
+  const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(rows));
+  const settingsAllocation: RowAllocation = { header: 0, viewport: rows - settingsPanelRows, menu: 0, waiting: 0, lines: 0, input: settingsPanelRows, footer: 0, subagents: 0, suggestionHint: 0 };
   const listFacts = { ...listBase, rows: fullscreen ? allocation.subagents : rowRequests.subagents };
   const listTargets = agentListDrawn(transcript.subagents, shownAgent?.runId) ? viewTargetsOf(transcript.subagents) : [];
   const listRowsKey = listTargets.map((target) => (target.kind === 'main' ? 'main' : target.runId)).join(' ');
@@ -2554,7 +2588,7 @@ export function App(props: AppProps) {
     timers,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
-  const pointerAllocation = followRows === undefined ? allocation : { ...allocation, viewport: followRows };
+  const pointerAllocation = settingsShown ? settingsAllocation : followRows === undefined ? allocation : { ...allocation, viewport: followRows };
   const toolView = useToolView({
     opening: toolViewOpening,
     store: viewedLive,
@@ -2576,7 +2610,7 @@ export function App(props: AppProps) {
     active: fullscreen && !switching,
     allocation: pointerAllocation,
     panelOpen: panel !== undefined,
-    menuOpen: inputShown && completionOpen,
+    menuOpen: inputShown && completionOpen && !settingsShown,
     panelPress: (row) => {
       if (screenNow() === drawnScreen.current) prompts.press(panelFacts, row);
     },
@@ -2602,6 +2636,13 @@ export function App(props: AppProps) {
     return true;
   });
   useEffect(() => terminal.input.claim('input-caret', (event) => onInputPress(event)), [terminal]);
+  const onSettingsPointer = useEffectEvent((event: TerminalEvent): boolean => {
+    if (event.type !== 'mouse' || !settings.shown()) return false;
+    if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row)?.region === 'input') return false;
+    if (!settings.takes({ kind: 'mouse', event }) && settingsPointerTakes()) settings.pointer(event);
+    return true;
+  });
+  useEffect(() => terminal.input.claim('settings', (event) => onSettingsPointer(event)), [terminal]);
   const listTargetAt = (screenRow: number): ViewTarget | undefined => {
     const hit = regionAt(allocation, screenRow);
     return hit?.region === 'subagents' ? listLines[hit.row]?.target : undefined;
@@ -2637,6 +2678,11 @@ export function App(props: AppProps) {
   const hoverAt = (event: MouseEvent): Pointed | undefined => {
     if (!fullscreen || switching || toolView.shown) return undefined;
     const pointed = regionAt(pointerAllocation, event.row);
+    if (settingsShown) {
+      if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
+      if (prompts.overlayKind() === undefined) settings.hover(event.row);
+      return undefined;
+    }
     if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
     if (pointed?.region === 'menu' && inputShown && completionOpen) return (atMenu.open ? atMenu.hover(editorRef.current, pointed.row) : slashMenu.hover(pointed.row, allocation.menu)) ? { place: 'menu', row: pointed.row, range: undefined } : undefined;
     const target = listTargetAt(event.row);
@@ -2788,6 +2834,7 @@ export function App(props: AppProps) {
         allocation={allocation}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
+        settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
         regions={{
           header:
             headerText === undefined ? null : (

@@ -1,12 +1,13 @@
 import type { KeyContext } from '../keys/table.ts';
 import type { Overlay } from '../picker.tsx';
 
-export type KeyRoute = 'trust' | 'tool-view' | 'overlay' | 'inspector' | 'welcome' | 'prompt' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
+export type KeyRoute = 'trust' | 'tool-view' | 'overlay' | 'settings' | 'inspector' | 'welcome' | 'prompt' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
 
 export type KeyRouteFacts = {
   readonly trust: boolean;
   readonly toolView: boolean;
   readonly overlay: Overlay['kind'] | undefined;
+  readonly settings?: boolean;
   readonly inspector?: boolean;
   readonly welcome: boolean;
   readonly prompt: 'decision' | 'fields' | undefined;
@@ -22,6 +23,7 @@ export const keyRouteOf = (facts: KeyRouteFacts): KeyRoute => {
   if (facts.trust) return 'trust';
   if (facts.toolView) return 'tool-view';
   if (facts.overlay !== undefined) return 'overlay';
+  if (facts.settings) return 'settings';
   if (facts.inspector) return 'inspector';
   if (facts.welcome) return 'welcome';
   if (facts.prompt !== undefined) return 'prompt';
@@ -36,6 +38,7 @@ const DETAIL: readonly KeyContext[] = ['viewer'];
 const LINE_ENTRY: readonly KeyContext[] = ['select', 'chat'];
 const NO_CONTEXT: readonly KeyContext[] = [];
 const EDITOR: readonly KeyContext[] = ['chat', 'global'];
+const SETTINGS: readonly KeyContext[] = ['settings'];
 
 const OVERLAY_CONTEXTS: Readonly<Record<Overlay['kind'], readonly KeyContext[]>> = { pick: LIST, text: LINE_ENTRY, waiting: LINE_ENTRY, loading: LIST, capture: NO_CONTEXT, kept: LIST };
 
@@ -52,6 +55,8 @@ export const chordContextsOf = (facts: KeyRouteFacts): readonly KeyContext[] => 
       return DETAIL;
     case 'overlay':
       return facts.overlay === 'pick' ? listContexts(facts) : facts.overlay === undefined ? NO_CONTEXT : OVERLAY_CONTEXTS[facts.overlay];
+    case 'settings':
+      return SETTINGS;
     case 'inspector':
       return ['inspector', 'global'];
     case 'welcome':

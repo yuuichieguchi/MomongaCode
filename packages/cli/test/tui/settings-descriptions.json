@@ -1,0 +1,457 @@
+[
+  {
+    "label": "Open the settings file",
+    "section": "",
+    "description": "Opens one of the settings files in your editor."
+  },
+  {
+    "label": "Output style  /style",
+    "section": "Display",
+    "description": "Opens the screen that sets how the model words its answers."
+  },
+  {
+    "label": "Screen mode at start",
+    "section": "Display",
+    "description": "Chooses whether the terminal UI fills the screen or prints into scrollback."
+  },
+  {
+    "label": "Mouse",
+    "section": "Display",
+    "description": "Lets the terminal UI take mouse clicks and scrolling in full-screen mode."
+  },
+  {
+    "label": "Copy on select",
+    "section": "Display",
+    "description": "Copies text you select with the mouse to the clipboard."
+  },
+  {
+    "label": "Theme",
+    "section": "Display",
+    "description": "Picks the color scheme of the terminal UI."
+  },
+  {
+    "label": "Screen-reader display",
+    "section": "Display",
+    "description": "Drops selection markers and animation and prints into the terminal's own history."
+  },
+  {
+    "label": "Reduced motion",
+    "section": "Display",
+    "description": "Swaps spinners and blinking marks for static ones."
+  },
+  {
+    "label": "Notify when a run ends or needs you",
+    "section": "Display",
+    "description": "Rings the bell or notifies you when a run ends or waits and the terminal is unfocused."
+  },
+  {
+    "label": "Attach @files when sending",
+    "section": "Display",
+    "description": "Attaches the files you name with @ in a message when you send it."
+  },
+  {
+    "label": "Prompt suggestions",
+    "section": "Display",
+    "description": "Shows a gray suggested next message in the empty input."
+  },
+  {
+    "label": "Start mode, rules and directories  /permissions",
+    "section": "Permissions",
+    "description": "Opens the screen for the start mode, allow, ask and deny rules and extra folders."
+  },
+  {
+    "label": "Approvals by folder",
+    "section": "Permissions",
+    "description": "Records which hooks, mandates and agents you approved for each folder."
+  },
+  {
+    "label": "VIGIL trace contracts",
+    "section": "Permissions",
+    "description": "Denies tool calls that break a skill policy or a trace policy."
+  },
+  {
+    "label": "SkillGuard confinement",
+    "section": "Permissions",
+    "description": "Once untrusted input is in, denies secret reads and protected writes and asks before network use."
+  },
+  {
+    "label": "Skill policies by name",
+    "section": "Permissions",
+    "description": "Adds rules to a named skill that apply while that skill is active."
+  },
+  {
+    "label": "Trace policy conditions",
+    "section": "Permissions",
+    "description": "Denies a tool call when what earlier calls in the run did matches a condition."
+  },
+  {
+    "label": "Inbound session messages",
+    "section": "Permissions",
+    "description": "Accepts, holds for approval or refuses messages from other sessions; auto holds only risky ones."
+  },
+  {
+    "label": "Adaptive budget",
+    "section": "Context",
+    "description": "Adjusts the room given to recalled notes by how much recent runs used them."
+  },
+  {
+    "label": "Automatic compaction",
+    "section": "Context",
+    "description": "Runs compaction by itself when the context nears full; a model condenses the older parts."
+  },
+  {
+    "label": "Start compaction at (% of the room above the fixed prefix)",
+    "section": "Context",
+    "description": "Sets how full the context may get before compaction starts."
+  },
+  {
+    "label": "Cache prefix",
+    "section": "Context",
+    "description": "Keeps the start of each model request unchanged so prompt caching can reuse it."
+  },
+  {
+    "label": "Output formatters",
+    "section": "Context",
+    "description": "Chooses how tool output is shortened for the model: log, json, grep and repeated output."
+  },
+  {
+    "label": "Loop guidance",
+    "section": "Context",
+    "description": "Warns the model once about a repeated tool call before the run is stopped."
+  },
+  {
+    "label": "Observed capacity",
+    "section": "Context",
+    "description": "Trusts the input size the model server reports over the local count."
+  },
+  {
+    "label": "Unbounded output reserve",
+    "section": "Context",
+    "description": "Reserves a model's full answer size as output room when its probe found no output-size field."
+  },
+  {
+    "label": "Tool deferral",
+    "section": "Tools",
+    "description": "Holds back tools that recent runs never called until the model asks for them."
+  },
+  {
+    "label": "Concise tool descriptions",
+    "section": "Tools",
+    "description": "Sends shorter tool descriptions to the model where a short form exists."
+  },
+  {
+    "label": "ripgrep program",
+    "section": "Tools",
+    "description": "Names the program Grep searches with: the bundled one, system, or an absolute path."
+  },
+  {
+    "label": "Time a shell command may run when the model names none (ms)",
+    "section": "Tools",
+    "description": "Applies to a shell command that runs in the foreground with no timeout from the model."
+  },
+  {
+    "label": "Longest time the model may give a shell command (ms)",
+    "section": "Tools",
+    "description": "Reduces a timeout the model asks for to this value."
+  },
+  {
+    "label": "What happens to a shell command at its time",
+    "section": "Tools",
+    "description": "Moves a timed-out shell command to the background or kills it."
+  },
+  {
+    "label": "Time a background shell command may run when the model names none (ms)",
+    "section": "Tools",
+    "description": "Applies to a command run in the background, including one moved there on timeout."
+  },
+  {
+    "label": "Longest time the model may give a background shell command (ms)",
+    "section": "Tools",
+    "description": "Reduces a background timeout the model asks for to this value."
+  },
+  {
+    "label": "Time without output after a shell command ended before its output is read no further (ms)",
+    "section": "Tools",
+    "description": "Stops reading a command's output once it has been silent this long after exit."
+  },
+  {
+    "label": "Time a file search may run (ms)",
+    "section": "Tools",
+    "description": "Stops Grep and Glob searches after this long and returns partial results."
+  },
+  {
+    "label": "Time a Git or forge operation may run (ms)",
+    "section": "Tools",
+    "description": "Stops a Git or forge operation after this long."
+  },
+  {
+    "label": "Reflection",
+    "section": "Memory",
+    "description": "Drafts memory notes with a model call after a verified run in a trusted folder."
+  },
+  {
+    "label": "Reflection token limit",
+    "section": "Memory",
+    "description": "Sets the most tokens a reflection may write when it drafts notes."
+  },
+  {
+    "label": "Forget after (days)",
+    "section": "Memory",
+    "description": "Archives an unused note after this many days if it cites no files or a cited file changed."
+  },
+  {
+    "label": "Repository facts",
+    "section": "Memory",
+    "description": "Turns the passing check command of a verified run into a memory note."
+  },
+  {
+    "label": "Auto review",
+    "section": "Memory",
+    "description": "Has a chosen model review new memory notes while the product is idle."
+  },
+  {
+    "label": "Verification commands",
+    "section": "Verification",
+    "description": "Lists commands that must pass before a run that changed files counts as done."
+  },
+  {
+    "label": "Verification manifests",
+    "section": "Verification",
+    "description": "Lists file names, such as package.json; a run that edits one is not treated as verified."
+  },
+  {
+    "label": "Require a completion condition",
+    "section": "Verification",
+    "description": "Stops a run that changed files with no check declared from counting as complete."
+  },
+  {
+    "label": "Check commands by folder",
+    "section": "Verification",
+    "description": "Keeps, per folder, the check commands you accepted or declined for verifying runs."
+  },
+  {
+    "label": "MCP servers  /mcp",
+    "section": "MCP",
+    "description": "Opens the screen to add, approve and remove MCP servers."
+  },
+  {
+    "label": "Enable every server of .mcp.json",
+    "section": "MCP",
+    "description": "Approves every server listed in a folder's .mcp.json without asking."
+  },
+  {
+    "label": "Tool idle timeout of URL servers (ms)",
+    "section": "MCP",
+    "description": "Stops a tool call to a URL server that sends no reply or progress this long."
+  },
+  {
+    "label": "Tool idle timeout of command servers (ms)",
+    "section": "MCP",
+    "description": "Stops a tool call to a command server that sends no reply or progress this long."
+  },
+  {
+    "label": "Tool total timeout (ms)",
+    "section": "MCP",
+    "description": "Stops any MCP tool call that runs this long, unless its server sets its own."
+  },
+  {
+    "label": "Connect timeout (ms)",
+    "section": "MCP",
+    "description": "Waits this long for an MCP server to connect before giving up."
+  },
+  {
+    "label": "Hooks  /hooks",
+    "section": "Hooks",
+    "description": "Opens the screen for commands that run at set points of a run."
+  },
+  {
+    "label": "Models",
+    "section": "Models",
+    "description": "Opens the screen for model connections, the start model, fallbacks, roles and waits."
+  },
+  {
+    "label": "Schema dialects",
+    "section": "Models",
+    "description": "Declares extra tool-schema rewrite rules that models can name."
+  },
+  {
+    "label": "Reasoning effort of a model with none saved",
+    "section": "Models",
+    "description": "Sets the reasoning level for models with no saved level; medium when unset."
+  },
+  {
+    "label": "Environment variables",
+    "section": "Environment variables",
+    "description": "Adds these variables to the environment of every command the model runs."
+  },
+  {
+    "label": "Variables treated as credentials",
+    "section": "Credentials",
+    "description": "Hides variables whose names match these patterns from commands."
+  },
+  {
+    "label": "Variables kept for commands",
+    "section": "Credentials",
+    "description": "Keeps variables visible to commands even when they look like credentials."
+  },
+  {
+    "label": "Value patterns of credentials",
+    "section": "Credentials",
+    "description": "Hides variables whose values match these patterns from commands."
+  },
+  {
+    "label": "Plain-text token files",
+    "section": "Credentials",
+    "description": "Stores sign-in tokens as plain text in their files instead of encrypting them."
+  },
+  {
+    "label": "HTTP proxy",
+    "section": "Network",
+    "description": "Proxy for the product's own web requests; HTTPS ones use it when no HTTPS proxy is set."
+  },
+  {
+    "label": "HTTPS proxy",
+    "section": "Network",
+    "description": "Proxy for the product's own HTTPS requests; the HTTP proxy is used when this is unset."
+  },
+  {
+    "label": "No proxy for",
+    "section": "Network",
+    "description": "Lists hosts the product's own requests reach directly, skipping the proxy."
+  },
+  {
+    "label": "Extra CA files",
+    "section": "Network",
+    "description": "Adds certificate authority files to those trusted for the product's own secure connections."
+  },
+  {
+    "label": "Proxy from the environment",
+    "section": "Network",
+    "description": "Also reads proxy variables such as HTTPS_PROXY and SSL_CERT_FILE; settings here win."
+  },
+  {
+    "label": "Sandbox",
+    "section": "Sandbox",
+    "description": "Chooses how commands are confined: seatbelt, bubblewrap, mxc or none."
+  },
+  {
+    "label": "Network of a sandboxed command",
+    "section": "Sandbox",
+    "description": "If the sandbox cannot hold a request to its named hosts, refuses it, asks you or opens the network."
+  },
+  {
+    "label": "Unix sockets a command may connect to",
+    "section": "Sandbox",
+    "description": "Lists Unix socket paths a sandboxed command may connect to."
+  },
+  {
+    "label": "OTLP endpoint",
+    "section": "Telemetry",
+    "description": "Sends run traces to this URL over OTLP/HTTP; none are sent while unset."
+  },
+  {
+    "label": "OTLP headers",
+    "section": "Telemetry",
+    "description": "Adds these HTTP headers to each trace upload, such as an API token."
+  },
+  {
+    "label": "Capture message content",
+    "section": "Telemetry",
+    "description": "Adds message text to traces, saved locally and sent over OTLP if set; off keeps metadata only."
+  },
+  {
+    "label": "Retention of every store (days)",
+    "section": "Telemetry",
+    "description": "Deletes sessions, run data, traces and rotated logs older than this many days."
+  },
+  {
+    "label": "Prices",
+    "section": "Pricing",
+    "description": "Gives the price table used to count what a run spends on metered models."
+  },
+  {
+    "label": "Money limit of a run (USD)",
+    "section": "Budget and delegation",
+    "description": "Sets the most money a run may spend when the run asks for no amount of its own."
+  },
+  {
+    "label": "Ceiling on the money a mandate may declare (USD)",
+    "section": "Budget and delegation",
+    "description": "Sets the money budget of a mandate that declares none, and lowers a higher one to this."
+  },
+  {
+    "label": "Ceiling on the tokens a mandate may declare",
+    "section": "Budget and delegation",
+    "description": "Sets the token budget of a mandate that declares none, and lowers a higher one to this."
+  },
+  {
+    "label": "Ceiling on the time a mandate may declare (ms)",
+    "section": "Budget and delegation",
+    "description": "Sets the time budget of a mandate that declares none, and lowers a higher one to this."
+  },
+  {
+    "label": "Mandates by name",
+    "section": "Budget and delegation",
+    "description": "Defines named bundles of permissions and budgets that a run can start under."
+  },
+  {
+    "label": "This folder's mandate",
+    "section": "Budget and delegation",
+    "description": "Edits this folder's mandate file, which only narrows a mandate; new runs are refused until approved."
+  },
+  {
+    "label": "Forges for pull request operations",
+    "section": "Git and pull requests",
+    "description": "Describes each forge host, its API address and the credential used for pull requests."
+  },
+  {
+    "label": "Issues the watch takes",
+    "section": "Git and pull requests",
+    "description": "Starts a run for each matching open issue of a repository, under a named mandate."
+  },
+  {
+    "label": "Protected branches (a push always asks you)",
+    "section": "Git and pull requests",
+    "description": "Makes a push that touches these branches always ask you first."
+  },
+  {
+    "label": "Approval class by operation (rule or always)",
+    "section": "Git and pull requests",
+    "description": "Sets per operation whether approval follows the rules or always asks you."
+  },
+  {
+    "label": "Automatic updates",
+    "section": "Updates",
+    "description": "Installs a new version in the background when one is found."
+  },
+  {
+    "label": "Time an update transfer may wait for an answer or for data (ms)",
+    "section": "Updates",
+    "description": "Gives up on an update download that receives nothing for this long."
+  },
+  {
+    "label": "Time a starting daemon process may go without reporting progress before it is restarted (ms)",
+    "section": "Start-up",
+    "description": "Restarts a starting daemon that reports no progress for this long."
+  },
+  {
+    "label": "Close grace (ms)",
+    "section": "Shutdown",
+    "description": "Gives in-flight model requests this long to finish when the model service closes."
+  },
+  {
+    "label": "Managed server stop grace (ms)",
+    "section": "Shutdown",
+    "description": "Gives a model server the product started this long to stop before it is killed."
+  },
+  {
+    "label": "Run drain timeout (ms)",
+    "section": "Shutdown",
+    "description": "Gives running work this long to finish on shutdown before it is aborted."
+  },
+  {
+    "label": "MCP server close grace (ms)",
+    "section": "Shutdown",
+    "description": "Gives an MCP server this long to exit on close before it is killed."
+  }
+]
