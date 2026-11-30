@@ -544,6 +544,111 @@ describe('no update handover while the settings screen is open', () => {
   }
 });
 
+describe('a question that waited behind /config in scrollback mode (cases 39 and 15, R4.3, R4.2)', () => {
+  const polls = async (count: number): Promise<void> => {
+    let seen = 0;
+    await pollUntil(
+      async () => {
+        seen += 1;
+        return seen >= count;
+      },
+      { description: `${count} polls`, boundMs: FRAME_BOUND_MS },
+    );
+  };
+
+  const workingOnTerminal = async (): Promise<ModedTerminalApp> => {
+    const place = freshPlace();
+    const app = await startOnModedTerminal({ columns: 100, rows: 30, screen: 'scrollback' }, { settingsPlace: { home: place.home, projectDir: place.project } });
+    onTestFinished(() => app.close());
+    await app.settled();
+    await app.type(QUESTION, (shown) => onTerminal(shown, QUESTION), 'the question is typed');
+    await app.type(KEYS.enter, () => true, 'the question is sent');
+    await pollUntil(async () => app.backend.followed.length === 1, { description: 'the run is followed', boundMs: FRAME_BOUND_MS });
+    app.backend.emit(runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: ANSWER }));
+    await app.type('', (shown) => onTerminal(shown, ANSWER), 'the answer is shown');
+    return app;
+  };
+
+  const questionDrawn = (shown: readonly string[]): boolean => onTerminal(shown, APPROVAL) && !onTerminal(shown, TITLE_ROW);
+
+  const waitingBehindSettings = async (): Promise<ModedTerminalApp> => {
+    const app = await workingOnTerminal();
+    await openOnTerminal(app, false);
+    ask(app.backend);
+    await polls(20);
+    expect(onTerminal(app.screen(), APPROVAL)).toBe(false);
+    expect(onTerminal(app.screen(), TITLE_ROW)).toBe(true);
+    return app;
+  };
+
+  const keptBehindSaveOnTerminal = async (): Promise<{ app: ModedTerminalApp; saving: Held }> => {
+    const app = await workingOnTerminal();
+    await openOnTerminal(app, false);
+    await app.type(KEYS.end, selectedOnTerminal('Automatic updates'), 'the last row is selected');
+    ask(app.backend);
+    await polls(20);
+    const saving = hold(app.backend, 'editSettings');
+    await app.type(KEYS.right, () => true, 'the step is pressed');
+    await pollUntil(async () => saving.calls() === 1, { description: 'the step save started', boundMs: FRAME_BOUND_MS });
+    return { app, saving };
+  };
+
+  const keptDraftRows = (shown: readonly string[]): string[] => shown.map((line) => line.replace(/^[│\s]*/, '').trimEnd()).filter((line) => line.includes(KEPT_DRAFT_LABEL));
+
+  it('case 39 in scrollback mode: the question is not drawn while /config is open, is written only after the alternate screen is left, stands under the chat in the normal screen, and a 1 pressed then answers it', async () => {
+    const app = await waitingBehindSettings();
+    const from = app.bytes().length;
+    await app.type(KITTY_ESCAPE, questionDrawn, 'the question is drawn after the close');
+    const written = app.bytes().slice(from);
+    const leaveAt = written.indexOf(ALT_LEAVE);
+    expect(leaveAt).toBeGreaterThanOrEqual(0);
+    expect(written.slice(0, leaveAt).includes('Permission requested')).toBe(false);
+    expect(written.indexOf('Permission requested', leaveAt)).toBeGreaterThan(leaveAt);
+    const buffer = app.everyLine();
+    expect([QUESTION, ANSWER].map((text) => buffer.filter((line) => line.includes(text)).length)).toEqual([1, 1]);
+    expect(buffer.findIndex((line) => line.includes('Permission requested'))).toBeGreaterThan(buffer.findIndex((line) => line.includes(ANSWER)));
+    expect(buffer.filter((line) => [TITLE_ROW, SETTINGS_ROW, 'Search settings', '↑/↓ to move'].some((text) => line.includes(text)))).toEqual([]);
+    expect(approvals(app.backend)).toEqual([]);
+    await app.type('1', () => approvals(app.backend).length > 0, 'the 1 answered the question');
+    expect(approvals(app.backend)).toEqual(['approve:ap1:o1']);
+  });
+
+  it('R4.3 in scrollback mode: a 1 kept behind a held save and a kept Esc does not answer the question, goes to the chat draft, and a 1 pressed then answers it', async () => {
+    const { app, saving } = await keptBehindSaveOnTerminal();
+    await app.type(`${KITTY_ESCAPE}1`, () => true, 'Esc and 1 are pressed during the save');
+    await polls(20);
+    expect(approvals(app.backend)).toEqual([]);
+    saving.release();
+    await app.type('', (shown) => keptDraftRows(shown).length > 0 || approvals(app.backend).length > 0, 'the kept inputs were handed over');
+    await polls(20);
+    expect(approvals(app.backend)).toEqual([]);
+    expect(questionDrawn(app.screen())).toBe(true);
+    expect(keptDraftRows(app.screen())).toEqual([`${KEPT_DRAFT_LABEL}1`]);
+    await app.type('1', () => approvals(app.backend).length > 0, 'the fresh 1 answered the question');
+    expect(approvals(app.backend)).toEqual(['approve:ap1:o1']);
+  });
+
+  it('R4.3 in scrollback mode: an Enter kept behind a held save and a kept Esc does not answer the question and puts nothing in the draft', async () => {
+    const { app, saving } = await keptBehindSaveOnTerminal();
+    await app.type(`${KITTY_ESCAPE}${KEYS.enter}`, () => true, 'Esc and Enter are pressed during the save');
+    await polls(20);
+    saving.release();
+    await app.type('', (shown) => questionDrawn(shown) || approvals(app.backend).length > 0, 'the screen closed');
+    await polls(40);
+    expect(approvals(app.backend)).toEqual([]);
+    expect(questionDrawn(app.screen())).toBe(true);
+    expect(keptDraftRows(app.screen())).toEqual([]);
+  });
+
+  it('R4.2 in scrollback mode: a 1 written right after the Esc, before the question is drawn, does not answer it and goes to the chat draft', async () => {
+    const app = await waitingBehindSettings();
+    await app.type(`${KITTY_ESCAPE}1`, (shown) => questionDrawn(shown) || approvals(app.backend).length > 0, 'the question is drawn');
+    await polls(40);
+    expect(approvals(app.backend)).toEqual([]);
+    expect(keptDraftRows(app.screen())).toEqual([`${KEPT_DRAFT_LABEL}1`]);
+  });
+});
+
 describe('while a run works (cases 38 to 41)', () => {
   it('opens during a run and draws none of the run until it closes (case 38)', async () => {
     const driver = await begin(freshPlace());
