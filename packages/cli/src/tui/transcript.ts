@@ -586,7 +586,7 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
       else if (event.to === 'RUNNING') {
         if (state.runningTools.length > 0 || state.phase?.kind !== 'queued') withTools(state.runningTools);
       } else if (event.to === 'QUEUED' && state.lastFailure !== undefined) store.update({ lastFailure: undefined, phase: { kind: 'retry', text: describeRetryWait(state.lastFailure), startedAt } });
-      else if (event.to === 'QUEUED') begin('queued', WAITING_FOR_MODEL);
+      else if (event.to === 'QUEUED' && state.runningTools.length === 0) begin('queued', WAITING_FOR_MODEL);
       return;
     default:
       return;

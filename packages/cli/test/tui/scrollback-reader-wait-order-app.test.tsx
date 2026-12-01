@@ -123,7 +123,8 @@ describe('in the screen-reader display the wait line of a phase is printed befor
     await inBuffer(app, label('answer', 1));
     await app.settled();
     const live = app.everyLine();
-    expect(exactly(live, WAITING_FOR_MODEL).length, dumpOf(live)).toBeGreaterThanOrEqual(1);
+    expect(exactly(live, WAITING_FOR_MODEL), dumpOf(live)).toHaveLength(1);
+    expect(exactly(live, RUNNING_TOOL), dumpOf(live)).toHaveLength(2);
     expect(lineIndexes(live, `> ${QUESTION}`)[0] ?? Number.POSITIVE_INFINITY, dumpOf(live)).toBeLessThan(exactly(live, WAITING_FOR_MODEL)[0] ?? -1);
     await reprinted(app);
     const after = app.everyLine();
@@ -132,5 +133,30 @@ describe('in the screen-reader display the wait line of a phase is printed befor
     expect(lineIndexes(after, '✓ Bash: second'), dumpOf(after)).toHaveLength(1);
     expect(lineIndexes(after, '✓ Bash: third'), dumpOf(after)).toHaveLength(1);
     expect(lineIndexes(after, label('answer', 1)), dumpOf(after)).toHaveLength(1);
+  });
+
+  it('a subagent wait waking to QUEUED does not emit a spurious waiting for the model before ✓ sub task', async () => {
+    const { app } = await reading();
+    await ask(app, QUESTION);
+    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Agent', kind: 'other', title: 'sub task', rawInput: {} });
+    await emit(app, { type: 'tool.started', callId: 'c1', idemKey: 'k1' });
+    await emit(app, { type: 'tool.waiting', callId: 'c1', awaits: { kind: 'run', runId: 'child-1', sessionId: 's2', agent: 'general-purpose' } });
+    await emit(app, { type: 'run.status', from: 'RUNNING', to: 'WAITING_TOOL' });
+    await emit(app, { type: 'run.status', from: 'WAITING_TOOL', to: 'QUEUED' });
+    await emit(app, { type: 'run.status', from: 'QUEUED', to: 'RUNNING' });
+    await emit(app, { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'subagent done' });
+    await emit(app, { type: 'model.requested', attempt: 1, digest: 'd2' });
+    await delta(app, 'm1', `${label('answer', 1)}\n\n`);
+    await finish(app);
+    await inBuffer(app, label('answer', 1));
+    await app.settled();
+    const live = app.everyLine();
+    const waits = exactly(live, WAITING_FOR_MODEL);
+    const completedAt = lineIndexes(live, '✓ sub task')[0] ?? -1;
+    expect(completedAt, dumpOf(live)).toBeGreaterThanOrEqual(0);
+    expect(waits, dumpOf(live)).toHaveLength(2);
+    expect(lineIndexes(live, `> ${QUESTION}`)[0] ?? Number.POSITIVE_INFINITY, dumpOf(live)).toBeLessThan(waits[0] ?? -1);
+    expect(waits[0] ?? Number.POSITIVE_INFINITY, dumpOf(live)).toBeLessThan(completedAt);
+    expect(waits[1] ?? -1, dumpOf(live)).toBeGreaterThan(completedAt);
   });
 });
