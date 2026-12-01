@@ -46,9 +46,13 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
 
     it('sends a message with Enter and draws it in the transcript (transcript region)', async () => {
       const driver = await openedAndClosed(screen);
+      const sinceClosed = driver.mark();
+      const messageRows = (): number => sinceClosed().flatMap((shown) => shown.split('\n')).filter((row) => row.trimEnd() === '> hello after settings').length;
       await driver.submit('hello after settings');
-      await driver.until(() => driver.backend.started.length === 1, 'the run started');
-      expect(driver.frameNow()).toContain('hello after settings');
+      await driver.until(() => driver.backend.started.length === 1 && messageRows() >= 1, 'the run started and the message is written');
+      await driver.settled();
+      if (screen === 'fullscreen') expect(driver.frameNow()).toContain('hello after settings');
+      else expect(messageRows()).toBe(1);
       expect(settingsOpen(driver.frameNow())).toBe(false);
       driver.app.unmount();
     });

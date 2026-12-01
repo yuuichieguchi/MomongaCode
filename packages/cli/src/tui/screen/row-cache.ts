@@ -7,6 +7,7 @@ import { NOTHING_SCANNED, START_OF_TEXT, referencesOf } from './markdown.ts';
 import type { Parsed, ParsePoint, ReferenceScan } from './markdown.ts';
 import type { ThoughtEntry, ThoughtWrap } from './thought.ts';
 import type { RowFacts } from './tool-view.ts';
+import { isSettled } from './store.ts';
 import type { StoreEntry, TranscriptStore } from './store.ts';
 import type { Row } from './wrap.ts';
 
@@ -28,6 +29,8 @@ type Cached = { width: number; version: number; rows: Row[]; answer: Answer | un
 export type RowCache = {
   rowsOf(stored: StoreEntry, width: number): readonly Row[];
   parsed(stored: StoreEntry, width: number): boolean;
+  finalRows(stored: StoreEntry, width: number): number;
+  parseOf(stored: StoreEntry, width: number): object | undefined;
   retain(store: Pick<TranscriptStore, 'at' | 'count'>, firstIndex: number, lastIndex: number, marginRows: number, keepId?: number): void;
   size(): number;
   close(): void;
@@ -40,11 +43,15 @@ export const rowRenderersOf = (facts: RowFacts): RowRenderers => ({
   openThoughtRows: (entry, width, before) => openThoughtRowsFrom(entry, width, before, facts),
 });
 
+export type RowCacheOptions = { keepsFinalRows(): boolean };
+
+export const finalRowsOf = (parsedRows: number, codeRows: number): number => Math.max(0, parsedRows - codeRows);
+
 const appendTo = (rows: Row[], more: readonly Row[]): void => {
   for (const row of more) rows.push(row);
 };
 
-export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule): RowCache => {
+export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule, options?: RowCacheOptions): RowCache => {
   const cache = new Map<number, Cached>();
   const waiting: number[] = [];
   let turnAsked = false;
@@ -113,7 +120,8 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule)
     const grown = held !== undefined && entry.text.startsWith(held.text) ? held : undefined;
     const scan = referencesOf(entry.text, grown?.scan ?? NOTHING_SCANNED, !entry.open);
     const files = entry.fileLinks ?? NO_FILE_LINKS;
-    const continued = grown !== undefined && !(grown.parsed && grown.settled) && scan.references === grown.scan.references && files === grown.files;
+    const fromParsePoint = scan.references === grown?.scan.references || options?.keepsFinalRows() === true;
+    const continued = grown !== undefined && !(grown.parsed && grown.settled) && fromParsePoint && files === grown.files;
     const answer: Answer = continued ? grown : { text: '', settled: false, files, scan, point: START_OF_TEXT, parsedRows: 0, plain: [], parsed: true };
     const cached: Cached = { width, version: 0, rows: continued && before !== undefined ? before.rows : [], answer, thought: undefined };
     const unitWaits = continued && !answer.parsed;
@@ -137,19 +145,28 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule)
 
   const unparsed = (cached: Cached | undefined): boolean => cached?.answer !== undefined && !cached.answer.parsed;
 
+  const current = (stored: StoreEntry, width: number): Cached => {
+    const before = cache.get(stored.id);
+    if (before !== undefined && before.width === width && before.version === stored.version) return before;
+    const next = computed(stored, width, before);
+    next.version = stored.version;
+    cache.set(stored.id, next);
+    return next;
+  };
+
   return {
-    rowsOf: (stored, width) => {
-      const before = cache.get(stored.id);
-      if (before !== undefined && before.width === width && before.version === stored.version) return before.rows;
-      const next = computed(stored, width, before);
-      next.version = stored.version;
-      cache.set(stored.id, next);
-      return next.rows;
-    },
+    rowsOf: (stored, width) => current(stored, width).rows,
     parsed: (stored, width) => {
       const cached = cache.get(stored.id);
       return cached !== undefined && cached.width === width && cached.version === stored.version && !unparsed(cached);
     },
+    finalRows: (stored, width) => {
+      const { rows, answer } = current(stored, width);
+      const { entry } = stored;
+      if (entry.kind === 'assistant' && entry.open && answer !== undefined) return finalRowsOf(answer.parsedRows, answer.point.state.code?.rows ?? 0);
+      return isSettled(entry) ? rows.length : 0;
+    },
+    parseOf: (stored, width) => current(stored, width).answer,
     retain: (store, firstIndex, lastIndex, marginRows, keepId) => {
       const kept = new Set<number>(keepId === undefined ? [] : [keepId]);
       for (let index = firstIndex; index <= lastIndex && index < store.count(); index += 1) kept.add(store.at(index).id);

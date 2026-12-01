@@ -380,6 +380,8 @@ describe('runInteractive background update handover wiring', () => {
     try {
       await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('MomongaCode v2.0.0'), { timeout: 5000 })]);
       expect(output()).not.toContain(CLEAR_BEFORE_FIRST_FRAME);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      expect(output()).not.toContain(CLEAR_BEFORE_FIRST_FRAME);
 
       send('\u0004');
       await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });

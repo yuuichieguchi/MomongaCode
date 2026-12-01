@@ -74,7 +74,7 @@ const running = async (started: Started): Promise<void> => {
 
 const allLines = ({ app }: Started): string[] => app.frames.flatMap((shown) => shown.split('\n').map((line) => line.trimEnd()));
 
-const count = (started: Started, line: string): number => (started.app.lastFrame() ?? '').split('\n').filter((shown) => shown.trimEnd() === line).length;
+const count = (started: Started, line: string): number => allLines(started).filter((shown) => shown === line).length;
 
 const READER = { settings: { screenReader: true } };
 

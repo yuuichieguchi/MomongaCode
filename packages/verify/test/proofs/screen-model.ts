@@ -1,4 +1,4 @@
-import type { ProofArith, ProofInt } from '../support/proofs/arith.ts';
+import type { ProofArith, ProofBool, ProofInt } from '../support/proofs/arith.ts';
 
 export const SCREEN_CONSTANTS = {
   MIN_ROWS: 6,
@@ -72,6 +72,37 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
     suggestionHint,
   };
 };
+
+export type Choice<T, B> = {
+  readonly le: (first: T, second: T) => B;
+  readonly ite: (condition: B, whenTrue: T, whenFalse: T) => T;
+};
+
+export const NUMBER_CHOICE: Choice<number, boolean> = { le: (first, second) => first <= second, ite: (condition, whenTrue, whenFalse) => (condition ? whenTrue : whenFalse) };
+
+export const proofChoice = (arith: ProofArith): Choice<ProofInt, ProofBool> => ({ le: (first, second) => first.le(second), ite: (condition, whenTrue, whenFalse) => arith.ctx.If(condition, whenTrue, whenFalse) as ProofInt });
+
+export const cutLiveWith = <T, B>(ops: Ops<T>, choice: Choice<T, B>, total: T, budget: T, markerRows: T): { first: T; earlier: T } => {
+  const zero = ops.lit(0);
+  const listRows = ops.sub(budget, markerRows);
+  const fits = choice.le(total, budget);
+  const marked = choice.le(ops.lit(1), listRows);
+  return {
+    first: choice.ite(fits, zero, choice.ite(marked, ops.sub(total, listRows), ops.sub(total, budget))),
+    earlier: choice.ite(fits, zero, choice.ite(marked, ops.sub(total, listRows), zero)),
+  };
+};
+
+export const handOutWith = <T>(ops: Ops<T>, final: T, offset: T, room: T | 'unlimited'): { from: T; to: T } => {
+  const from = ops.min(offset, final);
+  return { from, to: room === 'unlimited' ? final : ops.min(final, ops.add(from, room)) };
+};
+
+export const finalRowsOfWith = <T>(ops: Ops<T>, parsedRows: T, codeRows: T): T => ops.max(ops.lit(0), ops.sub(parsedRows, codeRows));
+
+export const othersSumWith = <T>(ops: Ops<T>, drawn: Allocation<T>): T => ALLOCATION_REGIONS.filter((region) => region !== 'viewport').reduce((sum, region) => ops.add(sum, drawn[region]), ops.lit(0));
+
+export const scrollbackRowsWith = <T>(ops: Ops<T>, rows: T, requests: Requests<T>, requestPanel: T | undefined, panelRows: T | undefined): Allocation<T> => allocateWith(ops, ops.sub(rows, ops.lit(1)), requests, panelRows ?? requestPanel);
 
 export const base64LengthWith = <T>(ops: Ops<T> & { readonly mul: (value: T, factor: number) => T }, rawBytes: T): T => ops.mul(ops.floorDiv(ops.add(rawBytes, ops.lit(2)), 3), 4);
 

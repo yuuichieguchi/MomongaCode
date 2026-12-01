@@ -95,13 +95,22 @@ const endTurn = async (backend: FakeBackend, app: Instance, prompt = 'fix the te
 
 const untilIdle = (app: Instance): Promise<string> => untilFrame(app, (now) => !now.includes(WORKING) && now.includes(READY));
 
-const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1): Promise<void> => {
+const printedRows = (app: Instance, text: string): number => app.frames.flatMap((shown) => rowsOf(shown)).filter((row) => row === text).length;
+
+type AnswerShown = 'in the last frame' | 'printed to the history';
+
+const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, answer: AnswerShown = 'in the last frame'): Promise<void> => {
   await runStarted(backend, app, prompt);
   await untilFrame(app, WORKING);
   backend.emit(frame({ runId: `run-${ordinal}`, type: 'agent.message.delta', attempt: 0, itemId: `m${ordinal}`, text: 'Fixed it.' }));
   backend.emit(frame({ runId: `run-${ordinal}`, type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
   backend.finish(runView({ id: `run-${ordinal}`, ordinal }));
-  await untilFrame(app, (now) => now.includes('Fixed it.') && !now.includes(WORKING));
+  if (answer === 'in the last frame') {
+    await untilFrame(app, (now) => now.includes('Fixed it.') && !now.includes(WORKING));
+    return;
+  }
+  await untilFrame(app, (now) => printedRows(app, 'Fixed it.') >= 1 && !now.includes(WORKING));
+  expect(printedRows(app, 'Fixed it.')).toBe(1);
 };
 
 const settledAndSeen = async (app: Instance, reply: Reply, value: string | null): Promise<string> => {
@@ -547,7 +556,7 @@ describe('screens that hide the suggestion', () => {
 describe('when no suggestion is asked for', () => {
   it('with the screen-reader display on', async () => {
     const { app, backend, replies } = await started({ screenReader: true });
-    await endTurnIdle(backend, app);
+    await endTurnIdle(backend, app, 'fix the test', 1, 'printed to the history');
     expect(replies).toEqual([]);
     app.unmount();
   });

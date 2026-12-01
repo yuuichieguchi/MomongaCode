@@ -1,18 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { COPY_MAX_BYTES, INPUT_BOX_FRAME_ROWS, OSC52_MAX_RAW_BYTES, SUBAGENT_ROWS_MAX } from '../packages/cli/src/tui/screen/constants.ts';
 import { contextPercentOf } from '../packages/cli/src/tui/screen/footer.tsx';
-import { VIEWPORT_ROWS, allocate, panelRowsCap } from '../packages/cli/src/tui/screen/layout.ts';
+import { REGIONS, VIEWPORT_ROWS, allocate, cutLive, panelRowsCap, scrollbackRows } from '../packages/cli/src/tui/screen/layout.ts';
+import { handOut } from '../packages/cli/src/tui/screen/history-feed.ts';
 import { osc52Of } from '../packages/cli/src/tui/screen/clipboard.ts';
-import { createRowCache } from '../packages/cli/src/tui/screen/row-cache.ts';
+import { createRowCache, finalRowsOf } from '../packages/cli/src/tui/screen/row-cache.ts';
 import { extractSelection } from '../packages/cli/src/tui/screen/selection.ts';
 import { createTranscriptStore } from '../packages/cli/src/tui/screen/store.ts';
 import { sourceOf } from '../packages/cli/src/tui/screen/viewport.ts';
 import { appendEntry } from '../packages/cli/src/tui/transcript.ts';
 import { MIN_ROWS } from '../packages/cli/src/tui/terminal/constants.ts';
 import { ROW_RENDERERS, ROW_SCHEDULE } from '../packages/cli/test/tui/screen-fakes.ts';
-import { SCREEN_CONSTANTS, allocateWith, base64LengthWith, numberOps } from '../packages/verify/test/proofs/screen-model.ts';
+import { ALLOCATION_REGIONS, NUMBER_CHOICE, SCREEN_CONSTANTS, allocateWith, base64LengthWith, cutLiveWith, finalRowsOfWith, handOutWith, numberOps, scrollbackRowsWith } from '../packages/verify/test/proofs/screen-model.ts';
 
 const REQUEST_VALUES = [0, 1, 2, 7] as const;
+
+const SCROLLBACK_REQUEST_VALUES = [0, 1, 3] as const;
+
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines'] as const;
+
+const PANEL_CHOICE_REQUEST_VALUES = [0, 2] as const;
 
 describe('the screen proofs of packages/verify/test/proofs describe the code of the screen (design/cli-tui.md section 15.6)', () => {
   it('reads the constants the models use from the one module of the code', () => {
@@ -52,6 +59,81 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
         }
       }
     }
+  });
+
+  it('allocates the rows of scrollback mode (height rows - 1, from MIN_ROWS - 1) as the model of screen-rows does, with every request varied on its own', () => {
+    const differing: string[] = [];
+    for (let height = MIN_ROWS - 1; height <= MIN_ROWS + 4; height += 1) {
+      for (const panel of [undefined, 0, 2, 50] as const) {
+        for (let code = 0; code < SCROLLBACK_REQUEST_VALUES.length ** REQUEST_NAMES.length; code += 1) {
+          const requests = Object.fromEntries(REQUEST_NAMES.map((name, place) => [name, SCROLLBACK_REQUEST_VALUES[Math.floor(code / SCROLLBACK_REQUEST_VALUES.length ** place) % SCROLLBACK_REQUEST_VALUES.length] ?? 0])) as Record<(typeof REQUEST_NAMES)[number], number>;
+          const allocation = allocate(height, { ...requests, panel });
+          const modelled = allocateWith(numberOps, height, requests, panel);
+          if (ALLOCATION_REGIONS.some((region) => allocation[region] !== modelled[region])) differing.push(`allocate(${height}, ${JSON.stringify({ ...requests, panel })})`);
+        }
+      }
+    }
+    expect(differing.slice(0, 5)).toEqual([]);
+  });
+
+  it('cuts the live rows as the model of screen-live does, at every total in 0..40, budget in 1..40 and marker rows in 1..12', () => {
+    const differing: string[] = [];
+    for (let total = 0; total <= 40; total += 1) {
+      for (let budget = 1; budget <= 40; budget += 1) {
+        for (let markerRows = 1; markerRows <= 12; markerRows += 1) {
+          const cut = cutLive(total, budget, markerRows);
+          const modelled = cutLiveWith(numberOps, NUMBER_CHOICE, total, budget, markerRows);
+          if (cut.first !== modelled.first || cut.earlier !== modelled.earlier) differing.push(`cutLive(${total}, ${budget}, ${markerRows}) = ${JSON.stringify(cut)}, the model ${JSON.stringify(modelled)}`);
+        }
+      }
+    }
+    expect(differing.slice(0, 5)).toEqual([]);
+  });
+
+  it('hands out the rows of an entry as the model of screen-live does, at every final in 0..30, offset in 0..35 and room in 0..35 or Number.POSITIVE_INFINITY', () => {
+    const differing: string[] = [];
+    for (let final = 0; final <= 30; final += 1) {
+      for (let offset = 0; offset <= 35; offset += 1) {
+        for (const room of [...Array.from({ length: 36 }, (_, value) => value), Number.POSITIVE_INFINITY]) {
+          const handed = handOut(final, offset, room);
+          const modelled = handOutWith(numberOps, final, offset, room === Number.POSITIVE_INFINITY ? 'unlimited' : room);
+          if (handed.from !== modelled.from || handed.to !== modelled.to) differing.push(`handOut(${final}, ${offset}, ${room}) = ${JSON.stringify(handed)}, the model ${JSON.stringify(modelled)}`);
+        }
+      }
+    }
+    expect(differing.slice(0, 5)).toEqual([]);
+  });
+
+  it('counts the final rows of an open answer as the model of screen-live does, at every committed rows and code-block rows in 0..60', () => {
+    const differing: string[] = [];
+    for (let parsedRows = 0; parsedRows <= 60; parsedRows += 1) {
+      for (let codeRows = 0; codeRows <= 60; codeRows += 1) if (finalRowsOf(parsedRows, codeRows) !== finalRowsOfWith(numberOps, parsedRows, codeRows)) differing.push(`finalRowsOf(${parsedRows}, ${codeRows})`);
+    }
+    expect(differing.slice(0, 5)).toEqual([]);
+  });
+
+  it('allocates every region of scrollback mode as the model of screen-live does (scrollbackRows), at every rows from MIN_ROWS - 1 to MIN_ROWS + 5, request panel undefined, 0, 2 or 50 and panelRows undefined, 0, 2, panelRowsCap(rows - 1) or 50, and with neither panel it is allocate(rows - 1, requests)', () => {
+    expect([...REGIONS].sort()).toEqual([...ALLOCATION_REGIONS].sort());
+    const none = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0 };
+    expect(Object.keys(scrollbackRows(MIN_ROWS, { ...none, panel: undefined }, undefined)).sort()).toEqual([...REGIONS].sort());
+    const differing: string[] = [];
+    for (let rows = MIN_ROWS - 1; rows <= MIN_ROWS + 5; rows += 1) {
+      for (const requestPanel of [undefined, 0, 2, 50] as const) {
+        for (const panelRows of [undefined, 0, 2, panelRowsCap(rows - 1), 50]) {
+          for (let code = 0; code < PANEL_CHOICE_REQUEST_VALUES.length ** REQUEST_NAMES.length; code += 1) {
+            const requests = Object.fromEntries(REQUEST_NAMES.map((name, place) => [name, PANEL_CHOICE_REQUEST_VALUES[Math.floor(code / PANEL_CHOICE_REQUEST_VALUES.length ** place) % PANEL_CHOICE_REQUEST_VALUES.length] ?? 0])) as Record<(typeof REQUEST_NAMES)[number], number>;
+            const allocation = scrollbackRows(rows, { ...requests, panel: requestPanel }, panelRows);
+            const modelled = scrollbackRowsWith(numberOps, rows, requests, requestPanel, panelRows);
+            if (ALLOCATION_REGIONS.some((region) => allocation[region] !== modelled[region])) differing.push(`scrollbackRows(${rows}, ${JSON.stringify({ ...requests, panel: requestPanel })}, ${panelRows})`);
+            if (requestPanel === undefined && panelRows === undefined) {
+              const plain = allocate(rows - 1, { ...requests, panel: undefined });
+              if (ALLOCATION_REGIONS.some((region) => allocation[region] !== plain[region])) differing.push(`scrollbackRows(${rows}, ${JSON.stringify(requests)}, undefined) is not allocate(${rows - 1}, requests)`);
+            }
+          }
+        }
+      }
+    }
+    expect(differing.slice(0, 5)).toEqual([]);
   });
 
   it('rounds the context percent as footer-percent states: 0 exactly when tokens x 200 < window, 0 for 0 tokens, monotone in tokens', () => {

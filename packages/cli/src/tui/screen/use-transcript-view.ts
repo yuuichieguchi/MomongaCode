@@ -64,8 +64,13 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const { timers } = host;
   const cache = useMemo(
-    () => createRowCache(rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, ...(bannerFigure === undefined ? {} : { bannerFigure }) }), { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw }),
-    [keys, screenReader, reducedMotion, bannerFigure, timers, store],
+    () =>
+      createRowCache(
+        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, ...(bannerFigure === undefined ? {} : { bannerFigure }) }),
+        { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw },
+        { keepsFinalRows: () => terminal.state().screen === 'scrollback' },
+      ),
+    [keys, screenReader, reducedMotion, bannerFigure, timers, store, terminal],
   );
   useEffect(() => () => cache.close(), [cache]);
   const [held] = useState<Held>(() => ({ store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, toast: undefined, drag: undefined }));

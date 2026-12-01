@@ -37,6 +37,17 @@ function Region({ rows, children }: { rows: number; children: ReactNode }) {
   );
 }
 
+function Limited({ rows, children }: { rows: number; children: ReactNode }) {
+  if (rows === 0) return null;
+  return (
+    <Box maxHeight={rows} flexShrink={0} flexDirection="column" overflow="hidden">
+      <Box flexDirection="column" flexShrink={0}>
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
 function NewestRows({ children }: { children: ReactNode }) {
   return (
     <Box flexGrow={1} flexShrink={1} flexBasis={0} minHeight={VIEWPORT_ROWS} flexDirection="column" justifyContent="flex-end" overflow="hidden">
@@ -67,15 +78,15 @@ export function Screen({ view, columns, rows, allocation, regions, panel, panelF
   if (view === 'scrollback') {
     return (
       <Box flexDirection="column">
-        {regions.header}
+        <Limited rows={allocation.header}>{regions.header}</Limited>
         {regions.transcript}
-        {regions.menu}
-        {regions.waiting}
-        {regions.lines}
-        {panel ?? regions.input}
-        {regions.footer}
-        {regions.subagents}
-        {regions.suggestionHint}
+        <Limited rows={allocation.menu}>{regions.menu}</Limited>
+        <Limited rows={allocation.waiting}>{regions.waiting}</Limited>
+        <Limited rows={allocation.lines}>{regions.lines}</Limited>
+        <Limited rows={allocation.input}>{panel ?? regions.input}</Limited>
+        <Limited rows={allocation.footer}>{regions.footer}</Limited>
+        <Limited rows={allocation.subagents}>{regions.subagents}</Limited>
+        <Limited rows={allocation.suggestionHint}>{regions.suggestionHint}</Limited>
       </Box>
     );
   }

@@ -128,7 +128,7 @@ export const toolOf = (store: TranscriptStore, callId: string): ToolEntry | unde
   return found?.kind === 'tool' ? found : undefined;
 };
 
-const closeAssistant = (store: TranscriptStore): void => {
+export const closeAssistant = (store: TranscriptStore): void => {
   const open = store.open();
   if (open === undefined) return;
   store.change(open, (entry) => (entry.kind === 'assistant' && entry.open ? { ...entry, open: false } : entry));
@@ -238,7 +238,6 @@ export const withElicitationFlow = (store: TranscriptStore, flow: ElicitationFlo
 };
 
 export const appendEntry = (store: TranscriptStore, entry: Entry, key?: string): void => {
-  closeAssistant(store);
   store.append(entry, key);
 };
 
@@ -303,6 +302,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
         store.change(key, (entry) => (entry.kind === 'thought' ? { ...entry, text: entry.text + event.text } : entry));
         return;
       }
+      closeAssistant(store);
       appendEntry(store, { kind: 'thought', itemId: event.itemId, text: event.text, startedAt: event.createdAt, expanded: false, window: state.thoughtWindow }, key);
       store.update({ openThought: key, newestThought: key });
       return;
@@ -314,6 +314,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
         store.change(key, (entry) => (entry.kind === 'assistant' ? { ...entry, text: entry.text + event.text } : entry));
         return;
       }
+      closeAssistant(store);
       appendEntry(store, { kind: 'assistant', itemId: event.itemId, text: event.text, open: true }, key);
       store.setOpen(key);
       return;
@@ -323,6 +324,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       return;
     case 'tool.call':
       closeThought(store, event.createdAt);
+      closeAssistant(store);
       appendEntry(
         store,
         { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: state.callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
@@ -631,6 +633,7 @@ export const modelChosen = (store: TranscriptStore): void => {
 };
 
 export const runLeft = (store: TranscriptStore): void => {
+  closeAssistant(store);
   store.update({ phase: undefined, runningTools: [] });
 };
 

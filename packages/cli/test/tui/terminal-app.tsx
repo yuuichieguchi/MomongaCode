@@ -8,6 +8,9 @@ import { createTerminalScreen } from '@momonga/testkit/terminal-screen';
 import type { TerminalScreen } from '@momonga/testkit/terminal-screen';
 import xterm from '@xterm/headless';
 import { App } from '../../src/tui/app.tsx';
+import type { AppProps } from '../../src/tui/app.tsx';
+import { isTooSmall } from '../../src/tui/terminal/layer.ts';
+import type { ExternalEditorPort } from '../../src/tui/external-editor.ts';
 import type { TuiMovePort } from '../../src/tui/handover.ts';
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { MAX_FPS } from '../../src/tui/screen/constants.ts';
@@ -31,8 +34,17 @@ export type TerminalApp = {
   close(): void;
 };
 
+export type SetTimer = { readonly ms: number; readonly setAt: number; firedAt: number | undefined; cleared: boolean };
+
+export type WrittenState = { readonly lines: readonly string[]; readonly historyRows: number; readonly rows: number; readonly columns: number; readonly at: number };
+
+export type HeldTimers = { held(): number; release(): void };
+
 export type ModedTerminalApp = TerminalApp & {
   bytes(): string;
+  timersSet(): readonly SetTimer[];
+  holdTimers(ms: number): HeldTimers;
+  observe(listener: (state: WrittenState) => void): void;
   everyLine(): string[];
   modes(): readonly TerminalModeName[][];
   settled(): Promise<void>;
@@ -40,7 +52,7 @@ export type ModedTerminalApp = TerminalApp & {
   resize(columns: number, rows: number): Promise<void>;
 };
 
-type Ports = { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string; move?: TuiMovePort };
+type Ports = { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string; move?: TuiMovePort; externalEditor?: ExternalEditorPort; adoption?: AppProps['adoption'] };
 
 export type Lent ={ writtenWhileLent(): string; giveBack(): Promise<void> };
 
@@ -54,7 +66,7 @@ const sequenceOf = (name: TerminalModeName, side: 'enter' | 'leave'): string => 
 
 const SCROLLBACK_LINES = 1000;
 
-type ResizableScreen = TerminalScreen & { resize(columns: number, rows: number): void };
+type ResizableScreen = TerminalScreen & { resize(columns: number, rows: number): void; historyRows(): number; size(): { rows: number; columns: number } };
 
 const resizableScreen = ({ columns, rows }: { readonly columns: number; readonly rows: number }): ResizableScreen => {
   const terminal = new xterm.Terminal({ cols: columns, rows, allowProposedApi: true, scrollback: SCROLLBACK_LINES, convertEol: true });
@@ -80,6 +92,8 @@ const resizableScreen = ({ columns, rows }: { readonly columns: number; readonly
       terminal.onData(listener);
     },
     dispose: () => terminal.dispose(),
+    historyRows: () => terminal.buffer.active.baseY,
+    size: () => ({ rows: shownRows, columns: shownColumns }),
     resize: (nextColumns, nextRows) => {
       terminal.resize(nextColumns, nextRows);
       shownRows = nextRows;
@@ -95,11 +109,46 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
   let inkStdout: InkStdout | undefined;
   let pending: Promise<void> = Promise.resolve();
   let bytes = '';
+  const observers: ((state: WrittenState) => void)[] = [];
   const toTerminal = (text: string): void => {
     bytes += text;
+    const at = bytes.length;
     ports?.onWrite?.(text);
-    pending = pending.then(() => shown.write(text));
+    pending = pending
+      .then(() => shown.write(text))
+      .then(() => {
+        if (observers.length === 0) return;
+        const state: WrittenState = { lines: shown.everyLine(), historyRows: shown.historyRows(), ...shown.size(), at };
+        for (const observer of observers) observer(state);
+      });
   };
+  const timersSet: SetTimer[] = [];
+  const holds = new Map<number, { runs: (() => void)[]; released: boolean }>();
+  const recording = {
+    ...systemTiming,
+    setTimeout: (run: () => void, ms: number): unknown => {
+      const record: SetTimer = { ms, setAt: bytes.length, firedAt: undefined, cleared: false };
+      timersSet.push(record);
+      const fire = (): void => {
+        if (record.cleared) return;
+        record.firedAt = bytes.length;
+        run();
+      };
+      const handle = systemTiming.setTimeout(() => {
+        const hold = holds.get(ms);
+        if (hold === undefined || hold.released) fire();
+        else hold.runs.push(fire);
+      }, ms);
+      recordOf.set(handle, record);
+      return handle;
+    },
+    clearTimeout: (handle: unknown): void => {
+      const record = recordOf.get(handle);
+      if (record !== undefined) record.cleared = true;
+      systemTiming.clearTimeout(handle);
+    },
+  };
+  const recordOf = new Map<unknown, SetTimer>();
   const terminal = fakeScreenTerminal(size);
   const history: TerminalModeName[][] = [];
   terminal.subscribe(() => void history.push([...terminal.state().enabled]));
@@ -125,9 +174,22 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
   };
   if (size.screen === 'fullscreen') terminal.enable('alt-screen');
   let suspendInk: (() => Promise<InkSuspension>) | undefined;
-  const app = await startWith(size, options, ports, { shown, terminal, toTerminal, pendingNow: () => pending, maxFps: MAX_FPS, onInk: (suspend) => void (suspendInk = suspend), onStdout: (stdout) => void (inkStdout = stdout) });
+  const app = await startWith(size, options, ports, { shown, terminal, toTerminal, pendingNow: () => pending, maxFps: MAX_FPS, timers: recording, onInk: (suspend) => void (suspendInk = suspend), onStdout: (stdout) => void (inkStdout = stdout) });
   return {
     ...app,
+    timersSet: () => timersSet,
+    holdTimers: (ms) => {
+      const hold = { runs: [] as (() => void)[], released: false };
+      holds.set(ms, hold);
+      return {
+        held: () => hold.runs.length,
+        release: () => {
+          hold.released = true;
+          for (const run of hold.runs.splice(0)) run();
+        },
+      };
+    },
+    observe: (listener) => void observers.push(listener),
     resize: async (columns, rows) => {
       if (inkStdout === undefined) throw new Error('the harness reached no stdout of Ink');
       await pending;
@@ -135,6 +197,7 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
       inkStdout.columns = columns;
       inkStdout.rows = rows;
       terminal.resize(columns, rows);
+      if (terminal.state().tooSmall !== isTooSmall({ columns, rows })) terminal.shrink(isTooSmall({ columns, rows }));
       inkStdout.emit('resize');
     },
     lend: (foreign) => {
@@ -176,7 +239,7 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
 
 const QUIET_POLLS = 5;
 
-type Wiring = { shown: TerminalScreen; terminal: ReturnType<typeof fakeScreenTerminal>; toTerminal(text: string): void; pendingNow(): Promise<void>; maxFps?: number; onInk?: (suspend: () => Promise<InkSuspension>) => void; onStdout?: (stdout: InkStdout) => void };
+type Wiring = { shown: TerminalScreen; terminal: ReturnType<typeof fakeScreenTerminal>; toTerminal(text: string): void; pendingNow(): Promise<void>; maxFps?: number; timers?: typeof systemTiming; onInk?: (suspend: () => Promise<InkSuspension>) => void; onStdout?: (stdout: InkStdout) => void };
 
 export const startOnTerminal = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports?: { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string }): Promise<TerminalApp> => {
   const shown = createTerminalScreen(size);
@@ -191,7 +254,7 @@ export const startOnTerminal = async (size: { columns: number; rows: number }, o
   });
 };
 
-const startWith = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports: Ports | undefined, { shown, terminal, toTerminal, pendingNow, maxFps, onInk, onStdout }: Wiring): Promise<TerminalApp> => {
+const startWith = async (size: { columns: number; rows: number }, options: FakeBackendOptions, ports: Ports | undefined, { shown, terminal, toTerminal, pendingNow, maxFps, timers, onInk, onStdout }: Wiring): Promise<TerminalApp> => {
   const stdout = Object.assign(new EventEmitter(), {
     isTTY: true,
     columns: size.columns,
@@ -206,15 +269,19 @@ const startWith = async (size: { columns: number; rows: number }, options: FakeB
   onStdout?.(stdout);
   const stdin = Object.assign(new EventEmitter(), { isTTY: false, setEncoding: () => undefined, setRawMode: () => undefined, ref: () => undefined, unref: () => undefined, read: () => null, resume: () => undefined, pause: () => undefined });
   const backend = fakeBackend(options);
-  const app = <App backend={backend} terminal={terminal} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} startup={{ version: '1.2.3', home: options.settingsPlace?.home ?? '/home/none' }} onExit={() => undefined} {...(ports?.shell === undefined ? {} : { shell: ports.shell })} {...(ports?.tuiSettings === undefined ? {} : { tuiSettings: ports.tuiSettings })} {...(ports?.move === undefined ? {} : { move: ports.move })} />;
+  const app = <App backend={backend} terminal={terminal} initialMode={undefined} now={Date.now} timers={settleAtOnce(timers ?? systemTiming)} startup={{ version: '1.2.3', home: options.settingsPlace?.home ?? '/home/none' }} onExit={() => undefined} {...(ports?.shell === undefined ? {} : { shell: ports.shell })} {...(ports?.tuiSettings === undefined ? {} : { tuiSettings: ports.tuiSettings })} {...(ports?.move === undefined ? {} : { move: ports.move })} {...(ports?.externalEditor === undefined ? {} : { externalEditor: ports.externalEditor })} {...(ports?.adoption === undefined ? {} : { adoption: ports.adoption })} />;
   const instance = render(onInk === undefined ? app : <InkReach onInk={onInk}>{app}</InkReach>, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, exitOnCtrlC: false, patchConsole: false, incrementalRendering: true, ...(maxFps === undefined ? {} : { maxFps }), onRender: () => terminal.framed() });
   const parser = createInputParser();
   const screen = (): string[] => shown.text();
   const until = async (holds: (lines: string[]) => boolean, description: string): Promise<string[]> => {
-    await pollUntil(async () => {
-      await pendingNow();
-      return holds(screen());
-    }, { description, boundMs: SHOWN_BOUND_MS });
+    try {
+      await pollUntil(async () => {
+        await pendingNow();
+        return holds(screen());
+      }, { description, boundMs: SHOWN_BOUND_MS });
+    } catch (error) {
+      throw new Error(`${description}: not shown; the screen shows:\n${screen().join('\n')}`, { cause: error });
+    }
     return screen();
   };
   await until((lines) => lines.some((line) => line.includes(ports?.ready ?? 'mode: manual')), 'the app is ready');

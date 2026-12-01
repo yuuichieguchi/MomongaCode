@@ -1,6 +1,6 @@
 import { askTrustItems } from './project-items.ts';
 import { askProjectCheck } from './project-check.ts';
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
@@ -59,7 +59,7 @@ import type { FooterModel } from './screen/footer.tsx';
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 import { formatTokens } from '../format-tokens.ts';
-import { HistoryView } from './screen/history-view.tsx';
+import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
 import { CHAT_MARK, InputBox, ghostCells, inputContentRows, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, textColumns } from './screen/input-box.tsx';
 import { applyEarlyInput } from './screen/early-input.ts';
@@ -67,7 +67,7 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, naturalRows, panelRowsCap, regionAt } from './screen/layout.ts';
+import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
@@ -84,7 +84,7 @@ import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx'
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
 import { useSettingsScreen } from './settings/use-settings-screen.tsx';
 import type { KeptInput } from './settings/use-settings-screen.tsx';
-import { toolViewShown, useToolView, useToolViewOpening } from './screen/tool-view.ts';
+import { toolViewShown, toolViewWindow, useToolView, useToolViewOpening } from './screen/tool-view.ts';
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
@@ -94,7 +94,7 @@ import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
 import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
 import { extractSelection } from './screen/selection.ts';
-import { COPY_MAX_BYTES } from './screen/constants.ts';
+import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
 
 const READING_CLIPBOARD = 'reading the clipboard';
@@ -205,6 +205,10 @@ const sizeChanged = (now: Size, painted: Size | undefined): boolean => painted =
 
 const paintDue = (shown: boolean, screen: ScreenMode, size: Size, altScreenHeld: boolean, painted: Size | undefined): boolean =>
   (screen === 'scrollback' && shown) !== altScreenHeld || (shown && sizeChanged(size, painted));
+
+const reprintDue = (screen: ScreenMode, size: Size, printed: Size | undefined, outdated: () => boolean): boolean => screen === 'scrollback' && (sizeChanged(size, printed) || outdated());
+
+type ReprintWait = 'none' | 'waiting' | 'over';
 
 export const exitHint = (key: string): string => `Press ${key} again to exit`;
 
@@ -366,6 +370,15 @@ export function App(props: AppProps) {
   const feedRef = useRef(feed);
   const shownFeedRef = useRef<HistoryFeed>(feed);
   const sourceRef = useRef<ViewSource | undefined>(undefined);
+  const shownSourceRef = useRef<ViewSource | undefined>(undefined);
+  const printedAt = useRef<Size | undefined>(adoption?.record.size ?? terminal.state().size);
+  const reprintWait = useRef<ReprintWait>('none');
+  const [, reprintWaitEnded] = useReducer((count: number) => count + 1, 0);
+  const renderedReprint = useRef(false);
+  const reprintWantedIn = (state: { screen: ScreenMode; size: Size }): boolean => {
+    const source = shownSourceRef.current;
+    return reprintDue(state.screen, state.size, printedAt.current, () => source !== undefined && shownFeedRef.current.outdated(source));
+  };
   const [erased, setErased] = useState(false);
   const phaseRef = useRef<Phase['kind']>('starting');
   const modelReadSeq = useRef(0);
@@ -433,7 +446,10 @@ export function App(props: AppProps) {
       if (openedSession.current === undefined || phaseRef.current !== 'ready' || now.overlay || now.holdsScreen()) return false;
       if (readingRef.current || switchingRef.current || shellRunning.current || now.tasks.count() > 0) return false;
       if ((state.approval !== undefined && own === 'live') || state.elicitation !== undefined) return false;
-      return now.terminal.state().screen === 'fullscreen' || sourceRef.current === undefined || !feedRef.current.pending(sourceRef.current, store.settledAt);
+      const terminalNow = now.terminal.state();
+      if (terminalNow.screen === 'fullscreen') return true;
+      if (!feedRef.current.unbroken() || reprintWantedIn(terminalNow)) return false;
+      return sourceRef.current === undefined || !feedRef.current.pending(sourceRef.current, store.settledAt);
     };
     const surface: TuiSurface = {
       session: () => openedSession.current?.id,
@@ -493,6 +509,7 @@ export function App(props: AppProps) {
   };
 
   const renewHistory = (): void => {
+    printedAt.current = terminal.state().size;
     const fresh = createHistoryFeed();
     feedRef.current = fresh;
     setFeed(fresh);
@@ -2508,10 +2525,7 @@ export function App(props: AppProps) {
     const shown = settings.shown();
     const wantsAltScreen = now.screen === 'scrollback' && shown;
     if (wantsAltScreen && !altScreenHeld.current) terminal.enable('alt-screen');
-    if (!wantsAltScreen && altScreenHeld.current && now.screen === 'scrollback') {
-      shownFeedRef.current.catchUp();
-      terminal.disable('alt-screen');
-    }
+    if (!wantsAltScreen && altScreenHeld.current && now.screen === 'scrollback') terminal.disable('alt-screen');
     if (terminal.state().enabled.includes('alt-screen')) stdout.write(EMPTY_SCREEN);
     altScreenHeld.current = wantsAltScreen;
     setAltScreenShown(wantsAltScreen);
@@ -2520,6 +2534,22 @@ export function App(props: AppProps) {
 
   const paintIfDue = useEffectEvent((): void => {
     if (paintIsDue()) suspendTerminal(paintSettings).catch(reportError);
+  });
+
+  const reprintIsDue = (): boolean => {
+    const now = terminal.state();
+    return reprintWait.current === 'over' && !now.tooSmall && !settings.shown() && !altScreenHeld.current && reprintWantedIn(now);
+  };
+
+  const reprint = (): void => {
+    if (!reprintIsDue()) return;
+    reprintWait.current = 'none';
+    stdout.write(CLEAR_SCREEN_AND_HISTORY);
+    renewHistory();
+  };
+
+  const reprintIfDue = useEffectEvent((): void => {
+    if (reprintIsDue()) suspendTerminal(reprint).catch(reportError);
   });
 
   const arrive = useEffectEvent((): void => {
@@ -2612,9 +2642,13 @@ export function App(props: AppProps) {
     panel: shownPanel?.rows,
   };
   const allocation = allocate(rows, rowRequests);
+  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(rows - 1), border: false };
+  const slotToolView = fullscreen || panel !== undefined ? undefined : toolViewWindow(toolViewOpening, viewedLive, slotFrame, switching);
+  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(rows - 1) : slotToolView?.rows;
+  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(rows, rowRequests, slotRows);
   const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(rows));
   const settingsAllocation: RowAllocation = { header: 0, viewport: rows - settingsPanelRows, menu: 0, waiting: 0, lines: 0, input: settingsPanelRows, footer: 0, subagents: 0, suggestionHint: 0 };
-  const listFacts = { ...listBase, rows: fullscreen ? allocation.subagents : rowRequests.subagents };
+  const listFacts = { ...listBase, rows: regionAllocation.subagents };
   const listTargets = agentListDrawn(transcript.subagents, shownAgent?.runId) ? viewTargetsOf(transcript.subagents) : [];
   const listRowsKey = listTargets.map((target) => (target.kind === 'main' ? 'main' : target.runId)).join(' ');
   if (listSeen.current.rows !== listRowsKey) listSeen.current = { rows: listRowsKey, drawn: false };
@@ -2623,11 +2657,6 @@ export function App(props: AppProps) {
   const agentFeed = useMemo(() => createHistoryFeed(), [shownAgent, historyGeneration]);
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   shownFeedRef.current = shownFeed;
-  const handedFeed: HistoryFeed = {
-    ...shownFeed,
-    pending: (source, settled) => !settings.shown() && !altScreenHeld.current && shownFeed.pending(source, settled),
-    next: (source, settled) => (!settings.shown() && !altScreenHeld.current ? shownFeed.next(source, settled) : []),
-  };
   const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
   const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
@@ -2637,7 +2666,7 @@ export function App(props: AppProps) {
     syncBanner();
   }, [sessionModel, sessionEffort, entriesVersion, notices, unconnected, beforeConversation, modelsUnread, displays, modelReading]);
   const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && figureFits && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth), timers);
-  const busyHintRows = busyHintRow === undefined || (fullscreen && allocation.footer < 2) ? 0 : 1;
+  const busyHintRows = busyHintRow === undefined || regionAllocation.footer < 2 ? 0 : 1;
   const view = useTranscriptView({
     store: viewed,
     terminal,
@@ -2661,6 +2690,35 @@ export function App(props: AppProps) {
     timers,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
+  shownSourceRef.current = view.source;
+  const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
+  const reprintBlank = reprintWanted && !settingsShown;
+  const handsOut = (): boolean => !settings.shown() && !altScreenHeld.current && !reprintWanted;
+  const handedFeed: HistoryFeed = {
+    ...shownFeed,
+    pending: (source, settled) => handsOut() && shownFeed.pending(source, settled),
+    plan: (source, settled) => (handsOut() ? shownFeed.plan(source, settled) : []),
+    next: (source, settled, within) => (handsOut() ? shownFeed.next(source, settled, within) : []),
+  };
+  useEffect(
+    () =>
+      terminal.subscribe(() => {
+        if (sizeChanged(terminal.state().size, printedAt.current)) printedAt.current = undefined;
+      }),
+    [terminal],
+  );
+  useEffect(() => {
+    if (!reprintWanted || reprintWait.current !== 'none') return undefined;
+    reprintWait.current = 'waiting';
+    const wait = timers.setTimeout(() => {
+      reprintWait.current = 'over';
+      reprintWaitEnded();
+    }, SCROLLBACK_REPRINT_WAIT_MS);
+    return () => {
+      if (reprintWait.current === 'waiting') timers.clearTimeout(wait);
+      reprintWait.current = 'none';
+    };
+  }, [reprintWanted, historyGeneration, timers]);
   const pointerAllocation = settingsShown ? settingsAllocation : followRows === undefined ? allocation : { ...allocation, viewport: followRows };
   const toolView = useToolView({
     opening: toolViewOpening,
@@ -2670,7 +2728,7 @@ export function App(props: AppProps) {
     timers,
     keys,
     a11y,
-    frame: { width: transcriptWidth, rows: fullscreen ? allocation.viewport : panelRowsCap(rows), border: false },
+    frame: fullscreen ? { width: transcriptWidth, rows: allocation.viewport, border: false } : slotFrame,
     yielded: panel !== undefined || switching,
     window: fullscreen && !switching ? view.window : undefined,
     allocation,
@@ -2802,6 +2860,7 @@ export function App(props: AppProps) {
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
         settings.framed();
         if (renderedScreen.current === SWAPPING_SCREEN) queueMicrotask(() => paintIfDue());
+        if (renderedReprint.current) queueMicrotask(() => reprintIfDue());
       }),
     };
   }
@@ -2896,13 +2955,14 @@ export function App(props: AppProps) {
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = swappingScreens ? SWAPPING_SCREEN : screenNow();
+  renderedReprint.current = reprintBlank;
   return (
     <TailPoseContext value={tailPose}>
       <Screen
-        view={switching || erased || swappingScreens || terminalState.tooSmall ? 'blank' : terminalState.screen}
+        view={switching || erased || swappingScreens || reprintBlank || terminalState.tooSmall ? 'blank' : terminalState.screen}
         columns={columns}
         rows={rows}
-        allocation={allocation}
+        allocation={regionAllocation}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
         settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
@@ -2920,9 +2980,9 @@ export function App(props: AppProps) {
           ) : fullscreen ? (
             <TranscriptView window={view.window} height={panel === undefined ? allocation.viewport : followRows ?? drawnTranscriptRows(transcriptAllocation.viewport, view.window.rows.length)} width={transcriptWidth} entries={viewed.count()} following={view.position.following} selection={view.selection} hovered={shownHover?.place === 'viewport' ? shownHover : undefined} />
           ) : (
-            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} timers={timers} columns={transcriptWidth} />
+            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
-          menu: !menuShown ? null : invitationText.length > 0 ? <InvitationLine rows={fullscreen ? invitationText.slice(0, allocation.menu) : invitationText} /> : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(fullscreen ? allocation.menu : slashMenu.rows),
+          menu: !menuShown ? null : invitationText.length > 0 ? <InvitationLine rows={invitationText.slice(0, regionAllocation.menu)} /> : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(regionAllocation.menu),
           waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
           lines: inputShown ? (
             <>
@@ -2938,10 +2998,10 @@ export function App(props: AppProps) {
               {keptDraft}
             </Text>
           ),
-          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} inactiveHint={inspectorInputHint} ghost={ghost} /> : null,
+          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={inputContentRows(regionAllocation.input)} top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length })} inactiveHint={inspectorInputHint} ghost={ghost} /> : null,
           footer: (
             <>
-              <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={fullscreen ? allocation.footer - busyHintRows : 2} keys={keys} />
+              <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={regionAllocation.footer - busyHintRows} keys={keys} />
               {busyHintRow === undefined || busyHintRows === 0 ? null : (
                 <Text dimColor wrap="truncate">
                   {busyHintRow}

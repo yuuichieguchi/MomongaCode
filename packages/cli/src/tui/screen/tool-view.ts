@@ -1,6 +1,6 @@
 import { createElement, useEffect, useEffectEvent, useReducer, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { DetailView, detailCapacity } from '../select.tsx';
+import { DetailView, detailCapacity, detailPanelRows } from '../select.tsx';
 import type { SelectFrame, TextRow } from '../select.tsx';
 import type { KeyContext, KeyTable } from '../keys/table.ts';
 import type { KeyEvent, TerminalEvent } from '../terminal/events.ts';
@@ -212,6 +212,26 @@ export const toolViewShown = (opening: ToolViewOpening, store: TranscriptStore, 
   return shown.width === width || toolOf(store, shown.callId) !== undefined;
 };
 
+const shownOpened = (opening: ToolViewOpening, store: TranscriptStore, frame: SelectFrame, yielded: boolean): Opened | undefined => {
+  const shown = opening.current;
+  if (shown === undefined || yielded) return undefined;
+  if (shown.width === frame.width) return shown;
+  if (toolOf(store, shown.callId) === undefined) return undefined;
+  const rewrapped: Opened = { ...shown, width: frame.width, pager: createPager(shown.lines(), frame.width), top: 0 };
+  rewrapped.pager.fill(detailCapacity(frame) + 1);
+  opening.current = rewrapped;
+  return rewrapped;
+};
+
+export type ToolViewWindow = { readonly text: readonly TextRow[]; readonly rows: number };
+
+export const toolViewWindow = (opening: ToolViewOpening, store: TranscriptStore, frame: SelectFrame, yielded: boolean): ToolViewWindow | undefined => {
+  const opened = shownOpened(opening, store, frame, yielded);
+  if (opened === undefined) return undefined;
+  const text = opened.pager.rows.slice(opened.top, opened.top + detailCapacity(frame)).map(textRowOf);
+  return { text, rows: detailPanelRows(text, frame, 0) };
+};
+
 const toolAt = (store: TranscriptStore, index: number): ToolEntry | undefined => {
   const { entry } = store.at(index);
   return entry.kind === 'tool' ? entry : undefined;
@@ -264,17 +284,7 @@ export const useToolView = (host: ToolViewHost): ToolView => {
     redraw();
   };
 
-  const current = (): Opened | undefined => {
-    const shown = opened.current;
-    if (shown === undefined || host.yielded) return undefined;
-    if (shown.width === host.frame.width) return shown;
-    const entry = toolOf(store, shown.callId);
-    if (entry === undefined) return undefined;
-    const rewrapped: Opened = { ...shown, width: host.frame.width, pager: createPager(shown.lines(), host.frame.width), top: 0 };
-    rewrapped.pager.fill(capacity() + 1);
-    opened.current = rewrapped;
-    return rewrapped;
-  };
+  const current = (): Opened | undefined => shownOpened(opened, store, host.frame, host.yielded);
 
   const toEnd = async (target: Opened): Promise<void> => {
     while (!target.pager.complete()) {
@@ -344,10 +354,10 @@ export const useToolView = (host: ToolViewHost): ToolView => {
 
   useEffect(() => terminal.input.claim('tool-view', (event) => onEvent(event)), [terminal]);
 
-  const shown = current();
+  const drawn = toolViewWindow(opened, store, host.frame, host.yielded);
   return {
-    shown: shown !== undefined,
-    view: shown === undefined ? null : createElement(DetailView, { text: shown.pager.rows.slice(shown.top, shown.top + capacity()).map(textRowOf), frame: host.frame, top: 0, keys: host.keys }),
+    shown: drawn !== undefined,
+    view: drawn === undefined ? null : createElement(DetailView, { text: drawn.text, frame: host.frame, top: 0, keys: host.keys }),
     showNewest,
     key,
     expandsAt: (screenRow) => expandAt(screenRow) !== undefined,
