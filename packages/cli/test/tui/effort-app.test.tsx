@@ -13,6 +13,7 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 const SIZE = { columns: 100, rows: 30 };
 const DECLARED: FakeBackendOptions['reasoning'] = { [SCRIPTED_MODEL]: { control: 'reasoning_effort', lowest: 'low' } };
 const shows = (text: string) => (lines: string[]): boolean => lines.some((line) => line.includes(text));
+const infoRowShows = (text: string) => (lines: string[]): boolean => lines.some((line) => line.startsWith('│ mode: ') && line.includes(`${text} ↑`));
 
 const OTHER = 'scripted/other-model';
 const REASONING = { control: 'reasoning_effort', lowest: 'low' } as const;
@@ -255,7 +256,7 @@ describe('the footer names the model and its effort', () => {
     const place = freshPlace();
     settingsWith(place, {});
     const app = await opened({ reasoning: DECLARED }, place);
-    await app.type('', shows('context: 0% · scripted-model (effort: medium)'), 'the footer names the effort');
+    await app.type('', infoRowShows('scripted-model (effort: medium)'), 'the info row names the effort');
     await app.type(`/effort high --session${KEYS.enter}`, shows('scripted-model (effort: high)'), 'the footer follows');
     app.close();
   });

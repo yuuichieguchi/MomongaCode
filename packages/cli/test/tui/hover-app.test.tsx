@@ -102,7 +102,7 @@ describe('the chosen row of the slash menu when it opens again', () => {
     expect(slashMatches('/model', [{ name: 'models' }, { name: 'model' }] as unknown as SlashCommand[])?.map((command) => command.name)).toEqual(['model', 'models']);
   });
 
-  const chosenLine = (lines: string[]): string => lines.find((line) => line.startsWith('› /')) ?? '';
+  const chosenLine = (lines: string[]): string => lines.map((line) => line.replace(/^│ /, '')).find((line) => line.startsWith('› /')) ?? '';
 
   it('is the exact match after the choice was moved down for the same text, the draft emptied and the text typed again', async () => {
     const place = freshPlace();

@@ -23,15 +23,17 @@ import type { OutputTail } from './output-tail.ts';
 import type { TranscriptStore } from './store.ts';
 import { every } from './timers.ts';
 import type { ScreenTimers } from './timers.ts';
+import type { FillName } from './theme.ts';
 import { styleOf } from './tokens.ts';
+import type { StyleToken } from './tokens.ts';
 import type { ViewWindow } from './viewport.ts';
-import { displayWidth, inertText, segmentsOf, wrapLine } from './wrap.ts';
-import type { Row } from './wrap.ts';
+import { behindGutter, cutToWidth, displayWidth, inertText, wrapLine } from './wrap.ts';
+import type { Row, RowFill } from './wrap.ts';
 
 export const VIEWER_UNIT_BYTES = MARKDOWN_UNIT_BYTES;
 export const TOOL_TICK_MS = 1000;
 
-export type RowFacts = { readonly keys: KeyTable; readonly a11y: A11y; readonly bannerFigure?: boolean };
+export type RowFacts = { readonly keys: KeyTable; readonly a11y: A11y; readonly bannerFigure?: boolean; readonly filled?: boolean };
 
 const VIEWER_CONTEXTS: readonly KeyContext[] = ['viewer'];
 const CHAT_CONTEXTS: readonly KeyContext[] = ['chat'];
@@ -42,18 +44,6 @@ export const expandRowText = (hidden: number, keys: KeyTable): string => {
 };
 
 const inertLine = (line: string): string => inertText(line.endsWith('\r') ? line.slice(0, -1) : line);
-
-const cutToWidth = (text: string, width: number): string => {
-  if (displayWidth(text) <= width) return text;
-  let used = 0;
-  let end = 0;
-  for (const { index, width: cells, segment } of segmentsOf(text)) {
-    if (used + cells > width - 1) break;
-    used += cells;
-    end = index + segment.length;
-  }
-  return `${text.slice(0, end)}${ELLIPSIS}`;
-};
 
 const cutRow = (line: ViewLine, width: number): Row => {
   const text = cutToWidth(`${line.prefix}${inertLine(line.text)}`, width);
@@ -104,7 +94,30 @@ export const runningToolText = (entry: ToolEntry, a11y: A11y): string => {
 
 export const hasOutput = (entry: ToolEntry): boolean => entry.denial === undefined && (entry.diff !== undefined || entry.tail !== undefined);
 
-export const isExpandRow = (row: Row): boolean => row.prefixCols === BLOCK_INDENT.length && /^ {2}… \+\d+ lines/.test(row.text);
+const TOOL_GUTTER = '▎ ';
+
+const gutterColumnsOf = (row: Row): number => (row.fills?.[0]?.surface === 'surface.tool' ? TOOL_GUTTER.length : 0);
+
+export const isExpandRow = (row: Row): boolean => {
+  const gutter = gutterColumnsOf(row);
+  return row.prefixCols === gutter + BLOCK_INDENT.length && /^ {2}… \+\d+ lines/.test(row.text.slice(gutter));
+};
+
+const DIFF_FILLS: Readonly<Partial<Record<StyleToken, FillName>>> = { 'diff.added': 'fill.added', 'diff.removed': 'fill.removed' };
+
+const diffFillOf = (row: Row): FillName | undefined => {
+  const [span] = row.spans;
+  return span === undefined || span[0] !== 0 || span[1] !== row.text.length ? undefined : DIFF_FILLS[span[2]];
+};
+
+export const onToolSurface = (rows: readonly Row[], width: number): Row[] =>
+  rows.map((row) => {
+    const diff = diffFillOf(row);
+    const fills: RowFill[] = diff === undefined ? [{ surface: 'surface.tool', from: 0, to: width }] : [{ surface: 'surface.tool', from: 0, to: TOOL_GUTTER.length }, { surface: diff, from: TOOL_GUTTER.length, to: width }];
+    return behindGutter(row, TOOL_GUTTER, [[0, 1, 'accent']], fills);
+  });
+
+export const toolSurfaceWidth = (width: number): number => Math.max(1, width - TOOL_GUTTER.length);
 
 export function* outputViewLines(output: string): Generator<ViewLine> {
   const end = output.endsWith('\n') ? output.length - 1 : output.length;

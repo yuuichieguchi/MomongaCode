@@ -7,12 +7,18 @@ import type { Instance } from '../ink-helpers.ts';
 import { choose, startPlan, submitLine } from '../fake-plan-gateway.tsx';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
 import { SESSION } from '../fake-backend.ts';
+import { WIDE_TEST_SCREEN, columnOf } from './screen-fakes.ts';
+import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
 
 const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
 const press = (row: number, col = 6): TerminalEvent => ({ type: 'mouse', kind: 'press', button: 'left', col, row, ...plain });
 const wheel = (button: 'wheel-up' | 'wheel-down', row: number): TerminalEvent => ({ type: 'mouse', kind: 'wheel', button, col: 6, row, ...plain });
 
 const CTRL_O = '\u000f';
+
+const COLUMN_LEFT = (WIDE_TEST_SCREEN.columns - COLUMN_MAX_WIDTH) / 2;
+
+const cardRowsOf = (shown: string): string => columnOf(shown, WIDE_TEST_SCREEN.columns).map((row) => row.replace(/^│ /, '')).join('\n');
 
 const screenRowOf = (app: Instance, text: string): number => (app.lastFrame() ?? '').split('\n').findIndex((line) => line.includes(text)) + 1;
 
@@ -74,7 +80,7 @@ describe('the folder trust prompt is the selection component and only enter deci
 
   it('a press on a row decides it', async () => {
     const { app, backend, terminal } = await trusting();
-    expect(terminal.emit(press(screenRowOf(app, `2. ${NO_TRUST}`)))).toBe(true);
+    expect(terminal.emit(press(screenRowOf(app, `2. ${NO_TRUST}`), COLUMN_LEFT + 6))).toBe(true);
     await untilFrame(app, 'mode: manual');
     expect(backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
@@ -299,7 +305,7 @@ describe('the slash menu is the same rows, inline above the input', () => {
     await untilFrame(app, 'mode: manual');
     await type(app, '/mo', '> /mo');
     const shown = await untilFrame(app, '› /mode');
-    expect(shown).toMatch(/› \/mode .*\n {2}\/model \[model\] \[effort\] \[--start\] {2}/);
+    expect(cardRowsOf(shown)).toMatch(/› \/mode .*\n {2}\/model \[model\] \[effort\] \[--start\] {2}/);
     expect(shown).not.toMatch(/\/models\b/);
     app.unmount();
   });

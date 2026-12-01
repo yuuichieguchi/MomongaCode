@@ -34,6 +34,8 @@ import {
   toLast,
 } from './settings-screen-harness.tsx';
 
+const SETTINGS_TEST_COLUMNS = 120;
+
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
 const DISK_FULL = 'the disk is full';
@@ -412,7 +414,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.pause(300);
     expect(settingsOpen(driver.frameNow())).toBe(true);
     saving.release();
-    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame).trimEnd() === '> a');
+    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> a');
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });
@@ -460,7 +462,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.step('mo', (frame) => searchBoxOf(frame).startsWith('mo'));
     driver.app.stdin.write(KEYS.ctrlC);
     const closed = await driver.untilShown(chatShown);
-    expect(inputLineOf(closed).trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
     driver.app.unmount();
   });
 
@@ -604,7 +606,7 @@ describe('the chat is not drawn while the screen is open', () => {
     const open = await openSettings(driver);
     expect(open).not.toContain(CHAT_FOOTER);
     const closed = await driver.step(KEYS.escape, chatShown);
-    expect(inputLineOf(closed).trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
     expect(selectedLine(closed)).toBe('');
     driver.app.unmount();
   });
@@ -630,7 +632,7 @@ describe('a kept Enter that opens a screen gives the next kept keys to that scre
     saving.release();
     await driver.until((frame) => saving.calls() === 2 && fs.existsSync(place.userFile) && rowValueOf(frame, 'Reflection token limit') === '64 ›', 'the kept keys saved 64 and the row shows it');
     const after = driver.frameNow();
-    expect(since().some((frame) => inputLineOf(frame).trimEnd() === '> 64')).toBe(true);
+    expect(since().some((frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 64')).toBe(true);
     expect(searchBoxOf(after).trim()).toBe('Search settings…');
     expect(after).not.toContain('a whole number from 1');
     expect(isSelected('Reflection token limit')(after)).toBe(true);
@@ -655,10 +657,10 @@ describe('a kept Enter that opens a screen gives the next kept keys to that scre
     await driver.pause(300);
     expect(isSelected('Require a completion condition')(driver.frameNow())).toBe(true);
     saving.release();
-    await driver.until((frame) => screenHead(frame) === 'Verification commands / >', 'the kept Enters opened the list editor and its Add field');
+    await driver.until((frame) => screenHead(frame, SETTINGS_TEST_COLUMNS) === 'Verification commands / >', 'the kept Enters opened the list editor and its Add field');
     await driver.settled();
     const after = driver.frameNow();
-    expect(screenHead(after)).toBe('Verification commands / >');
+    expect(screenHead(after, SETTINGS_TEST_COLUMNS)).toBe('Verification commands / >');
     expect(searchBoxOf(after).trim()).toBe('Search settings…');
     expect(isSelected('Verification commands')(after)).toBe(true);
     expect(saving.calls()).toBe(1);
@@ -695,7 +697,7 @@ describe('no input is dropped while an action is under way with no other screen 
     await driver.settled();
     const after = driver.frameNow();
     expect(searchBoxOf(after).trim()).toBe('Search settings…');
-    expect(inputLineOf(after).trimEnd()).toBe('> 90');
+    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('> 90');
     expect(saving.calls()).toBe(0);
     expect(fs.existsSync(place.userFile)).toBe(false);
     saving.release();
@@ -709,7 +711,7 @@ describe('no input is dropped while an action is under way with no other screen 
     await driver.untilShown('Verification commands (user)');
     await driver.settled();
     const after = driver.frameNow();
-    expect(screenHead(after)).toBe('Verification commands (user) / › 1. Add');
+    expect(screenHead(after, SETTINGS_TEST_COLUMNS)).toBe('Verification commands (user) / › 1. Add');
     expect(isSelected('Verification commands')(after)).toBe(true);
     expect(after).not.toContain('Verification manifests (user)');
     expect(searchBoxOf(after).trim()).toBe('Search settings…');
@@ -768,8 +770,8 @@ describe('every failure of a save leaves the screen open with the old value and 
     const place = freshPlace();
     const driver = await begin(place);
     await onAdvanced(driver, 'Forget after (days)');
-    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
-    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 30');
     const timedOut = lockRanOut(place);
     const failing = failingWith(driver, timedOut);
     driver.app.stdin.write(KEYS.enter);
@@ -801,7 +803,7 @@ describe('every failure of a save leaves the screen open with the old value and 
     const after = driver.frameNow();
     expect(chatShown(after)).toBe(true);
     expect(after).not.toContain('timed out after');
-    expect(inputLineOf(after).trimEnd()).toBe('>');
+    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
     driver.app.unmount();
   });
 
@@ -833,14 +835,14 @@ describe('the rows are read again when a save made inside an opened screen ends,
     await onAdvanced(driver, 'Verification commands');
     expect(rowValueOf(driver.frameNow(), 'Verification commands')).toBe('not set ›');
     await driver.step(KEYS.enter, 'Verification commands (user)');
-    await driver.step(KEYS.enter, (frame) => screenHead(frame) === 'Verification commands / >');
-    await driver.step('npm test', (frame) => inputLineOf(frame).trimEnd() === '> npm test');
-    await driver.step(KEYS.enter, (frame) => screenHead(frame).startsWith('Verification commands (user)') && frame.includes('npm test'));
+    await driver.step(KEYS.enter, (frame) => screenHead(frame, SETTINGS_TEST_COLUMNS) === 'Verification commands / >');
+    await driver.step('npm test', (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> npm test');
+    await driver.step(KEYS.enter, (frame) => screenHead(frame, SETTINGS_TEST_COLUMNS).startsWith('Verification commands (user)') && frame.includes('npm test'));
     await driver.until(() => fs.existsSync(place.userFile) && JSON.stringify(stored(place.userFile)).includes('npm test'), 'the entry is written');
     await driver.settled();
     const after = driver.frameNow();
     expect(stored(place.userFile)).toEqual({ verification: { commands: ['npm test'] } });
-    expect(screenHead(after).startsWith('Verification commands (user)')).toBe(true);
+    expect(screenHead(after, SETTINGS_TEST_COLUMNS).startsWith('Verification commands (user)')).toBe(true);
     expect(rowValueOf(after, 'Verification commands')).toBe('npm test ›');
     driver.app.unmount();
   });
@@ -923,8 +925,8 @@ describe('a save closes the answered screen first (section 4.3, R4.2)', () => {
     const place = freshPlace();
     const driver = await begin(place);
     await onAdvanced(driver, 'Forget after (days)');
-    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
-    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 30');
     const saving = hold(driver.backend, 'editSettings');
     driver.app.stdin.write(KEYS.enter);
     await driver.until(() => saving.calls() === 1, 'the save started');
@@ -1000,8 +1002,8 @@ describe('a key pressed on the screen that is then answered acts on nothing (R4.
     const place = freshPlace();
     const driver = await begin(place);
     await onAdvanced(driver, 'Forget after (days)');
-    await driver.step(KEYS.enter, (frame) => inputLineOf(frame).trimEnd() === '> 90');
-    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame).trimEnd() === '> 30');
+    await driver.step(KEYS.enter, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 90');
+    await driver.step(`${KEYS.backspace}${KEYS.backspace}30`, (frame) => inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> 30');
     driver.oneWrite(`${KEYS.enter}${KEYS.down}`);
     await driver.untilShown((frame) => rowValueOf(frame, 'Forget after (days)') === '30 ›' && !frame.includes('a whole number from 1'));
     await driver.settled();
@@ -1092,7 +1094,7 @@ describe('an input pressed while an action is opening (R4.2 Opening row, section
     reading.release();
     await driver.untilShown(chatShown);
     await driver.settled();
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> x');
+    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('> x');
     expect(fs.readFileSync(place.userFile, 'utf8')).toBe('[]');
     driver.app.unmount();
   });
@@ -1141,9 +1143,9 @@ describe('order of inputs behind kept ones (R4.2, section 4.3 "Order")', () => {
     expect(settingsOpen(driver.frameNow())).toBe(true);
     saving.release();
     driver.app.stdin.write('c');
-    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame).trimEnd().length >= 5);
+    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd().length >= 5);
     await driver.settled();
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> abc');
+    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('> abc');
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });

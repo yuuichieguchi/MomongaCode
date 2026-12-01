@@ -263,9 +263,9 @@ describe('the rows of the list', () => {
     expect(agentListRequest({ ...base, subagents, shown: undefined, columns: 40 })).toBe(3);
     expect(agentListRequest({ ...base, subagents: [], shown: 'child-1', columns: 100 })).toBe(1);
     expect(agentListRequest({ ...base, subagents: [], shown: undefined, columns: 100 })).toBe(0);
-    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: agentListRequest({ ...base, subagents, shown: undefined, columns: 100 }), footerSecond: 1, suggestionHint: 0, lines: 0, panel: undefined };
-    expect(allocate(40, requests)).toMatchObject({ subagents: 4, footer: 2, input: 3, viewport: 30 });
-    expect(allocate(24, requests)).toMatchObject({ subagents: 4, footer: 2, input: 3, viewport: 14 });
+    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: agentListRequest({ ...base, subagents, shown: undefined, columns: 100 }), footerSecond: 1, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
+    expect(allocate(40, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 2, bottom: 1, viewport: 29 });
+    expect(allocate(24, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 2, bottom: 1, viewport: 13 });
   });
 
   it('lists the new actions in the key table', () => {

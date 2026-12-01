@@ -67,7 +67,7 @@ const prepare = async (options: { script: FakeScriptedReply[]; routes?: FakeRout
 const openTui = async (home: E2eHome): Promise<PtySession> => {
   const pty = await spawnPty(home, [], {}, { fakes: true });
   await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: 'mode: manual', in: 'footer' });
+  await pty.waitFor({ shows: 'mode: manual', in: 'input' });
   return pty;
 };
 

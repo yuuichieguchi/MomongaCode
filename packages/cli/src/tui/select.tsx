@@ -1,10 +1,12 @@
 import { Box, Text } from 'ink';
+import { useContext } from 'react';
 import type { ReactNode } from 'react';
 import { escapeTerminalBlock, escapeTerminalLine } from '@momonga/protocol';
 import type { ActionId, KeyContext, KeyTable } from './keys/table.ts';
 import { currentA11y } from './screen/a11y.ts';
 import type { KeyEvent } from './terminal/events.ts';
-import { styleOf as styleOfTokens } from './screen/theme.ts';
+import { OnSurface } from './screen/on-surface.ts';
+import { selectionOver, styleOf as styleOfTokens } from './screen/theme.ts';
 import type { StyleToken } from './screen/theme.ts';
 import { displayWidth, segmentsOf, withoutTabs, wrapLine } from './screen/wrap.ts';
 
@@ -437,7 +439,8 @@ function Panel({ border, children }: { border: boolean; children: ReactNode }) {
 
 export function ChoiceRow({ selected, label, number, place = NO_PLACE, disabled, value, kept, description, width }: { selected: boolean; label: string; number?: number; place?: RowPlace; disabled?: boolean; value?: string; kept?: string; description?: string; width?: number }) {
   const { screenReader } = currentA11y();
-  const style = selected && !screenReader ? styleOfTokens(['choice.selected']) : {};
+  const surface = useContext(OnSurface);
+  const style = selected && !screenReader ? selectionOver(surface) : {};
   const prefix = choicePrefix(selected, screenReader);
   const room = width ?? Number.POSITIVE_INFINITY;
   const lines = choiceLines(partsOf({ label, ...(value === undefined ? {} : { value }), ...(kept === undefined ? {} : { kept }), ...(disabled === true ? { disabled } : {}) }, number, place), prefix, room, selected);

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { columnOf } from './screen-fakes.ts';
+import { startOnModedTerminal } from './terminal-app.tsx';
+import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import { systemTiming } from '@momonga/foundation';
 import { App, exitHint, taskRunningHint } from '../../src/tui/app.tsx';
 import type { AppProps } from '../../src/tui/app.tsx';
@@ -10,7 +13,7 @@ import { createKeyTable, DEFAULT_KEY_TABLE, KEYS, newlineKeyHint } from '../../s
 import type { ActionId, KeyTable } from '../../src/tui/keys/table.ts';
 import { textHint, waitingHint } from '../../src/tui/picker.tsx';
 import { attachmentLine } from '../../src/tui/screen/attachments.tsx';
-import { footerRow, newlineHintText } from '../../src/tui/screen/footer.tsx';
+import { infoRow, newlineHintText } from '../../src/tui/screen/footer.tsx';
 import { fieldHint } from '../../src/tui/screen/prompt-panel.tsx';
 import { expandRowText } from '../../src/tui/screen/tool-view.ts';
 import { waitingRowText } from '../../src/tui/screen/waiting-row.tsx';
@@ -23,7 +26,7 @@ import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS as PRESS, renderObservable, untilFrame, untilOutput, settleAtOnce } from '../ink-helpers.ts';
 import { frame } from '../tui-harness.tsx';
-import { WIDE_TEST_SCREEN, fakeScreenTerminal } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal } from './screen-fakes.ts';
 import type { FakeScreenSize } from './screen-fakes.ts';
 
 const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
@@ -118,7 +121,7 @@ describe('every hint is generated from the keys in force (P11)', () => {
     ['the sign-in hint', waitingHint, 'enter submits the pasted URL · ctrl+y copies the sign-in URL · esc cancels', 'f3 submits the pasted URL · ctrl+u copies the sign-in URL · q cancels'],
     ['the text prompt hint', textHint, 'enter to confirm · esc: go back', 'f3 to confirm · q: go back'],
     ['the field hint', fieldHint, 'enter to confirm the value · esc: decline or cancel instead', 'f3 to confirm the value · q: decline or cancel instead'],
-    ['the footer', (keys) => footerRow(footerFacts, 80, keys), 'mode: manual (shift+tab) · tokens: 0 · context: 0%', 'mode: manual (alt+m) · tokens: 0 · context: 0%'],
+    ['the info row of the input card', (keys) => infoRow(footerFacts, 80, keys), 'mode: manual (shift+tab)', 'mode: manual (alt+m)'],
     ['the newline hint', (keys) => newlineHintText(newlineKeyHint(keys, 'unknown')) ?? '', 'ctrl+j: new line', 'ctrl+n: new line'],
     ['the waiting row', (keys) => waitingRowText(waiting, { kind: 'static' }, 3000, keys), '• thinking 3s · esc to cancel', '• thinking 3s · f2 to cancel'],
     ['the hidden lines row', (keys) => expandRowText(7, keys), '… +7 lines (ctrl+o to expand)', '… +7 lines (ctrl+t to expand)'],
@@ -135,7 +138,7 @@ describe('every hint is generated from the keys in force (P11)', () => {
 
   it('a hint names no key for an action that has none', () => {
     const bare = tableOf(['chat', { 'shift+tab': null, 'ctrl+o': null, escape: null, backspace: null, 'ctrl+g': null }], ['select', { tab: null, 'ctrl+o': null, 'ctrl+y': null }], ['viewer', { up: null, down: null }]);
-    expect(footerRow(footerFacts, 80, bare)).toBe('mode: manual · tokens: 0 · context: 0%');
+    expect(infoRow(footerFacts, 80, bare)).toBe('mode: manual');
     expect(expandRowText(7, bare)).toBe('… +7 lines');
     expect(waitingRowText(waiting, { kind: 'static' }, 0, bare)).toBe('• thinking 0s');
     expect(attachmentLine(attachment, bare)).toBe('attached a.png (image/png, 0 bytes)');
@@ -264,8 +267,8 @@ describe('a rebound key on the screen', () => {
 });
 
 describe('/keybindings', () => {
-  const opened = async (initial?: ReturnType<typeof file>) => {
-    const started = await withFile(initial, {}, { columns: 150, rows: 40 });
+  const opened = async (initial?: ReturnType<typeof file>, size: { columns: number; rows: number } = { columns: 150, rows: 40 }) => {
+    const started = await withFile(initial, {}, size);
     await untilFrame(started.app, 'mode: manual');
     await command(started.app, '/keybindings');
     await untilFrame(started.app, 'Key bindings');
@@ -277,13 +280,27 @@ describe('/keybindings', () => {
     await untilFrame(app, (now) => now.split('\n').some((line) => line.includes('›') && line.includes(`. ${row}`)));
   };
 
-  it('lists every action by context with its keys in force, marks a changed one, and shows why an entry was ignored', async () => {
+  it('lists every action by context with its keys in force, marks a changed one, and shows why an entry was ignored, at 150 columns as at 100', async () => {
+    const newlineRowAt = async (columns: number, screen: 'fullscreen' | 'scrollback'): Promise<string> => {
+      const host = disk(JSON.stringify(file(['chat', { 'ctrl+s': 'history.search', 'ctrl+c': 'editor.undo' }])));
+      const keyBindings = createKeyBindings({ file: FILE, shownFile: SHOWN, files: host.files });
+      await keyBindings.load();
+      const app = await startOnModedTerminal({ columns, rows: 40, screen }, {}, { props: { keyBindings } });
+      await app.type('/keybindings', (lines) => lines.some((line) => line.includes('> /keybindings')), 'the command is typed');
+      const listed = await app.type(PRESS.enter, (lines) => lines.some((line) => line.includes('type to filter')), 'the list is open');
+      app.close();
+      return columnOf(listed.join('\n'), columns, screen).map((row) => row.trimEnd()).find((row) => row.includes('prompt.newline')) ?? '';
+    };
+    const column = await newlineRowAt(100, 'fullscreen');
+    expect(await newlineRowAt(150, 'fullscreen')).toBe(column);
+    expect(column).toBe('│     6. prompt.newline  shift+enter, alt+enter, ctrl+j  new line (this terminal may not report i… │');
+    expect(displayWidth(column)).toBeLessThanOrEqual(100);
+    expect(await newlineRowAt(150, 'scrollback')).toContain('prompt.newline  shift+enter, alt+enter, ctrl+j  new line (this terminal may not report it)');
     const { app } = await opened(file(['chat', { 'ctrl+s': 'history.search', 'ctrl+c': 'editor.undo' }]));
     const shown = await untilFrame(app, 'type to filter');
     expect(shown).toContain('Open the file');
     expect(shown).toContain('Reset all to the defaults');
     expect(shown).toContain('  chat');
-    expect(shown).toContain('prompt.newline  shift+enter, alt+enter, ctrl+j  new line (this terminal may not report it)');
     expect(shown).toContain('type to filter');
     expect(shown).toContain('tab: reset to the defaults');
     await choose(app, 'history.search', 'history.search  ctrl+s, ctrl+r  search the history (changed)');
@@ -452,7 +469,7 @@ describe('/keybindings', () => {
     app.stdin.write(PRESS.enter);
     await untilFrame(app, 'Press the new key for history.search');
     terminal.emit(text('s', { ctrl: true }));
-    await untilOutput(app, /keybindings\.json cannot be changed here \(not valid JSON: .+\); correct or remove the file first/);
+    await untilOutput(app, (output) => /keybindings\.json[ \n]cannot[ \n]be[ \n]changed[ \n]here[ \n]\(not[ \n]valid[ \n]JSON:[ \n][^)]+\);[ \n]correct[ \n]or[ \n]remove[ \n]the[ \n]file[ \n]first/.test(columnText(output, 150)));
     expect(host.written).toEqual([]);
     app.unmount();
   });

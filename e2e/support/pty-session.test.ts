@@ -8,10 +8,12 @@ const COLUMNS = 40;
 const ROWS = 8;
 const HOME_AND_CLEAR = '\u001b[H\u001b[2J';
 
-const box = (content: string): string[] => [`╭${'─'.repeat(COLUMNS - 2)}╮`, `│ ${content.padEnd(COLUMNS - 4)} │`, `╰${'─'.repeat(COLUMNS - 2)}╯`];
+const FOOTER = 'tokens: 0 · context: 0%';
 
-const frameOf = (transcript: readonly string[], input: string, footer: string): string => {
-  const rows = [...transcript, ...box(input), footer];
+const card = (input: string, info: string): string[] => [`╭${'─'.repeat(COLUMNS - 2)}╮`, ...[input, info].map((content) => `│ ${content.padEnd(COLUMNS - 4)} │`), `╰${'─'.repeat(COLUMNS - 2)}╯`];
+
+const frameOf = (transcript: readonly string[], input: string, info: string): string => {
+  const rows = [...transcript, ...card(input, info), FOOTER];
   return HOME_AND_CLEAR + rows.join('\r\n');
 };
 
@@ -58,7 +60,8 @@ describe('the pty session of the e2e tests', () => {
     setTimeout(() => draw(frameOf([], '> ', 'mode: plan (shift+tab)')), 50);
     const frame = await proved;
     expect(typed()).toBe('\u001b[Z');
-    expect(frame.region('footer')).toEqual(['mode: plan (shift+tab)']);
+    expect(frame.region('input')).toEqual(['>', 'mode: plan (shift+tab)']);
+    expect(frame.region('footer')).toEqual([FOOTER]);
   });
 
   it('matches a region wait against that region only, so text in the transcript does not satisfy a wait for the input box', async () => {
@@ -75,9 +78,9 @@ describe('the pty session of the e2e tests', () => {
     expect(settled).toBe(false);
     draw(frameOf(['> line two'], '> line two', 'mode: manual (shift+tab)'));
     const frame = await echoed;
-    expect(frame.region('input')).toEqual(['> line two']);
+    expect(frame.region('input')).toEqual(['> line two', 'mode: manual (shift+tab)']);
     expect(frame.region('transcript')).toContain('> line two');
-    expect(frame.region('footer')).toEqual(['mode: manual (shift+tab)']);
+    expect(frame.region('footer')).toEqual([FOOTER]);
   });
 
   it('refuses a state-changing key or control text sent without the state it must produce', async () => {
@@ -126,6 +129,7 @@ describe('the pty session of the e2e tests', () => {
     setTimeout(() => close({ code: 0, signal: null }), 50);
     const { status, frame } = await exited;
     expect(status).toEqual({ code: 0, signal: null });
-    expect(frame.region('footer')).toEqual(['mode: manual (shift+tab)']);
+    expect(frame.region('input')).toEqual(['>', 'mode: manual (shift+tab)']);
+    expect(frame.region('footer')).toEqual([FOOTER]);
   });
 });

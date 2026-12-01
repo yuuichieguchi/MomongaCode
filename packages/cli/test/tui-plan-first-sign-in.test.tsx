@@ -3,6 +3,7 @@ import { KEYS, untilFrame } from './ink-helpers.ts';
 import type { Instance } from './ink-helpers.ts';
 import { IDENTITY_UNCONFIRMED, PLAN_TEST_TIMEOUT_MS, account, choose, eventually, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, flatColumnText } from './tui/screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
@@ -34,8 +35,8 @@ describe('/login: the first sign-in of an account is saved only after the person
     await toTheQuestion(app);
     app.stdin.write(KEYS.enter);
     await eventually(() => cancellations(backend).length === 1, 'the cancellation of the attempt');
-    const shown = await untilFrame(app, 'because the account was not confirmed');
-    expect(shown.replace(/\s+/g, ' ')).toContain('The sign-in for ada@example.com was not saved under the label chatgpt, because the account was not confirmed. Run /login to sign in again.');
+    const shown = await untilFrame(app, (frame) => flatColumnText(frame, WIDE_TEST_SCREEN.columns).includes('because the account was not confirmed'));
+    expect(flatColumnText(shown, WIDE_TEST_SCREEN.columns)).toContain('The sign-in for ada@example.com was not saved under the label chatgpt, because the account was not confirmed. Run /login to sign in again.');
     await untilPromptDrawn(app);
     await untilTypedAfter(app);
     expect(completions(backend)).toHaveLength(1);

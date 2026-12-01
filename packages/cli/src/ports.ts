@@ -71,6 +71,7 @@ export type StandardInput = { isTerminal: boolean; bytes(): AsyncIterable<Uint8A
 export type CliFiles = Pick<FileSystem, 'readFile' | 'readTextFile' | 'stat' | 'lstat' | 'mkdir' | 'mkdirPrivate' | 'mkdtemp' | 'rm' | 'rename'> & WorkspaceFiles & {
   copyTreeVerbatim(from: string, to: string): Promise<void>;
   readText(file: string): Promise<string>;
+  readRegularFileHead(file: string, maxBytes: number): Promise<Uint8Array | undefined>;
   writeText(file: string, text: string): Promise<void>;
   listFiles(directory: string): Promise<string[]>;
   readTextIfPresent(file: string): Promise<string | undefined>;

@@ -9,18 +9,16 @@ import { fakeBackend, runView } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS, renderObservable, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
+import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
 import { manualClock } from './screen-clock.ts';
-import { WIDE_TEST_SCREEN, fakeScreenTerminal } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, boxedTextLinesOf, columnOf, fakeScreenTerminal } from './screen-fakes.ts';
 
 const READY = 'mode: manual (shift+tab)';
+const COLUMN_LEFT = (WIDE_TEST_SCREEN.columns - COLUMN_MAX_WIDTH) / 2;
 const TASK_RUNNING = taskRunningHint(DEFAULT_KEY_TABLE);
 const paste = (text: string): string => `${KEYS.pasteStart}${text}${KEYS.pasteEnd}`;
 
-const inputLines = (shown: string): string[] =>
-  shown
-    .split('\n')
-    .filter((line) => line.startsWith('│'))
-    .map((line) => line.replace(/^│ /, '').replace(/\s*│$/, ''));
+const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE_TEST_SCREEN.columns);
 
 const startWith = (options: FakeBackendOptions, extra: Partial<AppProps>) => {
   const backend = fakeBackend(options);
@@ -44,7 +42,7 @@ describe('the editor while the daemon is starting', () => {
     return { backend, app, ready: gate.resolve, exited: exited.promise };
   };
 
-  const drawn = (app: ReturnType<typeof renderObservable>): Promise<string> => untilFrame(app, (now) => now.split('\n').some((row) => /^│ >( |$)/.test(row)));
+  const drawn = (app: ReturnType<typeof renderObservable>): Promise<string> => untilFrame(app, (now) => columnOf(now, WIDE_TEST_SCREEN.columns).some((row) => /^│ >( |$)/.test(row)));
 
   it('edits the draft, keeps it at Enter with the hint, and has it when the session is ready', async () => {
     const { backend, app, ready } = starting();
@@ -103,7 +101,7 @@ describe('the newline keys', () => {
     expect(inputLines(app.lastFrame() ?? '')).toEqual(['> abc', '  def']);
     expect(backend.started).toEqual([]);
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, '> abc\n  def');
+    await untilOutput(app, (output) => columnOf(output, WIDE_TEST_SCREEN.columns).join('\n').includes('> abc\n  def'));
     expect(backend.started).toEqual([{ text: 'abc\ndef' }]);
     app.unmount();
   });
@@ -160,7 +158,7 @@ describe('the editing keys on the screen', () => {
     await untilFrame(app, READY);
     await type(app, 'hello', '> hello');
     const rows = terminal.state().size.rows;
-    expect(terminal.emit({ type: 'mouse', kind: 'press', button: 'left', col: 7, row: rows - 2, ctrl: false, alt: false, shift: false })).toBe(true);
+    expect(terminal.emit({ type: 'mouse', kind: 'press', button: 'left', col: COLUMN_LEFT + 7, row: rows - 3, ctrl: false, alt: false, shift: false })).toBe(true);
     await type(app, 'X', '> heXllo');
     app.unmount();
   });

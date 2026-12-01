@@ -1,8 +1,10 @@
 import { NO_COLOR_ENV } from '@momonga/foundation';
 import { TUI_THEMES } from '@momonga/config';
 import type { TuiTheme } from '@momonga/config';
+import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn } from './surface.ts';
+import type { ReportedBackground, Rgb, SurfaceName } from './surface.ts';
 
-export type TextStyle = { color?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean };
+export type TextStyle = { color?: string; backgroundColor?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean };
 
 export type Paint = { truecolor: string; ansi256: number };
 
@@ -98,7 +100,7 @@ export type ColorLevel = (typeof COLOR_LEVELS)[number];
 
 export type ColourHost = { noColor: boolean; level: ColorLevel };
 
-export type Appearance = ColourHost & { background: Background };
+export type Appearance = ColourHost & { background: Background; surface?: ReportedBackground };
 
 export const UNREPORTED_COLOUR_HOST: ColourHost = { noColor: false, level: 1 };
 
@@ -126,29 +128,20 @@ export const colorLevelOfDepth = (bits: number): ColorLevel => {
   return level;
 };
 
-const BACKGROUND_REPLY = /^rgba?:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})(?:\/[0-9a-f]{1,4})?$/i;
-
-const LUMA_RED = 0.299;
-const LUMA_GREEN = 0.587;
-const LUMA_BLUE = 0.114;
-const LIGHT_ABOVE_LUMA = 0.5;
-
-const channelOf = (digits: string): number => Number.parseInt(digits, 16) / (16 ** digits.length - 1);
-
 export const lumaOfReply = (reply: string): number | undefined => {
-  const match = BACKGROUND_REPLY.exec(reply);
-  if (match === null) return undefined;
-  const [, red = '', green = '', blue = ''] = match;
-  return LUMA_RED * channelOf(red) + LUMA_GREEN * channelOf(green) + LUMA_BLUE * channelOf(blue);
+  const channels = channelsOfReply(reply);
+  return channels === undefined ? undefined : lumaOf(channels);
 };
 
-export const backgroundOf = (reply: string | undefined): Background => {
-  const luma = reply === undefined ? undefined : lumaOfReply(reply);
-  if (luma === undefined) return 'unknown';
-  return luma > LIGHT_ABOVE_LUMA ? 'light' : 'dark';
-};
+export const backgroundOf = (reply: string | undefined): Background => (reply === undefined ? undefined : sideOfReply(reply)) ?? 'unknown';
 
 export const appearanceOf = (host: ColourHost, backgroundReply: string | undefined): Appearance => ({ ...host, background: backgroundOf(backgroundReply) });
+
+export const surfacedAppearanceOf = (host: ColourHost, backgroundReply: string | undefined, screenReader: boolean): Appearance => {
+  const appearance = appearanceOf(host, backgroundReply);
+  const surface = surfacesOn({ ...host, backgroundReply, screenReader }) ? reportedBackground(backgroundReply) : undefined;
+  return surface === undefined ? appearance : { ...appearance, surface };
+};
 
 const ANSI16_LEVEL = 1;
 const ANSI256_LEVEL = 2;
@@ -177,7 +170,53 @@ export const applyTheme = (next: ThemeId): void => {
 
 export const currentTheme = (): ThemeId => shownTheme;
 
+export type FillName = SurfaceName | 'fill.added' | 'fill.removed';
+
+const HEX_COLOUR = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
+
+const rgbOfHex = (hex: string): Rgb => {
+  const match = HEX_COLOUR.exec(hex);
+  if (match === null) throw new Error(`the theme colour ${hex} is not #rrggbb`);
+  const [, red = '', green = '', blue = ''] = match;
+  return { r: Number.parseInt(red, 16), g: Number.parseInt(green, 16), b: Number.parseInt(blue, 16) };
+};
+
+const sideColourOf = (token: StyleToken, surface: ReportedBackground, theme: ThemeId): Rgb => {
+  const paint = THEMES[theme].style[token][surface.side];
+  if (paint === undefined) throw new Error(`the token ${token} has no colour to fill with`);
+  return rgbOfHex(paint.truecolor);
+};
+
+const DIFF_TOKENS = { 'fill.added': 'diff.added', 'fill.removed': 'diff.removed' } as const;
+
+const fillColourOf = (fill: FillName, surface: ReportedBackground, theme: ThemeId): Rgb =>
+  fill === 'fill.added' || fill === 'fill.removed' ? diffFillColour(surface, sideColourOf(DIFF_TOKENS[fill], surface, theme)) : surfaceColour(surface, fill);
+
+const hexOf = ({ r, g, b }: Rgb): string => `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+
+const paintOfRgb = (colour: Rgb, surface: ReportedBackground, appearance: Appearance): string => (appearance.level === ANSI256_LEVEL ? `ansi256(${fillIndex256(colour, surface)})` : hexOf(colour));
+
+export const surfacesShown = (appearance: Appearance = current): boolean => appearance.surface !== undefined;
+
+export const fillOf = (fill: FillName, appearance: Appearance = current, theme: ThemeId = shownTheme): string | undefined => {
+  const { surface } = appearance;
+  return surface === undefined ? undefined : paintOfRgb(fillColourOf(fill, surface, theme), surface, appearance);
+};
+
+export const controlFillOf = (appearance: Appearance = current, theme: ThemeId = shownTheme): string | undefined => {
+  const { surface } = appearance;
+  return surface === undefined ? undefined : paintOfRgb(sideColourOf('accent', surface, theme), surface, appearance);
+};
+
+export const selectionOver = (fill: FillName | undefined, appearance: Appearance = current, theme: ThemeId = shownTheme): TextStyle => {
+  const { surface } = appearance;
+  if (surface === undefined) return styleOfToken('selection', appearance, theme);
+  const under = fill === undefined ? surface.rgb : fillColourOf(fill, surface, theme);
+  return { backgroundColor: paintOfRgb(selectionFillColour(under, sideColourOf('accent', surface, theme)), surface, appearance) };
+};
+
 export const styleOfToken = (token: StyleToken, appearance: Appearance, theme: ThemeId = shownTheme): TextStyle => {
+  if (token === 'selection' && appearance.surface !== undefined) return selectionOver(undefined, appearance, theme);
   const set = THEMES[theme];
   const style = set.style[token];
   const color = colorOf(style, appearance, set);

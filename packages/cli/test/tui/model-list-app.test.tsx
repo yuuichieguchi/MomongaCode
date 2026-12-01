@@ -12,7 +12,7 @@ import { manualClock } from './screen-clock.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { systemTiming } from '@momonga/foundation';
 import { afterMicrotasks, pollUntil } from '@momonga/testkit';
-import { fakeScreenTerminal } from './screen-fakes.ts';
+import { columnOf, columnText, fakeScreenTerminal, wrappedAtWordGaps } from './screen-fakes.ts';
 import { freshPlace, stored, writeSettings } from './settings-harness.tsx';
 import type { Place } from './settings-harness.tsx';
 
@@ -62,7 +62,7 @@ const LUNA_HIGHLIGHTED = APPROVED_BLOCK.replace('›  1. ollama/qwen3.8:27b (cur
 const lineOf = (line: string): string => line.replace(/^│ /, '').replace(/│$/, '').trimEnd();
 
 const listBlock = (frame: string, title = 'Models'): string => {
-  const lines = frame.split('\n').map(lineOf);
+  const lines = columnOf(frame, 160).map(lineOf);
   const start = lines.indexOf(title);
   const end = lines.findIndex((line, index) => index > start && line.includes('esc: go back'));
   if (start === -1 || end === -1) throw new Error(`no ${title} list in:\n${frame}`);
@@ -260,10 +260,21 @@ const UNAVAILABLE_REMEDY = 'Choose a model with /model, or set one up through it
 
 const switches = (backend: { calls: readonly string[] }): string[] => backend.calls.filter((call) => call.startsWith('model:'));
 const effortCalls = (backend: { calls: readonly string[] }): string[] => backend.calls.filter((call) => call.startsWith('effort:'));
-const shownLines = (frame: string): string[] => frame.split('\n').map(lineOf).filter((line) => line !== '');
+const shownLines = (frame: string): string[] => columnOf(frame, 160).map(lineOf).filter((line) => line !== '');
 const pickerShown = (frame: string): boolean => frame.includes('Reasoning effort') && frame.includes('tab: this session only');
 const listShown = (frame: string): boolean => frame.includes('Model settings…') && frame.includes('esc: go back');
 const loadingShown = (frame: string): boolean => shownLines(frame).includes(LOADING_BLOCK);
+const LIST_COLUMNS = 160;
+
+const shownNote = (output: string, note: string): boolean => wrappedAtWordGaps(note).test(columnText(output, LIST_COLUMNS));
+
+const expectNotes = (output: string, notes: readonly string[]): void => {
+  const starts = notesOf(output);
+  expect(starts).toHaveLength(notes.length);
+  starts.forEach((start, index) => expect(notes[index]?.startsWith(start)).toBe(true));
+  for (const note of notes) expect(shownNote(output, note)).toBe(true);
+};
+
 const notesOf = (output: string): string[] =>
   output
     .split('\n')
@@ -393,9 +404,9 @@ describe('choosing a model in the /model list switches nothing until its effort 
     expect(switches(backend)).toEqual([]);
     app.stdin.write(KEYS.enter);
     const line = 'model: other-model (effort: medium); the run that is working keeps ollama/qwen3.8:27b, the next run uses other-model';
-    await untilOutput(app, line);
+    await untilOutput(app, (output) => shownNote(output, line));
     expect(switches(backend)).toEqual([`model:${OTHER} effort:medium`]);
-    expect(notesOf(app.frames.join('\n'))).toEqual([line]);
+    expectNotes(app.frames.join('\n'), [line]);
     app.unmount();
   });
 
@@ -416,7 +427,7 @@ describe('choosing a model in the /model list switches nothing until its effort 
     expect(backend.calls.filter((call) => call === 'openSession' || call.startsWith('model:') || call.startsWith('effort:'))).toEqual(['openSession']);
     expect(backend.opened).toEqual([{ model: SOL, permissionMode: undefined, effort: 'medium' }]);
     expect(notesOf(app.frames.join('\n'))).toEqual([line]);
-    expect(app.lastFrame()).toContain('context: 0% · gpt-6.2-sol (effort: medium)');
+    expect(columnOf(app.lastFrame() ?? '', LIST_COLUMNS).some((row) => row.startsWith('│ mode: ') && row.includes('gpt-6.2-sol (effort: medium) ↑'))).toBe(true);
     app.unmount();
   });
 
@@ -578,7 +589,7 @@ describe('choosing a model in the /model list switches nothing until its effort 
     const { app, backend } = await chooseLuna({ toolCalling: { [LUNA]: unavailable } });
     const output = await untilOutput(app, UNAVAILABLE_REMEDY);
     await untilFrame(app, (frame) => !listShown(frame) && frame.includes('mode: manual'));
-    expect(notesOf(output)).toEqual([UNAVAILABLE_MESSAGE, UNAVAILABLE_REMEDY]);
+    expectNotes(output, [UNAVAILABLE_MESSAGE, UNAVAILABLE_REMEDY]);
     expect(output.split(UNAVAILABLE_REMEDY).length - 1).toBe(1);
     expect(switches(backend)).toEqual([]);
     expect(app.lastFrame()).not.toContain('Reasoning effort');

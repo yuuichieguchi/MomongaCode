@@ -6,6 +6,7 @@ import { KEYS, untilFrame, untilOutput } from './ink-helpers.ts';
 import type { Instance } from './ink-helpers.ts';
 import { LISTENER_PORT, PLAN_TEST_TIMEOUT_MS, account, choose, eventually, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, columnText, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
@@ -75,10 +76,10 @@ describe('the welcome actions', () => {
   it('Continue with ChatGPT shows the description under the row and signs in at once with the first free label, with no second list', async () => {
     const { app, backend } = await startPlan({ models: [], accounts: [], callbackArrives: false });
     const welcome = await untilRow(app, 'Continue with ChatGPT');
-    expect(welcome.replace(/\s+/g, ' ')).toContain(DESCRIPTION);
+    expect(flatColumnText(welcome, WIDE_TEST_SCREEN.columns)).toContain(DESCRIPTION);
     await choose(app, 'Continue with ChatGPT');
     const waiting = await untilFrame(app, PASTE_LABEL);
-    expect(waiting.replace(/\s+/g, ' ')).toContain(DESCRIPTION);
+    expect(flatColumnText(waiting, WIDE_TEST_SCREEN.columns)).toContain(DESCRIPTION);
     expect(waiting).not.toContain('Connect a model to start');
     expect(backend.openedUrls).toHaveLength(1);
     expect(backend.planCalls.filter((call) => call.route === 'sign-in/begin').map((call) => call.body)).toEqual([{ profile: 'chatgpt', account: 'chatgpt', port: LISTENER_PORT }]);
@@ -222,7 +223,7 @@ describe('local servers from the welcome', () => {
   it('says that no server answered, with what to do next, when the search finds none', async () => {
     const { app } = await startPlan({ models: [], accounts: [], detected: [] });
     await choose(app, 'Use a local server');
-    await untilOutput(app, 'No model server answered on this computer. Start one, or add it with /model, then Model settings…, then Add a model.');
+    await untilOutput(app, (output) => wrappedAtWordGaps('No model server answered on this computer. Start one, or add it with /model, then Model settings…, then Add a model.').test(columnText(output, WIDE_TEST_SCREEN.columns)));
     app.unmount();
   });
 });

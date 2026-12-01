@@ -73,13 +73,13 @@ const withTuis = async <T>(ptys: PtySession[], body: () => Promise<T>): Promise<
 const openTui = async (home: E2eHome, args: readonly string[] = []): Promise<PtySession> => {
   const pty = await spawnPty(home, args, surfaceEnv);
   if (args.length === 0) await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: 'mode: manual', in: 'footer' });
+  await pty.waitFor({ shows: 'mode: manual', in: 'input' });
   return pty;
 };
 
 const submit = async (pty: PtySession, text: string): Promise<void> => {
   await pty.type(text);
-  await pty.key('enter', { until: { shows: /^>$/, in: 'input' } });
+  await pty.key('enter', { until: { shows: /^>$/m, in: 'input' } });
 };
 
 const prompt = async (pty: PtySession, fake: Prepared['fake'], text: string): Promise<void> => {
@@ -480,7 +480,7 @@ describe('integration stub: the terminal UI', () => {
 
     const second = await spawnPty(home, [], surfaceEnv);
     await withTuis([second], async () => {
-      await second.waitFor({ shows: 'mode: manual', in: 'footer' });
+      await second.waitFor({ shows: 'mode: manual', in: 'input' });
       await untilStubRecords(stub, (all) => tagged(all, 'SessionStart').length === 2, 'the SessionStart hook of the new terminal UI');
       await exitTui(second);
       const records = await untilStubRecords(stub, (all) => tagged(all, 'SessionEnd').length > 0, 'the SessionEnd hook of the new terminal UI');

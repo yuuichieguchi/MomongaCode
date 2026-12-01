@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { COPY_MAX_BYTES, INPUT_BOX_FRAME_ROWS, OSC52_MAX_RAW_BYTES, SUBAGENT_ROWS_MAX } from '../packages/cli/src/tui/screen/constants.ts';
+import { COPY_MAX_BYTES, INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, OSC52_MAX_RAW_BYTES, SUBAGENT_ROWS_MAX } from '../packages/cli/src/tui/screen/constants.ts';
 import { contextPercentOf } from '../packages/cli/src/tui/screen/footer.tsx';
-import { REGIONS, VIEWPORT_ROWS, allocate, cutLive, panelRowsCap, scrollbackRows } from '../packages/cli/src/tui/screen/layout.ts';
+import { INPUT_CARD_ROWS, REGIONS, RESERVED_ROWS, VIEWPORT_ROWS, allocate, cutLive, panelRowsCap, scrollbackRows } from '../packages/cli/src/tui/screen/layout.ts';
 import { handOut } from '../packages/cli/src/tui/screen/history-feed.ts';
 import { osc52Of } from '../packages/cli/src/tui/screen/clipboard.ts';
 import { createRowCache, finalRowsOf } from '../packages/cli/src/tui/screen/row-cache.ts';
@@ -11,13 +11,13 @@ import { sourceOf } from '../packages/cli/src/tui/screen/viewport.ts';
 import { appendEntry } from '../packages/cli/src/tui/transcript.ts';
 import { MIN_ROWS } from '../packages/cli/src/tui/terminal/constants.ts';
 import { ROW_RENDERERS, ROW_SCHEDULE } from '../packages/cli/test/tui/screen-fakes.ts';
-import { ALLOCATION_REGIONS, NUMBER_CHOICE, SCREEN_CONSTANTS, allocateWith, base64LengthWith, cutLiveWith, finalRowsOfWith, handOutWith, numberOps, scrollbackRowsWith } from '../packages/verify/test/proofs/screen-model.ts';
+import { ALLOCATION_REGIONS, INPUT_CARD_ROWS as MODEL_INPUT_CARD_ROWS, RESERVED_ROWS as MODEL_RESERVED_ROWS, SCROLLBACK_CURSOR_ROWS, NUMBER_CHOICE, SCREEN_CONSTANTS, allocateWith, base64LengthWith, cutLiveWith, finalRowsOfWith, handOutWith, numberOps, scrollbackRowsWith } from '../packages/verify/test/proofs/screen-model.ts';
 
 const REQUEST_VALUES = [0, 1, 2, 7] as const;
 
 const SCROLLBACK_REQUEST_VALUES = [0, 1, 3] as const;
 
-const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines'] as const;
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines', 'chips'] as const;
 
 const PANEL_CHOICE_REQUEST_VALUES = [0, 2] as const;
 
@@ -26,6 +26,10 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
     expect({
       MIN_ROWS,
       INPUT_BOX_FRAME_ROWS,
+      INPUT_CARD_INFO_ROWS,
+      INPUT_CARD_ROWS,
+      RESERVED_ROWS,
+      MIN_ROWS_IS_RESERVE_AND_CURSOR: MIN_ROWS === RESERVED_ROWS + SCROLLBACK_CURSOR_ROWS,
       SUBAGENT_ROWS_MAX,
       VIEWPORT_ROWS,
       PANEL_KEEPS_ROWS: 10 - panelRowsCap(10),
@@ -34,6 +38,10 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
     }).toEqual({
       MIN_ROWS: SCREEN_CONSTANTS.MIN_ROWS,
       INPUT_BOX_FRAME_ROWS: SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS,
+      INPUT_CARD_INFO_ROWS: SCREEN_CONSTANTS.INPUT_CARD_INFO_ROWS,
+      INPUT_CARD_ROWS: MODEL_INPUT_CARD_ROWS,
+      RESERVED_ROWS: MODEL_RESERVED_ROWS,
+      MIN_ROWS_IS_RESERVE_AND_CURSOR: true,
       SUBAGENT_ROWS_MAX: SCREEN_CONSTANTS.SUBAGENT_ROWS_MAX,
       VIEWPORT_ROWS: SCREEN_CONSTANTS.VIEWPORT_ROWS,
       PANEL_KEEPS_ROWS: SCREEN_CONSTANTS.PANEL_KEEPS_ROWS,
@@ -49,7 +57,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
           for (const menu of REQUEST_VALUES) {
             for (const subagents of REQUEST_VALUES) {
               for (const panel of [undefined, 0, 3, 50] as const) {
-                const requests = { header: subagents % 2, waiting, inputRows, invitation: menu % 2, menu, subagents, footerSecond: waiting % 2, suggestionHint: menu % 2, lines: inputRows };
+                const requests = { header: subagents % 2, waiting, inputRows, invitation: menu % 2, menu, subagents, footerSecond: waiting % 2, suggestionHint: menu % 2, lines: inputRows, chips: (waiting + menu) % 2 };
                 const allocation = allocate(height, { ...requests, panel });
                 const modelled = allocateWith(numberOps, height, requests, panel);
                 expect(allocation).toEqual(modelled);
@@ -114,7 +122,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
 
   it('allocates every region of scrollback mode as the model of screen-live does (scrollbackRows), at every rows from MIN_ROWS - 1 to MIN_ROWS + 5, request panel undefined, 0, 2 or 50 and panelRows undefined, 0, 2, panelRowsCap(rows - 1) or 50, and with neither panel it is allocate(rows - 1, requests)', () => {
     expect([...REGIONS].sort()).toEqual([...ALLOCATION_REGIONS].sort());
-    const none = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0 };
+    const none = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, chips: 0 };
     expect(Object.keys(scrollbackRows(MIN_ROWS, { ...none, panel: undefined }, undefined)).sort()).toEqual([...REGIONS].sort());
     const differing: string[] = [];
     for (let rows = MIN_ROWS - 1; rows <= MIN_ROWS + 5; rows += 1) {
@@ -167,11 +175,11 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
     }
   });
 
-  it('keeps the input box where it is when only the waiting row or the menu change (H = 6, one subagent asked, the waiting row from 0 to 1)', () => {
-    const requests = { header: 1, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 1, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined };
+  it('keeps the card where it is when only the waiting row or the menu change (H = 6, one subagent asked, the waiting row from 0 to 1)', () => {
+    const requests = { header: 1, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 1, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
     const before = allocate(6, requests);
     const after = allocate(6, { ...requests, waiting: 1 });
-    expect([after.input, after.footer, after.subagents]).toEqual([before.input, before.footer, before.subagents]);
+    expect([after.top, after.input, after.bottom, after.footer, after.subagents]).toEqual([before.top, before.input, before.bottom, before.footer, before.subagents]);
   });
 
   it('writes an OSC 52 payload of the length copy-bounds states', () => {

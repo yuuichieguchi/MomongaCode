@@ -1,8 +1,9 @@
 import type { ProofArith, ProofBool, ProofInt } from '../support/proofs/arith.ts';
 
-export const SCREEN_CONSTANTS = {
-  MIN_ROWS: 6,
+const LAYOUT_CONSTANTS = {
   INPUT_BOX_FRAME_ROWS: 2,
+  INPUT_CARD_INFO_ROWS: 1,
+  INPUT_TEXT_ROWS_RESERVED: 1,
   SUBAGENT_ROWS_MAX: 5,
   FOOTER_ROWS: 1,
   VIEWPORT_ROWS: 1,
@@ -10,6 +11,14 @@ export const SCREEN_CONSTANTS = {
   OSC52_MAX_RAW_BYTES: 100_000,
   COPY_MAX_BYTES: 1024 * 1024,
 } as const;
+
+export const INPUT_CARD_ROWS = LAYOUT_CONSTANTS.INPUT_BOX_FRAME_ROWS + LAYOUT_CONSTANTS.INPUT_TEXT_ROWS_RESERVED + LAYOUT_CONSTANTS.INPUT_CARD_INFO_ROWS;
+
+export const RESERVED_ROWS = LAYOUT_CONSTANTS.FOOTER_ROWS + INPUT_CARD_ROWS + LAYOUT_CONSTANTS.VIEWPORT_ROWS;
+
+export const SCROLLBACK_CURSOR_ROWS = 1;
+
+export const SCREEN_CONSTANTS = { ...LAYOUT_CONSTANTS, MIN_ROWS: RESERVED_ROWS + SCROLLBACK_CURSOR_ROWS } as const;
 
 export type Ops<T> = {
   readonly lit: (value: number) => T;
@@ -29,11 +38,15 @@ export const NUMBER_OPS: Ops<number> = {
   floorDiv: (value, divisor) => Math.floor(value / divisor),
 };
 
-export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T };
+export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T; chips: T };
 
-export type Allocation<T> = { header: T; viewport: T; menu: T; waiting: T; lines: T; input: T; footer: T; subagents: T; suggestionHint: T };
+export const ALLOCATION_REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
 
-export const ALLOCATION_REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents', 'suggestionHint'] as const;
+export type Allocation<T> = Record<(typeof ALLOCATION_REGIONS)[number], T>;
+
+export const CARD_EDGE_ROWS = SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS / 2;
+
+export const CARD_INNER_ROWS = SCREEN_CONSTANTS.INPUT_TEXT_ROWS_RESERVED + SCREEN_CONSTANTS.INPUT_CARD_INFO_ROWS;
 
 export const inputRowsCapOf = <T>(ops: Ops<T>, height: T): T => ops.max(ops.lit(1), ops.floorDiv(height, 3));
 
@@ -44,29 +57,36 @@ export const subagentRowsCapOf = <T>(ops: Ops<T>, height: T): T => ops.min(ops.l
 export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, panel: T | undefined): Allocation<T> => {
   const zero = ops.lit(0);
   const panelRows = panel === undefined ? undefined : ops.min(panel, ops.sub(height, ops.lit(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS)));
-  const reservedInput = panelRows ?? ops.lit(SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS + 1);
-  let left = ops.sub(ops.sub(ops.sub(height, ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS)), ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS)), reservedInput);
+  const carded = panelRows === undefined;
+  const edge = ops.lit(carded ? CARD_EDGE_ROWS : 0);
+  const reservedInput = panelRows ?? ops.lit(CARD_INNER_ROWS);
+  let left = ops.sub(ops.sub(ops.sub(ops.sub(ops.sub(height, ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS)), ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS)), reservedInput), edge), edge);
   const take = (request: T): T => {
     const given = ops.max(zero, ops.min(request, left));
     left = ops.sub(left, given);
     return given;
   };
   const suggestionHint = take(requests.suggestionHint);
-  const inputExtra = panelRows === undefined ? take(ops.sub(ops.min(requests.inputRows, inputRowsCapOf(ops, height)), ops.lit(1))) : zero;
+  const inputExtra = carded ? take(ops.sub(ops.min(requests.inputRows, inputRowsCapOf(ops, height)), ops.lit(1))) : zero;
   const subagents = take(ops.min(requests.subagents, subagentRowsCapOf(ops, height)));
   const footerSecond = take(requests.footerSecond);
   const header = take(requests.header);
-  const invitation = panelRows === undefined ? take(requests.invitation) : zero;
+  const chips = carded ? take(requests.chips) : zero;
+  const invitation = carded ? take(requests.invitation) : zero;
   const waiting = take(requests.waiting);
-  const menu = ops.add(invitation, panelRows === undefined ? take(ops.min(requests.menu, menuRowsCapOf(ops, height))) : zero);
+  const menu = carded ? take(ops.min(requests.menu, menuRowsCapOf(ops, height))) : zero;
   const lines = take(requests.lines);
   return {
     header,
     viewport: ops.add(ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS), left),
-    menu,
     waiting,
+    invitation,
+    top: edge,
+    menu,
     lines,
+    chips,
     input: ops.add(reservedInput, inputExtra),
+    bottom: edge,
     footer: ops.add(ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS), footerSecond),
     subagents,
     suggestionHint,

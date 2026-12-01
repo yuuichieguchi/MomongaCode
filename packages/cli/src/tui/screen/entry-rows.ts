@@ -10,10 +10,11 @@ import type { Parsed, ParsePoint, References, TableDrawing } from './markdown.ts
 import type { StyleToken } from './tokens.ts';
 import { openThoughtRows, thoughtRows } from './thought.ts';
 import type { ThoughtEntry, ThoughtWrap } from './thought.ts';
-import { runningToolText, toolBlockRows } from './tool-view.ts';
+import { bubbleWidth, bubbleWrapWidth } from './surface.ts';
+import { onToolSurface, runningToolText, toolBlockRows, toolSurfaceWidth } from './tool-view.ts';
 import type { RowFacts } from './tool-view.ts';
-import { inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
-import type { Row, Span } from './wrap.ts';
+import { behindGutter, displayWidth, edgeRow, inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
+import type { Row, RowFill, Span } from './wrap.ts';
 
 export const shown = inertText;
 
@@ -137,13 +138,40 @@ const commandOutputRows = (text: string, width: number): Row[] => shown(text).sp
 
 const ENDED: readonly ToolEntry['status'][] = ['completed', 'failed', 'unknown'];
 
-const toolRows = (entry: ToolEntry, width: number, { keys, a11y }: RowFacts): Row[] => {
+const plainToolRows = (entry: ToolEntry, width: number, { keys, a11y }: RowFacts): Row[] => {
   if (a11y.screenReader && !ENDED.includes(entry.status)) return [];
   return [
     ...wrapText(shown(entry.status === 'running' ? runningToolText(entry, a11y) : `${toolMark(entry.status)} ${entry.title}`), width, { files: entry.fileLinks ?? NO_FILE_LINKS }),
     ...(entry.status === 'failed' && entry.denial !== undefined ? wrapText(withoutTabs(escapeTerminalLine(describeDenial(entry.denial))), width, { token: 'error' }) : []),
     ...toolBlockRows(entry, width, keys),
   ];
+};
+
+const toolRows = (entry: ToolEntry, width: number, facts: RowFacts): Row[] => {
+  if (facts.filled === true) return onToolSurface(plainToolRows(entry, toolSurfaceWidth(width), facts), width);
+  return plainToolRows(entry, width, facts);
+};
+
+const BUBBLE_PADDING = '  ';
+
+const NO_ATTACHMENTS: readonly string[] = [];
+
+const attachmentRowsOf = (attachments: readonly string[], width: number): Row[] => attachments.flatMap((line) => wrapText(shown(line), width, { token: 'dim' }));
+
+const bubbleRows = (text: string, attachments: readonly string[], width: number): Row[] => {
+  const room = bubbleWrapWidth(width);
+  const wrapAt = Math.max(1, room < 1 ? width - 2 * BUBBLE_PADDING.length : room);
+  const inner = [...wrapText(shown(text), wrapAt, { token: 'user' }), ...attachmentRowsOf(attachments, wrapAt)];
+  const widest = Math.max(...inner.map((row) => displayWidth(row.text)));
+  const fill: RowFill = { surface: 'surface.user', from: width - bubbleWidth(width, widest), to: width };
+  return [edgeRow('top', fill), ...inner.map((row) => behindGutter(row, `${' '.repeat(fill.from)}${BUBBLE_PADDING}`, [], [fill])), edgeRow('bottom', fill)];
+};
+
+const userRows = (entry: Extract<Entry, { kind: 'user' }>, width: number, facts: RowFacts): Row[] => {
+  const attachments = entry.attachments ?? NO_ATTACHMENTS;
+  if (entry.peer !== true && facts.filled === true) return bubbleRows(entry.text, attachments, width);
+  const text = entry.peer === true ? wrapText(shown(entry.text), width, { first: '← ', rest: '  ', token: 'notice' }) : wrapText(shown(entry.text), width, { first: '> ', rest: '  ', token: 'user' });
+  return [...text, ...attachmentRowsOf(attachments, width)];
 };
 
 const tablesOf = ({ a11y }: RowFacts): TableDrawing => (a11y.screenReader ? 'records' : 'grid');
@@ -170,9 +198,7 @@ export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[]
         ? plainBannerRows(entry.banner, width)
         : bannerRows(facts.bannerFigure === undefined ? entry.banner : { ...entry.banner, figure: entry.banner.figure && facts.bannerFigure }, width);
     case 'user':
-      return entry.peer === true
-        ? wrapText(shown(entry.text), width, { first: '← ', rest: '  ', token: 'notice' })
-        : wrapText(shown(entry.text), width, { first: '> ', rest: '  ', token: 'user' });
+      return userRows(entry, width, facts);
     case 'assistant':
       return assistantTextRows(entry.text, width, facts, entry.fileLinks ?? NO_FILE_LINKS);
     case 'thought':

@@ -9,6 +9,7 @@ import { frame, runStarted } from './tui-harness.tsx';
 import { authLogout } from '../src/commands/auth.ts';
 import { account, AUTHORIZATION_URL, CHATGPT, choose, eventually, fakePlanBackend, LISTENER_PORT, PLAN_TEST_TIMEOUT_MS, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, columnText, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
@@ -16,7 +17,7 @@ const SENTENCE ='Complete eligible AI requests in this app with usage included i
 
 const PASTE_LABEL = 'On a remote machine? Paste the redirect URL here';
 
-const flat = (shown: string): string => shown.replace(/\s+/g, ' ');
+const flat = (shown: string): string => flatColumnText(shown, WIDE_TEST_SCREEN.columns);
 
 const ready = async (app: Instance): Promise<void> => {
   await untilFrame(app, 'mode: manual');
@@ -444,7 +445,7 @@ describe('a command and the TUI print the same sign-out lines (P-C8)', () => {
     await untilFrame(app, 'again to sign out');
     app.stdin.write(KEYS.enter);
     await eventually(() => routesOf(backend).includes('sign-out'), 'the sign-out');
-    const output = withoutLinks(await untilOutput(app, (shown) => withoutLinks(shown).includes(lines[1])));
+    const output = withoutLinks(await untilOutput(app, (shown) => wrappedAtWordGaps(lines[1]).test(columnText(withoutLinks(shown), WIDE_TEST_SCREEN.columns))));
     expect(output).toContain(lines[0]);
     app.unmount();
   });

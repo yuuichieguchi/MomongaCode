@@ -43,9 +43,9 @@ describe('a model is shown by one name on every surface of a session', () => {
     expect(switched.join('\n')).not.toContain(PLAN);
     expect(switched.join('\n')).not.toContain('is not configured');
     await app.type('go', holds('> go'), 'the prompt is typed');
-    const isFooter = (line: string): boolean => line.includes('tokens:') && line.includes('gpt-6-luna (effort: medium)');
-    const sent = await app.type(KEYS.enter, (lines) => lines.some(isFooter), 'the footer names the model');
-    expect(sent.find(isFooter)).not.toContain(PLAN);
+    const isInfoRow = (line: string): boolean => line.startsWith('│ mode: ') && line.includes('gpt-6-luna (effort: medium) ↑');
+    const sent = await app.type(KEYS.enter, (lines) => lines.some(isInfoRow), 'the info row names the model');
+    expect(sent.find(isInfoRow)).not.toContain(PLAN);
     expect(sent.join('\n')).not.toContain('is not configured');
     await app.backend.called('openSession');
     app.backend.following().onChildStarted('general-purpose', 'child-1', 0, LOCAL, undefined);

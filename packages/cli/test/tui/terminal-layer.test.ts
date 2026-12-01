@@ -696,11 +696,11 @@ describe('resize and the size limits', () => {
   });
 
   it.each([
-    [20, 6, false],
+    [20, 7, false],
+    [19, 7, true],
+    [20, 6, true],
     [19, 6, true],
-    [20, 5, true],
-    [19, 5, true],
-    [200, 5, true],
+    [200, 6, true],
   ])('at %i columns and %i rows too small is %s', (columns, rows, tooSmall) => {
     const t = fakes();
     t.layer.start();

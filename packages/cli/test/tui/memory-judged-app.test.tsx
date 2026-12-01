@@ -4,10 +4,19 @@ import type { MemoryJudgementView } from '@momonga/protocol';
 import { SESSION, runView } from '../fake-backend.ts';
 import type { FakeBackend, FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
-import type { Instance } from '../ink-helpers.ts';
+import type { FramePattern, Instance } from '../ink-helpers.ts';
+import { columnText } from './screen-fakes.ts';
 import { frame, runStarted, start, startStillStarting, type } from '../tui-harness.tsx';
 
 const WIDE = { columns: 220, rows: 70 };
+const flowed = (frame: string): string => columnText(frame, WIDE.columns).replace(/\n(?=\S)/g, ' ');
+
+const holds = (shown: string, pattern: FramePattern): boolean => (typeof pattern === 'string' ? shown.includes(pattern) : typeof pattern === 'function' ? pattern(shown) : pattern.test(shown));
+
+const untilShown = async (app: Instance, pattern: FramePattern): Promise<string> => flowed(await untilFrame(app, (now) => holds(flowed(now), pattern)));
+
+const untilOutputShown = async (app: Instance, pattern: FramePattern): Promise<string> => flowed(await untilOutput(app, (now) => holds(flowed(now), pattern)));
+
 const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
 const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
 
@@ -47,9 +56,9 @@ const judgementCalls = (backend: FakeBackend): string[] => backend.calls.filter(
 
 const opened = async (options: FakeBackendOptions = {}): Promise<{ backend: FakeBackend; app: Instance }> => {
   const started = await start(options, {}, WIDE);
-  await untilFrame(started.app, IDLE);
+  await untilShown(started.app, IDLE);
   await runStarted(started.backend, started.app, 'one');
-  await untilFrame(started.app, BUSY_HINT);
+  await untilShown(started.app, BUSY_HINT);
   return started;
 };
 
@@ -57,7 +66,7 @@ const idle = async (options: FakeBackendOptions = {}): Promise<{ backend: FakeBa
   const started = await opened(options);
   started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
   started.backend.finish(runView());
-  await untilFrame(started.app, (now) => !now.includes(BUSY_HINT) && IDLE.test(now));
+  await untilShown(started.app, (now) => !now.includes(BUSY_HINT) && IDLE.test(now));
   return started;
 };
 
@@ -68,7 +77,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
 
     backend.judgeMemory('mem-1');
-    const shown = await untilFrame(app, KEPT_LINE);
+    const shown = await untilShown(app, KEPT_LINE);
     await seen(backend, 'memory-judgements-shown:mem-1');
 
     expect(timesShown(shown, KEPT_LINE)).toBe(1);
@@ -88,7 +97,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
 
     backend.judgeMemory(record.memoryId);
 
-    expect(timesShown(await untilFrame(app, line), line)).toBe(1);
+    expect(timesShown(await untilShown(app, line), line)).toBe(1);
     app.unmount();
   });
 
@@ -98,7 +107,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
 
     backend.judgeMemory('mem-1');
-    const shown = await untilFrame(app, KEPT_LINE);
+    const shown = await untilShown(app, KEPT_LINE);
     await seen(backend, 'memory-judgements-shown:mem-1');
 
     expect(timesShown(shown, KEPT_LINE)).toBe(1);
@@ -116,7 +125,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
     backend.judgeMemory('mem-1');
     await seen(backend, 'memory-judgement:mem-1');
     backend.judgeMemory('mem-3');
-    const shown = await untilFrame(app, UNSAFE_LINE);
+    const shown = await untilShown(app, UNSAFE_LINE);
     await seen(backend, 'memory-judgements-shown:mem-3');
 
     expect(shown).not.toContain('memory mem-1');
@@ -128,11 +137,11 @@ describe('a memory auto review judged, in the terminal UI', () => {
     const { backend, app } = await opened();
     backend.judgements.set('mem-1', KEPT);
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'halfway there' }));
-    await untilFrame(app, 'halfway there');
+    await untilShown(app, 'halfway there');
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
 
     backend.judgeMemory('mem-1');
-    const shown = await untilFrame(app, KEPT_LINE);
+    const shown = await untilShown(app, KEPT_LINE);
 
     expect(shown).toContain(BUSY_HINT);
     expect(shown.indexOf('halfway there')).toBeLessThan(shown.indexOf(KEPT_LINE));
@@ -143,11 +152,11 @@ describe('a memory auto review judged, in the terminal UI', () => {
 describe('the owed records when the session stream connects', () => {
   it('reads the owed records of the folder only after the stream connected, prints them in review order, then marks them shown', async () => {
     const { backend, app } = await opened({ memoryJudgements: [KEPT, UNSAFE], sessionStreamHeld: true });
-    await untilFrame(app, BUSY_HINT);
+    await untilShown(app, BUSY_HINT);
     expect(backend.calls.some((call) => call.startsWith('memory-judgements:'))).toBe(false);
 
     backend.connectSessionStream();
-    const shown = await untilFrame(app, (now) => now.includes(KEPT_LINE) && now.includes(UNSAFE_LINE));
+    const shown = await untilShown(app, (now) => now.includes(KEPT_LINE) && now.includes(UNSAFE_LINE));
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
     await pollUntil(() => marked(backend).length === 2, { ...BOUND, description: 'both records are marked shown' });
 
@@ -168,7 +177,7 @@ describe('the owed records when the session stream connects', () => {
     backend.judgements.set('mem-1', KEPT);
 
     backend.judgeMemory('mem-1');
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
 
     held.resolve();
     app.unmount();
@@ -180,7 +189,7 @@ describe('the owed records when the session stream connects', () => {
     backend.judgements.set('mem-3', UNSAFE);
 
     backend.connectSessionStream();
-    await untilFrame(app, UNSAFE_LINE);
+    await untilShown(app, UNSAFE_LINE);
 
     expect(backend.calls.filter((call) => call === `memory-judgements:${SESSION.cwd}`)).toHaveLength(2);
     app.unmount();
@@ -194,7 +203,7 @@ describe('the owed records when the session stream connects', () => {
     await type(app, '/clear', '> /clear');
     app.stdin.write(KEYS.enter);
     await pollUntil(() => backend.inboxFollowers.length === 2, { ...BOUND, description: 'the new session is followed' });
-    await untilFrame(app, UNSAFE_LINE);
+    await untilShown(app, UNSAFE_LINE);
 
     const followed = backend.inboxFollowers[1]?.sessionId;
     expect(followed).not.toBe(SESSION.id);
@@ -213,11 +222,11 @@ describe('one terminal UI prints a record at most once', () => {
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
 
     backend.judgeMemory('mem-1');
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
     held.resolve();
     backend.judgements.set('mem-3', UNSAFE);
     backend.judgeMemory('mem-3');
-    const shown = await untilFrame(app, UNSAFE_LINE);
+    const shown = await untilShown(app, UNSAFE_LINE);
     await seen(backend, 'memory-judgements-shown:mem-3');
 
     expect(timesShown(shown, KEPT_LINE)).toBe(1);
@@ -231,10 +240,10 @@ describe('one terminal UI prints a record at most once', () => {
     backend.judgements.set('mem-3', UNSAFE);
 
     backend.judgeMemory('mem-1');
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
     backend.judgeMemory('mem-1');
     backend.judgeMemory('mem-3');
-    const shown = await untilFrame(app, UNSAFE_LINE);
+    const shown = await untilShown(app, UNSAFE_LINE);
     await seen(backend, 'memory-judgements-shown:mem-3');
 
     expect(timesShown(shown, KEPT_LINE)).toBe(1);
@@ -244,14 +253,14 @@ describe('one terminal UI prints a record at most once', () => {
   it('prints a record still owed after a reconnect once', async () => {
     const { backend, app } = await idle({ memoryJudgements: [KEPT] });
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
     await seen(backend, 'memory-judgements-shown:mem-1');
 
     backend.connectSessionStream();
     await pollUntil(() => backend.calls.filter((call) => call === `memory-judgements:${SESSION.cwd}`).length === 2, { ...BOUND, description: 'the owed records are read again' });
     backend.judgements.set('mem-3', UNSAFE);
     backend.judgeMemory('mem-3');
-    const shown = await untilFrame(app, UNSAFE_LINE);
+    const shown = await untilShown(app, UNSAFE_LINE);
 
     expect(timesShown(shown, KEPT_LINE)).toBe(1);
     app.unmount();
@@ -262,7 +271,7 @@ describe('failures of the reads and of the mark', () => {
   it('reports a failed read of the owed records and stays usable', async () => {
     const { backend, app } = await idle({ owedReadFailure: new Error('the owed read broke') });
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
-    await untilFrame(app, 'the owed read broke');
+    await untilShown(app, 'the owed read broke');
 
     await type(app, 'still here', '> still here');
     expect(backend.calls.some((call) => call.startsWith('memory-judgements-shown:'))).toBe(false);
@@ -275,12 +284,12 @@ describe('failures of the reads and of the mark', () => {
     backend.judgements.set('mem-1', KEPT);
 
     backend.judgeMemory('mem-1');
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
     await seen(backend, 'memory-judgements-shown:mem-1');
-    await untilFrame(app, 'the mark broke');
+    await untilShown(app, 'the mark broke');
     backend.judgements.set('mem-3', UNSAFE);
     backend.judgeMemory('mem-3');
-    await untilFrame(app, UNSAFE_LINE);
+    await untilShown(app, UNSAFE_LINE);
     await seen(backend, 'memory-judgements-shown:mem-3');
 
     expect(backend.calls.filter((call) => call === 'memory-judgements-shown:mem-1')).toHaveLength(1);
@@ -295,7 +304,7 @@ describe('failures of the reads and of the mark', () => {
     backend.judgements.set('mem-1', KEPT);
 
     backend.judgeMemory('mem-1');
-    await untilFrame(app, KEPT_LINE);
+    await untilShown(app, KEPT_LINE);
 
     held.resolve();
     app.unmount();
@@ -343,7 +352,7 @@ describe('the model of a judgement is named by its display', () => {
     backend.judgeMemory(record.memoryId);
     await seen(backend, `memory-judgements-shown:${record.memoryId}`);
 
-    const shown = await untilFrame(app, `memory ${record.memoryId}`);
+    const shown = await untilShown(app, `memory ${record.memoryId}`);
     expect(shown).toContain(line);
     expect(shown).not.toContain(CANON);
     expect(backend.judgements.get(record.memoryId)?.classifier).toBe(CANON);
@@ -357,7 +366,7 @@ describe('the model of a judgement is named by its display', () => {
 
     backend.judgeMemory(FAILED.memoryId);
 
-    expect(timesShown(await untilFrame(app, FAILED_LINE), FAILED_LINE)).toBe(1);
+    expect(timesShown(await untilShown(app, FAILED_LINE), FAILED_LINE)).toBe(1);
     app.unmount();
   });
 
@@ -368,7 +377,7 @@ describe('the model of a judgement is named by its display', () => {
 
     backend.judgeMemory(UNKNOWN.memoryId);
 
-    expect(timesShown(await untilFrame(app, UNKNOWN_LINE), UNKNOWN_LINE)).toBe(1);
+    expect(timesShown(await untilShown(app, UNKNOWN_LINE), UNKNOWN_LINE)).toBe(1);
     app.unmount();
   });
 
@@ -378,7 +387,7 @@ describe('the model of a judgement is named by its display', () => {
 
     backend.connectSessionStream();
     await pollUntil(() => marked(backend).length === records.length, { ...BOUND, description: 'every owed record is marked shown' });
-    const shown = await untilFrame(app, (now) => now.includes('memory mem-5'));
+    const shown = await untilShown(app, (now) => now.includes('memory mem-5'));
 
     for (const [, , line] of BY_CANON) expect(shown).toContain(line);
     expect(shown).toContain(FAILED_LINE);
@@ -396,11 +405,11 @@ describe('the model of a judgement is named by its display', () => {
     expect(namingStored(app)).toEqual([]);
     expect(marked(backend)).toEqual([]);
     answer();
-    const shown = await untilOutput(app, line);
+    const shown = await untilOutputShown(app, line);
     await seen(backend, `memory-judgements-shown:${record.memoryId}`);
 
     expect(namingStored(app)).toEqual([]);
-    expect(timesShown(await untilFrame(app, line), line)).toBe(1);
+    expect(timesShown(await untilShown(app, line), line)).toBe(1);
     expect(shown).toContain(line);
     app.unmount();
   });
@@ -420,7 +429,7 @@ describe('the model of a judgement is named by its display', () => {
     await seen(backend, `memory-judgements-shown:${record.memoryId}`);
 
     expect(namingStored(app)).toEqual([]);
-    expect(timesShown(await untilFrame(app, line), line)).toBe(1);
+    expect(timesShown(await untilShown(app, line), line)).toBe(1);
     app.unmount();
   });
 
@@ -437,7 +446,7 @@ describe('the model of a judgement is named by its display', () => {
 
     expect(namingStored(app)).toEqual([]);
     answer();
-    const shown = await untilFrame(app, (now) => now.includes(firstLine) && now.includes(secondLine) && now.includes(eventLine));
+    const shown = await untilShown(app, (now) => now.includes(firstLine) && now.includes(secondLine) && now.includes(eventLine));
     await pollUntil(() => marked(backend).length === 3, { ...BOUND, description: 'the three records are marked shown' });
 
     expect(namingStored(app)).toEqual([]);

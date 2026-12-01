@@ -6,8 +6,9 @@ import { KEY_SETTLE_MS } from '../../src/tui/terminal/constants.ts';
 import { fakePlanBackend } from '../fake-plan-gateway.tsx';
 import type { FakePlanBackend, FakePlanOptions } from '../fake-plan-gateway.tsx';
 import { FRAME_BOUND_MS, KEYS, renderObservable } from '../ink-helpers.ts';
-import { WIDE_TEST_SCREEN, fakeScreenTerminal, throughTheLayer } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnOf, fakeScreenTerminal, throughTheLayer } from './screen-fakes.ts';
 import type { FakeScreenSize } from './screen-fakes.ts';
+import type { ScreenMode } from '../../src/tui/terminal/modes.ts';
 import { manualClock } from './screen-clock.ts';
 
 const STEP_MS = 5;
@@ -110,17 +111,18 @@ export const hold = <Target extends object, Name extends keyof Target>(target: T
   return { release: () => gate.resolve(), calls: () => calls };
 };
 
-export const inputLineOf = (frame: string): string =>
-  frame
-    .split('\n')
+export const inputLineOf = (frame: string, columns: number = WIDE_TEST_SCREEN.columns, screen: ScreenMode = 'fullscreen'): string =>
+  hostRowsOf(frame, columns, screen)
     .map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '').trimEnd())
     .findLast((row) => row.startsWith('> ') || row === '>') ?? '';
+
+const SETTINGS_SCREEN_TITLE = 'Settings   General   Advanced';
+
+const hostRowsOf = (frame: string, columns: number, screen: ScreenMode): string[] => (frame.includes(SETTINGS_SCREEN_TITLE) ? frame.split('\n') : columnOf(frame, columns, screen));
 
 export const highlighted = (label: string) => (frame: string): boolean => frame.split('\n').some((row) => row.includes('›') && row.includes(label));
 
 export const PROBE = 'zq7';
-
-const SETTINGS_SCREEN_TITLE = 'Settings   General   Advanced';
 
 const SETTINGS_SCREEN_HINT_END = /esc: (close|clear the search)$/;
 
@@ -144,8 +146,8 @@ const openedScreenRows = (rows: readonly string[]): readonly string[] => {
   return shown.slice(start, end);
 };
 
-export const screenHead = (frame: string): string => {
-  const rows = frame.split('\n');
+export const screenHead = (frame: string, columns: number = WIDE_TEST_SCREEN.columns): string => {
+  const rows = hostRowsOf(frame, columns, 'fullscreen');
   return openedScreenRows(rows)
     .map((row) => row.replace(/^│ ?/, '').replace(/\s*│?\s*$/, ''))
     .filter((row) => row !== '')
@@ -154,4 +156,4 @@ export const screenHead = (frame: string): string => {
     .join(' / ');
 };
 
-export const shownLines = (frame: string): readonly string[] => frame.split('\n').map((row) => row.trimEnd()).filter((row) => row.trim() !== '');
+export const shownLines = (frame: string, columns: number = WIDE_TEST_SCREEN.columns): readonly string[] => hostRowsOf(frame, columns, 'fullscreen').map((row) => row.trimEnd()).filter((row) => row.trim() !== '');

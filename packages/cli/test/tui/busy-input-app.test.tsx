@@ -1,23 +1,38 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { startOnModedTerminal } from './terminal-app.tsx';
+import type { ModedTerminalApp } from './terminal-app.tsx';
+import { boxedTextLinesOf, columnOf } from './screen-fakes.ts';
+import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import { INBOX_MAX_PENDING } from '@momonga/protocol';
 import { runView } from '../fake-backend.ts';
 import type { FakeBackend } from '../fake-backend.ts';
-import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
 
 const READY = 'mode: manual (shift+tab)';
 const WIDE = { columns: 140, rows: 40 };
+const COLUMN = { columns: 100, rows: 40 };
 const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
 const TAKE_BACK_HINT = `${BUSY_HINT} · up: take back waiting messages`;
 const COMPLETION_HINT = 'tab: complete · esc: close the list';
 const TASK_RUNNING = 'A run is working. Esc stops it.';
 
-const inputLines = (shown: string): string[] =>
-  shown
-    .split('\n')
-    .filter((line) => line.startsWith('│'))
-    .map((line) => line.replace(/^│ /, '').replace(/\s*│$/, ''));
+const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE.columns);
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
+
+const rowWith = (shown: string, columns: number, text: string): string => columnOf(shown, columns).map((row) => row.trimEnd()).find((row) => row.includes(text)) ?? '';
+
+const shownWith = (app: ModedTerminalApp, text: string, description: string): Promise<string> => app.type('', (lines) => lines.some((line) => line.includes(text)), description).then((lines) => lines.join('\n'));
+
+const workingOn = async (size: { columns: number; rows: number }): Promise<ModedTerminalApp> => {
+  const app = await startOnModedTerminal({ ...size, screen: 'fullscreen' }, {});
+  await app.type('one', (lines) => lines.some((line) => line.includes('> one')), 'the prompt is typed');
+  await app.type(KEYS.enter, () => true, 'the prompt is sent');
+  await shownWith(app, BUSY_HINT, 'the run works');
+  return app;
+};
 
 const working = async () => {
   const started = await start({}, {}, WIDE);
@@ -47,15 +62,25 @@ describe('typing while a run works (design 5.3)', () => {
     app.unmount();
   });
 
-  it('queues the draft at Tab, clears the input, and shows the waiting row and the take-back hint', async () => {
-    const { backend, app } = await working();
-    const shown = await send(backend, app, KEYS.tab, 'two', 'queued  two');
-    expect(backend.calls).toContain('inbox:queue:two');
-    expect(backend.started).toHaveLength(1);
-    expect(backend.recorded).toEqual(['one', 'two']);
-    expect(shown).toContain(TAKE_BACK_HINT);
-    expect(shown).not.toContain(TASK_RUNNING);
-    app.unmount();
+  it('queues the draft at Tab, clears the input, and shows the waiting row and the take-back hint as a 100-column screen does', async () => {
+    const queuedAt = async (size: { columns: number; rows: number }) => {
+      const app = await workingOn(size);
+      await app.type('two', (lines) => lines.some((line) => line.includes('> two')), 'the draft is typed');
+      await app.type(KEYS.tab, () => true, 'the draft is queued');
+      const shown = await shownWith(app, 'queued  two', 'the waiting row is shown');
+      expect(app.backend.calls).toContain('inbox:queue:two');
+      expect(app.backend.started).toHaveLength(1);
+      expect(app.backend.recorded).toEqual(['one', 'two']);
+      expect(shown).not.toContain(TASK_RUNNING);
+      app.close();
+      return { queued: rowWith(shown, size.columns, 'queued  two'), hint: rowWith(shown, size.columns, BUSY_HINT) };
+    };
+    const column = await queuedAt(COLUMN);
+    const wide = await queuedAt(WIDE);
+    expect(wide).toEqual(column);
+    expect(column.hint.trimStart().startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
+    expect(TAKE_BACK_HINT.startsWith(column.hint.trimStart().replace(/…$/, ''))).toBe(true);
+    expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
   it('steers the run with the draft at Enter, and shows the rows in the order typed', async () => {
@@ -64,17 +89,24 @@ describe('typing while a run works (design 5.3)', () => {
     const shown = await send(backend, app, KEYS.tab, 'then release', 'queued  then release');
     expect(backend.calls.filter((call) => call.startsWith('inbox:'))).toEqual(['inbox:steer:also the docs', 'inbox:queue:then release']);
     expect(shown.indexOf('steer   also the docs')).toBeLessThan(shown.indexOf('queued  then release'));
-    expect(shown.indexOf('queued  then release')).toBeLessThan(shown.indexOf('╭'));
+    expect(shown.indexOf('queued  then release')).toBeLessThan(shown.indexOf('│ >'));
     app.unmount();
   });
 
-  it('shows a message another client adds to the session at once, from the session event stream, without a refresh', async () => {
-    const { backend, app } = await working();
-    expect(backend.inboxFollowers).toEqual([{ sessionId: backend.inboxFollowers[0]?.sessionId, after: 0 }]);
-    backend.addFromAnotherClient('from the other window');
-    const shown = await untilFrame(app, 'queued  from the other window');
-    expect(shown).toContain(TAKE_BACK_HINT);
-    app.unmount();
+  it('shows a message another client adds to the session at once, from the session event stream, without a refresh, as a 100-column screen does', async () => {
+    const addedAt = async (size: { columns: number; rows: number }) => {
+      const app = await workingOn(size);
+      expect(app.backend.inboxFollowers).toEqual([{ sessionId: app.backend.inboxFollowers[0]?.sessionId, after: 0 }]);
+      app.backend.addFromAnotherClient('from the other window');
+      const shown = await shownWith(app, 'queued  from the other window', 'the other client message is shown');
+      app.close();
+      return { queued: rowWith(shown, size.columns, 'queued  from the other window'), hint: rowWith(shown, size.columns, BUSY_HINT) };
+    };
+    const column = await addedAt(COLUMN);
+    expect(await addedAt(WIDE)).toEqual(column);
+    expect(column.hint.trimStart().startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
+    expect(TAKE_BACK_HINT.startsWith(column.hint.trimStart().replace(/…$/, ''))).toBe(true);
+    expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
   it('asks the runtime to attach the files a steered or queued message names with @, as a run does', async () => {

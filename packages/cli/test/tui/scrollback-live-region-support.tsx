@@ -18,6 +18,7 @@ export const ALT_LEAVE = `${ESC}[?1049l`;
 export const HISTORY_ERASE = `${ESC}[3J`;
 export const KITTY_ESCAPE = `${ESC}[27u`;
 export const SMALL = { columns: 40, rows: 12 } as const;
+export const CARD_ROWS_ADDED = 2;
 export const EARLIER = /… \d+ earlier lines/;
 export const ROW_LABEL = /\b(?:answer|retry|code|cell|plan|tool|note|draft|child|thought|word) ?row \d{2}\b/g;
 

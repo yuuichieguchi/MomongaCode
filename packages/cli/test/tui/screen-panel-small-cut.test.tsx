@@ -9,7 +9,7 @@ import { Screen } from '../../src/tui/screen/screen.tsx';
 const COLUMNS = 30;
 const PANEL_MARK = /[╭╮│╰╯]|panel row/;
 
-const emptyAllocation: RowAllocation = { header: 0, viewport: 0, menu: 0, waiting: 0, lines: 0, input: 0, footer: 0, subagents: 0, suggestionHint: 0 };
+const emptyAllocation: RowAllocation = { header: 0, viewport: 0, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
 
 const borderedPanel = (): ReactNode => (
   <Box flexDirection="column" borderStyle="round" width={COLUMNS}>
@@ -19,7 +19,7 @@ const borderedPanel = (): ReactNode => (
   </Box>
 );
 
-const regions = { header: null, transcript: null, menu: null, waiting: null, lines: null, input: null, footer: <Text>the footer</Text>, subagents: null };
+const regions = { header: null, transcript: null, waiting: null, invitation: null, card: null, keptDraft: null, footer: <Text>the footer</Text>, subagents: null };
 
 const panelRowsOf = (frame: string): string[] => frame.split('\n').filter((line) => PANEL_MARK.test(line));
 
@@ -31,14 +31,14 @@ const fullscreenRowsFor = (place: number): number => {
 
 const throughFullscreen = (place: number): string[] => {
   const rows = fullscreenRowsFor(place);
-  const { lastFrame, unmount } = render(<Screen view="fullscreen" columns={COLUMNS} rows={rows} allocation={{ ...emptyAllocation, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
+  const { lastFrame, unmount } = render(<Screen view="fullscreen" columns={COLUMNS} rows={rows} host="conversation" allocation={{ ...emptyAllocation, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
   const frame = lastFrame() ?? '';
   unmount();
   return panelRowsOf(frame);
 };
 
 const throughScrollback = (place: number): string[] => {
-  const { lastFrame, unmount } = render(<Screen view="scrollback" columns={COLUMNS} rows={place + 2} allocation={{ ...emptyAllocation, input: place, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
+  const { lastFrame, unmount } = render(<Screen view="scrollback" columns={COLUMNS} rows={place + 2} host="conversation" allocation={{ ...emptyAllocation, input: place, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
   const frame = lastFrame() ?? '';
   unmount();
   return panelRowsOf(frame);

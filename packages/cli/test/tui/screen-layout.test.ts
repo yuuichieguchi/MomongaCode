@@ -1,46 +1,46 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
-import { footerRow as footerRowWith } from '../../src/tui/screen/footer.tsx';
-import { allocate, inputTopOf, naturalRows, regionAt } from '../../src/tui/screen/layout.ts';
+import { footerRow as footerRowWith, infoRow as infoRowWith } from '../../src/tui/screen/footer.tsx';
+import { RESERVED_ROWS, allocate, inputTopOf, naturalRows, regionAt } from '../../src/tui/screen/layout.ts';
 import type { RowRequests } from '../../src/tui/screen/layout.ts';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
-import { MIN_ROWS } from '../../src/tui/terminal/constants.ts';
 import { seeded } from './screen-fakes.ts';
 import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
 
 vi.setConfig({ testTimeout: PROPERTY_TIMEOUT_MS });
 
 const footerRow = (facts: Parameters<typeof footerRowWith>[0], width: number) => footerRowWith(facts, width, DEFAULT_KEY_TABLE);
+const infoRow = (facts: Parameters<typeof infoRowWith>[0], width: number) => infoRowWith(facts, width, DEFAULT_KEY_TABLE);
 
-const none: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined };
+const none: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
 
-const sumOf = (rows: ReturnType<typeof allocate>): number => rows.header + rows.viewport + rows.menu + rows.waiting + rows.lines + rows.input + rows.footer + rows.subagents + rows.suggestionHint;
+const sumOf = (rows: ReturnType<typeof allocate>): number => Object.values(rows).reduce((total, value) => total + value, 0);
 
 describe('row allocation', () => {
-  it('gives the input three rows, the footer one and the rest to the viewport when nothing else asks', () => {
-    expect(allocate(24, none)).toEqual({ header: 0, viewport: 20, menu: 0, waiting: 0, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 0 });
-    expect(allocate(MIN_ROWS, none)).toEqual({ header: 0, viewport: 2, menu: 0, waiting: 0, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 0 });
+  it('gives the card its top, one text row, the info row and its bottom, the footer one and the rest to the viewport when nothing else asks', () => {
+    expect(allocate(24, none)).toEqual({ header: 0, viewport: 19, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(allocate(RESERVED_ROWS, none)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
   });
 
   it('serves the rows at and below the input first (input rows, subagents, second footer row), then the rows above it (waiting row, menu, lines)', () => {
-    const asked: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 0, menu: 9, subagents: 9, footerSecond: 1, suggestionHint: 0, lines: 9, panel: undefined };
-    expect(allocate(6, asked)).toEqual({ header: 0, viewport: 1, menu: 0, waiting: 0, lines: 0, input: 4, footer: 1, subagents: 0, suggestionHint: 0 });
-    expect(allocate(7, asked)).toEqual({ header: 0, viewport: 1, menu: 0, waiting: 0, lines: 0, input: 4, footer: 1, subagents: 1, suggestionHint: 0 });
-    expect(allocate(30, asked)).toEqual({ header: 0, viewport: 1, menu: 9, waiting: 1, lines: 1, input: 11, footer: 2, subagents: 5, suggestionHint: 0 });
-    expect(allocate(60, asked)).toEqual({ header: 0, viewport: 23, menu: 9, waiting: 1, lines: 9, input: 11, footer: 2, subagents: 5, suggestionHint: 0 });
+    const asked: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 0, menu: 9, subagents: 9, footerSecond: 1, suggestionHint: 0, lines: 9, panel: undefined, chips: 0 };
+    expect(allocate(6, asked)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(allocate(8, asked)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 3, bottom: 1, footer: 1, subagents: 1, suggestionHint: 0 });
+    expect(allocate(30, asked)).toEqual({ header: 0, viewport: 1, waiting: 1, invitation: 0, top: 1, menu: 9, lines: 0, chips: 0, input: 10, bottom: 1, footer: 2, subagents: 5, suggestionHint: 0 });
+    expect(allocate(60, asked)).toEqual({ header: 0, viewport: 22, waiting: 1, invitation: 0, top: 1, menu: 9, lines: 9, chips: 0, input: 10, bottom: 1, footer: 2, subagents: 5, suggestionHint: 0 });
   });
 
   it('caps the input rows and the menu at a third of the height and the subagent rows at five or a sixth', () => {
     const asked: RowRequests = { ...none, inputRows: 100, menu: 100, subagents: 100 };
     const rows = allocate(24, asked);
-    expect(rows.input).toBe(2 + 8);
+    expect(rows.input).toBe(1 + 8);
     expect(rows.menu).toBeLessThanOrEqual(8);
     expect(rows.subagents).toBeLessThanOrEqual(4);
     expect(allocate(60, asked).subagents).toBe(5);
   });
 
   it('gives a prompt panel the place of the input and the menu, at most the height less four', () => {
-    expect(allocate(24, { ...none, panel: 9, menu: 5, inputRows: 4 })).toEqual({ header: 0, viewport: 14, menu: 0, waiting: 0, lines: 0, input: 9, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(allocate(24, { ...none, panel: 9, menu: 5, inputRows: 4 })).toEqual({ header: 0, viewport: 14, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: 9, bottom: 0, footer: 1, subagents: 0, suggestionHint: 0 });
     expect(allocate(24, { ...none, panel: 90, waiting: 1 }).input).toBe(20);
     expect(allocate(24, { ...none, panel: 90, waiting: 1 }).viewport).toBe(2);
   });
@@ -48,7 +48,7 @@ describe('row allocation', () => {
   it('always leaves the viewport a row, sums to the height and keeps each part within its request, for any height and requests', () => {
     const random = seeded(23);
     for (let round = 0; round < 2000; round += 1) {
-      const height = MIN_ROWS + Math.floor(random() * 80);
+      const height = RESERVED_ROWS + Math.floor(random() * 80);
       const asked: RowRequests = {
         header: Math.floor(random() * 2),
         waiting: Math.floor(random() * 2),
@@ -60,61 +60,63 @@ describe('row allocation', () => {
         suggestionHint: Math.floor(random() * 2),
         lines: Math.floor(random() * 10),
         panel: random() < 0.3 ? 1 + Math.floor(random() * 100) : undefined,
+        chips: 0,
       };
       const rows = allocate(height, asked);
       expect(sumOf(rows)).toBe(height);
       expect(rows.viewport).toBeGreaterThanOrEqual(1);
       expect(rows.header).toBeLessThanOrEqual(asked.header);
       expect(rows.waiting).toBeLessThanOrEqual(asked.waiting);
-      expect(rows.menu).toBeLessThanOrEqual(asked.invitation + asked.menu);
-      if (asked.panel === undefined && (rows.waiting > 0 || rows.lines > 0)) expect(rows.menu).toBeGreaterThanOrEqual(asked.invitation);
+      expect(rows.menu).toBeLessThanOrEqual(asked.menu);
+      expect(rows.invitation).toBeLessThanOrEqual(asked.invitation);
+      if (asked.panel === undefined && (rows.waiting > 0 || rows.menu > 0 || rows.lines > 0)) expect(rows.invitation).toBe(asked.invitation);
       expect(rows.subagents).toBeLessThanOrEqual(asked.subagents);
       expect(rows.lines).toBeLessThanOrEqual(asked.lines);
       expect(rows.footer).toBeLessThanOrEqual(1 + asked.footerSecond);
       expect(rows.suggestionHint).toBeLessThanOrEqual(asked.suggestionHint);
       const more = allocate(height, { ...asked, waiting: 1, menu: asked.menu + 3 });
-      expect([more.input, more.footer, more.subagents, more.suggestionHint]).toEqual([rows.input, rows.footer, rows.subagents, rows.suggestionHint]);
-      expect(more.viewport + more.menu + more.waiting + more.lines).toBe(rows.viewport + rows.menu + rows.waiting + rows.lines);
+      expect([more.top, more.chips, more.input, more.bottom, more.footer, more.subagents, more.suggestionHint]).toEqual([rows.top, rows.chips, rows.input, rows.bottom, rows.footer, rows.subagents, rows.suggestionHint]);
+      expect(more.viewport + more.waiting + more.invitation + more.menu + more.lines).toBe(rows.viewport + rows.waiting + rows.invitation + rows.menu + rows.lines);
     }
   });
 
-  it('gives the line of an open invitation its row before the other rows above the input, at 15 rows and at the smallest height', () => {
-    const crowded: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 1, menu: 0, subagents: 9, footerSecond: 1, suggestionHint: 0, lines: 9, panel: undefined };
-    expect(allocate(15, crowded).menu).toBe(1);
-    expect(allocate(MIN_ROWS, crowded)).toEqual({ header: 0, viewport: 1, menu: 0, waiting: 0, lines: 0, input: 4, footer: 1, subagents: 0, suggestionHint: 0 });
-    expect(allocate(MIN_ROWS, { ...crowded, inputRows: 1, subagents: 0, footerSecond: 0 })).toEqual({ header: 0, viewport: 1, menu: 1, waiting: 0, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 0 });
-    expect(allocate(MIN_ROWS, { ...crowded, inputRows: 1, subagents: 0, footerSecond: 0, menu: 9 }).menu).toBe(1);
-    expect(allocate(24, { ...crowded, panel: 5 }).menu).toBe(0);
+  it('gives the line of an open invitation its own row before the other rows above the card, at 15 rows and at the smallest height', () => {
+    const crowded: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 1, menu: 0, subagents: 9, footerSecond: 1, suggestionHint: 0, lines: 9, panel: undefined, chips: 0 };
+    expect(allocate(15, crowded).invitation).toBe(1);
+    expect(allocate(RESERVED_ROWS, crowded)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(allocate(RESERVED_ROWS + 1, { ...crowded, inputRows: 1, subagents: 0, footerSecond: 0 })).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 1, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(allocate(RESERVED_ROWS + 1, { ...crowded, inputRows: 1, subagents: 0, footerSecond: 0, menu: 9 })).toMatchObject({ invitation: 1, menu: 0 });
+    expect(allocate(24, { ...crowded, panel: 5 })).toMatchObject({ invitation: 0, menu: 0 });
   });
 
   it('gives the top row of the input from the rows above it, in the fullscreen allocation and in the natural rows of scrollback', () => {
     const rows = allocate(24, { ...none, waiting: 1, menu: 2, lines: 1 });
-    expect(inputTopOf(rows)).toBe(rows.viewport + 4);
+    expect(inputTopOf(rows)).toBe(rows.viewport + 5);
     expect(regionAt(rows, inputTopOf(rows) + 1)).toEqual({ region: 'input', row: 0 });
-    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, invitation: 1, menu: 0, lines: 2 }))).toBe(11);
-    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, invitation: 0, menu: 30, lines: 0 }))).toBe(30);
+    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, invitation: 1, menu: 0, lines: 2, chips: 0 }, 1))).toBe(12);
+    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, invitation: 0, menu: 30, lines: 0, chips: 0 }, 1))).toBe(31);
   });
 
   it('pins the header row above the transcript, from the rows above the input, and moves the transcript and the input top down by it', () => {
     const rows = allocate(24, { ...none, header: 1, waiting: 1 });
-    expect(rows).toEqual({ header: 1, viewport: 18, menu: 0, waiting: 1, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 0 });
+    expect(rows).toEqual({ header: 1, viewport: 17, waiting: 1, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
     expect(regionAt(rows, 1)).toEqual({ region: 'header', row: 0 });
     expect(regionAt(rows, 2)).toEqual({ region: 'viewport', row: 0 });
     expect(inputTopOf(rows)).toBe(20);
     expect(allocate(24, { ...none, header: 1 }).input).toBe(allocate(24, none).input);
-    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, invitation: 0, menu: 0, lines: 0 }))).toBe(8);
+    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, invitation: 0, menu: 0, lines: 0, chips: 0 }, 1))).toBe(9);
   });
 
   it('gives the accept hint of a shown suggestion its row first from the rows left, so the viewport is one row shorter and the input keeps its rows', () => {
-    expect(allocate(24, { ...none, suggestionHint: 1 })).toEqual({ header: 0, viewport: 19, menu: 0, waiting: 0, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 1 });
-    expect(allocate(24, { ...none, suggestionHint: 1, footerSecond: 1 })).toEqual({ header: 0, viewport: 18, menu: 0, waiting: 0, lines: 0, input: 3, footer: 2, subagents: 0, suggestionHint: 1 });
-    expect(allocate(24, { ...none, suggestionHint: 1, inputRows: 3, footerSecond: 1 })).toEqual({ header: 0, viewport: 16, menu: 0, waiting: 0, lines: 0, input: 5, footer: 2, subagents: 0, suggestionHint: 1 });
+    expect(allocate(24, { ...none, suggestionHint: 1 })).toEqual({ header: 0, viewport: 18, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 1 });
+    expect(allocate(24, { ...none, suggestionHint: 1, footerSecond: 1 })).toEqual({ header: 0, viewport: 17, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 2, subagents: 0, suggestionHint: 1 });
+    expect(allocate(24, { ...none, suggestionHint: 1, inputRows: 3, footerSecond: 1 })).toEqual({ header: 0, viewport: 15, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 4, bottom: 1, footer: 2, subagents: 0, suggestionHint: 1 });
   });
 
   it('serves the accept hint before the input content rows, the subagents and the second footer row when one row is left', () => {
-    const crowded: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 0, menu: 9, subagents: 9, footerSecond: 1, suggestionHint: 1, lines: 9, panel: undefined };
-    expect(allocate(MIN_ROWS, crowded)).toEqual({ header: 0, viewport: 1, menu: 0, waiting: 0, lines: 0, input: 3, footer: 1, subagents: 0, suggestionHint: 1 });
-    expect(allocate(MIN_ROWS, { ...crowded, suggestionHint: 0 })).toEqual({ header: 0, viewport: 1, menu: 0, waiting: 0, lines: 0, input: 4, footer: 1, subagents: 0, suggestionHint: 0 });
+    const crowded: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 0, menu: 9, subagents: 9, footerSecond: 1, suggestionHint: 1, lines: 9, panel: undefined, chips: 0 };
+    expect(allocate(RESERVED_ROWS + 1, crowded)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 2, bottom: 1, footer: 1, subagents: 0, suggestionHint: 1 });
+    expect(allocate(RESERVED_ROWS + 1, { ...crowded, suggestionHint: 0 })).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, top: 1, menu: 0, lines: 0, chips: 0, input: 3, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
   });
 
   it('puts the accept hint on the last row of the screen, below the second footer row and the subagent rows', () => {
@@ -130,9 +132,10 @@ describe('row allocation', () => {
     const rows = allocate(24, { ...none, waiting: 1, menu: 2, subagents: 1, suggestionHint: 0 });
     expect(regionAt(rows, 1)).toEqual({ region: 'viewport', row: 0 });
     expect(regionAt(rows, rows.viewport)).toEqual({ region: 'viewport', row: rows.viewport - 1 });
-    expect(regionAt(rows, rows.viewport + 1)).toEqual({ region: 'menu', row: 0 });
-    expect(regionAt(rows, rows.viewport + 3)).toEqual({ region: 'waiting', row: 0 });
-    expect(regionAt(rows, rows.viewport + 4)).toEqual({ region: 'input', row: 0 });
+    expect(regionAt(rows, rows.viewport + 1)).toEqual({ region: 'waiting', row: 0 });
+    expect(regionAt(rows, rows.viewport + 2)).toEqual({ region: 'top', row: 0 });
+    expect(regionAt(rows, rows.viewport + 3)).toEqual({ region: 'menu', row: 0 });
+    expect(regionAt(rows, rows.viewport + 5)).toEqual({ region: 'input', row: 0 });
     expect(regionAt(rows, 23)).toEqual({ region: 'footer', row: 0 });
     expect(regionAt(rows, 24)).toEqual({ region: 'subagents', row: 0 });
     expect(regionAt(rows, 25)).toBeUndefined();
@@ -144,20 +147,19 @@ describe('the footer row', () => {
   const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, imageInput: false, answer: undefined as string | undefined, newline: NEWLINE as string | undefined };
   const TASK_RUNNING = 'A run is working. Esc stops it.';
 
-  it('shows the mode, the tokens and the context share, and the newline hint at the right end', () => {
+  it('shows the tokens and the context share, and the newline hint at the right end', () => {
     const row = footerRow(facts, 80);
-    expect(row.startsWith('mode: manual (shift+tab) · tokens: 0 · context: 0%')).toBe(true);
+    expect(row.startsWith('tokens: 0 · context: 0%')).toBe(true);
     expect(row.endsWith('ctrl+j: new line')).toBe(true);
     expect(displayWidth(row)).toBe(80);
-    expect(footerRow({ ...facts, tokens: 1600, contextPercent: 20, newline: 'shift+enter: new line' }, 80)).toMatch(/^mode: manual \(shift\+tab\) · tokens: 1\.6k · context: 20% +shift\+enter: new line$/);
+    expect(footerRow({ ...facts, tokens: 1600, contextPercent: 20, newline: 'shift+enter: new line' }, 80)).toMatch(/^tokens: 1\.6k · context: 20% +shift\+enter: new line$/);
   });
 
-  it('keeps every segment that fits after a lower one was removed: the newline hint stays when a long model name does not fit', () => {
-    const name = 'ollama-127.0.0.1-18477/plain-b';
-    expect([footerRow({ ...facts, model: { name } }, 80), footerRow({ ...facts, model: { name, effort: 'effort: medium' } }, 80)]).toEqual([
-      `mode: manual (shift+tab) · tokens: 0 · context: 0%${' '.repeat(80 - 50 - 16)}${NEWLINE}`,
-      'mode: manual (shift+tab) · tokens: 0 · context: 0% · effort: medium',
-    ]);
+  it('names neither the mode nor the model, which the info row of the input card shows', () => {
+    const row = footerRow({ ...facts, model: { name: 'qwen3.8:27b', effort: 'effort: high' } }, 160);
+    expect(row).not.toContain('mode');
+    expect(row).not.toContain('qwen3.8:27b');
+    expect(row).not.toContain('effort');
   });
 
   it('says the context is unknown while the window is, never a guessed share', () => {
@@ -170,40 +172,49 @@ describe('the footer row', () => {
     expect(row).not.toContain('new line');
   });
 
-  it('names the model and the effort it runs at after the context share, before the image and newline hints, and keeps the effort alone before it drops the segment', () => {
-    const withModel = { ...facts, newline: undefined, model: { name: 'qwen3.8:27b', effort: 'effort: high' } };
-    const full = 'mode: manual (shift+tab) · tokens: 0 · context: 0% · qwen3.8:27b (effort: high)';
-    expect(footerRow(withModel, 80)).toBe(full);
-    expect(footerRow(withModel, full.length - 1)).toBe('mode: manual (shift+tab) · tokens: 0 · context: 0% · effort: high');
-    expect(footerRow(withModel, 'mode: manual (shift+tab) · tokens: 0 · context: 0%'.length)).toBe('mode: manual (shift+tab) · tokens: 0 · context: 0%');
-  });
-
-  it('drops whole segments as the row narrows: the newline hint first, then the image hint, the context, the tokens; then the mode loses its key and its label (P10)', () => {
+  it('drops whole segments as the row narrows: the newline hint first, then the image hint, the context', () => {
     const wide = { ...facts, imageInput: true };
-    const full = 'mode: manual (shift+tab) · tokens: 0 · context: 0% · image input: paste a file path';
+    const full = 'tokens: 0 · context: 0% · image input: paste a file path';
     expect(footerRow(wide, full.length + 1 + NEWLINE.length)).toBe(`${full} ${NEWLINE}`);
     expect(footerRow(wide, full.length + NEWLINE.length)).toBe(full);
-    expect(footerRow(wide, full.length - 1)).toBe(`mode: manual (shift+tab) · tokens: 0 · context: 0%${' '.repeat(full.length - 1 - 50 - NEWLINE.length)}${NEWLINE}`);
-    expect(footerRow(wide, 49)).toBe('mode: manual (shift+tab) · tokens: 0');
-    expect(footerRow(wide, 30)).toBe('mode: manual (shift+tab)');
-    expect(footerRow(wide, 23)).toBe('mode: manual');
-    expect(footerRow(wide, 11)).toBe('manual');
-    for (let width = 6; width < 140; width += 1) expect(displayWidth(footerRow(wide, width))).toBeLessThanOrEqual(width);
+    expect(footerRow(wide, full.length - 1)).toBe(`tokens: 0 · context: 0%${' '.repeat(full.length - 1 - 23 - NEWLINE.length)}${NEWLINE}`);
+    expect(footerRow(wide, 22)).toBe('tokens: 0');
+    for (let width = 'tokens: 0'.length; width < 140; width += 1) expect(displayWidth(footerRow(wide, width))).toBeLessThanOrEqual(width);
   });
 
-  it('keeps the answer to the last key while anything else can yield: at 80 columns the context share goes and the answer stays', () => {
-    const row = footerRow({ ...facts, answer: TASK_RUNNING }, 80);
+  it('keeps the answer to the last key while anything else can yield: the context share goes and the answer stays', () => {
+    const row = footerRow({ ...facts, answer: TASK_RUNNING }, 50);
     expect(row.endsWith(TASK_RUNNING)).toBe(true);
-    expect(row.startsWith('mode: manual (shift+tab) · tokens: 0 ')).toBe(true);
+    expect(row.startsWith('tokens: 0 ')).toBe(true);
     expect(row).not.toContain('context');
-    expect(displayWidth(row)).toBe(80);
+    expect(displayWidth(row)).toBe(50);
   });
 
-  it('shortens the mode to its id beside the answer and never cuts a word of it', () => {
-    expect(footerRow({ ...facts, answer: 'Copied' }, 20)).toBe('mode: manual  Copied');
-    expect(footerRow({ ...facts, answer: 'Copied 9 chars' }, 24)).toBe('manual    Copied 9 chars');
-    expect(footerRow({ ...facts, answer: TASK_RUNNING }, 39)).toBe(`manual  ${TASK_RUNNING}`);
+  it('never cuts a word of the answer', () => {
+    expect(footerRow({ ...facts, answer: 'Copied' }, 20)).toBe('tokens: 0     Copied');
+    expect(footerRow({ ...facts, answer: TASK_RUNNING }, 41)).toBe(`tokens: 0 ${TASK_RUNNING}`);
     expect(footerRow({ ...facts, answer: TASK_RUNNING }, 33)).toBe(TASK_RUNNING);
     expect(footerRow({ ...facts, answer: TASK_RUNNING }, 20)).toBe(TASK_RUNNING);
+  });
+});
+
+describe('the info row of the input card', () => {
+  const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, imageInput: false, answer: undefined as string | undefined, newline: 'ctrl+j: new line' as string | undefined };
+
+  it('shows the mode with its key on the left and nothing of the footer', () => {
+    expect(infoRow(facts, 80)).toBe('mode: manual (shift+tab)');
+  });
+
+  it('names the model and the effort it runs at on the right, drops the effort before it cuts the name', () => {
+    const withModel = { ...facts, model: { name: 'qwen3.8:27b', effort: 'effort: high' } };
+    expect(infoRow(withModel, 80)).toBe(`mode: manual (shift+tab)${' '.repeat(80 - 24 - 26)}qwen3.8:27b (effort: high)`);
+    expect(infoRow(withModel, 50)).toBe(`mode: manual (shift+tab)${' '.repeat(50 - 24 - 11)}qwen3.8:27b`);
+    expect(infoRow(withModel, 24)).toBe('mode: manual (shift+tab)');
+  });
+
+  it('shortens the mode: it loses its key, then its label (P10)', () => {
+    expect(infoRow(facts, 23)).toBe('mode: manual');
+    expect(infoRow(facts, 11)).toBe('manual');
+    for (let width = 6; width < 140; width += 1) expect(displayWidth(infoRow({ ...facts, model: { name: 'qwen3.8:27b', effort: 'effort: high' } }, width))).toBeLessThanOrEqual(width);
   });
 });

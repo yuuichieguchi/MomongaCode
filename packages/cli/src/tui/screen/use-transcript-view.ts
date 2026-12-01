@@ -45,6 +45,7 @@ export type TranscriptViewHost = {
   keys: KeyTable;
   a11y: A11y;
   bannerFigure?: boolean;
+  filled: boolean;
   timers: ScreenTimers;
   partlyHanded(): number | undefined;
   reprintGeneration?: number;
@@ -61,18 +62,18 @@ type Held = { store: TranscriptStore; epoch: number; position: Position; selecti
 export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState => {
   const { store, terminal, width, allocation } = host;
   const height = host.viewport;
-  const { keys, bannerFigure } = host;
+  const { keys, bannerFigure, filled } = host;
   const { screenReader, reducedMotion } = host.a11y;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const { timers } = host;
   const cache = useMemo(
     () =>
       createRowCache(
-        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, ...(bannerFigure === undefined ? {} : { bannerFigure }) }),
+        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, filled, ...(bannerFigure === undefined ? {} : { bannerFigure }) }),
         { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw },
         { keepsFinalRows: () => terminal.state().screen === 'scrollback' },
       ),
-    [keys, screenReader, reducedMotion, bannerFigure, timers, store, terminal],
+    [keys, screenReader, reducedMotion, bannerFigure, filled, timers, store, terminal],
   );
   useEffect(() => () => cache.close(), [cache]);
   const lastReprint = useRef(host.reprintGeneration);

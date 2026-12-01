@@ -23,6 +23,7 @@ import { PROBE, hold, inputLineOf, shows, startAtRealTiming } from './keys-shown
 import type { AtRealTiming, Held, Shown } from './keys-shown-screen.tsx';
 import { CONVERSATION, EFFORT_PICKER, MODEL_LIST, QWEN, SIGNED_IN, toRow } from './keys-shown-screen-cases.tsx';
 import { freshPlace, writeSettings } from './settings-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -590,7 +591,7 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     await driver.untilShown('out 29');
     await driver.settled();
     driver.app.stdin.write(KEYS.ctrlO);
-    await driver.untilShown((shown) => shown.startsWith('out 0'));
+    await driver.untilShown((shown) => columnText(shown, WIDE_TEST_SCREEN.columns).startsWith('out 0'));
     await driver.settled();
     driver.oneWrite(`${KITTY_ESCAPE}${PROBE}9`);
     await driver.untilShown((frame) => inputLineOf(frame).includes(`${PROBE}9`));

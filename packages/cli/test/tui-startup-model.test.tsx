@@ -3,6 +3,7 @@ import type { StartupConfig } from '../src/tui/startup.tsx';
 import { account, startPlan, submitLine } from './fake-plan-gateway.tsx';
 import { KEYS, untilFrame, untilOutput } from './ink-helpers.ts';
 import { start } from './tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 const config: StartupConfig = { version: '1.2.3', home: '/Users/ada' };
 
@@ -30,7 +31,7 @@ describe('the model on the start screen', () => {
 
   it('names the stored model of a session that is not configured any more, as stored, and opens the list when a message is sent', async () => {
     const { app, backend } = await start({ session: { model: GEMMA }, models: [QWEN] }, { startup: config });
-    const screen = await untilOutput(app, `The model "${GEMMA}" of this session is not configured any more. Choose another with /model.`);
+    const screen = await untilOutput(app, (output) => wrappedAtWordGaps(`The model "${GEMMA}" of this session is not configured any more. Choose another with /model.`).test(columnText(output, WIDE_TEST_SCREEN.columns)));
     expect(screen).toContain(`model: ${GEMMA}`);
     app.stdin.write('hello');
     await untilFrame(app, '> hello');

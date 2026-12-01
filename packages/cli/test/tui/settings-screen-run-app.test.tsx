@@ -15,8 +15,12 @@ import { startOnModedTerminal } from './terminal-app.tsx';
 import type { ModedTerminalApp } from './terminal-app.tsx';
 import { hold, inputLineOf } from './keys-shown-screen.tsx';
 import type { AtRealTiming, Held } from './keys-shown-screen.tsx';
+import { columnOf } from './screen-fakes.ts';
 import { freshPlace, localFileOf, stored, writeSettings } from './settings-harness.tsx';
 import { ADVANCED_LABELS, CHAT_FOOTER, LIST_HINT, TITLE_ROW, begin, chatShown, isSelected, linesOf, listedLabels, openSettings, realTuiPort, rowShows, rowValueOf, settingsOpen, toLast } from './settings-screen-harness.tsx';
+
+const SETTINGS_TEST_COLUMNS = 120;
+const SCROLLBACK_COLUMNS = 100;
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
@@ -204,7 +208,7 @@ describe('hovering while an action is under way (R4.2)', () => {
 
 describe('scrollback mode (cases 36 and 37)', () => {
   it('draws the screen at the full terminal height with the title on the first row (case 37; stray lines after closing are left to the real-program check)', async () => {
-    const driver = await begin(freshPlace(), { screen: { screen: 'scrollback', columns: 100, rows: 30 } });
+    const driver = await begin(freshPlace(), { screen: { screen: 'scrollback', columns: SCROLLBACK_COLUMNS, rows: 30 } });
     const frame = await openSettings(driver);
     const lines = frame.split('\n');
     expect(lines.length).toBe(30);
@@ -212,7 +216,7 @@ describe('scrollback mode (cases 36 and 37)', () => {
     expect(linesOf(frame).filter((line) => line.trim() !== '').at(-1)?.trim()).toBe(LIST_HINT);
     expect(frame).not.toContain(CHAT_FOOTER);
     const closed = await driver.step(KEYS.escape, chatShown);
-    expect(inputLineOf(closed).trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SCROLLBACK_COLUMNS, 'scrollback').trimEnd()).toBe('>');
     driver.app.unmount();
   });
 
@@ -760,7 +764,7 @@ describe('while a run works (cases 38 to 41)', () => {
     await driver.untilShown((frame) => !frame.includes(APPROVAL));
     await driver.settled();
     await driver.pause(300);
-    expect(linesOf(driver.frameNow()).map((line) => line.trim()).filter((line) => line.includes(typed))).toEqual([`> ${typed}`]);
+    expect(linesOf(columnOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).join('\n')).map((line) => line.trim()).filter((line) => line.includes(typed))).toEqual([`> ${typed}`]);
     driver.app.unmount();
   });
 
@@ -962,7 +966,7 @@ describe('a kept click is the row it pointed at (section 4.3)', () => {
     await driver.untilShown(chatShown);
     await driver.settled();
     const after = driver.frameNow();
-    expect(inputLineOf(after).trimEnd()).toBe('>');
+    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
     expect(after).not.toContain('Copy on select');
     expect(driver.backend.started).toEqual([]);
     expect(saving.calls()).toBe(1);

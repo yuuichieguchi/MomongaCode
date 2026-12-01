@@ -1,7 +1,9 @@
 import { escapeTerminalBlock } from '@momonga/protocol';
 import { TAB_COLUMNS } from './constants.ts';
+import { ELLIPSIS } from './output-tail.ts';
 import { fileLinksIn } from './file-links.ts';
 import type { FileLinks } from './file-links.ts';
+import type { FillName } from './theme.ts';
 import type { StyleToken } from './tokens.ts';
 
 export type Span = readonly [start: number, end: number, token: StyleToken];
@@ -10,7 +12,11 @@ export type LinkKind = 'web' | 'file';
 
 export type Link = readonly [start: number, end: number, url: string, kind: LinkKind];
 
-export type Row = { text: string; spans: readonly Span[]; wrapped: boolean; prefixCols: number; links?: readonly Link[]; kind?: 'label'; swing?: Row };
+export type RowFill = { readonly surface: FillName; readonly from: number; readonly to: number };
+
+export type EdgeSide = 'top' | 'bottom';
+
+export type Row = { text: string; spans: readonly Span[]; wrapped: boolean; prefixCols: number; links?: readonly Link[]; kind?: 'label' | 'edge'; edge?: EdgeSide; swing?: Row; fills?: readonly RowFill[] };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -145,3 +151,29 @@ const textOf = (row: Row): string => {
 };
 
 export const logicalText = (rows: readonly Row[]): string => rows.map((row, index) => `${index === 0 || row.wrapped ? '' : '\n'}${textOf(row)}`).join('');
+
+export const behindGutter = (row: Row, gutter: string, gutterSpans: readonly Span[], fills: readonly RowFill[]): Row => {
+  const shift = gutter.length;
+  return {
+    ...row,
+    text: `${gutter}${row.text}`,
+    spans: [...gutterSpans, ...row.spans.map(([start, end, token]): Span => [start + shift, end + shift, token])],
+    prefixCols: displayWidth(gutter) + row.prefixCols,
+    ...(row.links === undefined ? {} : { links: row.links.map(([start, end, url, kind]): Link => [start + shift, end + shift, url, kind]) }),
+    fills,
+  };
+};
+
+export const edgeRow = (edge: EdgeSide, fill: RowFill): Row => ({ text: '', spans: [], wrapped: false, prefixCols: 0, kind: 'edge', edge, fills: [fill] });
+
+export const cutToWidth = (text: string, width: number): string => {
+  if (displayWidth(text) <= width) return text;
+  let used = 0;
+  let end = 0;
+  for (const { index, width: cells, segment } of segmentsOf(text)) {
+    if (used + cells > width - 1) break;
+    used += cells;
+    end = index + segment.length;
+  }
+  return `${text.slice(0, end)}${ELLIPSIS}`;
+};

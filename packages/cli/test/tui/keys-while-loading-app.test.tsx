@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WIDE_TEST_SCREEN, columnOf } from './screen-fakes.ts';
 import { PLAN_TEST_TIMEOUT_MS, startPlan } from '../fake-plan-gateway.tsx';
 import type { FakePlanBackend } from '../fake-plan-gateway.tsx';
 import { KEYS, untilFrame } from '../ink-helpers.ts';
@@ -11,7 +12,7 @@ const DEVSTRAL = 'ollama/devstral-small-2:latest';
 const QWEN = 'ollama/qwen3.8:27b';
 const LIST = 'a change applies from the next run';
 
-const inputLineOf = (frame: string): string | undefined => frame.split('\n').map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '')).find((row) => row.startsWith('> ') || row === '>');
+const inputLineOf = (frame: string): string | undefined => columnOf(frame, WIDE_TEST_SCREEN.columns).map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '')).find((row) => row.startsWith('> ') || row === '>');
 
 const loadingModels = async () => {
   const started = await startPlan({ models: [DEVSTRAL, QWEN], accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
@@ -56,7 +57,7 @@ describe('a key typed while a list is loading is dropped: it never reaches the d
     const { app, release } = await loadingModels();
     app.stdin.write(KEYS.enter);
     const shown = await untilFrame(app, READING);
-    const rows = shown.split('\n').map((row) => row.trimEnd());
+    const rows = columnOf(shown, WIDE_TEST_SCREEN.columns).map((row) => row.trimEnd());
     const start = rows.indexOf('Models');
     expect(rows.slice(start, start + 2).join('\n')).toBe(['Models', 'reading… · esc cancels'].join('\n'));
     release();

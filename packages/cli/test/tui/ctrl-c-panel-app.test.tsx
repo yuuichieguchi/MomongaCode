@@ -11,6 +11,7 @@ import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start } from '../tui-harness.tsx';
 import { manualClock } from './screen-clock.ts';
 import { PLAN_TEST_TIMEOUT_MS, choose, startPlan, submitLine } from '../fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './screen-fakes.ts';
 
 const HINT = 'Press ctrl+c again to exit';
 const CTRL_T = '\u0014';
@@ -211,7 +212,7 @@ describe('ctrl+c with the exit armed and no panel open', () => {
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: Array.from({ length: 30 }, (_, index) => `out ${index}`).join('\n') }));
     await untilFrame(app, 'out 29');
     app.stdin.write(KEYS.ctrlO);
-    await untilFrame(app, (shown) => shown.startsWith('out 0'));
+    await untilFrame(app, (shown) => columnText(shown, WIDE_TEST_SCREEN.columns).startsWith('out 0'));
     app.stdin.write(KEYS.ctrlC);
     await backend.called('cancel:run-1');
     await untilFrame(app, HINT);

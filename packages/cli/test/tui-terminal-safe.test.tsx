@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { untilFrame, untilOutput, withoutLinks } from './ink-helpers.ts';
 import { frame, runStarted, start } from './tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './tui/screen-fakes.ts';
 
 const HOSTILE = 'x\u001b[31m\u001b]8;;http://evil.test\u0007link\u001b]8;;\u0007\u009b2J‮y';
 const ESCAPED = 'x\\u001b[31m\\u001b]8;;http://evil.test\\u0007link\\u001b]8;;\\u0007\\u009b2J\\u202ey';
@@ -19,11 +20,12 @@ describe('the TUI prints text a person did not write escaped', () => {
     backend.emit(frame({ type: 'notice', level: 'warning', message: `note:${HOSTILE}` }));
     await untilOutput(app, (shown) => withoutLinks(shown).includes(`note:${ESCAPED}`));
     const output = withoutLinks(app.frames.join('\n'));
+    const inColumn = columnText(output, WIDE_TEST_SCREEN.columns);
     expect(app.frames.join('\n')).toContain('\u001b]8;;http://evil.test\u0007http://evil.test\u001b]8;;\u0007');
     expect(reachesTheTerminal(output)).toBe(false);
-    expect(output).toContain(`first\n${ESCAPED}`);
-    expect(output).toContain(`✗ Bash ${ESCAPED}`);
-    expect(output).toContain(`out:${ESCAPED}`);
+    expect(inColumn).toContain(`first\n${ESCAPED}`);
+    expect(inColumn).toContain(`✗ Bash ${ESCAPED}`);
+    expect(inColumn).toContain(`out:${ESCAPED}`);
     app.unmount();
   });
 

@@ -3,10 +3,10 @@ import { proofArith } from '../support/proofs/arith.ts';
 import type { ProofArith, ProofInt } from '../support/proofs/arith.ts';
 import { prove } from '../support/proofs/prove.ts';
 import { SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS, useZ3 } from '../harness.ts';
-import { ALLOCATION_REGIONS, SCREEN_CONSTANTS, cutLiveWith, finalRowsOfWith, handOutWith, inputRowsCapOf, othersSumWith, proofChoice, proofOps, scrollbackRowsWith, subagentRowsCapOf } from './screen-model.ts';
+import { ALLOCATION_REGIONS, CARD_EDGE_ROWS, CARD_INNER_ROWS, SCREEN_CONSTANTS, cutLiveWith, finalRowsOfWith, handOutWith, inputRowsCapOf, othersSumWith, proofChoice, proofOps, scrollbackRowsWith, subagentRowsCapOf } from './screen-model.ts';
 import type { Allocation, Requests } from './screen-model.ts';
 
-const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines'] as const;
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines', 'chips'] as const;
 
 const requestsOf = (arith: ProofArith): Requests<ProofInt> => {
   const entries = REQUEST_NAMES.map((name) => {
@@ -142,7 +142,7 @@ describe('the live rows of scrollback mode (design/scrollback-live-region.md S1,
           ...ALLOCATION_REGIONS.map((region) => allocation[region].ge(0)),
           allocation.footer.ge(SCREEN_CONSTANTS.FOOTER_ROWS),
           chosen === undefined
-            ? ctx.And(allocation.input.ge(SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS + 1), allocation.input.le(inputRowsCapOf(ops, height).add(SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS)))
+            ? ctx.And(allocation.top.eq(CARD_EDGE_ROWS), allocation.bottom.eq(CARD_EDGE_ROWS), allocation.input.ge(CARD_INNER_ROWS), allocation.input.le(inputRowsCapOf(ops, height).add(SCREEN_CONSTANTS.INPUT_CARD_INFO_ROWS)))
             : allocation.input.eq(arith.min(chosen, height.sub(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS))),
           liveDrawn.add(othersSumWith(ops, allocation)).le(height),
         );

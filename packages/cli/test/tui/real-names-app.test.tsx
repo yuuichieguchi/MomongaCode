@@ -4,6 +4,7 @@ import { startPlan, submitLine } from '../fake-plan-gateway.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { pollUntil } from '@momonga/testkit';
+import { columnOf } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -34,13 +35,19 @@ const LIST_ROWS = [
   "  12. Model settings…"
 ];
 const PICKER = ['Reasoning effort', '  1. none', '  2. minimal', '  3. low', '› 4. medium  in use', '  5. high', '  6. xhigh', '  7. max', 'up/down to move · enter to choose · tab: this session only · esc: go back'].join('\n');
-const FOOTER_START: Readonly<Record<number, string>> = {
-  80: 'mode: manual (shift+tab) · tokens: 0 · context: 0% · effort: medium',
-  120: 'mode: manual (shift+tab) · tokens: 0 · context: 0% · ollama-127.0.0.1-18477/think-c (effort: medium)    ctrl+j: new line',
-};
-const FOOTER_PLAIN: Readonly<Record<number, string>> = {
-  80: 'mode: manual (shift+tab) · tokens: 0 · context: 0%              ctrl+j: new line',
-  120: 'mode: manual (shift+tab) · tokens: 0 · context: 0% · ollama-127.0.0.1-18477/plain-b                     ctrl+j: new line',
+const MODE = 'mode: manual (shift+tab)';
+const THINK_WITH_EFFORT = 'ollama-127.0.0.1-18477/think-c (effort: medium)';
+const THINK_SHOWN = 'ollama-127.0.0.1-18477/think-c';
+const PLAIN_SHOWN = 'ollama-127.0.0.1-18477/plain-b';
+const INFO_THINK_80 = `${MODE}${' '.repeat(3)}${THINK_WITH_EFFORT}`;
+const INFO_THINK_120 = `${MODE}${' '.repeat(23)}${THINK_WITH_EFFORT}`;
+const INFO_PLAIN_80 = `${MODE}${' '.repeat(20)}${PLAIN_SHOWN}`;
+const INFO_PLAIN_120 = `${MODE}${' '.repeat(40)}${PLAIN_SHOWN}`;
+const INFO_START: Readonly<Record<number, string>> = { 80: INFO_THINK_80, 120: INFO_THINK_120 };
+const INFO_PLAIN: Readonly<Record<number, string>> = { 80: INFO_PLAIN_80, 120: INFO_PLAIN_120 };
+const FOOTER_AT: Readonly<Record<number, string>> = {
+  80: `tokens: 0 · context: 0%${' '.repeat(41)}ctrl+j: new line`,
+  120: `tokens: 0 · context: 0%${' '.repeat(61)}ctrl+j: new line`,
 };
 const LINE_PLAIN: Readonly<Record<number, readonly string[]>> = {
   80: ['model: ollama-127.0.0.1-18477/plain-b (effort: not available); applies from', 'the next run'],
@@ -51,10 +58,12 @@ const LINE_THINK: Readonly<Record<number, readonly string[]>> = {
   120: ['model: ollama-127.0.0.1-18477/think-c (effort: medium); applies from the next run'],
 };
 
-const rowsOf = (frame: string): string[] => frame.split('\n').map((line) => line.trimEnd());
-const footerOf = (frame: string): string => rowsOf(frame).find((line) => line.startsWith('mode: ')) ?? '';
-const blockOf = (frame: string, title: string, end: string): string => {
-  const lines = rowsOf(frame).map((line) => line.replace(/^│ ?/, '').replace(/ *│$/, ''));
+const rowsOf = (frame: string, columns: number): string[] => columnOf(frame, columns).map((line) => line.trimEnd());
+const INFO_ROW = /^│ (.*?) *↑ ?│$/;
+const infoOf = (frame: string, columns: number): string => rowsOf(frame, columns).map((line) => INFO_ROW.exec(line)?.[1] ?? '').find((info) => info !== '') ?? '';
+const footerOf = (frame: string, columns: number): string => rowsOf(frame, columns).find((line) => line.startsWith('tokens: ')) ?? '';
+const blockOf = (frame: string, columns: number, title: string, end: string): string => {
+  const lines = rowsOf(frame, columns).map((line) => line.replace(/^│ ?/, '').replace(/ *│$/, ''));
   const start = lines.indexOf(title);
   const last = lines.findIndex((line, index) => index > start && line.includes(end));
   return lines.slice(start, last + 1).join('\n');
@@ -67,60 +76,62 @@ const started = async (columns: number, options: { session?: string; reasoning?:
 };
 
 const lineOf = (frame: string, columns: number): string[] => {
-  const lines = rowsOf(frame);
+  const lines = rowsOf(frame, columns);
   const at = lines.findIndex((line) => line.startsWith('model: '));
   return lines.slice(at, at + (columns === 80 ? 2 : 1));
 };
 
-const listOf = async (app: Instance): Promise<string> => {
+const listOf = async (app: Instance, columns: number): Promise<string> => {
   await submitLine(app, '/model');
-  return blockOf(await untilFrame(app, (frame) => frame.includes('Model settings…') && frame.includes('enter to choose')), 'Models', 'enter to choose');
+  return blockOf(await untilFrame(app, (frame) => frame.includes('Model settings…') && frame.includes('enter to choose')), columns, 'Models', 'enter to choose');
 };
 
 describe('real-length server model names at real widths', () => {
   for (const columns of [80, 120]) {
     it(`the footer after start, ${columns} columns`, async () => {
       const { app } = await started(columns);
-      expect(footerOf(await untilFrame(app, 'context: 0%'))).toBe(FOOTER_START[columns]);
+      const shown = await untilFrame(app, 'context: 0%');
+      expect(infoOf(shown, columns)).toBe(INFO_START[columns]);
+      expect(footerOf(shown, columns)).toBe(FOOTER_AT[columns]);
       app.unmount();
     });
 
     it(`the /model list of 11 server rows before and after filtering, ${columns} columns`, async () => {
       const { app } = await started(columns);
-      const before = await listOf(app);
+      const before = await listOf(app, columns);
       app.stdin.write('plain');
-      const after = blockOf(await untilFrame(app, 'filter: plain'), 'Models', 'enter to choose');
+      const after = blockOf(await untilFrame(app, 'filter: plain'), columns, 'Models', 'enter to choose');
       expect([before, after]).toEqual([[...LIST_ROWS, HINT_AT[columns]].join('\n'), ['Models', 'a change applies from the next run', 'filter: plain', '›  1. ollama-127.0.0.1-18477/plain-b            local', HINT_AT[columns]].join('\n')]);
       app.unmount();
     });
 
     it(`a switch to a model with no reasoning control: the line and the footer, ${columns} columns`, async () => {
       const { app } = await started(columns);
-      await listOf(app);
+      await listOf(app, columns);
       app.stdin.write(`${KEYS.down}${KEYS.enter}`);
-      const frame = await untilOutput(app, (now) => rowsOf(now).some((line) => line.startsWith('model: ')));
-      const settled = await untilFrame(app, (now) => footerOf(now) === FOOTER_PLAIN[columns]);
-      expect([lineOf(frame, columns), footerOf(settled)]).toEqual([LINE_PLAIN[columns], FOOTER_PLAIN[columns]]);
+      const frame = await untilOutput(app, (now) => rowsOf(now, columns).some((line) => line.startsWith('model: ')));
+      const settled = await untilFrame(app, (now) => infoOf(now, columns) === INFO_PLAIN[columns]);
+      expect([lineOf(frame, columns), infoOf(settled, columns)]).toEqual([LINE_PLAIN[columns], INFO_PLAIN[columns]]);
       app.unmount();
     });
 
     it(`a switch to a model with a reasoning control: picker, line and footer, ${columns} columns`, async () => {
       const { app } = await started(columns, { session: PLAIN });
-      await listOf(app);
+      await listOf(app, columns);
       app.stdin.write(`${KEYS.enter}`);
-      const picker = blockOf(await untilFrame(app, (frame) => frame.includes('Reasoning effort') && frame.includes('up/down to move')), 'Reasoning effort', 'up/down to move');
+      const picker = blockOf(await untilFrame(app, (frame) => frame.includes('Reasoning effort') && frame.includes('up/down to move')), columns, 'Reasoning effort', 'up/down to move');
       app.stdin.write(KEYS.tab);
-      const frame = await untilOutput(app, (now) => rowsOf(now).some((line) => line.startsWith('model: ')));
-      const settled = await untilFrame(app, (now) => footerOf(now) === FOOTER_START[columns]);
-      expect([picker, lineOf(frame, columns), footerOf(settled)]).toEqual([PICKER, LINE_THINK[columns], FOOTER_START[columns]]);
+      const frame = await untilOutput(app, (now) => rowsOf(now, columns).some((line) => line.startsWith('model: ')));
+      const settled = await untilFrame(app, (now) => infoOf(now, columns) === INFO_START[columns]);
+      expect([picker, lineOf(frame, columns), infoOf(settled, columns)]).toEqual([PICKER, LINE_THINK[columns], INFO_START[columns]]);
       app.unmount();
     });
   }
 
-  const FOOTERS: Readonly<Record<number, readonly [string, string, string]>> = {
-    120: ['mode: manual (shift+tab) · tokens: 0 · context: 0% · ollama-127.0.0.1-18477/think-c (effort: medium)    ctrl+j: new line', 'mode: manual (shift+tab) · tokens: 0 · context: 0% · ollama-127.0.0.1-18477/plain-b                     ctrl+j: new line', 'mode: manual (shift+tab) · tokens: 0 · context: unknown · ollama-127.0.0.1-18477/think-c                ctrl+j: new line'],
-    80: ['mode: manual (shift+tab) · tokens: 0 · context: 0% · effort: medium', 'mode: manual (shift+tab) · tokens: 0 · context: 0%              ctrl+j: new line', 'mode: manual (shift+tab) · tokens: 0 · context: unknown         ctrl+j: new line'],
-    60: ['mode: manual (shift+tab) · tokens: 0 · context: 0%', 'mode: manual (shift+tab) · tokens: 0 · context: 0%', 'mode: manual (shift+tab) · tokens: 0 · context: unknown'],
+  const INFOS: Readonly<Record<number, readonly [string, string, string]>> = {
+    120: [INFO_THINK_120, INFO_PLAIN_120, `${MODE}${' '.repeat(40)}${THINK_SHOWN}`],
+    80: [INFO_THINK_80, INFO_PLAIN_80, `${MODE}${' '.repeat(20)}${THINK_SHOWN}`],
+    60: [`${MODE} ollama-127.0.0.1-18477/think…`, `${MODE} ollama-127.0.0.1-18477/plain…`, `${MODE} ollama-127.0.0.1-18477/think…`],
   };
 
   for (const columns of [120, 80, 60]) {
@@ -128,29 +139,30 @@ describe('real-length server model names at real widths', () => {
       const shown: string[] = [];
       for (const [index, session] of ([THINK, PLAIN] as const).entries()) {
         const { app } = await started(columns, { session });
-        const expected = FOOTERS[columns]?.[index] ?? '';
-        shown.push(footerOf(await untilFrame(app, (frame) => footerOf(frame) === expected)));
+        const expected = INFOS[columns]?.[index] ?? '';
+        shown.push(infoOf(await untilFrame(app, (frame) => infoOf(frame, columns) === expected), columns));
         app.unmount();
       }
       const pending = Promise.withResolvers<void>();
       const { app } = await startPlan({ session: { model: THINK }, models: MODELS, billing: Object.fromEntries(MODELS.map((model) => [model, 'local' as const])), reasoning: { [THINK]: REASONING }, listedProbing: true, modelPending: pending.promise }, {}, { columns, rows: 40 });
-      shown.push(footerOf(await untilFrame(app, 'context: unknown')));
+      shown.push(infoOf(await untilFrame(app, 'context: unknown'), columns));
       pending.resolve();
       app.unmount();
-      expect(shown).toEqual(FOOTERS[columns]);
+      expect(shown).toEqual(INFOS[columns]);
     });
   }
 
   it('the working-run sentence at 80 columns', async () => {
-    const { app, backend } = await started(80, { session: PLAIN });
+    const columns = 80;
+    const { app, backend } = await started(columns, { session: PLAIN });
     await submitLine(app, 'long task');
     await pollUntil(() => backend.started.length === 1, { description: 'run', boundMs: 3000 });
-    await listOf(app);
+    await listOf(app, columns);
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (frame) => frame.includes('Reasoning effort') && frame.includes('up/down to move'));
     app.stdin.write(KEYS.tab);
-    const frame = await untilOutput(app, (now) => rowsOf(now).some((line) => line.startsWith('model: ')));
-    const lines = rowsOf(frame);
+    const frame = await untilOutput(app, (now) => rowsOf(now, columns).some((line) => line.startsWith('model: ')));
+    const lines = rowsOf(frame, columns);
     const at = lines.findIndex((line) => line.startsWith('model: '));
     expect(lines.slice(at, at + 3)).toEqual(['model: ollama-127.0.0.1-18477/think-c (effort: medium); the run that is', 'working keeps ollama-127.0.0.1-18477/plain-b, the next run uses', 'ollama-127.0.0.1-18477/think-c']);
     app.unmount();

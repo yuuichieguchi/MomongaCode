@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { stripVTControlCharacters } from 'node:util';
 import path from 'node:path';
 import { loadUserSettings, writeTuiSetting } from '@momonga/config';
 import { momongaLayout, systemTiming } from '@momonga/foundation';
@@ -47,7 +48,11 @@ const portOf = async (home: string): Promise<TuiSettingsPort> => ({
   save: (name, value, signal) => writeTuiSetting(home, settingsFileOf(home), name, value, { lock: testKernelLock(), signal }),
 });
 
-const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('> hello there') && !line.includes('│')) ?? '';
+const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !line.includes('│')) ?? '';
+
+const EMPTY_DRAFT_ROW = /^\s*(│ )?>\s*(│\s*)?$/;
+
+const sentRowsOf = (frame: string): string[] => stripVTControlCharacters(frame).split('\n');
 
 const paints = (app: Instance, paint: string): Promise<string> => untilFrame(app, () => userRowOf(app).includes(paint));
 
@@ -70,7 +75,7 @@ const startIn = async (home: string, colour: ColourHost = TRUECOLOR, backgroundC
   await untilFrame(app, '> hello there');
   app.stdin.write(KEYS.enter);
   await backend.called('openSession');
-  await untilOutput(app, /> hello there[\s\S]*> hello there/);
+  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => EMPTY_DRAFT_ROW.test(row)));
   backend.finish(runView());
   return { app, backend };
 };

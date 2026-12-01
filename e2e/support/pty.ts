@@ -69,7 +69,7 @@ export type PtySession = {
   written(): Promise<string>;
 };
 
-const FOOTER_ROW = /^mode: \S+/;
+const FOOTER_ROW = /^tokens: \S+/;
 const BOX_TOP = '╭';
 const BOX_BOTTOM = '╰';
 const BOX_SIDE = /^│ ?|\s?│\s*$/g;
@@ -261,7 +261,7 @@ export const attachPtySession = ({ input, output, closed, terminal }: PtyIo): Pt
 const WAITING_ROW = /\d+s · esc to cancel/;
 
 export const untilRunEnds = (pty: PtySession, mode: string): Promise<Frame> =>
-  pty.waitFor([{ shows: new RegExp(`^mode: ${mode} \\(shift\\+tab\\) · tokens: [\\d.]+k?( · context: \\d+%)?( |$)`, 'm'), in: 'footer' }, { lacks: WAITING_ROW }, { changed: 'footer' }]);
+  pty.waitFor([{ shows: new RegExp(`^mode: ${mode} \\(shift\\+tab\\)`, 'm'), in: 'input' }, { shows: /^tokens: [\d.]+k?( · context: \d+%)?( |$)/m, in: 'footer' }, { lacks: WAITING_ROW }, { changed: 'footer' }]);
 
 const TRUST_PROMPT = 'Do you trust the files in';
 

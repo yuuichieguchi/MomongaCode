@@ -3,17 +3,14 @@ import type { UserShellEnd } from '../../src/client/runtime-client.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS, untilFrame } from '../ink-helpers.ts';
 import { runStarted, start, type } from '../tui-harness.tsx';
+import { boxedTextLinesOf } from './screen-fakes.ts';
 
 const READY = 'mode: manual (shift+tab)';
 const WIDE = { columns: 120, rows: 40 };
 const SHELL_HINT = '! shell: output goes to the model · !! keeps it out · enter runs · esc leaves';
 const TASK_RUNNING = 'A run is working. Esc stops it.';
 
-const inputLines = (shown: string): string[] =>
-  shown
-    .split('\n')
-    .filter((line) => line.startsWith('│'))
-    .map((line) => line.replace(/^│ /, '').replace(/\s*│$/, ''));
+const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE.columns);
 
 const ready = async (options: FakeBackendOptions = {}) => {
   const started = await start(options, {}, WIDE);

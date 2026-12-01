@@ -2,14 +2,21 @@ import { Text } from 'ink';
 import { escapeTerminalLine } from '@momonga/protocol';
 import { formatTokens } from '../../format-tokens.ts';
 import type { KeyTable } from '../keys/table.ts';
-import { displayWidth } from './wrap.ts';
+import { cutToWidth, displayWidth } from './wrap.ts';
 import { modelWithEffort } from '../effort.ts';
 
 export type FooterModel = { readonly name: string; readonly effort?: string };
 
 export type FooterFacts = { mode: string; tokens: number; contextPercent: number | undefined; imageInput: boolean; answer: string | undefined; newline: string | undefined; model?: FooterModel };
 
-const modelForms = ({ name, effort }: FooterModel): string[] => (effort === undefined ? [name] : [modelWithEffort(name, effort), effort]);
+const SHORTEST_CUT_WIDTH = 2;
+
+const cutNameForms = (name: string): string[] => {
+  const cuts = Array.from({ length: Math.max(displayWidth(name) - SHORTEST_CUT_WIDTH, 0) }, (_, offset) => cutToWidth(name, displayWidth(name) - 1 - offset));
+  return [...new Set(cuts)].filter((cut) => displayWidth(cut) > 1);
+};
+
+const modelForms = ({ name, effort }: FooterModel): string[] => [...(effort === undefined ? [] : [modelWithEffort(name, effort)]), name, ...cutNameForms(name)];
 
 export const contextPercentOf = (contextTokens: number, contextWindow: number | undefined): number | undefined => (contextWindow === undefined ? undefined : Number((200n * BigInt(contextTokens) + BigInt(contextWindow)) / (2n * BigInt(contextWindow))));
 
@@ -48,15 +55,20 @@ const modeForms = (mode: string, cycle: string): string[] => [...(cycle === '' ?
 
 export const footerSegments = (facts: FooterFacts, keys: KeyTable): RowSegment[] => [
   ...(facts.answer === undefined ? [] : [{ side: 'right' as const, forms: [facts.answer] }]),
-  { side: 'left', forms: modeForms(facts.mode, keys.keyHint('mode.cycle')) },
   { side: 'left', forms: [`tokens: ${formatTokens(facts.tokens)}`] },
   { side: 'left', forms: [`context: ${facts.contextPercent === undefined ? 'unknown' : `${facts.contextPercent}%`}`] },
-  ...(facts.model === undefined ? [] : [{ side: 'left' as const, forms: modelForms(facts.model) }]),
   ...(facts.imageInput ? [{ side: 'left' as const, forms: [IMAGE_HINT] }] : []),
   ...(facts.answer !== undefined || facts.newline === undefined ? [] : [{ side: 'right' as const, forms: [facts.newline] }]),
 ];
 
 export const footerRow = (facts: FooterFacts, width: number, keys: KeyTable): string => fit(footerSegments(facts, keys), width);
+
+export const infoSegments = (facts: FooterFacts, keys: KeyTable): RowSegment[] => [
+  { side: 'left', forms: modeForms(facts.mode, keys.keyHint('mode.cycle')) },
+  ...(facts.model === undefined ? [] : [{ side: 'right' as const, forms: modelForms(facts.model) }]),
+];
+
+export const infoRow = (facts: FooterFacts, width: number, keys: KeyTable): string => fit(infoSegments(facts, keys), width);
 
 export const UNCONNECTED_FOOTER = 'no model connected · /login';
 

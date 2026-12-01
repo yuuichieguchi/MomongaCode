@@ -77,7 +77,7 @@ export type PromptsHost = {
   store: TranscriptStore;
   terminal: ScreenTerminal;
   keepTyped(text: string): void;
-  columns: number;
+  columns(): number;
   panelRows: number;
   keys: KeyTable;
   screenReader: boolean;
@@ -428,7 +428,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     return panelSelection.current?.owner === active.owner ? panelSelection.current.state : selectStart(active.spec);
   };
 
-  const frameOf = (active: Active): SelectFrame => ({ width: host.columns, rows: host.panelRows, border: active.border && !host.screenReader });
+  const frameOf = (active: Active): SelectFrame => ({ width: host.columns(), rows: host.panelRows, border: active.border && !host.screenReader });
 
   const textOf = (active: Active): readonly TextRow[] => {
     const frame = frameOf(active);
@@ -859,8 +859,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   };
 
   const overlayPanel = (overlay: PanelOverlay, editor: EditorState): DrawnPanel => ({
-    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns} rows={host.panelRows} />,
-    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns, rows: host.panelRows }),
+    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns()} rows={host.panelRows} />,
+    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns(), rows: host.panelRows }),
   });
 
   const keptView = (layer: Layer, kept: Extract<Overlay, { kind: 'kept' }>): DrawnPanel => {
@@ -1034,7 +1034,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         elicitation: { ...pending, flow: flowOf(pending) },
         title: toolOf(store, pending.callId)?.title ?? pending.callId,
         editor: elicitEditorRef.current,
-        columns: host.columns,
+        columns: host.columns(),
         waiting: waitingCount(store.state()),
         keys: host.keys,
       };

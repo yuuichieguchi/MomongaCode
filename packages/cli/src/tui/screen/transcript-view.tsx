@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import { RowText } from './row-text.tsx';
+import { styleOf } from './theme.ts';
 import { indexRangeOf, selectedColumns } from './selection.ts';
 import type { Selection } from './selection.ts';
 import { thumbRow } from './viewport.ts';
@@ -29,7 +30,7 @@ export function TranscriptView({ window, height, width, entries, following, sele
         return (
           <Box key={index} height={1} flexShrink={0}>
             <Box width={width} flexShrink={0}>
-              {marker ? <Text inverse>{hover === undefined ? JUMP_TO_BOTTOM : JUMP_TO_BOTTOM.padEnd(width)}</Text> : visible === undefined ? <Text> </Text> : <RowText row={visible.row} selected={shownRange} />}
+              {marker ? <Text {...styleOf(['selection'])}>{hover === undefined ? JUMP_TO_BOTTOM : JUMP_TO_BOTTOM.padEnd(width)}</Text> : visible === undefined ? <Text> </Text> : <RowText row={visible.row} selected={shownRange} />}
             </Box>
             <Text dimColor>{thumb === undefined ? ' ' : index === thumb ? THUMB : TRACK}</Text>
           </Box>

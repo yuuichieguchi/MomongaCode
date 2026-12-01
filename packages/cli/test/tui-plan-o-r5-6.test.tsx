@@ -5,6 +5,7 @@ import type { Instance } from './ink-helpers.ts';
 import { runStarted } from './tui-harness.tsx';
 import { CHATGPT, LISTENER_PORT, PLAN_TEST_TIMEOUT_MS, account, choose, eventually, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, flatColumnText } from './tui/screen-fakes.ts';
 
 const PASTE_LABEL = 'On a remote machine? Paste the redirect URL here';
 
@@ -48,10 +49,10 @@ describe('the plan_use_not_enabled block of the TUI (P6.5, O-R5-6 designed and n
     await runStarted(backend, app, 'go');
     failWith(backend, 'plan_use_not_enabled', NOT_ENABLED_MESSAGE);
     const block = await untilRow(app, 'Enable ChatGPT plan use');
-    expect(block.replace(/\s+/g, ' ')).toContain(CHATGPT.messages.description);
+    expect(flatColumnText(block, WIDE_TEST_SCREEN.columns)).toContain(CHATGPT.messages.description);
     await choose(app, 'Enable ChatGPT plan use');
     const waiting = await untilFrame(app, PASTE_LABEL);
-    expect(waiting.replace(/\s+/g, ' ')).toContain(CHATGPT.messages.description);
+    expect(flatColumnText(waiting, WIDE_TEST_SCREEN.columns)).toContain(CHATGPT.messages.description);
     expect(waiting).not.toContain(CHATGPT.messages.apiKeyLabel);
     await eventually(() => backend.planCalls.some((call) => call.route === 'sign-in/begin'), 'the sign-in begin');
     expect(backend.planCalls.find((call) => call.route === 'sign-in/begin')?.body).toEqual({ profile: 'chatgpt', account: 'work', port: LISTENER_PORT, reconsent: true });

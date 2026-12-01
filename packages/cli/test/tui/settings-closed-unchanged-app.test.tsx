@@ -25,16 +25,16 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
       const driver = await openedAndClosed(screen);
       const frame = driver.frameNow();
       expect(frame).toContain(CHAT_FOOTER);
-      expect(inputLineOf(frame).trimEnd()).toBe('>');
-      await driver.step('abc', (shown) => inputLineOf(shown).trimEnd() === '> abc');
-      await driver.step(`${KEYS.left}${KEYS.left}x`, (shown) => inputLineOf(shown).trimEnd() === '> axbc');
+      expect(inputLineOf(frame, 100).trimEnd()).toBe('>');
+      await driver.step('abc', (shown) => inputLineOf(shown, 100).trimEnd() === '> abc');
+      await driver.step(`${KEYS.left}${KEYS.left}x`, (shown) => inputLineOf(shown, 100).trimEnd() === '> axbc');
       driver.app.unmount();
     });
 
     it('opens the slash menu on / and closes it on Esc (menu route)', async () => {
       const driver = await openedAndClosed(screen);
       await driver.step('/con', (shown) => shown.includes('› /config'));
-      await driver.step(KEYS.escape, (shown) => !shown.includes('› /config') && inputLineOf(shown).trimEnd() === '> /con');
+      await driver.step(KEYS.escape, (shown) => !shown.includes('› /config') && inputLineOf(shown, 100).trimEnd() === '> /con');
       driver.app.unmount();
     });
 
@@ -68,7 +68,7 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
 
     it('puts a paste into the input box (typing route)', async () => {
       const driver = await openedAndClosed(screen);
-      await driver.step(`${PASTE_START}pasted text${PASTE_END}`, (shown) => inputLineOf(shown).trimEnd() === '> pasted text');
+      await driver.step(`${PASTE_START}pasted text${PASTE_END}`, (shown) => inputLineOf(shown, 100).trimEnd() === '> pasted text');
       expect(settingsOpen(driver.frameNow())).toBe(false);
       driver.app.unmount();
     });
@@ -76,13 +76,13 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
     if (screen === 'fullscreen')
       it('places the caret where the input box is clicked, so the settings claim takes no click once the screen is closed (input-caret route)', async () => {
         const driver = await openedAndClosed(screen);
-        const typed = await driver.step('abc', (shown) => inputLineOf(shown).trimEnd() === '> abc');
+        const typed = await driver.step('abc', (shown) => inputLineOf(shown, 100).trimEnd() === '> abc');
         const rows = typed.split('\n');
         const row = rows.findIndex((line) => line.includes('> abc'));
         const col = (rows[row] ?? '').indexOf('> abc') + 3;
         driver.app.stdin.write(click(col + 1, row + 1));
         await driver.settled();
-        await driver.step('x', (shown) => inputLineOf(shown).trimEnd() === '> axbc');
+        await driver.step('x', (shown) => inputLineOf(shown, 100).trimEnd() === '> axbc');
         expect(settingsOpen(driver.frameNow())).toBe(false);
         driver.app.unmount();
       });

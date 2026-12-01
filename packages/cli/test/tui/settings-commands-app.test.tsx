@@ -14,6 +14,7 @@ import { FAKE_INIT_INSTRUCTION, runView } from '../fake-backend.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { command, freshPlace, localFileOf, press, startAt, stored, typeInto, writeSettings } from './settings-harness.tsx';
 import type { Started } from './settings-harness.tsx';
+import { flatColumnText } from './screen-fakes.ts';
 
 const TASK_RUNNING = 'A run is working. Esc stops it.';
 
@@ -40,6 +41,8 @@ describe('the commands of the settings', () => {
   });
 });
 
+const STARTED_COLUMNS = 140;
+
 describe('/permissions', () => {
   it('shows the folder trust as read from the runtime and changes it through the trust port', async () => {
     const place = freshPlace();
@@ -48,7 +51,7 @@ describe('/permissions', () => {
     expect(frame).toContain(`6. ${TRUST_ROW}  trusted`);
     await press(started, '6', `› 6. ${TRUST_ROW}`);
     started.app.stdin.write(KEYS.enter);
-    const choices = await untilFrame(started.app, TRUST_TITLE);
+    const choices = await untilFrame(started.app, (shown) => flatColumnText(shown, STARTED_COLUMNS).includes(TRUST_TITLE));
     expect(choices).toContain('1. Trust this folder');
     expect(choices).toContain('2. Do not trust this folder');
     expect(choices).toContain('3. Clear the decision: the next start asks again');
@@ -59,7 +62,7 @@ describe('/permissions', () => {
     expect(after).toContain(`6. ${TRUST_ROW}  untrusted`);
     await press(started, '6', `› 6. ${TRUST_ROW}`);
     started.app.stdin.write(KEYS.enter);
-    await untilFrame(started.app, TRUST_TITLE);
+    await untilFrame(started.app, (shown) => flatColumnText(shown, STARTED_COLUMNS).includes(TRUST_TITLE));
     await press(started, '3', '› 3. Clear the decision');
     started.app.stdin.write(KEYS.enter);
     await started.backend.called('trust:clear');

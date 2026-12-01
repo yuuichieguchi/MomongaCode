@@ -1,16 +1,20 @@
-import { INPUT_BOX_FRAME_ROWS, SUBAGENT_ROWS_MAX } from './constants.ts';
+import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, SUBAGENT_ROWS_MAX } from './constants.ts';
 
-export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined };
+export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined; chips: number };
 
-export type RowAllocation = { header: number; viewport: number; menu: number; waiting: number; lines: number; input: number; footer: number; subagents: number; suggestionHint: number };
-
-export const REGIONS = ['header', 'viewport', 'menu', 'waiting', 'lines', 'input', 'footer', 'subagents', 'suggestionHint'] as const;
+export const REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Region = (typeof REGIONS)[number];
+
+export type RowAllocation = Readonly<Record<Region, number>>;
 
 const FOOTER_ROWS = 1;
 export const VIEWPORT_ROWS = 1;
 const PANEL_KEEPS_ROWS = 4;
+const INPUT_TEXT_ROWS_RESERVED = 1;
+export const CARD_EDGE_ROWS = INPUT_BOX_FRAME_ROWS / 2;
+export const INPUT_CARD_ROWS = INPUT_BOX_FRAME_ROWS + INPUT_TEXT_ROWS_RESERVED + INPUT_CARD_INFO_ROWS;
+export const RESERVED_ROWS = FOOTER_ROWS + INPUT_CARD_ROWS + VIEWPORT_ROWS;
 
 export const inputRowsCap = (height: number): number => Math.max(1, Math.floor(height / 3));
 
@@ -22,23 +26,26 @@ export const panelRowsCap = (height: number): number => height - PANEL_KEEPS_ROW
 
 export const allocate = (height: number, requests: RowRequests): RowAllocation => {
   const panel = requests.panel === undefined ? undefined : Math.min(requests.panel, panelRowsCap(height));
-  const reservedInput = panel ?? INPUT_BOX_FRAME_ROWS + 1;
-  let left = height - FOOTER_ROWS - VIEWPORT_ROWS - reservedInput;
+  const carded = panel === undefined;
+  const edge = carded ? CARD_EDGE_ROWS : 0;
+  const reservedInput = panel ?? INPUT_TEXT_ROWS_RESERVED + INPUT_CARD_INFO_ROWS;
+  let left = height - FOOTER_ROWS - VIEWPORT_ROWS - reservedInput - 2 * edge;
   const take = (request: number): number => {
     const given = Math.max(0, Math.min(request, left));
     left -= given;
     return given;
   };
   const suggestionHint = take(requests.suggestionHint);
-  const inputExtra = panel === undefined ? take(Math.min(requests.inputRows, inputRowsCap(height)) - 1) : 0;
+  const inputExtra = carded ? take(Math.min(requests.inputRows, inputRowsCap(height)) - 1) : 0;
   const subagents = take(Math.min(requests.subagents, subagentRowsCap(height)));
   const footerSecond = take(requests.footerSecond);
   const header = take(requests.header);
-  const invitation = panel === undefined ? take(requests.invitation) : 0;
+  const chips = carded ? take(requests.chips) : 0;
+  const invitation = carded ? take(requests.invitation) : 0;
   const waiting = take(requests.waiting);
-  const menu = invitation + (panel === undefined ? take(Math.min(requests.menu, menuRowsCap(height))) : 0);
+  const menu = carded ? take(Math.min(requests.menu, menuRowsCap(height))) : 0;
   const lines = take(requests.lines);
-  return { header, viewport: VIEWPORT_ROWS + left, menu, waiting, lines, input: reservedInput + inputExtra, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
+  return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, top: edge, menu, lines, chips, input: reservedInput + inputExtra, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
 export const cutLive = (total: number, budget: number, markerRows: number): { first: number; earlier: number } => {
@@ -53,11 +60,20 @@ export const scrollbackRows = (rows: number, requests: RowRequests, panelRows: n
 
 export const drawnTranscriptRows = (viewport: number, held: number): number => Math.max(VIEWPORT_ROWS, Math.min(viewport, held));
 
-export type RowsAboveInput = Pick<RowAllocation, 'header' | 'viewport' | 'menu' | 'waiting' | 'lines'>;
+export type RowsAboveInput = Pick<RowAllocation, 'header' | 'viewport' | 'waiting' | 'invitation' | 'top' | 'menu' | 'lines' | 'chips'>;
 
-export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'header' | 'waiting' | 'invitation' | 'menu' | 'lines'>): RowsAboveInput => ({ header: requests.header, viewport: transcript, menu: requests.invitation + requests.menu, waiting: requests.waiting, lines: requests.lines });
+export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'header' | 'waiting' | 'invitation' | 'menu' | 'lines' | 'chips'>, top: number): RowsAboveInput => ({
+  header: requests.header,
+  viewport: transcript,
+  waiting: requests.waiting,
+  invitation: requests.invitation,
+  top,
+  menu: requests.menu,
+  lines: requests.lines,
+  chips: requests.chips,
+});
 
-export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.menu + rows.waiting + rows.lines;
+export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.invitation + rows.top + rows.menu + rows.lines + rows.chips;
 
 export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
   let top = 1;

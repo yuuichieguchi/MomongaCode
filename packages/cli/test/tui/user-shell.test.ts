@@ -107,8 +107,8 @@ describe('a reopened session', () => {
       '! make test (exit 2)',
       '!! cat notes',
       'why does it fail',
-      'attached src/app.tsx (412 lines)',
       '.env: not attached (denied by a rule)',
     ]);
+    expect(plainOf(store).entries.find((entry) => entry.kind === 'user')).toEqual({ kind: 'user', text: 'why does it fail', attachments: ['attached src/app.tsx (412 lines)'] });
   });
 });

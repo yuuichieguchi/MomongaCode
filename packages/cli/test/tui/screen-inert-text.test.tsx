@@ -5,7 +5,7 @@ import { emptyEditor } from '../../src/tui/editor.ts';
 import type { EditorState } from '../../src/tui/editor.ts';
 import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
 import { TAB_COLUMNS } from '../../src/tui/screen/constants.ts';
-import { EditorView, InputBox, inputOffsetAt, layoutInput } from '../../src/tui/screen/input-box.tsx';
+import { CardText, EditorView, inputOffsetAt, layoutInput } from '../../src/tui/screen/input-box.tsx';
 import { ElicitationFields } from '../../src/tui/screen/prompt-panel.tsx';
 import { displayWidth, inertText } from '../../src/tui/screen/wrap.ts';
 import { untilFrame } from '../ink-helpers.ts';
@@ -34,7 +34,7 @@ describe('the one escaping function', () => {
 
 describe('the draft in the input box', () => {
   it('is drawn with no control character and its tabs as columns', () => {
-    const { lastFrame, unmount } = render(<InputBox editor={editorWith(HOSTILE)} columns={120} rows={undefined} top={0} framed={false} mark=">" />);
+    const { lastFrame, unmount } = render(<CardText editor={editorWith(HOSTILE)} columns={120} left={0} rows={undefined} top={0} mark=">" />);
     const drawn = drawnOf(lastFrame());
     expect(drawn).toContain(`> ${SHOWN}`);
     expect(drawn.replaceAll('\n', '')).not.toMatch(FORBIDDEN);
@@ -71,8 +71,8 @@ describe('the draft in the input box', () => {
 
   it('finds the character under a column that follows a tab', () => {
     const editor = editorWith('\tab');
-    expect(inputOffsetAt(editor, 80, 1, 1, 1 + 2 + 2 + TAB_COLUMNS)).toBe(1);
-    expect(inputOffsetAt(editor, 80, 1, 1, 1 + 2 + 2 + TAB_COLUMNS + 1)).toBe(2);
+    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + 2 + TAB_COLUMNS)).toBe(1);
+    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + 2 + TAB_COLUMNS + 1)).toBe(2);
   });
 });
 

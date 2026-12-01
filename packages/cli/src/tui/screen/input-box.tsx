@@ -1,22 +1,25 @@
 import { Box, Text, useCursor } from 'ink';
+import { escapeTerminalLine } from '@momonga/protocol';
 import { characterEndAfter } from '../editor.ts';
 import type { EditorState } from '../editor.ts';
-import { INPUT_BOX_FRAME_ROWS } from './constants.ts';
-import { borderOf, styleOf } from './theme.ts';
-import { displayWidth, inertText, isPrintableAscii, segmentsOf } from './wrap.ts';
+import type { KeyTable } from '../keys/table.ts';
+import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
+import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS } from './constants.ts';
+import { Control } from './control.tsx';
+import { infoRow } from './footer.tsx';
+import type { FooterFacts } from './footer.tsx';
+import { borderOf, fillOf, styleOf } from './theme.ts';
+import { cutToWidth, displayWidth, inertText, isPrintableAscii, segmentsOf } from './wrap.ts';
 
 const FIRST_PREFIX = '> ';
 const REST_PREFIX = '  ';
-const BOX_CHROME_COLUMNS = 4;
-const BOX_LEFT_COLUMNS = BOX_CHROME_COLUMNS / 2;
-const BOX_TOP_ROWS = INPUT_BOX_FRAME_ROWS / 2;
 const CURSOR_COLUMNS = 1;
 
 export type InputRow = { start: number; end: number; text: string; drawn: string };
 
 export type InputLayout = { rows: readonly InputRow[]; caretRow: number; caretCol: number };
 
-export const textColumns = (columns: number): number => Math.max(1, columns - BOX_CHROME_COLUMNS - FIRST_PREFIX.length - CURSOR_COLUMNS);
+export const textColumns = (columns: number): number => Math.max(1, cardInnerWidth(columns) - FIRST_PREFIX.length - CURSOR_COLUMNS);
 
 type DrawnCell = { index: number; drawn: string; width: number };
 
@@ -72,17 +75,16 @@ export const layoutInput = (text: string, cursor: number, columns: number): Inpu
 
 export const inputRowsOf = (editor: EditorState, columns: number): number => layoutInput(editor.text, editor.cursor, columns).rows.length;
 
-export const inputBoxRows = (contentRows: number): number => contentRows + INPUT_BOX_FRAME_ROWS;
-
-export const inputContentRows = (boxRows: number): number => Math.max(1, boxRows - INPUT_BOX_FRAME_ROWS);
+export const inputContentRows = (inputRows: number): number => Math.max(1, inputRows - INPUT_CARD_INFO_ROWS);
 
 const windowTopOf = (layout: InputLayout, visible: number): number => Math.max(0, layout.caretRow - visible + 1);
 
-export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, boxRow: number, screenCol: number): number | undefined => {
+export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number): number | undefined => {
+  if (textRow >= visible) return undefined;
   const layout = layoutInput(editor.text, editor.cursor, columns);
-  const row = layout.rows[windowTopOf(layout, visible) + boxRow - BOX_TOP_ROWS];
+  const row = layout.rows[windowTopOf(layout, visible) + textRow];
   if (row === undefined) return undefined;
-  const wanted = screenCol - 1 - BOX_LEFT_COLUMNS - FIRST_PREFIX.length;
+  const wanted = column - 1 - CARD_TEXT_LEFT - FIRST_PREFIX.length;
   if (isPrintableAscii(row.text)) {
     if (row.text.length === 0) return row.end;
     const idx = Math.max(0, Math.floor(wanted));
@@ -106,7 +108,6 @@ const caretPlace = (text: string, cursor: number, hidden: boolean): { text: stri
 
 export type EditorViewProps = { editor: EditorState; columns: number; rows: number | undefined; hidden: boolean; framed: boolean };
 
-/** Compute the exact rendered row height of an EditorView without measuring after commit. */
 export const editorViewRows = (editor: EditorState, columns: number, rows: number | undefined, hidden: boolean, framed: boolean): number => {
   const shown = caretPlace(editor.text, editor.cursor, hidden);
   const layout = layoutInput(shown.text, shown.cursor, columns);
@@ -156,29 +157,87 @@ export const ghostCells = (remainder: string, columns: number, caretCol: number)
   return cells;
 };
 
-export type InputBoxProps = { editor: EditorState; columns: number; rows: number | undefined; top: number; framed: boolean; mark: string; inactiveHint?: string | undefined; ghost?: string | undefined };
+export const SEND_MARK = '↑';
 
-export function InputBox({ editor, columns, rows, top, framed, mark, inactiveHint, ghost }: InputBoxProps) {
+const SEND_MARK_GAP = 1;
+
+const sendMarkColumn = (columns: number): number => CARD_TEXT_LEFT + cardInnerWidth(columns) - displayWidth(SEND_MARK) + 1;
+
+export const onSendMark = (columns: number, textRows: number, inputRow: number, column: number): boolean => inputRow === textRows && column === sendMarkColumn(columns);
+
+export const infoText = (facts: FooterFacts, columns: number, keys: KeyTable): string => {
+  const room = cardInnerWidth(columns) - SEND_MARK_GAP - displayWidth(SEND_MARK);
+  const fitted = infoRow(facts, Math.max(0, room), keys);
+  return `${fitted}${' '.repeat(Math.max(0, room - displayWidth(fitted)))}${' '.repeat(SEND_MARK_GAP)}`;
+};
+
+export type InfoRowProps = { facts: FooterFacts | undefined; columns: number; keys: KeyTable; sendLit: boolean };
+
+export function InfoRow({ facts, columns, keys, sendLit }: InfoRowProps) {
+  if (facts === undefined) return <Text> </Text>;
+  return (
+    <Text wrap="truncate">
+      <Text dimColor>{infoText(facts, columns, keys)}</Text>
+      <Control label={SEND_MARK} lit={sendLit} />
+    </Text>
+  );
+}
+
+export type CardTextProps = { editor: EditorState; columns: number; left: number; top: number; rows: number | undefined; mark: string; inactiveHint?: string | undefined; ghost?: string | undefined };
+
+export function CardText({ editor, columns, left, top, rows, mark, inactiveHint, ghost }: CardTextProps) {
   const { setCursorPosition } = useCursor();
   const layout = layoutInput(editor.text, editor.cursor, columns);
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   const inactive = inactiveHint !== undefined;
-  setCursorPosition(
-    inactive
-      ? undefined
-      : { x: (framed ? BOX_LEFT_COLUMNS : 0) + FIRST_PREFIX.length + layout.caretCol, y: top + (framed ? BOX_TOP_ROWS : 0) + layout.caretRow - first },
-  );
+  setCursorPosition(inactive ? undefined : { x: left + CARD_TEXT_LEFT + FIRST_PREFIX.length + layout.caretCol, y: top + layout.caretRow - first });
   const placeholder = inactive && editor.text === '' ? `${mark} ${inactiveHint}` : undefined;
+  return layout.rows.slice(first, first + visible).map((row, index) => (
+    <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
+      {placeholder !== undefined && first + index === 0 ? placeholder : `${first + index === 0 ? `${mark} ` : REST_PREFIX}${row.drawn}`}
+      {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns), layout.caretCol)}</Text>}
+    </Text>
+  ));
+}
+
+const CHIP_PADDING = ' ';
+const CHIP_GAP = ' ';
+const OUTLINED_CHIP_SEPARATOR = ' · ';
+
+export const branchChipText = (branch: string): string => `branch: ${branch}`;
+
+const chipsWidth = (chips: readonly string[], filled: boolean): number =>
+  filled ? chips.reduce((total, chip) => total + displayWidth(chip) + 2 * CHIP_PADDING.length, 0) + CHIP_GAP.length * Math.max(0, chips.length - 1) : displayWidth(chips.join(OUTLINED_CHIP_SEPARATOR));
+
+export const chipTexts = (folder: string, branch: string | undefined, columns: number, filled: boolean): string[] => {
+  const room = cardInnerWidth(columns);
+  const all = [folder, ...(branch === undefined ? [] : [branchChipText(branch)])];
+  if (chipsWidth(all, filled) <= room) return all;
+  return [cutToWidth(folder, Math.max(1, room - (filled ? 2 * CHIP_PADDING.length : 0)))];
+};
+
+export type ChipsRowProps = { folder: string; branch: string | undefined; columns: number; filled: boolean };
+
+export function ChipsRow({ folder, branch, columns, filled }: ChipsRowProps) {
+  const chips = chipTexts(escapeTerminalLine(folder), branch === undefined ? undefined : escapeTerminalLine(branch), columns, filled);
+  const fill = filled ? fillOf('surface.chip') : undefined;
+  if (fill === undefined) {
+    return (
+      <Text dimColor wrap="truncate">
+        {chips.join(OUTLINED_CHIP_SEPARATOR)}
+      </Text>
+    );
+  }
   return (
-    <Box flexDirection="column" {...(framed ? { borderStyle: 'round' as const, ...borderOf('border'), paddingX: 1 } : {})}>
-      {layout.rows.slice(first, first + visible).map((row, index) => (
-        <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
-          {placeholder !== undefined && first + index === 0 ? placeholder : `${first + index === 0 ? `${mark} ` : REST_PREFIX}${row.drawn}`}
-          {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns), layout.caretCol)}</Text>}
+    <Text dimColor wrap="truncate">
+      {chips.map((chip, index) => (
+        <Text key={index}>
+          {index === 0 ? '' : CHIP_GAP}
+          <Text backgroundColor={fill}>{`${CHIP_PADDING}${chip}${CHIP_PADDING}`}</Text>
         </Text>
       ))}
-    </Box>
+    </Text>
   );
 }
 

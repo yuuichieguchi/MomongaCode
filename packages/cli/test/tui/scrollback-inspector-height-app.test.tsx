@@ -14,9 +14,9 @@ const EMPTY_PROMPT = /^│ > +│$/;
 const BANNER = 'MomongaCode v';
 const TITLE = 'AGENT INSPECTOR';
 const KEY_LINE = '[esc] Close';
-const FOOTER_FIRST = 'mode: manual';
+const FOOTER_FIRST = 'tokens: 0 · context: 0%';
 const SUBAGENT_HEAD = '● main';
-const NO_REQUESTS: RowRequests = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined };
+const NO_REQUESTS: RowRequests = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
 
 type Opened = { screen: string[]; top: number; inspector: string[]; violations: string[] };
 

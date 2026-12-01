@@ -25,6 +25,8 @@ const wheel = (button: 'wheel-up' | 'wheel-down'): TerminalEvent => ({ type: 'mo
 
 const linesOf = (text: string | undefined): string[] => (text ?? '').split('\n');
 
+const FOOTER = /^tokens: \d+ · context: /;
+
 const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*enter: steer)[\s\S]*mode: manual/;
 
 const numbered = (count: number, word = 'line'): string => Array.from({ length: count }, (_, index) => `${word} ${index}`).join('\n');
@@ -45,10 +47,12 @@ describe('the layout of the full screen', () => {
     const { app } = await start({}, {}, { columns: 80, rows: 12 });
     const lines = linesOf(await untilFrame(app, 'context: 0%'));
     expect(lines).toHaveLength(12);
-    expect(lines[8]).toMatch(/^╭─+╮$/);
-    expect(lines[9]).toMatch(/^│ > +│$/);
+    expect(lines[6]).toMatch(/^╭─+╮$/);
+    expect(lines[7]).toMatch(/^│ project +│$/);
+    expect(lines[8]).toMatch(/^│ > +│$/);
+    expect(lines[9]).toMatch(/^│ mode: manual \(shift\+tab\) +scripted-model ↑ │$/);
     expect(lines[10]).toMatch(/^╰─+╯$/);
-    expect(lines[11]).toBe('mode: manual (shift+tab) · tokens: 0 · context: 0% · scripted-model');
+    expect(lines[11]).toMatch(/^tokens: 0 · context: 0% +ctrl\+j: new line$/);
     app.unmount();
   });
 
@@ -56,19 +60,22 @@ describe('the layout of the full screen', () => {
     const { app } = await startWith({ columns: 60, rows: 12 }, numbered(40));
     const lines = linesOf(app.lastFrame());
     expect(lines).toHaveLength(12);
-    expect(lines.slice(0, 8).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(Array.from({ length: 8 }, (_, index) => `line ${32 + index}`));
-    expect(lines[9]).toMatch(/^│ > +│$/);
-    expect(lines[11]).toContain('mode: manual');
+    expect(lines.slice(0, 6).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(Array.from({ length: 6 }, (_, index) => `line ${34 + index}`));
+    expect(lines[8]).toMatch(/^│ > +│$/);
+    expect(lines[9]).toContain('mode: manual');
+    expect(lines[11]).toMatch(FOOTER);
     app.unmount();
   });
 
-  it('gives the transcript two rows at the smallest size', async () => {
-    const { app } = await startWith({ columns: 20, rows: 6 }, numbered(9));
-    const lines = linesOf(await untilFrame(app, (shown) => shown.startsWith('line 7')));
-    expect(lines).toHaveLength(6);
-    expect(lines.slice(0, 2).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(['line 7', 'line 8']);
+  it('gives the transcript one row at the smallest size', async () => {
+    const { app } = await startWith({ columns: 20, rows: 7 }, numbered(9));
+    const lines = linesOf(await untilFrame(app, (shown) => shown.startsWith('line 8')));
+    expect(lines).toHaveLength(7);
+    expect(lines.slice(0, 1).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(['line 8']);
+    expect(lines[2]).toBe('│ project          │');
     expect(lines[3]).toMatch(/^│ > +│$/);
-    expect(lines[5]?.startsWith('mode: manual')).toBe(true);
+    expect(lines[4]?.startsWith('│ mode: manual')).toBe(true);
+    expect(lines[6]?.startsWith('tokens: 0')).toBe(true);
     app.unmount();
   });
 
@@ -88,9 +95,10 @@ describe('the layout of the full screen', () => {
     await runStarted(backend, app, 'go');
     const lines = linesOf(await untilFrame(app, 'esc to cancel'));
     expect(lines).toHaveLength(12);
-    expect(lines[6]).toBe('⠋ waiting for the model 0s · esc to cancel');
-    expect(lines[7]).toMatch(/^╭─+╮$/);
-    expect(lines[10]).toContain('mode: manual');
+    expect(lines[4]).toBe('⠋ waiting for the model 0s · esc to cancel');
+    expect(lines[5]).toMatch(/^╭─+╮$/);
+    expect(lines[8]).toContain('mode: manual');
+    expect(lines[10]).toMatch(FOOTER);
     expect(lines[11]).toBe('enter: steer after the next tool call · tab: queue for afte…');
     app.unmount();
   });
@@ -105,7 +113,7 @@ describe('the layout of the full screen', () => {
     expect(lines).toHaveLength(16);
     expect(lines.filter((line) => line.includes('│ >'))).toEqual([]);
     expect(lines.slice(9, 15).map((line) => line.replace(/^│ /, '').replace(/ *│$/, ''))).toEqual([expect.stringMatching(/^╭─+╮$/), 'Permission requested: Bash ls', 'asks', '› 1. Allow once', '1-9 or enter to choose · up/down to move · ctrl+c: cancel the run', expect.stringMatching(/^╰─+╯$/)]);
-    expect(lines[15]).toContain('mode: manual');
+    expect(lines[15]).toMatch(FOOTER);
     app.unmount();
   });
 
@@ -144,10 +152,10 @@ describe('the layout of the full screen', () => {
     backend.following().onChildStarted('tester', 'child-2', 0, SCRIPTED_MODEL, undefined);
     const lines = linesOf(await untilFrame(app, 'tester · starting · 0s'));
     expect(lines).toHaveLength(30);
-    expect(lines.slice(24)).toEqual([expect.stringContaining('mode: manual'), expect.stringContaining('enter: steer after the next tool call'), '● main', '  reviewer · starting · 12s', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(lines.slice(24)).toEqual([expect.stringMatching(FOOTER), expect.stringContaining('enter: steer after the next tool call'), '● main', '  reviewer · starting · 12s', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
     backend.following().onChildEnded('reviewer', 'child-1', { kind: 'finished', run: runView({ id: 'child-1' }) });
     const after = linesOf(await untilFrame(app, (shown) => !shown.includes('reviewer')));
-    expect(after.slice(25)).toEqual([expect.stringContaining('mode: manual'), expect.stringContaining('enter: steer after the next tool call'), '● main', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(after.slice(25)).toEqual([expect.stringMatching(FOOTER), expect.stringContaining('enter: steer after the next tool call'), '● main', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
     app.unmount();
   });
 
@@ -165,23 +173,23 @@ describe('the viewport on the screen', () => {
 
   it('scrolls by half a viewport, by three rows a wheel notch, to the top and back to the end, and marks the way back', async () => {
     const { app, terminal } = await startWith({ columns: 60, rows: 12 }, numbered(40));
-    expect(top(app)).toBe('line 32');
+    expect(top(app)).toBe('line 34');
     expect(terminal.emit(named('pageup'))).toBe(true);
+    await untilFrame(app, 'line 31');
+    expect(top(app)).toBe('line 31');
+    expect(linesOf(app.lastFrame())[5]).toContain(JUMP_TO_BOTTOM);
+    terminal.emit(wheel('wheel-up'));
     await untilFrame(app, 'line 28');
     expect(top(app)).toBe('line 28');
-    expect(linesOf(app.lastFrame())[7]).toContain(JUMP_TO_BOTTOM);
-    terminal.emit(wheel('wheel-up'));
-    await untilFrame(app, 'line 25');
-    expect(top(app)).toBe('line 25');
     terminal.emit(wheel('wheel-down'));
-    await untilFrame(app, (shown) => !shown.includes('line 25'));
-    expect(top(app)).toBe('line 28');
+    await untilFrame(app, (shown) => !shown.includes('line 28'));
+    expect(top(app)).toBe('line 31');
     terminal.emit(named('home', { ctrl: true }));
     await untilFrame(app, '> go');
     expect(top(app)).toBe('> go');
     terminal.emit(named('pagedown'));
     await untilFrame(app, (shown) => !shown.includes('> go'));
-    expect(top(app)).toBe('line 3');
+    expect(top(app)).toBe('line 2');
     expect(terminal.emit(named('end'))).toBe(true);
     await untilFrame(app, 'line 39');
     expect(app.lastFrame()).not.toContain(JUMP_TO_BOTTOM);
@@ -198,7 +206,7 @@ describe('the viewport on the screen', () => {
     await untilFrame(app, '> /clear');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
-    await untilFrame(app, (shown) => !shown.includes('line 28'));
+    await untilFrame(app, (shown) => !shown.includes('line 31'));
     await runStarted(backend, app, 'again');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: numbered(30, 'fresh') }));
     await untilFrame(app, 'fresh 29');
@@ -209,12 +217,12 @@ describe('the viewport on the screen', () => {
   it('stays where it was scrolled to while the transcript grows, and follows the end again after the jump marker is clicked', async () => {
     const { app, terminal, backend } = await startWith({ columns: 60, rows: 12 }, numbered(40));
     terminal.emit(named('pageup'));
-    await untilFrame(app, 'line 28');
+    await untilFrame(app, 'line 31');
     await runStarted(backend, app, 'more');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: 'fresh answer' }));
     await backend.called('openSession');
     await untilFrame(app, 'esc to cancel');
-    expect((linesOf(app.lastFrame())[0] ?? '').startsWith('line 28')).toBe(true);
+    expect((linesOf(app.lastFrame())[0] ?? '').startsWith('line 31')).toBe(true);
     expect(app.lastFrame()).not.toContain('fresh answer');
     const marker = linesOf(app.lastFrame()).findIndex((line) => line.includes(JUMP_TO_BOTTOM));
     terminal.emit(mouse('press', 3, marker + 1));
@@ -266,9 +274,9 @@ describe('selection and copy on the screen', () => {
     terminal.emit(mouse('release', 5, 3));
     await backend.called('copy:beta gamma\ndelta');
     const copied = await untilFrame(app, 'Copied 16 characters');
-    expect(linesOf(copied)[11]).toMatch(/^mode: manual \(shift\+tab\) · tokens: 0 · context: 0% +Copied 16 characters$/);
+    expect(linesOf(copied)[11]).toMatch(/^tokens: 0 · context: 0% +Copied 16 characters$/);
     expect(terminal.emit(named('escape'))).toBe(true);
-    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && frame.includes('context: 0% · scripted-model'));
+    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && /^tokens: 0 · context: 0% +ctrl\+j: new line$/.test(linesOf(frame)[11] ?? ''));
     terminal.emit(named('escape'));
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
@@ -412,7 +420,7 @@ describe('the two screen modes', () => {
     expect(steps.reduce((sum, step) => sum + step, 0)).toBe(450);
     const written = handed.join('');
     expect(written.indexOf('row 10\n')).toBeLessThan(written.indexOf('row 400\n'));
-    expect(linesOf(app.lastFrame() ?? '').at(-1)).toContain('mode: manual');
+    expect(linesOf(app.lastFrame() ?? '').at(-1)).toMatch(FOOTER);
     app.stdin.write('/tui fullscreen');
     await untilFrame(app, '> /tui fullscreen');
     app.stdin.write(KEYS.enter);
@@ -438,7 +446,7 @@ describe('the two screen modes', () => {
     await untilFrame(app, () => wholeLines(app.frames.slice(beforeEnd), 'streaming answer') === 1);
     expect(wholeLines(app.frames.slice(beforeEnd), 'streaming answer')).toBe(1);
     expect(wholeLines(app.frames.slice(beforeEnd), 'streaming')).toBe(0);
-    expect(linesOf(app.lastFrame()).at(-1)).toContain('mode: manual');
+    expect(linesOf(app.lastFrame()).at(-1)).toMatch(FOOTER);
     app.unmount();
   });
 

@@ -8,6 +8,7 @@ import type { ModedTerminalApp } from './terminal-app.tsx';
 import { freshPlace, writeSettings } from './settings-harness.tsx';
 import { TITLE_ROW, realTuiPort } from './settings-screen-harness.tsx';
 import {
+  CARD_ROWS_ADDED,
   ALT_ENTER,
   ALT_LEAVE,
   HISTORY_ERASE,
@@ -584,8 +585,8 @@ describe('what stays as today (cases 32, 34, 35)', () => {
     expect(countsOf(app.everyLine(), ['answer row 08']).every((count) => count >= 1)).toBe(true);
   });
 
-  const fullscreenAnswer = async () => {
-    const started = await begin({ screen: 'fullscreen' });
+  const fullscreenAnswer = async (size: { columns: number; rows: number } = SMALL) => {
+    const started = await begin({ screen: 'fullscreen', size });
     await ask(started.app, QUESTION);
     return started;
   };
@@ -613,7 +614,7 @@ describe('what stays as today (cases 32, 34, 35)', () => {
   });
 
   it('case 35 (guard): in fullscreen mode the plan stays above the streaming answer, as today', async () => {
-    const { app } = await fullscreenAnswer();
+    const { app } = await fullscreenAnswer({ columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED });
     await emit(app, { type: 'plan.updated', entries: [{ content: 'plan row 01', priority: 'medium', status: 'pending' }] });
     await shown(app, 'plan row 01');
     await streamRows(app, 'm1', 'answer', 1, 2);

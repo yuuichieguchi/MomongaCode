@@ -19,7 +19,7 @@ const spawnWithFakes = (home: E2eHome, args: readonly string[] = []): Promise<Pt
 
 const trustAndWait = async (pty: PtySession, mode = 'manual'): Promise<void> => {
   await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: `mode: ${mode}`, in: 'footer' });
+  await pty.waitFor({ shows: `mode: ${mode}`, in: 'input' });
 };
 
 const submit = async (pty: PtySession, text: string, until: Proof): Promise<Frame> => {
@@ -73,12 +73,13 @@ describe('momonga secret set through a pty', () => {
 });
 
 describe('the startup screen through a pty', () => {
-  it('shows the squirrel, the version and the model by its own name on the start screen, and the mode only in the footer (design-screens 6.4)', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it('shows the squirrel, the version and the model by its own name on the start screen, and the mode only in the info row of the input card (design-screens 6.4, cli-tui 11.5)', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home } = await prepareProduct();
     const pty = await spawnWithFakes(home);
     await answerTrust(pty, 'trust');
-    const { rows: shown } = await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'footer' });
-    const banner = shown.filter((line) => line.startsWith('│'));
+    const frame = await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'input' });
+    const shown = frame.rows;
+    const banner = frame.region('transcript').filter((line) => line.startsWith('│'));
     const screen = shown.join('\n');
     expect(banner.some((line) => line.includes('(•ᴥ•)')), screen).toBe(true);
     expect(banner.some((line) => line.includes(`MomongaCode v${cliPackage.version}`)), screen).toBe(true);
@@ -86,7 +87,8 @@ describe('the startup screen through a pty', () => {
     expect(modelLines, screen).toHaveLength(1);
     expect(modelLines[0], screen).not.toMatch(/model: default|→/);
     expect(banner.some((line) => line.includes('mode:')), screen).toBe(false);
-    expect(shown.filter((line) => line.startsWith('mode: manual (shift+tab)')), screen).toHaveLength(1);
+    expect(shown.filter((line) => line.includes('mode: manual (shift+tab)')), screen).toHaveLength(1);
+    expect(frame.region('input').filter((line) => line.startsWith('mode: manual (shift+tab)')), screen).toHaveLength(1);
     await leave(pty);
   });
 });
@@ -206,7 +208,7 @@ describe('MCP input in the terminal', () => {
     fs.writeFileSync(path.join(skills, 'SKILL.md'), '---\nname: nameless\n---\nBody.\n');
     const pty = await spawnWithFakes(home);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'footer' });
+    await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'input' });
     await pty.waitFor('! Agent at');
     await pty.waitFor(wrappedText('broken.md was skipped: the description is missing or empty'));
     await pty.waitFor('! Skill at');

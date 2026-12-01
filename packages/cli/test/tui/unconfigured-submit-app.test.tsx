@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { start } from '../tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText, wrappedAtWordGaps } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -11,7 +12,7 @@ const LIST = 'a change applies from the next run';
 
 const typedOnUnconfigured = async () => {
   const started = await start({ session: { model: GEMMA }, models: [QWEN] });
-  await untilOutput(started.app, NOT_CONFIGURED);
+  await untilOutput(started.app, (output) => wrappedAtWordGaps(NOT_CONFIGURED).test(columnText(output, WIDE_TEST_SCREEN.columns)));
   started.app.stdin.write('hello');
   await untilFrame(started.app, '> hello');
   started.app.stdin.write(KEYS.enter);

@@ -13,7 +13,7 @@ describe('tui: terminal negotiation through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    const { rows } = await pty.waitFor({ shows: 'mode: manual', in: 'footer' });
+    const { rows } = await pty.waitFor({ shows: 'mode: manual', in: 'input' });
     const screen = rows.join('\n');
     expect(screen, screen).toContain('(•ᴥ•)');
     expect(screen, screen).toMatch(/MomongaCode v\S+/);

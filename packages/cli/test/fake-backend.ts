@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { SAMPLING_FIELDS, INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
 import { SCRIPTED_MODEL, SCRIPTED_PROVIDER, createFakeClock, createFakeTimers, testKernelLock } from '@momonga/testkit';
-import type { ActiveSessionView, Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, SendSessionMessageResult, SessionInboundPolicy, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, InboxDelivery, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
+import type { PublicRunEvent, ActiveSessionView, Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, SendSessionMessageResult, SessionInboundPolicy, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, InboxDelivery, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
@@ -14,7 +14,7 @@ import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@mom
 import { INHERITED_CLASSIFIER, editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { CheckProposal } from '@momonga/runtime';
 import type { TrustItemsView } from '@momonga/protocol';
-import { hostPaths, momongaLayout, nodeFileSystem, systemTiming } from '@momonga/foundation';
+import { hostPaths, momongaLayout, nodeFileSystem, readRegularFileHead, systemTiming } from '@momonga/foundation';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from '../src/tui/screen/file-links.ts';
 import type { FileLinkPorts } from '../src/tui/screen/file-links.ts';
 import type { DetectRequest } from '../src/commands/models.ts';
@@ -126,6 +126,7 @@ export type SessionStreamHandlers = {
 };
 
 export type FakeBackendOptions = {
+  promptAttachments?: readonly Record<string, unknown>[];
   answerTimers?: { setTimeout(run: () => void, ms: number): unknown };
   storedResults?: Readonly<Record<string, string>>;
   agents?: readonly AgentView[];
@@ -261,10 +262,10 @@ const NO_PLAN: PlanGatewayClient = {
 
 export const PROMPT_SEQ = 0;
 
-const promptFrame = (runId: string, sessionId: string, text: string): RunEventFrame => ({
+const promptFrame = (runId: string, sessionId: string, text: string, attachments: readonly Record<string, unknown>[] | undefined): RunEventFrame => ({
   id: PROMPT_SEQ,
   event: 'user.message',
-  data: { type: 'user.message', text, runId, sessionId, step: 0, createdAt: 1, id: PROMPT_SEQ, seq: PROMPT_SEQ },
+  data: { type: 'user.message', text, runId, sessionId, step: 0, createdAt: 1, id: PROMPT_SEQ, seq: PROMPT_SEQ, ...(attachments === undefined ? {} : { attachments }) } as PublicRunEvent,
 });
 
 export const FAKE_INIT_INSTRUCTION = 'Read this repository, then write AGENTS.md.';
@@ -483,6 +484,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
 
   return {
     cwd: session.cwd,
+    gitHeadFiles: { lstat: (file) => nodeFileSystem.lstat(file), readRegularFileHead },
     calls,
     suggestions,
     suggest: async (runId: string, signal: AbortSignal): Promise<string | null> => {
@@ -729,7 +731,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       startedHere = false;
       const prompt = startedPrompt;
       startedPrompt = undefined;
-      if (prompt !== undefined) followHandlers.onEvent(promptFrame(runId, session.id, prompt));
+      if (prompt !== undefined) followHandlers.onEvent(promptFrame(runId, session.id, prompt, options.promptAttachments));
       if (kept !== undefined) {
         const replayChildren = (afterFrames: number): void => {
           for (const child of kept.run.children ?? []) {
@@ -852,7 +854,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record(`elicit:${inputId}`);
       elicitationAnswers.push({ inputId, responses });
     },
-    openUrl,
+    openUrl: (url, watch, onFailure) => openUrl(url, watch, onFailure, 'web'),
     openFile: (url, watch, onFailure) => {
       const place = options.fileLinksIn;
       if (place === undefined) throw new Error('this fake backend was not given a place for file links');

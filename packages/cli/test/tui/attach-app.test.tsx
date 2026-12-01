@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { boxedTextLinesOf } from './screen-fakes.ts';
+import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
 import { defaultTuiSettings } from '@momonga/config';
 import type { ResolvedTuiSettings } from '@momonga/config';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
@@ -6,7 +8,7 @@ import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { runView } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS, untilFrame } from '../ink-helpers.ts';
-import { frame, runStarted, start, type } from '../tui-harness.tsx';
+import { runStarted, start, type } from '../tui-harness.tsx';
 
 const READY = 'mode: manual (shift+tab)';
 const WIDE = { columns: 120, rows: 40 };
@@ -16,15 +18,12 @@ const SWITCH_OFF = 'Attach file contents: off (enter to turn on)';
 const COMPLETION_HINT = 'tab: complete · esc: close the list';
 const PNG = { mediaType: 'image/png' as const, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64') };
 
-const LEFT_PRESS = { type: 'mouse', kind: 'press', button: 'left', col: 6, ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false } as const;
+const COLUMN_LEFT = (WIDE.columns - COLUMN_MAX_WIDTH) / 2;
+const LEFT_PRESS = { type: 'mouse', kind: 'press', button: 'left', col: COLUMN_LEFT + 6, ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false } as const;
 const pressAt = (row: number): TerminalEvent => ({ ...LEFT_PRESS, row });
 const screenRowOf = (shown: string, text: string): number => shown.split('\n').findIndex((line) => line.includes(text)) + 1;
 
-const inputLines = (shown: string): string[] =>
-  shown
-    .split('\n')
-    .filter((line) => line.startsWith('│'))
-    .map((line) => line.replace(/^│ /, '').replace(/\s*│$/, ''));
+const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE.columns);
 
 const storedSettings = (initial: Partial<ResolvedTuiSettings> = {}) => {
   const saved: { name: string; value: unknown }[] = [];
@@ -52,7 +51,7 @@ describe('@ completion (design 5.7)', () => {
     expect(shown).toContain(SWITCH_ON);
     expect(shown).not.toContain('@README.md');
     expect(shown.indexOf('@src/app.tsx')).toBeLessThan(shown.indexOf(SWITCH_ON));
-    expect(shown.indexOf(SWITCH_ON)).toBeLessThan(shown.indexOf('╭'));
+    expect(shown.indexOf(SWITCH_ON)).toBeLessThan(shown.indexOf('> see @ap'));
     app.unmount();
   });
 
@@ -151,21 +150,16 @@ describe('@ completion (design 5.7)', () => {
 
 describe('@ attach (design 5.8)', () => {
   it('sends the text unchanged and asks for the files, then shows one dim row per attached file and the notice of a refused one', async () => {
-    const { app, backend } = await ready();
+    const { app, backend } = await ready({
+      promptAttachments: [
+        { type: 'attached_file', path: 'src/app.tsx', lines: 412 },
+        { type: 'attachment_note', path: '.env', shown: '.env: not attached (denied by a rule)' },
+      ],
+    });
     await type(app, 'explain @src/app.tsx and @.env now', '> explain @src/app.tsx and @.env now');
     app.stdin.write(KEYS.enter);
     await vi.waitFor(() => expect(backend.started).toHaveLength(1));
     expect(backend.started).toEqual([{ text: 'explain @src/app.tsx and @.env now', options: { attachMentions: true } }]);
-    backend.emit(
-      frame({
-        type: 'user.message',
-        text: 'explain @src/app.tsx and @.env now',
-        attachments: [
-          { type: 'attached_file', path: 'src/app.tsx', lines: 412 },
-          { type: 'attachment_note', path: '.env', shown: '.env: not attached (denied by a rule)' },
-        ],
-      }),
-    );
     const shown = await untilFrame(app, 'attached src/app.tsx (412 lines)');
     expect(shown).toContain('.env: not attached (denied by a rule)');
     expect(shown.match(/> explain @src\/app\.tsx and @\.env now/g)).toHaveLength(1);

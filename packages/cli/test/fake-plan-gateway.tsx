@@ -22,7 +22,7 @@ import { SESSION, fakeBackend } from './fake-backend.ts';
 import type { FakeBackend, FakeBackendOptions } from './fake-backend.ts';
 import { FRAME_BOUND_MS, KEYS, renderObservable, untilFrame } from './ink-helpers.ts';
 import type { Instance } from './ink-helpers.ts';
-import { WIDE_TEST_SCREEN, fakeScreenTerminal } from './tui/screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnOf, fakeScreenTerminal } from './tui/screen-fakes.ts';
 import type { FakeScreenSize } from './tui/screen-fakes.ts';
 import { systemTiming } from '@momonga/foundation';
 
@@ -272,7 +272,7 @@ export const eventually = (holds: () => boolean, what: string): Promise<void> =>
 
 export const TYPED_AFTER = 'typed-after';
 
-export const promptDrawn = (frame: string): boolean => frame.includes('mode: ') && frame.split('\n').some((row) => /^│ >( |$)/.test(row));
+export const promptDrawn = (frame: string, columns: number = WIDE_TEST_SCREEN.columns): boolean => frame.includes('mode: ') && columnOf(frame, columns).some((row) => /^│ >( |$)/.test(row));
 
 export const untilPromptDrawn = (app: Instance): Promise<string> => untilFrame(app, promptDrawn);
 

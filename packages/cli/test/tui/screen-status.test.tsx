@@ -28,7 +28,7 @@ const working = async (size = { columns: 70, rows: 14 }) => {
 describe('the waiting row in the screen (6.1)', () => {
   it('shows each phase with its seconds, advances with the one timer and leaves when the run ends', async () => {
     const { app, backend, clock } = await working();
-    expect(linesOf(app.lastFrame())[8]).toBe('⠋ waiting for the model 0s · esc to cancel');
+    expect(linesOf(app.lastFrame())[6]).toBe('⠋ waiting for the model 0s · esc to cancel');
     clock.advance(2100);
     await untilFrame(app, '⠙ waiting for the model 2s · esc to cancel');
     backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 12_000 }));
@@ -112,7 +112,7 @@ describe('the measuring row ends with its cause (6.2)', () => {
     const { app, backend } = await start({ toolCalling }, { now: clock.now, timers: clock.timers }, { columns: 100, rows: 14 });
     const measuring = linesOf(await untilFrame(app, 'measuring toolCalling'));
     await pollUntil(() => clock.pending() === 2, { description: 'measuring and spinner timers are scheduled', boundMs: FRAME_BOUND_MS });
-    expect(measuring[9]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
+    expect(measuring[7]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
     expect(measuring.join('\n')).not.toContain('target primary is being measured');
     clock.advance(5000);
     await untilFrame(app, 'starting 5s');
@@ -150,7 +150,7 @@ describe('the measuring row ends with its cause (6.2)', () => {
     toolCalling[SESSION.model] = 'native';
     clock.advance(5000);
     const ready = await untilFrame(app, (shown) => !shown.includes('measuring') && shown.includes('context: 0%'));
-    expect(linesOf(ready).slice(0, 9).join('').trim()).toBe('');
+    expect(linesOf(ready).slice(0, 8).join('').trim()).toBe('');
     app.unmount();
   });
 });
@@ -183,11 +183,13 @@ describe('a state that ends is not an entry (6.5)', () => {
     await type(app, '/mode plan', '> /mode plan');
     app.stdin.write(KEYS.enter);
     const said = linesOf(await untilFrame(app, 'plan: read-only tools'));
-    expect(said[13]).toMatch(/^mode: plan \(shift\+tab\) · tokens: 0 · context: 0% +plan: read-only tools, the agent proposes a plan$/);
-    expect(said.slice(0, 10).join('').trim()).toBe('');
+    expect(said[13]).toMatch(/^tokens: 0 · context: 0% +plan: read-only tools, the agent proposes a plan$/);
+    expect(said[11]).toMatch(/^│ mode: plan \(shift\+tab\) +scripted-model ↑ │$/);
+    expect(said.slice(0, 8).join('').trim()).toBe('');
     terminal.emit(keyX);
     const after = linesOf(await untilFrame(app, 'new line'));
-    expect(after[13]).toMatch(/^mode: plan \(shift\+tab\) · tokens: 0 · context: 0% · scripted-model +ctrl\+j: new line$/);
+    expect(after[13]).toMatch(/^tokens: 0 · context: 0% +ctrl\+j: new line$/);
+    expect(after[11]).toMatch(/^│ mode: plan \(shift\+tab\) +scripted-model ↑ │$/);
     app.unmount();
   });
 });

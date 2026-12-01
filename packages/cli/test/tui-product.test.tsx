@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ElicitationRequestView, ImageAttachment, SkillView } from '@momonga/protocol';
 import { FRAME_BOUND_MS, KEYS, untilFrame, untilOutput, withoutLinks } from './ink-helpers.ts';
 import { frame, runStarted, start, type } from './tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 const FORM: ElicitationRequestView = {
   key: 'profile',
@@ -21,13 +22,6 @@ const PNG: ImageAttachment = { mediaType: 'image/png', data: Buffer.from('png-by
 
 const PDF: SkillView = { name: 'pdf', description: 'Extract PDF text', scope: 'project', location: '/p/.agents/skills/pdf/SKILL.md' };
 
-const wrappedAtWordGaps = (text: string): RegExp =>
-  new RegExp(
-    text
-      .split(' ')
-      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('[ \\n]'),
-  );
 
 const pasted = (text: string): string => `\u001b[200~${text}\u001b[201~`;
 
@@ -104,7 +98,7 @@ describe('elicitation in the TUI', () => {
     app.stdin.write(KEYS.enter);
     const url = URL_REQUEST.mode === 'url' ? URL_REQUEST.url : '';
     const notice = `MCP server calc: Could not open the browser (no browser). Open this URL to continue: ${url}`;
-    const shown = withoutLinks(await untilOutput(app, (output) => wrappedAtWordGaps(notice).test(withoutLinks(output))));
+    const shown = columnText(withoutLinks(await untilOutput(app, (output) => wrappedAtWordGaps(notice).test(columnText(withoutLinks(output), WIDE_TEST_SCREEN.columns)))), WIDE_TEST_SCREEN.columns);
     expect(wrappedAtWordGaps(notice).exec(shown)?.[0].replaceAll('\n', ' ')).toBe(notice);
     expect(await untilOutput(app, `\u001b]8;;${url}\u0007${url}\u001b]8;;\u0007`)).toContain(url);
     expect(backend.elicitationAnswers).toEqual([{ inputId: 'in2', responses: { consent: { action: 'accept' } } }]);

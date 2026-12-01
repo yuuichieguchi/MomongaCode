@@ -7,6 +7,8 @@ import { inputRowsCap } from '../../src/tui/screen/layout.ts';
 import { SWITCH_CHUNK_ROWS } from '../../src/tui/screen/constants.ts';
 import type { ModedTerminalApp } from './terminal-app.tsx';
 import {
+  CARD_ROWS_ADDED,
+  SMALL,
   EARLIER,
   KITTY_ESCAPE,
   ask,
@@ -139,7 +141,7 @@ describe('what is held at the bottom until it is complete (cases 4, 5, 6)', () =
   });
 
   it('case 5: a table longer than the screen shows `… N earlier lines` and its last rows, and is printed whole, once, when the line after it is complete', async () => {
-    const { app, watched } = await begin();
+    const { app, watched } = await begin({ size: { columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED } });
     await ask(app, QUESTION);
     await streamRows(app, 'm1', 'answer', 1, 2);
     const cells = labels('cell', 1, 30);

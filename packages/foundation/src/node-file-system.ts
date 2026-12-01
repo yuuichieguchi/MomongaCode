@@ -127,6 +127,20 @@ export const readFileHead = async (file: string, maxBytes: number): Promise<Uint
   }
 };
 
+const NONBLOCKING_READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+
+export const readRegularFileHead = async (file: string, maxBytes: number): Promise<Uint8Array | undefined> => {
+  const handle = await fs.promises.open(file, NONBLOCKING_READ_FLAGS);
+  try {
+    if (!(await handle.stat()).isFile()) return undefined;
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+};
+
 export const nodeFileSystem: FileSystem = {
   descriptors: nodeDescriptorWriter,
   open: async (file, flags, mode) => {

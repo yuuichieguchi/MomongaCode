@@ -5,7 +5,7 @@ import { SESSION, fakeBackend, runView } from './fake-backend.ts';
 import { KEYS, renderObservable, untilFrame, untilOutput, settleAtOnce } from './ink-helpers.ts';
 import { frame, runStarted, start, type } from './tui-harness.tsx';
 import { startPlan } from './fake-plan-gateway.tsx';
-import { WIDE_TEST_SCREEN, fakeScreenTerminal } from './tui/screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 import { systemTiming } from '@momonga/foundation';
 
 describe('App startup', () => {
@@ -77,7 +77,9 @@ describe('App run rendering', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
     await untilFrame(app, IDLE);
-    expect(app.lastFrame()).toMatch(/mode: manual \(shift\+tab\) · tokens: 1\.6k · context: 20% · scripted-model +ctrl\+j: new line$/m);
+    const idle = columnText(app.lastFrame() ?? '', WIDE_TEST_SCREEN.columns);
+    expect(idle).toMatch(/^tokens: 1\.6k · context: 20% +ctrl\+j: new line$/m);
+    expect(idle).toMatch(/^│ mode: manual \(shift\+tab\) +scripted-model ↑/m);
     app.unmount();
   });
 
@@ -378,7 +380,7 @@ describe('App slash commands', () => {
     await runStarted(backend, app, 'long task');
     await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, 'model: ollama/qwen3.8:27b (effort: not available); the run that is working keeps scripted-model, the next run uses ollama/qwen3.8:27b');
+    await untilOutput(app, (output) => wrappedAtWordGaps('model: ollama/qwen3.8:27b (effort: not available); the run that is working keeps scripted-model, the next run uses ollama/qwen3.8:27b').test(columnText(output, WIDE_TEST_SCREEN.columns)));
     app.unmount();
   });
 

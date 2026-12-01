@@ -9,12 +9,12 @@ import type { ModedTerminalApp } from './terminal-app.tsx';
 import { startOnModedTerminal } from './terminal-app.tsx';
 import { freshPlace, writeSettings } from './settings-harness.tsx';
 import { realTuiPort } from './settings-screen-harness.tsx';
-import { ask, begin, expectOnceInOrder, finish, historyOf, inBuffer, label, labels, lineIndexes, onScreen, shown, streamRows } from './scrollback-live-region-support.tsx';
+import { CARD_ROWS_ADDED, ask, begin, expectOnceInOrder, finish, historyOf, inBuffer, label, labels, lineIndexes, onScreen, shown, streamRows } from './scrollback-live-region-support.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
 const QUESTION = 'tell me';
-const SIZE = { columns: 60, rows: 12 } as const;
+const SIZE = { columns: 60, rows: 12 + CARD_ROWS_ADDED } as const;
 const CHILD_TITLE = 'Bash: npm test';
 const CHILD_ROW = `reviewer: ${CHILD_TITLE}`;
 const SESSION_ID = 'eeeeeeee55555555';

@@ -3,10 +3,10 @@ import { proofArith } from '../support/proofs/arith.ts';
 import type { ProofArith, ProofInt } from '../support/proofs/arith.ts';
 import { prove } from '../support/proofs/prove.ts';
 import { SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS, useZ3 } from '../harness.ts';
-import { ALLOCATION_REGIONS, SCREEN_CONSTANTS, allocateWith, inputRowsCapOf, menuRowsCapOf, proofOps, subagentRowsCapOf } from './screen-model.ts';
+import { ALLOCATION_REGIONS, CARD_EDGE_ROWS, CARD_INNER_ROWS, INPUT_CARD_ROWS, RESERVED_ROWS, SCREEN_CONSTANTS, allocateWith, inputRowsCapOf, menuRowsCapOf, proofOps, subagentRowsCapOf } from './screen-model.ts';
 import type { Allocation, Requests } from './screen-model.ts';
 
-const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines'] as const;
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines', 'chips'] as const;
 
 const requestsOf = (arith: ProofArith, prefix: string): Requests<ProofInt> => {
   const entries = REQUEST_NAMES.map((name) => {
@@ -19,7 +19,7 @@ const requestsOf = (arith: ProofArith, prefix: string): Requests<ProofInt> => {
 
 const heightOf = (arith: ProofArith): ProofInt => {
   const height = arith.int('H');
-  arith.given(height.ge(SCREEN_CONSTANTS.MIN_ROWS));
+  arith.given(height.ge(RESERVED_ROWS));
   return height;
 };
 
@@ -40,7 +40,8 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
         const panel = withPanel ? arith.int('panel') : undefined;
         if (panel !== undefined) arith.given(panel.ge(0));
         const allocation = allocateWith(ops, height, requests, panel);
-        const reservedInput = panel === undefined ? ctx.Int.val(SCREEN_CONSTANTS.INPUT_BOX_FRAME_ROWS + 1) : arith.min(panel, height.sub(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS));
+        const reservedInput = panel === undefined ? ctx.Int.val(CARD_INNER_ROWS) : arith.min(panel, height.sub(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS));
+        const edge = ctx.Int.val(panel === undefined ? CARD_EDGE_ROWS : 0);
         const goal = ctx.And(
           allocation.viewport.ge(1),
           total(allocation).eq(height),
@@ -51,7 +52,13 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
           allocation.footer.le(requests.footerSecond.add(SCREEN_CONSTANTS.FOOTER_ROWS)),
           allocation.suggestionHint.le(requests.suggestionHint),
           allocation.lines.le(requests.lines),
-          allocation.menu.le(requests.invitation.add(arith.min(requests.menu, menuRowsCapOf(ops, height)))),
+          allocation.chips.le(requests.chips),
+          allocation.invitation.le(requests.invitation),
+          allocation.menu.le(arith.min(requests.menu, menuRowsCapOf(ops, height))),
+          allocation.top.eq(edge),
+          allocation.bottom.eq(edge),
+          panel === undefined ? allocation.top.add(allocation.input).add(allocation.bottom).ge(INPUT_CARD_ROWS) : ctx.Bool.val(true),
+          panel === undefined ? ctx.Bool.val(true) : ctx.And(allocation.chips.eq(0), allocation.invitation.eq(0), allocation.menu.eq(0)),
           allocation.input.le(reservedInput.add(arith.max(ctx.Int.val(0), arith.min(requests.inputRows, inputRowsCapOf(ops, height)).sub(1)))),
           panel === undefined ? ctx.Bool.val(true) : allocation.input.le(height.sub(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS)),
         );
@@ -75,7 +82,29 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
         if (panel !== undefined) arith.given(panel.ge(0));
         const before = allocateWith(ops, height, requests, panel);
         const after = allocateWith(ops, height, changed, panel);
-        const goal = ctx.And(before.input.eq(after.input), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
+        const goal = ctx.And(before.top.eq(after.top), before.input.eq(after.input), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
+        expect(await prove(arith, goal)).toEqual({ status: 'proved' });
+      },
+      SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS,
+    );
+  }
+  for (const withPanel of [false, true]) {
+    it(
+      `keeps the text rows of the card and every row below them where they are when only the waiting row, the invitation, the menu, the lines or the chips change, ${withPanel ? 'with' : 'without'} a prompt panel`,
+      async () => {
+        const arith = proofArith(z3.engine().api, `screen-rows-chips-still-${withPanel ? 'panel' : 'input'}`);
+        const { ctx } = arith;
+        const ops = proofOps(arith);
+        const height = heightOf(arith);
+        const requests = requestsOf(arith, '');
+        const changed = requestsOf(arith, 'changed-');
+        for (const name of ['inputRows', 'subagents', 'footerSecond', 'suggestionHint', 'header'] as const) arith.given(changed[name].eq(requests[name]));
+        const panel = withPanel ? arith.int('panel') : undefined;
+        if (panel !== undefined) arith.given(panel.ge(0));
+        const before = allocateWith(ops, height, requests, panel);
+        const after = allocateWith(ops, height, changed, panel);
+        const textTop = (rows: Allocation<ProofInt>): ProofInt => rows.header.add(rows.viewport).add(rows.waiting).add(rows.invitation).add(rows.top).add(rows.menu).add(rows.lines).add(rows.chips);
+        const goal = ctx.And(textTop(before).eq(textTop(after)), before.header.eq(after.header), before.top.eq(after.top), before.input.eq(after.input), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
         expect(await prove(arith, goal)).toEqual({ status: 'proved' });
       },
       SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS,

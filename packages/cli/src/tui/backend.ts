@@ -4,6 +4,7 @@ import { createOutboundDispatcher, findOutboundError, findProgramOnPath, hostPat
 import { withOutboundNetwork } from '../network.ts';
 import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
+import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, TrustItemsView } from '@momonga/protocol';
 import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
@@ -80,6 +81,7 @@ export type { SandboxKind, SignInListener, StartSignInListener };
 
 export type TuiBackend = {
   readonly cwd: string;
+  readonly gitHeadFiles: GitHeadPorts;
   attachClient(source: 'startup' | 'resume' | 'clear'): Promise<void>;
   detachClient(reason: 'prompt_input_exit' | 'resume'): Promise<void>;
   announceClientMove(): Promise<void>;
@@ -271,6 +273,7 @@ export const createTuiBackend = (
 
   return {
     cwd: ports.cwd,
+    gitHeadFiles: { lstat: (file) => ports.files.lstat(file), readRegularFileHead: (file, maxBytes) => ports.files.readRegularFileHead(file, maxBytes) },
     plan,
     health: () => withGateway((gateway) => gateway.health()),
     sandbox: async () => (await runtime().health()).sandbox,

@@ -13,6 +13,8 @@ import { isTooSmall } from '../../src/tui/terminal/layer.ts';
 import type { ExternalEditorPort } from '../../src/tui/external-editor.ts';
 import type { TuiMovePort } from '../../src/tui/handover.ts';
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
+import type { ColourHost } from '../../src/tui/screen/theme.ts';
+import type { TerminalState } from '../../src/tui/terminal/layer.ts';
 import { MAX_FPS } from '../../src/tui/screen/constants.ts';
 import type { ShellPort } from '../../src/tui/slash.ts';
 import type { InkSuspension } from '../../src/tui/terminal/layer.ts';
@@ -45,6 +47,7 @@ export type ModedTerminalApp = TerminalApp & {
   timersSet(): readonly SetTimer[];
   holdTimers(ms: number): HeldTimers;
   observe(listener: (state: WrittenState) => void): void;
+  cursor(): { row: number; column: number };
   everyLine(): string[];
   modes(): readonly TerminalModeName[][];
   settled(): Promise<void>;
@@ -52,7 +55,7 @@ export type ModedTerminalApp = TerminalApp & {
   resize(columns: number, rows: number): Promise<void>;
 };
 
-type Ports = { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string; move?: TuiMovePort; externalEditor?: ExternalEditorPort; adoption?: AppProps['adoption'] };
+type Ports = { shell?: ShellPort; tuiSettings?: TuiSettingsPort; ready?: string; move?: TuiMovePort; externalEditor?: ExternalEditorPort; adoption?: AppProps['adoption']; backgroundColor?: string; colour?: ColourHost; props?: Partial<AppProps> };
 
 export type Lent ={ writtenWhileLent(): string; giveBack(): Promise<void> };
 
@@ -219,6 +222,7 @@ export const startOnModedTerminal = async (size: { columns: number; rows: number
       };
     },
     bytes: () => bytes,
+    cursor: () => shown.cursor(),
     everyLine: () => shown.everyLine(),
     modes: () => history,
     settled: async () => {
@@ -269,7 +273,21 @@ const startWith = async (size: { columns: number; rows: number }, options: FakeB
   onStdout?.(stdout);
   const stdin = Object.assign(new EventEmitter(), { isTTY: false, setEncoding: () => undefined, setRawMode: () => undefined, ref: () => undefined, unref: () => undefined, read: () => null, resume: () => undefined, pause: () => undefined });
   const backend = fakeBackend(options);
-  const app = <App backend={backend} terminal={terminal} initialMode={undefined} now={Date.now} timers={settleAtOnce(timers ?? systemTiming)} startup={{ version: '1.2.3', home: options.settingsPlace?.home ?? '/home/none' }} onExit={() => undefined} {...(ports?.shell === undefined ? {} : { shell: ports.shell })} {...(ports?.tuiSettings === undefined ? {} : { tuiSettings: ports.tuiSettings })} {...(ports?.move === undefined ? {} : { move: ports.move })} {...(ports?.externalEditor === undefined ? {} : { externalEditor: ports.externalEditor })} {...(ports?.adoption === undefined ? {} : { adoption: ports.adoption })} />;
+  if (ports?.backgroundColor !== undefined) {
+    const innerState = terminal.state.bind(terminal);
+    const reported = ports.backgroundColor;
+    let seen: TerminalState | undefined;
+    let shownState: TerminalState | undefined;
+    terminal.state = () => {
+      const inner = innerState();
+      if (inner !== seen || shownState === undefined) {
+        seen = inner;
+        shownState = { ...inner, backgroundColor: reported };
+      }
+      return shownState;
+    };
+  }
+  const app = <App backend={backend} terminal={terminal} {...(ports?.colour === undefined ? {} : { colour: ports.colour })} initialMode={undefined} now={Date.now} timers={settleAtOnce(timers ?? systemTiming)} startup={{ version: '1.2.3', home: options.settingsPlace?.home ?? '/home/none' }} onExit={() => undefined} {...(ports?.shell === undefined ? {} : { shell: ports.shell })} {...(ports?.tuiSettings === undefined ? {} : { tuiSettings: ports.tuiSettings })} {...(ports?.move === undefined ? {} : { move: ports.move })} {...(ports?.externalEditor === undefined ? {} : { externalEditor: ports.externalEditor })} {...(ports?.adoption === undefined ? {} : { adoption: ports.adoption })} {...(ports?.props ?? {})} />;
   const instance = render(onInk === undefined ? app : <InkReach onInk={onInk}>{app}</InkReach>, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, exitOnCtrlC: false, patchConsole: false, incrementalRendering: true, ...(maxFps === undefined ? {} : { maxFps }), onRender: () => terminal.framed() });
   const parser = createInputParser();
   const screen = (): string[] => shown.text();

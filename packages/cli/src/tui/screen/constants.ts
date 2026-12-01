@@ -7,6 +7,7 @@ export const CLIPBOARD_READ_MS = 5000;
 export const MAX_FPS = 30;
 export const SUBAGENT_ROWS_MAX = 5;
 export const INPUT_BOX_FRAME_ROWS = 2;
+export const INPUT_CARD_INFO_ROWS = 1;
 export const TAB_COLUMNS = 4;
 export const SCROLLBACK_REPRINT_WAIT_MS = 120;
 export const CLEAR_SCREEN_AND_HISTORY: string = '\u001b[2J\u001b[3J\u001b[H';

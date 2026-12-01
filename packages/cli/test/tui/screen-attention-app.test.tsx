@@ -135,12 +135,14 @@ const afterTheDelay = async (started: Started, signals: number): Promise<void> =
   await until(() => signalCount(started) >= signals, `${signals} signal(s) after the delay`);
 };
 
+const FOOTER_SHOWN = /^tokens: \d+ · context: /m;
+
 const nothingAfterTheDelay = async (started: Started): Promise<void> => {
   started.manual.advance(100);
   started.terminal.resize(100, 31);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, FOOTER_SHOWN);
   started.terminal.resize(100, 30);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, FOOTER_SHOWN);
 };
 
 const ready = async (options: FakeBackendOptions = {}, initial: Partial<ResolvedTuiSettings> = {}, given: StartGiven = {}) => {
