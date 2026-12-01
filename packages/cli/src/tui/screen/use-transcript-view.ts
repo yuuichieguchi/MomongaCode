@@ -46,6 +46,7 @@ export type TranscriptViewHost = {
   a11y: A11y;
   bannerFigure?: boolean;
   timers: ScreenTimers;
+  partlyHanded(): number | undefined;
 };
 
 export type TranscriptHover = { readonly row: number; readonly range: readonly [number, number] | undefined };
@@ -82,7 +83,8 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
 
   useEffect(() => {
     const open = store.open();
-    cache.retain(store, window.firstIndex, window.lastIndex, height, open === undefined ? undefined : store.byKey(open)?.id);
+    const handing = host.partlyHanded();
+    cache.retain(store, window.firstIndex, window.lastIndex, height, open === undefined ? undefined : store.byKey(open)?.id, handing === undefined ? undefined : store.at(handing).id);
   });
 
   const change = (patch: Partial<Held>): void => {

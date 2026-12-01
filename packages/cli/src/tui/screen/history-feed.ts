@@ -16,6 +16,7 @@ export type HistoryFeed = {
   live(source: ViewSource, settled: SettledAt): Row[];
   unbroken(): boolean;
   outdated(source: ViewSource): boolean;
+  partlyHanded(): number | undefined;
 };
 
 export const handOut = (final: number, offset: number, room: number): { from: number; to: number } => {
@@ -101,6 +102,7 @@ export const createHistoryFeed = (printed = 0): HistoryFeed => {
       return rows;
     },
     unbroken: () => partial === undefined && above.size === 0,
+    partlyHanded: () => partial?.index,
     outdated: (source) => {
       for (const index of withRows) if (source.at(index).entry.kind === 'retired') return true;
       if (partial === undefined) return false;

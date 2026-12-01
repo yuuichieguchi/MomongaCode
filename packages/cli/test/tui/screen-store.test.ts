@@ -32,12 +32,13 @@ describe('the transcript store', () => {
     const stop = store.subscribe((entryId, version) => told.push([entryId, version]));
     storeOf([call, { type: 'tool.started', callId: 'c1', idemKey: 'k' }], store);
     const entry = store.at(0);
-    expect(told.filter(([entryId]) => entryId !== undefined)).toEqual([
+    expect(told).toEqual([
+      [undefined, 1],
       [entry.id, 0],
       [entry.id, 1],
     ]);
-    expect(told.filter(([entryId]) => entryId === undefined)).toEqual([[undefined, 2]]);
     const version = store.version();
+    expect(version).toBe(3);
     stop();
     storeOf([{ type: 'tool.completed', callId: 'c1', status: 'completed', output: '' }], store);
     expect(told).toHaveLength(3);

@@ -31,7 +31,7 @@ export type RowCache = {
   parsed(stored: StoreEntry, width: number): boolean;
   finalRows(stored: StoreEntry, width: number): number;
   parseOf(stored: StoreEntry, width: number): object | undefined;
-  retain(store: Pick<TranscriptStore, 'at' | 'count'>, firstIndex: number, lastIndex: number, marginRows: number, keepId?: number): void;
+  retain(store: Pick<TranscriptStore, 'at' | 'count'>, firstIndex: number, lastIndex: number, marginRows: number, ...keepIds: readonly (number | undefined)[]): void;
   size(): number;
   close(): void;
 };
@@ -167,8 +167,8 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule,
       return isSettled(entry) ? rows.length : 0;
     },
     parseOf: (stored, width) => current(stored, width).answer,
-    retain: (store, firstIndex, lastIndex, marginRows, keepId) => {
-      const kept = new Set<number>(keepId === undefined ? [] : [keepId]);
+    retain: (store, firstIndex, lastIndex, marginRows, ...keepIds) => {
+      const kept = new Set<number>(keepIds.filter((id) => id !== undefined));
       for (let index = firstIndex; index <= lastIndex && index < store.count(); index += 1) kept.add(store.at(index).id);
       const walk = (start: number, step: 1 | -1): void => {
         let rows = 0;

@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSy
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, Measuring, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { RunView, SessionView } from '../client/views.ts';
 import { describeAttachment, pastedImagePaths } from '../images.ts';
@@ -51,7 +51,7 @@ import type { KeyBindings } from './keys/store.ts';
 import { chordPressOf, DEFAULT_KEY_TABLE, newlineKeyHint } from './keys/table.ts';
 import type { ActionId, KeyContext, KeySpec, KeyTable } from './keys/table.ts';
 import { a11yOf, applyA11y, NOTHING_ASKED, statusLine, statusLines } from './screen/a11y.ts';
-import type { AskedA11y, StatusFacts, StoredA11y } from './screen/a11y.ts';
+import type { AskedA11y, StatusFacts } from './screen/a11y.ts';
 import { AtList, AttachmentLines, heldAttachments } from './screen/attachments.tsx';
 import type { Attachment } from './screen/attachments.tsx';
 import { contextPercentOf, Footer, newlineHintText, planRowFits, suggestionHintText } from './screen/footer.tsx';
@@ -89,6 +89,8 @@ import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
 import type { ScreenTimers } from './screen/timers.ts';
+import { createWaitStore, waitFactsOf } from './screen/waits.ts';
+import type { Phase, WaitState } from './screen/waits.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
 import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
@@ -107,8 +109,8 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, appearanceOf, applyAppearance, applyTheme } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, blockingPrompt, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, shownRunPhase, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
-import type { Entry } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
 import type { HandoverAttachment, HandoverInput, HandoverNote } from '../handover/record.ts';
@@ -224,7 +226,6 @@ type ShownSuggestion = { readonly text: string; readonly generation: number; rea
 
 const RUN_ENDS: Readonly<Partial<Record<RunView['status'], SuggestionRunEnd>>> = { COMPLETED: 'completed', FAILED: 'failed', CANCELLED: 'cancelled', STOPPED: 'stopped' };
 
-type Phase = { kind: 'starting' } | { kind: 'trust'; path: string } | { kind: 'welcome' } | { kind: 'unconnected' } | { kind: 'ready' };
 
 const NO_MODEL_NOTE = messageOf('noModelConnected', 'tui');
 const RESUBMIT_NOTICE = 'Signed in again. Retrying your last prompt.';
@@ -258,8 +259,31 @@ export function App(props: AppProps) {
   const [notify, setNotify] = useState<NotifyMode>(tuiSettings.initial.notify);
   const [copyOnSelect, setCopyOnSelect] = useState<boolean>(props.copyOnSelect ?? tuiSettings.initial.copyOnSelect);
   applyTheme(previewedTheme ?? theme);
-  const [storedA11y, setStoredA11y] = useState<StoredA11y>({ screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion });
-  const a11y = a11yOf(storedA11y, props.a11y ?? NOTHING_ASKED);
+  const askedA11y = props.a11y ?? NOTHING_ASKED;
+  const [waits] = useState(() =>
+    createWaitStore(
+      {
+        openedAt: props.now(),
+        phase: { kind: 'starting' },
+        reconnectingSince: undefined,
+        loading: undefined,
+        commands: [],
+        measuring: undefined,
+        a11y: { screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion },
+      },
+      (state) => (a11yOf(state.a11y, askedA11y).screenReader ? waitingOf(waitFactsOf(state, store.shown().state(), false))?.phase.text : undefined),
+      (text) => handover.appendWaitLine({ kind: 'info', text }),
+    ),
+  );
+  const [, waitsChanged] = useReducer((count: number) => count + 1, 0);
+  const waitState = waits.state();
+  useEffect(() => {
+    const stop = waits.subscribe(waitsChanged);
+    if (waits.state() !== waitState) waitsChanged();
+    return stop;
+  }, [waits, waitState]);
+  const { phase, reconnectingSince, measuring, commands, loading, a11y: storedA11y } = waitState;
+  const a11y = a11yOf(storedA11y, askedA11y);
   applyA11y(a11y);
   const [store] = useState(() => {
     const created = createTranscriptStore();
@@ -304,7 +328,6 @@ export function App(props: AppProps) {
   const opSeq = useRef(0);
   const runSeq = useRef(0);
   const { now, timers } = props;
-  const [openedAt] = useState(now);
   const baseSlash = props.slash ?? createSlashRegistry(DEFAULT_SLASH_COMMANDS);
   const ownTasks = useRef<BackgroundTasks>(props.tasks ?? createBackgroundTasks());
   const tasks = props.tasks ?? ownTasks.current;
@@ -322,7 +345,6 @@ export function App(props: AppProps) {
     notEligible: (profile) => flows.notEligible(profile),
   };
   const slash = createSlashRegistry([...sessionSlashCommands(baseSlash.list(), delegatingFlows), ...skillSlash]);
-  const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [editor, setEditor] = useState<EditorState>(() => applyEarlyInput(emptyEditor(), props.earlyInput?.take() ?? []));
   const [mode, setModeState] = useState<PermissionMode>(props.initialMode ?? DEFAULT_PERMISSION_MODE);
   const [bypassAllowed, setBypassAllowed] = useState(false);
@@ -356,9 +378,11 @@ export function App(props: AppProps) {
   const arrivedGhost = useRef<number | undefined>(undefined);
   const imageCount = useRef(0);
   const shellRunning = useRef(false);
-  const [reconnectingSince, setReconnectingSince] = useState<number | undefined>(undefined);
-  const [measuring, setMeasuring] = useState<{ since: number; state: Measuring } | undefined>(undefined);
-  const [commands, setCommands] = useState<readonly WaitingPhase[]>([]);
+  const setReconnectingSince = (since: number | undefined): void => waits.update((state) => (state.reconnectingSince === since ? state : { ...state, reconnectingSince: since }));
+  const setMeasuring = (next: WaitState['measuring']): void => waits.update((state) => (state.measuring === next ? state : { ...state, measuring: next }));
+  const setLoading = (next: Loading | undefined): void => waits.update((state) => (state.loading === next ? state : { ...state, loading: next }));
+  const addCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: [...state.commands, command] }));
+  const dropCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: state.commands.filter((other) => other !== command) }));
   const [probe, setProbe] = useState<{ sessionId: string | undefined; model: string; retryAfterSeconds: number; announce: boolean; seq: number } | undefined>(undefined);
   const [followedSession, setFollowedSession] = useState<{ id: string; after: number; cwd: string } | undefined>(undefined);
   const [switching, setSwitching] = useState(false);
@@ -388,7 +412,6 @@ export function App(props: AppProps) {
   const switchingRef = useRef(false);
   const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
-  const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
   const initialPromptSent = useRef(false);
   const exitDecided = useRef<Promise<void> | undefined>(undefined);
@@ -420,6 +443,10 @@ export function App(props: AppProps) {
           return;
         }
       }
+      appendEntry(store, entry);
+    };
+    const appendWaitLine = (entry: LocalNote): void => {
+      origins.noted(entry);
       appendEntry(store, entry);
     };
     const snapshot = (): TuiSnapshot | undefined => {
@@ -471,7 +498,7 @@ export function App(props: AppProps) {
       say: (text) => appendLocal({ kind: 'info', text }),
       warn: (text) => appendLocal({ kind: 'notice', level: 'warning', text }),
     };
-    return { appendLocal, surface };
+    return { appendLocal, appendWaitLine, surface };
   });
   const fixedKeys = props.keys ?? DEFAULT_KEY_TABLE;
   const fixedBindings = useMemo(() => fixedKeyBindings(fixedKeys), [fixedKeys]);
@@ -503,7 +530,7 @@ export function App(props: AppProps) {
 
   const enterPhase = (next: Phase): void => {
     phaseRef.current = next.kind;
-    setPhase(next);
+    waits.update((state) => ({ ...state, phase: next }));
     const shown = store.byKey(BANNER_KEY)?.entry;
     if (shown?.kind === 'banner') showBanner(bannerModelIn(next.kind, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), shown.banner.notices, shown.banner.figure);
   };
@@ -596,10 +623,10 @@ export function App(props: AppProps) {
   const waitFor = <T,>(phase: string, work: (signal: AbortSignal) => Promise<T>, words: string = phase): Promise<T> => {
     const shown = prompts.waitWords(words);
     const waiting: WaitingPhase = { text: phase, startedAt: now() };
-    if (shown === undefined) setCommands((running) => [...running, waiting]);
+    if (shown === undefined) addCommand(waiting);
     return runCancellable(work).finally(() => {
       shown?.();
-      setCommands((running) => running.filter((other) => other !== waiting));
+      dropCommand(waiting);
     });
   };
 
@@ -780,7 +807,7 @@ export function App(props: AppProps) {
     externalWakePending.current = false;
     dropSuggestion();
     chooseRow(undefined);
-    store.reset();
+    waits.around(() => store.reset());
     renewHistory();
     showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, true);
   };
@@ -1179,6 +1206,11 @@ export function App(props: AppProps) {
       if (replay === undefined) work();
       else replay.queue.push(work, position);
     };
+    const folding: FoldStep = (step) =>
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        step();
+      });
     return backend.follow(runId, {
       onEvent: (frame) => {
         const event = frame.data;
@@ -1190,17 +1222,22 @@ export function App(props: AppProps) {
         firstSeq ??= seq;
         const first = firstSeq;
         const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-        deliver(
-          () => {
-            setReconnectingSince(undefined);
+        const arrived: Folding = {
+          phase: folding,
+          entries: (step) => {
             if (key !== undefined) origins.at(key);
             if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
             if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
             inspectorRef.current?.ingestEvent(event);
+            folding(step);
+          },
+        };
+        deliver(
+          () => {
             if (replay === undefined) {
-              foldLiveEvent(store, event, first);
+              foldLiveEvent(store, event, first, arrived);
               if (isPrompt(event, first)) showPromptNotes();
-            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()));
+            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
             if (key !== undefined) replay?.notes?.after(key);
           },
           replay === undefined || seq === undefined ? undefined : replay.before + seq,
@@ -1208,12 +1245,14 @@ export function App(props: AppProps) {
       },
       onChildEvent: (frame, agent) =>
         deliver(() => {
-          setReconnectingSince(undefined);
           const event = frame.data;
-          if (isOpaqueEvent(event)) return;
+          if (isOpaqueEvent(event)) {
+            setReconnectingSince(undefined);
+            return;
+          }
           const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
           if (key !== undefined) origins.at(key);
-          foldChildEvent(store, event, agent);
+          foldChildEvent(store, event, agent, folding);
           views.event(event);
           if (key !== undefined) replay?.notes?.after(key);
         }),
@@ -1228,7 +1267,7 @@ export function App(props: AppProps) {
           views.ended(childRunId, end);
           if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
         }),
-      onReconnecting: () => setReconnectingSince((since) => since ?? now()),
+      onReconnecting: () => waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state)),
       onDaemonStopping: () => {
         append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
       },
@@ -1258,11 +1297,13 @@ export function App(props: AppProps) {
 
   const endReading = (): void => {
     readingRef.current = false;
-    store.release();
     runIdRef.current = undefined;
-    setReconnectingSince(undefined);
-    runLeft(store);
-    setLoading(undefined);
+    waits.around(() => {
+      store.release();
+      setReconnectingSince(undefined);
+      runLeft(store);
+      setLoading(undefined);
+    });
     setBusyState(false);
   };
 
@@ -1298,8 +1339,10 @@ export function App(props: AppProps) {
       store.release();
     };
     const queue = createReplayQueue(timers, (done) => {
-      setLoading(done < total ? { done, total, startedAt } : undefined);
-      if (done >= total) caughtUp();
+      waits.around(() => {
+        setLoading(done < total ? { done, total, startedAt } : undefined);
+        if (done >= total) caughtUp();
+      });
     });
     store.hold();
     notes?.before();
@@ -1311,7 +1354,7 @@ export function App(props: AppProps) {
         if (isTerminalStatus(run.status)) {
           const ended = await follow(run.id, { queue, before, notes });
           queue.push(() => {
-            runLeft(store);
+            waits.around(() => runLeft(store));
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
@@ -1453,8 +1496,10 @@ export function App(props: AppProps) {
         if (next === undefined) return ended;
         dropSuggestion();
         if (next.parentRunId === null) seenRootRuns.current.add(next.id);
-        runLeft(store);
-        runCreated(store, next.id, now());
+        waits.around(() => {
+          runLeft(store);
+          runCreated(store, next.id, now());
+        });
         opSeq.current += 1;
         runSeq.current = opSeq.current;
         ended = await watchRun(next.id, undefined, undefined);
@@ -1477,8 +1522,10 @@ export function App(props: AppProps) {
       if (!exiting()) reportError(error);
     } finally {
       runIdRef.current = undefined;
-      setReconnectingSince(undefined);
-      runLeft(store);
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        runLeft(store);
+      });
       setBusyState(false);
     }
   };
@@ -1568,7 +1615,7 @@ export function App(props: AppProps) {
         backend.cancel(started.id).catch(reportError);
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
-      runCreated(store, started.id, now());
+      waits.around(() => runCreated(store, started.id, now()));
       const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit));
       askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
@@ -1577,8 +1624,10 @@ export function App(props: AppProps) {
     } finally {
       promptNotes.current = [];
       runIdRef.current = undefined;
-      setReconnectingSince(undefined);
-      runLeft(store);
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        runLeft(store);
+      });
       setBusyState(false);
       if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
@@ -1685,7 +1734,7 @@ export function App(props: AppProps) {
         promptSuggestions: () => suggestionsOnRef.current,
         storeA11y: async (name, value, signal) => {
           await tuiSettings.save(name, value, signal);
-          setStoredA11y((before) => ({ ...before, [name]: value }));
+          waits.update((state) => ({ ...state, a11y: { ...state.a11y, [name]: value } }));
         },
         pick: overlayPorts.pick,
       },
@@ -1811,7 +1860,7 @@ export function App(props: AppProps) {
       probe.retryAfterSeconds,
       (entry) => measured(entry, announce, seq),
       (error) => measurementFailed(error, announce, seq),
-      (state) => setMeasuring((before) => (before === undefined ? undefined : { since: before.since, state })),
+      (state) => waits.update((before) => (before.measuring === undefined ? before : { ...before, measuring: { since: before.measuring.since, state } })),
     );
   }, [probe, backend, timers]);
 
@@ -2000,10 +2049,10 @@ export function App(props: AppProps) {
     const remembered = shellHistoryText(asked);
     replaceEditor(emptyEditor(pushHistory(editorRef.current.history, remembered)));
     backend.recordHistory(remembered).catch(reportError);
-    const running = shellStarted(store, asked, now());
     const command: WaitingPhase = { text: commandPhaseText(shellLabel(asked)), startedAt: now() };
     shellRunning.current = true;
-    setCommands((before) => [...before, command]);
+    addCommand(command);
+    const running = shellStarted(store, asked, now());
     const work = async (signal: AbortSignal): Promise<void> => {
       const stop = (): void => {
         backend.userInput.stopShell().catch(reportError);
@@ -2018,7 +2067,7 @@ export function App(props: AppProps) {
       } finally {
         signal.removeEventListener('abort', stop);
         shellRunning.current = false;
-        setCommands((before) => before.filter((other) => other !== command));
+        dropCommand(command);
       }
     };
     opSeq.current += 1;
@@ -2532,10 +2581,6 @@ export function App(props: AppProps) {
     if (shown) settings.paintedAt(now.size);
   };
 
-  const paintIfDue = useEffectEvent((): void => {
-    if (paintIsDue()) suspendTerminal(paintSettings).catch(reportError);
-  });
-
   const reprintIsDue = (): boolean => {
     const now = terminal.state();
     return reprintWait.current === 'over' && !now.tooSmall && !settings.shown() && !altScreenHeld.current && reprintWantedIn(now);
@@ -2548,8 +2593,13 @@ export function App(props: AppProps) {
     renewHistory();
   };
 
-  const reprintIfDue = useEffectEvent((): void => {
-    if (reprintIsDue()) suspendTerminal(reprint).catch(reportError);
+  const settleScreen = (): void => {
+    paintSettings();
+    reprint();
+  };
+
+  const settleScreenIfDue = useEffectEvent((): void => {
+    if (paintIsDue() || reprintIsDue()) suspendTerminal(settleScreen).catch(reportError);
   });
 
   const arrive = useEffectEvent((): void => {
@@ -2603,16 +2653,7 @@ export function App(props: AppProps) {
   const busyHintRow = !inputShown || phase.kind !== 'ready' ? undefined : shellDraft ? shellHint(keys) : !busy ? undefined : slashMenu.open || atMenu.open ? completionHint(keys) : busyHint(keys, waitingMessages.length > 0);
   const invitationInMenu = menuShown && phase.kind === 'ready' && invitationShown;
   const invitationText = invitationInMenu && prompts.invitation !== undefined ? invitationRows(prompts.invitation, keys, columns) : [];
-  const waiting = waitingOf({
-    startingSince: phase.kind === 'starting' ? openedAt : undefined,
-    prompting: blockingPrompt(transcript),
-    reconnectingSince: phase.kind === 'ready' ? reconnectingSince : undefined,
-    run: phase.kind === 'ready' ? shownRunPhase(transcript) : undefined,
-    command: commands.at(-1),
-    measuring: phase.kind === 'ready' ? measuring : undefined,
-    panelOwnsEscape: overlay !== undefined,
-    loading: phase.kind === 'ready' ? loading : undefined,
-  });
+  const waiting = waitingOf(waitFactsOf(waitState, transcript, overlay !== undefined));
   const listBase = { subagents: transcript.subagents, shown: shownAgent?.runId, keys, screenReader: a11y.screenReader, columns };
   const awaitingApproval = transcript.subagents.some((subagent) => subagent.runId === shownAgent?.runId && subagent.awaitingApproval);
   const headerText =
@@ -2688,6 +2729,7 @@ export function App(props: AppProps) {
     a11y,
     bannerFigure: figureFits,
     timers,
+    partlyHanded: () => shownFeed.partlyHanded(),
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
   shownSourceRef.current = view.source;
@@ -2859,8 +2901,7 @@ export function App(props: AppProps) {
         drawnGhost.current = renderedGhost.current;
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
         settings.framed();
-        if (renderedScreen.current === SWAPPING_SCREEN) queueMicrotask(() => paintIfDue());
-        if (renderedReprint.current) queueMicrotask(() => reprintIfDue());
+        if (renderedScreen.current === SWAPPING_SCREEN || renderedReprint.current) queueMicrotask(() => settleScreenIfDue());
       }),
     };
   }
@@ -2911,10 +2952,7 @@ export function App(props: AppProps) {
   const say = useEffectEvent((text: string | undefined): void => {
     if (a11y.screenReader && text !== undefined) note(text);
   });
-  const waitingText = waiting?.phase.text;
-  useEffect(() => {
-    say(waitingText);
-  }, [waitingText, a11y.screenReader]);
+  useEffect(() => waits.opened(), [waits]);
   const sayStatus = useEffectEvent((): void => {
     if (phase.kind === 'ready') say(statusLine(statusFacts()));
   });

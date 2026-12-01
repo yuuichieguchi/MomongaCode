@@ -577,9 +577,17 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
   }
 };
 
-export const foldEvent = (store: TranscriptStore, event: PublicRunEvent): void => {
-  foldEntries(store, event);
-  foldPhase(store, event);
+export type FoldStep = (step: () => void) => void;
+
+export type Folding = { phase: FoldStep; entries: FoldStep };
+
+const inPlace: FoldStep = (step) => step();
+
+const IN_PLACE: Folding = { phase: inPlace, entries: inPlace };
+
+export const foldEvent = (store: TranscriptStore, event: PublicRunEvent, folding: Folding = IN_PLACE): void => {
+  folding.phase(() => foldPhase(store, event));
+  folding.entries(() => foldEntries(store, event));
 };
 
 export { isPrompt };
@@ -610,18 +618,20 @@ const foldPrompt = (store: TranscriptStore, event: PromptEvent): void => {
   appendAttachments(store, event);
 };
 
-export const foldLiveEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined): void => {
-  if (isPrompt(event, firstSeq)) foldPrompt(store, event);
-  else foldEvent(store, event);
+export const foldLiveEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, folding: Folding = IN_PLACE): void => {
+  if (isPrompt(event, firstSeq)) folding.entries(() => foldPrompt(store, event));
+  else foldEvent(store, event, folding);
 };
 
-export const foldReplayedEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, showShell: (record: UserShellRecord) => void): void => {
+export const foldReplayedEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, showShell: (record: UserShellRecord) => void, folding: Folding = IN_PLACE): void => {
   if (!isPrompt(event, firstSeq)) {
-    foldEvent(store, event);
+    foldEvent(store, event, folding);
     return;
   }
-  for (const record of event.shell ?? []) showShell(record);
-  foldPrompt(store, event);
+  folding.entries(() => {
+    for (const record of event.shell ?? []) showShell(record);
+    foldPrompt(store, event);
+  });
 };
 
 export const runCreated = (store: TranscriptStore, runId: string, startedAt: number): void => {
@@ -694,11 +704,13 @@ const foldSubagent = (store: TranscriptStore, event: PublicRunEvent): void => {
   }
 };
 
-export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, agent: string): void => {
+export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, agent: string, around: FoldStep = inPlace): void => {
   const child = asChildEvent(event, agent);
   if (child === undefined) return;
-  foldEntries(store, child);
-  foldSubagent(store, event);
+  around(() => {
+    foldEntries(store, child);
+    foldSubagent(store, event);
+  });
 };
 
 export type ModeCycleInput = ModeAvailability & { current: PermissionMode };
