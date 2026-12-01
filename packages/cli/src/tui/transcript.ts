@@ -54,6 +54,7 @@ export type Entry =
   | { kind: 'notice'; level: 'info' | 'warning' | 'error'; text: string }
   | { kind: 'error'; text: string }
   | { kind: 'info'; text: string; tone?: 'dim' | 'output' }
+  | { kind: 'wait'; text: string; retired?: true }
   | { kind: 'retired' };
 
 export type ToolEntry = Extract<Entry, { kind: 'tool' }>;
@@ -128,7 +129,7 @@ export const toolOf = (store: TranscriptStore, callId: string): ToolEntry | unde
   return found?.kind === 'tool' ? found : undefined;
 };
 
-const closeAssistant = (store: TranscriptStore): void => {
+export const closeAssistant = (store: TranscriptStore): void => {
   const open = store.open();
   if (open === undefined) return;
   store.change(open, (entry) => (entry.kind === 'assistant' && entry.open ? { ...entry, open: false } : entry));
@@ -238,8 +239,16 @@ export const withElicitationFlow = (store: TranscriptStore, flow: ElicitationFlo
 };
 
 export const appendEntry = (store: TranscriptStore, entry: Entry, key?: string): void => {
-  closeAssistant(store);
   store.append(entry, key);
+};
+
+export const retireWaits = (store: TranscriptStore): void => {
+  for (let index = 0; index < store.count(); index += 1) {
+    const stored = store.at(index);
+    if (stored.entry.kind === 'wait' && stored.entry.retired !== true) {
+      store.changeId(stored.id, (entry) => (entry.kind === 'wait' ? { ...entry, retired: true } : entry));
+    }
+  }
 };
 
 type Pending = { readonly callId: string };
@@ -290,6 +299,14 @@ export const foldSessionRecord = (store: TranscriptStore, event: SessionRecordEv
   if (lines.length > 0) appendEntry(store, { kind: 'notice', level: hookLevel(event), text: lines.map(escapeTerminalLine).join('\n') });
 };
 
+const appendCall = (store: TranscriptStore, event: Extract<PublicRunEvent, { type: 'tool.call' }>): void => {
+  appendEntry(
+    store,
+    { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: store.state().callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
+    callKey(event.callId),
+  );
+};
+
 const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
   switch (event.type) {
@@ -303,6 +320,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
         store.change(key, (entry) => (entry.kind === 'thought' ? { ...entry, text: entry.text + event.text } : entry));
         return;
       }
+      closeAssistant(store);
       appendEntry(store, { kind: 'thought', itemId: event.itemId, text: event.text, startedAt: event.createdAt, expanded: false, window: state.thoughtWindow }, key);
       store.update({ openThought: key, newestThought: key });
       return;
@@ -314,6 +332,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
         store.change(key, (entry) => (entry.kind === 'assistant' ? { ...entry, text: entry.text + event.text } : entry));
         return;
       }
+      closeAssistant(store);
       appendEntry(store, { kind: 'assistant', itemId: event.itemId, text: event.text, open: true }, key);
       store.setOpen(key);
       return;
@@ -323,11 +342,8 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       return;
     case 'tool.call':
       closeThought(store, event.createdAt);
-      appendEntry(
-        store,
-        { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: state.callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
-        callKey(event.callId),
-      );
+      closeAssistant(store);
+      appendCall(store, event);
       return;
     case 'tool.permission.requested': {
       const pending: PendingApproval = {
@@ -503,6 +519,7 @@ const awaitedText = (awaits: Extract<PublicRunEvent, { type: 'tool.waiting' }>['
 
 const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
+  if (state.awaitingPrompt && (event.type !== 'run.status' || isTerminalStatus(event.to))) store.update({ awaitingPrompt: false });
   const startedAt = event.createdAt;
   const begin = (kind: PhaseKind, text: string): void => store.update({ phase: { kind, text, startedAt } });
   const withTools = (runningTools: readonly RunningTool[]): void => store.update({ runningTools, phase: toolsPhase(runningTools) });
@@ -566,18 +583,27 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
       return;
     case 'run.status':
       if (isTerminalStatus(event.to)) withTools([]);
-      else if (event.to === 'RUNNING') withTools(state.runningTools);
-      else if (event.to === 'QUEUED' && state.lastFailure !== undefined) store.update({ lastFailure: undefined, phase: { kind: 'retry', text: describeRetryWait(state.lastFailure), startedAt } });
-      else if (event.to === 'QUEUED') begin('queued', WAITING_FOR_MODEL);
+      else if (event.to === 'RUNNING') {
+        if (state.runningTools.length > 0 || state.phase?.kind !== 'queued') withTools(state.runningTools);
+      } else if (event.to === 'QUEUED' && state.lastFailure !== undefined) store.update({ lastFailure: undefined, phase: { kind: 'retry', text: describeRetryWait(state.lastFailure), startedAt } });
+      else if (event.to === 'QUEUED' && state.runningTools.length === 0) begin('queued', WAITING_FOR_MODEL);
       return;
     default:
       return;
   }
 };
 
-export const foldEvent = (store: TranscriptStore, event: PublicRunEvent): void => {
-  foldEntries(store, event);
-  foldPhase(store, event);
+export type FoldStep = (step: () => void) => void;
+
+export type Folding = { phase: FoldStep; entries: FoldStep };
+
+const inPlace: FoldStep = (step) => step();
+
+const IN_PLACE: Folding = { phase: inPlace, entries: inPlace };
+
+export const foldEvent = (store: TranscriptStore, event: PublicRunEvent, folding: Folding = IN_PLACE): void => {
+  folding.phase(() => foldPhase(store, event));
+  folding.entries(() => foldEntries(store, event));
 };
 
 export { isPrompt };
@@ -606,24 +632,27 @@ const userEntryOf = (event: Pick<PromptEvent, 'text' | 'peerSender'>): Extract<E
 const foldPrompt = (store: TranscriptStore, event: PromptEvent): void => {
   appendEntry(store, userEntryOf(event));
   appendAttachments(store, event);
+  if (store.state().awaitingPrompt) store.update({ awaitingPrompt: false });
 };
 
-export const foldLiveEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined): void => {
-  if (isPrompt(event, firstSeq)) foldPrompt(store, event);
-  else foldEvent(store, event);
+export const foldLiveEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, folding: Folding = IN_PLACE): void => {
+  if (isPrompt(event, firstSeq)) folding.entries(() => foldPrompt(store, event));
+  else foldEvent(store, event, folding);
 };
 
-export const foldReplayedEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, showShell: (record: UserShellRecord) => void): void => {
+export const foldReplayedEvent = (store: TranscriptStore, event: PublicRunEvent, firstSeq: number | undefined, showShell: (record: UserShellRecord) => void, folding: Folding = IN_PLACE): void => {
   if (!isPrompt(event, firstSeq)) {
-    foldEvent(store, event);
+    foldEvent(store, event, folding);
     return;
   }
-  for (const record of event.shell ?? []) showShell(record);
-  foldPrompt(store, event);
+  folding.entries(() => {
+    for (const record of event.shell ?? []) showShell(record);
+    foldPrompt(store, event);
+  });
 };
 
 export const runCreated = (store: TranscriptStore, runId: string, startedAt: number): void => {
-  store.update({ runId, runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt } });
+  store.update({ runId, runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt }, awaitingPrompt: true });
 };
 
 export const modelChosen = (store: TranscriptStore): void => {
@@ -631,7 +660,8 @@ export const modelChosen = (store: TranscriptStore): void => {
 };
 
 export const runLeft = (store: TranscriptStore): void => {
-  store.update({ phase: undefined, runningTools: [] });
+  closeAssistant(store);
+  store.update({ phase: undefined, runningTools: [], awaitingPrompt: false });
 };
 
 export const HELD_PANEL_LINE = 'Held: the run goes on with other work while this call waits for you.';
@@ -691,11 +721,14 @@ const foldSubagent = (store: TranscriptStore, event: PublicRunEvent): void => {
   }
 };
 
-export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, agent: string): void => {
+export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, agent: string, around: FoldStep = inPlace): void => {
   const child = asChildEvent(event, agent);
-  if (child === undefined) return;
-  foldEntries(store, child);
-  foldSubagent(store, event);
+  around(() => {
+    if (child === undefined) return;
+    if (child.type === 'tool.call') appendCall(store, child);
+    else foldEntries(store, child);
+    foldSubagent(store, event);
+  });
 };
 
 export type ModeCycleInput = ModeAvailability & { current: PermissionMode };

@@ -2421,6 +2421,32 @@
       ]
     },
     {
+      "module": "ScrollbackLiveRegion",
+      "abstractions": [
+        "a row is a slot 1..R with no text: what is modelled is its state (none, open, block = final for the renderer but inside an open fence, final) and its status in the terminal's history (no, cur, stale = printed before a width change, dup = printed twice); the renderer's notion of final (tables, paragraphs: packages/cli/src/tui/screen/row-cache.ts (answerOf, parsedRows)) is taken as given",
+        "the slots are answers and earlier settled entries in conversation order; an entry starts at a slot with head (the first row of each answer), and ans is the first slot of the open answer, which is always the last entry; a running tool, a thought or a plan that is not final counts as an open row, except the one earlier entry P below",
+        "P is one entry of one row that is not settled (a plan, packages/cli/src/tui/transcript.ts (PLAN_KEY), packages/cli/src/tui/screen/store.ts (settled), or a running tool): it appears at most once per behaviour, before the answer that streams after it (ppos, the slot it sits before), and settles at any time with no fairness; the feed's order is exact: slots before ppos come before P, slots at or after ppos may be handed while P is open (S6), and once P is settled it is handed next unless an entry is partly handed (Partly), after which it comes first (S2.7)",
+        "an entry is partly handed (Partly) when the last handed row and the next row belong to the same entry, or when the open answer has rows in the history",
+        "the update handover is the step Handover: the record keeps one count of entries printed as an unbroken run, packages/cli/src/handover/record.ts (printed), packages/cli/src/tui/screen/history-feed.ts (handed); the step sets the feed to the position that count expresses (behind P when P is not handed and slots after it are, the start of a partly handed entry, otherwise where it is); its quiet condition has two parts, not while Partly and not while P is behind",
+        "the regions other than the live rows (input box, footer, waiting row, menu) are one row (OtherRows = 1); the redrawn region is at most h - 1 rows (the cursor's line stays below it), the live rows get h - 1 - OtherRows, a height with no live row left is too small (the notice only), and when the live rows do not fit only their number is modelled, not which rows are shown",
+        "the feed hands one row per step instead of chunks of SWITCH_CHUNK_ROWS rows, which gives the most interleavings",
+        "the settings screen holding the alternate screen is alt; a terminal lent to a program and a stopped product are one flag, lent",
+        "the width is not a number: WidthChange stands for every event after which the printed rows are no longer the conversation's rows at the terminal's width: a width change (a change and a change back is a change), and the rows of a partly handed entry computed anew from its start after a display setting that changes rows (S2.8); a reference definition completing later (S2.4) is not such an event and is not modelled; WidthChange marks every printed row stale; the wait of SCROLLBACK_REPRINT_WAIT_MS is two ticks",
+        "any change of the terminal's size, width or height in either direction, has the effect of WidthChange (S5.1 to S5.4, and S5.5 while the normal screen is not the product's): SetHeight changes h and marks every printed row stale and starts or keeps the wait by the same rule",
+        "the reprint is StartReprint, which clears the screen and history and puts the feed back to the first row, packages/cli/src/tui/app.tsx (renewHistory); the feed then hands the rows again by its steps Hand and HandP",
+        "a withdrawal empties every slot of the answer, handed or not, and puts the feed back before it, as packages/cli/src/tui/transcript.ts (withdraw) leaves the answer with no rows; when rows of it were handed, those slots are marked stale (the history holds rows that are not the conversation's) and the wait is started or kept by the rule of WidthChange (S2.6), so the reprint prints the conversation without them; with no row of it handed it changes nothing in the history",
+        "the state space is bounded by the constants of its configurations; the row ScrollbackLiveRegion sets R = 2, Heights = {2, 3}; the row ScrollbackLiveRegion.deep sets R = 4, Heights = {2, 3, 4}; the rows ScrollbackLiveRegion.live, .uncapped, .unheld, .away, .restartWait, .handInWait, .splitEntry, .heightNoWait, .withdrawNoWait, .handoverEntry and .handoverPlan set R = 3, Heights = {2, 3, 4}; every row sets Capped, HoldBlock, GuardAway, KeepWait, GuardWait, GuardEntry, WaitOnHeight, WaitOnWithdraw, GuardHandoverEntry and GuardHandoverPlan to TRUE except the one switch its mutant sets to FALSE"
+      ],
+      "notProved": [
+        "the order across entries beyond P: more than one earlier entry that is not settled, and entries of more than one row other than answers, packages/cli/src/tui/screen/history-feed.ts (above)",
+        "the size of a chunk, the real duration of the wait, and the bytes that clear the screen and the history",
+        "the link reference definition that completes after rows that use it were handed (S2.4), the open thought's window, a running tool's five-row tail, the start screen held at launch, what the next process does after a handover beyond the feed's position, and fullscreen mode",
+        "how the renderer and the terminal behave at a region of h - 1 rows and how a terminal moves rows when its size changes: taken from the measurements and the design, not modelled",
+        "behaviour beyond the constants of its configurations",
+        "that the code, packages/cli/src/tui/screen/history-feed.ts (createHistoryFeed), follows the model: no tie test refers to the module"
+      ]
+    },
+    {
       "module": "SettingsScreen",
       "abstractions": [
         "the setting being changed is one value of three kinds: Plain steps to its next value with no question, Confirm is reached only after the No/Yes question, and Unusable is a current value the screen cannot keep (a Sandbox kind that cannot be used here), from which a step goes to a usable one; the other rows, the order of the values and the values themselves are not modelled",
@@ -8571,6 +8597,221 @@
       "budgetCpuSeconds": 22,
       "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.10 at start)",
       "identity": "64500b996d76a6ffb4636b16a83ebba51cf824fbd8f3a46bbc2d39259343aa39"
+    },
+    {
+      "config": "ScrollbackLiveRegion",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 12408,
+      "measuredSeconds": 1.82,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 5.69,
+      "budgetCpuSeconds": 15,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.99 at start)",
+      "identity": "3a89c83d394b01f4a25aac486c6ddb42eb0f8a2bcdc4c97eab0ce0bfcf1bf7fc"
+    },
+    {
+      "config": "ScrollbackLiveRegion.live",
+      "role": "check",
+      "expect": "holds",
+      "args": [
+        "-lncheck",
+        "final"
+      ],
+      "tier": "deep",
+      "distinctStates": 94812,
+      "measuredSeconds": 15.87,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 68.61,
+      "budgetCpuSeconds": 141,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.66 at start)",
+      "identity": "4c60e0ee1353de8458e174edf2c150557707a2825acad79f2d9501e02aa79404"
+    },
+    {
+      "config": "ScrollbackLiveRegion.deep",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 379900,
+      "measuredSeconds": 5.23,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 22.66,
+      "budgetCpuSeconds": 49,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.86 at start)",
+      "identity": "b18523bc782545ca51769fcb5641339f187887d8bc71215439188c835aad4e8d"
+    },
+    {
+      "config": "ScrollbackLiveRegion.uncapped",
+      "role": "evidence",
+      "expect": {
+        "violates": "RegionFits",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 85,
+      "measuredSeconds": 1.31,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.2,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.53 at start)",
+      "identity": "e0b6aefc071e92cd13ba5b63bbaad4aa7b20c215623999dc23b6303b798a9161"
+    },
+    {
+      "config": "ScrollbackLiveRegion.unheld",
+      "role": "evidence",
+      "expect": {
+        "violates": "HandedFinal",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 326,
+      "measuredSeconds": 1.34,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.35,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.81 at start)",
+      "identity": "0facdc4336939d980056fdd91043aaafac1683519068f544d310ad20908e8274"
+    },
+    {
+      "config": "ScrollbackLiveRegion.away",
+      "role": "evidence",
+      "expect": {
+        "violates": "NothingWhileAway",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 326,
+      "measuredSeconds": 1.25,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.26,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.42 at start)",
+      "identity": "93824e29d880a16049dffe6fccbf29687a36e8f67a4435dfbb42acb6205a9941"
+    },
+    {
+      "config": "ScrollbackLiveRegion.restartWait",
+      "role": "evidence",
+      "expect": {
+        "violates": "WaitBounded",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 94540,
+      "measuredSeconds": 4.49,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 12.16,
+      "budgetCpuSeconds": 28,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.47 at start)",
+      "identity": "e014125bd7109a1f894775c56dbcadee0e5b63230097ec85c96860d873f94f04"
+    },
+    {
+      "config": "ScrollbackLiveRegion.handInWait",
+      "role": "evidence",
+      "expect": {
+        "violates": "NothingWrittenInWait",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 320,
+      "measuredSeconds": 1.32,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.36,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.12 at start)",
+      "identity": "9933bd10ad798eccca1681432afd89ed9a46b2ed512cc481b618e5092d8bd9cc"
+    },
+    {
+      "config": "ScrollbackLiveRegion.splitEntry",
+      "role": "evidence",
+      "expect": {
+        "violates": "EntryNotSplit",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 2989,
+      "measuredSeconds": 1.42,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 3.1,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.63 at start)",
+      "identity": "808265bd9bb6d49c54216a67cb7d0504a7d2e843792688fbd9be8a5f509cb4ed"
+    },
+    {
+      "config": "ScrollbackLiveRegion.heightNoWait",
+      "role": "evidence",
+      "expect": {
+        "violates": "ReprintComplete",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 305,
+      "measuredSeconds": 1.33,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.35,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.26 at start)",
+      "identity": "0c6111d38283961c972f94916a632ef29c34224266b180757a18f8e64fb14b72"
+    },
+    {
+      "config": "ScrollbackLiveRegion.withdrawNoWait",
+      "role": "evidence",
+      "expect": {
+        "violates": "ReprintComplete",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 306,
+      "measuredSeconds": 1.31,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.29,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.61 at start)",
+      "identity": "3c922f241989852fdabf06dbc62e047b63ef0ff6dfa476934e3698a8ecf83b1d"
+    },
+    {
+      "config": "ScrollbackLiveRegion.handoverEntry",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoDup",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 842,
+      "measuredSeconds": 1.34,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.46,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.32 at start)",
+      "identity": "333b4e8be498438565b7ba26b7ff9adb36fa972202d42ba29429a2f080561ed1"
+    },
+    {
+      "config": "ScrollbackLiveRegion.handoverPlan",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoDup",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 2632,
+      "measuredSeconds": 1.42,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 3.11,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.89 at start)",
+      "identity": "940486151d837a9a10d30845968ee05d3c6b83deda5f98c571cf184f92ce8d95"
     },
     {
       "config": "SettingsScreen",

@@ -18,6 +18,8 @@ const dimRow = (text: string, width: number): Row[] => wrapText(text, width, { t
 
 export type ThoughtWrap = { readonly width: number; readonly window: number; readonly characters: number; readonly wrapped: number; readonly kept: readonly Row[]; readonly rows: Row[] };
 
+export const earlierLinesRows = (count: number, width: number): Row[] => dimRow(earlierLinesText(count), width);
+
 const lastOf = (rows: readonly Row[], count: number): Row[] => rows.slice(Math.max(0, rows.length - count));
 
 const endedLines = (text: string, from: number, end: number): string => {
@@ -35,7 +37,7 @@ export const openThoughtRows = (entry: ThoughtEntry, width: number, before: Thou
   const open = textRows(entry.text.slice(characters), width);
   const shown = lastOf([...kept, ...open], entry.window);
   const cut = wrapped + open.length - shown.length;
-  return { width, window: entry.window, characters, wrapped, kept, rows: [...dimRow(THINKING_HEADER, width), ...(cut === 0 ? [] : dimRow(earlierLinesText(cut), width)), ...shown] };
+  return { width, window: entry.window, characters, wrapped, kept, rows: [...dimRow(THINKING_HEADER, width), ...(cut === 0 ? [] : earlierLinesRows(cut, width)), ...shown] };
 };
 
 export const thoughtRows = (entry: ThoughtEntry, width: number): Row[] => {

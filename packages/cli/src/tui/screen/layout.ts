@@ -41,6 +41,16 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   return { header, viewport: VIEWPORT_ROWS + left, menu, waiting, lines, input: reservedInput + inputExtra, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
+export const cutLive = (total: number, budget: number, markerRows: number): { first: number; earlier: number } => {
+  if (total <= budget) return { first: 0, earlier: 0 };
+  const listRows = budget - markerRows;
+  if (listRows >= 1) return { first: total - listRows, earlier: total - listRows };
+  return { first: total - budget, earlier: 0 };
+};
+
+
+export const scrollbackRows = (rows: number, requests: RowRequests, panelRows: number | undefined): RowAllocation => allocate(rows - 1, { ...requests, panel: panelRows ?? requests.panel });
+
 export const drawnTranscriptRows = (viewport: number, held: number): number => Math.max(VIEWPORT_ROWS, Math.min(viewport, held));
 
 export type RowsAboveInput = Pick<RowAllocation, 'header' | 'viewport' | 'menu' | 'waiting' | 'lines'>;

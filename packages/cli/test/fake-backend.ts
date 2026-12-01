@@ -69,7 +69,9 @@ export const runView = (overrides: Partial<RunView> = {}): RunView => ({
   ...overrides,
 });
 
-export type FakeConversationRun = { id: string; status?: RunStatus; frames: readonly RunEventFrame[] };
+export type FakeReplayedChild = { afterFrames: number; agent: string; runId: string; model: string; frames: readonly RunEventFrame[] };
+
+export type FakeConversationRun = { id: string; status?: RunStatus; frames: readonly RunEventFrame[]; children?: readonly FakeReplayedChild[] };
 
 export type FakeConversation = { session: Partial<SessionView> & { id: string }; firstPrompt: string; runs: readonly FakeConversationRun[] };
 
@@ -728,7 +730,20 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       const prompt = startedPrompt;
       startedPrompt = undefined;
       if (prompt !== undefined) followHandlers.onEvent(promptFrame(runId, session.id, prompt));
-      if (kept !== undefined) for (const frame of kept.run.frames) followHandlers.onEvent(frame);
+      if (kept !== undefined) {
+        const replayChildren = (afterFrames: number): void => {
+          for (const child of kept.run.children ?? []) {
+            if (child.afterFrames !== afterFrames) continue;
+            followHandlers.onChildStarted(child.agent, child.runId, 0, child.model, undefined);
+            for (const frame of child.frames) followHandlers.onChildEvent(frame, child.agent);
+          }
+        };
+        replayChildren(0);
+        kept.run.frames.forEach((frame, index) => {
+          followHandlers.onEvent(frame);
+          replayChildren(index + 1);
+        });
+      }
       if (extFrames !== undefined) for (const frame of extFrames) followHandlers.onEvent(frame);
       if (kept !== undefined && isTerminalStatus(kept.view.status)) return Promise.resolve(kept.view);
       if (extRun !== undefined && isTerminalStatus(extRun.status)) return Promise.resolve(extRun);

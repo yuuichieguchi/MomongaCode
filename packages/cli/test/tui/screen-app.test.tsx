@@ -429,11 +429,15 @@ describe('the two screen modes', () => {
     await untilFrame(app, 'streaming');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: ' answer' }));
     await untilFrame(app, 'streaming answer');
+    const beforeEnd = app.frames.length;
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
-    const idle = await untilFrame(app, IDLE);
-    expect(countOf(idle, '> go')).toBe(1);
-    await untilFrame(app, (shown) => countOf(shown, 'streaming answer') === 1 && countOf(shown, 'streaming') === 1);
+    await untilFrame(app, IDLE);
+    const wholeLines = (frames: readonly string[], line: string): number => frames.flatMap((shown) => linesOf(shown)).filter((shown) => shown.trimEnd() === line).length;
+    expect(wholeLines(app.frames, '> go')).toBe(1);
+    await untilFrame(app, () => wholeLines(app.frames.slice(beforeEnd), 'streaming answer') === 1);
+    expect(wholeLines(app.frames.slice(beforeEnd), 'streaming answer')).toBe(1);
+    expect(wholeLines(app.frames.slice(beforeEnd), 'streaming')).toBe(0);
     expect(linesOf(app.lastFrame()).at(-1)).toContain('mode: manual');
     app.unmount();
   });

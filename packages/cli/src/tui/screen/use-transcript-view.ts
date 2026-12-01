@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useReducer, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
 import type { ActionId, KeyTable } from '../keys/table.ts';
 import type { KeyEvent, MouseEvent, TerminalEvent } from '../terminal/events.ts';
 import { copyMessage } from './clipboard.ts';
@@ -46,6 +46,8 @@ export type TranscriptViewHost = {
   a11y: A11y;
   bannerFigure?: boolean;
   timers: ScreenTimers;
+  partlyHanded(): number | undefined;
+  reprintGeneration?: number;
 };
 
 export type TranscriptHover = { readonly row: number; readonly range: readonly [number, number] | undefined };
@@ -64,10 +66,20 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const { timers } = host;
   const cache = useMemo(
-    () => createRowCache(rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, ...(bannerFigure === undefined ? {} : { bannerFigure }) }), { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw }),
-    [keys, screenReader, reducedMotion, bannerFigure, timers, store],
+    () =>
+      createRowCache(
+        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, ...(bannerFigure === undefined ? {} : { bannerFigure }) }),
+        { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw },
+        { keepsFinalRows: () => terminal.state().screen === 'scrollback' },
+      ),
+    [keys, screenReader, reducedMotion, bannerFigure, timers, store, terminal],
   );
   useEffect(() => () => cache.close(), [cache]);
+  const lastReprint = useRef(host.reprintGeneration);
+  if (lastReprint.current !== host.reprintGeneration) {
+    lastReprint.current = host.reprintGeneration;
+    cache.invalidateDeferredReferences();
+  }
   const [held] = useState<Held>(() => ({ store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, toast: undefined, drag: undefined }));
   if (held.store !== store || held.epoch !== store.epoch()) Object.assign(held, { store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, drag: undefined });
   const [clicks] = useState(() => createClickCounter(host.now));
@@ -77,7 +89,8 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
 
   useEffect(() => {
     const open = store.open();
-    cache.retain(store, window.firstIndex, window.lastIndex, height, open === undefined ? undefined : store.byKey(open)?.id);
+    const handing = host.partlyHanded();
+    cache.retain(store, window.firstIndex, window.lastIndex, height, open === undefined ? undefined : store.byKey(open)?.id, handing === undefined ? undefined : store.at(handing).id);
   });
 
   const change = (patch: Partial<Held>): void => {

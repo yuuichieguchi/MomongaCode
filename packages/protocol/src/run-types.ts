@@ -117,6 +117,7 @@ export const PROMPT_TEXT_MAX_CHARS = 1_000_000;
 export const COMPACT_PIN_KEY = 'compact';
 export const NOTHING_TO_COMPACT_CODE = 'nothing_to_compact';
 export const NOTHING_TO_COMPACT_MESSAGE = 'Nothing to compact.';
+export const NO_CHECK_DECLARED_CODE = 'no_check_declared';
 
 export const TOOL_RESULT_PAGE_BYTES = 64 * 1024;
 

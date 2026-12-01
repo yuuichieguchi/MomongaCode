@@ -99,7 +99,11 @@ const expectPhasesSeen = (frames: readonly string[]): void => {
   expect(headers.some((header) => header.effort !== undefined)).toBe(true);
 };
 
-const runToEffort = async (screen: FakeScreenSize, tui: Partial<ResolvedTuiSettings> = {}): Promise<string[]> => {
+type RunToEffort = { frames: string[]; effortGivenAt: number };
+
+const runToEffort = async (screen: FakeScreenSize, tui: Partial<ResolvedTuiSettings> = {}): Promise<string[]> => (await runToEffortMarked(screen, tui)).frames;
+
+const runToEffortMarked = async (screen: FakeScreenSize, tui: Partial<ResolvedTuiSettings> = {}): Promise<RunToEffort> => {
   const capabilities = Promise.withResolvers<void>();
   const { app, bootEntered, releaseBoot } = launch({ reasoning: DECLARED, probing: [SCRIPTED_MODEL], modelPending: capabilities.promise }, screen, tui);
   await bootEntered;
@@ -107,11 +111,28 @@ const runToEffort = async (screen: FakeScreenSize, tui: Partial<ResolvedTuiSetti
   releaseBoot();
   const ready = await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes('mode: manual'));
   expect(ready).not.toContain('effort:');
+  const effortGivenAt = app.frames.length;
   capabilities.resolve();
   await untilFrame(app, EFFORT);
   const frames = [...app.frames];
   app.unmount();
-  return frames;
+  return { frames, effortGivenAt };
+};
+
+const expectPrintedOnceFromRelease = ({ frames, effortGivenAt }: RunToEffort): void => {
+  const firstWithout = frames.findIndex((frame) => headerOf(frame) === undefined);
+  expect(firstWithout).toBeGreaterThanOrEqual(effortGivenAt);
+  const live = frames.slice(0, firstWithout);
+  const liveHeaders = headersOf(live);
+  expect([liveHeaders.some((header) => header.model === undefined), liveHeaders.some((header) => header.model !== undefined && header.effort === undefined)]).toEqual([true, true]);
+  expectFixedRows(live, { effort: false });
+  const printed = frames.slice(firstWithout).flatMap((frame) => {
+    const header = headerOf(frame);
+    return header === undefined ? [] : [header];
+  });
+  expect(printed).toHaveLength(1);
+  const [once] = printed;
+  expect(once === undefined ? undefined : [once.model, once.effort, once.folder].map((row) => (row ?? -1) - once.version)).toEqual([1, 2, 3]);
 };
 
 describe('the four text rows of the start screen keep their places from the first frame to the effort line', () => {
@@ -119,11 +140,14 @@ describe('the four text rows of the start screen keep their places from the firs
     ['fullscreen', { ...TALL, screen: 'fullscreen' }, {}],
     ['scrollback', { ...TALL, screen: 'scrollback' }, {}],
     ['a narrow width without the figure', { ...NARROW, screen: 'fullscreen' }, {}],
-    ['screen-reader mode', { ...TALL, screen: 'scrollback' }, { screenReader: true, screen: 'scrollback' }],
   ] as const)('in %s the version, model, effort and folder rows never move', async (_name, screen, tui) => {
     const frames = await runToEffort(screen, tui);
     expectPhasesSeen(frames);
     expectFixedRows(frames);
+  });
+
+  it('in screen-reader mode the version, model and folder rows never move while the start screen is drawn, it leaves the frame only once the effort is known, and it is printed once with the four rows in order', async () => {
+    expectPrintedOnceFromRelease(await runToEffortMarked({ ...TALL, screen: 'scrollback' }, { screenReader: true, screen: 'scrollback' }));
   });
 
   it('pin: at the narrow width no frame draws the figure', async () => {

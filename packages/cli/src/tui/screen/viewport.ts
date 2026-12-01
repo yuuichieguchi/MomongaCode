@@ -19,18 +19,22 @@ export type ViewSource = {
   indexOfId(id: number): number | undefined;
   rowsOf(entry: StoreEntry): readonly Row[];
   parsed(entry: StoreEntry): boolean;
+  finalRows(entry: StoreEntry): number;
+  parseOf(entry: StoreEntry): object | undefined;
 };
 
 export type ViewportMove = { kind: 'rows'; rows: number } | { kind: 'top' } | { kind: 'bottom' };
 
 export const FOLLOWING: Position = { anchor: undefined, following: true };
 
-export const sourceOf = (store: Pick<TranscriptStore, 'count' | 'at' | 'indexOfId'>, cache: RowCache, width: number): ViewSource => ({
+export const sourceOf = (store: Pick<TranscriptStore, 'count' | 'at' | 'indexOfId' | 'startHeld'>, cache: RowCache, width: number): ViewSource => ({
   count: store.count,
   at: store.at,
   indexOfId: store.indexOfId,
   rowsOf: (entry) => cache.rowsOf(entry, width),
   parsed: (entry) => cache.parsed(entry, width),
+  finalRows: (entry) => (store.startHeld() ? 0 : cache.finalRows(entry, width)),
+  parseOf: (entry) => cache.parseOf(entry, width),
 });
 
 type Cursor = { index: number; row: number };

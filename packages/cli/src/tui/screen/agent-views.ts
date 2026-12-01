@@ -3,7 +3,7 @@ import { effortLine, effortValue, modelWithEffort } from '../effort.ts';
 import type { ShownEffort } from '../effort.ts';
 import { describeRunEnd } from '../../run/headless.ts';
 import type { ChildEnd } from '../../run/follow.ts';
-import { appendEntry, foldLiveEvent } from '../transcript.ts';
+import { appendEntry, closeAssistant, foldLiveEvent } from '../transcript.ts';
 import type { Entry } from '../transcript.ts';
 import { fit } from './footer.tsx';
 import { createTranscriptStore } from './store.ts';
@@ -100,6 +100,7 @@ export const createAgentViews = (): AgentViews => {
       const view = viewOf(runId);
       caughtUp(view);
       view.end = end;
+      closeAssistant(view.store);
       if (shownRunId === runId) appendEntry(view.store, endEntryOf(end));
       else drop(view);
       tell();

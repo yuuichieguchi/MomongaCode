@@ -11,6 +11,7 @@ export type TranscriptState = {
   runId: string | undefined;
   runStatus: RunStatus | undefined;
   phase: RunPhase | undefined;
+  awaitingPrompt: boolean;
   runningTools: readonly RunningTool[];
   openThought: string | undefined;
   newestThought: string | undefined;
@@ -39,6 +40,7 @@ export const initialState: Omit<TranscriptState, 'callInputs'> = {
   runId: undefined,
   runStatus: undefined,
   phase: undefined,
+  awaitingPrompt: false,
   runningTools: [],
   openThought: undefined,
   newestThought: undefined,
@@ -78,6 +80,7 @@ export type TranscriptStore = {
   state(): TranscriptState;
   update(patch: Partial<TranscriptState>): void;
   settledAt(index: number): boolean;
+  startHeld(): boolean;
   version(): number;
   epoch(): number;
   subscribe(listener: StoreListener): () => void;
@@ -138,7 +141,9 @@ export const createTranscriptStore = (): TranscriptStore => {
     return entry.kind === 'banner' ? index < list.length - 1 : settled(entry);
   };
 
-  const settledAt = (index: number): boolean => settledIn(entries, holdingStarts > 0, at(index), index);
+  const startHeld = (): boolean => holdingStarts > 0;
+
+  const settledAt = (index: number): boolean => settledIn(entries, startHeld(), at(index), index);
 
   const changeAt = (position: number, change: (entry: Entry) => Entry): void => {
     const before = at(position);
@@ -191,6 +196,7 @@ export const createTranscriptStore = (): TranscriptStore => {
       tell(undefined, storeVersion + 1);
     },
     settledAt: (index) => settledAt(index),
+    startHeld,
     version: () => storeVersion,
     epoch: () => epoch,
     subscribe: (listener) => {
@@ -210,7 +216,7 @@ export const createTranscriptStore = (): TranscriptStore => {
       tell(undefined, storeVersion + 1);
     },
     hold: () => {
-      held = { entries: [...entries], positions: new Map(positions), firstId, state, openKey, version: storeVersion, epoch, startHeld: holdingStarts > 0 };
+      held = { entries: [...entries], positions: new Map(positions), firstId, state, openKey, version: storeVersion, epoch, startHeld: startHeld() };
     },
     release: () => {
       if (held === undefined) return;
@@ -239,6 +245,7 @@ export const createTranscriptStore = (): TranscriptStore => {
     open: () => (held === undefined ? openKey : held.openKey),
     state: () => held?.state ?? state,
     settledAt: (index) => (held === undefined ? settledAt(index) : settledIn(held.entries, held.startHeld, heldAt(held, index), index)),
+    startHeld: () => held?.startHeld ?? startHeld(),
     version: () => held?.version ?? storeVersion,
     epoch: () => held?.epoch ?? epoch,
     subscribe: (listener) =>

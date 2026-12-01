@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ABANDON_KILL_GRACE_MS, newCallId, reapMarkedProcesses } from '@momonga/foundation';
-import { VERIFICATION_FEEDBACK_PREFIX, conditionOwed, failureBeforeRound, openRoundOf } from '@momonga/protocol';
+import { NO_CHECK_DECLARED_CODE, VERIFICATION_FEEDBACK_PREFIX, conditionOwed, failureBeforeRound, openRoundOf } from '@momonga/protocol';
 import type { ConditionResult, PinnedCondition, RunEventPayload, VerificationOutcome } from '@momonga/protocol';
 import { EarlierAttemptNotStoppedError, runSandboxedCommand, verificationMarkerName } from '@momonga/tools';
 import type { SandboxedCommandResult } from '@momonga/tools';
@@ -149,7 +149,7 @@ const runHeldCheck = async (
   return checked;
 };
 
-export const NO_CHECK_DECLARED_CODE = 'no_check_declared';
+export { NO_CHECK_DECLARED_CODE };
 
 const NO_CHECK_DECLARED_NOTICE =
   'The run changed the workspace and no check is declared for this folder, so the run is unverified and nothing is learned from it. To declare one, accept the check the terminal UI proposes when it starts in this folder, or set verification.commands in the settings.';

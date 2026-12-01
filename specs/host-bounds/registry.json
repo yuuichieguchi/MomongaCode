@@ -24,7 +24,7 @@
     {"name":"KEEPER_BUILD_BOUND_MS","file":"packages/cli/src/node-ports.ts","kind":"P","owner":"cli","row":"cli.md"},
     {"name":"LARGEST_HOST_TIMER_SECONDS","file":"packages/cli/src/program.ts","kind":"P","owner":"cli","row":"gateway-config.md"},
     {"name":"TAIL_WAG_MS","file":"packages/cli/src/tui/figure.ts","kind":"C","owner":"cli","row":"cli.md"},
-    {"name":"NEXT_TURN_MS","file":"packages/cli/src/tui/screen/history-view.tsx","kind":"C","owner":"cli","row":"cli.md"},
+    {"name":"SCROLLBACK_REPRINT_WAIT_MS","file":"packages/cli/src/tui/screen/constants.ts","kind":"C","owner":"cli","row":"cli.md"},
     {"name":"HIGHLIGHT_MAX_BYTES","file":"packages/cli/src/tui/screen/markdown.ts","kind":"stated","owner":"cli","row":"cli.md"},
     {"name":"NOTIFY_DELAY_MS","file":"packages/cli/src/tui/screen/notify.ts","kind":"C","owner":"cli","row":"cli.md"},
     {"name":"NEGOTIATION_DRAIN_MS","file":"packages/cli/src/tui/terminal/constants.ts","kind":"P","owner":"cli","row":"cli.md"},

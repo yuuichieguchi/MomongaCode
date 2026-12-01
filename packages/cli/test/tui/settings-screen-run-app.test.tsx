@@ -8,6 +8,7 @@ import { pollUntil } from '@momonga/testkit';
 import { createTerminalScreen } from '@momonga/testkit/terminal-screen';
 import type { TerminalScreen } from '@momonga/testkit/terminal-screen';
 import { KEPT_DRAFT_LABEL } from '../../src/tui/screen/input-box.tsx';
+import { CLEAR_SCREEN_AND_HISTORY } from '../../src/tui/screen/constants.ts';
 import type { TuiMovePort, TuiSurface } from '../../src/tui/handover.ts';
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { startOnModedTerminal } from './terminal-app.tsx';
@@ -1051,7 +1052,7 @@ describe('a resize of the terminal while /config is open (case 43, R1.1)', () =>
     const leaves = indexesOf(bytes, ALT_LEAVE, 0);
     expect(enters.filter((at) => at < from).length).toBe(1);
     const outside = leaves.filter((leaveAt) => leaveAt >= from).map((leaveAt) => bytes.slice(leaveAt, enters.find((at) => at > leaveAt) ?? bytes.length));
-    expect(outside.flatMap((part) => [TITLE_ROW, SETTINGS_ROW, LIST_HINT, 'Search settings', HOME_CURSOR].filter((text) => part.includes(text)))).toEqual([]);
+    expect(outside.flatMap((part) => [TITLE_ROW, SETTINGS_ROW, LIST_HINT, 'Search settings', HOME_CURSOR].filter((text) => part.replaceAll(CLEAR_SCREEN_AND_HISTORY, '').includes(text)))).toEqual([]);
   };
 
   const sequences: readonly { readonly name: string; readonly sizes: readonly Size[] }[] = [

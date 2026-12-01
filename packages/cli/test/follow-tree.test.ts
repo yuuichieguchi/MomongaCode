@@ -268,4 +268,26 @@ describe('followRun delivers the run events that back the waiting row (design-sc
     expect(own.slice(1)).toEqual(waits('parent', 2).map((frame) => frame.data));
     expect(children).toEqual(waits('child', 1).map((frame) => frame.data));
   });
+
+  it('delivers all events of a completed child run before the parent tool.completed event when replaying', async () => {
+    const completed = (runId: string, id: number): RunEventFrame =>
+      frameOf(runId, id, { type: 'tool.completed', callId: 'call-child', status: 'completed', output: 'done' });
+    const childTool = frameOf('child', 1, { type: 'tool.call', callId: 'tc1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: ls', rawInput: {} });
+    const childDone = frameOf('child', 2, { type: 'tool.completed', callId: 'tc1', status: 'completed', output: 'ok' });
+    const { client } = clientOf({
+      parent: [waiting('parent', 1, 'child', 'reviewer'), completed('parent', 2), text('parent', 3)],
+      child: [childTool, childDone],
+    });
+    const order: string[] = [];
+
+    await followRun(
+      optionsOf(client, {
+        onEvent: (frame) => order.push(`parent:${frame.data.type}`),
+        onChildEvent: (frame) => order.push(`child:${frame.data.type}`),
+      }),
+    );
+
+    expect(order.indexOf('child:tool.completed')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('child:tool.completed')).toBeLessThan(order.indexOf('parent:tool.completed'));
+  });
 });

@@ -1,10 +1,10 @@
 import { askTrustItems } from './project-items.ts';
 import { askProjectCheck } from './project-check.ts';
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, Measuring, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { RunView, SessionView } from '../client/views.ts';
 import { describeAttachment, pastedImagePaths } from '../images.ts';
@@ -51,7 +51,7 @@ import type { KeyBindings } from './keys/store.ts';
 import { chordPressOf, DEFAULT_KEY_TABLE, newlineKeyHint } from './keys/table.ts';
 import type { ActionId, KeyContext, KeySpec, KeyTable } from './keys/table.ts';
 import { a11yOf, applyA11y, NOTHING_ASKED, statusLine, statusLines } from './screen/a11y.ts';
-import type { AskedA11y, StatusFacts, StoredA11y } from './screen/a11y.ts';
+import type { AskedA11y, StatusFacts } from './screen/a11y.ts';
 import { AtList, AttachmentLines, heldAttachments } from './screen/attachments.tsx';
 import type { Attachment } from './screen/attachments.tsx';
 import { contextPercentOf, Footer, newlineHintText, planRowFits, suggestionHintText } from './screen/footer.tsx';
@@ -59,7 +59,7 @@ import type { FooterModel } from './screen/footer.tsx';
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 import { formatTokens } from '../format-tokens.ts';
-import { HistoryView } from './screen/history-view.tsx';
+import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
 import { CHAT_MARK, InputBox, ghostCells, inputContentRows, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, textColumns } from './screen/input-box.tsx';
 import { applyEarlyInput } from './screen/early-input.ts';
@@ -67,7 +67,7 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, naturalRows, panelRowsCap, regionAt } from './screen/layout.ts';
+import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
@@ -84,17 +84,19 @@ import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx'
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
 import { useSettingsScreen } from './settings/use-settings-screen.tsx';
 import type { KeptInput } from './settings/use-settings-screen.tsx';
-import { toolViewShown, useToolView, useToolViewOpening } from './screen/tool-view.ts';
+import { toolViewShown, toolViewWindow, useToolView, useToolViewOpening } from './screen/tool-view.ts';
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
 import type { ScreenTimers } from './screen/timers.ts';
+import { createWaitStore, waitFactsOf } from './screen/waits.ts';
+import type { Phase, WaitState } from './screen/waits.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
 import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
 import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
 import { extractSelection } from './screen/selection.ts';
-import { COPY_MAX_BYTES } from './screen/constants.ts';
+import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
 
 const READING_CLIPBOARD = 'reading the clipboard';
@@ -107,8 +109,8 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, appearanceOf, applyAppearance, applyTheme } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, blockingPrompt, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, shownRunPhase, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
-import type { Entry } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
 import type { HandoverAttachment, HandoverInput, HandoverNote } from '../handover/record.ts';
@@ -206,6 +208,10 @@ const sizeChanged = (now: Size, painted: Size | undefined): boolean => painted =
 const paintDue = (shown: boolean, screen: ScreenMode, size: Size, altScreenHeld: boolean, painted: Size | undefined): boolean =>
   (screen === 'scrollback' && shown) !== altScreenHeld || (shown && sizeChanged(size, painted));
 
+const reprintDue = (screen: ScreenMode, size: Size, printed: Size | undefined, outdated: () => boolean): boolean => screen === 'scrollback' && (sizeChanged(size, printed) || outdated());
+
+type ReprintWait = 'none' | 'waiting' | 'over';
+
 export const exitHint = (key: string): string => `Press ${key} again to exit`;
 
 type ExitAction = Extract<ActionId, 'prompt.interrupt' | 'prompt.exit'>;
@@ -220,7 +226,6 @@ type ShownSuggestion = { readonly text: string; readonly generation: number; rea
 
 const RUN_ENDS: Readonly<Partial<Record<RunView['status'], SuggestionRunEnd>>> = { COMPLETED: 'completed', FAILED: 'failed', CANCELLED: 'cancelled', STOPPED: 'stopped' };
 
-type Phase = { kind: 'starting' } | { kind: 'trust'; path: string } | { kind: 'welcome' } | { kind: 'unconnected' } | { kind: 'ready' };
 
 const NO_MODEL_NOTE = messageOf('noModelConnected', 'tui');
 const RESUBMIT_NOTICE = 'Signed in again. Retrying your last prompt.';
@@ -254,8 +259,44 @@ export function App(props: AppProps) {
   const [notify, setNotify] = useState<NotifyMode>(tuiSettings.initial.notify);
   const [copyOnSelect, setCopyOnSelect] = useState<boolean>(props.copyOnSelect ?? tuiSettings.initial.copyOnSelect);
   applyTheme(previewedTheme ?? theme);
-  const [storedA11y, setStoredA11y] = useState<StoredA11y>({ screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion });
-  const a11y = a11yOf(storedA11y, props.a11y ?? NOTHING_ASKED);
+  const askedA11y = props.a11y ?? NOTHING_ASKED;
+  const [waits] = useState(() =>
+    createWaitStore(
+      {
+        openedAt: props.now(),
+        phase: { kind: 'starting' },
+        reconnectingSince: undefined,
+        loading: undefined,
+        commands: [],
+        measuring: undefined,
+        a11y: { screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion },
+        adopting: props.adoption !== undefined,
+      },
+      (state) => {
+        if (!a11yOf(state.a11y, askedA11y).screenReader || state.adopting) return undefined;
+        const run = store.shown().state();
+        const shownState = state.loading === undefined ? state : { ...state, loading: { ...state.loading, done: 0 } };
+        const shownRun = run.awaitingPrompt ? { ...run, phase: undefined } : run;
+        return waitingOf(waitFactsOf(shownState, shownRun, false))?.phase.text;
+      },
+      (text) => handover.appendWaitLine(text),
+      (before, after, text) => {
+        if (before.adopting && !after.adopting) return false;
+        if (a11yOf(before.a11y, askedA11y).screenReader || !a11yOf(after.a11y, askedA11y).screenReader) return true;
+        const run = store.shown();
+        return !(run.open() !== undefined && run.state().phase?.kind === 'responding' && text === 'responding');
+      },
+    ),
+  );
+  const [, waitsChanged] = useReducer((count: number) => count + 1, 0);
+  const waitState = waits.state();
+  useEffect(() => {
+    const stop = waits.subscribe(waitsChanged);
+    if (waits.state() !== waitState) waitsChanged();
+    return stop;
+  }, [waits, waitState]);
+  const { phase, reconnectingSince, measuring, commands, loading, a11y: storedA11y } = waitState;
+  const a11y = a11yOf(storedA11y, askedA11y);
   applyA11y(a11y);
   const [store] = useState(() => {
     const created = createTranscriptStore();
@@ -300,7 +341,6 @@ export function App(props: AppProps) {
   const opSeq = useRef(0);
   const runSeq = useRef(0);
   const { now, timers } = props;
-  const [openedAt] = useState(now);
   const baseSlash = props.slash ?? createSlashRegistry(DEFAULT_SLASH_COMMANDS);
   const ownTasks = useRef<BackgroundTasks>(props.tasks ?? createBackgroundTasks());
   const tasks = props.tasks ?? ownTasks.current;
@@ -318,7 +358,6 @@ export function App(props: AppProps) {
     notEligible: (profile) => flows.notEligible(profile),
   };
   const slash = createSlashRegistry([...sessionSlashCommands(baseSlash.list(), delegatingFlows), ...skillSlash]);
-  const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [editor, setEditor] = useState<EditorState>(() => applyEarlyInput(emptyEditor(), props.earlyInput?.take() ?? []));
   const [mode, setModeState] = useState<PermissionMode>(props.initialMode ?? DEFAULT_PERMISSION_MODE);
   const [bypassAllowed, setBypassAllowed] = useState(false);
@@ -352,9 +391,12 @@ export function App(props: AppProps) {
   const arrivedGhost = useRef<number | undefined>(undefined);
   const imageCount = useRef(0);
   const shellRunning = useRef(false);
-  const [reconnectingSince, setReconnectingSince] = useState<number | undefined>(undefined);
-  const [measuring, setMeasuring] = useState<{ since: number; state: Measuring } | undefined>(undefined);
-  const [commands, setCommands] = useState<readonly WaitingPhase[]>([]);
+  const setReconnectingSince = (since: number | undefined): void => waits.update((state) => (state.reconnectingSince === since ? state : { ...state, reconnectingSince: since }));
+  const setMeasuring = (next: WaitState['measuring']): void => waits.update((state) => (state.measuring === next ? state : { ...state, measuring: next }));
+  const setLoading = (next: Loading | undefined): void => waits.update((state) => (state.loading === next ? state : { ...state, loading: next }));
+  const setAdopting = (next: boolean): void => waits.update((state) => (state.adopting === next ? state : { ...state, adopting: next }));
+  const addCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: [...state.commands, command] }));
+  const dropCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: state.commands.filter((other) => other !== command) }));
   const [probe, setProbe] = useState<{ sessionId: string | undefined; model: string; retryAfterSeconds: number; announce: boolean; seq: number } | undefined>(undefined);
   const [followedSession, setFollowedSession] = useState<{ id: string; after: number; cwd: string } | undefined>(undefined);
   const [switching, setSwitching] = useState(false);
@@ -366,6 +408,15 @@ export function App(props: AppProps) {
   const feedRef = useRef(feed);
   const shownFeedRef = useRef<HistoryFeed>(feed);
   const sourceRef = useRef<ViewSource | undefined>(undefined);
+  const shownSourceRef = useRef<ViewSource | undefined>(undefined);
+  const printedAt = useRef<Size | undefined>(adoption?.record.size ?? terminal.state().size);
+  const reprintWait = useRef<ReprintWait>('none');
+  const [, reprintWaitEnded] = useReducer((count: number) => count + 1, 0);
+  const renderedReprint = useRef(false);
+  const reprintWantedIn = (state: { screen: ScreenMode; size: Size }): boolean => {
+    const source = shownSourceRef.current;
+    return reprintDue(state.screen, state.size, printedAt.current, () => source !== undefined && shownFeedRef.current.outdated(source));
+  };
   const [erased, setErased] = useState(false);
   const phaseRef = useRef<Phase['kind']>('starting');
   const modelReadSeq = useRef(0);
@@ -375,7 +426,6 @@ export function App(props: AppProps) {
   const switchingRef = useRef(false);
   const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
-  const [loading, setLoading] = useState<Loading | undefined>(undefined);
   const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
   const initialPromptSent = useRef(false);
   const exitDecided = useRef<Promise<void> | undefined>(undefined);
@@ -409,6 +459,17 @@ export function App(props: AppProps) {
       }
       appendEntry(store, entry);
     };
+    const appendWaitLine = (text: string): void => {
+      appendEntry(store, { kind: 'wait', text });
+    };
+    const printedInScrollback = (): number => {
+      const handed = feedRef.current.handed();
+      let count = 0;
+      for (let index = 0; index < handed && index < store.count(); index += 1) {
+        if (store.at(index).entry.kind !== 'wait') count += 1;
+      }
+      return count;
+    };
     const snapshot = (): TuiSnapshot | undefined => {
       const opened = openedSession.current;
       if (opened === undefined) return undefined;
@@ -421,7 +482,7 @@ export function App(props: AppProps) {
         neg: state.negotiation,
         hint: NEWLINE_HINT[state.negotiation],
         size: state.size,
-        ...(state.screen === 'fullscreen' ? { view: viewOf(facts.current.position, origins), toggles: togglesOf(store) } : { printed: feedRef.current.handed() }),
+        ...(state.screen === 'fullscreen' ? { view: viewOf(facts.current.position, origins), toggles: togglesOf(store) } : { printed: printedInScrollback() }),
         input: { text: current.text, cursor: current.cursor, historyIndex: current.historyIndex ?? null, draft: current.draft, draftPastes: current.draftPastes.map((paste) => ({ ...paste })), pastes: current.pastes.map((paste) => ({ ...paste })), pasteCount: current.pasteCount, shell: current.shell, draftShell: current.draftShell },
         attachments: heldAttachments(attachmentsRef.current, current.pastes).map((attachment) => ({ file: attachment.file, sha256: attachmentDigest(attachment.image) })),
         notes: origins.notes(),
@@ -433,7 +494,10 @@ export function App(props: AppProps) {
       if (openedSession.current === undefined || phaseRef.current !== 'ready' || now.overlay || now.holdsScreen()) return false;
       if (readingRef.current || switchingRef.current || shellRunning.current || now.tasks.count() > 0) return false;
       if ((state.approval !== undefined && own === 'live') || state.elicitation !== undefined) return false;
-      return now.terminal.state().screen === 'fullscreen' || sourceRef.current === undefined || !feedRef.current.pending(sourceRef.current, store.settledAt);
+      const terminalNow = now.terminal.state();
+      if (terminalNow.screen === 'fullscreen') return true;
+      if (!feedRef.current.unbroken() || reprintWantedIn(terminalNow)) return false;
+      return sourceRef.current === undefined || !feedRef.current.pending(sourceRef.current, store.settledAt);
     };
     const surface: TuiSurface = {
       session: () => openedSession.current?.id,
@@ -455,7 +519,7 @@ export function App(props: AppProps) {
       say: (text) => appendLocal({ kind: 'info', text }),
       warn: (text) => appendLocal({ kind: 'notice', level: 'warning', text }),
     };
-    return { appendLocal, surface };
+    return { appendLocal, appendWaitLine, surface };
   });
   const fixedKeys = props.keys ?? DEFAULT_KEY_TABLE;
   const fixedBindings = useMemo(() => fixedKeyBindings(fixedKeys), [fixedKeys]);
@@ -487,14 +551,16 @@ export function App(props: AppProps) {
 
   const enterPhase = (next: Phase): void => {
     phaseRef.current = next.kind;
-    setPhase(next);
+    waits.update((state) => ({ ...state, phase: next }));
     const shown = store.byKey(BANNER_KEY)?.entry;
     if (shown?.kind === 'banner') showBanner(bannerModelIn(next.kind, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), shown.banner.notices, shown.banner.figure);
   };
 
   const renewHistory = (): void => {
+    printedAt.current = terminal.state().size;
     const fresh = createHistoryFeed();
     feedRef.current = fresh;
+    if (agentsRef.current.shown() === undefined) shownFeedRef.current = fresh;
     setFeed(fresh);
     setHistoryGeneration((generation) => generation + 1);
   };
@@ -579,10 +645,10 @@ export function App(props: AppProps) {
   const waitFor = <T,>(phase: string, work: (signal: AbortSignal) => Promise<T>, words: string = phase): Promise<T> => {
     const shown = prompts.waitWords(words);
     const waiting: WaitingPhase = { text: phase, startedAt: now() };
-    if (shown === undefined) setCommands((running) => [...running, waiting]);
+    if (shown === undefined) addCommand(waiting);
     return runCancellable(work).finally(() => {
       shown?.();
-      setCommands((running) => running.filter((other) => other !== waiting));
+      dropCommand(waiting);
     });
   };
 
@@ -763,7 +829,7 @@ export function App(props: AppProps) {
     externalWakePending.current = false;
     dropSuggestion();
     chooseRow(undefined);
-    store.reset();
+    waits.around(() => store.reset());
     renewHistory();
     showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, true);
   };
@@ -1162,6 +1228,11 @@ export function App(props: AppProps) {
       if (replay === undefined) work();
       else replay.queue.push(work, position);
     };
+    const folding: FoldStep = (step) =>
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        step();
+      });
     return backend.follow(runId, {
       onEvent: (frame) => {
         const event = frame.data;
@@ -1173,17 +1244,22 @@ export function App(props: AppProps) {
         firstSeq ??= seq;
         const first = firstSeq;
         const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-        deliver(
-          () => {
-            setReconnectingSince(undefined);
+        const arrived: Folding = {
+          phase: folding,
+          entries: (step) => {
             if (key !== undefined) origins.at(key);
             if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
             if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
             inspectorRef.current?.ingestEvent(event);
+            folding(step);
+          },
+        };
+        deliver(
+          () => {
             if (replay === undefined) {
-              foldLiveEvent(store, event, first);
+              foldLiveEvent(store, event, first, arrived);
               if (isPrompt(event, first)) showPromptNotes();
-            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()));
+            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
             if (key !== undefined) replay?.notes?.after(key);
           },
           replay === undefined || seq === undefined ? undefined : replay.before + seq,
@@ -1191,12 +1267,14 @@ export function App(props: AppProps) {
       },
       onChildEvent: (frame, agent) =>
         deliver(() => {
-          setReconnectingSince(undefined);
           const event = frame.data;
-          if (isOpaqueEvent(event)) return;
+          if (isOpaqueEvent(event)) {
+            setReconnectingSince(undefined);
+            return;
+          }
           const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
           if (key !== undefined) origins.at(key);
-          foldChildEvent(store, event, agent);
+          foldChildEvent(store, event, agent, folding);
           views.event(event);
           if (key !== undefined) replay?.notes?.after(key);
         }),
@@ -1211,7 +1289,7 @@ export function App(props: AppProps) {
           views.ended(childRunId, end);
           if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
         }),
-      onReconnecting: () => setReconnectingSince((since) => since ?? now()),
+      onReconnecting: () => waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state)),
       onDaemonStopping: () => {
         append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
       },
@@ -1241,11 +1319,14 @@ export function App(props: AppProps) {
 
   const endReading = (): void => {
     readingRef.current = false;
-    store.release();
     runIdRef.current = undefined;
-    setReconnectingSince(undefined);
-    runLeft(store);
-    setLoading(undefined);
+    waits.around(() => {
+      store.release();
+      setReconnectingSince(undefined);
+      runLeft(store);
+      setLoading(undefined);
+      setAdopting(false);
+    });
     setBusyState(false);
   };
 
@@ -1276,13 +1357,19 @@ export function App(props: AppProps) {
       if (caught) return;
       caught = true;
       readingRef.current = false;
-      notes?.rest();
-      restored?.caughtUp();
-      store.release();
+      waits.around(() => {
+        notes?.rest();
+        restored?.caughtUp();
+        store.release();
+        setLoading(undefined);
+        setAdopting(false);
+      });
     };
     const queue = createReplayQueue(timers, (done) => {
-      setLoading(done < total ? { done, total, startedAt } : undefined);
-      if (done >= total) caughtUp();
+      waits.around(() => {
+        setLoading(done < total ? { done, total, startedAt } : undefined);
+        if (done >= total) caughtUp();
+      });
     });
     store.hold();
     notes?.before();
@@ -1294,7 +1381,7 @@ export function App(props: AppProps) {
         if (isTerminalStatus(run.status)) {
           const ended = await follow(run.id, { queue, before, notes });
           queue.push(() => {
-            runLeft(store);
+            waits.around(() => runLeft(store));
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
@@ -1436,8 +1523,10 @@ export function App(props: AppProps) {
         if (next === undefined) return ended;
         dropSuggestion();
         if (next.parentRunId === null) seenRootRuns.current.add(next.id);
-        runLeft(store);
-        runCreated(store, next.id, now());
+        waits.around(() => {
+          runLeft(store);
+          runCreated(store, next.id, now());
+        });
         opSeq.current += 1;
         runSeq.current = opSeq.current;
         ended = await watchRun(next.id, undefined, undefined);
@@ -1460,8 +1549,10 @@ export function App(props: AppProps) {
       if (!exiting()) reportError(error);
     } finally {
       runIdRef.current = undefined;
-      setReconnectingSince(undefined);
-      runLeft(store);
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        runLeft(store);
+      });
       setBusyState(false);
     }
   };
@@ -1551,7 +1642,7 @@ export function App(props: AppProps) {
         backend.cancel(started.id).catch(reportError);
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
-      runCreated(store, started.id, now());
+      waits.around(() => runCreated(store, started.id, now()));
       const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit));
       askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
@@ -1560,8 +1651,10 @@ export function App(props: AppProps) {
     } finally {
       promptNotes.current = [];
       runIdRef.current = undefined;
-      setReconnectingSince(undefined);
-      runLeft(store);
+      waits.around(() => {
+        setReconnectingSince(undefined);
+        runLeft(store);
+      });
       setBusyState(false);
       if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
@@ -1668,7 +1761,7 @@ export function App(props: AppProps) {
         promptSuggestions: () => suggestionsOnRef.current,
         storeA11y: async (name, value, signal) => {
           await tuiSettings.save(name, value, signal);
-          setStoredA11y((before) => ({ ...before, [name]: value }));
+          waits.update((state) => ({ ...state, a11y: { ...state.a11y, [name]: value } }));
         },
         pick: overlayPorts.pick,
       },
@@ -1794,7 +1887,7 @@ export function App(props: AppProps) {
       probe.retryAfterSeconds,
       (entry) => measured(entry, announce, seq),
       (error) => measurementFailed(error, announce, seq),
-      (state) => setMeasuring((before) => (before === undefined ? undefined : { since: before.since, state })),
+      (state) => waits.update((before) => (before.measuring === undefined ? before : { ...before, measuring: { since: before.measuring.since, state } })),
     );
   }, [probe, backend, timers]);
 
@@ -1983,10 +2076,10 @@ export function App(props: AppProps) {
     const remembered = shellHistoryText(asked);
     replaceEditor(emptyEditor(pushHistory(editorRef.current.history, remembered)));
     backend.recordHistory(remembered).catch(reportError);
-    const running = shellStarted(store, asked, now());
     const command: WaitingPhase = { text: commandPhaseText(shellLabel(asked)), startedAt: now() };
     shellRunning.current = true;
-    setCommands((before) => [...before, command]);
+    addCommand(command);
+    const running = shellStarted(store, asked, now());
     const work = async (signal: AbortSignal): Promise<void> => {
       const stop = (): void => {
         backend.userInput.stopShell().catch(reportError);
@@ -2001,7 +2094,7 @@ export function App(props: AppProps) {
       } finally {
         signal.removeEventListener('abort', stop);
         shellRunning.current = false;
-        setCommands((before) => before.filter((other) => other !== command));
+        dropCommand(command);
       }
     };
     opSeq.current += 1;
@@ -2508,18 +2601,33 @@ export function App(props: AppProps) {
     const shown = settings.shown();
     const wantsAltScreen = now.screen === 'scrollback' && shown;
     if (wantsAltScreen && !altScreenHeld.current) terminal.enable('alt-screen');
-    if (!wantsAltScreen && altScreenHeld.current && now.screen === 'scrollback') {
-      shownFeedRef.current.catchUp();
-      terminal.disable('alt-screen');
-    }
+    if (!wantsAltScreen && altScreenHeld.current && now.screen === 'scrollback') terminal.disable('alt-screen');
     if (terminal.state().enabled.includes('alt-screen')) stdout.write(EMPTY_SCREEN);
     altScreenHeld.current = wantsAltScreen;
     setAltScreenShown(wantsAltScreen);
     if (shown) settings.paintedAt(now.size);
   };
 
-  const paintIfDue = useEffectEvent((): void => {
-    if (paintIsDue()) suspendTerminal(paintSettings).catch(reportError);
+  const reprintIsDue = (): boolean => {
+    const now = terminal.state();
+    return reprintWait.current === 'over' && !now.tooSmall && !settings.shown() && !altScreenHeld.current && reprintWantedIn(now);
+  };
+
+  const reprint = (): void => {
+    if (!reprintIsDue()) return;
+    reprintWait.current = 'none';
+    retireWaits(store);
+    stdout.write(CLEAR_SCREEN_AND_HISTORY);
+    renewHistory();
+  };
+
+  const settleScreen = (): void => {
+    paintSettings();
+    reprint();
+  };
+
+  const settleScreenIfDue = useEffectEvent((): void => {
+    if (paintIsDue() || reprintIsDue()) suspendTerminal(settleScreen).catch(reportError);
   });
 
   const arrive = useEffectEvent((): void => {
@@ -2573,16 +2681,7 @@ export function App(props: AppProps) {
   const busyHintRow = !inputShown || phase.kind !== 'ready' ? undefined : shellDraft ? shellHint(keys) : !busy ? undefined : slashMenu.open || atMenu.open ? completionHint(keys) : busyHint(keys, waitingMessages.length > 0);
   const invitationInMenu = menuShown && phase.kind === 'ready' && invitationShown;
   const invitationText = invitationInMenu && prompts.invitation !== undefined ? invitationRows(prompts.invitation, keys, columns) : [];
-  const waiting = waitingOf({
-    startingSince: phase.kind === 'starting' ? openedAt : undefined,
-    prompting: blockingPrompt(transcript),
-    reconnectingSince: phase.kind === 'ready' ? reconnectingSince : undefined,
-    run: phase.kind === 'ready' ? shownRunPhase(transcript) : undefined,
-    command: commands.at(-1),
-    measuring: phase.kind === 'ready' ? measuring : undefined,
-    panelOwnsEscape: overlay !== undefined,
-    loading: phase.kind === 'ready' ? loading : undefined,
-  });
+  const waiting = waitingOf(waitFactsOf(waitState, transcript, overlay !== undefined));
   const listBase = { subagents: transcript.subagents, shown: shownAgent?.runId, keys, screenReader: a11y.screenReader, columns };
   const awaitingApproval = transcript.subagents.some((subagent) => subagent.runId === shownAgent?.runId && subagent.awaitingApproval);
   const headerText =
@@ -2612,9 +2711,13 @@ export function App(props: AppProps) {
     panel: shownPanel?.rows,
   };
   const allocation = allocate(rows, rowRequests);
+  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(rows - 1), border: false };
+  const slotToolView = fullscreen || panel !== undefined ? undefined : toolViewWindow(toolViewOpening, viewedLive, slotFrame, switching);
+  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(rows - 1) : slotToolView?.rows;
+  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(rows, rowRequests, slotRows);
   const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(rows));
   const settingsAllocation: RowAllocation = { header: 0, viewport: rows - settingsPanelRows, menu: 0, waiting: 0, lines: 0, input: settingsPanelRows, footer: 0, subagents: 0, suggestionHint: 0 };
-  const listFacts = { ...listBase, rows: fullscreen ? allocation.subagents : rowRequests.subagents };
+  const listFacts = { ...listBase, rows: regionAllocation.subagents };
   const listTargets = agentListDrawn(transcript.subagents, shownAgent?.runId) ? viewTargetsOf(transcript.subagents) : [];
   const listRowsKey = listTargets.map((target) => (target.kind === 'main' ? 'main' : target.runId)).join(' ');
   if (listSeen.current.rows !== listRowsKey) listSeen.current = { rows: listRowsKey, drawn: false };
@@ -2623,11 +2726,6 @@ export function App(props: AppProps) {
   const agentFeed = useMemo(() => createHistoryFeed(), [shownAgent, historyGeneration]);
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   shownFeedRef.current = shownFeed;
-  const handedFeed: HistoryFeed = {
-    ...shownFeed,
-    pending: (source, settled) => !settings.shown() && !altScreenHeld.current && shownFeed.pending(source, settled),
-    next: (source, settled) => (!settings.shown() && !altScreenHeld.current ? shownFeed.next(source, settled) : []),
-  };
   const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
   const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
@@ -2637,7 +2735,7 @@ export function App(props: AppProps) {
     syncBanner();
   }, [sessionModel, sessionEffort, entriesVersion, notices, unconnected, beforeConversation, modelsUnread, displays, modelReading]);
   const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && figureFits && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth), timers);
-  const busyHintRows = busyHintRow === undefined || (fullscreen && allocation.footer < 2) ? 0 : 1;
+  const busyHintRows = busyHintRow === undefined || regionAllocation.footer < 2 ? 0 : 1;
   const view = useTranscriptView({
     store: viewed,
     terminal,
@@ -2659,8 +2757,39 @@ export function App(props: AppProps) {
     a11y,
     bannerFigure: figureFits,
     timers,
+    partlyHanded: () => shownFeed.partlyHanded(),
+    reprintGeneration: historyGeneration,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
+  shownSourceRef.current = view.source;
+  const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
+  const reprintBlank = reprintWanted && !settingsShown;
+  const handsOut = (): boolean => !settings.shown() && !altScreenHeld.current && !reprintWanted;
+  const handedFeed: HistoryFeed = {
+    ...shownFeed,
+    pending: (source, settled) => handsOut() && shownFeed.pending(source, settled),
+    plan: (source, settled) => (handsOut() ? shownFeed.plan(source, settled) : []),
+    next: (source, settled, within) => (handsOut() ? shownFeed.next(source, settled, within) : []),
+  };
+  useEffect(
+    () =>
+      terminal.subscribe(() => {
+        if (sizeChanged(terminal.state().size, printedAt.current)) printedAt.current = undefined;
+      }),
+    [terminal],
+  );
+  useEffect(() => {
+    if (!reprintWanted || reprintWait.current !== 'none') return undefined;
+    reprintWait.current = 'waiting';
+    const wait = timers.setTimeout(() => {
+      reprintWait.current = 'over';
+      reprintWaitEnded();
+    }, SCROLLBACK_REPRINT_WAIT_MS);
+    return () => {
+      if (reprintWait.current === 'waiting') timers.clearTimeout(wait);
+      reprintWait.current = 'none';
+    };
+  }, [reprintWanted, historyGeneration, timers]);
   const pointerAllocation = settingsShown ? settingsAllocation : followRows === undefined ? allocation : { ...allocation, viewport: followRows };
   const toolView = useToolView({
     opening: toolViewOpening,
@@ -2670,7 +2799,7 @@ export function App(props: AppProps) {
     timers,
     keys,
     a11y,
-    frame: { width: transcriptWidth, rows: fullscreen ? allocation.viewport : panelRowsCap(rows), border: false },
+    frame: fullscreen ? { width: transcriptWidth, rows: allocation.viewport, border: false } : slotFrame,
     yielded: panel !== undefined || switching,
     window: fullscreen && !switching ? view.window : undefined,
     allocation,
@@ -2801,7 +2930,7 @@ export function App(props: AppProps) {
         drawnGhost.current = renderedGhost.current;
         if (listSeen.current.rows !== '') listSeen.current.drawn = true;
         settings.framed();
-        if (renderedScreen.current === SWAPPING_SCREEN) queueMicrotask(() => paintIfDue());
+        if (renderedScreen.current === SWAPPING_SCREEN || renderedReprint.current) queueMicrotask(() => settleScreenIfDue());
       }),
     };
   }
@@ -2852,12 +2981,15 @@ export function App(props: AppProps) {
   const say = useEffectEvent((text: string | undefined): void => {
     if (a11y.screenReader && text !== undefined) note(text);
   });
-  const waitingText = waiting?.phase.text;
-  useEffect(() => {
-    say(waitingText);
-  }, [waitingText, a11y.screenReader]);
+  useEffect(() => waits.opened(), [waits]);
+  const skipAdoptedStatus = useRef(adoption !== undefined);
   const sayStatus = useEffectEvent((): void => {
-    if (phase.kind === 'ready') say(statusLine(statusFacts()));
+    if (phase.kind !== 'ready') return;
+    if (skipAdoptedStatus.current) {
+      skipAdoptedStatus.current = false;
+      return;
+    }
+    say(statusLine(statusFacts()));
   });
   useEffect(() => {
     sayStatus();
@@ -2896,13 +3028,14 @@ export function App(props: AppProps) {
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = swappingScreens ? SWAPPING_SCREEN : screenNow();
+  renderedReprint.current = reprintBlank;
   return (
     <TailPoseContext value={tailPose}>
       <Screen
-        view={switching || erased || swappingScreens || terminalState.tooSmall ? 'blank' : terminalState.screen}
+        view={switching || erased || swappingScreens || reprintBlank || terminalState.tooSmall ? 'blank' : terminalState.screen}
         columns={columns}
         rows={rows}
-        allocation={allocation}
+        allocation={regionAllocation}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
         settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
@@ -2920,9 +3053,9 @@ export function App(props: AppProps) {
           ) : fullscreen ? (
             <TranscriptView window={view.window} height={panel === undefined ? allocation.viewport : followRows ?? drawnTranscriptRows(transcriptAllocation.viewport, view.window.rows.length)} width={transcriptWidth} entries={viewed.count()} following={view.position.following} selection={view.selection} hovered={shownHover?.place === 'viewport' ? shownHover : undefined} />
           ) : (
-            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} timers={timers} columns={transcriptWidth} />
+            <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
-          menu: !menuShown ? null : invitationText.length > 0 ? <InvitationLine rows={fullscreen ? invitationText.slice(0, allocation.menu) : invitationText} /> : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(fullscreen ? allocation.menu : slashMenu.rows),
+          menu: !menuShown ? null : invitationText.length > 0 ? <InvitationLine rows={invitationText.slice(0, regionAllocation.menu)} /> : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(regionAllocation.menu),
           waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
           lines: inputShown ? (
             <>
@@ -2938,10 +3071,10 @@ export function App(props: AppProps) {
               {keptDraft}
             </Text>
           ),
-          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={fullscreen ? inputContentRows(allocation.input) : undefined} top={inputTopOf(fullscreen ? allocation : naturalRows(shownFeed.live(view.source, viewed.settledAt).length, rowRequests))} inactiveHint={inspectorInputHint} ghost={ghost} /> : null,
+          input: inputShown ? <InputBox editor={editor} mark={shellDraft ? SHELL_MARK : CHAT_MARK} columns={columns} framed={!a11y.screenReader} rows={inputContentRows(regionAllocation.input)} top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length })} inactiveHint={inspectorInputHint} ghost={ghost} /> : null,
           footer: (
             <>
-              <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={fullscreen ? allocation.footer - busyHintRows : 2} keys={keys} />
+              <Footer facts={footerFacts} panelModel={panelModel} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={columns} rows={regionAllocation.footer - busyHintRows} keys={keys} />
               {busyHintRow === undefined || busyHintRows === 0 ? null : (
                 <Text dimColor wrap="truncate">
                   {busyHintRow}

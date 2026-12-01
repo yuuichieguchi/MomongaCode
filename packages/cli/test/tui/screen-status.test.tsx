@@ -65,7 +65,7 @@ describe('the waiting row in the screen (6.1)', () => {
     app.unmount();
   });
 
-  it('switches from waiting for the model to running tool at 0s when tool.started arrives after QUEUED', async () => {
+  it('keeps running tool across WAITING_HUMAN -> QUEUED and resets elapsed timer to 0s on tool.started', async () => {
     const { app, backend, clock } = await working({ columns: 80, rows: 20 });
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'sleep 15', rawInput: { command: 'sleep 15' }, createdAt: 10_000 }));
     backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }], reason: 'ask', shown: { title: 'approval', input: {} } }));
@@ -73,9 +73,10 @@ describe('the waiting row in the screen (6.1)', () => {
     clock.advance(11_000);
     backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1', createdAt: 21_000 }));
     backend.emit(frame({ type: 'run.status', from: 'WAITING_HUMAN', to: 'QUEUED', createdAt: 21_000 }));
-    await untilFrame(app, 'waiting for the model 0s · esc to cancel');
+    const queued = await untilFrame(app, 'running sleep 15 11s · esc to cancel');
+    expect(queued).not.toContain('waiting for the model');
     clock.advance(20_000);
-    await untilFrame(app, 'waiting for the model 20s · esc to cancel');
+    await untilFrame(app, 'running sleep 15 31s · esc to cancel');
     backend.emit(frame({ type: 'tool.started', callId: 'c1', idemKey: 'k', createdAt: 41_000 }));
     const started = await untilFrame(app, 'running sleep 15 0s · esc to cancel');
     expect(started).not.toContain('waiting for the model');

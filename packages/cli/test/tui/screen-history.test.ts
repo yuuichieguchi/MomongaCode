@@ -45,7 +45,10 @@ describe('the history feed', () => {
     expect(feed.pending(source, store.settledAt)).toBe(false);
     appendEntry(store, { kind: 'info', text: 'later' });
     expect(feed.pending(source, store.settledAt)).toBe(true);
-    expect(feed.next(source, store.settledAt).map((row) => row.text)).toEqual(['open', 'later']);
+    expect(feed.next(source, store.settledAt).map((row) => row.text)).toEqual(['later']);
+    foldEvent(store, eventOf({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    expect(feed.pending(source, store.settledAt)).toBe(true);
+    expect(feed.next(source, store.settledAt).map((row) => row.text)).toEqual(['open']);
   });
 
   it('hands the settled answers after an open plan to the scrollback and keeps the plan in the live rows', () => {
