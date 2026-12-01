@@ -289,6 +289,14 @@ export const foldSessionRecord = (store: TranscriptStore, event: SessionRecordEv
   if (lines.length > 0) appendEntry(store, { kind: 'notice', level: hookLevel(event), text: lines.map(escapeTerminalLine).join('\n') });
 };
 
+const appendCall = (store: TranscriptStore, event: Extract<PublicRunEvent, { type: 'tool.call' }>): void => {
+  appendEntry(
+    store,
+    { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: store.state().callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
+    callKey(event.callId),
+  );
+};
+
 const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
   switch (event.type) {
@@ -325,11 +333,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
     case 'tool.call':
       closeThought(store, event.createdAt);
       closeAssistant(store);
-      appendEntry(
-        store,
-        { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: state.callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
-        callKey(event.callId),
-      );
+      appendCall(store, event);
       return;
     case 'tool.permission.requested': {
       const pending: PendingApproval = {
@@ -706,9 +710,10 @@ const foldSubagent = (store: TranscriptStore, event: PublicRunEvent): void => {
 
 export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, agent: string, around: FoldStep = inPlace): void => {
   const child = asChildEvent(event, agent);
-  if (child === undefined) return;
   around(() => {
-    foldEntries(store, child);
+    if (child === undefined) return;
+    if (child.type === 'tool.call') appendCall(store, child);
+    else foldEntries(store, child);
     foldSubagent(store, event);
   });
 };
