@@ -14,6 +14,7 @@ export type WaitState = {
   commands: readonly WaitingPhase[];
   measuring: { since: number; state: Measuring } | undefined;
   a11y: StoredA11y;
+  adopting: boolean;
 };
 
 export type WaitStore = {
@@ -24,7 +25,12 @@ export type WaitStore = {
   update(change: (before: WaitState) => WaitState): void;
 };
 
-export const createWaitStore = (initial: WaitState, spoken: (state: WaitState) => string | undefined, say: (text: string) => void): WaitStore => {
+export const createWaitStore = (
+  initial: WaitState,
+  spoken: (state: WaitState) => string | undefined,
+  say: (text: string) => void,
+  shouldSay: (before: WaitState, after: WaitState, text: string) => boolean = () => true,
+): WaitStore => {
   let state = initial;
   let depth = 0;
   const listeners = new Set<() => void>();
@@ -41,7 +47,7 @@ export const createWaitStore = (initial: WaitState, spoken: (state: WaitState) =
     } finally {
       depth -= 1;
       const after = spoken(state);
-      if (after !== undefined && after !== before) say(after);
+      if (after !== undefined && after !== before && shouldSay(shownBefore, state, after)) say(after);
       if (state !== shownBefore) for (const listener of [...listeners]) listener();
     }
   };

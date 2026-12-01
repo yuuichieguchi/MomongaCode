@@ -75,19 +75,16 @@ const loadThrough = async (screenReader: boolean) => {
 
 const linesOf = (frames: readonly string[]): string[] => frames.flatMap((shown) => shown.split('\n').map((line) => line.trimEnd()));
 
-const repeatedInARow = (said: readonly string[]): string[] => said.filter((line, index) => index > 0 && said[index - 1] === line);
-
 describe('the wait facts while a conversation is loaded read the shown state, not the live one', () => {
-  it('in the screen-reader display a loading line is said only when its count changes, and no other wait line is said during the load, in the output and in the handover notes', async () => {
+  it('in the screen-reader display only the initial loading 0 of N line is said before the replayed entries, with no mid-load progress lines in the transcript or notes', async () => {
     const { app, move } = await loadThrough(true);
-    const said = linesOf(app.frames).filter((line) => LOADING.test(line) || OTHER_WAITS.test(line));
+    const lines = linesOf(app.frames);
+    const said = lines.filter((line) => LOADING.test(line) || OTHER_WAITS.test(line));
     const notes = (move.surface()?.snapshot()?.notes ?? []).map((note) => note.text).filter((text) => LOADING.test(text) || OTHER_WAITS.test(text));
     app.unmount();
     const dump = `said: ${JSON.stringify(said)}\nnotes: ${JSON.stringify(notes)}`;
-    expect(said.filter((line) => OTHER_WAITS.test(line)), dump).toEqual([]);
-    expect(repeatedInARow(said), dump).toEqual([]);
-    expect(new Set(said).size, dump).toBe(said.length);
-    expect(notes, dump).toEqual(said);
+    expect(said, dump).toEqual([`loading the conversation 0 of ${EVENTS.length} events`]);
+    expect(notes, dump).toEqual([]);
   });
 
   it('in fullscreen without the screen-reader display every frame of the load shows the loading row', async () => {

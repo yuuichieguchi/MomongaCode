@@ -139,6 +139,21 @@ describe('a size change prints the conversation again (cases 20 to 24)', () => {
     });
   }
 
+  it('case 23 / S2.4: a height-only reprint resolves late link reference definitions in earlier printed rows', async () => {
+    const { app } = await begin();
+    await ask(app, QUESTION);
+    await delta(app, 'm1', 'see [x] answer row 01\n\n');
+    await inBuffer(app, 'answer row 01');
+    await delta(app, 'm1', '[x]: https://e.x/x\n\nanswer row 02\n\n');
+    await inBuffer(app, 'answer row 02');
+    await finish(app);
+    expect(app.everyLine().filter((line) => line.includes('answer row 01'))).toEqual(['see [x] answer row 01']);
+    const from = app.bytes().length;
+    await resizedAndSettled(app, SMALL.columns, SMALL.rows + 4);
+    expectOneReprintAfterItsWait(app, from);
+    expect(app.everyLine().filter((line) => line.includes('answer row 01'))).toEqual(['see x (https://e.x/x) answer row 01']);
+  });
+
   it('case 24: a width change while an answer streams reprints the handed rows at the new width with the rest, each once, and the stream goes on', async () => {
     const { app, watched } = await begin();
     await ask(app, QUESTION);

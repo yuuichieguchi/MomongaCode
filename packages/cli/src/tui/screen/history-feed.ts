@@ -104,8 +104,10 @@ export const createHistoryFeed = (printed = 0): HistoryFeed => {
     unbroken: () => partial === undefined && above.size === 0,
     partlyHanded: () => partial?.index,
     outdated: (source) => {
-      for (const index of withRows) if (source.at(index).entry.kind === 'retired') return true;
+      const count = source.count();
+      for (const index of withRows) if (index >= count || source.at(index).entry.kind === 'retired') return true;
       if (partial === undefined) return false;
+      if (partial.index >= count) return true;
       const stored = source.at(partial.index);
       return source.parseOf(stored) !== partial.parse || source.rowsOf(stored).length < partial.offset;
     },

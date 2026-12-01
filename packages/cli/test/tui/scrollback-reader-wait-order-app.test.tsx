@@ -43,8 +43,11 @@ const expectWaitLineBefore = (lines: readonly string[], wait: string, firstOfPha
   expect(lines.slice(last + 1).filter((line) => line.trimEnd() === wait), dump).toEqual([]);
 };
 
-describe('in the screen-reader display the wait line of a phase is printed before the first entry of that phase', () => {
-  it('a first delta that holds a final row: responding is above the first answer row, once, and not below the last answer row when the run ends', async () => {
+const noWaitLines = (lines: readonly string[]): string[] =>
+  lines.map((line) => line.trimEnd()).filter((line) => line === WAITING_FOR_MODEL || line === RESPONDING || /^running \S/.test(line) || /^waiting for subagent /.test(line));
+
+describe('in the screen-reader display the wait line of a phase is printed before the first entry of that phase (S10)', () => {
+  it('a first delta that holds a final row: > prompt is above waiting for the model, responding is above the first answer row once, and not below the last answer row when the run ends', async () => {
     const { app } = await reading();
     await ask(app, QUESTION);
     for (let index = 1; index <= 4; index += 1) await delta(app, 'm1', `${label('answer', index)}\n\n`);
@@ -53,12 +56,14 @@ describe('in the screen-reader display the wait line of a phase is printed befor
     await app.settled();
     const lines = app.everyLine();
     expectWaitLineBefore(lines, RESPONDING, label('answer', 1), label('answer', 4));
+    const promptAt = lineIndexes(lines, `> ${QUESTION}`)[0] ?? Number.POSITIVE_INFINITY;
     const waiting = exactly(lines, WAITING_FOR_MODEL);
     expect(waiting, dumpOf(lines)).toHaveLength(1);
+    expect(promptAt, dumpOf(lines)).toBeLessThan(waiting[0] ?? -1);
     expect(waiting[0] ?? Number.POSITIVE_INFINITY, dumpOf(lines)).toBeLessThan(exactly(lines, RESPONDING)[0] ?? -1);
   });
 
-  it('a first delta without a final row: responding is above the first answer row before and after a width change, once, and not below the last answer row', async () => {
+  it('a first delta without a final row: responding is above the first answer row live, and after a width change transient wait lines are omitted', async () => {
     const { app } = await reading();
     await ask(app, QUESTION);
     await delta(app, 'm1', 'answer row 01 ');
@@ -72,10 +77,12 @@ describe('in the screen-reader display the wait line of a phase is printed befor
     await finish(app);
     await inBuffer(app, label('answer', 5));
     await app.settled();
-    expectWaitLineBefore(app.everyLine(), RESPONDING, label('answer', 1), label('answer', 5));
+    const after = app.everyLine();
+    expect(noWaitLines(after), dumpOf(after)).toEqual([]);
+    for (let index = 1; index <= 5; index += 1) expect(lineIndexes(after, label('answer', index)), dumpOf(after)).toHaveLength(1);
   });
 
-  it('a tool: running Bash: npm test is above the tool output and the answer, once, at first print and after a width change', async () => {
+  it('a tool: running Bash: npm test is above the tool output live, and after a width change no transient wait lines remain', async () => {
     const { app } = await reading();
     await ask(app, QUESTION);
     await emit(app, { type: 'model.requested', attempt: 0, digest: 'd' });
@@ -89,7 +96,41 @@ describe('in the screen-reader display the wait line of a phase is printed befor
     expectWaitLineBefore(app.everyLine(), RUNNING_TOOL, TOOL_OUTPUT, label('answer', 2));
     expectWaitLineBefore(app.everyLine(), RESPONDING, label('answer', 1), label('answer', 2));
     await reprinted(app);
-    expectWaitLineBefore(app.everyLine(), RUNNING_TOOL, TOOL_OUTPUT, label('answer', 2));
-    expectWaitLineBefore(app.everyLine(), RESPONDING, label('answer', 1), label('answer', 2));
+    const after = app.everyLine();
+    expect(noWaitLines(after), dumpOf(after)).toEqual([]);
+    expect(lineIndexes(after, '✓ Bash: npm test'), dumpOf(after)).toHaveLength(1);
+    expect(lineIndexes(after, TOOL_OUTPUT), dumpOf(after)).toHaveLength(1);
+    expect(lineIndexes(after, label('answer', 2)), dumpOf(after)).toHaveLength(1);
+  });
+
+  it('a tool with permission wait and parallel tools: no spurious wait line after ✓ on live or after size change', async () => {
+    const { app } = await reading();
+    await ask(app, QUESTION);
+    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: npm test', rawInput: {} });
+    await emit(app, { type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'asks', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }], shown: { title: 'approval', input: {} } });
+    await app.type('', (lines) => lines.some((line) => line.includes('Allow once')), 'approval shown');
+    await emit(app, { type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' });
+    await emit(app, { type: 'run.status', from: 'WAITING_HUMAN', to: 'QUEUED' });
+    await emit(app, { type: 'run.status', from: 'QUEUED', to: 'RUNNING' });
+    await emit(app, { type: 'tool.started', callId: 'c1', idemKey: 'k1' });
+    await emit(app, { type: 'tool.completed', callId: 'c1', status: 'completed', output: TOOL_OUTPUT });
+    await emit(app, { type: 'tool.call', callId: 'c2', providerCallId: 'p2', name: 'Bash', kind: 'execute', title: 'Bash: second', rawInput: {} });
+    await emit(app, { type: 'tool.call', callId: 'c3', providerCallId: 'p3', name: 'Bash', kind: 'execute', title: 'Bash: third', rawInput: {} });
+    await emit(app, { type: 'tool.completed', callId: 'c2', status: 'completed', output: 'second out' });
+    await emit(app, { type: 'tool.completed', callId: 'c3', status: 'completed', output: 'third out' });
+    await delta(app, 'm1', `${label('answer', 1)}\n\n`);
+    await finish(app);
+    await inBuffer(app, label('answer', 1));
+    await app.settled();
+    const live = app.everyLine();
+    expect(exactly(live, WAITING_FOR_MODEL).length, dumpOf(live)).toBeGreaterThanOrEqual(1);
+    expect(lineIndexes(live, `> ${QUESTION}`)[0] ?? Number.POSITIVE_INFINITY, dumpOf(live)).toBeLessThan(exactly(live, WAITING_FOR_MODEL)[0] ?? -1);
+    await reprinted(app);
+    const after = app.everyLine();
+    expect(noWaitLines(after), dumpOf(after)).toEqual([]);
+    expect(lineIndexes(after, '✓ Bash: npm test'), dumpOf(after)).toHaveLength(1);
+    expect(lineIndexes(after, '✓ Bash: second'), dumpOf(after)).toHaveLength(1);
+    expect(lineIndexes(after, '✓ Bash: third'), dumpOf(after)).toHaveLength(1);
+    expect(lineIndexes(after, label('answer', 1)), dumpOf(after)).toHaveLength(1);
   });
 });

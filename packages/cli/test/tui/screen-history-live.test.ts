@@ -499,4 +499,13 @@ describe('a due row is never drawn live, and the hand-out keeps to its plan (sec
     expect(texts(talk.handed)).toContain('one');
     expect(talk.feed.pending(talk.source, talk.store.settledAt)).toBe(false);
   });
+
+  it('outdated returns true without throwing when source has fewer entries than partial or withRows after a store reset', () => {
+    const talk = conversation();
+    foldEvent(talk.store, delta('a', 'one\n\ntwo\n\nthr'));
+    hand(talk);
+    expect(talk.feed.partlyHanded()).toBe(0);
+    talk.store.reset();
+    expect(talk.feed.outdated(talk.source)).toBe(true);
+  });
 });

@@ -11,6 +11,7 @@ export type TranscriptState = {
   runId: string | undefined;
   runStatus: RunStatus | undefined;
   phase: RunPhase | undefined;
+  awaitingPrompt: boolean;
   runningTools: readonly RunningTool[];
   openThought: string | undefined;
   newestThought: string | undefined;
@@ -39,6 +40,7 @@ export const initialState: Omit<TranscriptState, 'callInputs'> = {
   runId: undefined,
   runStatus: undefined,
   phase: undefined,
+  awaitingPrompt: false,
   runningTools: [],
   openThought: undefined,
   newestThought: undefined,

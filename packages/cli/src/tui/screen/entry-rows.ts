@@ -187,6 +187,8 @@ export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[]
       return errorRows(entry.text, width);
     case 'info':
       return entry.tone === 'output' ? commandOutputRows(entry.text, width) : wrapText(shown(entry.text), width, { token: 'dim' });
+    case 'wait':
+      return entry.retired === true ? [] : wrapText(shown(entry.text), width, { token: 'dim' });
     case 'retired':
       return [];
   }

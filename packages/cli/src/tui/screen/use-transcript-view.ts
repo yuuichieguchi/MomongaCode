@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useReducer, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
 import type { ActionId, KeyTable } from '../keys/table.ts';
 import type { KeyEvent, MouseEvent, TerminalEvent } from '../terminal/events.ts';
 import { copyMessage } from './clipboard.ts';
@@ -47,6 +47,7 @@ export type TranscriptViewHost = {
   bannerFigure?: boolean;
   timers: ScreenTimers;
   partlyHanded(): number | undefined;
+  reprintGeneration?: number;
 };
 
 export type TranscriptHover = { readonly row: number; readonly range: readonly [number, number] | undefined };
@@ -74,6 +75,11 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
     [keys, screenReader, reducedMotion, bannerFigure, timers, store, terminal],
   );
   useEffect(() => () => cache.close(), [cache]);
+  const lastReprint = useRef(host.reprintGeneration);
+  if (lastReprint.current !== host.reprintGeneration) {
+    lastReprint.current = host.reprintGeneration;
+    cache.invalidateDeferredReferences();
+  }
   const [held] = useState<Held>(() => ({ store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, toast: undefined, drag: undefined }));
   if (held.store !== store || held.epoch !== store.epoch()) Object.assign(held, { store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, drag: undefined });
   const [clicks] = useState(() => createClickCounter(host.now));

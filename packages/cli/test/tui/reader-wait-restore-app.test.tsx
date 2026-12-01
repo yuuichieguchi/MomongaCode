@@ -7,7 +7,8 @@ import type { TuiMovePort, TuiSnapshot, TuiSurface } from '../../src/tui/handove
 import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import type { FakeConversation } from '../fake-backend.ts';
 import { TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
-import { base, frame, runStarted, start, startStillStarting } from '../tui-harness.tsx';
+import { base, frame, runStarted, start, startStillStarting, type } from '../tui-harness.tsx';
+import { KEYS } from '../ink-helpers.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
@@ -46,9 +47,10 @@ const orderOf = (lines: readonly string[]): string[] => {
 };
 
 describe('the wait lines of the screen-reader display after a restore (S10)', () => {
-  it('a restored conversation shows each wait line before the entry it announces, as it was live', async () => {
+  it('a restored conversation omits transient live wait lines, keeps every conversation entry once, and counts printed entries without wait lines in scrollback handover', async () => {
     const oldMove = moving();
-    const old = await start({}, { move: oldMove.port, tuiSettings: READER }, SCREEN);
+    const scrollbackReader: TuiSettingsPort = { ...READER, initial: { ...READER.initial, screen: 'scrollback' } };
+    const old = await start({}, { move: oldMove.port, tuiSettings: scrollbackReader }, { ...SCREEN, screen: 'scrollback' });
     await untilOutput(old.app, 'mode: manual');
     await runStarted(old.backend, old.app, PROMPT);
     const events: Record<string, unknown>[] = [
@@ -57,34 +59,57 @@ describe('the wait lines of the screen-reader display after a restore (S10)', ()
       { type: 'tool.started', callId: 'c1', idemKey: 'k' },
       { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'npm test passed' },
       { type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'answer row 01\n\n' },
+      { type: 'run.status', from: 'RUNNING', to: 'COMPLETED' },
     ];
     const emitted: RunEventFrame[] = events.map((event, index) => {
-      const made = frame({ ...event, id: index + 1, seq: index + 1 });
-      return { ...made, id: index + 1 };
+      const made = frame({ ...event, id: index + 2, seq: index + 2 });
+      return { ...made, id: index + 2 };
     });
     for (const sent of emitted) old.backend.emit(sent);
     await untilOutput(old.app, 'answer row 01');
-    const live = orderOf(printedLines([old.app.lastFrame() ?? '']));
+    await vi.waitFor(() => {
+      old.terminal.framed();
+      expect(oldMove.surface().quiet('live')).toBe(true);
+    });
+    const live = orderOf(printedLines(old.app.frames));
     const given = oldMove.surface().snapshot();
     old.app.unmount();
     if (given === undefined) throw new Error('the old process gave no snapshot');
     const snapshot: TuiSnapshot = given;
     expect(live).toEqual(['running Bash: npm test', '✓ Bash: npm test', 'responding', 'answer row 01']);
+    expect(snapshot.notes.filter((note) => note.text === 'running Bash: npm test' || note.text === 'responding')).toEqual([]);
+    expect(snapshot.printed).toBe(4);
 
+    const prompt: RunEventFrame = { ...frame({ type: 'user.message', text: PROMPT, id: 1, seq: 1, sessionId: snapshot.session }), id: 1 };
     const conversation: FakeConversation = {
       session: { id: snapshot.session, createdAt: 1 },
       firstPrompt: PROMPT,
-      runs: [{ id: base.runId, status: 'RUNNING', frames: [...emitted.map((sent) => ({ ...sent, data: { ...sent.data, sessionId: snapshot.session } }) as RunEventFrame)] }],
+      runs: [{ id: base.runId, status: 'COMPLETED', frames: [prompt, ...emitted.map((sent) => ({ ...sent, data: { ...sent.data, sessionId: snapshot.session } }) as RunEventFrame)] }],
     };
     const freshMove = moving();
     const attached = Promise.withResolvers<void>();
-    const fresh = await startStillStarting({ conversations: [conversation] }, { move: freshMove.port, tuiSettings: READER, adoption: { record: recordOf(snapshot), attached: () => attached.resolve() } }, SCREEN);
+    const fresh = await startStillStarting({ conversations: [conversation] }, { move: freshMove.port, tuiSettings: scrollbackReader, adoption: { record: recordOf(snapshot), attached: () => attached.resolve() } }, { ...SCREEN, screen: 'scrollback' });
     await attached.promise;
-    await untilOutput(fresh.app, 'answer row 01');
-    const restoredLines = printedLines([fresh.app.lastFrame() ?? '']);
-    const restored = orderOf(restoredLines);
+    await untilFrame(fresh.app, '>');
+    await type(fresh.app, 'second', '> second');
+    const beforeSubmit = fresh.app.frames.length;
+    fresh.app.stdin.write(KEYS.enter);
+    await vi.waitFor(() => expect(fresh.backend.followed).toHaveLength(2));
+    fresh.backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: 'answer row 02\n\n', sessionId: snapshot.session }));
+    await untilOutput(fresh.app, 'answer row 02');
+    await vi.waitFor(() => {
+      fresh.terminal.framed();
+      expect(printedLines(fresh.app.frames).filter((line) => line === 'answer row 02')).toHaveLength(1);
+    });
+    const restoredLines = printedLines(fresh.app.frames);
+    const submittedLines = printedLines(fresh.app.frames.slice(beforeSubmit));
     fresh.app.unmount();
-    expect(restored, `restored screen:\n${restoredLines.join('\n')}\nrecorded notes: ${JSON.stringify(snapshot.notes)}`).toEqual(live);
+    expect(restoredLines.filter((line) => line === 'starting the momonga daemon')).toEqual([]);
+    expect(restoredLines.filter((line) => line.startsWith('loading the conversation'))).toEqual([]);
+    expect(restoredLines.filter((line) => line === '✓ Bash: npm test')).toEqual([]);
+    expect(restoredLines.filter((line) => line === 'answer row 01')).toEqual([]);
+    expect(submittedLines.filter((line) => line === '> second')).toHaveLength(1);
+    expect(submittedLines.filter((line) => line === 'answer row 02')).toHaveLength(1);
   });
 
   it('a phase change folded while a handover attempt holds the screen has its wait line before its entry once the attempt resumes', async () => {
@@ -141,7 +166,7 @@ describe('the wait lines of the screen-reader display after a restore (S10)', ()
     expect(orderOf(lines), dump).toEqual(['✓ Bash: npm test', 'running Bash: npm test', 'answer row 01', 'responding']);
   });
 
-  it('a handover attempt in the screen-reader display writes nothing while it holds the screen, records the wait line before its event, and draws each line once before its entry when it fails', async () => {
+  it('a handover attempt in the screen-reader display writes nothing while it holds the screen, records no wait line in notes, and draws each line once before its entry when it fails', async () => {
     const move = moving();
     const started = await start({}, { move: move.port, tuiSettings: { ...READER, initial: { ...READER.initial, screen: 'scrollback' } } }, { ...SCREEN, screen: 'scrollback' });
     const { app, backend } = started;
@@ -157,14 +182,12 @@ describe('the wait lines of the screen-reader display after a restore (S10)', ()
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: 'npm test passed' }));
     const answer = frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'answer row 01\n\n' });
     backend.emit(answer);
-    const notesOf = () => move.surface().snapshot()?.notes ?? [];
-    await vi.waitFor(() => expect(notesOf().map((note) => note.text)).toContain('responding'));
+    await vi.waitFor(() => expect(Object.values(move.surface().snapshot()?.lastSeq ?? {}).some((seq) => seq >= answer.id)).toBe(true));
     await afterMicrotasks();
     expect(app.frames.slice(written).filter((shown) => shown.trim() !== ''), 'frames with content written while the attempt held the screen').toEqual([]);
     const held = move.surface().snapshot();
     expect(held?.printed).toBe(printedBefore);
-    const anchorOf = (text: string) => notesOf().find((note) => note.text === text)?.anchor?.seq ?? Number.POSITIVE_INFINITY;
-    expect([anchorOf('running Bash: npm test') < call.id, anchorOf('responding') < answer.id], JSON.stringify(held?.notes)).toEqual([true, true]);
+    expect((held?.notes ?? []).filter((note) => note.text === 'running Bash: npm test' || note.text === 'responding')).toEqual([]);
     move.surface().resume();
     await untilOutput(app, 'answer row 01');
     const after = printedLines(app.frames.slice(written));

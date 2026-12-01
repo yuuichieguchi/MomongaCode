@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NO_CHECK_DECLARED_CODE } from '@momonga/protocol';
 import type { PublicRunEvent } from '@momonga/protocol';
 import { asChildEvent } from '../../src/run/child-events.ts';
 
@@ -33,5 +34,11 @@ describe('a subagent child shows its held, waiting and check events', () => {
 describe('a subagent child ignores session events', () => {
   it('drops memory.judged', () => {
     expect(asChildEvent(eventOf({ type: 'memory.judged', id: 3, sessionId: 'session-1', createdAt: 1, memoryId: 'mem-1' }), 'worker')).toBeUndefined();
+  });
+
+  it('drops the child run no_check_declared notice while forwarding other notices', () => {
+    expect(asChildEvent(eventOf({ type: 'notice', level: 'info', message: 'unverified', code: NO_CHECK_DECLARED_CODE }), 'worker')).toBeUndefined();
+    const other = eventOf({ type: 'notice', level: 'warning', message: 'another note', code: 'other_code' });
+    expect(asChildEvent(other, 'worker')).toBe(other);
   });
 });

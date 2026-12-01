@@ -45,7 +45,7 @@ export type Origins = {
 
 const nameOf = (key: EntryKey): string => `${key.runId}\n${key.seq}\n${key.index}`;
 
-export const createOrigins = (store: Pick<TranscriptStore, 'subscribe' | 'epoch'>): Origins => {
+export const createOrigins = (store: Pick<TranscriptStore, 'subscribe' | 'epoch' | 'indexOfId' | 'at'>): Origins => {
   let current: EventKey | null = null;
   let index = 0;
   let epoch = store.epoch();
@@ -67,6 +67,8 @@ export const createOrigins = (store: Pick<TranscriptStore, 'subscribe' | 'epoch'
   const stop = store.subscribe((entryId) => {
     if (store.epoch() !== epoch) forget();
     if (entryId === undefined || keys.has(entryId)) return;
+    const position = store.indexOfId(entryId);
+    if (position !== undefined && store.at(position).entry.kind === 'wait') return;
     const key: EntryKey = { ...(current ?? BEFORE_EVENTS), index };
     index += 1;
     keys.set(entryId, key);

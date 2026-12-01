@@ -10,7 +10,7 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
 const QUESTION = 'tell me';
 const PLAIN_WAITS = new Set(['waiting for the model', 'responding', 'reconnecting to the daemon']);
-const isWaitLine = (line: string): boolean => PLAIN_WAITS.has(line.trimEnd()) || /^running \S/.test(line.trimEnd());
+const isWaitLine = (line: string): boolean => PLAIN_WAITS.has(line.trimEnd()) || /^running \S/.test(line.trimEnd()) || /^waiting for subagent /.test(line.trimEnd());
 const waitLines = (lines: readonly string[]): string[] => lines.filter(isWaitLine).map((line) => line.trimEnd());
 const rowOf = (lines: readonly string[], text: string): number => lines.findIndex((line) => line.trimEnd() === text);
 const dumpOf = (lines: readonly string[]): string => `buffer:\n${lines.map((line, index) => `${String(index).padStart(3)}|${line}`).join('\n')}`;
@@ -84,7 +84,7 @@ describe('the wait lines of the screen-reader display (S10)', () => {
     expect(rowOf(lines, 'running Bash: two +1'), dumpOf(lines)).toBeLessThan(rowOf(lines, '✓ Bash: two'));
   });
 
-  it('the display switched on while responding says the current wait line once; switched off again, no further line is said', async () => {
+  it('the display switched on mid-answer omits responding after the printed rows and resumes on the next phase change; switched on during model wait says it once', async () => {
     const { app } = await started(false);
     await ask(app, QUESTION);
     await delta(app, 'm1', 'answer row 01\n\n');
@@ -93,16 +93,39 @@ describe('the wait lines of the screen-reader display (S10)', () => {
     await delta(app, 'm1', 'answer row 02\n\n');
     await inBuffer(app, 'answer row 02');
     await app.settled();
-    const on = app.everyLine();
-    expect(waitLines(on), dumpOf(on)).toEqual(['responding']);
-    await toggleScreenReader(app);
-    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: after', rawInput: {} });
-    await emit(app, { type: 'tool.started', callId: 'c1', idemKey: 'k1' });
+    expect(waitLines(app.everyLine()), dumpOf(app.everyLine())).toEqual([]);
+    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: next', rawInput: {} });
+    await emit(app, { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'next out' });
     await delta(app, 'm2', 'answer row 03\n\n');
     await finish(app);
     await inBuffer(app, 'answer row 03');
-    const off = app.everyLine();
-    expect(waitLines(off), dumpOf(off)).toEqual(['responding']);
+    await app.settled();
+    expect(waitLines(app.everyLine()), dumpOf(app.everyLine())).toEqual(['running Bash: next', 'responding']);
+
+    const { app: modelApp } = await started(false);
+    await ask(modelApp, QUESTION);
+    await toggleScreenReader(modelApp);
+    await delta(modelApp, 'm1', 'answer row 04\n\n');
+    await finish(modelApp);
+    await inBuffer(modelApp, 'answer row 04');
+    await modelApp.settled();
+    expect(waitLines(modelApp.everyLine()), dumpOf(modelApp.everyLine())).toEqual(['waiting for the model', 'responding']);
+  });
+
+  it('switched off after a run stops further wait lines', async () => {
+    const { app } = await started(true);
+    await ask(app, QUESTION);
+    await delta(app, 'm1', 'answer row 01\n\n');
+    await finish(app);
+    await inBuffer(app, 'answer row 01');
+    await toggleScreenReader(app);
+    await ask(app, 'second');
+    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: after', rawInput: {} });
+    await emit(app, { type: 'tool.started', callId: 'c1', idemKey: 'k1' });
+    await delta(app, 'm2', 'answer row 02\n\n');
+    await finish(app);
+    await inBuffer(app, 'answer row 02');
+    expect(waitLines(app.everyLine()), dumpOf(app.everyLine())).toEqual(['waiting for the model', 'responding']);
   });
 
   it.each(['scrollback', 'fullscreen'] as const)('in %s mode without the screen-reader display no wait line is printed into the conversation; the text is only on the waiting row right above the input box', async (screen) => {
@@ -146,21 +169,17 @@ describe('the wait lines of the screen-reader display (S10)', () => {
     expect(waitLines(lines.slice(rowOf(lines, '> review it'))), dumpOf(lines)).toEqual([]);
   });
 
-  it('an approval during a run: the tool line is said, nothing while the question is shown, and the tool line is said again once it is answered (today sequence)', async () => {
+  it('on run start the initial waiting for the model line is printed once and after the > prompt across QUEUED -> RUNNING -> model.requested', async () => {
     const { app } = await started(true);
     await ask(app, QUESTION);
-    await emit(app, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash: ls', rawInput: {} });
-    await emit(app, { type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'asks', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }, { optionId: 'o3', name: 'Reject once', kind: 'reject_once' }], shown: { title: 'approval', input: {} } });
-    const asked = await app.type('', (lines) => onScreen(lines, 'Allow once'), 'the question is shown');
-    expect(waitLines(app.everyLine()), dumpOf(asked)).toEqual(['waiting for the model', 'running Bash: ls']);
-    await emit(app, { type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' });
-    await emit(app, { type: 'tool.started', callId: 'c1', idemKey: 'k' });
-    await app.type('', (lines) => !onScreen(lines, 'Allow once'), 'the question is answered');
-    await emit(app, { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'ls out' });
+    await emit(app, { type: 'run.status', from: 'QUEUED', to: 'RUNNING' });
+    await emit(app, { type: 'model.requested', attempt: 0, digest: 'd' });
+    await delta(app, 'm1', 'answer row 01\n\n');
     await finish(app);
-    await inBuffer(app, 'ls out');
+    await inBuffer(app, 'answer row 01');
     await app.settled();
     const lines = app.everyLine();
-    expect(waitLines(lines), dumpOf(lines)).toEqual(['waiting for the model', 'running Bash: ls', 'running Bash: ls']);
+    expect(waitLines(lines), dumpOf(lines)).toEqual(['waiting for the model', 'responding']);
+    expect(rowOf(lines, `> ${QUESTION}`), dumpOf(lines)).toBeLessThan(rowOf(lines, 'waiting for the model'));
   });
 });

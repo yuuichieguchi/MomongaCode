@@ -109,7 +109,7 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, appearanceOf, applyAppearance, applyTheme } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
 import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
@@ -270,9 +270,22 @@ export function App(props: AppProps) {
         commands: [],
         measuring: undefined,
         a11y: { screenReader: tuiSettings.initial.screenReader, reducedMotion: tuiSettings.initial.reducedMotion },
+        adopting: props.adoption !== undefined,
       },
-      (state) => (a11yOf(state.a11y, askedA11y).screenReader ? waitingOf(waitFactsOf(state, store.shown().state(), false))?.phase.text : undefined),
-      (text) => handover.appendWaitLine({ kind: 'info', text }),
+      (state) => {
+        if (!a11yOf(state.a11y, askedA11y).screenReader || state.adopting) return undefined;
+        const run = store.shown().state();
+        const shownState = state.loading === undefined ? state : { ...state, loading: { ...state.loading, done: 0 } };
+        const shownRun = run.awaitingPrompt ? { ...run, phase: undefined } : run;
+        return waitingOf(waitFactsOf(shownState, shownRun, false))?.phase.text;
+      },
+      (text) => handover.appendWaitLine(text),
+      (before, after, text) => {
+        if (before.adopting && !after.adopting) return false;
+        if (a11yOf(before.a11y, askedA11y).screenReader || !a11yOf(after.a11y, askedA11y).screenReader) return true;
+        const run = store.shown();
+        return !(run.open() !== undefined && run.state().phase?.kind === 'responding' && text === 'responding');
+      },
     ),
   );
   const [, waitsChanged] = useReducer((count: number) => count + 1, 0);
@@ -381,6 +394,7 @@ export function App(props: AppProps) {
   const setReconnectingSince = (since: number | undefined): void => waits.update((state) => (state.reconnectingSince === since ? state : { ...state, reconnectingSince: since }));
   const setMeasuring = (next: WaitState['measuring']): void => waits.update((state) => (state.measuring === next ? state : { ...state, measuring: next }));
   const setLoading = (next: Loading | undefined): void => waits.update((state) => (state.loading === next ? state : { ...state, loading: next }));
+  const setAdopting = (next: boolean): void => waits.update((state) => (state.adopting === next ? state : { ...state, adopting: next }));
   const addCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: [...state.commands, command] }));
   const dropCommand = (command: WaitingPhase): void => waits.update((state) => ({ ...state, commands: state.commands.filter((other) => other !== command) }));
   const [probe, setProbe] = useState<{ sessionId: string | undefined; model: string; retryAfterSeconds: number; announce: boolean; seq: number } | undefined>(undefined);
@@ -445,9 +459,16 @@ export function App(props: AppProps) {
       }
       appendEntry(store, entry);
     };
-    const appendWaitLine = (entry: LocalNote): void => {
-      origins.noted(entry);
-      appendEntry(store, entry);
+    const appendWaitLine = (text: string): void => {
+      appendEntry(store, { kind: 'wait', text });
+    };
+    const printedInScrollback = (): number => {
+      const handed = feedRef.current.handed();
+      let count = 0;
+      for (let index = 0; index < handed && index < store.count(); index += 1) {
+        if (store.at(index).entry.kind !== 'wait') count += 1;
+      }
+      return count;
     };
     const snapshot = (): TuiSnapshot | undefined => {
       const opened = openedSession.current;
@@ -461,7 +482,7 @@ export function App(props: AppProps) {
         neg: state.negotiation,
         hint: NEWLINE_HINT[state.negotiation],
         size: state.size,
-        ...(state.screen === 'fullscreen' ? { view: viewOf(facts.current.position, origins), toggles: togglesOf(store) } : { printed: feedRef.current.handed() }),
+        ...(state.screen === 'fullscreen' ? { view: viewOf(facts.current.position, origins), toggles: togglesOf(store) } : { printed: printedInScrollback() }),
         input: { text: current.text, cursor: current.cursor, historyIndex: current.historyIndex ?? null, draft: current.draft, draftPastes: current.draftPastes.map((paste) => ({ ...paste })), pastes: current.pastes.map((paste) => ({ ...paste })), pasteCount: current.pasteCount, shell: current.shell, draftShell: current.draftShell },
         attachments: heldAttachments(attachmentsRef.current, current.pastes).map((attachment) => ({ file: attachment.file, sha256: attachmentDigest(attachment.image) })),
         notes: origins.notes(),
@@ -539,6 +560,7 @@ export function App(props: AppProps) {
     printedAt.current = terminal.state().size;
     const fresh = createHistoryFeed();
     feedRef.current = fresh;
+    if (agentsRef.current.shown() === undefined) shownFeedRef.current = fresh;
     setFeed(fresh);
     setHistoryGeneration((generation) => generation + 1);
   };
@@ -1303,6 +1325,7 @@ export function App(props: AppProps) {
       setReconnectingSince(undefined);
       runLeft(store);
       setLoading(undefined);
+      setAdopting(false);
     });
     setBusyState(false);
   };
@@ -1334,9 +1357,13 @@ export function App(props: AppProps) {
       if (caught) return;
       caught = true;
       readingRef.current = false;
-      notes?.rest();
-      restored?.caughtUp();
-      store.release();
+      waits.around(() => {
+        notes?.rest();
+        restored?.caughtUp();
+        store.release();
+        setLoading(undefined);
+        setAdopting(false);
+      });
     };
     const queue = createReplayQueue(timers, (done) => {
       waits.around(() => {
@@ -2589,6 +2616,7 @@ export function App(props: AppProps) {
   const reprint = (): void => {
     if (!reprintIsDue()) return;
     reprintWait.current = 'none';
+    retireWaits(store);
     stdout.write(CLEAR_SCREEN_AND_HISTORY);
     renewHistory();
   };
@@ -2730,6 +2758,7 @@ export function App(props: AppProps) {
     bannerFigure: figureFits,
     timers,
     partlyHanded: () => shownFeed.partlyHanded(),
+    reprintGeneration: historyGeneration,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
   shownSourceRef.current = view.source;
@@ -2953,8 +2982,14 @@ export function App(props: AppProps) {
     if (a11y.screenReader && text !== undefined) note(text);
   });
   useEffect(() => waits.opened(), [waits]);
+  const skipAdoptedStatus = useRef(adoption !== undefined);
   const sayStatus = useEffectEvent((): void => {
-    if (phase.kind === 'ready') say(statusLine(statusFacts()));
+    if (phase.kind !== 'ready') return;
+    if (skipAdoptedStatus.current) {
+      skipAdoptedStatus.current = false;
+      return;
+    }
+    say(statusLine(statusFacts()));
   });
   useEffect(() => {
     sayStatus();

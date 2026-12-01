@@ -1,3 +1,4 @@
+import { NO_CHECK_DECLARED_CODE } from '@momonga/protocol';
 import type { PublicRunEvent } from '@momonga/protocol';
 
 export const noEventTypeLeft = (_event: never): undefined => undefined;
@@ -32,8 +33,9 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'mcp.authorization.required':
     case 'verification.completed':
     case 'budget.exhausted':
-    case 'notice':
       return event;
+    case 'notice':
+      return event.code === NO_CHECK_DECLARED_CODE ? undefined : event;
     case 'user.message':
     case 'run.started':
     case 'attempt.failed':

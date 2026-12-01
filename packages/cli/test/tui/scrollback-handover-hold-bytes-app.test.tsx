@@ -51,7 +51,6 @@ const heldThrough = async (screenReader: boolean, screen: 'scrollback' | 'fullsc
   app.backend.emit(runFrame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: 'npm test passed' }));
   app.backend.emit(answer);
   await vi.waitFor(() => expect(Object.values(move.surface().snapshot()?.lastSeq ?? {}).some((seq) => seq >= answer.id)).toBe(true));
-  if (screenReader) await vi.waitFor(() => expect((move.surface().snapshot()?.notes ?? []).map((note) => note.text)).toContain('responding'));
   await afterMicrotasks();
   const during = app.bytes().slice(from);
   move.surface().resume();

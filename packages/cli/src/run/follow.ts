@@ -1,6 +1,6 @@
 import { computeBackoff } from '@momonga/foundation';
 import { TERMINAL_STATUSES, isOpaqueEvent } from '@momonga/protocol';
-import type { ReasoningEffort, RunStatus } from '@momonga/protocol';
+import type { PublicRunEvent, ReasoningEffort, RunStatus } from '@momonga/protocol';
 import { RECONNECT_FIRST_RETRY_MS, RECONNECT_MAX_INTERVAL_MS } from '../constants.ts';
 import { DaemonMoved } from '../client/runtime-client.ts';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
@@ -104,7 +104,7 @@ export type FollowEventsOptions<Result> = ReconnectPolicy & {
   after?: number;
   open: StreamOpener;
   finished(): Promise<Result | undefined>;
-  onEvent(frame: RunEventFrame): void;
+  onEvent(frame: RunEventFrame): void | Promise<void>;
   onOpen?(): void;
   onDaemonStopping(): void;
 };
@@ -127,7 +127,8 @@ export const followEvents = async <Result>(options: FollowEventsOptions<Result>)
       for await (const frame of options.open(streamOptions)) {
         cursor = frame.id;
         reconnector.delivered();
-        options.onEvent(frame);
+        const pending = options.onEvent(frame);
+        if (pending !== undefined) await pending;
       }
       const result = await options.finished();
       if (result !== undefined) return result;
@@ -175,7 +176,8 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
   const { client, runId, onChildEvent } = options;
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([stop.signal, options.signal]);
-  const followed = new Set<string>();
+  const followed = new Map<string, Promise<void>>();
+  const childDoneByCallId = new Map<string, { childRunId: string; done: Promise<void> }>();
   const children: Promise<void>[] = [];
   let childFailure: Failure | undefined;
 
@@ -186,9 +188,9 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
     options.onDaemonStopping();
   };
 
-  const followChild = (childRunId: string, agent: string, handler: ChildFrameHandler): void => {
-    if (followed.has(childRunId)) return;
-    followed.add(childRunId);
+  const followChild = (childRunId: string, agent: string, handler: ChildFrameHandler): Promise<void> => {
+    const existing = followed.get(childRunId);
+    if (existing !== undefined) return existing;
     let started = false;
     const opened = async (): Promise<RunView> => {
       const { lastSeq, sessionId } = await client.getRun(childRunId);
@@ -211,31 +213,53 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
         signal,
       });
     };
-    children.push(
-      opened().then(
-        (run) => {
-          options.onChildEnded?.(agent, childRunId, { kind: 'finished', run });
-        },
-        (error: unknown) => {
-          childFailure ??= { error };
-          stop.abort();
-          if (started) options.onChildEnded?.(agent, childRunId, { kind: 'failed', error });
-        },
-      ),
+    const done = opened().then(
+      (run) => {
+        options.onChildEnded?.(agent, childRunId, { kind: 'finished', run });
+      },
+      (error: unknown) => {
+        childFailure ??= { error };
+        stop.abort();
+        if (started) options.onChildEnded?.(agent, childRunId, { kind: 'failed', error });
+      },
     );
+    followed.set(childRunId, done);
+    children.push(done);
+    return done;
+  };
+
+  const waitForChildBeforeDelivery = async (child: { childRunId: string; done: Promise<void> }, event: Extract<PublicRunEvent, { type: 'tool.completed' | 'tool.reconciled' }>): Promise<void> => {
+    if (event.type === 'tool.completed' && event.status === 'completed') {
+      await child.done;
+      return;
+    }
+    const current = await client.getRun(child.childRunId);
+    if (isTerminalStatus(current.status)) await child.done;
   };
 
   const seenThrough = options.seenThrough ?? 0;
 
-  const onEvent = (frame: RunEventFrame): void => {
+  const onEvent = (frame: RunEventFrame): void | Promise<void> => {
     if (frame.id <= seenThrough) {
       options.onSeenEvent?.(frame);
       return;
     }
-    options.onEvent(frame);
     const event = frame.data;
+    if (!isOpaqueEvent(event) && (event.type === 'tool.completed' || event.type === 'tool.reconciled')) {
+      const child = childDoneByCallId.get(event.callId);
+      if (child !== undefined) {
+        childDoneByCallId.delete(event.callId);
+        return waitForChildBeforeDelivery(child, event).then(() => {
+          options.onEvent(frame);
+        });
+      }
+    }
+    options.onEvent(frame);
     if (isOpaqueEvent(event)) return;
-    if (onChildEvent !== undefined && event.type === 'tool.waiting' && event.awaits.kind === 'run') followChild(event.awaits.runId, event.awaits.agent, onChildEvent);
+    if (onChildEvent !== undefined && event.type === 'tool.waiting' && event.awaits.kind === 'run') {
+      const done = followChild(event.awaits.runId, event.awaits.agent, onChildEvent);
+      childDoneByCallId.set(event.callId, { childRunId: event.awaits.runId, done });
+    }
   };
 
   let run: RunView;

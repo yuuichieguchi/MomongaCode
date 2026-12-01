@@ -22,7 +22,7 @@ export type ParseSchedule = { defer(run: () => void): void; onRows(): void };
 
 type PlainLine = { start: number; end: number; ended: boolean; rows: Row[] };
 
-type Answer = { text: string; settled: boolean; files: FileLinks; scan: ReferenceScan; point: ParsePoint; parsedRows: number; plain: PlainLine[]; parsed: boolean };
+type Answer = { text: string; settled: boolean; files: FileLinks; scan: ReferenceScan; point: ParsePoint; parsedRows: number; plain: PlainLine[]; parsed: boolean; deferredReferences: boolean };
 
 type Cached = { width: number; version: number; rows: Row[]; answer: Answer | undefined; thought: ThoughtWrap | undefined };
 
@@ -31,6 +31,7 @@ export type RowCache = {
   parsed(stored: StoreEntry, width: number): boolean;
   finalRows(stored: StoreEntry, width: number): number;
   parseOf(stored: StoreEntry, width: number): object | undefined;
+  invalidateDeferredReferences(): void;
   retain(store: Pick<TranscriptStore, 'at' | 'count'>, firstIndex: number, lastIndex: number, marginRows: number, ...keepIds: readonly (number | undefined)[]): void;
   size(): number;
   close(): void;
@@ -120,9 +121,11 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule,
     const grown = held !== undefined && entry.text.startsWith(held.text) ? held : undefined;
     const scan = referencesOf(entry.text, grown?.scan ?? NOTHING_SCANNED, !entry.open);
     const files = entry.fileLinks ?? NO_FILE_LINKS;
-    const fromParsePoint = scan.references === grown?.scan.references || options?.keepsFinalRows() === true;
+    const refsChanged = grown !== undefined && scan.references !== grown.scan.references;
+    const fromParsePoint = !refsChanged || options?.keepsFinalRows() === true;
     const continued = grown !== undefined && !(grown.parsed && grown.settled) && fromParsePoint && files === grown.files;
-    const answer: Answer = continued ? grown : { text: '', settled: false, files, scan, point: START_OF_TEXT, parsedRows: 0, plain: [], parsed: true };
+    const answer: Answer = continued ? grown : { text: '', settled: false, files, scan, point: START_OF_TEXT, parsedRows: 0, plain: [], parsed: true, deferredReferences: false };
+    if (continued && refsChanged) answer.deferredReferences = true;
     const cached: Cached = { width, version: 0, rows: continued && before !== undefined ? before.rows : [], answer, thought: undefined };
     const unitWaits = continued && !answer.parsed;
     answer.text = entry.text;
@@ -167,6 +170,11 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule,
       return isSettled(entry) ? rows.length : 0;
     },
     parseOf: (stored, width) => current(stored, width).answer,
+    invalidateDeferredReferences: () => {
+      for (const [id, cached] of [...cache]) {
+        if (cached.answer?.deferredReferences === true) cache.delete(id);
+      }
+    },
     retain: (store, firstIndex, lastIndex, marginRows, ...keepIds) => {
       const kept = new Set<number>(keepIds.filter((id) => id !== undefined));
       for (let index = firstIndex; index <= lastIndex && index < store.count(); index += 1) kept.add(store.at(index).id);
