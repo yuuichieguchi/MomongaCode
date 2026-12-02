@@ -20,6 +20,7 @@ import {
   createHostExec,
   createPlatformSecretStore,
   ensureBundledLinuxSocketGuard,
+  ensureBundledPtyRelay,
   guardStandardStreams,
   momongaLayout,
   resolveLayoutLocks,
@@ -40,7 +41,7 @@ import {
   endpointScopeOf,
 } from '@momonga/foundation';
 import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
-import { prebuiltLinuxSocketGuard, sourceBuiltWindowsKeeper } from './keeper/source.ts';
+import { prebuiltLinuxSocketGuard, prebuiltPtyRelay, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
 import type { RecordFiles } from './handover/host.ts';
@@ -215,6 +216,10 @@ export const LINUX_SOCKET_GUARD_BUILD_SCRIPT = path.resolve(import.meta.dirname,
 
 export const LINUX_SOCKET_GUARD_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'linux-socket-guard');
 
+export const PTY_RELAY_BUILD_SCRIPT = path.resolve(import.meta.dirname, '..', '..', '..', 'scripts', 'pty-relay.ts');
+
+export const PTY_RELAY_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'pty-relay');
+
 export const hostPlatform = (): NodeJS.Platform => process.platform;
 
 export const hostExtractedLinuxSocketGuard = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
@@ -222,6 +227,12 @@ export const hostExtractedLinuxSocketGuard = (asset: (name: string) => Uint8Arra
 
 export const hostPrebuiltLinuxSocketGuard = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
   prebuiltLinuxSocketGuard({ builtDirectory: LINUX_SOCKET_GUARD_BUILT_DIRECTORY, builder: LINUX_SOCKET_GUARD_BUILD_SCRIPT, executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+
+export const hostExtractedPtyRelay = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
+  ensureBundledPtyRelay({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
+
+export const hostPrebuiltPtyRelay = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
+  prebuiltPtyRelay({ builtDirectory: PTY_RELAY_BUILT_DIRECTORY, builder: PTY_RELAY_BUILD_SCRIPT, executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
 
 export const nodeSpawnDetached: SpawnDetached = (spec) => {
   const child = launchApart(spec.command, spec.args, {

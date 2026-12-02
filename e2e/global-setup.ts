@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { LINUX_SOCKET_GUARD_MANIFEST_ASSET } from '@momonga/foundation';
+import { LINUX_SOCKET_GUARD_MANIFEST_ASSET, PTY_RELAY_MANIFEST_ASSET } from '@momonga/foundation';
 import { execFileSync } from '@momonga/testkit/child-process';
-import { LINUX_SOCKET_GUARD_BUILD_SCRIPT, LINUX_SOCKET_GUARD_BUILT_DIRECTORY } from '../packages/cli/src/node-ports.ts';
+import { LINUX_SOCKET_GUARD_BUILD_SCRIPT, LINUX_SOCKET_GUARD_BUILT_DIRECTORY, PTY_RELAY_BUILD_SCRIPT, PTY_RELAY_BUILT_DIRECTORY } from '../packages/cli/src/node-ports.ts';
 import { TEST_RUN_ENV } from '@momonga/testkit';
 import { E2E_CASES } from './support/cases.ts';
 import { CLI_FAKES_BUNDLE, CLI_FAKES_ENTRY } from './support/cli-bundles.ts';
@@ -21,6 +21,13 @@ const provideLinuxSocketGuard = (): void => {
   execFileSync(process.execPath, [LINUX_SOCKET_GUARD_BUILD_SCRIPT, '--compiler', 'host'], { stdio: 'inherit' });
 };
 
+const ptyRelayManifest = path.join(PTY_RELAY_BUILT_DIRECTORY, 'pty-relay', PTY_RELAY_MANIFEST_ASSET);
+
+const providePtyRelay = (): void => {
+  if ((process.platform !== 'linux' && process.platform !== 'darwin') || fs.existsSync(ptyRelayManifest)) return;
+  execFileSync(process.execPath, [PTY_RELAY_BUILD_SCRIPT, '--compiler', 'host'], { stdio: 'inherit' });
+};
+
 const namesAProject = (argv: readonly string[]): boolean => argv.some((arg) => arg === '--project' || arg.startsWith('--project='));
 
 export const refusedSelection = (argv: readonly string[]): string | undefined => (namesAProject(argv) ? undefined : NO_PROJECT_REFUSAL);
@@ -33,6 +40,7 @@ export default function setup(): () => Promise<void> {
   execFileSync(process.execPath, [BUNDLE_SCRIPT], { stdio: 'inherit' });
   execFileSync(process.execPath, [BUNDLE_SCRIPT, '--entry', CLI_FAKES_ENTRY, '--outfile', CLI_FAKES_BUNDLE], { stdio: 'inherit' });
   provideLinuxSocketGuard();
+  providePtyRelay();
   const probe = runSandboxProbe();
   process.env[SANDBOX_ENV] = encodeSandboxProbe(probe);
   console.log(sandboxLine(probe, E2E_CASES));

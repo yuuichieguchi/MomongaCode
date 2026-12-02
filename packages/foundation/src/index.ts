@@ -440,6 +440,15 @@ export {
   ensureBundledLinuxSocketGuard,
   parseLinuxSocketGuardManifest,
 } from './platform/linux-socket-guard-asset.ts';
+export {
+  PTY_RELAY_BINARY_ASSET,
+  PTY_RELAY_BINARY_NAME,
+  PTY_RELAY_MANIFEST_ASSET,
+  PtyRelayDistributionError,
+  checkedPtyRelay,
+  ensureBundledPtyRelay,
+  parsePtyRelayManifest,
+} from './platform/pty-relay-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, MxcExecutorDistributionError, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';

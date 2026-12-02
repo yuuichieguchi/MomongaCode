@@ -28,6 +28,7 @@ const KEPT: Readonly<Record<string, Kept>> = {
   'packages/runtime/test/worker/search-index-cost.test.ts': { kinds: { 'timer wait': 1 }, reason: 'the case proves the indexing does not block the event loop: a turn that runs while the work is pending is the event' },
   'packages/sandbox/test/bubblewrap-launch.test.ts': { kinds: { 'wall-clock reading': 2 }, reason: 'the subject is the kill grace of a real process group: SIGKILL may not come before it and a command that honours SIGTERM ends inside it' },
   'packages/sandbox/test/bubblewrap-real.test.ts': { kinds: { 'wall-clock reading': 2 }, reason: 'the subject is the kill grace of a real process group: SIGKILL may not come before it and a command that honours SIGTERM ends inside it' },
+  'scripts/pty-relay-host.test.ts': { kinds: { 'wall-clock reading': 1 }, reason: 'the subject is the kill grace of a real process group: SIGKILL may not come before it' },
   'packages/sandbox/test/seatbelt.test.ts': { kinds: { 'wall-clock reading': 1 }, reason: 'the subject is the kill grace of a real process group: SIGKILL may not come before it' },
   'packages/store/test/search-incremental.test.ts': { kinds: { 'timer wait': 1 }, reason: 'the case proves the indexing does not block the event loop: a turn that runs while the work is pending is the event' },
   'packages/supervisor/test/entry-slow-fs.test.ts': { kinds: { 'timer wait': 1 }, reason: 'the latency of the slow file system is real time by design: the case shows the pump of the harness waits for real I/O' },

@@ -8,6 +8,7 @@ import type { UpdateSourceInputs } from './bundle.ts';
 import { SEA_TARGETS, ensureSeaNode, isSeaTargetName, nodeArchiveCacheDir } from './node-runtime.ts';
 import type { SeaTargetName } from './node-runtime.ts';
 import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
+import { buildPtyRelayAssets } from './pty-relay.ts';
 import { buildMxcAssets } from './mxc-release.ts';
 import { buildPowerShellGrammarAssets } from './powershell-grammar-assets.ts';
 import { buildRipgrepAssets } from './ripgrep-release.ts';
@@ -21,6 +22,7 @@ export const SEA_ASSET_BUILDERS: ReadonlyArray<(workDir: string, target: SeaTarg
   buildRipgrepAssets,
   buildWindowsKeeperAssets,
   buildLinuxSocketGuardAssets,
+  buildPtyRelayAssets,
   buildMxcAssets,
   buildPowerShellGrammarAssets,
 ];
