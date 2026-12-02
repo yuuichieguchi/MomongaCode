@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionSummary } from '../../src/tui/session-list.ts';
-import { sidebarRowsOf } from '../../src/tui/screen/sidebar.tsx';
+import { sidebarRowsOf, sidebarSectionsOf } from '../../src/tui/screen/sidebar.tsx';
 import type { SidebarFacts, SidebarRow } from '../../src/tui/screen/sidebar.tsx';
+import type { Subagent } from '../../src/tui/transcript.ts';
 
 const summary = (id: string, createdAt: number, firstPrompt: string): SessionSummary => ({ id, createdAt, runs: 1, firstPrompt });
 
@@ -24,6 +25,7 @@ const factsOf = (overrides: Partial<SidebarFacts>): SidebarFacts => ({
   shownAgentId: undefined,
   modelLabel: 'model',
   filled: false,
+  scroll: { sessions: 0, agents: 0 },
   ...overrides,
 });
 
@@ -71,5 +73,123 @@ describe('the sessions of the sidebar keep the newest-first order whichever one 
     expect(shown.length).toBeGreaterThan(0);
     expect(shown).toEqual(many.slice(0, shown.length).map((session) => session.id));
     expect(shown).not.toContain(open?.id);
+  });
+});
+
+const FORTY = Array.from({ length: 40 }, (_, index) => summary(`s-${index}`, 10_000 - index, `task ${index}`));
+const subagentsOf = (count: number): Subagent[] => Array.from({ length: count }, (_, index) => ({ runId: `a-${index}`, agent: `agent${index}`, title: `doing ${index}`, startedAt: index, awaitingApproval: false }));
+const lefts = (rows: readonly SidebarRow[]): string[] => rows.map((row) => row.left);
+const marksOf = (rows: readonly SidebarRow[]): string[] => rows.flatMap((row) => (row.left.startsWith('↑') || row.left.startsWith('↓') ? [row.left] : []));
+
+const SHORT_ROWS = 24;
+const SHORT_MODEL_ROW = SHORT_ROWS - 2;
+const SHORT_BODY = SHORT_MODEL_ROW - 2 - 6 - 3;
+
+describe('the sidebar sections scroll on their own', () => {
+  it('draws everything as before when it all fits: no marks, Agents right under the sessions', () => {
+    const rows = sidebarRowsOf(factsOf({}));
+    const expected = Array.from({ length: 30 }, () => '');
+    expected[1] = 'MomongaCode';
+    expected[3] = '+  New conversation';
+    expected[4] = '◇  Settings';
+    expected[6] = 'Sessions in project';
+    expected[7] = 'third task';
+    expected[8] = 'second task';
+    expected[9] = 'first task';
+    expected[11] = 'Agents';
+    expected[12] = '◆  main';
+    expected[28] = 'model';
+    expect(lefts(rows)).toEqual(expected);
+    expect(marksOf(rows)).toEqual([]);
+  });
+
+  it('shows the first sessions and how many are below when the sessions overflow, and keeps the Agents section', () => {
+    expect(SHORT_BODY).toBe(11);
+    const rows = sidebarRowsOf(factsOf({ rows: SHORT_ROWS, sessions: FORTY }));
+    expect(rows[6]?.left).toBe('Sessions in project');
+    expect(lefts(rows.slice(7, 16))).toEqual(FORTY.slice(0, 9).map((session) => session.firstPrompt));
+    expect(rows[16]).toMatchObject({ left: '↓ 31 more below', dim: true, target: { kind: 'more', section: 'sessions', direction: 'down' } });
+    expect(rows[17]?.left).toBe('');
+    expect(rows[18]?.left).toBe('Agents');
+    expect(rows[19]?.left).toBe('◆  main');
+    expect(rows[22]?.left).toBe('model');
+    expect(marksOf(rows)).toEqual(['↓ 31 more below']);
+  });
+
+  it('shows marks on both sides when the Sessions section is scrolled to the middle', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: SHORT_ROWS, sessions: FORTY, scroll: { sessions: 12, agents: 0 } }));
+    expect(rows[7]).toMatchObject({ left: '↑ 12 more above', dim: true, target: { kind: 'more', section: 'sessions', direction: 'up' } });
+    expect(lefts(rows.slice(8, 16))).toEqual(FORTY.slice(12, 20).map((session) => session.firstPrompt));
+    expect(rows[16]).toMatchObject({ left: '↓ 20 more below', dim: true, target: { kind: 'more', section: 'sessions', direction: 'down' } });
+    expect(rows[18]?.left).toBe('Agents');
+  });
+
+  it('shows the last page when the stored top is past the end', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: SHORT_ROWS, sessions: FORTY, scroll: { sessions: 999, agents: 0 } }));
+    expect(rows[7]).toMatchObject({ left: '↑ 31 more above', target: { kind: 'more', section: 'sessions', direction: 'up' } });
+    expect(lefts(rows.slice(8, 17))).toEqual(FORTY.slice(31).map((session) => session.firstPrompt));
+    expect(marksOf(rows)).toEqual(['↑ 31 more above']);
+    expect(rows[18]?.left).toBe('Agents');
+  });
+
+  it('gives the Agents at most half of the body rows, with their own marks, and the Sessions the rest', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: SHORT_ROWS, subagents: subagentsOf(15) }));
+    expect(lefts(rows.slice(6, 17))).toEqual([
+      'Sessions in project',
+      'third task',
+      'second task',
+      'first task',
+      '',
+      'Agents',
+      '◆  main',
+      '◇  agent0: doing 0',
+      '◇  agent1: doing 1',
+      '◇  agent2: doing 2',
+      '↓ 12 more below',
+    ]);
+    expect(rows[16]).toMatchObject({ dim: true, target: { kind: 'more', section: 'agents', direction: 'down' } });
+    expect(marksOf(rows)).toEqual(['↓ 12 more below']);
+  });
+
+  it('scrolls each section without moving the other', () => {
+    const base = { rows: SHORT_ROWS, sessions: FORTY, subagents: subagentsOf(15) };
+    const at = (sessions: number, agents: number) => lefts(sidebarRowsOf(factsOf({ ...base, scroll: { sessions, agents } })));
+    expect(at(0, 0).slice(6, 20)).toEqual([
+      'Sessions in project',
+      'task 0',
+      'task 1',
+      'task 2',
+      'task 3',
+      'task 4',
+      '↓ 35 more below',
+      '',
+      'Agents',
+      '◆  main',
+      '◇  agent0: doing 0',
+      '◇  agent1: doing 1',
+      '◇  agent2: doing 2',
+      '↓ 12 more below',
+    ]);
+    expect(at(0, 8).slice(6, 14)).toEqual(at(0, 0).slice(6, 14));
+    expect(at(0, 8).slice(14, 20)).toEqual(['Agents', '↑ 8 more above', '◇  agent7: doing 7', '◇  agent8: doing 8', '◇  agent9: doing 9', '↓ 5 more below']);
+    expect(at(20, 0).slice(14, 20)).toEqual(at(0, 0).slice(14, 20));
+    expect(at(20, 0).slice(6, 14)).toEqual(['Sessions in project', '↑ 20 more above', 'task 20', 'task 21', 'task 22', 'task 23', '↓ 16 more below', '']);
+  });
+
+  it('shrinks each section to its heading and one row on a very short terminal, with no marks', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: 15, sessions: FORTY, subagents: subagentsOf(15), scroll: { sessions: 5, agents: 3 } }));
+    expect(lefts(rows.slice(6, 14))).toEqual(['Sessions in project', 'task 5', '', 'Agents', '◇  agent2: doing 2', '', '', 'model']);
+    expect(marksOf(rows)).toEqual([]);
+  });
+
+  it('tells per section how many items it has, how many rows it gives them, and the top it shows', () => {
+    expect(sidebarSectionsOf(factsOf({ rows: SHORT_ROWS, sessions: FORTY, scroll: { sessions: 999, agents: 4 } }))).toEqual({
+      sessions: { count: 40, capacity: 10, top: 31 },
+      agents: { count: 1, capacity: 1, top: 0 },
+    });
+    expect(sidebarSectionsOf(factsOf({ rows: SHORT_ROWS, sessions: FORTY, subagents: subagentsOf(15), scroll: { sessions: 12, agents: 2 } }))).toEqual({
+      sessions: { count: 40, capacity: 6, top: 12 },
+      agents: { count: 16, capacity: 5, top: 2 },
+    });
   });
 });

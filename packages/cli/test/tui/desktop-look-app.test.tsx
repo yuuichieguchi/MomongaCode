@@ -529,6 +529,265 @@ describe('desktop-look Sidebar', () => {
   });
 });
 
+const SCROLL_TERMINAL = { columns: 140, rows: 24 } as const;
+const wheel = (button: 'wheel-up' | 'wheel-down', row: number, col: number): TerminalEvent => ({ type: 'mouse', kind: 'wheel', button, col, row, ...PLAIN_MODIFIERS });
+const taskTitle = (index: number): string => `task ${String(index).padStart(2, '0')}`;
+const storedTask = (index: number) => ({
+  session: { id: `sess-${String(index).padStart(2, '0')}`, createdAt: 10_000 - index },
+  firstPrompt: taskTitle(index),
+  runs: [
+    {
+      id: `r-${index}`,
+      frames: [
+        frame({ type: 'user.message', text: taskTitle(index) }),
+        frame({ type: 'agent.message.delta', step: 1, itemId: 'm1', text: `answer ${String(index).padStart(2, '0')}` }),
+        frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+      ],
+    },
+  ],
+});
+const FOURTEEN_TASKS = Array.from({ length: 14 }, (_, index) => storedTask(index));
+const sidebarColumnOf = (shown: string): string[] =>
+  stripVTControlCharacters(shown)
+    .split('\n')
+    .map((line) => {
+      const sidebar = line.slice(0, SIDEBAR_WIDTH);
+      const content = sidebar.length === SIDEBAR_WIDTH && sidebar.endsWith('│') ? sidebar.slice(0, -1) : sidebar;
+      return content.trim();
+    });
+const sessionsBodyOf = (shown: string): string[] => {
+  const column = sidebarColumnOf(shown);
+  const heading = column.findIndex((line) => line.startsWith('Sessions in'));
+  const agents = column.findIndex((line) => line === 'Agents');
+  return column.slice(heading + 1, agents - 1);
+};
+const agentsRowsOf = (shown: string): string[] => {
+  const column = sidebarColumnOf(shown);
+  const agents = column.findIndex((line) => line === 'Agents');
+  return column.slice(agents, agents + 2);
+};
+const tasksFrom = (first: number, count: number): string[] => Array.from({ length: count }, (_, offset) => taskTitle(first + offset));
+const startWithTasks = (extra: Parameters<typeof start>[0] = {}) => {
+  const place = freshPlace();
+  return start({ settingsPlace: { home: place.home, projectDir: place.project }, conversations: FOURTEEN_TASKS, session: { createdAt: 100_000 }, ...extra }, { startup: STARTUP }, SCROLL_TERMINAL);
+};
+
+const invertedSidebarRowsOf = (shown: string): string[] =>
+  shown.split('\n').flatMap((line) => {
+    let inverse = false;
+    let column = 0;
+    let lit = '';
+    for (let at = 0; at < line.length && column < SIDEBAR_WIDTH; ) {
+      const sgr = /^\u001b\[([0-9;]*)m/.exec(line.slice(at));
+      if (sgr !== null) {
+        for (const code of (sgr[1] ?? '').split(';')) {
+          if (code === '7') inverse = true;
+          if (code === '27' || code === '0' || code === '') inverse = false;
+        }
+        at += sgr[0].length;
+        continue;
+      }
+      const other = /^\u001b(\[[0-9;?]*[A-Za-z]|\][^\u0007]*\u0007)/.exec(line.slice(at));
+      if (other !== null) {
+        at += other[0].length;
+        continue;
+      }
+      const char = String.fromCodePoint(line.codePointAt(at) ?? 32);
+      if (inverse) lit += char;
+      column += displayWidth(char);
+      at += char.length;
+    }
+    return lit.trim() === '' ? [] : [lit.trim()];
+  });
+
+const startWithTwoSubagents = async () => {
+  const place = freshPlace();
+  const started = await start({ settingsPlace: { home: place.home, projectDir: place.project } }, { startup: STARTUP }, { columns: 140, rows: 35 });
+  await runStarted(started.backend, started.app, 'work');
+  started.backend.following().onChildStarted('explore', 'sub-1', 0, 'm', undefined);
+  started.backend.following().onChildStarted('review', 'sub-2', 0, 'm', undefined);
+  await untilFrame(started.app, (shown) => sidebarColumnOf(shown).some((line) => line.includes('explore')) && sidebarColumnOf(shown).some((line) => line.includes('review')));
+  return started;
+};
+
+const focusSidebarRow = async (app: Instance, label: string): Promise<void> => {
+  app.stdin.write(CTRL_X_S);
+  for (let press = 0; press < 30; press += 1) {
+    const shown = app.lastFrame() ?? '';
+    if (invertedSidebarRowsOf(shown).some((row) => row.includes(label))) return;
+    const before = invertedSidebarRowsOf(shown).join('\n');
+    app.stdin.write(KEYS.down);
+    await untilFrame(app, (next) => invertedSidebarRowsOf(next).join('\n') !== before);
+  }
+  throw new Error(`the sidebar focus never reached "${label}"`);
+};
+
+describe('desktop-look Sidebar focus when the focused agent ends', () => {
+  it('moves the sidebar focus to the agent that takes the place of a focused subagent that ends', async () => {
+    const { app, backend } = await startWithTwoSubagents();
+    await focusSidebarRow(app, 'explore');
+    expect(invertedSidebarRowsOf(app.lastFrame() ?? '').filter((row) => row.includes('explore') || row.includes('review'))).toEqual([expect.stringContaining('explore')]);
+
+    backend.following().onChildEnded('explore', 'sub-1', { kind: 'failed', error: new Error('ended') });
+    const after = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('explore')));
+    expect(invertedSidebarRowsOf(after).filter((row) => row.includes('review') || row.includes('main'))).toEqual([expect.stringContaining('review')]);
+
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'Subagent review');
+    app.unmount();
+  });
+
+  it('moves the sidebar focus to the last agent when the focused last subagent ends', async () => {
+    const { app, backend } = await startWithTwoSubagents();
+    backend.following().onChildEnded('explore', 'sub-1', { kind: 'failed', error: new Error('ended') });
+    await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('explore')));
+    await focusSidebarRow(app, 'review');
+
+    backend.following().onChildEnded('review', 'sub-2', { kind: 'failed', error: new Error('ended') });
+    const after = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('review')));
+    expect(invertedSidebarRowsOf(after).filter((row) => row.includes('main'))).toEqual([expect.stringContaining('main')]);
+
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('Subagent ') && stripVTControlCharacters(shown).includes('work'));
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).not.toContain('Subagent ');
+    app.unmount();
+  });
+
+  it('keeps the sidebar focus on the place of the focused subagent after an earlier one ended, and gives it to the one that slid into that place when it ends too', async () => {
+    const place = freshPlace();
+    const { app, backend } = await start({ settingsPlace: { home: place.home, projectDir: place.project } }, { startup: STARTUP }, { columns: 140, rows: 35 });
+    await runStarted(backend, app, 'work');
+    const agents = ['a1', 'a2', 'a3', 'a4', 'a5'];
+    agents.forEach((agent, index) => backend.following().onChildStarted(agent, `sub-${index + 1}`, 0, 'm', undefined));
+    await untilFrame(app, (shown) => agents.every((agent) => sidebarColumnOf(shown).some((line) => line.includes(agent))));
+    const agentRows = (shown: string) => invertedSidebarRowsOf(shown).filter((row) => row.includes('main') || agents.some((agent) => row.includes(agent)));
+
+    await focusSidebarRow(app, 'a3');
+    expect(agentRows(app.lastFrame() ?? '')).toEqual([expect.stringContaining('a3')]);
+
+    backend.following().onChildEnded('a1', 'sub-1', { kind: 'failed', error: new Error('ended') });
+    const afterFirst = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('a1')));
+    expect(agentRows(afterFirst)).toEqual([expect.stringContaining('a3')]);
+
+    backend.following().onChildEnded('a3', 'sub-3', { kind: 'failed', error: new Error('ended') });
+    const afterThird = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('a3')));
+    expect(agentRows(afterThird)).toEqual([expect.stringContaining('a4')]);
+
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'Subagent a4');
+    app.unmount();
+  });
+
+  it('keeps the focus on the agent that slid into the place of an ended one when another agent above it ends', async () => {
+    const place = freshPlace();
+    const { app, backend } = await start({ settingsPlace: { home: place.home, projectDir: place.project } }, { startup: STARTUP }, { columns: 140, rows: 35 });
+    await runStarted(backend, app, 'work');
+    const agents = ['b1', 'b2', 'b3', 'b4'];
+    agents.forEach((agent, index) => backend.following().onChildStarted(agent, `sub-${index + 1}`, 0, 'm', undefined));
+    await untilFrame(app, (shown) => agents.every((agent) => sidebarColumnOf(shown).some((line) => line.includes(agent))));
+    const agentRows = (shown: string) => invertedSidebarRowsOf(shown).filter((row) => row.includes('main') || agents.some((agent) => row.includes(agent)));
+
+    await focusSidebarRow(app, 'b2');
+    expect(agentRows(app.lastFrame() ?? '')).toEqual([expect.stringContaining('b2')]);
+
+    backend.following().onChildEnded('b2', 'sub-2', { kind: 'failed', error: new Error('ended') });
+    const afterSecond = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('b2')));
+    expect(agentRows(afterSecond)).toEqual([expect.stringContaining('b3')]);
+
+    backend.following().onChildEnded('b1', 'sub-1', { kind: 'failed', error: new Error('ended') });
+    const afterFirst = await untilFrame(app, (shown) => !sidebarColumnOf(shown).some((line) => line.includes('b1')));
+    expect(agentRows(afterFirst)).toEqual([expect.stringContaining('b3')]);
+
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'Subagent b3');
+    app.unmount();
+  });
+});
+
+describe('desktop-look Sidebar sections scroll on their own', () => {
+  it('scrolls only the Sessions section with the wheel over it, three rows a notch, and shows how many are hidden', async () => {
+    const { app, terminal } = await startWithTasks();
+    const first = await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    expect(sessionsBodyOf(first)).toEqual([...tasksFrom(0, 9), '↓ 5 more below']);
+    const agentsBefore = agentsRowsOf(first);
+    expect(agentsBefore).toEqual(['Agents', '◆  main']);
+
+    const over = hitCoords(app, taskTitle(2), 1);
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    const down = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 3 more above');
+    expect(sessionsBodyOf(down)).toEqual(['↑ 3 more above', ...tasksFrom(3, 8), '↓ 3 more below']);
+    expect(agentsRowsOf(down)).toEqual(agentsBefore);
+
+    terminal.emit(wheel('wheel-up', over.row, over.col));
+    const up = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === taskTitle(0));
+    expect(sessionsBodyOf(up)).toEqual([...tasksFrom(0, 9), '↓ 5 more below']);
+    expect(agentsRowsOf(up)).toEqual(agentsBefore);
+    app.unmount();
+  });
+
+  it('moves a section by one page when its "more below" mark is clicked', async () => {
+    const { app, terminal } = await startWithTasks();
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    const mark = hitCoords(app, '↓ 5 more below', 1);
+    click(terminal, mark.row, mark.col);
+    const paged = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 5 more above');
+    expect(sessionsBodyOf(paged)).toEqual(['↑ 5 more above', ...tasksFrom(5, 9)]);
+    app.unmount();
+  });
+
+  it('follows the focus with ctrl+x s and down past the last shown session, and opens it with enter', async () => {
+    const { app } = await startWithTasks();
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    app.stdin.write(CTRL_X_S);
+    for (let press = 0; press < 3 + 9; press += 1) app.stdin.write(KEYS.down);
+    const followed = await untilFrame(app, (shown) => sessionsBodyOf(shown).includes(taskTitle(9)));
+    expect(sessionsBodyOf(followed)).toEqual(['↑ 2 more above', ...tasksFrom(2, 8), '↓ 4 more below']);
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'answer 09');
+    app.unmount();
+  });
+
+  it("reveals an old session opened with /resume by scrolling the least needed, and keeps the person's wheel position when the listing is read again", async () => {
+    const { app, backend, terminal } = await startWithTasks();
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    await type(app, '/resume sess-13', '/resume sess-13');
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'answer 13');
+    const revealed = await untilFrame(app, (shown) => sessionsBodyOf(shown).includes(taskTitle(13)));
+    expect(sessionsBodyOf(revealed)).toEqual(['↑ 5 more above', ...tasksFrom(5, 9)]);
+
+    const over = hitCoords(app, taskTitle(7), 1);
+    terminal.emit(wheel('wheel-up', over.row, over.col));
+    const wheeled = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 2 more above');
+    expect(sessionsBodyOf(wheeled)).toEqual(['↑ 2 more above', ...tasksFrom(2, 8), '↓ 4 more below']);
+
+    await type(app, 'more work', 'more work');
+    app.stdin.write(KEYS.enter);
+    await untilOutput(app, 'more work');
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView({ sessionId: 'sess-13' }));
+    const reread = await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('●'));
+    expect(sessionsBodyOf(reread)).toEqual(['↑ 2 more above', ...tasksFrom(2, 8), '↓ 4 more below']);
+    app.unmount();
+  });
+
+  it('scrolls to the top when a new conversation is started while the list is scrolled down', async () => {
+    const { app, backend, terminal } = await startWithTasks();
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    const over = hitCoords(app, taskTitle(2), 1);
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 3 more above');
+
+    const fresh = hitCoords(app, '+  New conversation', 1);
+    click(terminal, fresh.row, fresh.col);
+    await backend.called('session-stream-open:session-2');
+    await runStarted(backend, app, 'brand new idea');
+    const top = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === 'brand new idea' || sessionsBodyOf(shown)[0]?.startsWith('brand new idea') === true);
+    expect(sessionsBodyOf(top).slice(1)).toEqual([...tasksFrom(0, 8), '↓ 6 more below']);
+    app.unmount();
+  });
+});
+
 describe('desktop-look button panels and O3(b)', () => {
   it('renders filled horizontal button cards for approvals and outlined cards for pickers, with two-click O3(b) on enter lists', async () => {
     const { app, backend, terminal } = startSurfaces({ reply: DARK_REPLY });
