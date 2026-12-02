@@ -62,6 +62,7 @@ export type PlanFlows = {
   catalogPicker(profile: PlanProfileView, account: string): Promise<boolean>;
   welcome(profiles: readonly PlanProfileView[]): Promise<void>;
   usageLimit(profile: PlanProfileView): Promise<void>;
+  providerUsageLimit(): Promise<void>;
   planUseNotEnabled(profile: PlanProfileView, account: string | undefined): Promise<void>;
   notEligible(profile: PlanProfileView): Promise<void>;
 };
@@ -807,6 +808,13 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     ]);
   };
 
+  const providerUsageLimit = async (): Promise<void> => {
+    await chooseFrom({}, [
+      { row: { label: CONTINUE_WITH_ANOTHER_MODEL }, act: () => modelList(ports.model(), 'others') },
+      { row: { label: 'Dismiss' }, act: async () => undefined },
+    ]);
+  };
+
   const planUseNotEnabled = async (profile: PlanProfileView, account: string | undefined): Promise<void> => {
     await chooseFrom({}, [
       { row: signInRow(profile, `Enable ${profile.messages.identityLabel} plan use`), act: () => (account === undefined ? providerFlowRead(profile) : signInFlow(profile, account, true, true)) },
@@ -822,5 +830,5 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     ]);
   };
 
-  return { login, logout, modelPicker, providerFlow, catalogPicker, welcome, usageLimit, planUseNotEnabled, notEligible };
+  return { login, logout, modelPicker, providerFlow, catalogPicker, welcome, usageLimit, providerUsageLimit, planUseNotEnabled, notEligible };
 };

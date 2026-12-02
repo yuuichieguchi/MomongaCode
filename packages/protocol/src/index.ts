@@ -864,7 +864,7 @@ export type {
   ResponseToolChoice,
   Usage,
 } from './open-responses.ts';
-export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, SERVICE_UNAVAILABLE_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
+export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, PROVIDER_RATE_LIMITED_CODE, SERVICE_UNAVAILABLE_STATUS, TOO_MANY_REQUESTS_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
 export type {
   CountTokensMethod,
   CountTokensMomongaExtension,

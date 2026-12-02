@@ -56,7 +56,7 @@ const AFTER_THE_GATEWAY_BUDGET: [string, ErrorFields][] = [
 ];
 
 const deferral = (retryAfterMs: number): ErrorFields =>
-  ({ status: 429, type: 'too_many_requests', code: 'rate_limited', message: 'come back later', retryAfterMs, deferred: true }) as ErrorFields;
+  ({ status: 503, type: 'server_error', code: 'rate_limited', message: 'come back later', retryAfterMs, deferred: true }) as ErrorFields;
 
 const hopFailure = (): ScriptStep => thrown({ status: 0, type: 'transport', code: 'gateway_unavailable', message: 'socket reset', provenNotSent: false });
 

@@ -22,8 +22,8 @@ const REQUEUED: [string, () => ScriptStep, string][] = [
     'a deferral',
     () =>
       gatewayErrorStep({
-        status: 429,
-        type: 'too_many_requests',
+        status: 503,
+        type: 'server_error',
         code: 'rate_limited',
         message: 'wait',
         retryAfterMs: 1000,

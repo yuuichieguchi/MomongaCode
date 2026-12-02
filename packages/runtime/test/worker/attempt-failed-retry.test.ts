@@ -16,7 +16,7 @@ const WAITS: [string, () => ScriptStep, string][] = [
   ['an unreachable provider', () => throwing({ status: 502, type: 'server_error', code: 'provider_unavailable', message: 'the chat-completions upstream is unreachable' }), 'provider_unavailable'],
   [
     'a deferral beyond the gateway window',
-    () => throwing({ status: 429, type: 'too_many_requests', code: 'rate_limited', message: 'wait', retryAfterMs: 90_000, deferred: true }),
+    () => throwing({ status: 503, type: 'server_error', code: 'rate_limited', message: 'wait', retryAfterMs: 90_000, deferred: true }),
     'rate_limited',
   ],
 ];
@@ -41,7 +41,7 @@ describe('attempt.failed carries when the run is tried again, its attempt and th
   it('a deferral sets retryAt to the deferral instant, the failure time plus the wait the provider asked for', async () => {
     const env = await makeEnv({ maxAttempts: 3, maxTotalAttempts: ATTEMPT_LIMIT });
     const failedAt = env.clock.now();
-    env.gateway.script.push(throwing({ status: 429, type: 'too_many_requests', code: 'rate_limited', message: 'wait', retryAfterMs: 90_000, deferred: true }), textStep('Recovered.'));
+    env.gateway.script.push(throwing({ status: 503, type: 'server_error', code: 'rate_limited', message: 'wait', retryAfterMs: 90_000, deferred: true }), textStep('Recovered.'));
     const run = await env.enqueue('Work');
 
     await env.runOnce(env.worker());

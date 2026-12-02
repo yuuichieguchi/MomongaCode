@@ -141,12 +141,12 @@ describe('a 4xx on the wrap-up call stops the run with the original stop reason'
 });
 
 describe('wrap-up dispositions: one rule decides what is requeued', () => {
-  const DEFERRED_429 = { status: 429, type: 'too_many_requests', code: 'rate_limited', message: 'come back later', retryAfterMs: 100_000, deferred: true } as ErrorFields;
+  const DEFERRED_503 = { status: 503, type: 'server_error', code: 'rate_limited', message: 'come back later', retryAfterMs: 100_000, deferred: true } as ErrorFields;
 
   it.for([
     { status: 408, type: 'invalid_request', code: 'http_408', message: 'the gateway answered HTTP 408' },
     { status: 409, type: 'invalid_request', code: 'idempotency_key_in_progress', message: 'the key is in flight' },
-    DEFERRED_429,
+    DEFERRED_503,
   ] satisfies ErrorFields[])('requeues a $status $code on the wrap-up call', async (fields) => {
     const env = await stopEnv();
     env.gateway.script.push(callsStep([{ callId: 'call_w_1', name: 'Echo', args: { value: 'x' } }]), thrown(fields), textStep('Summary.'));

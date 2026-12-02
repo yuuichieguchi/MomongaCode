@@ -39,8 +39,8 @@ function endsWithoutTerminal(): ScriptStep {
 
 const deferredStep = (): ScriptStep =>
   gatewayErrorStep({
-    status: 429,
-    type: 'too_many_requests',
+    status: 503,
+    type: 'server_error',
     code: 'rate_limited',
     message: 'the upstream asked for a wait longer than the whole retry budget',
     retryAfterMs: DEFERRED_RETRY_AFTER_MS,
@@ -217,8 +217,8 @@ describe('worker gateway failures', () => {
 
   const upstreamCodedDeferral = (): ScriptStep =>
     gatewayErrorStep({
-      status: 429,
-      type: 'too_many_requests',
+      status: 503,
+      type: 'server_error',
       code: 'rate_limit_error',
       message: 'the upstream asked for a wait longer than the whole retry budget',
       retryAfterMs: DEFERRED_RETRY_AFTER_MS,

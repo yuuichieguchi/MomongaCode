@@ -39,3 +39,22 @@ describe('ACP reports a usage stop as stopped: usage_limit (P3c, M7)', () => {
     });
   });
 });
+
+describe('ACP reports the usage stop of a service that is not a plan the same way (gemini-api.md 3.9)', () => {
+  it('fails the prompt with stopped: usage_limit and passes the error with its code, message and resetsAt through', () => {
+    const resetsAt = 1_796_140_860_000;
+    const run = runView({ id: 'run-9', status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'provider_rate_limited', message: 'Resource has been exhausted', resetsAt } as never });
+    let failure: unknown;
+    try {
+      stopReasonOf(run);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(RequestError);
+    expect(failure).toMatchObject({
+      code: RUN_STOPPED_CODE,
+      data: { runId: 'run-9', status: 'STOPPED', stopReason: 'usage_limit', error: { code: 'provider_rate_limited', message: 'Resource has been exhausted', resetsAt } },
+    });
+    expect((failure as Error).message).toBe('run run-9 stopped: usage_limit');
+  });
+});

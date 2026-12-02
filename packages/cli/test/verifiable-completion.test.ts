@@ -26,6 +26,8 @@ vi.mock('../src/run/headless.ts', async (importOriginal) => {
   };
 });
 
+const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC');
+
 const harness = () => {
   const out: string[] = [];
   const entry = async (): Promise<number> => 0;
@@ -96,7 +98,7 @@ describe('the end of a headless run that stopped with unmet conditions', () => {
     const result = resultOf({ ...unmet(), report } as never, 'done');
     expect(result).toMatchObject({ subtype: 'error', is_error: true, stop_reason: 'conditions_unmet' });
     expect((result as unknown as { report?: unknown }).report).toEqual(report);
-    expect(describeEnd(unmet())).toContain('conditions_unmet');
+    expect(endOf(unmet())).toContain('conditions_unmet');
   });
 });
 
