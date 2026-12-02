@@ -949,6 +949,26 @@ describe('a stream of the program that is gone ends sending at once; the reason 
     expect(await opened.answer(call)).toEqual({ kind: 'ended', end: exited });
   });
 
+  it.for([
+    ['the program exits within the grace', 'exit'],
+    ['no exit comes within the grace', 'none'],
+  ] as const)('a close after a failed write changes nothing; the end is decided by cause: %s', async ([, after]) => {
+    const timers = fakeTiming();
+    const broken = new Error('the pipe to the agent broke');
+    const exit = Promise.withResolvers<LeaderExit>();
+    const wrote = Promise.withResolvers<void>();
+    const opened = listen({ toAgent: new WritableStream<Uint8Array>({ write: () => (wrote.resolve(), Promise.reject(broken)) }), fromAgent: new TransformStream<Uint8Array, Uint8Array>().readable, exited: exit.promise }, NEVER_ASKED, undefined, undefined, timers);
+    const call = opened.connection.initialize();
+    await wrote.promise;
+    expect(await opened.connection.cancel(SID)).toEqual({ kind: 'ended' });
+    opened.connection.close();
+    if (after === 'exit') exit.resolve({ code: 3, signal: null });
+    const expected = after === 'exit' ? { kind: 'exited', exit: { code: 3, signal: null } } : { kind: 'failed', error: broken };
+    expect(await settledWithin(timers, opened.connection.ended)).toEqual(expected);
+    expect(await opened.answer(call)).toEqual({ kind: 'ended', end: expected });
+    expect(opened.events.filter((event) => event.kind === 'ended')).toEqual([{ kind: 'ended', end: expected }]);
+  });
+
   it('the agent output gone while the program goes on: failed when the grace passes', async () => {
     const timers = fakeTiming();
     const output = new TransformStream<Uint8Array, Uint8Array>();
