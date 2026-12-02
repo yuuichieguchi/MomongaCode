@@ -36,8 +36,11 @@ const cutTo = (text: string, columns: number): string => {
 };
 
 export const conversationRow = (listed: SessionSummary, now: number, columns: number): string => {
-  const facts = ` · ${ageText(listed.createdAt, now)} · ${listed.runs} ${listed.runs === 1 ? 'run' : 'runs'}`;
-  return `${cutTo(listed.firstPrompt.replaceAll(/\s+/g, ' ').trim(), columns - ROW_MARGIN_COLUMNS - displayWidth(facts))}${facts}`;
+  const facts = `${ageText(listed.createdAt, now)} · ${listed.runs} ${listed.runs === 1 ? 'run' : 'runs'}`;
+  const prompt = listed.firstPrompt.replaceAll(/\s+/g, ' ').trim();
+  if (prompt === '') return facts;
+  const separated = ` · ${facts}`;
+  return `${cutTo(prompt, columns - ROW_MARGIN_COLUMNS - displayWidth(separated))}${separated}`;
 };
 
 export type ResumePorts = {

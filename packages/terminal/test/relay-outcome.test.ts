@@ -102,6 +102,16 @@ describe('the outcome of a relay is decided by its exit frame first', () => {
     expect(await relay.ended).toEqual<RelayEnd>({ kind: 'failed', cause: 'the relay wrote a frame of unknown type 9 and length 1' });
   });
 
+  it.each([
+    ['neither a code nor a signal', -1, -1],
+    ['both a code and a signal', 0, 1],
+  ] as const)('ends as failed on an exit frame with %s, as a broken frame', async (_name, code, signal) => {
+    const { fake, relay } = started();
+    fake.events().output(exitFrame(code, signal));
+    fake.events().closed(0, null);
+    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'failed', cause: `the relay wrote an exit frame with code ${code} and signal ${signal}` });
+  });
+
   it('ends as failed on an exit frame of the wrong length', async () => {
     const { fake, relay } = started();
     fake.events().output(encodeFrame(2, new Uint8Array(4)));
@@ -111,10 +121,10 @@ describe('the outcome of a relay is decided by its exit frame first', () => {
 
   it('ends with the exit frame even when a protocol violation follows it', async () => {
     const { fake, relay } = started();
-    fake.events().output(exitFrame(0, 1));
+    fake.events().output(exitFrame(-1, 1));
     fake.events().output(encodeFrame(9, new Uint8Array(0)));
     fake.events().closed(0, null);
-    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'exit', code: 0, signal: 'SIG1' });
+    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'exit', code: null, signal: 'SIG1' });
   });
 });
 

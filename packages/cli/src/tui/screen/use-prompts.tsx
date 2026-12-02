@@ -78,7 +78,7 @@ export type PromptsHost = {
   terminal: ScreenTerminal;
   keepTyped(text: string): void;
   columns(): number;
-  panelRows: number;
+  panelRows(): number;
   keys: KeyTable;
   screenReader: boolean;
   interruptRun(): void;
@@ -136,6 +136,7 @@ export type PromptPointerHost = {
   terminal: ScreenTerminal;
   active: boolean;
   allocation: RowAllocation;
+  paneRows: number;
   panelOpen: boolean;
   menuOpen: boolean;
   panelPress(row: number, col: number): void;
@@ -147,7 +148,7 @@ export type PromptPointerHost = {
 export const usePromptPointer = (host: PromptPointerHost): void => {
   const onEvent = useEffectEvent((event: TerminalEvent): boolean => {
     if (!host.active || event.type !== 'mouse') return false;
-    const hit = regionAt(host.allocation, event.row);
+    const hit = regionAt(host.allocation, event.row, host.paneRows);
     if (hit === undefined) return false;
     const panel = hit.region === 'input' && host.panelOpen;
     if (!panel && !(hit.region === 'menu' && host.menuOpen)) return false;
@@ -430,7 +431,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     return panelSelection.current?.owner === active.owner ? panelSelection.current.state : selectStart(active.spec);
   };
 
-  const frameOf = (active: Active): SelectFrame => ({ width: host.columns(), rows: host.panelRows, border: active.border && !host.screenReader });
+  const frameOf = (active: Active): SelectFrame => ({ width: host.columns(), rows: host.panelRows(), border: active.border && !host.screenReader });
 
   const textOf = (active: Active): readonly TextRow[] => {
     const frame = frameOf(active);
@@ -861,8 +862,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   };
 
   const overlayPanel = (overlay: PanelOverlay, editor: EditorState): DrawnPanel => ({
-    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns()} rows={host.panelRows} />,
-    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns(), rows: host.panelRows }),
+    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns()} rows={host.panelRows()} />,
+    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns(), rows: host.panelRows() }),
   });
 
   const keptView = (layer: Layer, kept: Extract<Overlay, { kind: 'kept' }>): DrawnPanel => {

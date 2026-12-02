@@ -207,6 +207,7 @@ export type ToolViewHost = {
   window: ViewWindow | undefined;
   opening: ToolViewOpening;
   allocation: RowAllocation;
+  paneRows: number;
   readStoredResult: StoredResultReader;
   reportError(error: unknown): void;
 };
@@ -344,7 +345,7 @@ export const useToolView = (host: ToolViewHost): ToolView => {
 
   const expandAt = (screenRow: number): { index: number; entry: ToolEntry } | undefined => {
     if (host.window === undefined || host.yielded || current() !== undefined) return undefined;
-    const hit = regionAt(host.allocation, screenRow);
+    const hit = regionAt(host.allocation, screenRow, host.paneRows);
     const visible = hit?.region === 'viewport' ? host.window.rows[hit.row] : undefined;
     const index = visible === undefined ? undefined : store.indexOfId(visible.entryId);
     const entry = index === undefined ? undefined : toolAt(store, index);

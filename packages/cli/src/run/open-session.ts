@@ -10,7 +10,7 @@ import { ensureSessionDaemon } from '../daemon/ensure-daemon.ts';
 import { endSessionWhenMovedAway, sessionSocketResolver } from '../daemon/generations.ts';
 import type { CliPorts } from '../ports.ts';
 import type { DaemonPorts, NewerListener } from '../daemon/ensure-daemon.ts';
-import { reopenedSession } from './resolve-session.ts';
+import { continuedSessionWithTerminal, reopenedSession } from './resolve-session.ts';
 import { folderExistsOnDisk } from '../node-ports.ts';
 import type { HeadlessReopen } from './resolve-session.ts';
 import { UsageError } from '../usage-error.ts';
@@ -43,8 +43,7 @@ export type TypedSessionOptions = Pick<SessionOptions, 'permissionMode' | 'bypas
 
 const BYPASS_MODE: PermissionMode = 'bypassPermissions';
 
-export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, typed: TypedSessionOptions): Promise<SessionView> => {
-  const stored = await reopenedSession(client, cwd, platform, reopen, folderExistsOnDisk);
+const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, stored: SessionView, typed: TypedSessionOptions): Promise<SessionView> => {
   const mode = typed.permissionMode ?? stored.permissionMode;
   if (mode === BYPASS_MODE && typed.bypassAllowed !== true) throw new UsageError(messageOf('storedBypassNeedsOptIn', 'cli', { id: stored.id }));
   if (mode === BYPASS_MODE && !stored.bypassAllowed) throw new UsageError(messageOf('bypassNotStarted', 'cli', { id: stored.id }));
@@ -55,6 +54,12 @@ export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions'
   };
   return Object.keys(update).length === 0 ? stored : client.updateSession(stored.id, update);
 };
+
+export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, typed: TypedSessionOptions): Promise<SessionView> =>
+  storedAsTyped(client, await reopenedSession(client, cwd, platform, reopen, folderExistsOnDisk), typed);
+
+export const continuedWithTerminalAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, live: ReadonlySet<string>, typed: TypedSessionOptions): Promise<SessionView> =>
+  storedAsTyped(client, await continuedSessionWithTerminal(client, cwd, live), typed);
 
 export type CliSession = {
   client: RuntimeClient;

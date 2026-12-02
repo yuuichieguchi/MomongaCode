@@ -164,7 +164,12 @@ const messageOf = (record: Record<string, unknown>): TerminalMessage => {
     case 'title':
       return { op, title: text(record, 'title') };
     case 'ended':
-      if (record['reason'] === 'exit') return { op, reason: 'exit', code: nullable(record, 'code', integer), signal: nullable(record, 'signal', text) };
+      if (record['reason'] === 'exit') {
+        const code = nullable(record, 'code', integer);
+        const signal = nullable(record, 'signal', text);
+        if ((code === null) === (signal === null)) return refuse('an exit carries exactly one of code and signal');
+        return { op, reason: 'exit', code, signal };
+      }
       if (record['reason'] === 'failed') return { op, reason: 'failed', cause: text(record, 'cause') };
       return { op, reason: oneOf(record, 'reason', ENDED_WITHOUT_EXIT) };
     default:

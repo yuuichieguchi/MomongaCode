@@ -132,6 +132,8 @@ describe('the host wire: JSON message frames, each followed by a bytes frame whe
     ['ended failed without a cause', jsonFrame({ op: 'ended', reason: 'failed' })],
     ['ended failed with a cause that is not a string', jsonFrame({ op: 'ended', reason: 'failed', cause: 7 })],
     ['ended with an unknown reason', jsonFrame({ op: 'ended', reason: 'bored' })],
+    ['ended exit with neither code nor signal', jsonFrame({ op: 'ended', reason: 'exit', code: null, signal: null })],
+    ['ended exit with both code and signal', jsonFrame({ op: 'ended', reason: 'exit', code: 0, signal: 'SIGHUP' })],
     ['attached with an unknown mouse encoding', jsonFrame({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'morse', cursorVisible: true })],
     ['attached without cursorVisible', jsonFrame({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'x10' })],
     ['attached with a string cursorVisible', jsonFrame({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'x10', cursorVisible: 'true' })],

@@ -7,7 +7,7 @@ import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
 import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
-import { continuedSession, locateSession, resolveSession } from '../src/run/resolve-session.ts';
+import { continuedSessionWithTerminal, locateSession, resolveSession } from '../src/run/resolve-session.ts';
 import type { FollowHandlers, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
 import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
@@ -26,6 +26,8 @@ import { createFromTemplate } from '../src/tui/file-templates.ts';
 import { pendingProjectServerOf } from '../src/tui/project-items.ts';
 import type { NetworkCheck, NetworkView } from '../src/tui/commands/network.ts';
 import type { TemplateFiles } from '../src/tui/file-templates.ts';
+import { fakeTerminalPane } from './fake-terminal-pane.ts';
+import type { FakeTerminalPane } from './fake-terminal-pane.ts';
 
 const templateFiles: TemplateFiles = {
   readTextIfPresent: async (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined),
@@ -79,6 +81,7 @@ export const FAKE_ANSWER_MS = 5;
 
 
 export type FakeBackend = TuiBackend & {
+  readonly terminal: FakeTerminalPane;
   readonly opened: { model: string | undefined; permissionMode: PermissionMode | undefined; effort?: ReasoningEffort }[];
   readonly detections: DetectRequest[];
   readonly secrets: Map<string, string>;
@@ -320,6 +323,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     if (options.settingsPlace === undefined) throw new Error('the fake backend was given no settings place');
     return options.settingsPlace;
   };
+  const terminal = fakeTerminalPane(answerLater);
   const calls: string[] = [];
   const clientRecordCalls: string[] = [];
   let heldClientId: string | undefined;
@@ -559,7 +563,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     },
     continueSession: async () => {
       record('continue');
-      return adopt(await continuedSession(stored, session.cwd));
+      return adopt(await continuedSessionWithTerminal(stored, session.cwd, await terminal.live(new AbortController().signal)));
     },
     sessions: async () =>
       conversations
@@ -868,6 +872,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       const filePorts = fileLinkPortsOf(signal);
       return resolveFileLinks(candidates, await fileLinkRootsOf({ cwd: session.cwd, home: place.home, additionalDirectories: session.additionalDirectories }, filePorts), filePorts);
     },
+    terminal,
     copyToClipboard: async (text) => {
       record(`copy:${text}`);
       return { kind: 'copied', characters: [...text].length };

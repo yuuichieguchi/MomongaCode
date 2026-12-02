@@ -117,8 +117,15 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
     }
     if (frame.type === EXIT_FRAME && frame.payload.length === EXIT_PAYLOAD_BYTES) {
       const view = new DataView(frame.payload.buffer, frame.payload.byteOffset, EXIT_PAYLOAD_BYTES);
-      const signal = statusOf(view.getInt32(4, false));
-      exit = { kind: 'exit', code: statusOf(view.getInt32(0, false)), signal: signal === null ? null : ports.signalName(signal) };
+      const codeField = view.getInt32(0, false);
+      const signalField = view.getInt32(4, false);
+      const code = statusOf(codeField);
+      const signal = statusOf(signalField);
+      if ((code === null) === (signal === null)) {
+        failWith(`the relay wrote an exit frame with code ${codeField} and signal ${signalField}`);
+        return;
+      }
+      exit = { kind: 'exit', code, signal: signal === null ? null : ports.signalName(signal) };
       return;
     }
     failWith(`the relay wrote a frame of unknown type ${frame.type} and length ${frame.payload.length}`);

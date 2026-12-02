@@ -10,7 +10,6 @@ import {
   TERMINAL_STILL_RUNNING,
   TERMINAL_WINDOW_TOO_SMALL,
   approvalWaitingIndicator,
-  couldNotStartTerminal,
   terminalEndedExit,
   terminalEndedSignal,
   terminalEndedUnexpectedly,
@@ -29,7 +28,6 @@ describe('the texts of the terminal pane (terminal-pane.md section 9, D12, D20)'
     ['row 13, screen-reader mode', TERMINAL_NOT_IN_SCREEN_READER, 'The terminal pane is not available in screen-reader mode'],
     ['row 17', TERMINAL_RULES_NOTICE, "Your permission rules do not apply to commands typed in this terminal; the product's home and your keychains stay protected."],
     ['row 19', TERMINAL_NOT_ON_WINDOWS, 'The terminal pane is not available on Windows yet'],
-    ['row 20', couldNotStartTerminal('no pty'), 'Could not start a terminal: no pty'],
     ['U4', TERMINAL_WINDOW_TOO_SMALL, 'The window is too small for the terminal pane'],
     ['D12a', PANE_TOO_SLOW_CAUSE, "the pane could not keep up with the terminal's output"],
   ])('%s', (_name, shown, expected) => {

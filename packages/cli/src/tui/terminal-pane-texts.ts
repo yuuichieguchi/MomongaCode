@@ -18,8 +18,6 @@ export const TERMINAL_RULES_NOTICE = "Your permission rules do not apply to comm
 
 export const TERMINAL_NOT_ON_WINDOWS = 'The terminal pane is not available on Windows yet';
 
-export const couldNotStartTerminal = (cause: string): string => `Could not start a terminal: ${cause}`;
-
 export const TERMINAL_WINDOW_TOO_SMALL = 'The window is too small for the terminal pane';
 
 export const PANE_TOO_SLOW_CAUSE = "the pane could not keep up with the terminal's output";

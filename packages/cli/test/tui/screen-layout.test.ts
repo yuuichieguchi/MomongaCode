@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
 import { footerRow as footerRowWith, infoRow as infoRowWith } from '../../src/tui/screen/footer.tsx';
-import { PANE_BASE_REQUESTS, PANE_BORDER_ROWS, PANE_MIN_CHILD_ROWS, RESERVED_ROWS, allocate, inputTopOf, layoutRowsOf, naturalRows, paneBaseViewport, paneFits, paneRowsOf, panelRowsCap, regionAt } from '../../src/tui/screen/layout.ts';
+import { PANE_BASE_REQUESTS, PANE_BORDER_ROWS, PANE_MIN_CHILD_ROWS, RESERVED_ROWS, allocate, infoRowOf, inputTopOf, layoutRowsOf, naturalRows, paneBaseViewport, paneFits, paneRowsOf, panelRowsCap, regionAt } from '../../src/tui/screen/layout.ts';
 import { MIN_ROWS } from '../../src/tui/terminal/constants.ts';
 import type { RowRequests } from '../../src/tui/screen/layout.ts';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
@@ -93,20 +93,20 @@ describe('row allocation', () => {
 
   it('gives the top row of the input from the rows above it, in the fullscreen allocation and in the natural rows of scrollback', () => {
     const rows = allocate(24, { ...none, waiting: 1, menu: 2, lines: 1 });
-    expect(inputTopOf(rows)).toBe(rows.viewport + 5);
-    expect(regionAt(rows, inputTopOf(rows) + 1)).toEqual({ region: 'input', row: 0 });
-    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, menu: 0, lines: 2, chips: 0 }, 1))).toBe(11);
-    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, menu: 30, lines: 0, chips: 0 }, 1))).toBe(31);
+    expect(inputTopOf(rows, 0)).toBe(rows.viewport + 5);
+    expect(regionAt(rows, inputTopOf(rows, 0) + 1, 0)).toEqual({ region: 'input', row: 0 });
+    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, menu: 0, lines: 2, chips: 0 }, 1), 0)).toBe(11);
+    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, menu: 30, lines: 0, chips: 0 }, 1), 0)).toBe(31);
   });
 
   it('pins the header row above the transcript, from the rows above the input, and moves the transcript and the input top down by it', () => {
     const rows = allocate(24, { ...none, header: 1, waiting: 1 });
     expect(rows).toEqual({ header: 1, viewport: 17, waiting: 1, invitation: 0, chips: 0, top: 1, menu: 0, lines: 0, input: 1, spacer: 0, info: 1, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
-    expect(regionAt(rows, 1)).toEqual({ region: 'header', row: 0 });
-    expect(regionAt(rows, 2)).toEqual({ region: 'viewport', row: 0 });
-    expect(inputTopOf(rows)).toBe(20);
+    expect(regionAt(rows, 1, 0)).toEqual({ region: 'header', row: 0 });
+    expect(regionAt(rows, 2, 0)).toEqual({ region: 'viewport', row: 0 });
+    expect(inputTopOf(rows, 0)).toBe(20);
     expect(allocate(24, { ...none, header: 1 }).input).toBe(allocate(24, none).input);
-    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, menu: 0, lines: 0, chips: 0 }, 1))).toBe(9);
+    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, menu: 0, lines: 0, chips: 0 }, 1), 0)).toBe(9);
   });
 
   it('gives the accept hint of a shown suggestion its row first from the rows left, so the viewport is one row shorter and the input keeps its rows', () => {
@@ -123,25 +123,25 @@ describe('row allocation', () => {
 
   it('puts the accept hint on the last row of the screen, below the second footer row and the subagent rows', () => {
     const rows = allocate(24, { ...none, footerSecond: 1, subagents: 1, suggestionHint: 1 });
-    expect(regionAt(rows, 21)).toEqual({ region: 'footer', row: 0 });
-    expect(regionAt(rows, 22)).toEqual({ region: 'footer', row: 1 });
-    expect(regionAt(rows, 23)).toEqual({ region: 'subagents', row: 0 });
-    expect(regionAt(rows, 24)).toEqual({ region: 'suggestionHint', row: 0 });
-    expect(regionAt(rows, 25)).toBeUndefined();
+    expect(regionAt(rows, 21, 0)).toEqual({ region: 'footer', row: 0 });
+    expect(regionAt(rows, 22, 0)).toEqual({ region: 'footer', row: 1 });
+    expect(regionAt(rows, 23, 0)).toEqual({ region: 'subagents', row: 0 });
+    expect(regionAt(rows, 24, 0)).toEqual({ region: 'suggestionHint', row: 0 });
+    expect(regionAt(rows, 25, 0)).toBeUndefined();
   });
 
   it('names the region of a screen row from the allocation, top to bottom', () => {
     const rows = allocate(24, { ...none, waiting: 1, menu: 2, subagents: 1, suggestionHint: 0 });
-    expect(regionAt(rows, 1)).toEqual({ region: 'viewport', row: 0 });
-    expect(regionAt(rows, rows.viewport)).toEqual({ region: 'viewport', row: rows.viewport - 1 });
-    expect(regionAt(rows, rows.viewport + 1)).toEqual({ region: 'waiting', row: 0 });
-    expect(regionAt(rows, rows.viewport + 2)).toEqual({ region: 'top', row: 0 });
-    expect(regionAt(rows, rows.viewport + 3)).toEqual({ region: 'menu', row: 0 });
-    expect(regionAt(rows, rows.viewport + 5)).toEqual({ region: 'input', row: 0 });
-    expect(regionAt(rows, rows.viewport + 6)).toEqual({ region: 'info', row: 0 });
-    expect(regionAt(rows, 23)).toEqual({ region: 'footer', row: 0 });
-    expect(regionAt(rows, 24)).toEqual({ region: 'subagents', row: 0 });
-    expect(regionAt(rows, 25)).toBeUndefined();
+    expect(regionAt(rows, 1, 0)).toEqual({ region: 'viewport', row: 0 });
+    expect(regionAt(rows, rows.viewport, 0)).toEqual({ region: 'viewport', row: rows.viewport - 1 });
+    expect(regionAt(rows, rows.viewport + 1, 0)).toEqual({ region: 'waiting', row: 0 });
+    expect(regionAt(rows, rows.viewport + 2, 0)).toEqual({ region: 'top', row: 0 });
+    expect(regionAt(rows, rows.viewport + 3, 0)).toEqual({ region: 'menu', row: 0 });
+    expect(regionAt(rows, rows.viewport + 5, 0)).toEqual({ region: 'input', row: 0 });
+    expect(regionAt(rows, rows.viewport + 6, 0)).toEqual({ region: 'info', row: 0 });
+    expect(regionAt(rows, 23, 0)).toEqual({ region: 'footer', row: 0 });
+    expect(regionAt(rows, 24, 0)).toEqual({ region: 'subagents', row: 0 });
+    expect(regionAt(rows, 25, 0)).toBeUndefined();
   });
 });
 
@@ -272,6 +272,23 @@ describe('the rows of the terminal pane (D8, U4)', () => {
         expect(paneRowsOf(rows)).toBe(paneRows);
         expect(sumOf(allocate(layoutRowsOf(rows, true), requests)) + paneRows).toBe(rows);
       }
+    }
+  });
+
+  it('places the pane rows right after the conversation: the regions below move down by them and the pane rows belong to no region', () => {
+    for (let rows = 15; rows <= 60; rows += 1) {
+      const paneRows = paneRowsOf(rows);
+      const allocation = allocate(layoutRowsOf(rows, true), { ...PANE_BASE_REQUESTS, header: 1, waiting: 1 });
+      const firstPaneRow = allocation.header + allocation.viewport + 1;
+      expect(regionAt(allocation, firstPaneRow - 1, paneRows)).toEqual({ region: 'viewport', row: allocation.viewport - 1 });
+      for (let row = firstPaneRow; row < firstPaneRow + paneRows; row += 1) expect(regionAt(allocation, row, paneRows)).toBeUndefined();
+      expect(regionAt(allocation, firstPaneRow + paneRows, paneRows)).toEqual({ region: 'waiting', row: 0 });
+      expect(inputTopOf(allocation, paneRows)).toBe(inputTopOf(allocation, 0) + paneRows);
+      expect(regionAt(allocation, inputTopOf(allocation, paneRows) + 1, paneRows)).toEqual({ region: 'input', row: 0 });
+      expect(infoRowOf(allocation, paneRows)).toBe(infoRowOf(allocation, 0) + paneRows);
+      expect(regionAt(allocation, infoRowOf(allocation, paneRows), paneRows)).toEqual({ region: 'info', row: 0 });
+      expect(regionAt(allocation, rows, paneRows)?.region).toBe('footer');
+      expect(regionAt(allocation, rows + 1, paneRows)).toBeUndefined();
     }
   });
 

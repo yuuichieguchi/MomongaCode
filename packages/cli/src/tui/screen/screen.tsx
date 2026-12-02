@@ -17,6 +17,8 @@ export type ScreenRegions = {
   footer: ReactNode;
   subagents: ReactNode;
   suggestionHint?: ReactNode;
+  terminal?: ReactNode;
+  terminalCursor?: ReactNode;
   floating?: ReactNode;
 };
 
@@ -31,6 +33,7 @@ export type ScreenProps = {
   fullWidthHeader?: boolean;
   fullWidthFooter?: boolean;
   allocation: RowAllocation;
+  paneRows: number;
   regions: ScreenRegions;
   panel: ReactNode | undefined;
   panelFollows: number | undefined;
@@ -80,18 +83,20 @@ function PanelRows({ rows, width, children }: { rows: number; width: number; chi
 
 const cardRowsOf = (allocation: RowAllocation): number => allocation.top + allocation.menu + allocation.lines + allocation.input + allocation.spacer + allocation.info + allocation.bottom;
 
-export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHeader = false, fullWidthFooter = false, allocation, regions, panel, panelFollows, settings }: ScreenProps) {
+export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHeader = false, fullWidthFooter = false, allocation, paneRows, regions, panel, panelFollows, settings }: ScreenProps) {
   if (view === 'blank') return <Box />;
   const place = hostPlace(host, { size: { columns, rows }, screen: view }, sidebar);
   if (settings !== undefined) {
     return (
       <Box flexDirection="column" width={place.width} {...(view === 'fullscreen' ? { height: rows, overflow: 'hidden' } : {})}>
         {settings}
+        <Region rows={paneRows}>{regions.terminal}</Region>
         {panel === undefined ? null : (
-          <PanelRows rows={rows} width={place.width}>
+          <PanelRows rows={rows - paneRows} width={place.width}>
             {panel}
           </PanelRows>
         )}
+        {regions.terminalCursor ?? null}
       </Box>
     );
   }
@@ -137,6 +142,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
         )}
         <Box flexDirection="column" marginLeft={columnLeft} width={place.width} flexGrow={panel === undefined ? 0 : 1} flexShrink={1} overflow="hidden">
           {panel === undefined ? <Region rows={allocation.viewport}>{regions.transcript}</Region> : panelFollows === undefined ? <NewestRows>{regions.transcript}</NewestRows> : <Region rows={panelFollows}>{regions.transcript}</Region>}
+          <Region rows={paneRows}>{regions.terminal}</Region>
           <Region rows={allocation.waiting}>{regions.waiting}</Region>
           <Region rows={allocation.chips}>{regions.chips}</Region>
           {panel === undefined ? (
@@ -144,7 +150,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
           ) : (
             <>
               <Region rows={allocation.lines}>{regions.keptDraft}</Region>
-              <PanelRows rows={rows} width={place.width}>
+              <PanelRows rows={rows - paneRows} width={place.width}>
                 {panel}
               </PanelRows>
             </>
@@ -169,6 +175,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
         )}
       </Box>
       {regions.floating ?? null}
+      {regions.terminalCursor ?? null}
     </Box>
   );
 }

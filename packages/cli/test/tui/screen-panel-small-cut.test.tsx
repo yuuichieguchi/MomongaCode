@@ -31,14 +31,14 @@ const fullscreenRowsFor = (place: number): number => {
 
 const throughFullscreen = (place: number): string[] => {
   const rows = fullscreenRowsFor(place);
-  const { lastFrame, unmount } = render(<Screen view="fullscreen" columns={COLUMNS} rows={rows} host="conversation" allocation={{ ...emptyAllocation, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
+  const { lastFrame, unmount } = render(<Screen view="fullscreen" columns={COLUMNS} rows={rows} host="conversation" allocation={{ ...emptyAllocation, footer: 1 }} paneRows={0} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
   const frame = lastFrame() ?? '';
   unmount();
   return panelRowsOf(frame);
 };
 
 const throughScrollback = (place: number): string[] => {
-  const { lastFrame, unmount } = render(<Screen view="scrollback" columns={COLUMNS} rows={place + 2} host="conversation" allocation={{ ...emptyAllocation, input: place, footer: 1 }} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
+  const { lastFrame, unmount } = render(<Screen view="scrollback" columns={COLUMNS} rows={place + 2} host="conversation" allocation={{ ...emptyAllocation, input: place, footer: 1 }} paneRows={0} regions={regions} panel={borderedPanel()} panelFollows={undefined} />);
   const frame = lastFrame() ?? '';
   unmount();
   return panelRowsOf(frame);

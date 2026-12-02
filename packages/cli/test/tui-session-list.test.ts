@@ -86,3 +86,27 @@ describe('the title of a listed session (real-use-24)', () => {
     expect(listed?.firstPrompt).toBe('remember the codeword banana');
   });
 });
+
+describe('the sessions with a live terminal and no run (terminal-pane H3, D19)', () => {
+  const runless = (id: string, createdAt: number, cwd = CWD): SessionView => ({ ...SESSION, id, cwd, createdAt, latestRunId: null, latestRunAt: null });
+
+  it('H2 lists the run-less sessions of the folder named in the live set, ranked by createdAt with the others, with no runs and an empty first prompt', async () => {
+    const sessions = [...stored(2), runless('live-new', 300), runless('live-old', 50), runless('dead', 200)];
+    const { reads, release } = gatedReads(sessions);
+    for (const session of sessions) release(session.id);
+    const withoutRuns: SessionReads = { ...reads, listRuns: async (sessionId) => (sessionId.startsWith('live-') ? [] : reads.listRuns(sessionId)) };
+    expect(await listedSessions(withoutRuns, CWD, undefined, new AbortController().signal, new Set(['live-new', 'live-old', 'elsewhere']))).toEqual([
+      { id: 'live-new', createdAt: 300, runs: 0, firstPrompt: '' },
+      { id: 's1', createdAt: 101, runs: 2, firstPrompt: 'prompt of first-s1' },
+      { id: 's0', createdAt: 100, runs: 2, firstPrompt: 'prompt of first-s0' },
+      { id: 'live-old', createdAt: 50, runs: 0, firstPrompt: '' },
+    ]);
+  });
+
+  it('leaves out the open session even when its terminal is live', async () => {
+    const sessions = [runless('open', 300)];
+    const { reads, release } = gatedReads(sessions);
+    release('open');
+    expect(await listedSessions(reads, CWD, 'open', new AbortController().signal, new Set(['open']))).toEqual([]);
+  });
+});

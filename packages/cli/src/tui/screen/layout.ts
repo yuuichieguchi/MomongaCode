@@ -92,16 +92,19 @@ export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'hea
   chips: requests.chips,
 });
 
-export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
+export const inputTopOf = (rows: RowsAboveInput, paneRows: number): number => rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
 
-export const infoRowOf = (rows: RowAllocation): number =>
-  rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
+export const infoRowOf = (rows: RowAllocation, paneRows: number): number =>
+  rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
 
-export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
+export const regionAt = (rows: RowAllocation, screenRow: number, paneRows: number): { region: Region; row: number } | undefined => {
   let top = 1;
   for (const region of REGIONS) {
     if (screenRow >= top && screenRow < top + rows[region]) return { region, row: screenRow - top };
     top += rows[region];
+    if (region !== 'viewport') continue;
+    if (screenRow >= top && screenRow < top + paneRows) return undefined;
+    top += paneRows;
   }
   return undefined;
 };
