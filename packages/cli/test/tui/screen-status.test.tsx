@@ -112,6 +112,21 @@ describe('the waiting row in the screen (6.1)', () => {
     await untilFrame(started.app, 'waiting for the model');
     started.app.unmount();
   });
+
+  it('keeps waiting for the model visible after MCP failure notices and async hook completion until thinking arrives', async () => {
+    const { app, backend, clock } = await working({ columns: 100, rows: 20 });
+    backend.emit(frame({ type: 'run.status', from: 'QUEUED', to: 'RUNNING', createdAt: 10_100 }));
+    backend.emit(frame({ type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-ipc" failed to list tools: headersHelper of MCP server "calyx-ipc" exited with code 1.', createdAt: 10_120 }));
+    backend.emit(frame({ type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-mcp" failed to list tools: headersHelper of MCP server "calyx-mcp" exited with code 1.', createdAt: 10_140 }));
+    backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 10_200 }));
+    backend.emit(frame({ type: 'hook.completed', hookEvent: 'UserPromptSubmit', command: 'async-hook', mode: 'async', outcome: 'success', exitCode: 0, durationMs: 5, createdAt: 10_300 }));
+    clock.advance(2200);
+    const waiting = await untilFrame(app, (shown) => shown.includes('mcp__calyx-mcp') && shown.includes('waiting for the model 2s · esc to cancel'));
+    expect(waiting).toContain('mcp__calyx-ipc');
+    backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'hmm', createdAt: 12_200 }));
+    await untilFrame(app, 'thinking 0s · esc to cancel');
+    app.unmount();
+  });
 });
 
 describe('a daemon stop under an open run (real-use-30)', () => {

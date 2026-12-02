@@ -96,6 +96,32 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(store.state().phase).toBeUndefined();
     expect(store.state().runningTools).toEqual([]);
   });
+
+  it('keeps the active phase across async, rewake, or held SessionStart hook.completed events that did not start a hook phase', () => {
+    const asyncHook = { type: 'hook.completed', hookEvent: 'UserPromptSubmit', command: 'echo ok', mode: 'async', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const rewakeHook = { type: 'hook.completed', hookEvent: 'Stop', command: 'echo ok', mode: 'rewake', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const heldStart = { type: 'hook.completed', hookEvent: 'SessionStart', command: 'start.sh', mode: 'awaited', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const mcpNotice = { type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-ipc" failed to list tools: headersHelper of MCP server "calyx-ipc" exited with code 1.' };
+
+    expect(phaseAfter([at(7000, requested), asyncHook])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([at(7000, requested), rewakeHook])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([at(7000, status('QUEUED', 'RUNNING')), mcpNotice, heldStart])).toEqual({ kind: 'queued', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([requested, at(2000, thought('a')), asyncHook])).toEqual({ kind: 'thinking', text: 'thinking', startedAt: 2000 });
+    expect(phaseAfter([requested, at(4000, message('x')), asyncHook])).toEqual({ kind: 'responding', text: 'responding', startedAt: 4000 });
+    expect(phaseAfter([failed, at(9000, status('RUNNING', 'QUEUED')), asyncHook])?.kind).toBe('retry');
+
+    const hookPhase = [at(1000, { type: 'hook.started', event: 'Stop', command: 'a' }), asyncHook];
+    expect(phaseAfter(hookPhase)).toEqual({ kind: 'hook', text: 'running hook Stop', startedAt: 1000 });
+    expect(phaseAfter([...hookPhase, { type: 'hook.completed', hookEvent: 'Stop', command: 'a', mode: 'awaited', outcome: 'success', durationMs: 5 }])).toBeUndefined();
+  });
+
+  it('does not clear an unrelated active phase when another completion event arrives', () => {
+    const waiting = at(7000, requested);
+    expect(phaseAfter([waiting, { type: 'tool.permission.classified', callId: 'c1', subjectDigest: 'd', outcome: 'allow' }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'verification.completed', command: 'npm test', outcome: 'passed', durationMs: 10 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'context.compacted', summary: 's', replacedThroughSeq: 1 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'context.compaction_rejected', attempt: 0 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+  });
 });
 
 describe('the waiting row (6.1)', () => {

@@ -569,13 +569,21 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
       begin('awaited', QUIESCENT_PHASE_TEXT);
       return;
     case 'tool.permission.classified':
+      if (state.phase?.kind === 'classifying') withTools(state.runningTools);
+      return;
     case 'hook.completed':
+      if (event.mode !== 'async' && event.mode !== 'rewake' && state.phase?.kind === 'hook') withTools(state.runningTools);
+      return;
     case 'verification.completed':
+      if (state.phase?.kind === 'verifying') withTools(state.runningTools);
+      return;
     case 'context.compacted':
     case 'context.compaction_rejected':
+      if (state.phase?.kind === 'compacting') withTools(state.runningTools);
+      return;
     case 'model.responded':
     case 'model.rejected':
-      withTools(state.runningTools);
+      if (state.phase?.kind === 'model' || state.phase?.kind === 'thinking' || state.phase?.kind === 'responding') withTools(state.runningTools);
       return;
     case 'attempt.failed':
     case 'attempt.lost':
