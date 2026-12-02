@@ -39,3 +39,26 @@ export const parseOutsideJson = (text: string): unknown => {
   checkJsonDepth(value);
   return value;
 };
+
+export const tooDeepReason = (message: unknown): string | undefined => {
+  try {
+    checkJsonDepth(message);
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof JsonDepthError)) throw error;
+    return error.message;
+  }
+};
+
+export type OutsideMessage = { readonly kind: 'parsed'; readonly value: unknown; readonly tooDeep: string | undefined } | { readonly kind: 'notJson' };
+
+export const parseOutsideMessage = (text: string): OutsideMessage => {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return { kind: 'notJson' };
+  }
+  return { kind: 'parsed', value, tooDeep: tooDeepReason(value) };
+};

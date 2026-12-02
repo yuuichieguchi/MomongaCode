@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { JsonDepthError, MAX_JSON_DEPTH, checkJsonDepth, parseOutsideJson, tooDeepReason } from '@momonga/foundation';
+import { JsonDepthError, MAX_JSON_DEPTH, checkJsonDepth, parseOutsideJson, parseOutsideMessage, tooDeepReason } from '@momonga/foundation';
 import { SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
 import { ROOT, callsOf, countInto, isMemberCallOf, memberChain, childOf, childrenOf, parseSource, perFile, productSources, relativeOf } from './support/source-scan.ts';
 import type { Counts, ParsedSource, SourceNode } from './support/source-scan.ts';
@@ -95,21 +95,26 @@ describe('one JSON depth rule for every value that enters from outside', () => {
 
   it.each(BOUNDARIES)('%s bounds depth through the one foundation walk or entry', (file) => {
     const source = sourceOf(file);
-    const walk = /\b(checkJsonDepth|parseOutsideJson|tooDeepReason)\(/.exec(source)?.[1];
+    const walk = /\b(checkJsonDepth|parseOutsideJson|parseOutsideMessage|tooDeepReason)\(/.exec(source)?.[1];
     expect(walk).toBeDefined();
     if (!file.startsWith('packages/foundation/')) expect(source).toMatch(new RegExp(`import \\{[^}]*\\b${walk}\\b[^}]*\\} from '@momonga/foundation'`));
   });
 
-  it('the depth verdict of a JSON-RPC message is a thin entry over the one walk: defined in foundation by calling it, and refusing exactly what it refuses', () => {
+  it('the entries for JSON-RPC messages are thin entries over the one walk, defined in the entry file beside parseOutsideJson', () => {
     let atBound: unknown = [];
     for (let level = 1; level < MAX_JSON_DEPTH; level += 1) atBound = [atBound];
+    const tooDeep = new JsonDepthError().message;
     expect(tooDeepReason(atBound)).toBeUndefined();
-    expect(tooDeepReason([atBound])).toBe(new JsonDepthError().message);
-    const definers = productSources()
-      .filter((file) => /export const tooDeepReason\b/.test(fs.readFileSync(file, 'utf8')))
-      .map(relativeOf);
-    expect(definers).toEqual(['packages/foundation/src/untrusted-messages.ts']);
-    expect(sourceOf('packages/foundation/src/untrusted-messages.ts')).toMatch(/export const tooDeepReason = [^]*?checkJsonDepth\(message\)/);
+    expect(tooDeepReason([atBound])).toBe(tooDeep);
+    expect(parseOutsideMessage(JSON.stringify(atBound))).toEqual({ kind: 'parsed', value: atBound, tooDeep: undefined });
+    expect(parseOutsideMessage(JSON.stringify([atBound]))).toEqual({ kind: 'parsed', value: [atBound], tooDeep });
+    expect(parseOutsideMessage('{"a":')).toEqual({ kind: 'notJson' });
+    const source = sourceOf(entryFiles()[0] ?? '');
+    expect(source).toMatch(/export const tooDeepReason = [^]*?checkJsonDepth\(message\)/);
+    expect(source).toMatch(/export const parseOutsideMessage = [^]*?tooDeepReason\(value\)/);
+    for (const name of ['tooDeepReason', 'parseOutsideMessage']) {
+      expect(productSources().filter((file) => new RegExp(`export const ${name}\\b`).test(fs.readFileSync(file, 'utf8'))).map(relativeOf)).toEqual(entryFiles());
+    }
   });
 
   it('declares no JSON depth constant other than the one in foundation', () => {

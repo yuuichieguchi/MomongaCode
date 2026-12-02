@@ -160,7 +160,7 @@ const NO_EXIT = new Promise<LeaderExit>(() => undefined);
 const line = (message: unknown): string => `${JSON.stringify(message)}\n`;
 const COMMANDS_UPDATE = { jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID, update: { sessionUpdate: 'available_commands_update', availableCommands: [] } } };
 
-const rawAgent = (): { readonly link: AgentLink; readonly written: Array<Readonly<Record<string, unknown>>>; readonly write: (...messages: readonly unknown[]) => Promise<void>; readonly writeText: (text: string) => Promise<void>; readonly until: (condition: () => boolean) => Promise<void>; readonly changed: () => void } => {
+const rawAgent = (): { readonly link: AgentLink; readonly written: Array<Readonly<Record<string, unknown>>>; readonly write: (...messages: readonly unknown[]) => Promise<void>; readonly writeText: (text: string) => Promise<void>; readonly closeOutput: () => Promise<void>; readonly until: (condition: () => boolean) => Promise<void>; readonly changed: () => void } => {
   const fromAgent = new TransformStream<Uint8Array, Uint8Array>();
   const writer = fromAgent.writable.getWriter();
   const decoder = new TextDecoder();
@@ -174,7 +174,7 @@ const rawAgent = (): { readonly link: AgentLink; readonly written: Array<Readonl
     },
   });
   const writeText = (text: string): Promise<void> => writer.write(encoder.encode(text));
-  return { link: { toAgent, fromAgent: fromAgent.readable, exited: NO_EXIT }, written, write: (...messages) => writeText(messages.map(line).join('')), writeText, until, changed };
+  return { link: { toAgent, fromAgent: fromAgent.readable, exited: NO_EXIT }, written, write: (...messages) => writeText(messages.map(line).join('')), writeText, closeOutput: () => writer.close(), until, changed };
 };
 
 const permissionRequest = (id: unknown, toolCallId: string, envelope: Record<string, unknown> = { jsonrpc: '2.0' }): Record<string, unknown> => ({ ...envelope, id, method: 'session/request_permission', params: { sessionId: SID, toolCall: { toolCallId, status: 'pending' }, options: AGY_PERMISSION_OPTIONS } });
@@ -296,6 +296,65 @@ describe('one classifier of what the agent writes: a message that produces no ev
     const answered = await wire.answer(call);
     expect(answered).toMatchObject({ kind: 'ended', end: { kind: 'failed' } });
     expect(await wire.connection.ended).toMatchObject({ kind: 'failed' });
+  });
+});
+
+describe('the connection owns the framing: every line the agent writes is classified by the one classifier and answered through the one write path', () => {
+  it.for([
+    ['a line that is not JSON', 'this is not json', { code: -32700, message: 'Parse error' }],
+    ['a batch', '[{"jsonrpc":"2.0","method":"session/update","params":{}}]', { code: -32600, message: 'Invalid Request' }],
+    ['a value that is not an object', '5', { code: -32600, message: 'Invalid Request' }],
+  ] as const)('%s is answered with a null id and the update after it arrives', async ([, text, error]) => {
+    const wire = overRawWire();
+    await wire.writeText(`${text}\n${line(updateNamed('after'))}`);
+    await wire.until(() => textsOf(wire.events).length === 1 && wire.written.length === 1);
+    expect(wire.written).toEqual([{ jsonrpc: '2.0', id: null, error }]);
+    expect(kindsOf(wire.events)).toEqual(['update']);
+  });
+
+  it('a line split across reads is one message, and a last line without a newline when the output ends is dropped', async () => {
+    const wire = overRawWire();
+    const text = line(updateNamed('split'));
+    await wire.writeText(text.slice(0, 20));
+    await wire.writeText(text.slice(20));
+    await wire.until(() => textsOf(wire.events).length === 1);
+    await wire.writeText(JSON.stringify(updateNamed('unterminated')));
+    await wire.closeOutput();
+    await wire.connection.ended;
+    expect(textsOf(wire.events)).toEqual(['split']);
+  });
+
+  it('a whitespace-only line is not JSON and is answered Parse error', async () => {
+    const wire = overRawWire();
+    await wire.writeText(`  \t\n${line(updateNamed('after'))}`);
+    await wire.until(() => textsOf(wire.events).length === 1 && wire.written.length === 1);
+    expect(wire.written).toEqual([{ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }]);
+  });
+
+  it('a line that is not JSON whose answer cannot be written, then the exit of the program within the grace, ends the connection with the exit', async () => {
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const exit = Promise.withResolvers<LeaderExit>();
+    const wrote = Promise.withResolvers<void>();
+    const opened = listen({ toAgent: new WritableStream<Uint8Array>({ write: () => (wrote.resolve(), Promise.reject(new Error('the pipe to the agent broke'))) }), fromAgent: output.readable, exited: exit.promise }, NEVER_ASKED);
+    const writer = output.writable.getWriter();
+    await writer.write(new TextEncoder().encode('Traceback (most recent call last): the agent crashed\n'));
+    await wrote.promise;
+    exit.resolve({ code: 1, signal: null });
+    expect(await opened.connection.ended).toEqual({ kind: 'exited', exit: { code: 1, signal: null } });
+  });
+});
+
+describe('the caller closing while a write to the agent is still in flight', () => {
+  it('ends closed when the close comes before the write fails, and the later failure changes nothing', async () => {
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const opened = listen({ toAgent: new WritableStream<Uint8Array>({ write: () => (started.resolve(), pending.promise) }), fromAgent: new TransformStream<Uint8Array, Uint8Array>().readable, exited: NO_EXIT }, NEVER_ASKED);
+    const call = opened.connection.initialize();
+    await started.promise;
+    opened.connection.close();
+    pending.reject(new Error('the pipe to the agent broke'));
+    expect(await opened.connection.ended).toEqual({ kind: 'closed' });
+    expect(await opened.answer(call)).toEqual({ kind: 'ended', end: { kind: 'closed' } });
   });
 });
 
@@ -779,16 +838,6 @@ describe('the end reason comes from the cause of the end: a failed write to the 
     const exited = { kind: 'exited', exit: { code: 3, signal: null } };
     expect(await opened.answer(call)).toEqual({ kind: 'ended', end: exited });
     expect(await opened.connection.ended).toEqual(exited);
-  });
-
-  it('a failed write while the program goes on leaves the connection open until the caller closes it', async () => {
-    const wrote = Promise.withResolvers<void>();
-    const opened = listen({ toAgent: new WritableStream<Uint8Array>({ write: () => (wrote.resolve(), Promise.reject(new Error('the pipe to the agent broke'))) }), fromAgent: new TransformStream<Uint8Array, Uint8Array>().readable, exited: NO_EXIT }, NEVER_ASKED);
-    const call = opened.connection.initialize();
-    await wrote.promise;
-    expect(kindsOf(opened.events)).toEqual([]);
-    opened.connection.close();
-    expect(await opened.answer(call)).toEqual({ kind: 'ended', end: { kind: 'closed' } });
   });
 });
 

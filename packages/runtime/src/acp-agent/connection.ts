@@ -1,8 +1,8 @@
 import { Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
-import { PROTOCOL_VERSION, RequestError, ndJsonStream } from '@agentclientprotocol/sdk';
-import type { AnyMessage, ClientCapabilities, ContentBlock, CreateElicitationResponse, Implementation, RequestPermissionResponse } from '@agentclientprotocol/sdk';
-import { ABANDON_KILL_GRACE_MS, Deadline, UNTRUSTED_MESSAGE_MAX_BYTES, isRecord, keptStderrTail, tooDeepReason, tooDeepRefusal } from '@momonga/foundation';
+import { PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
+import type { ClientCapabilities, ContentBlock, CreateElicitationResponse, Implementation, RequestPermissionResponse } from '@agentclientprotocol/sdk';
+import { ABANDON_KILL_GRACE_MS, Deadline, UNTRUSTED_MESSAGE_MAX_BYTES, isRecord, keptStderrTail, parseOutsideMessage, tooDeepRefusal, untrustedLineSplitter } from '@momonga/foundation';
 import type { LeaderExit, Timing } from '@momonga/foundation';
 import type { AgentProgram } from './process.ts';
 
@@ -88,6 +88,7 @@ const CANCELLED_ELICITATION: CreateElicitationResponse = { action: 'cancel' };
 
 const INVALID_REQUEST = new RequestError(-32600, 'Invalid Request');
 const REQUEST_CANCELLED = new RequestError(-32800, 'Request cancelled');
+const PARSE_ERROR = new RequestError(-32700, 'Parse error');
 const methodNotFound = (method: string): RequestError => new RequestError(-32601, 'Method not found', { method });
 
 type RequestId = string | number | null;
@@ -213,9 +214,9 @@ export const agentProgramLink = (program: AgentProgram): AgentLink & { readonly 
 export const openAgentConnection = (link: AgentLink, options: AgentConnectionOptions): AgentConnection => {
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const wire = ndJsonStream(link.toAgent, link.fromAgent, { maxMessageBytes: UNTRUSTED_MESSAGE_MAX_BYTES });
-  const writer = wire.writable.getWriter();
-  const reader = wire.readable.getReader();
+  const writer = link.toAgent.getWriter();
+  const reader = link.fromAgent.getReader();
+  const encoder = new TextEncoder();
   const openCalls = new Map<number, OpenCall>();
   const openRequests = new Set<OpenRequest>();
   const openPrompts = new Set<{ readonly sessionId: string }>();
@@ -288,7 +289,7 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
   const send = (message: Readonly<Record<string, unknown>>): Promise<boolean> => {
     const written = writes.then(async () => {
       if (ending !== undefined) return false;
-      await writer.write(message as AnyMessage);
+      await writer.write(encoder.encode(`${JSON.stringify(message)}\n`));
       return true;
     });
     writes = written.then(
@@ -352,12 +353,11 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
     if (event.kind === 'answer' && event.answer.kind === 'ended' && event.answer.end.kind === 'failed') end(event.answer.end.error);
   };
 
-  const classify = (message: unknown): void => {
+  const classify = (message: unknown, tooDeep: string | undefined): void => {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
       answerRequest(null, { error: errorBody(INVALID_REQUEST) });
       return;
     }
-    const tooDeep = tooDeepReason(message);
     const method = message['method'];
     const hasId = 'id' in message;
     const id = message['id'];
@@ -381,15 +381,32 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
     answerRequest(null, { error: errorBody(INVALID_REQUEST) });
   };
 
+  const receivedLine = (line: string): void => {
+    if (line === '') return;
+    const parsed = parseOutsideMessage(line);
+    if (parsed.kind === 'notJson') answerRequest(null, { error: errorBody(PARSE_ERROR) });
+    else classify(parsed.value, parsed.tooDeep);
+  };
+
   const readAll = async (): Promise<void> => {
+    const lines = untrustedLineSplitter();
     try {
       for (;;) {
         const next = await untilAborted(signal, reader.read());
         if (next.done) {
+          lines.clear();
           streamGone(new Error('the agent closed its output'));
           return;
         }
-        classify(next.value);
+        const split = lines.push(next.value);
+        for (const line of split.lines) {
+          if (ending !== undefined) return;
+          receivedLine(line);
+        }
+        if (split.overLimit) {
+          end(new AgentProtocolFailure(`the agent wrote a line over ${UNTRUSTED_MESSAGE_MAX_BYTES} bytes`));
+          return;
+        }
       }
     } catch (error) {
       end(error);

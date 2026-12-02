@@ -4,12 +4,11 @@ import type { Readable, Stream, Writable } from 'node:stream';
 import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/client/stdio';
 import type { McpStdioServerConfig } from '@momonga/config';
-import { SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, UNTRUSTED_MESSAGE_MAX_BYTES, keptStderrTail, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming, type GroupLaunchHost, type MarkedGroupLaunch, type MarkedGroupTerminate, type ProcessGroupPort, type Timing } from '@momonga/foundation';
+import { SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, UNTRUSTED_MESSAGE_MAX_BYTES, keptStderrTail, untrustedLineSplitter, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming, type GroupLaunchHost, type MarkedGroupLaunch, type MarkedGroupTerminate, type ProcessGroupPort, type Timing } from '@momonga/foundation';
 import type { ChildProtection, FileSystem, ProcessInspector } from '@momonga/foundation';
 
 export type StdioLaunch = { protection: ChildProtection; commandOf(argv: readonly string[]): { file: string; args: string[] } };
 
-const NEWLINE = 0x0a;
 const MCP_GROUP_NAMES = { marker: 'MCP marker', group: 'MCP server group' };
 
 export type CloseGrace = number | (() => number);
@@ -99,8 +98,7 @@ class StdioTransportImpl implements StdioTransport {
   private exited: Promise<void> = Promise.resolve();
   private stdoutEnded: Promise<void> = Promise.resolve();
   private stderrTail: Buffer = Buffer.alloc(0);
-  private pendingChunks: Buffer[] = [];
-  private pendingBytes = 0;
+  private readonly stdoutLines = untrustedLineSplitter();
   private closing: Promise<void> | undefined;
   private closed = false;
   private deliveryStopped = false;
@@ -240,8 +238,7 @@ class StdioTransportImpl implements StdioTransport {
         child.stderr.destroy();
         child.stdin.destroy();
       }
-      this.pendingChunks = [];
-      this.pendingBytes = 0;
+      this.stdoutLines.clear();
       this.closed = true;
       this.onclose?.();
     }
@@ -257,29 +254,12 @@ class StdioTransportImpl implements StdioTransport {
 
   private onStdout(chunk: Buffer): void {
     if (this.deliveryStopped) return;
-    let rest = chunk;
-    for (;;) {
-      const index = rest.indexOf(NEWLINE);
-      const lineBytes = this.pendingBytes + (index === -1 ? rest.length : index);
-      if (lineBytes > UNTRUSTED_MESSAGE_MAX_BYTES) {
-        this.reportError(new Error(`MCP server "${this.options.name}" sent a message over ${UNTRUSTED_MESSAGE_MAX_BYTES} bytes`));
-        this.deliveryStopped = true;
-        this.pendingChunks = [];
-        this.pendingBytes = 0;
-        this.closeReportingErrors();
-        return;
-      }
-      if (index === -1) {
-        this.pendingChunks.push(rest);
-        this.pendingBytes += rest.length;
-        return;
-      }
-      const line = Buffer.concat([...this.pendingChunks, rest.subarray(0, index)]);
-      this.pendingChunks = [];
-      this.pendingBytes = 0;
-      this.deliver(line.toString('utf8').replace(/\r$/, ''));
-      rest = rest.subarray(index + 1);
-    }
+    const { lines, overLimit } = this.stdoutLines.push(chunk);
+    for (const line of lines) this.deliver(line);
+    if (!overLimit) return;
+    this.reportError(new Error(`MCP server "${this.options.name}" sent a message over ${UNTRUSTED_MESSAGE_MAX_BYTES} bytes`));
+    this.deliveryStopped = true;
+    this.closeReportingErrors();
   }
 
   private deliver(line: string): void {
