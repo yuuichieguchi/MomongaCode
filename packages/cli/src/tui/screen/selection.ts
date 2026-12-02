@@ -111,11 +111,11 @@ export const lineSelection = (source: ViewSource, point: Point): Selection => {
 
 export type ClickCount = 1 | 2 | 3;
 
-export const createClickCounter = (now: () => number): ((point: Point) => ClickCount) => {
-  let last: { point: Point; at: number; count: ClickCount } | undefined;
+export const createClickCounter = <P>(now: () => number, same: (a: P, b: P) => boolean): ((point: P) => ClickCount) => {
+  let last: { point: P; at: number; count: ClickCount } | undefined;
   return (point) => {
     const at = now();
-    const repeated = last !== undefined && samePoint(last.point, point) && at - last.at <= DOUBLE_CLICK_MS && last.count < 3;
+    const repeated = last !== undefined && same(last.point, point) && at - last.at <= DOUBLE_CLICK_MS && last.count < 3;
     const count: ClickCount = repeated && last !== undefined ? (last.count === 1 ? 2 : 3) : 1;
     last = { point, at, count };
     return count;

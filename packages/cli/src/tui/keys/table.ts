@@ -2,13 +2,13 @@ import type { KeyEvent, KeyModifiers } from '../terminal/events.ts';
 import { NEWLINE_HINT } from '../terminal/negotiation.ts';
 import type { NegotiationState } from '../terminal/negotiation.ts';
 
-export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'sidebar', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'settings', 'global'] as const;
+export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'sidebar', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'settings', 'terminal', 'global'] as const;
 
 export type KeyContext = (typeof KEY_CONTEXTS)[number];
 
 export type KeySpec = string;
 
-export type KeyRow = { readonly id: string; readonly context: KeyContext; readonly default: readonly KeySpec[]; readonly description: string };
+export type KeyRow = { readonly id: string; readonly context: KeyContext; readonly also?: readonly KeyContext[]; readonly default: readonly KeySpec[]; readonly description: string };
 
 export const BUSY_KEYS = { enter: 'steer', second: 'tab' } as const;
 
@@ -126,6 +126,9 @@ export const KEYS = [
   { id: 'settings.escape', context: 'settings', default: ['escape'], description: 'clear the search, or close the settings screen' },
   { id: 'settings.interrupt', context: 'settings', default: ['ctrl+c'], description: 'interrupt' },
   { id: 'settings.deleteBack', context: 'settings', default: ['backspace'], description: 'delete the last character of the search' },
+  { id: 'terminal.toggle', context: 'chat', also: ['terminal'], default: ['ctrl+x t'], description: 'Focus the terminal pane or return to the input' },
+  { id: 'terminal.sendPrefix', context: 'terminal', default: ['ctrl+x ctrl+x'], description: 'Send ctrl+x to the terminal' },
+  { id: 'terminal.copy', context: 'terminal', default: ['ctrl+x c'], description: "Copy the terminal pane's selection" },
   { id: 'screen.repaint', context: 'global', default: ['ctrl+l'], description: 'repaint the screen' },
   { id: 'screen.suspend', context: 'global', default: ['ctrl+z'], description: 'suspend' },
 ] as const satisfies readonly KeyRow[];
@@ -214,6 +217,10 @@ export type KeyTable = {
   chordStep(contexts: readonly KeyContext[], pending: KeySpec | undefined, event: KeyEvent): ChordStep;
 };
 
+export const contextsOfRow = (row: KeyRow): readonly KeyContext[] => [row.context, ...(row.also ?? [])];
+
+export const readsIn = (row: KeyRow, context: string): boolean => contextsOfRow(row).some((own) => own === context);
+
 export const createKeyTable = (rows: readonly ActionRow[] = KEYS): KeyTable => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const keysFor = (id: ActionId): readonly KeySpec[] => {
@@ -223,12 +230,12 @@ export const createKeyTable = (rows: readonly ActionRow[] = KEYS): KeyTable => {
   };
   const rowOf = (contexts: readonly KeyContext[], spec: KeySpec): ActionRow | undefined => {
     for (const context of contexts) {
-      const row = rows.find((candidate) => candidate.context === context && candidate.default.includes(spec));
+      const row = rows.find((candidate) => contextsOfRow(candidate).includes(context) && candidate.default.includes(spec));
       if (row !== undefined) return row;
     }
     return undefined;
   };
-  const startsWith = (contexts: readonly KeyContext[], prefix: KeySpec): boolean => rows.some((row) => contexts.includes(row.context) && row.default.some((spec) => spec.startsWith(`${prefix}${CHORD_JOIN}`)));
+  const startsWith = (contexts: readonly KeyContext[], prefix: KeySpec): boolean => rows.some((row) => contextsOfRow(row).some((context) => contexts.includes(context)) && row.default.some((spec) => spec.startsWith(`${prefix}${CHORD_JOIN}`)));
   return {
     rows: () => rows,
     keysFor,
@@ -256,8 +263,9 @@ export const createKeyTable = (rows: readonly ActionRow[] = KEYS): KeyTable => {
 export const DEFAULT_KEY_TABLE: KeyTable = createKeyTable();
 
 export const chordPressOf = (keys: KeyTable, id: ActionId): KeyTable => {
-  const context = keys.rows().find((row) => row.id === id)?.context;
-  return { ...keys, actionOf: (contexts) => (context !== undefined && contexts.includes(context) ? id : undefined), typedOf: () => undefined };
+  const row = keys.rows().find((candidate) => candidate.id === id);
+  const rowContexts = row === undefined ? [] : contextsOfRow(row);
+  return { ...keys, actionOf: (contexts) => (rowContexts.some((context) => contexts.includes(context)) ? id : undefined), typedOf: () => undefined };
 };
 
 export const newlineKeyHint = (keys: KeyTable, negotiation: NegotiationState): string => {

@@ -9,7 +9,7 @@ import type { AutoModeCheckOptions, AutoModeCheckOutcome, AutoModeStatusOptions,
 import type { DisplayPort } from './commands/theme.ts';
 import type { SessionView } from '../client/views.ts';
 import type { TuiBackend } from './backend.ts';
-import { keyReported, needsReport, sentAsEscape, shownKey } from './keys/table.ts';
+import { contextsOfRow, keyReported, needsReport, sentAsEscape, shownKey } from './keys/table.ts';
 import type { ActionId, KeyContext, KeySpec, KeyTable } from './keys/table.ts';
 import type { KeyBindingsScreen } from './commands/keybindings.ts';
 import type { FoundServers } from './models/context.ts';
@@ -153,7 +153,7 @@ export const helpText = ({ commands, keys, negotiation, screen, status }: HelpFa
   const contexts = HELP_CONTEXTS[screen];
   const keyLines = keys
     .rows()
-    .filter((row) => contexts.includes(row.context))
+    .filter((row) => contextsOfRow(row).some((context) => contexts.includes(context)))
     .flatMap((row) => (row.id === NEWLINE ? newlineHelpLines(keys, negotiation) : keys.keysFor(row.id).length === 0 ? [] : [`${keys.hintFor(row.id)}${HELP_GAP}${row.description}`]));
   const mouse = MOUSE_HELP[screen];
   return [

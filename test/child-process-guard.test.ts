@@ -386,6 +386,7 @@ describe('the modules every worker loads before its test file', () => {
       'packages/foundation/src/system-timing.ts',
       'packages/foundation/src/timing.ts',
       'packages/foundation/src/wait-until.ts',
+      'packages/terminal/src/host-launch.ts',
       'packages/testkit/src/secret-store-env-check.ts',
       'test/support/child-process-guard.ts',
     ]);

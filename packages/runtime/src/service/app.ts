@@ -17,8 +17,9 @@ import { JournalThreadError, SESSION_PAGE_ROWS, clientRequestAnswer, inboxRowVie
 import type { ContextCharge, ListedSession, Run, RuntimeStore, Session } from '@momonga/store';
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
 import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
-import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { AgentCatalogPort, SkillsPort, TerminalPort, UserInputPort } from '../ports.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
+import { registerTerminalRoutes } from './terminal-routes.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
 import { registerInspectorRoutes } from './inspector-routes.ts';
 import { createSessionInspectorState } from './session-inspector-state.ts';
@@ -140,6 +141,7 @@ export type RunAppDeps = {
   mandateVerification: MandateRunVerification;
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   userInput: UserInputPort;
+  terminal: TerminalPort;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
   skillFiles: SkillFileSystem;
@@ -1142,6 +1144,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   });
   registerMarkerRoutes(route, { markerDirectories: deps.ignorableMarkerDirectories, owners: deps.markerOwners, files: deps.files });
   registerUserShellRoutes(route, { store, userInput: deps.userInput, userCommands: deps.userCommands, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal });
+  registerTerminalRoutes(route, { store, terminal: deps.terminal, platform: deps.platform, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
   registerSuggestionRoutes(route, {
     store,
     gateway: deps.gateway,

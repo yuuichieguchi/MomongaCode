@@ -349,6 +349,16 @@ export const terminalHostPathsOf = (paths: Pick<MomongaPaths, 'run'>, version: s
   return { socketPath: `${stem}.sock`, lockPath: `${stem}.lock` };
 };
 
+const TERMINAL_HOST_LOCK_SUFFIX = '.lock';
+
+const TERMINAL_HOST_SOCKET_SUFFIX = '.sock';
+
+export const terminalHostVersionOfLockName = (name: string): string | undefined => {
+  if (!name.startsWith(TERMINAL_HOST_STEM) || !name.endsWith(TERMINAL_HOST_LOCK_SUFFIX)) return undefined;
+  const version = name.slice(TERMINAL_HOST_STEM.length, -TERMINAL_HOST_LOCK_SUFFIX.length);
+  return version === '' || version.endsWith(TERMINAL_HOST_SOCKET_SUFFIX) ? undefined : version;
+};
+
 const createMomongaDirs = async (paths: MomongaPaths, ports: PlatformDirectoryPorts): Promise<void> => {
   const platform = ports.platform ?? process.platform;
   await createDirectory(path.dirname(paths.root), { recursive: true });

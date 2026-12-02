@@ -1,11 +1,11 @@
 import { JsonDepthError, isRecord, parseOutsideJson } from '@momonga/foundation';
 import { KEY_NAMES } from '../terminal/events.ts';
-import { chordOf, chordParts, isPlainKey, KEYS, KEY_CONTEXTS, MODIFIER_ORDER, RESERVED_KEYS } from './table.ts';
+import { chordOf, chordParts, readsIn, isPlainKey, KEYS, KEY_CONTEXTS, MODIFIER_ORDER, RESERVED_KEYS } from './table.ts';
 import type { ActionId, ActionRow, KeyContext, KeySpec } from './table.ts';
 
 export const KEY_FILE_MAX_BYTES = 64 * 1024;
 
-export const TEXT_CONTEXTS: readonly KeyContext[] = ['chat', 'menu', 'suggestion', 'agents', 'shell'];
+export const TEXT_CONTEXTS: readonly KeyContext[] = ['chat', 'menu', 'suggestion', 'agents', 'shell', 'terminal'];
 
 export const KEPT_WITH_A_KEY: readonly ActionId[] = ['select.decide', 'select.escape', 'prompt.submit'];
 
@@ -90,7 +90,7 @@ const firstProblem = (entry: BindingEntry, base: readonly ActionRow[]): { spec?:
   if (entry.action === null) return { spec };
   const row = base.find((candidate) => candidate.id === entry.action);
   if (row === undefined) return { spec, rejected: REASONS.unknownAction(entry.action) };
-  if (row.context !== entry.context) return { spec, rejected: REASONS.otherContext(entry.action, row.context) };
+  if (!readsIn(row, entry.context)) return { spec, rejected: REASONS.otherContext(entry.action, row.context) };
   return { spec };
 };
 
@@ -118,7 +118,7 @@ const applied = (base: readonly ActionRow[], entries: readonly BindingEntry[]): 
     if (entry.rejected !== undefined || entry.spec === undefined) continue;
     const { spec } = entry;
     for (const row of base) {
-      if (row.context !== entry.context || row.id === entry.action || keepsItsKey(row.id, entry.action)) continue;
+      if (!readsIn(row, entry.context) || row.id === entry.action || keepsItsKey(row.id, entry.action)) continue;
       const held = keys.get(row.id) ?? [];
       if (!held.includes(spec)) continue;
       keys.set(row.id, held.filter((key) => key !== spec));
@@ -130,7 +130,7 @@ const applied = (base: readonly ActionRow[], entries: readonly BindingEntry[]): 
   const emptied = new Map<string, BindingEntry[]>();
   for (const row of rows) {
     if (row.default.length > 0) continue;
-    const unbinders = entries.filter((entry) => entry.rejected === undefined && entry.action === null && entry.context === row.context && entry.spec !== undefined && base.find((candidate) => candidate.id === row.id)?.default.includes(entry.spec) === true);
+    const unbinders = entries.filter((entry) => entry.rejected === undefined && entry.action === null && readsIn(row, entry.context) && entry.spec !== undefined && base.find((candidate) => candidate.id === row.id)?.default.includes(entry.spec) === true);
     const guilty = [...(removers.get(row.id) ?? []), ...(KEPT_WITH_A_KEY.includes(row.id) ? unbinders : [])];
     if (guilty.length > 0) emptied.set(row.id, guilty);
   }
@@ -141,7 +141,7 @@ const chordConflicts = (rows: readonly ActionRow[], entries: readonly BindingEnt
   entries.filter((entry) => {
     if (entry.rejected !== undefined || entry.spec === undefined || entry.action === null) return false;
     const { spec, context } = entry;
-    const inContext = rows.filter((row) => row.context === context).flatMap((row) => row.default);
+    const inContext = rows.filter((row) => readsIn(row, context)).flatMap((row) => row.default);
     return inContext.some((other) => other !== spec && (isPrefixOf(other, spec) || isPrefixOf(spec, other)));
   });
 
@@ -206,7 +206,7 @@ const withEntry = (blocks: Block[], context: string, spec: KeySpec, action: stri
 export const withBinding = (document: KeyDocument, context: KeyContext, spec: KeySpec, action: ActionId): KeyDocument => ({ ...document, bindings: withEntry(blocksOf(document), context, spec, action) });
 
 export const withoutKeysOf = (document: KeyDocument, row: ActionRow, inForce: readonly KeySpec[]): KeyDocument => {
-  let blocks = blocksOf(document).map((block) => (block.context !== row.context ? block : { ...block, bindings: Object.fromEntries(Object.entries(block.bindings).filter(([, action]) => action !== row.id)) }));
+  let blocks = blocksOf(document).map((block) => (!readsIn(row, block.context) ? block : { ...block, bindings: Object.fromEntries(Object.entries(block.bindings).filter(([, action]) => action !== row.id)) }));
   for (const spec of inForce) if (row.default.includes(spec)) blocks = withEntry(blocks, row.context, spec, null);
   return { ...document, bindings: blocks };
 };
@@ -214,7 +214,7 @@ export const withoutKeysOf = (document: KeyDocument, row: ActionRow, inForce: re
 export const withDefaultsOf = (document: KeyDocument, row: ActionRow): KeyDocument => ({
   ...document,
   bindings: blocksOf(document).map((block) =>
-    block.context !== row.context ? block : { ...block, bindings: Object.fromEntries(Object.entries(block.bindings).filter(([key, action]) => action !== row.id && !(action === null && row.default.includes(parseKey(key) ?? '')))) },
+    !readsIn(row, block.context) ? block : { ...block, bindings: Object.fromEntries(Object.entries(block.bindings).filter(([key, action]) => action !== row.id && !(action === null && row.default.includes(parseKey(key) ?? '')))) },
   ),
 });
 

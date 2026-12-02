@@ -4,14 +4,15 @@ export { RELAY_DATA_CHUNK_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_STDERR_KEPT_BYTES,
 export type { RelayChild, RelayChildEvents, RelayEnd, RelayOptions, RelayPorts, RelayProcess, RelayStart, RelayStream } from './relay-process.ts';
 export { nodeClientPorts, nodeRelayPorts, nodeTerminalHostShellPorts } from './node-ports.ts';
 export { TERMINAL_SCROLLBACK_LINES, createEmulator } from './emulator.ts';
-export type { Emulator, EmulatorOptions, Snapshot } from './emulator.ts';
+export type { CellColour, Emulator, EmulatorCell, EmulatorLine, EmulatorModes, EmulatorOptions, Snapshot } from './emulator.ts';
 export { ATTACH_TAKES, MOUSE_ENCODINGS, TERMINAL_DIMENSION_MAX, TERMINAL_PROTOCOL_VERSION, isTerminalDimension, TerminalWireError, createMessageReader, encodeMessage } from './wire.ts';
 export type { AttachTake, MessageReader, MouseEncoding, ReceivedMessage, TerminalListing, TerminalMessage } from './wire.ts';
 export { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, OUTPUT_GATE_REASONS, connectRelayToEmulator, createOutputGate } from './flow.ts';
 export type { OutputGate, OutputGateReason } from './flow.ts';
 export { TERMINAL_CLOSE_BOUND_MS, TERMINAL_HOST_FIRST_CONNECTION_MS, TERMINAL_INPUT_BACKLOG_BYTES, TERMINAL_VIEWER_BACKLOG_BYTES, createTerminalHost } from './host.ts';
 export type { HostConnection, HostExitReason, HostPorts, HostSide, HostTimer, TerminalHost } from './host.ts';
-export { TerminalHostClosedError, TerminalHostRequestError, connectTerminalHost } from './client.ts';
+export { TerminalHostClosedError, TerminalHostProtocolError, TerminalHostRequestError, connectTerminalHost } from './client.ts';
 export type { AttachRequest, AttachmentMessage, AttachmentOwner, ClientPorts, ClientSocket, ClientSocketEvents, CreateAnswer, CreateRequest, TerminalAttachment, TerminalHostClient, TerminalHostTarget } from './client.ts';
 export { TERMINAL_HOST_SERVICE, runTerminalHostEntry, runTerminalHostShell } from './host-entry.ts';
 export type { HostCorePorts, HostListener, HostListenerEvents, HostListening, TerminalHostEntryOptions, TerminalHostShellPorts } from './host-entry.ts';
+export { TERMINAL_HOST_COMMAND, terminalHostArgs, terminalHostEnvOf } from './host-launch.ts';

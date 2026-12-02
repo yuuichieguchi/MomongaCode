@@ -1,4 +1,5 @@
 import { hostRunStateOf, syncPaths } from '@momonga/foundation';
+import { connectTerminalHost, nodeClientPorts } from '@momonga/terminal';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -416,6 +417,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
     openUrl: createBrowserOpener({ env: process.env, launch: launchProgram, files: nodeFileSystem }),
     secretStore: () => createPlatformSecretStore(createExecWithStdin(undefined), process.env, { platform: process.platform, uid: process.getuid?.(), realPathOf: (file) => syncPaths.canonicalPath(file) }),
     personCapability: (of) => personCapabilityOf({ files: nodeFileSystem, random: systemRandom, lock: lock() }, of),
+    terminalHost: { connect: (target, signal) => connectTerminalHost(nodeClientPorts, target, signal) },
     endpointScope: (paths) => {
       const known = endpointScopes.get(paths.run);
       if (known !== undefined) return known;

@@ -165,6 +165,8 @@ export type { GenerationLayout, GenerationProcessRole, ManagedInstance, ManagedI
 export { GENERATION_ROLE_UNREADABLE_EVENT, createRolePort, fixedRolePort, readGenerationRole, roleOfGeneration } from './generation-role.ts';
 export type { GenerationRole, RolePort } from './generation-role.ts';
 export { GENERATION_RETIRED_CODE, GENERATION_RETIRED_STATUS, GENERATION_STARTING_CODE, MOVED_CODE } from './generation-codes.ts';
+export { listHeldTerminalHosts } from './terminal-host-registry.ts';
+export type { HeldTerminalHost } from './terminal-host-registry.ts';
 export { formatStartRecord, generationIsLive, listGenerationNumbers, listGenerations, lockReadsHeld, probeGenerationLocks, readStartRecord } from './generation-registry.ts';
 export {
   CurrentGenerationUnreadableError,

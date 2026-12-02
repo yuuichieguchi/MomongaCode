@@ -1,9 +1,10 @@
+import { TERMINAL_HOST_COMMAND } from '@momonga/terminal/host-launch';
 import type { ChildRole } from '../client/supervisor-client.ts';
 import type { SelfExecutable } from '../ports.ts';
 
 export const SUPERVISED_ROLE_COMMANDS = { gateway: '__gateway', runtime: '__runtime' } as const satisfies Record<ChildRole, string>;
 
-export const INTERNAL_COMMANDS = { supervise: '__supervise', updateCheck: '__update-check', ...SUPERVISED_ROLE_COMMANDS, terminalHost: '__terminal-host' } as const;
+export const INTERNAL_COMMANDS = { supervise: '__supervise', updateCheck: '__update-check', ...SUPERVISED_ROLE_COMMANDS, terminalHost: TERMINAL_HOST_COMMAND } as const;
 
 export type MomongaLaunch = { readonly args: readonly string[]; readonly choosesSecretStoreFromPath: boolean };
 

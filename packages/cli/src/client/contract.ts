@@ -3,7 +3,7 @@ import { defineProductSchema, productErrorsText } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { REPORT_SCHEMAS, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
 import type { ReportCostPage, ReviewPage, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
-import type { ActiveSessionsResponse, AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PeerMessagesResponse, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, ResolvePeerMessageResponse, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SendSessionMessageResult, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
+import type { ActiveSessionsResponse, AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PeerMessagesResponse, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, ResolvePeerMessageResponse, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SendSessionMessageResult, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse, CloseTerminalResponse, OpenTerminalResponse, TerminalResponse, TerminalsResponse } from '@momonga/protocol';
 import type { ApprovalView, ElicitationView, ErrorBody, RunView, SessionView, TrustView } from './views.ts';
 
 export class ContractViolation extends Error {
@@ -81,6 +81,10 @@ export const checkInbox = guard<InboxResponse>(RUN_API_SCHEMAS.InboxResponse);
 export const checkInboxAdd = guard<InboxAddResponse>(RUN_API_SCHEMAS.InboxAddResponse);
 export const checkInboxWithdraw = guard<InboxWithdrawResponse>(RUN_API_SCHEMAS.InboxWithdrawResponse);
 export const checkUserShellPending = guard<UserShellPendingResponse>(RUN_API_SCHEMAS.UserShellPendingResponse);
+export const checkTerminal = guard<TerminalResponse>(RUN_API_SCHEMAS.TerminalResponse);
+export const checkOpenTerminal = guard<OpenTerminalResponse>(RUN_API_SCHEMAS.OpenTerminalResponse);
+export const checkCloseTerminal = guard<CloseTerminalResponse>(RUN_API_SCHEMAS.CloseTerminalResponse);
+export const checkTerminals = guard<TerminalsResponse>(RUN_API_SCHEMAS.TerminalsResponse);
 export const checkUserShellFrame = guard<UserShellFrame>(RUN_API_SCHEMAS.UserShellFrame);
 export const checkRunSuccessor = guard<{ successor: RunView | null }>(RUN_API_SCHEMAS.RunSuccessorResponse);
 export const checkInspectorSnapshot = guard<InspectorSnapshot>(RUN_API_SCHEMAS.InspectorSnapshot);

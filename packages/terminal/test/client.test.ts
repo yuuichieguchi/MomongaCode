@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { afterMicrotasks } from '@momonga/testkit';
-import { RELAY_MAX_FRAME_BYTES, TERMINAL_PROTOCOL_VERSION, TerminalHostClosedError, TerminalHostRequestError, connectTerminalHost, createMessageReader, encodeFrame, encodeMessage } from '@momonga/terminal';
+import { RELAY_MAX_FRAME_BYTES, TERMINAL_PROTOCOL_VERSION, TerminalHostClosedError, TerminalHostProtocolError, TerminalHostRequestError, connectTerminalHost, createMessageReader, encodeFrame, encodeMessage } from '@momonga/terminal';
 import type { AttachmentMessage, ClientPorts, CreateRequest, ClientSocket, ClientSocketEvents, TerminalHostClient, TerminalMessage } from '@momonga/terminal';
 
 const SOCKET = '/run/terminal-host-v1.sock';
@@ -142,7 +142,7 @@ describe('connectTerminalHost: greeting', () => {
     await afterMicrotasks();
     host.answer({ op: 'stopping' });
     await afterMicrotasks();
-    expect(connecting()).toEqual({ kind: 'rejected', error: expect.any(TerminalHostClosedError) });
+    expect(connecting()).toEqual({ kind: 'rejected', error: expect.any(TerminalHostProtocolError) });
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -152,7 +152,7 @@ describe('connectTerminalHost: greeting', () => {
     await afterMicrotasks();
     host.push(encodeFrame(9, new Uint8Array(1)));
     await afterMicrotasks();
-    expect(connecting()).toEqual({ kind: 'rejected', error: expect.any(TerminalHostClosedError) });
+    expect(connecting()).toEqual({ kind: 'rejected', error: expect.any(TerminalHostProtocolError) });
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -163,6 +163,7 @@ describe('connectTerminalHost: greeting', () => {
     host.closeSocket();
     await afterMicrotasks();
     expect(connecting()).toEqual({ kind: 'rejected', error: expect.any(TerminalHostClosedError) });
+    expect((connecting() as { error: unknown }).error).not.toBeInstanceOf(TerminalHostProtocolError);
   });
 });
 
@@ -218,7 +219,7 @@ describe('connectTerminalHost: ready', () => {
     const client = await greeted(host);
     const listed = settledOf(client.list(new AbortController().signal));
     host.answer(HELLO_ANSWER);
-    expect(await listed).toEqual({ kind: 'rejected', error: expect.any(TerminalHostClosedError) });
+    expect(await listed).toEqual({ kind: 'rejected', error: expect.any(TerminalHostProtocolError) });
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -230,8 +231,8 @@ describe('connectTerminalHost: ready', () => {
     const created = settledOf(client.create(CREATE, signal));
     host.answer({ op: 'closed' });
     expect([await listed, await created]).toEqual([
-      { kind: 'rejected', error: expect.any(TerminalHostClosedError) },
-      { kind: 'rejected', error: expect.any(TerminalHostClosedError) },
+      { kind: 'rejected', error: expect.any(TerminalHostProtocolError) },
+      { kind: 'rejected', error: expect.any(TerminalHostProtocolError) },
     ]);
     expect(host.socketClosed()).toBe(true);
   });
@@ -241,7 +242,7 @@ describe('connectTerminalHost: ready', () => {
     const client = await greeted(host);
     const listed = settledOf(client.list(new AbortController().signal));
     host.push(encodeFrame(1, new TextEncoder().encode('not json')));
-    expect(await listed).toEqual({ kind: 'rejected', error: expect.any(TerminalHostClosedError) });
+    expect(await listed).toEqual({ kind: 'rejected', error: expect.any(TerminalHostProtocolError) });
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -293,7 +294,7 @@ describe('connectTerminalHost: ready', () => {
     host.answer({ op: 'output' }, new Uint8Array(RELAY_MAX_FRAME_BYTES).fill(65));
     expect(owner.messages.map(([op, text]) => [op, text?.length])).toEqual([['output', RELAY_MAX_FRAME_BYTES]]);
     host.answer({ op: 'output' }, new Uint8Array(RELAY_MAX_FRAME_BYTES + 1));
-    expect(owner.closes).toEqual([expect.any(TerminalHostClosedError)]);
+    expect(owner.closes).toEqual([expect.any(TerminalHostProtocolError)]);
   });
 });
 
@@ -309,7 +310,7 @@ describe('connectTerminalHost: attached', () => {
     expect(host.sent().slice(1)).toEqual([{ op: 'attach', ...ATTACH }, { op: 'input' }, { op: 'resize', cols: 100, rows: 30 }, { op: 'take', cols: 90, rows: 20 }]);
     expect(new TextDecoder().decode(host.sentBytes()[2])).toBe('ls\r');
     const text = new TextEncoder();
-    host.answer({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'x10' });
+    host.answer({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'x10', cursorVisible: true });
     host.answer({ op: 'snapshot' }, text.encode('screen'));
     host.answer({ op: 'output' }, text.encode('more'));
     host.answer({ op: 'size', cols: 100, rows: 30 });
@@ -343,7 +344,7 @@ describe('connectTerminalHost: attached', () => {
     const owner = ownerOf();
     client.attach(ATTACH, owner);
     host.answer(HELLO_ANSWER);
-    expect(owner.closes).toEqual([expect.any(TerminalHostClosedError)]);
+    expect(owner.closes).toEqual([expect.any(TerminalHostProtocolError)]);
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -353,7 +354,7 @@ describe('connectTerminalHost: attached', () => {
     const owner = ownerOf();
     client.attach(ATTACH, owner);
     host.answer({ op: 'terminals', terminals: [] });
-    expect(owner.closes).toEqual([expect.any(TerminalHostClosedError)]);
+    expect(owner.closes).toEqual([expect.any(TerminalHostProtocolError)]);
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -363,7 +364,7 @@ describe('connectTerminalHost: attached', () => {
     const owner = ownerOf();
     client.attach(ATTACH, owner);
     host.push(encodeFrame(2, new Uint8Array(3)));
-    expect(owner.closes).toEqual([expect.any(TerminalHostClosedError)]);
+    expect(owner.closes).toEqual([expect.any(TerminalHostProtocolError)]);
     expect(host.socketClosed()).toBe(true);
   });
 
@@ -382,7 +383,7 @@ describe('connectTerminalHost: attached', () => {
     const client = await greeted(host);
     const owner = ownerOf();
     client.attach(ATTACH, owner);
-    host.push(new Uint8Array([...encodeMessage({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'sgr' }), ...encodeMessage({ op: 'ended', reason: 'host-stopped' })]));
+    host.push(new Uint8Array([...encodeMessage({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'sgr', cursorVisible: true }), ...encodeMessage({ op: 'ended', reason: 'host-stopped' })]));
     host.closeSocket();
     expect(owner.order).toEqual(['attached', 'ended', 'close']);
   });

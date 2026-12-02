@@ -4,7 +4,7 @@ import type { BindingEntry, BindingReport } from '../keys/bindings.ts';
 import { captureTitle } from '../keys/capture.ts';
 import { KEY_FILE_UNAVAILABLE } from '../keys/store.ts';
 import type { KeyBindings, KeyEdit } from '../keys/store.ts';
-import { isPlainKey, KEYS, KEY_CONTEXTS, keyReported, needsReport, shownKey } from '../keys/table.ts';
+import { contextsOfRow, isPlainKey, readsIn, KEYS, KEY_CONTEXTS, keyReported, needsReport, shownKey } from '../keys/table.ts';
 import type { ActionRow, KeySpec } from '../keys/table.ts';
 import type { OverlayPorts, PickRow } from '../picker.tsx';
 import { chooseThen } from '../flow-step.ts';
@@ -51,7 +51,7 @@ export const keybindingRows = (report: BindingReport, negotiation: NegotiationSt
   const rows: PickRow[] = [{ label: OPEN_FILE_ROW }, { label: RESET_ALL_ROW }];
   const listed: Listed[] = [{ kind: 'open' }, { kind: 'reset-all' }];
   for (const context of KEY_CONTEXTS) {
-    const inContext = report.rows.filter((row) => row.context === context);
+    const inContext = report.rows.filter((row) => readsIn(row, context));
     if (inContext.length === 0) continue;
     rows.push({ label: context, separator: true });
     listed.push({ kind: 'heading' });
@@ -68,7 +68,7 @@ export const keybindingLines = (report: BindingReport, shownFile: string): strin
   return [...(report.fileProblem === undefined ? [] : [`${shownFile} was ignored: ${report.fileProblem}`]), ...(rejected.length === 0 ? [] : [REJECTED_HEADING, ...rejected.map(rejectedLine)])];
 };
 
-const rejectionOf = (report: BindingReport, row: ActionRow, spec: KeySpec): string | undefined => report.entries.find((entry) => entry.context === row.context && entry.spec === spec && entry.action === row.id)?.rejected;
+const rejectionOf = (report: BindingReport, row: ActionRow, spec: KeySpec): string | undefined => report.entries.find((entry) => readsIn(row, entry.context) && entry.spec === spec && entry.action === row.id)?.rejected;
 
 const save = async (context: SlashContext, edit: KeyEdit): Promise<void> => {
   await context.background(SAVING_KEYS, () => context.keyBindings.store.change(edit));
@@ -82,7 +82,7 @@ const resetConfirmed = async (context: SlashContext, title: string): Promise<boo
 
 const bind = async (context: SlashContext, row: ActionRow, spec: KeySpec): Promise<void> => {
   const { store, choose } = context.keyBindings;
-  const holder = store.report().rows.find((other) => other.context === row.context && other.id !== row.id && other.default.includes(spec));
+  const holder = store.report().rows.find((other) => contextsOfRow(other).some((context) => readsIn(row, context)) && other.id !== row.id && other.default.includes(spec));
   if (holder !== undefined) {
     const answer = await choose({ title: replaceQuestion(spec, holder.id), rows: REPLACE_ROWS.map((label) => ({ label })), decideOn: 'enter', escape: REPLACE_ROWS.indexOf('Cancel'), filter: false });
     if (answer?.index !== REPLACE_ROWS.indexOf('Replace')) return;
@@ -109,7 +109,10 @@ const unbind = async (context: SlashContext, row: ActionRow): Promise<void> => {
 const rebind = async (context: SlashContext, row: ActionRow): Promise<void> => {
   const captured = await context.keyBindings.captureKey({
     title: captureTitle(row.id),
-    problemOf: (spec) => (isPlainKey(spec) && TEXT_CONTEXTS.includes(row.context) ? REASONS.text(shownKey(spec), row.context) : undefined),
+    problemOf: (spec) => {
+      const textContext = contextsOfRow(row).find((context) => TEXT_CONTEXTS.includes(context));
+      return isPlainKey(spec) && textContext !== undefined ? REASONS.text(shownKey(spec), textContext) : undefined;
+    },
   });
   if (captured === undefined) return;
   if (captured.kind === 'remove') await unbind(context, row);

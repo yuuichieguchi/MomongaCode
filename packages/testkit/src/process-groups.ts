@@ -1,4 +1,4 @@
-import { forceKillGroup, generationLayout, inspectProcessLock, isProcessAlive, listGenerationNumbers, momongaPaths, systemWaitTiming } from '@momonga/foundation';
+import { forceKillGroup, generationLayout, inspectProcessLock, isProcessAlive, listGenerationNumbers, listHeldTerminalHosts, momongaPaths, systemWaitTiming } from '@momonga/foundation';
 import { testKernelLock } from './test-locks.ts';
 
 export const CLEANUP_KILL_DEADLINE_MS = 5000;
@@ -31,6 +31,15 @@ export const stopSupervisorHolders = async (home: string): Promise<number[]> => 
   const stopped: number[] = [];
   for (const generation of await listGenerationNumbers(momongaPaths(home, process.platform, {}))) {
     const pid = await stopHolderOf(generationLayout(home, generation).locks.supervisor);
+    if (pid !== undefined) stopped.push(pid);
+  }
+  return stopped;
+};
+
+export const stopTerminalHostHolders = async (home: string): Promise<number[]> => {
+  const stopped: number[] = [];
+  for (const host of await listHeldTerminalHosts(momongaPaths(home, process.platform, {}), { lock: testKernelLock() })) {
+    const pid = await stopHolderOf(host.lockPath);
     if (pid !== undefined) stopped.push(pid);
   }
   return stopped;

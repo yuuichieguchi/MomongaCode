@@ -340,7 +340,7 @@ export { MIN_INDEXED_TERM_CHARS, asciiLower, partitionTerms, termsOf } from './s
 export type { PartitionedTerms } from './search-terms.ts';
 export { TokenTally, tokensForText } from './estimate-tokens.ts';
 export { GUIDELINE_TEXT_PATTERN, hasForbiddenGuidelineCharacter } from './guideline-text.ts';
-export { escapeTerminalBlock, escapeTerminalLine } from './terminal-text.ts';
+export { TERMINAL_FORBIDDEN_RANGES, escapeTerminalBlock, escapeTerminalLine } from './terminal-text.ts';
 export {
   FILE_ACCESSES,
   WORKING_FACT_KINDS,
@@ -476,7 +476,7 @@ export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest
 export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
 export type { ClientAttachedFrame, DaemonCurrentFrame, StreamFailedFrame } from './run-api.ts';
 export { INBOX_WITHDRAW_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MODEL_KINDS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
-export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest } from './run-api.ts';
+export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
 export type {
   JobView,
   JobsResponse,
@@ -751,7 +751,7 @@ export type { ApprovalBasis, PermissionDenial, PermissionDenialSource } from './
 export { EXECUTED_TEXT_EVENT_TYPES, readExecutedText } from './executed-text.ts';
 export { callInputTracker } from './call-input.ts';
 export type { ExecutedTextEvent, ExecutedTextEventType, ExecutedTextHandlers } from './executed-text.ts';
-export { diffFieldsOf, isApprovalShown, approvalShownLines, approvalShownParts, hunkHeaderOf, MODEL_CLAIM_LEAD, CHANGE_NOT_SHOWN_LEAD, heldEndOf, OPERATION_EFFECT_OUTCOMES, APPROVAL_KINDS, APPROVAL_STATUSES, UNKNOWN_EFFECT_ADVICE, UNKNOWN_EFFECT_REASON, unknownEffectLines, unknownEffectOptions, unknownEffectTitle, isInheritedReference, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_FULL_CODE, INBOX_MAX_PENDING, INBOX_STATES, inboxFullMessage, JOB_STATUSES, MODEL_REJECTION_REASONS, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TERMINAL_STATUSES, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, USER_SHELL_HEAD_BYTES, USER_SHELL_OUTPUT_BYTES, USER_SHELL_RUN_ACTIVE_CODE, USER_SHELL_TAIL_BYTES, TOOL_RESULT_PAGE_BYTES, COMPACT_PIN_KEY, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, NO_CHECK_DECLARED_CODE, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
+export { diffFieldsOf, isApprovalShown, approvalShownLines, approvalShownParts, hunkHeaderOf, MODEL_CLAIM_LEAD, CHANGE_NOT_SHOWN_LEAD, heldEndOf, OPERATION_EFFECT_OUTCOMES, APPROVAL_KINDS, APPROVAL_STATUSES, UNKNOWN_EFFECT_ADVICE, UNKNOWN_EFFECT_REASON, unknownEffectLines, unknownEffectOptions, unknownEffectTitle, isInheritedReference, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_FULL_CODE, INBOX_MAX_PENDING, INBOX_STATES, inboxFullMessage, JOB_STATUSES, MODEL_REJECTION_REASONS, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TERMINAL_STATUSES, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, USER_SHELL_HEAD_BYTES, USER_SHELL_OUTPUT_BYTES, USER_SHELL_RUN_ACTIVE_CODE, USER_SHELL_TAIL_BYTES, TERMINAL_DIMENSION_MAX, TERMINAL_START_FAILED_CODE, TERMINAL_UNSUPPORTED_PLATFORM_CODE, TOOL_RESULT_PAGE_BYTES, COMPACT_PIN_KEY, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, NO_CHECK_DECLARED_CODE, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
 export type {
   ActivatedSkillEntry,
   ActivatedSkillRecord,

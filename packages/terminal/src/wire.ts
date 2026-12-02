@@ -1,4 +1,5 @@
 import { isRecord, parseOutsideJson } from '@momonga/foundation';
+import { TERMINAL_DIMENSION_MAX } from '@momonga/protocol';
 import { FrameTooLargeError, createFrameReader, encodeFrame } from './frames.ts';
 
 export const TERMINAL_PROTOCOL_VERSION = 1;
@@ -6,7 +7,7 @@ export const TERMINAL_PROTOCOL_VERSION = 1;
 const MESSAGE_FRAME = 1;
 const BYTES_FRAME = 2;
 
-export const TERMINAL_DIMENSION_MAX = 65_535;
+export { TERMINAL_DIMENSION_MAX };
 
 export const isTerminalDimension = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= TERMINAL_DIMENSION_MAX;
 
@@ -31,7 +32,7 @@ export type TerminalMessage =
   | { op: 'stop' }
   | { op: 'stopping' }
   | { op: 'attach'; terminalId: string; cols: number; rows: number; take: AttachTake }
-  | { op: 'attached'; cols: number; rows: number; controller: boolean; title: string; mouseEncoding: MouseEncoding }
+  | { op: 'attached'; cols: number; rows: number; controller: boolean; title: string; mouseEncoding: MouseEncoding; cursorVisible: boolean }
   | { op: 'input' }
   | { op: 'snapshot' }
   | { op: 'output' }
@@ -153,7 +154,7 @@ const messageOf = (record: Record<string, unknown>): TerminalMessage => {
     case 'attach':
       return { op, terminalId: text(record, 'terminalId'), ...size(record), take: oneOf(record, 'take', ATTACH_TAKES) };
     case 'attached':
-      return { op, ...size(record), controller: flag(record, 'controller'), title: text(record, 'title'), mouseEncoding: oneOf(record, 'mouseEncoding', MOUSE_ENCODINGS) };
+      return { op, ...size(record), controller: flag(record, 'controller'), title: text(record, 'title'), mouseEncoding: oneOf(record, 'mouseEncoding', MOUSE_ENCODINGS), cursorVisible: flag(record, 'cursorVisible') };
     case 'resize':
     case 'take':
     case 'size':

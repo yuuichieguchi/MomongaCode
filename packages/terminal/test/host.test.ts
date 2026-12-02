@@ -16,7 +16,7 @@ import {
   encodeMessage,
   encodeFrame,
 } from '@momonga/terminal';
-import type { Emulator, EmulatorOptions, HostConnection, HostPorts, HostSide, HostTimer, ReceivedMessage, TerminalHost, TerminalMessage } from '@momonga/terminal';
+import type { Emulator, EmulatorOptions, HostConnection, HostPorts, HostSide, HostTimer, ReceivedMessage, TerminalHost, TerminalMessage, Snapshot } from '@momonga/terminal';
 import { createFakeRelayProcess } from './fake-relay.ts';
 import type { FakeRelayProcess } from './fake-relay.ts';
 
@@ -108,6 +108,10 @@ const recorded = (inner: Emulator, record: EmulatorRecord): Emulator => ({
   },
 });
 
+const notDrawn = (): never => {
+  throw new Error('the host never reads what a viewer draws');
+};
+
 const heldEmulator = (options: EmulatorOptions, holdSnapshots: boolean): HeldEmulator => {
   const waiting: Array<() => void> = [];
   const snapshots: Array<() => void> = [];
@@ -119,9 +123,9 @@ const heldEmulator = (options: EmulatorOptions, holdSnapshots: boolean): HeldEmu
     },
     settled: () => Promise.resolve(),
     snapshot: () => {
-      const taken = { cols: options.cols, rows: options.rows, bytes: 'held-screen', title: '', mouseEncoding: 'x10' } as const;
+      const taken: Snapshot = { cols: options.cols, rows: options.rows, bytes: 'held-screen', title: '', mouseEncoding: 'x10', cursorVisible: true };
       if (!holdSnapshots) return Promise.resolve(taken);
-      const { promise, resolve } = Promise.withResolvers<{ cols: number; rows: number; bytes: string; title: string; mouseEncoding: 'x10' }>();
+      const { promise, resolve } = Promise.withResolvers<Snapshot>();
       snapshots.push(() => resolve(taken));
       return promise;
     },
@@ -129,6 +133,18 @@ const heldEmulator = (options: EmulatorOptions, holdSnapshots: boolean): HeldEmu
     resize: () => undefined,
     title: () => '',
     mouseEncoding: () => 'x10',
+    setMouseEncoding: () => notDrawn(),
+    modes: () => notDrawn(),
+    activeBuffer: () => notDrawn(),
+    hasScrollback: () => notDrawn(),
+    size: () => notDrawn(),
+    lineCount: () => notDrawn(),
+    screenTop: () => notDrawn(),
+    line: () => notDrawn(),
+    cursor: () => notDrawn(),
+    setCursorVisible: () => notDrawn(),
+    onTrim: () => notDrawn(),
+    onChange: () => notDrawn(),
     onReply: () => () => undefined,
     onTitleChange: () => () => undefined,
     dispose: () => undefined,
@@ -554,6 +570,20 @@ describe('list', () => {
 });
 
 describe('attach, the snapshot barrier and output', () => {
+  it.each([
+    ['?25l', '\x1b[?25l', false],
+    ['?25l then ?25h', '\x1b[?25l\x1b[?25h', true],
+    ['?25l then DECSTR', '\x1b[?25l\x1b[!p', true],
+    ['?25l then RIS', '\x1b[?25l\x1bc', false],
+  ] as const)('tells a viewer that attaches after %s whether the cursor is shown, taken behind the snapshot barrier', async (_name, sequence, cursorVisible) => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    relay.emit(sequence);
+    const viewer = await greeted(harness);
+    expect(await attachedTo(viewer, 'terminal-1', 80, 24, 'always')).toMatchObject({ op: 'attached', cursorVisible });
+  });
+
   it('answers an attach to an unknown terminal with an error', async () => {
     const harness = createHarness();
     const peer = await greeted(harness);
@@ -570,7 +600,7 @@ describe('attach, the snapshot barrier and output', () => {
     relay.emit('\x1b[1;31mred\x1b[0m line\r\n\x1b[?1006h');
     await harness.emulators[0]?.settled();
     const viewer = await greeted(harness);
-    expect(await attachedTo(viewer, 'terminal-1', 80, 24, 'always')).toEqual({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'sgr' });
+    expect(await attachedTo(viewer, 'terminal-1', 80, 24, 'always')).toEqual({ op: 'attached', cols: 80, rows: 24, controller: true, title: '', mouseEncoding: 'sgr', cursorVisible: true });
     await waitFor(viewer, 'snapshot');
     relay.emit('after');
     await waitFor(viewer, 'output');
@@ -2232,7 +2262,7 @@ describe('design 2.2.1, attachment', () => {
     await quiet();
     expect(viewer.received.map((item) => item.message).filter((message) => message.op !== 'snapshot')).toEqual([
       { op: 'hello', protocol: 1, version: VERSION },
-      { op: 'attached', cols: 80, rows: 24, controller: false, title: '', mouseEncoding: 'x10' },
+      { op: 'attached', cols: 80, rows: 24, controller: false, title: '', mouseEncoding: 'x10', cursorVisible: true },
       { op: 'size', cols: 100, rows: 30 },
       { op: 'control', controller: false },
       { op: 'size', cols: 90, rows: 20 },

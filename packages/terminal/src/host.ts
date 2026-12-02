@@ -447,7 +447,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       terminal.snapshots.delete(snapshot);
       const bytes = encoder.encode(taken.bytes);
       attachment.snapshotBytes = bytes.length;
-      sendNow(connection, { message: { op: 'attached', cols: taken.cols, rows: taken.rows, controller, title: taken.title, mouseEncoding: taken.mouseEncoding } });
+      sendNow(connection, { message: { op: 'attached', cols: taken.cols, rows: taken.rows, controller, title: taken.title, mouseEncoding: taken.mouseEncoding, cursorVisible: taken.cursorVisible } });
       for (const chunk of snapshotChunks(bytes)) sendNow(connection, { message: { op: 'snapshot' }, bytes: chunk });
       attachment.waiting = undefined;
       for (const outgoing of waiting) if (!sendLive(attachment, outgoing)) break;

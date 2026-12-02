@@ -468,7 +468,12 @@ export const unusedMcpAdmin: McpAdminPort = {
 const unusedUserInput: runtime.UserInputPort = {
   attach: () => Promise.reject(new Error('this test configured no user input port')),
   shell: () => Promise.reject(new Error('this test configured no user input port')),
+  terminal: () => Promise.reject(new Error('this test configured no user input port')),
 };
+
+const unconfiguredTerminal = (): Promise<never> => Promise.reject(new Error('this test configured no terminal port'));
+
+const unusedTerminal: runtime.TerminalPort = { find: unconfiguredTerminal, findAll: unconfiguredTerminal, all: unconfiguredTerminal, open: unconfiguredTerminal, close: unconfiguredTerminal };
 
 export type ServiceOverrides = {
   gatewayStanding?: (signal: AbortSignal) => Promise<GatewayStanding>;
@@ -509,6 +514,8 @@ export type ServiceOverrides = {
   skillsTrusted?: () => boolean;
   mcp?: McpAdminPort;
   userInput?: runtime.UserInputPort;
+  terminal?: runtime.TerminalPort;
+  platform?: NodeJS.Platform;
   evidenceRun?: (project: string) => EvidenceRun;
   issues?: IssuePort;
   delegation?: DelegationPort;
@@ -653,6 +660,8 @@ export const serviceOptions = (
   skillFiles: nodeFileSystem,
   mcp: overrides.mcp ?? unusedMcpAdmin,
   userInput: overrides.userInput ?? unusedUserInput,
+  terminal: overrides.terminal ?? unusedTerminal,
+  ...(overrides.platform === undefined ? {} : { platform: overrides.platform }),
   defaults: { model: MODEL_ID, runTimeoutMs: DEFAULT_TIMEOUT_MS, limits: { ...DEFAULT_LIMITS } },
   notifier: base.notifier,
   keepAliveMs: overrides.keepAliveMs ?? 600_000,

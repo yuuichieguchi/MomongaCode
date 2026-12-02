@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach } from 'vitest';
 import { FIRST_GENERATION, assertUnixSocketPathFits, ensureMomongaDirs, generationLayout, momongaPaths, scopeToGeneration, systemTiming } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
-import { createTempDir, stopSupervisorHolders } from '@momonga/testkit';
+import { createTempDir, stopSupervisorHolders, stopTerminalHostHolders } from '@momonga/testkit';
 import { createProcessLedger } from './ledger.ts';
 import type { LedgerSurvivor, ProcessLedger } from './ledger.ts';
 import { readDb } from './db.ts';
@@ -190,6 +190,7 @@ const keepHome = (home: E2eHome, outcome: E2eTestOutcome): Error => {
 
 const removeHome = async (home: E2eHome): Promise<void> => {
   await stopSupervisorHolders(home.root);
+  await stopTerminalHostHolders(home.root);
   removeTree(home.root);
   if (fs.existsSync(home.root)) throw new Error(`e2e root ${home.root} still exists after removal`);
 };

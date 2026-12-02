@@ -8,6 +8,8 @@ import { createNodeSkillFileSystem } from '@momonga/skills';
 import { usageOf } from '@momonga/testkit';
 import { GatewayRequestError } from '../../src/gateway-client.ts';
 import { suggestionOutputTokensOf } from '../../src/suggestion/request.ts';
+
+const noTerminal = (): Promise<never> => Promise.reject(new Error('no terminal is opened in this test'));
 import { EXACT_MODEL } from '../../src/worker/exact-model.ts';
 import { PRIMARY_TARGET, createFakeGateway, fakeViewsOf } from '../worker/fake-gateway.ts';
 import type { FakeGateway, ScriptStep } from '../worker/fake-gateway.ts';
@@ -171,6 +173,7 @@ describe('POST /v1/sessions/:id/suggestion', () => {
     const env = await startService({
       gateway,
       userInput: {
+        terminal: noTerminal,
         attach: () => Promise.reject(new Error('no file is attached in this test')),
         shell: async () => ({ kind: 'ran', exitCode: 1, output }),
       },
@@ -197,6 +200,7 @@ describe('POST /v1/sessions/:id/suggestion', () => {
     const env = await startService({
       gateway,
       userInput: {
+        terminal: noTerminal,
         shell: () => Promise.reject(new Error('no command runs in this test')),
         attach: async () => ({ attachments: [{ type: 'attached_file', path: 'src/app.tsx', content: '     1\tfirst line of the app', truncated: false }], images: [] }),
       },

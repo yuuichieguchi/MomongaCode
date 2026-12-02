@@ -1,7 +1,9 @@
 import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureMomongaDirs, momongaPaths } from '@momonga/foundation';
+import { acquireProcessLock, ensureMomongaDirs, momongaPaths, terminalHostPathsOf } from '@momonga/foundation';
+import type { MomongaPaths, ProcessLock } from '@momonga/foundation';
+import type { TerminalHostClient } from '@momonga/terminal';
 import { registerCleanup, testKernelLock, withTempDir } from '@momonga/testkit';
 import type { TestContext } from 'vitest';
 import type { DaemonPorts } from '../src/daemon/ensure-daemon.ts';
@@ -42,4 +44,29 @@ export const setupGenerations = async (context: TestContext, version: string, in
   const stderr = sink();
   const ports: DaemonPorts & { stdout: Sink; stderr: Sink } = { files: nodeFilesLockedBy(testKernelLock), version, env: { PATH: '/usr/bin' }, home, clock: virtualClock(work), self: SELF, spawnDetached: spawning.spawn, process: fakeSupervisorProcesses(() => running), ...installed.ports, stdout, stderr };
   return { home, paths, start, ports, spawned: spawning.spawned, asked: installed.asked, stdout, stderr };
+};
+
+export const startFakeTerminalHost = async (context: TestContext, paths: MomongaPaths, version: string, onStop: () => void = () => undefined) => {
+  const { lockPath, socketPath } = terminalHostPathsOf(paths, version);
+  let held: ProcessLock | undefined = await acquireProcessLock(lockPath, undefined, { mechanism: testKernelLock() });
+  const release = (): void => {
+    held?.release();
+    held = undefined;
+  };
+  registerCleanup(context, release);
+  const client = (): TerminalHostClient => ({
+    version,
+    create: () => Promise.reject(new Error('the fake terminal host creates nothing')),
+    list: async () => [],
+    close: () => Promise.reject(new Error('the fake terminal host closes nothing')),
+    stop: async () => {
+      onStop();
+      release();
+    },
+    attach: () => {
+      throw new Error('the fake terminal host attaches nothing');
+    },
+    dispose: () => undefined,
+  });
+  return { socketPath, held: () => held !== undefined, client, release };
 };

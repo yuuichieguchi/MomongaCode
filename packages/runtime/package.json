@@ -23,6 +23,7 @@
     "@momonga/sandbox": "*",
     "@momonga/skills": "*",
     "@momonga/store": "*",
+    "@momonga/terminal": "*",
     "@momonga/tools": "*",
     "@momonga/verify": "*",
     "hono": "4.13.16"

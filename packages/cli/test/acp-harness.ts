@@ -232,6 +232,10 @@ export const fakeRuntime = (): FakeRuntime => {
     modelChanged: undefined,
     health: unexpected('health'),
     suggestion: unexpected('suggestion'),
+    terminal: unexpected('terminal'),
+    openTerminal: unexpected('openTerminal'),
+    closeTerminal: unexpected('closeTerminal'),
+    terminals: unexpected('terminals'),
     view: () => {
       record('view');
       return runtime;

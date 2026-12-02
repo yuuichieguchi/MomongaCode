@@ -84,7 +84,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   }
   const [held] = useState<Held>(() => ({ store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, toast: undefined, drag: undefined }));
   if (held.store !== store || held.epoch !== store.epoch()) Object.assign(held, { store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, drag: undefined });
-  const [clicks] = useState(() => createClickCounter(host.now));
+  const [clicks] = useState(() => createClickCounter(host.now, samePoint));
   const source = sourceOf(store, cache, width);
   const position = clamped(source, held.position);
   const window = windowOf(source, position, height);

@@ -66,5 +66,6 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
   { name: TOOL_ENVIRONMENT_MARKER_ENV, kind: 'read', meaning: '1 makes a session or folder command report no values of the names that keepEnv declares' },
   { name: HOOK_FOLDER_ENV, kind: 'given', meaning: 'given to every hook command: the folder of the session' },
   { name: TOOL_ENVIRONMENT_MARKER_ENV, kind: 'given', meaning: 'given as 1 to every command started from the tool environment: Bash, hook commands, headersHelper, verification commands and stdio MCP servers' },
+  { name: 'TERM', kind: 'given', meaning: 'given as xterm-256color to the shell of the terminal pane' },
   ...INSTALLER_ENV_NAMES.map((name) => ({ name, kind: 'installer' as const, meaning: INSTALLER_MEANINGS[name] })),
 ];

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
 import { footerRow as footerRowWith, infoRow as infoRowWith } from '../../src/tui/screen/footer.tsx';
-import { RESERVED_ROWS, allocate, inputTopOf, naturalRows, regionAt } from '../../src/tui/screen/layout.ts';
+import { PANE_BASE_REQUESTS, PANE_BORDER_ROWS, PANE_MIN_CHILD_ROWS, RESERVED_ROWS, allocate, inputTopOf, layoutRowsOf, naturalRows, paneBaseViewport, paneFits, paneRowsOf, panelRowsCap, regionAt } from '../../src/tui/screen/layout.ts';
+import { MIN_ROWS } from '../../src/tui/terminal/constants.ts';
 import type { RowRequests } from '../../src/tui/screen/layout.ts';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import { seeded } from './screen-fakes.ts';
@@ -218,5 +219,66 @@ describe('the info row of the input card', () => {
     expect(infoRow(facts, 23)).toBe('mode: manual');
     expect(infoRow(facts, 11)).toBe('manual');
     for (let width = 6; width < 140; width += 1) expect(displayWidth(infoRow({ ...facts, model: { name: 'qwen3.8:27b', effort: 'effort: high' } }, width))).toBeLessThanOrEqual(width);
+  });
+});
+
+describe('the rows of the terminal pane (D8, U4)', () => {
+  it('has one border row, at least three child rows, and a base of a one-line draft with no transient row', () => {
+    expect(PANE_BORDER_ROWS).toBe(1);
+    expect(PANE_MIN_CHILD_ROWS).toBe(3);
+    expect(PANE_BASE_REQUESTS).toEqual({ header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 1, spacer: 1 });
+  });
+
+  it('takes half of the conversation rows of the base layout, rounded down', () => {
+    for (let rows = 0; rows <= 60; rows += 1) {
+      expect(paneBaseViewport(rows)).toBe(allocate(rows, PANE_BASE_REQUESTS).viewport);
+      expect(paneRowsOf(rows)).toBe(Math.floor(paneBaseViewport(rows) / 2));
+    }
+    expect(paneBaseViewport(24)).toBe(17);
+    expect(paneRowsOf(24)).toBe(8);
+    expect(paneRowsOf(40)).toBe(16);
+  });
+
+  it('fits at every window height where three child rows remain and the rest keeps MIN_ROWS, from 0 to 60', () => {
+    for (let rows = 0; rows <= 60; rows += 1) expect(paneFits(rows), `${rows}`).toBe(paneRowsOf(rows) - PANE_BORDER_ROWS >= PANE_MIN_CHILD_ROWS && rows - paneRowsOf(rows) >= MIN_ROWS);
+    expect(paneFits(14)).toBe(false);
+    expect(paneFits(15)).toBe(true);
+    expect(paneRowsOf(15) - PANE_BORDER_ROWS).toBe(3);
+    expect(paneRowsOf(14) - PANE_BORDER_ROWS).toBe(2);
+  });
+
+  it('lays everything else out in the rows the pane leaves, and only while the pane is shown', () => {
+    for (let rows = 0; rows <= 60; rows += 1) {
+      expect(layoutRowsOf(rows, false)).toBe(rows);
+      expect(layoutRowsOf(rows, true)).toBe(rows - paneRowsOf(rows));
+    }
+  });
+
+  it('keeps the pane rows whatever a menu, the waiting row, a multi-line draft, the invitation, the second footer row or a panel ask, and the conversation part and the pane add up to the window', () => {
+    const transient: RowRequests[] = [
+      PANE_BASE_REQUESTS,
+      { ...PANE_BASE_REQUESTS, menu: 9 },
+      { ...PANE_BASE_REQUESTS, waiting: 1 },
+      { ...PANE_BASE_REQUESTS, inputRows: 6 },
+      { ...PANE_BASE_REQUESTS, invitation: 2 },
+      { ...PANE_BASE_REQUESTS, footerSecond: 1 },
+      { ...PANE_BASE_REQUESTS, panel: 40 },
+      { ...PANE_BASE_REQUESTS, header: 1, lines: 3, subagents: 4, suggestionHint: 1, menu: 5, waiting: 1, inputRows: 4, panel: 2 },
+    ];
+    for (let rows = 15; rows <= 60; rows += 1) {
+      const paneRows = paneRowsOf(rows);
+      for (const requests of transient) {
+        expect(paneFits(rows)).toBe(true);
+        expect(paneRowsOf(rows)).toBe(paneRows);
+        expect(sumOf(allocate(layoutRowsOf(rows, true), requests)) + paneRows).toBe(rows);
+      }
+    }
+  });
+
+  it('caps a panel by the rows the pane leaves, as a small window caps it', () => {
+    for (let rows = 15; rows <= 60; rows += 1) {
+      const layoutRows = layoutRowsOf(rows, true);
+      expect(allocate(layoutRows, { ...PANE_BASE_REQUESTS, panel: 1000 }).input).toBe(panelRowsCap(layoutRows));
+    }
   });
 });

@@ -125,7 +125,7 @@ const CUBE_WHITE_INDEX = 231;
 
 const cubeLevel = (position: number): number => (position === 0 ? 0 : CUBE_FIRST_LEVEL + CUBE_LEVEL_STEP * position);
 
-const paletteColourOf = (index: number): Rgb => {
+export const paletteColourOf = (index: number): Rgb => {
   if (index >= GREY_FIRST_INDEX) {
     const value = GREY_FIRST_VALUE + (index - GREY_FIRST_INDEX) * GREY_STEP;
     return { r: value, g: value, b: value };

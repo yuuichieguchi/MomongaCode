@@ -166,4 +166,11 @@ describe('the built-in agents of the reference', () => {
     expect(section).toContain(`| \`${GENERAL_PURPOSE_AGENT.name}\` | ${GENERAL_PURPOSE_AGENT.description} |`);
     expect(reference.indexOf('### Built-in agents')).toBeGreaterThan(reference.indexOf('## Built-in tools'));
   });
+
+  it('lists a key row under each context it is read in', async () => {
+    const reference = await renderReference();
+    expect(reference).toContain("| `terminal.toggle` | chat | `ctrl+x t` | Focus the terminal pane or return to the input |");
+    expect(reference).toContain("| `terminal.toggle` | terminal | `ctrl+x t` | Focus the terminal pane or return to the input |");
+    expect(reference.split('\n').filter((line) => line.startsWith('| `prompt.submit` |'))).toHaveLength(1);
+  });
 });

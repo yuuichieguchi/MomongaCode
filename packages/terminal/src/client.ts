@@ -22,7 +22,7 @@ export type AttachmentMessage = Extract<TerminalMessage, { op: (typeof ATTACHMEN
 
 export type AttachmentOwner = {
   onMessage(message: AttachmentMessage, bytes: Uint8Array | undefined): void;
-  onClose(error: TerminalHostClosedError): void;
+  onClose(error: TerminalHostClosedError | TerminalHostProtocolError): void;
 };
 
 export type TerminalAttachment = {
@@ -46,6 +46,13 @@ export class TerminalHostClosedError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'TerminalHostClosedError';
+  }
+}
+
+export class TerminalHostProtocolError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'TerminalHostProtocolError';
   }
 }
 
@@ -101,14 +108,14 @@ export const connectTerminalHost = async (ports: ClientPorts, target: TerminalHo
   const line: Pending[] = [];
   const outbox: Uint8Array[] = [];
   let state: ClientState = 'greeting';
-  let closedBy: TerminalHostClosedError | undefined;
+  let closedBy: TerminalHostClosedError | TerminalHostProtocolError | undefined;
   let owner: AttachmentOwner | undefined;
   let attachmentEnded = false;
   let socket: ClientSocket | undefined;
 
   const isClosed = (): boolean => state === 'closed';
 
-  const shut = (error: TerminalHostClosedError): void => {
+  const shut = (error: TerminalHostClosedError | TerminalHostProtocolError): void => {
     if (state === 'closed') return;
     state = 'closed';
     closedBy = error;
@@ -136,7 +143,7 @@ export const connectTerminalHost = async (ports: ClientPorts, target: TerminalHo
   };
 
   const unexpected = (message: TerminalMessage): void => {
-    shut(new TerminalHostClosedError(`the terminal host sent ${message.op}, which this connection did not wait for`));
+    shut(new TerminalHostProtocolError(`the terminal host sent ${message.op}, which this connection did not wait for`));
   };
 
   const deliver = ({ message, bytes }: ReceivedMessage): void => {
@@ -166,7 +173,7 @@ export const connectTerminalHost = async (ports: ClientPorts, target: TerminalHo
         received = reader.push(chunk);
       } catch (error) {
         if (!(error instanceof TerminalWireError)) throw error;
-        shut(new TerminalHostClosedError(`the terminal host sent a frame the client refuses: ${error.message}`, { cause: error }));
+        shut(new TerminalHostProtocolError(`the terminal host sent a frame the client refuses: ${error.message}`, { cause: error }));
         return;
       }
       for (const each of received) {

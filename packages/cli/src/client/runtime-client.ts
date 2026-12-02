@@ -1,4 +1,4 @@
-import type { OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
+import type { OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -26,6 +26,10 @@ import {
   checkRunSuccessor,
   checkUserShellFrame,
   checkUserShellPending,
+  checkTerminal,
+  checkOpenTerminal,
+  checkCloseTerminal,
+  checkTerminals,
   checkMcpAuthorization,
   checkMcpServers,
   checkMcpWarnings,
@@ -213,6 +217,10 @@ export type RuntimeClient = {
   userShell(sessionId: string, command: string, include: boolean, io: UserShellIo): Promise<UserShellEnd>;
   stopUserShell(sessionId: string): Promise<void>;
   pendingUserShell(sessionId: string): Promise<UserShellRecord[]>;
+  terminal(sessionId: string, signal?: AbortSignal): Promise<TerminalView | null>;
+  openTerminal(sessionId: string, size: { cols: number; rows: number }, signal?: AbortSignal): Promise<OpenTerminalResponse>;
+  closeTerminal(sessionId: string, signal?: AbortSignal): Promise<boolean>;
+  terminals(signal?: AbortSignal): Promise<Array<TerminalView & { sessionId: string }>>;
   cancel(id: string): Promise<{ status: 200 | 202; run: RunView }>;
   trace(runId: string): Promise<RunTraceView>;
   toolResult(runId: string, callId: string, offset: number): Promise<ToolResultPage>;
@@ -1151,6 +1159,26 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = `/v1/sessions/${pathSegment(sessionId)}/user-shell`;
       const { body } = await send('GET', path, [200]);
       return checkUserShellPending(body, `GET ${path}`).pending;
+    },
+    terminal: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkTerminal(body, `GET ${path}`).terminal;
+    },
+    openTerminal: async (sessionId, size, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('POST', path, [200], { body: { cols: size.cols, rows: size.rows }, ...(signal === undefined ? {} : { signal }) });
+      return checkOpenTerminal(body, `POST ${path}`);
+    },
+    closeTerminal: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('DELETE', path, [200], signal === undefined ? {} : { signal });
+      return checkCloseTerminal(body, `DELETE ${path}`).closed;
+    },
+    terminals: async (signal) => {
+      const path = '/v1/terminals';
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkTerminals(body, `GET ${path}`).terminals;
     },
     runSuccessor,
     getRun,
