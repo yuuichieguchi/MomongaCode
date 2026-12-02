@@ -35,7 +35,7 @@ describe('interactive session on a HOME that has never run momonga', () => {
     cleanups.push(() => removeTempDir(home));
     const ports: CliPorts = { ...nodePorts('9.9.9', new AbortController().signal, home), home, cwd: home, env: { PATH: testHostPath('/usr/bin:/bin'), HOME: home }, terminal: {} as CliPorts['terminal'] };
     const entry = async (): Promise<number> => 0;
-    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
     const program = buildProgram({
       ports,
       entries,

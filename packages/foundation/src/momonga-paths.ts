@@ -342,6 +342,13 @@ export type RoleEndpoint = { socketPath: string; lockPath: string };
 
 export const roleEndpoint = (layout: GenerationLayout, role: GenerationProcessRole): RoleEndpoint => ({ socketPath: layout.sockets[role], lockPath: layout.locks[role] });
 
+const TERMINAL_HOST_STEM = 'terminal-host-v';
+
+export const terminalHostPathsOf = (paths: Pick<MomongaPaths, 'run'>, version: string): RoleEndpoint => {
+  const stem = path.join(paths.run, `${TERMINAL_HOST_STEM}${version}`);
+  return { socketPath: `${stem}.sock`, lockPath: `${stem}.lock` };
+};
+
 const createMomongaDirs = async (paths: MomongaPaths, ports: PlatformDirectoryPorts): Promise<void> => {
   const platform = ports.platform ?? process.platform;
   await createDirectory(path.dirname(paths.root), { recursive: true });

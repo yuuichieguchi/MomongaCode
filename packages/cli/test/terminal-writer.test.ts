@@ -44,7 +44,7 @@ describe('the program hands its commands only the terminal writer', () => {
     const out: string[] = [];
     const err: string[] = [];
     const entry = async (): Promise<number> => 0;
-    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
     const ports = { version: '9.9.9', home: '/h', cwd: '/c', terminal: undefined, stdout: { write: (text: string) => void out.push(text) }, stderr: { write: (text: string) => void err.push(text) } } as unknown as CliPorts;
     const program = buildProgram({
       ports,

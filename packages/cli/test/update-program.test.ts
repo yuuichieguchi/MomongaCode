@@ -19,7 +19,7 @@ const programFor = async (context: TestContext, options: HarnessOptions = {}, ha
   const completed: number[] = [];
   const stdout: string[] = [];
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const cli = {
     version: harness.ports.version,
     home: harness.ports.home,

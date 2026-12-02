@@ -242,7 +242,7 @@ describe('the worker guard refuses a product launch of a MomongaCode binary that
 
   it('the product marks the supervisor start, the update check and the daemon start as choosing their store from PATH', () => {
     expect(STORE_CHOOSING.map(([name]) => name).sort()).toEqual(['startDaemon', 'supervise', 'updateCheck']);
-    expect(GIVEN_OR_NO_STORE.map(([name]) => name).sort()).toEqual(['gateway', 'reportVersion', 'runtime']);
+    expect(GIVEN_OR_NO_STORE.map(([name]) => name).sort()).toEqual(['gateway', 'reportVersion', 'runtime', 'terminalHost']);
   });
 
   it('every internal command has a launch entry', () => {

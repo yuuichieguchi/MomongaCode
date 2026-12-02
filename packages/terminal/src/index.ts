@@ -2,7 +2,7 @@ export { FRAME_HEADER_BYTES, FrameTooLargeError, createFrameReader, encodeFrame 
 export type { Frame, FrameReader } from './frames.ts';
 export { RELAY_DATA_CHUNK_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_STDERR_KEPT_BYTES, signalNameIn, startRelay } from './relay-process.ts';
 export type { RelayChild, RelayChildEvents, RelayEnd, RelayOptions, RelayPorts, RelayProcess, RelayStart, RelayStream } from './relay-process.ts';
-export { nodeRelayPorts } from './node-ports.ts';
+export { nodeClientPorts, nodeRelayPorts, nodeTerminalHostShellPorts } from './node-ports.ts';
 export { TERMINAL_SCROLLBACK_LINES, createEmulator } from './emulator.ts';
 export type { Emulator, EmulatorOptions, Snapshot } from './emulator.ts';
 export { ATTACH_TAKES, MOUSE_ENCODINGS, TERMINAL_DIMENSION_MAX, TERMINAL_PROTOCOL_VERSION, isTerminalDimension, TerminalWireError, createMessageReader, encodeMessage } from './wire.ts';
@@ -11,3 +11,7 @@ export { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, OUTPUT_GAT
 export type { OutputGate, OutputGateReason } from './flow.ts';
 export { TERMINAL_CLOSE_BOUND_MS, TERMINAL_HOST_FIRST_CONNECTION_MS, TERMINAL_INPUT_BACKLOG_BYTES, TERMINAL_VIEWER_BACKLOG_BYTES, createTerminalHost } from './host.ts';
 export type { HostConnection, HostExitReason, HostPorts, HostSide, HostTimer, TerminalHost } from './host.ts';
+export { TerminalHostClosedError, TerminalHostRequestError, connectTerminalHost } from './client.ts';
+export type { AttachRequest, AttachmentMessage, AttachmentOwner, ClientPorts, ClientSocket, ClientSocketEvents, CreateAnswer, CreateRequest, TerminalAttachment, TerminalHostClient, TerminalHostTarget } from './client.ts';
+export { TERMINAL_HOST_SERVICE, runTerminalHostEntry, runTerminalHostShell } from './host-entry.ts';
+export type { HostCorePorts, HostListener, HostListenerEvents, HostListening, TerminalHostEntryOptions, TerminalHostShellPorts } from './host-entry.ts';

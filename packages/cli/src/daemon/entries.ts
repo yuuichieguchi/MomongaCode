@@ -1,4 +1,5 @@
-import type { EntryIo, FileSystem } from '@momonga/foundation';
+import { parseFlags } from '@momonga/foundation';
+import type { EntryIo, FileSystem, FlagSpec } from '@momonga/foundation';
 import type { SelfExecutable, SpawnDetached } from '../ports.ts';
 import { powerShellGrammarSource } from '../powershell-grammar/host.ts';
 import { embeddedRipgrepSource } from '../ripgrep/host.ts';
@@ -13,7 +14,10 @@ export type DaemonEntries = {
   supervise(io: EntryIo): Promise<number>;
   gateway(io: EntryIo): Promise<number>;
   runtime(io: EntryIo): Promise<number>;
+  terminalHost(io: EntryIo): Promise<number>;
 };
+
+const TERMINAL_HOST_FLAGS = { relay: { kind: 'string', required: true } } as const satisfies FlagSpec;
 
 export const daemonEntries = (self: SelfExecutable, version: string, spawnDetached: SpawnDetached, fileSystem: FileSystem): DaemonEntries => ({
   supervise: (io) => runSupervise(io, { launcher: selfLauncher(self), deps: { version }, successor: { self, spawnDetached } }),
@@ -39,5 +43,10 @@ export const daemonEntries = (self: SelfExecutable, version: string, spawnDetach
       powerShellGrammar: powerShellGrammarSource(entry, fileSystem),
       clientReadyBoundOfStallMs: readyBoundOfStallMs,
     });
+  },
+  terminalHost: async (io) => {
+    const { relay } = parseFlags(io.argv, TERMINAL_HOST_FLAGS);
+    const { runTerminalHostEntry } = await import('@momonga/terminal');
+    return runTerminalHostEntry(io, { version, relayPath: relay });
   },
 });

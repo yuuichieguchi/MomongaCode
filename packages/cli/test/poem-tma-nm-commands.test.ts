@@ -179,7 +179,7 @@ describe('PoEM + TMA-NM CLI formatting and commands', () => {
     const completed: number[] = [];
     const program = buildProgram({
       ports,
-      entries: { supervise: async () => 0, gateway: async () => 0, runtime: async () => 0 },
+      entries: { supervise: async () => 0, gateway: async () => 0, runtime: async () => 0, terminalHost: async () => 0 },
       update: () => ({ ports: { self: { kind: 'script', execPath: '/node', script: '/main.js' } } as unknown as UpdatePorts, build: { repo: undefined, teamId: undefined, publicKey: undefined }, endpoints: GITHUB_ENDPOINTS }),
       interrupt: new AbortController().signal,
       helper: NO_HELPER,

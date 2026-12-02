@@ -159,6 +159,7 @@ export {
   roleEndpoint,
   rotatedLogPath,
   scopeToGeneration,
+  terminalHostPathsOf,
 } from './momonga-paths.ts';
 export type { GenerationLayout, GenerationProcessRole, ManagedInstance, ManagedInstancePaths, MarkerKind, RoleEndpoint } from './momonga-paths.ts';
 export { GENERATION_ROLE_UNREADABLE_EVENT, createRolePort, fixedRolePort, readGenerationRole, roleOfGeneration } from './generation-role.ts';

@@ -37,7 +37,7 @@ const commandTree = (): Command => {
     ports,
     interrupt: neverRun,
     entryIo: () => unbuilt('an entry') as EntryIo,
-    entries: { supervise: () => unbuilt('the supervisor'), gateway: () => unbuilt('the gateway'), runtime: () => unbuilt('the runtime') },
+    entries: { supervise: () => unbuilt('the supervisor'), gateway: () => unbuilt('the gateway'), runtime: () => unbuilt('the runtime'), terminalHost: () => unbuilt('the terminal host') },
     helper: { run: () => unbuilt('a helper') } as never,
     update: () => unbuilt('the update'),
     complete: () => unbuilt('an exit'),

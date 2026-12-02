@@ -28,7 +28,7 @@ const programOf = () => {
   const refuse = async (): Promise<number> => {
     throw new Error('the test starts no daemon entry');
   };
-  const entries: DaemonEntries = { supervise: refuse, gateway: refuse, runtime: refuse };
+  const entries: DaemonEntries = { supervise: refuse, gateway: refuse, runtime: refuse, terminalHost: refuse };
   const program = buildProgram({
     ports,
     entries,

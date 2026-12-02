@@ -102,7 +102,7 @@ describe('the folder MCP commands open a record of kind command and detach other
     const entry = async (): Promise<number> => 0;
     const shell = createShellPort({
       ports: portsOf(home),
-      entries: { supervise: entry, gateway: entry, runtime: entry },
+      entries: { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry },
       update: () => ({ ports: { self: { kind: 'script', execPath: '/node', script: '/main.js' } } as unknown as UpdatePorts, build: { repo: undefined, teamId: undefined, publicKey: undefined }, endpoints: GITHUB_ENDPOINTS }),
       interrupt: new AbortController().signal,
       helper: NO_HELPER,
