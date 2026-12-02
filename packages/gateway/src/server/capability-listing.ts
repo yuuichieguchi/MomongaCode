@@ -60,7 +60,7 @@ const chainCapabilitiesOf = async (router: Router, model: string, members: reado
   return mergeCapabilities([own, ...listed.slice(1).filter(isListed)]);
 };
 
-const stateOf = (listed: readonly ListedCapabilities<Capabilities>[]): ModelEntryState => (listed.some((entry) => !isConversationCapabilities(entry) && isUnavailableCapabilities(entry)) ? 'degraded' : 'available');
+const stateOf = (listed: readonly ListedCapabilities<Capabilities>[]): ModelEntryState => (listed.some(isUnavailableCapabilities) ? 'degraded' : 'available');
 
 const reportedDefaultOf = (listed: ListedCapabilities<Capabilities> | undefined): ReasoningEffort | undefined => {
   if (listed === undefined || !isListed(listed)) return undefined;
