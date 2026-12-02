@@ -37,6 +37,7 @@ import { registeredIds, registeredServer, requireOfferedEndpointForm } from './s
 import type { ServerRegistry } from './server-registry.ts';
 import type {
   AnthropicTarget,
+  GeminiTarget,
   BillingChange,
   ChatCompletionsTarget,
   ManagedTarget,
@@ -50,6 +51,7 @@ import type {
   PlanOpenResponsesTarget,
   PlanReference,
   ResolvedAnthropicTarget,
+  ResolvedGeminiTarget,
   ResolvedChatCompletionsTarget,
   ResolvedManagedTarget,
   ResolvedModelTarget,
@@ -355,6 +357,18 @@ const resolveAnthropic = (target: AnthropicTarget, place: Where, warnings: strin
   };
 };
 
+const resolveGemini = (target: GeminiTarget, place: Where, warnings: string[]): ResolvedGeminiTarget => {
+  if (target.capabilities.reasoning === undefined) {
+    warnings.push(`${place.entry}: capabilities.reasoning is not declared, so no thinking level is known and the model is sent none; declare { control: "reasoning_effort", lowest, efforts } with the levels this model accepts to choose one`);
+  }
+  return {
+    adapter: 'gemini',
+    model: target.model,
+    toolCalling: 'native',
+    ...resolveRemote(target, 'gemini', place),
+  };
+};
+
 const resolveOllama = (target: OllamaTarget, where: Where): ResolvedOllamaTarget => ({
   adapter: 'ollama',
   model: target.model,
@@ -408,6 +422,8 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { w
       return 'plan' in target ? resolvePlan(target, provider, where, profiles) : resolveOpenResponses(target, provider, where);
     case 'anthropic':
       return resolveAnthropic(target, where, warnings);
+    case 'gemini':
+      return resolveGemini(target, where, warnings);
     case 'ollama':
       return resolveOllama(target, where);
     case 'system-one':
@@ -415,7 +431,7 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { w
   }
 };
 
-const REQUEST_OWN_HEADERS: readonly string[] = ['accept', 'anthropic-version', 'authorization', 'connection', 'content-length', 'content-type', 'host', 'transfer-encoding', 'user-agent', 'x-api-key'];
+const REQUEST_OWN_HEADERS: readonly string[] = ['accept', 'anthropic-version', 'authorization', 'connection', 'content-length', 'content-type', 'host', 'transfer-encoding', 'user-agent', 'x-api-key', 'x-goog-api-key'];
 
 const idempotencyKeyHeaderOf = (target: ModelTarget, where: string): { idempotencyKeyHeader?: string } => {
   const idempotencyKeyHeader = 'idempotencyKeyHeader' in target ? target.idempotencyKeyHeader : undefined;

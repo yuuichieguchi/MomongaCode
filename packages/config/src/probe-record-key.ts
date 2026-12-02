@@ -1,4 +1,4 @@
-import { DEFAULT_ANTHROPIC_BASE_URL } from '@momonga/protocol';
+import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_GEMINI_BASE_URL } from '@momonga/protocol';
 import { ConfigError } from './config-error.ts';
 import { ADAPTERS, isAdapterKind, measuringProbeOf, probeRecordKeyIn } from './adapters.ts';
 import type { ResolvedModelTarget } from './settings.ts';
@@ -45,7 +45,10 @@ export const addressProblem = (address: WrittenAddress): string | undefined => {
   return reading.kind === 'problem' ? reading.reason : undefined;
 };
 
-const DEFAULT_ADDRESS_OF_ADAPTER: Readonly<Record<string, WrittenAddress>> = { anthropic: { baseUrl: DEFAULT_ANTHROPIC_BASE_URL } };
+const DEFAULT_ADDRESS_OF_ADAPTER: Readonly<Record<string, WrittenAddress>> = {
+  anthropic: { baseUrl: DEFAULT_ANTHROPIC_BASE_URL },
+  gemini: { baseUrl: DEFAULT_GEMINI_BASE_URL },
+};
 
 export const withDefaultAddress = <T extends WrittenAddress & { adapter: string }>(connection: T): T => {
   if (connection.baseUrl !== undefined || connection.socketPath !== undefined || !Object.hasOwn(DEFAULT_ADDRESS_OF_ADAPTER, connection.adapter)) return connection;

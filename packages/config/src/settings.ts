@@ -136,6 +136,20 @@ export type AnthropicTarget = {
   admissionTimeoutMs?: number;
 };
 
+export type GeminiTarget = {
+  adapter: 'gemini';
+  answers?: TargetAnswers;
+  idempotencyKeyHeader?: string;
+  model: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+  apiKeySecret?: string;
+  billing?: TargetBilling;
+  capabilities: RemoteTargetCapabilities;
+  maxConcurrency?: number;
+  admissionTimeoutMs?: number;
+};
+
 export type OllamaTarget = {
   adapter: 'ollama';
   answers?: TargetAnswers;
@@ -186,7 +200,7 @@ export type SystemOneTarget = {
   admissionTimeoutMs?: number;
 };
 
-export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | OllamaTarget | SystemOneTarget;
+export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget;
 
 type ConnectionKeys = 'adapter' | 'answers' | 'idempotencyKeyHeader' | 'billing' | 'baseUrl' | 'socketPath' | 'apiKeyEnv' | 'apiKeySecret' | 'plan' | 'apiVersion' | 'server' | 'binary' | 'readyTimeoutMs';
 
@@ -300,6 +314,23 @@ export type ResolvedAnthropicTarget = {
   admissionTimeoutMs: number;
 };
 
+export type ResolvedGeminiTarget = {
+  adapter: 'gemini';
+  answers?: TargetAnswers;
+  idempotencyKeyHeader?: string;
+  model: string;
+  baseUrl?: string;
+  socketPath?: string;
+  apiKeyEnv?: string;
+  apiKeySecret?: string;
+  toolCalling: 'native';
+  billing: TargetBilling;
+  capabilities: TargetCapabilities & { maxConcurrency: number };
+  writtenCapabilities: DeclaredTargetCapabilities;
+  maxConcurrency: number;
+  admissionTimeoutMs: number;
+};
+
 export type ResolvedOllamaTargetCapabilities = ResolvedPlanTargetCapabilities;
 
 export type ResolvedOllamaTarget = {
@@ -337,6 +368,7 @@ export type ResolvedModelTarget =
   | ResolvedOpenResponsesTarget
   | ResolvedPlanTarget
   | ResolvedAnthropicTarget
+  | ResolvedGeminiTarget
   | ResolvedOllamaTarget
   | ResolvedSystemOneTarget;
 
