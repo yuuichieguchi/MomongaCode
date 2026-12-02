@@ -100,13 +100,14 @@ const capabilitiesOrReason = async (
   model: string,
   signal: AbortSignal,
   interruptions: number,
+  now: number,
 ): Promise<{ capabilities: Capabilities } | { unavailable: string } | { notConfigured: true }> => {
   try {
     return { capabilities: await gateway.capabilities(model, { signal }) };
   } catch (error) {
     if (isModelNotFound(error)) return { notConfigured: true };
     if (!(error instanceof GatewayRequestError)) throw error;
-    const disposition = dispositionOf(error, interruptions);
+    const disposition = dispositionOf(error, interruptions, now);
     if (disposition.kind === 'fail') return { unavailable: disposition.message };
     throw error;
   }
@@ -237,7 +238,7 @@ const stopRejectedWrapUp = async (options: WorkerOptions, claim: Claim, journal:
   const inFlight = journal.state.inFlightModelRequest;
   if (inFlight === undefined || journal.state.steps[inFlight.step]?.summary !== true) return false;
   if (!(cause instanceof GatewayRequestError)) return false;
-  if (cause.status < 400 || cause.status >= 500 || cause.type === 'too_many_requests' || dispositionOf(cause, 0).kind !== 'fail') return false;
+  if (cause.status < 400 || cause.status >= 500 || cause.type === 'too_many_requests' || dispositionOf(cause, 0, options.clock.now()).kind !== 'fail') return false;
   const run = options.store.getRun(claim.runId);
   if (run === undefined) throw new Error(`unknown run ${claim.runId}`);
   const { maxSteps } = readRunLimits(run.limits, options.defaults);
@@ -262,7 +263,7 @@ const requeueOrStop = async (
   cause: unknown,
 ): Promise<void> => {
   if (await stopRejectedWrapUp(options, claim, journal, terminals, cause)) return;
-  const disposition = dispositionOf(cause, memory.interruptions);
+  const disposition = dispositionOf(cause, memory.interruptions, options.clock.now());
   if (disposition.kind === 'fail' || disposition.kind === 'stop') {
     const terminal = terminalOf(disposition);
     await terminals.finish(terminal.to, terminal.patch);
@@ -414,7 +415,7 @@ const driveClaim = async (
 
   const recorded = journal.state.pins;
   const pinned = recorded === undefined ? undefined : readPins(recorded);
-  const read = pinned === undefined ? await capabilitiesOrReason(gateway, session.model, control.signal, memory.interruptions) : { capabilities: pinned.capabilities };
+  const read = pinned === undefined ? await capabilitiesOrReason(gateway, session.model, control.signal, memory.interruptions, clock.now()) : { capabilities: pinned.capabilities };
   if ('notConfigured' in read) {
     await terminals.finish('FAILED', { error: { code: MODEL_NOT_FOUND_CODE, message: sessionModelNotConfiguredText(session.model) } });
     return;

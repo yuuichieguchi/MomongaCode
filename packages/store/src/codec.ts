@@ -97,16 +97,27 @@ const decodeUsage = (identity: string, value: unknown): Run['usage'] => {
 const decodeCancelOrigin = (context: DecodeContext, identity: string, value: string | null): Run['cancelOrigin'] =>
   value === null ? null : storedOneOf(context, 'runs', identity, 'cancel_origin', CANCEL_ORIGINS, value);
 
+const planOfRecord = (identity: string, record: Record<string, unknown>): Pick<RunError, 'plan'> => {
+  if (!Object.hasOwn(record, 'plan')) return {};
+  const plan = planAccountRefOf(record['plan']);
+  if (plan === undefined) throw corrupt('runs', identity, 'column error_json must hold a plan whose profile and account, when it names one, are plan labels');
+  return { plan };
+};
+
+const resetsAtOfRecord = (identity: string, record: Record<string, unknown>): Pick<RunError, 'resetsAt'> => {
+  if (!Object.hasOwn(record, 'resetsAt')) return {};
+  const resetsAt = record['resetsAt'];
+  if (typeof resetsAt !== 'number' || !Number.isSafeInteger(resetsAt)) throw corrupt('runs', identity, 'column error_json must hold an integer resetsAt');
+  return { resetsAt };
+};
+
 const decodeRunError = (identity: string, value: unknown): RunError => {
   const record = expectRecord('runs', identity, 'error_json', value);
   if (typeof record['code'] !== 'string' || typeof record['message'] !== 'string') {
     throw corrupt('runs', identity, 'column error_json must hold string code and message');
   }
-  const error: RunError = { code: record['code'], message: record['message'] };
-  if (!Object.hasOwn(record, 'plan')) return error;
-  const plan = planAccountRefOf(record['plan']);
-  if (plan === undefined) throw corrupt('runs', identity, 'column error_json must hold a plan whose profile and account, when it names one, are plan labels');
-  return { ...error, plan };
+  const error: RunError = { code: record['code'], message: record['message'], ...planOfRecord(identity, record), ...resetsAtOfRecord(identity, record) };
+  return error;
 };
 
 export const decodeRun = (row: Row, context: DecodeContext): Run => {

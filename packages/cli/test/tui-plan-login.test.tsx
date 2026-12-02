@@ -574,7 +574,8 @@ describe('plan errors in the transcript', () => {
     expect(limit).toBeGreaterThan(-1);
     expect(block.lastIndexOf('ChatGPT', limit)).toBeGreaterThan(-1);
     expect(rowNumberOf(block, 'Manage usage')).toBe(1);
-    expect(rowNumberOf(block, 'Dismiss')).toBe(2);
+    expect(rowNumberOf(block, 'Continue with another model')).toBe(2);
+    expect(rowNumberOf(block, 'Dismiss')).toBe(3);
     await choose(app, 'Manage usage');
     await eventually(() => backend.openedUrls.length > 0, 'the usage page opening');
     expect(backend.openedUrls).toEqual(['https://chatgpt.com/settings/usage']);

@@ -3,7 +3,7 @@ import type { AgentDefinition } from '@momonga/agents';
 import { TERMINAL_STATUSES } from '@momonga/protocol';
 import type { AgentView, JobView, RunStatus, SkillView, Stored } from '@momonga/protocol';
 import type { Skill } from '@momonga/skills';
-import type { Job, ListedSession, Run, RuntimeStore } from '@momonga/store';
+import type { Job, ListedSession, ModelSwitch, Run, RuntimeStore } from '@momonga/store';
 
 const agentNameOf = (run: Run): { agent?: string } => {
   const pin = readAgentPin(run.pins);
@@ -26,6 +26,11 @@ export const toJobView = (job: Job): JobView => ({
   ...(job.outputIncomplete === true ? { outputIncomplete: true } : {}),
 });
 
+const modelSwitchFieldOf = (store: Pick<RuntimeStore, 'modelSwitchOf'>, run: Run): { modelSwitch?: ModelSwitch } => {
+  const modelSwitch = store.modelSwitchOf(run);
+  return modelSwitch === undefined ? {} : { modelSwitch };
+};
+
 export const toRunView = (run: Run) => ({
   id: run.id,
   sessionId: run.sessionId,
@@ -47,6 +52,8 @@ export const toRunView = (run: Run) => ({
   origin: run.origin,
   ...agentNameOf(run),
 });
+
+export const storedRunView = (store: Pick<RuntimeStore, 'modelSwitchOf'>, run: Run) => ({ ...toRunView(run), ...modelSwitchFieldOf(store, run) });
 
 export const toSessionView = (store: Pick<RuntimeStore, 'sessionMaxEventId'>, session: ListedSession) => ({
   id: session.id,

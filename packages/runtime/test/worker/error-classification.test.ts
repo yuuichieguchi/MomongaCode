@@ -22,7 +22,7 @@ const policyErrorFromProfile = async (): Promise<unknown> => {
 describe('dispositionOf an EarlierAttemptNotStoppedError', () => {
   it.each(['lock_held', 'survived', 'unverifiable'] as const)('fails the run with its code and never requeues (%s)', (reason) => {
     const error = new EarlierAttemptNotStoppedError(`call k: ${reason}`, reason);
-    expect(dispositionOf(error, 0)).toEqual({ kind: 'fail', code: 'earlier_attempt_not_stopped', message: `call k: ${reason}` });
+    expect(dispositionOf(error, 0, 1_800_000_000_000)).toEqual({ kind: 'fail', code: 'earlier_attempt_not_stopped', message: `call k: ${reason}` });
   });
 });
 
@@ -30,6 +30,6 @@ describe('dispositionOf a SandboxPolicyError', () => {
   it('fails the run with sandbox_policy_error and never requeues', async () => {
     const error = await policyErrorFromProfile();
     expect(error).toBeInstanceOf(SandboxPolicyError);
-    expect(dispositionOf(error, 0)).toEqual({ kind: 'fail', code: 'sandbox_policy_error', message: (error as Error).message });
+    expect(dispositionOf(error, 0, 1_800_000_000_000)).toEqual({ kind: 'fail', code: 'sandbox_policy_error', message: (error as Error).message });
   });
 });

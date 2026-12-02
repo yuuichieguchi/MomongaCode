@@ -658,6 +658,8 @@ export const runCreated = (store: TranscriptStore, runId: string, startedAt: num
   store.update({ runId, runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt }, awaitingPrompt: true });
 };
 
+export const handOverLineOf = (from: string, to: string): string => `── conversation handed over: ${from} → ${to} ──`;
+
 export const modelChosen = (store: TranscriptStore): void => {
   store.update({ answeringTarget: undefined });
 };

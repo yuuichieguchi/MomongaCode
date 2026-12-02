@@ -134,7 +134,8 @@ export const errorTypeOf = (failure: unknown): string => {
 const thrownSpanType = (error: unknown): string => (error instanceof GatewayError ? error.body.type : 'server_error');
 
 const classifiedFailure = (adapter: TargetRuntime['adapter'], error: ResponseError): ClassifiedError => {
-  const classified = adapter.classify(new StreamFailure(error.code, error.type ?? 'server_error', error.message, error.requestIds));
+  const facts = { ...(error.status === undefined ? {} : { status: error.status }), ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }) };
+  const classified = adapter.classify(new StreamFailure(error.code, error.type ?? 'server_error', error.message, error.requestIds, facts));
   return error.retryAfterMs === undefined ? classified : { ...classified, retryAfterMs: error.retryAfterMs };
 };
 
@@ -522,7 +523,12 @@ async function* relaySteps(
     const billed = billedOf(upstream.usage, upstreamOutput, upstream.cacheWriteInputTokens);
     opened.span.fail(error.type, new UpstreamFailure(classified), error.message, billed);
     progress.concluded = true;
-    yield failedTerminal({ code: error.code ?? upstreamError.code, message: error.message, type: error.type }, upstreamOutput, classified.retryable, billed);
+    yield failedTerminal(
+      { code: error.code ?? upstreamError.code, message: error.message, type: error.type, ...(classified.retryAfterMs === undefined ? {} : { retryAfterMs: classified.retryAfterMs }) },
+      upstreamOutput,
+      classified.retryable,
+      billed,
+    );
     return;
   }
 

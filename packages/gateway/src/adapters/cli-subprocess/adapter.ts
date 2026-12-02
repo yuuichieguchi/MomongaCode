@@ -34,6 +34,8 @@ import { fenceOf } from '../shared/input-text.ts';
 import { ResponseEmitter } from '../shared/response-emitter.ts';
 import { SYSTEM_PART_SEPARATOR, systemTextOf } from '../shared/system-text.ts';
 import { usableUpstreamJson } from '../shared/upstream-json.ts';
+import { cliFailureStatusOf, refusesRequests, retryAfterMsOfResetsAt } from './cli-failure.ts';
+import type { CliFailureFacts, CliFailureStatus } from './cli-failure.ts';
 import { checkExternalCliStatus } from './status.ts';
 import type { ExternalCliStatusExec } from './status.ts';
 
@@ -108,36 +110,43 @@ const allowedToolNamesOf = (tools: readonly FunctionTool[], choice: AdapterReque
   return new Set(tools.map((tool) => tool.name));
 };
 
-const AUTH_ERROR_PATTERN = /not\s+logged\s+in|authentication|unauthorized|invalid\s+api\s+key|expired|oauth|401|sign\s+in/i;
-const USAGE_LIMIT_PATTERN = /rate\s*limit|usage\s*limit|quota|too\s+many\s+requests|429|limit\s+reached/i;
-const ELIGIBILITY_PATTERN = /not\s+eligible|forbidden|subscription|billing|403|access\s+denied/i;
+type CliFailureSignals = Omit<CliFailureFacts, 'detail' | 'spawnCode'> & { retryAfterMs: number | undefined };
+
+const NO_SIGNALS: CliFailureSignals = {
+  assistantError: undefined,
+  assistantApiError: undefined,
+  resultApiError: undefined,
+  resultApiStatus: undefined,
+  refused: false,
+  retryAfterMs: undefined,
+};
 
 const ruleForStatus = (profile: PlanProfile, status: number) =>
   profile.errorRules.find((rule) => rule.match.kind === 'status' && rule.match.status === status);
 
-export const classifyCliError = (cli: PlanProfileExternalCli, profile: PlanProfile, detail: string, code?: string): StreamFailure => {
-  if (code === 'ENOENT') {
+const cliFailureMessage = (profile: PlanProfile, status: Exclude<CliFailureStatus, 'missing'>, detail: string): string => {
+  if (status === 429) return profile.messages.usageLimitMessage;
+  if (status === 401) return profile.messages.signInExpiredMessage;
+  if (status === 403) return profile.messages.notEligibleMessage;
+  return detail === '' ? `${profile.messages.identityLabel} CLI failed` : detail;
+};
+
+export const classifyCliError = (cli: PlanProfileExternalCli, profile: PlanProfile, detail: string, spawnCode?: string, signals: CliFailureSignals = NO_SIGNALS): StreamFailure => {
+  const status = cliFailureStatusOf({
+    assistantError: signals.assistantError,
+    assistantApiError: signals.assistantApiError,
+    resultApiError: signals.resultApiError,
+    resultApiStatus: signals.resultApiStatus,
+    refused: signals.refused,
+    detail,
+    spawnCode,
+  });
+  if (status === 'missing') {
     return new StreamFailure(SIGN_IN_REQUIRED_CODE, 'invalid_request', `${profile.messages.identityLabel} CLI (${cli.command}) was not found. ${cli.installHint}`);
   }
-  const status = USAGE_LIMIT_PATTERN.test(detail)
-    ? 429
-    : AUTH_ERROR_PATTERN.test(detail)
-      ? 401
-      : ELIGIBILITY_PATTERN.test(detail)
-        ? 403
-        : 503;
   const rule = ruleForStatus(profile, status);
-  const message =
-    status === 429
-      ? profile.messages.usageLimitMessage
-      : status === 401
-        ? `${profile.messages.signInExpiredMessage}. Run ${cli.loginCommand}`
-        : status === 403
-          ? profile.messages.notEligibleMessage
-          : detail === ''
-            ? `${profile.messages.identityLabel} CLI failed`
-            : detail;
-  return new StreamFailure(rule?.code ?? 'upstream_error', rule?.type ?? 'server_error', message);
+  const retryAfter = status === 429 && signals.retryAfterMs !== undefined ? { retryAfterMs: signals.retryAfterMs } : {};
+  return new StreamFailure(rule?.code ?? 'upstream_error', rule?.type ?? 'server_error', cliFailureMessage(profile, status, detail), {}, { status, ...retryAfter });
 };
 
 const stripMarkdownFence = (text: string): string => {
@@ -200,10 +209,20 @@ export const buildCliArgs = (
   return args;
 };
 
-export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions): ProviderAdapter => {
+export type CliSubprocessAdapter = ProviderAdapter & { close(): Promise<void> };
+
+export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions): CliSubprocessAdapter => {
   const { profile, cli, clock, timers, spawnProcess, statusExec } = options;
   const activeChildren = new Set<CliChildProcess>();
   let closed = false;
+
+  const killQuietly = (child: CliChildProcess): void => {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      return;
+    }
+  };
 
   const terminateChild = (child: CliChildProcess): void => {
     if (child.exitCode !== null || child.signalCode !== null) return;
@@ -214,11 +233,7 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
     }
     const timer = timers.setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // already gone
-        }
+        killQuietly(child);
       }
     }, PLAN_SIGN_IN_DEFAULTS.keysTimeoutMs);
     child.once('exit', () => timers.clearTimeout(timer));
@@ -296,9 +311,63 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
     let bufferedEnvelopeText = '';
     let streamedText = '';
     let streamDeltaSeen = false;
+    let outputYielded = false;
     let assistantFallbackText = '';
+    let assistantError: string | undefined;
+    let assistantApiError: string | undefined;
+    let assistantInfo: Record<string, unknown> | undefined;
+    let refusingInfo: Record<string, unknown> | undefined;
     let resultEvent: Record<string, unknown> | undefined;
     let pendingLine = '';
+
+    const textDeltaOf = (line: string): string | undefined => {
+      const trimmed = line.trim();
+      if (trimmed === '' || !trimmed.startsWith('{')) return undefined;
+      const parsed: unknown = usableUpstreamJson(trimmed);
+      if (!isRecord(parsed)) return undefined;
+      const kind = parsed['type'];
+      if (kind === 'stream_event' && isRecord(parsed['event'])) {
+        const inner = parsed['event'];
+        if (inner['type'] === 'content_block_delta' && isRecord(inner['delta']) && inner['delta']['type'] === 'text_delta' && typeof inner['delta']['text'] === 'string') {
+          return inner['delta']['text'];
+        }
+      } else if (kind === 'assistant') {
+        const text = extractAssistantText(parsed['message']);
+        if (text !== '') assistantFallbackText = text;
+        if (parsed['parent_tool_use_id'] === null) {
+          assistantError = typeof parsed['error'] === 'string' ? parsed['error'] : undefined;
+          assistantApiError = typeof parsed['api_error'] === 'string' ? parsed['api_error'] : undefined;
+          const params = parsed['api_error_params'];
+          assistantInfo = isRecord(params) && isRecord(params['rate_limit_info']) ? params['rate_limit_info'] : undefined;
+        }
+      } else if (kind === 'rate_limit_event') {
+        const info = parsed['rate_limit_info'];
+        refusingInfo = isRecord(info) && refusesRequests(info) ? info : undefined;
+      } else if (kind === 'result') {
+        resultEvent = parsed;
+      }
+      return undefined;
+    };
+
+    const failureOf = (detail: string): StreamFailure =>
+      classifyCliError(cli, profile, detail, undefined, {
+        assistantError,
+        assistantApiError,
+        resultApiError: typeof resultEvent?.['api_error'] === 'string' ? resultEvent['api_error'] : undefined,
+        resultApiStatus: typeof resultEvent?.['api_error_status'] === 'number' ? resultEvent['api_error_status'] : undefined,
+        refused: refusingInfo !== undefined,
+        retryAfterMs: retryAfterMsOfResetsAt(typeof assistantInfo?.['resetsAt'] === 'number' ? assistantInfo['resetsAt'] : refusingInfo?.['resetsAt'], clock.now()),
+      });
+
+    const cliFailure = (exitCode: number | null): StreamFailure | undefined => {
+      if (resultEvent !== undefined && resultEvent['is_error'] === true) {
+        const resultText = typeof resultEvent['result'] === 'string' ? resultEvent['result'] : '';
+        const errorsList = Array.isArray(resultEvent['errors']) ? resultEvent['errors'].filter((entry): entry is string => typeof entry === 'string').join('; ') : '';
+        return failureOf(resultText || errorsList || stderrText.trim());
+      }
+      if (exitCode !== 0 && resultEvent === undefined) return failureOf(stderrText.trim() || `${cli.command} exited with status ${exitCode}`);
+      return undefined;
+    };
 
     try {
       if (child.stdout !== null) {
@@ -308,38 +377,22 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
           const lines = pendingLine.split('\n');
           pendingLine = lines.pop() ?? '';
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed === '' || !trimmed.startsWith('{')) continue;
-            const parsed: unknown = usableUpstreamJson(trimmed);
-            if (!isRecord(parsed)) continue;
-            const kind = parsed['type'];
-            if (kind === 'stream_event' && isRecord(parsed['event'])) {
-              const inner = parsed['event'];
-              if (inner['type'] === 'content_block_delta' && isRecord(inner['delta']) && inner['delta']['type'] === 'text_delta' && typeof inner['delta']['text'] === 'string') {
-                const delta = inner['delta']['text'];
-                streamDeltaSeen = true;
-                streamedText += delta;
-                if (envelopeActive) {
-                  bufferedEnvelopeText += delta;
-                } else {
-                  emitter.appendText(delta);
-                  for (const event of emitter.take()) yield event;
-                }
-              }
-            } else if (kind === 'assistant') {
-              const text = extractAssistantText(parsed['message']);
-              if (text !== '') assistantFallbackText = text;
-            } else if (kind === 'result') {
-              resultEvent = parsed;
+            const delta = textDeltaOf(line);
+            if (delta === undefined) continue;
+            streamDeltaSeen = true;
+            streamedText += delta;
+            if (envelopeActive) {
+              bufferedEnvelopeText += delta;
+            } else {
+              emitter.appendText(delta);
+              for (const event of emitter.take()) yield event;
+              outputYielded = true;
             }
           }
         }
       }
 
-      if (pendingLine.trim().startsWith('{')) {
-        const parsed: unknown = usableUpstreamJson(pendingLine.trim());
-        if (isRecord(parsed) && parsed['type'] === 'result') resultEvent = parsed;
-      }
+      textDeltaOf(pendingLine);
 
       const exitCode = await exited;
       ctx.signal.throwIfAborted();
@@ -359,14 +412,15 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
         }
       }
 
-      if (resultEvent !== undefined && resultEvent['is_error'] === true) {
-        const resultText = typeof resultEvent['result'] === 'string' ? resultEvent['result'] : '';
-        const errorsList = Array.isArray(resultEvent['errors']) ? resultEvent['errors'].filter((entry): entry is string => typeof entry === 'string').join('; ') : '';
-        throw classifyCliError(cli, profile, resultText || errorsList || stderrText.trim());
-      }
-
-      if (exitCode !== 0 && resultEvent === undefined) {
-        throw classifyCliError(cli, profile, stderrText.trim() || `${cli.command} exited with status ${exitCode}`);
+      const failure = cliFailure(exitCode);
+      if (failure !== undefined && !outputYielded) throw failure;
+      if (failure !== undefined) {
+        emitter.fail(failure.code, failure.errorType, failure.message, {
+          ...(failure.status === undefined ? {} : { status: failure.status }),
+          ...(failure.retryAfterMs === undefined ? {} : { retryAfterMs: failure.retryAfterMs }),
+        });
+        for (const event of emitter.take()) yield event;
+        return;
       }
 
       const fallbackText = !streamDeltaSeen ? (assistantFallbackText || (typeof resultEvent?.['result'] === 'string' ? resultEvent['result'] : '')) : '';
@@ -430,5 +484,6 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
     health,
     capabilities: (target) => options.capabilities(target),
     close,
+    servedAccount: () => ({ profile: profile.id, account: profile.id }),
   };
 };

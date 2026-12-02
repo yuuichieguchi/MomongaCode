@@ -132,7 +132,13 @@ const withRequestIdOf = (classified: ClassifiedError, requestIds: RequestIds): C
   error: { ...classified.error, message: withRequestId(classified.error.message, requestIds) },
 });
 
-const ruledError = (matched: { rule: ErrorRule; by: ErrorMatch['kind'] }, facts: UpstreamFacts, requestIds: RequestIds, param: string | null): ClassifiedError => {
+const ruledError = (
+  matched: { rule: ErrorRule; by: ErrorMatch['kind'] },
+  facts: UpstreamFacts,
+  requestIds: RequestIds,
+  param: string | null,
+  ownMessage: string,
+): ClassifiedError => {
   const { rule, by } = matched;
   return {
     retryable: rule.retryable,
@@ -140,7 +146,7 @@ const ruledError = (matched: { rule: ErrorRule; by: ErrorMatch['kind'] }, facts:
     fallback: rule.fallback,
     credential: rule.credential,
     ...(rule.cause === undefined ? {} : { cause: rule.cause }),
-    error: body(rule.type, rule.code, ruleMessage(rule, by, facts.code, requestIds), rule.keepParam === true ? param : null),
+    error: body(rule.type, rule.code, rule.keepMessage === true ? ownMessage : ruleMessage(rule, by, facts.code, requestIds), rule.keepParam === true ? param : null),
   };
 };
 
@@ -150,16 +156,17 @@ const classifyUpstreamHttp = (error: UpstreamHttpError, rules: ErrorRules, strea
   const facts: UpstreamFacts = { status: error.status, code: error.upstreamCode };
   const { shape } = error;
   const matched = ruleFor(rules, facts);
-  if (shape === undefined) return matched === undefined ? withRequestIdOf(classifyHttp(error), streamed) : { ...ruledError(matched, facts, streamed, null), ...retryAfterOf(error) };
-  const classified = matched === undefined ? classifyHttp(error) : { ...ruledError(matched, facts, shape.requestIds, shape.param), ...retryAfterOf(error) };
+  if (shape === undefined) return matched === undefined ? withRequestIdOf(classifyHttp(error), streamed) : { ...ruledError(matched, facts, streamed, null, error.message), ...retryAfterOf(error) };
+  const classified = matched === undefined ? classifyHttp(error) : { ...ruledError(matched, facts, shape.requestIds, shape.param, error.message), ...retryAfterOf(error) };
   return { ...classified, upstream: { status: error.status, bodyKeys: shape.bodyKeys, code: error.upstreamCode, requestIds: shape.requestIds } };
 };
 
 const classifyStream = (error: StreamFailure, rules: ErrorRules, streamed: RequestIds): ClassifiedError => {
-  const facts: UpstreamFacts = { status: null, code: error.code === '' ? null : error.code };
+  const facts: UpstreamFacts = { status: error.status ?? null, code: error.code === '' ? null : error.code };
   const requestIds = Object.keys(error.requestIds).length === 0 ? streamed : error.requestIds;
   const matched = ruleFor(rules, facts);
-  if (matched !== undefined) return ruledError(matched, facts, requestIds, null);
+  const retryAfter = error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs };
+  if (matched !== undefined) return { ...ruledError(matched, facts, requestIds, null, error.message), ...retryAfter };
   return { retryable: retryableFailureOf(error.errorType, error.code), error: body(error.errorType, error.code, withRequestId(error.message, requestIds)) };
 };
 

@@ -17,7 +17,7 @@ const FLUSH_BYTES = 1024;
 
 export type ModelResult =
   | { kind: 'response'; response: ResponseResource; incomplete: boolean }
-  | { kind: 'failed'; code: string; message: string; retryable: boolean; plan?: PlanAccountRef };
+  | { kind: 'failed'; code: string; message: string; retryable: boolean; plan?: PlanAccountRef; retryAfterMs?: number };
 
 type DeltaType = 'agent.message.delta' | 'agent.thought.delta';
 
@@ -90,13 +90,15 @@ export const terminalResultOf = (event: StreamEvent): ModelResult | undefined =>
     case 'response.incomplete':
       return { kind: 'response', response: event.response, incomplete: true };
     case 'response.failed': {
-      const plan = planAccountRefOf(event.response.error.plan);
+      const { error } = event.response;
+      const plan = planAccountRefOf(error.plan);
       return {
         kind: 'failed',
-        code: event.response.error.code,
-        message: event.response.error.message,
+        code: error.code,
+        message: error.message,
         retryable: event.response.momonga?.retryable === true,
         ...(plan === undefined ? {} : { plan }),
+        ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
       };
     }
     default:

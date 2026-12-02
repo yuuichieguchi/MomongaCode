@@ -10,7 +10,7 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const USAGE_LIMIT = runView({ status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'plan_usage_limit', message: 'Manage usage', plan: { profile: 'chatgpt', account: 'chatgpt' } } as never });
 const LIMIT_LIST = (frame: string): boolean => frame.includes('Manage usage') && frame.includes('Dismiss');
-const DISMISS = '2';
+const DISMISS = '3';
 const LIMIT_LINE = 'Usage limit reached';
 const NOT_CURRENT = /the list of models is not current: \S/;
 const LUNA_ROW = 'gpt-6-luna';
@@ -398,7 +398,7 @@ describe('a second run end on a limit while the list of the first shows', () => 
     const driver = await working();
     await queuedBehind(driver);
     await firstEnded(driver, LIMIT_END('run-1'), LIMIT_LIST);
-    driver.app.stdin.write(KEYS.down);
+    driver.app.stdin.write(KEYS.down.repeat(2));
     await driver.untilShown(highlighted('Dismiss'));
     await driver.settled();
     driver.backend.finish(LIMIT_END('run-2'));

@@ -138,6 +138,7 @@ export const guardAdapter = (inner: ProviderAdapter, redactor: Redactor, reasoni
       ...(error.type === undefined ? {} : { type: error.type }),
       message: redactor.text(error.message),
       param: 'param' in error ? shaped(error.param, PARAM_SHAPE) : null,
+      ...(error.status === undefined ? {} : { status: error.status }),
       ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
       ...(Object.keys(requestIds).length === 0 ? {} : { requestIds: redactedIds(requestIds) }),
       ...shapedPlan(error.plan),

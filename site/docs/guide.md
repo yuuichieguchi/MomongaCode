@@ -137,6 +137,8 @@ Run `momonga` to open an interactive session and connect a model with `/login` a
 
 Inside an interactive session, use `/login` to sign in and `/model` to switch models. Sign-in is never triggered automatically while typing on the start screen—only when you explicitly run `/login` or `momonga auth login`.
 
+When a subscription account reaches its usage limit, the run stops and the session shows the provider, its message and, when the provider stated one, the time usage resets in your time zone (`Resets at 22:01 (Asia/Tokyo).`). Choose `Manage usage` to open the provider's usage page, or `Continue with another model` to pick a model from the `/model` list. That list leaves out the current model and the models of paused accounts; Claude Code usage can run out for one model family only, so its other models stay listed. Choosing a model sends nothing: type your next prompt and the session goes on with the new model. Whenever you switch models and send the next prompt, the line `── conversation handed over: <old model> → <new model> ──` is written above that prompt, also when you reopen the session. For a Claude Code account, sign-in problems name `claude auth login`, which you run in a terminal.
+
 ### An API key
 
 1. Store your API key in the OS secret store under a name of your choice. The key is read interactively from the terminal and never written to settings files:

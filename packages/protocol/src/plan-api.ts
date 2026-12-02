@@ -69,6 +69,7 @@ export type ErrorRule = {
   fallback: ErrorFallback;
   credential: CredentialEffect;
   keepParam?: true;
+  keepMessage?: true;
   message: string;
   cause?: string;
 };

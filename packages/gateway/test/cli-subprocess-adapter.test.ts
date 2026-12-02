@@ -188,10 +188,11 @@ describe('CLI subprocess adapter', () => {
     expect(toolEvents.some((event) => event.type === 'response.output_item.done' && event.item.type === 'function_call' && event.item.name === 'read_file')).toBe(true);
   });
 
-  it('classifies auth, rate-limit, eligibility, missing binary, and network errors into plan codes', () => {
+  it('classifies auth, a usage refusal text, a rate-limit text, eligibility, missing binary, and network errors into plan codes', () => {
     expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, 'spawn claude ENOENT', 'ENOENT').code).toBe('sign_in_required');
     expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, 'Not logged in. Please sign in').code).toBe('plan_credential_rejected');
-    expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, 'Rate limit exceeded (429)').code).toBe('plan_usage_limit');
+    expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, 'Rate limit exceeded (429)').code).toBe('plan_route_unavailable');
+    expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, "You've hit your session limit · resets 3:45pm").code).toBe('plan_usage_limit');
     expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, '403 subscription not eligible').code).toBe('plan_not_eligible');
     expect(classifyCliError(CLAUDE_CLI, CLAUDE_PROFILE, 'upstream overloaded').code).toBe('plan_route_unavailable');
   });
@@ -262,5 +263,36 @@ describe('CLI subprocess adapter', () => {
       stderr: '',
     });
     expect(status).toEqual({ state: 'active' });
+  });
+});
+
+describe('a claude CLI that exits non-zero after streamed text with no sign of a limit (sign-in.md 13.9)', () => {
+  it('ends with response.failed plan_route_unavailable, the stderr text and status 503 after one spawn', async () => {
+    let spawns = 0;
+    const clock = createFakeClock(1_800_000_000_000);
+    const adapter = createCliSubprocessAdapter({
+      profile: CLAUDE_PROFILE,
+      cli: CLAUDE_CLI,
+      capabilities: async () => makeContext().capabilities,
+      clock,
+      timers: createFakeTimers(clock),
+      statusExec: async () => ({ kind: 'exited', code: 0, stdout: '{"loggedIn":true}', stderr: '' }),
+      spawnProcess: () => {
+        spawns += 1;
+        return makeFakeChild({
+          lines: [JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Partial answer ' } } })],
+          stderr: 'upstream overloaded',
+          code: 1,
+        });
+      },
+    });
+
+    const events = await collect(adapter.create({ model: 'sonnet', input: [{ type: 'message', role: 'user', content: 'hi' }] }, makeContext()));
+
+    expect(events.some((event) => event.type === 'response.output_text.delta')).toBe(true);
+    const terminal = events.at(-1);
+    expect(terminal?.type).toBe('response.failed');
+    expect(terminal?.type === 'response.failed' ? terminal.response.error : undefined).toMatchObject({ code: 'plan_route_unavailable', message: 'upstream overloaded', status: 503 });
+    expect(spawns).toBe(1);
   });
 });

@@ -1,5 +1,5 @@
 import { ConfigError } from '@momonga/config';
-import { TRANSIENT_REQUEST_STATUSES } from '@momonga/foundation';
+import { MAX_DATE_MS, TRANSIENT_REQUEST_STATUSES } from '@momonga/foundation';
 import type { RolePort } from '@momonga/foundation';
 import { SandboxPolicyError } from '@momonga/sandbox';
 import { InheritanceError, JournalThreadError } from '@momonga/store';
@@ -20,7 +20,9 @@ export const MEASURING_SAME_STATE_WAITS = 2;
 
 export const INHERITANCE_FAILURE_MESSAGE = 'The previous conversation could not be loaded. Start a new conversation (/clear) to continue.';
 
-export type RunErrorFields = { code: string; message: string; plan?: PlanAccountRef };
+export type RunErrorFields = { code: string; message: string; plan?: PlanAccountRef; resetsAt?: number };
+
+export type ResponseFailureFields = { code: string; message: string; plan?: PlanAccountRef; retryAfterMs?: number };
 
 export type FailureDisposition =
   | ({ kind: 'fail' } & RunErrorFields)
@@ -38,15 +40,25 @@ type TerminalDisposition = Extract<FailureDisposition, { kind: 'fail' | 'stop' }
 
 const planOf = (fields: { plan?: PlanAccountRef }): { plan?: PlanAccountRef } => (fields.plan === undefined ? {} : { plan: fields.plan });
 
-export const runErrorOf = (fields: RunErrorFields): RunError => ({ code: fields.code, message: fields.message, ...planOf(fields) });
+const resetsAtOf = (fields: { resetsAt?: number }): { resetsAt?: number } => (fields.resetsAt === undefined ? {} : { resetsAt: fields.resetsAt });
+
+const statedResetOf = (retryAfterMs: number | undefined, now: number): { resetsAt?: number } => {
+  if (retryAfterMs === undefined) return {};
+  const end = Math.ceil(now + retryAfterMs);
+  return Number.isSafeInteger(end) && Math.abs(end) <= MAX_DATE_MS ? { resetsAt: end } : {};
+};
+
+export const runErrorOf = (fields: RunErrorFields): RunError => ({ code: fields.code, message: fields.message, ...planOf(fields), ...resetsAtOf(fields) });
 
 export const terminalOf = (disposition: TerminalDisposition): { to: 'FAILED' | 'STOPPED'; patch: StatusPatch } =>
   disposition.kind === 'stop'
     ? { to: 'STOPPED', patch: { stopReason: disposition.reason, error: runErrorOf(disposition) } }
     : { to: 'FAILED', patch: { error: runErrorOf(disposition) } };
 
-export const responseFailureDisposition = (failure: RunErrorFields): TerminalDisposition =>
-  isUsageLimitCode(failure.code) ? { kind: 'stop', reason: 'usage_limit', ...runErrorOf(failure) } : { kind: 'fail', ...runErrorOf(failure) };
+export const responseFailureDisposition = (failure: ResponseFailureFields, now: number): TerminalDisposition => {
+  const fields: RunErrorFields = { code: failure.code, message: failure.message, ...planOf(failure) };
+  return isUsageLimitCode(failure.code) ? { kind: 'stop', reason: 'usage_limit', ...fields, ...statedResetOf(failure.retryAfterMs, now) } : { kind: 'fail', ...fields };
+};
 export type RetireDecision = 'retire-yield' | 'not-retired';
 
 export const retireDecisionOf = async (error: unknown, role: Pick<RolePort, 'refresh'>): Promise<RetireDecision> => {
@@ -71,7 +83,7 @@ const measuringOf = (error: GatewayRequestError): Measuring => {
   return error.measuring;
 };
 
-export const dispositionOf = (error: unknown, interruptions: number): FailureDisposition => {
+export const dispositionOf = (error: unknown, interruptions: number, now: number): FailureDisposition => {
   if (error instanceof ConfigError) return { kind: 'fail', code: 'config_error', message: error.message };
   if (error instanceof SandboxPolicyError) return { kind: 'fail', code: 'sandbox_policy_error', message: error.message };
   if (error instanceof InheritanceError) return { kind: 'fail', code: error.code, message: INHERITANCE_FAILURE_MESSAGE };
@@ -79,7 +91,7 @@ export const dispositionOf = (error: unknown, interruptions: number): FailureDis
   if (error instanceof GatewayFailureError) return { kind: 'requeue', refund: false, retryAfterMs: 0, interrupted: false };
   if (error instanceof JournalThreadError) return { kind: 'requeue', refund: false, retryAfterMs: 0, interrupted: false };
   if (!(error instanceof GatewayRequestError)) return { kind: 'fail', code: 'internal_error', message: error instanceof Error ? error.message : String(error) };
-  if (isUsageLimitCode(error.code)) return { kind: 'stop', reason: 'usage_limit', code: error.code, message: error.message, ...planOf(error) };
+  if (isUsageLimitCode(error.code)) return { kind: 'stop', reason: 'usage_limit', code: error.code, message: error.message, ...planOf(error), ...statedResetOf(error.retryAfterMs, now) };
   const retryAfterMs = error.retryAfterMs ?? 0;
   if (error.code === 'deadline_exceeded') return { kind: 'timeout' };
   if (isTargetProbing(error)) return { kind: 'wait', code: error.code, measuring: measuringOf(error), retryAfterMs };

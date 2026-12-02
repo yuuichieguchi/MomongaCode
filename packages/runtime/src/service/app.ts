@@ -100,7 +100,7 @@ const projectMandateOf = async (delegation: DelegationPort | undefined, cwd: str
 import { readAutoClassifierView } from './auto-classifier-view.ts';
 import { CLIENTS_ROUTE_PREFIX, registerClientRoutes } from './client-routes.ts';
 import type { WakeAdmission, WakeInput } from './hook-host.ts';
-import { isTerminalStatus, toJobView, toAgentView, toRunView, toSessionView, toSkillView } from './views.ts';
+import { isTerminalStatus, toJobView, toAgentView, storedRunView, toSessionView, toSkillView } from './views.ts';
 
 export type RunLimitDefaults = { maxSteps: number; maxTotalTokens: number; approvalTtlMs: number; loopThreshold: number };
 
@@ -538,7 +538,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   const listRuns: Handler = (context) => {
     const session = requireSession(context.req.param('id') ?? '');
     const statuses = parseStatusFilter(context.req.query('status') ?? null);
-    return json({ runs: store.listRuns(session.id, statuses).map(toRunView) });
+    return json({ runs: store.listRuns(session.id, statuses).map((run) => storedRunView(store, run)) });
   };
 
   const activationOf = async (session: Session, name: string, signal: AbortSignal) => {
@@ -708,7 +708,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
 
   const reportedView = async (runId: string, signal: AbortSignal) => {
     const { report, run } = await store.journalFacts.report({ runId }, signal);
-    return { ...toRunView(run), report };
+    return { ...storedRunView(store, run), report };
   };
 
   const createRun: Handler = async (context) => {
@@ -797,7 +797,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
     if (result.kind === 'key_reused') throw idempotencyKeyReused();
     if (result.kind === 'client_closed' || result.kind === 'client_unknown') throw clientRefused(result.kind, clientId ?? '');
-    return json({ run: toRunView(result.run) }, 202, { location: `/v1/runs/${result.run.id}` });
+    return json({ run: storedRunView(store, result.run) }, 202, { location: `/v1/runs/${result.run.id}` });
   };
 
   const refuseRunStartedByInbox = (session: Session): void => {
@@ -846,12 +846,12 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   const runSuccessor: Handler = (context) => {
     const run = requireRun(context.req.param('id') ?? '');
     const next = store.inbox.successorOf(run.id);
-    return json({ successor: next === undefined ? null : toRunView(next) });
+    return json({ successor: next === undefined ? null : storedRunView(store, next) });
   };
 
   const listChildRuns: Handler = (context) => {
     const run = requireRun(context.req.param('id') ?? '');
-    return json({ runs: store.listChildRuns(run.id).map(toRunView) });
+    return json({ runs: store.listChildRuns(run.id).map((run) => storedRunView(store, run)) });
   };
 
   const listJobs: Handler = (context) => {
@@ -957,7 +957,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       case 'ok': {
         const approval = await store.approvalView(result.approval.id);
         if (approval === undefined) throw new Error(`approval ${result.approval.id} vanished after it was resolved`);
-        return json({ approval, run: toRunView(result.run) });
+        return json({ approval, run: storedRunView(store, result.run) });
       }
     }
   };

@@ -237,7 +237,7 @@ export type PlanTiming = Pick<AppProps, 'now' | 'timers'>;
 
 const AT_ONCE: PlanTiming = { now: Date.now, timers: settleAtOnce(systemTiming) };
 
-export const startPlan = async (options: FakePlanOptions = {}, extra: Pick<AppProps, 'initialPrompt' | 'initialSkill' | 'startup'> = {}, screen: Partial<FakeScreenSize> = {}, timing: PlanTiming = AT_ONCE) => {
+export const startPlan = async (options: FakePlanOptions = {}, extra: Pick<AppProps, 'initialPrompt' | 'initialSkill' | 'startup' | 'timeZone'> = {}, screen: Partial<FakeScreenSize> = {}, timing: PlanTiming = AT_ONCE) => {
   const backend = fakePlanBackend(options);
   const outcomes: TuiOutcome[] = [];
   const terminal = fakeScreenTerminal({ ...WIDE_TEST_SCREEN, ...screen });

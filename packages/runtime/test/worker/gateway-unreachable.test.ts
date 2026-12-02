@@ -21,12 +21,12 @@ const precedingEachRequeue = (env: Env, runId: string): string[] => {
 
 describe('a provider that stayed unreachable for the gateway retry window is a transient failure (decision 64)', () => {
   it('requeues it without a refund, the same disposition as a transport failure', () => {
-    expect(dispositionOf(unreachable(), 0)).toEqual({ kind: 'requeue', refund: false, retryAfterMs: 0, interrupted: false });
+    expect(dispositionOf(unreachable(), 0, 1_800_000_000_000)).toEqual({ kind: 'requeue', refund: false, retryAfterMs: 0, interrupted: false });
   });
 
   it('requeues a gateway that itself could not be reached, proven not sent', () => {
     const refused = new GatewayRequestError({ status: 0, type: 'transport', code: 'gateway_unavailable', message: 'the gateway socket refused the connection', provenNotSent: true });
-    expect(dispositionOf(refused, 0)).toMatchObject({ kind: 'requeue', refund: true });
+    expect(dispositionOf(refused, 0, 1_800_000_000_000)).toMatchObject({ kind: 'requeue', refund: true });
   });
 
   it('records attempt.failed with provider_unavailable and yields the run to QUEUED on the first claim', async () => {

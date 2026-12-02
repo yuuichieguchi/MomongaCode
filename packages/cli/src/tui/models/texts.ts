@@ -1,4 +1,4 @@
-import { LOCAL_SERVER_CANDIDATES, MODEL_SETTINGS_ACTIONS, modelSettingsPath } from '@momonga/protocol';
+import { LOCAL_SERVER_CANDIDATES, MODEL_SETTINGS_ACTIONS, MODEL_SETTINGS_ROW, modelSettingsPath } from '@momonga/protocol';
 
 export const MODELS_TITLE = 'Models';
 export const ADD_TITLE = 'Add a model';
@@ -131,6 +131,7 @@ export const TOGGLE_ROWS = ['yes', 'no', 'not declared'] as const;
 export const SIGN_IN_REQUIRED_WORD = 'sign in required';
 
 export const MODEL_CHANGE_NOTE = 'a change applies from the next run';
+export const NO_OTHER_MODEL_TEXT = `No other model can answer now. Add one in ${MODEL_SETTINGS_ROW}`;
 export const ALSO_AT_START_LABEL = 'also use at every start';
 
 export const startingModelSetText = (display: string): string => `Starting model set to ${display}`;

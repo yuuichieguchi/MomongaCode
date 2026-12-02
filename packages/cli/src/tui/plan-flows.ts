@@ -11,6 +11,7 @@ import type { FoundServers, ModelsFlowContext } from './models/context.ts';
 import { planServesAccount } from './models/plan-account.ts';
 import { accountConnectionOf, repointAccountConnections, runModelsHub, runRemoveServingConnection, runServerActions } from './models/hub.ts';
 import { modelListRows } from './models/model-list.ts';
+import { accountOfRef, continuesWith, planAccountPaused } from './models/continue-list.ts';
 import type { PlanListRow } from './models/model-list.ts';
 import { planProfileOf } from '@momonga/config';
 import { writeStart } from './models/order.ts';
@@ -18,8 +19,9 @@ import { chooseEffort, writeModelEffort } from './commands/effort.ts';
 import { acceptedEffortsOf, declaredReasoning, sentEffort } from './effort.ts';
 import { followMeasurement, modelUnreadText, notReadyNoticeOf } from '../readiness.ts';
 import type { MeasurementPorts } from '../readiness.ts';
-import { ALSO_AT_START_LABEL, MODEL_CHANGE_NOTE, START_ONE_TEXT, startingModelSetText } from './models/texts.ts';
+import { ALSO_AT_START_LABEL, MODEL_CHANGE_NOTE, NO_OTHER_MODEL_TEXT, START_ONE_TEXT, startingModelSetText } from './models/texts.ts';
 import { couldNotOpenBrowser } from '../browser-text.ts';
+import { externalLoginCommandOf } from '../policy-messages.ts';
 import { SANDBOX_OFF_NOTICE, accountRowLabel, accountsOf, nextAccountLabel, profileOf, profileStateText, savedAccountAction } from '../plan/accounts.ts';
 import { SignInListenerError, SignInListenerFailedError, SignInNotFinishedError, signIn, waitForPaste } from '../plan/sign-in.ts';
 import type { SignInShown } from '../plan/sign-in.ts';
@@ -72,6 +74,8 @@ type Acted = typeof AGAIN | undefined;
 type Choice = { row: PickRow; act(): Promise<Acted | void> };
 
 const USE_API_KEY = 'Use an API key';
+export const CONTINUE_WITH_ANOTHER_MODEL = 'Continue with another model';
+type ModelListScope = 'every' | 'others';
 export const MODEL_LIST_REREAD_BOUND_MS = 15_000;
 export const MODEL_LIST_NO_ANSWER_REASON = 'no answer within 15 seconds';
 export const modelListNotCurrent = (reason: string): string => `the list of models is not current: ${reason}`;
@@ -613,9 +617,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
 
   const targetSignIn = async (listed: PlanAccountsResponse, plan: PlanAccountRef): Promise<Acted> => {
     const profile = profileOf(listed.profiles, plan.profile);
-    const records = accountsOf(profile.id, listed.accounts);
-    const label = plan.account ?? records.find((record) => record.active)?.label;
-    const record = records.find((candidate) => candidate.label === label);
+    const record = accountOfRef(plan, listed.accounts);
     if (record === undefined) return providerFlowOf(profile, listed);
     return savedAccount(profile, record);
   };
@@ -635,7 +637,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
 
   const catalogNotCurrent = (account: string, reason: string): string => `the list of models of ${account} is not current: ${reason}`;
 
-  const modelPicker = async (current: string | undefined): Promise<void> => modelList(current);
+  const modelPicker = async (current: string | undefined): Promise<void> => modelList(current, 'every');
 
   const readModelList = async (context: ModelsFlowContext) => {
     const [readListing, readHealth, readListed] = await Promise.all([backend.modelList(), backend.health(), backend.plan.accounts()]);
@@ -658,9 +660,10 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
 
   type ShownModelList = { readonly rows: readonly PickRow[]; readonly keys: readonly string[]; readonly currentIndex: number; readonly lines: readonly string[]; readonly alt: boolean; choose(index: number, atStart: boolean): Promise<ModelChosen> };
 
-  const modelListOf = (context: ModelsFlowContext, read: ModelListRead, current: string | undefined): ShownModelList => {
-    const { listing, health, listed, catalogs, remembered, opened } = read;
+  const modelListOf = (context: ModelsFlowContext, read: ModelListRead, current: string | undefined, scope: ModelListScope): ShownModelList => {
+    const { listing, health, listed, remembered, opened } = read;
     const entries = listing.data;
+    const catalogs = scope === 'every' ? read.catalogs : read.catalogs.filter((catalogRead) => !planAccountPaused({ profile: catalogRead.account.profile, account: catalogRead.account.label }, listed.accounts));
     const served = new Set(entries.flatMap((entry) => entry.chain.map((member) => member.upstream)));
     const nothingMore = async (): Promise<undefined> => undefined;
     const catalogChoices = catalogs.flatMap((catalogRead): { key: string; plan: PlanListRow; act(): Promise<ModelChosen> }[] => {
@@ -684,7 +687,8 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
         );
     });
     const found = opened === undefined ? [] : foundNotConfigured(opened.edit, remembered);
-    const sessionListing = { ...listing, data: modelsForJob(listing.data, 'session') };
+    const sessionModels = modelsForJob(listing.data, 'session');
+    const sessionListing = { ...listing, data: scope === 'every' ? sessionModels : sessionModels.filter((entry) => continuesWith(entry, current, listed.accounts)) };
     const { rows, listed: listedRows } = modelListRows({ listing: sessionListing, current, health, found, plan: catalogChoices.map((choice) => choice.plan) });
     const displays = displayMapOf(listingViewsOf(entries));
     const allRows = [...rows, { label: MODEL_SETTINGS_ROW }];
@@ -693,12 +697,13 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       ...catalogChoices.map((choice) => choice.key),
       'model-settings',
     ];
+    const modelRowLeft = listedRows.length > 0 || catalogChoices.some((choice) => choice.plan.kind === 'model' && choice.plan.reason === undefined);
     const currentIndex = current === undefined ? -1 : listedRows.findIndex((row) => row.kind === 'configured' && row.entry.id === current);
     return {
       rows: allRows,
       keys,
       currentIndex,
-      lines: allRows.length === 1 ? [messageOf('noModelConnected', 'tui')] : [MODEL_CHANGE_NOTE],
+      lines: scope === 'others' && !modelRowLeft ? [NO_OTHER_MODEL_TEXT] : allRows.length === 1 ? [messageOf('noModelConnected', 'tui')] : [MODEL_CHANGE_NOTE],
       alt: allRows.length > 1,
       choose: async (index, atStart) => {
         const row = listedRows[index];
@@ -713,11 +718,11 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     };
   };
 
-  const modelList = async (current: string | undefined): Promise<void> => {
+  const modelList = async (current: string | undefined, scope: ModelListScope): Promise<void> => {
     const context = flowContext();
     const first = await ports.loading('Models', () => readModelList(context), LOADING_HINTS.readingAndCancel);
     if (first.kind === 'cancelled') return;
-    let shown = modelListOf(context, first.value, current);
+    let shown = modelListOf(context, first.value, current, scope);
     let highlightedKey: string | undefined;
     let shownBefore = false;
     const indexOfKey = (key: string | undefined): number => (key === undefined ? -1 : shown.keys.indexOf(key));
@@ -740,7 +745,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
           if (!following) return;
           following = false;
           ports.timers.clearTimeout(bound);
-          shown = modelListOf(context, value, ports.model() ?? current);
+          shown = modelListOf(context, value, ports.model() ?? current, scope);
           show({ rows: shown.rows, lines: shown.lines, alt: shown.alt ? { label: ALSO_AT_START_LABEL } : undefined, highlight: highlightAfterReread() });
         },
         (error: unknown) => {
@@ -797,6 +802,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       { row: { label: profile.messages.manageUsageLabel, opensBrowser: true }, act: async () =>
           backend.openUrl(new URL(profile.usageUrl), ports.untilNextKey(), (message) => ports.info(`${couldNotOpenBrowser(message)} ${profile.messages.manageUsageLabel}: ${profile.usageUrl}`)),
       },
+      { row: { label: CONTINUE_WITH_ANOTHER_MODEL }, act: () => modelList(ports.model(), 'others') },
       { row: { label: 'Dismiss' }, act: async () => undefined },
     ]);
   };
@@ -810,7 +816,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
 
   const notEligible = async (profile: PlanProfileView): Promise<void> => {
     await chooseFrom({}, [
-      { row: { label: 'Use another account' }, act: () => providerFlow(profile) },
+      ...(externalLoginCommandOf(profile.id) === undefined ? [{ row: { label: 'Use another account' }, act: () => providerFlow(profile) }] : []),
       { row: { label: USE_API_KEY }, act: addApiKey },
       { row: { label: 'Dismiss' }, act: async () => undefined },
     ]);

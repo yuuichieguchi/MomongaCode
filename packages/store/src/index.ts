@@ -254,3 +254,5 @@ export { UNKNOWN_ANSWERER } from '@momonga/protocol';
 export type { PermissionReviewsStore } from './permission-reviews.ts';
 export type { MemoryJudgementCommit, MemoryJudgementsStore, StoredMemoryJudgement } from './memory-judgements.ts';
 export type { RuleVerdictStore, StoredRuleVerdict } from './rule-verdicts.ts';
+export { netModelSwitch } from './model-switch.ts';
+export type { ModelChange, ModelSwitch } from './model-switch.ts';

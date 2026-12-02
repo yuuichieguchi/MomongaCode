@@ -1,4 +1,5 @@
 import { HOOK_STOPPED_CODE, hookDisplayOf, PLAN_CREDENTIAL_REJECTED_CODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PRECONDITION_FAILED_CODE, SIGN_IN_COMMAND, SIGN_IN_REQUIRED_CODE, TARGET_NOT_READY, TUI_SIGN_IN_COMMAND, USER_PROMPT_BLOCKED_CODE } from '@momonga/protocol';
+import { PLAN_PROFILES } from '@momonga/config';
 import type { HookExecution, PlanAccountRef, Surface } from '@momonga/protocol';
 import type { PermissionDenial, PermissionDenialSource, PublicRunEvent, ResidualRiskCode, RunReport } from '@momonga/protocol';
 
@@ -136,7 +137,20 @@ const planRunErrorLines = (error: { code: string; message: string }, plan: PlanA
   }
 };
 
+export const externalLoginCommandOf = (profile: string): string | undefined => (Object.hasOwn(PLAN_PROFILES, profile) ? PLAN_PROFILES[profile]?.externalCli?.loginCommand : undefined);
+
+const SIGN_IN_CODES: ReadonlySet<string> = new Set([SIGN_IN_REQUIRED_CODE, PLAN_CREDENTIAL_REJECTED_CODE]);
+
+const externalCliRunErrorLines = (error: { code: string; message: string }, surface: Surface, loginCommand: string): string[] | undefined => {
+  if (SIGN_IN_CODES.has(error.code)) return [error.message.includes(loginCommand) ? error.message : `${error.message} · Run ${loginCommand} in a terminal to sign in again`, `cause: ${error.code}`];
+  if (error.code === PLAN_NOT_ELIGIBLE_CODE && surface !== 'tui') return [error.message, `cause: ${error.code}`, `Run ${loginCommand} in a terminal to use another account, or use an API key.`];
+  return undefined;
+};
+
 export const describeRunError = (error: { code: string; message: string; plan?: PlanAccountRef }, surface: Surface): string[] => {
+  const loginCommand = error.plan === undefined ? undefined : externalLoginCommandOf(error.plan.profile);
+  const externalLines = loginCommand === undefined ? undefined : externalCliRunErrorLines(error, surface, loginCommand);
+  if (externalLines !== undefined) return externalLines;
   const planLines = surface !== 'tui' && error.plan !== undefined ? planRunErrorLines(error, error.plan) : undefined;
   if (planLines !== undefined) return planLines;
   switch (error.code) {

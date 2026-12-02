@@ -23,7 +23,9 @@ export type SessionView = {
 
 export type RunUsage = { readonly inputTokens: number; readonly outputTokens: number; readonly totalTokens: number; readonly costNano?: number; readonly unpricedCalls?: number };
 
-export type RunErrorView = { readonly code: string; readonly message: string; readonly plan?: PlanAccountRef };
+export type RunErrorView = { readonly code: string; readonly message: string; readonly plan?: PlanAccountRef; readonly resetsAt?: number };
+
+export type ModelSwitch = { readonly from: string; readonly to: string };
 
 export type RunView = {
   readonly id: string;
@@ -46,6 +48,7 @@ export type RunView = {
   readonly agent?: string;
   readonly report?: RunReport;
   readonly history: 'inherit' | 'fresh';
+  readonly modelSwitch?: ModelSwitch;
 };
 
 export type ApprovalToolCall = {

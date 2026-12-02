@@ -16,4 +16,26 @@ describe('ACP reports a usage stop as stopped: usage_limit (P3c, M7)', () => {
     expect(failure).toMatchObject({ code: RUN_STOPPED_CODE, data: { runId: 'run-7', status: 'STOPPED', stopReason: 'usage_limit' } });
     expect((failure as Error).message).toContain('stopped: usage_limit');
   });
+
+  it('passes error.resetsAt through in the error data when the stopped run recorded one', () => {
+    const resetsAt = 1_796_140_860_000;
+    const plan = { profile: 'claude-code', account: 'claude-code' };
+    const run = runView({
+      id: 'run-8',
+      status: 'STOPPED',
+      stopReason: 'usage_limit' as never,
+      error: { code: 'plan_usage_limit', message: 'Usage limit reached', plan, resetsAt } as never,
+    });
+    let failure: unknown;
+    try {
+      stopReasonOf(run);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(RequestError);
+    expect(failure).toMatchObject({
+      code: RUN_STOPPED_CODE,
+      data: { runId: 'run-8', status: 'STOPPED', stopReason: 'usage_limit', error: { code: 'plan_usage_limit', message: 'Usage limit reached', plan, resetsAt } },
+    });
+  });
 });

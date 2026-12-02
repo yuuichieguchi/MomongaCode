@@ -7,14 +7,16 @@ import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
-import type { RunView, SessionView } from '../client/views.ts';
+import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
+import { resetLineOf } from './reset-line.ts';
 import { describeAttachment, pastedImagePaths } from '../images.ts';
 import { describeFailure } from '../failure.ts';
-import { modelChosen } from './transcript.ts';
+import { handOverLineOf, modelChosen } from './transcript.ts';
 import { followMeasurement, modelUnreadText, readinessNoticeOf } from '../readiness.ts';
 import { isPrompt } from '../run/prompt-event.ts';
 import { isTerminalStatus } from '../run/follow.ts';
 import { describeRunEnd, endReasonLines } from '../run/headless.ts';
+import { externalLoginCommandOf } from '../policy-messages.ts';
 import type { Reopen } from '../run/resolve-session.ts';
 import { accountsOf, profileOf } from '../plan/accounts.ts';
 import type { StartRunOptions, TuiBackend } from './backend.ts';
@@ -161,6 +163,7 @@ export type AppProps = {
   adoption?: TuiAdoption;
   now(): number;
   timers: ScreenTimers;
+  timeZone?: string;
   onExit(outcome: TuiOutcome): void;
 };
 
@@ -1202,19 +1205,22 @@ export function App(props: AppProps) {
 
   const flows: PlanFlows = createPlanFlows({ ...overlayPorts, backend, info: note, failed: failedNote, toast: (text) => view.showToast(text), warn: warningNote, connected: connectModel, switchedThen: switchModelThen, effort: () => sessionEffortRef.current, setEffort: applyEffort, shownModel, timers, refreshConnection, signedIn: resubmitAfterSignIn, found, model: () => sessionModelRef.current, wait: waitFor, cancellable: runCancellable, invitationAnswered: () => prompts.dismissInvitation(), untilNextKey: () => untilNextKey(terminal.input) });
 
-  const showUsageLimit = async (code: string, plan: PlanAccountRef): Promise<void> => {
+  const showUsageLimit = async (stopped: RunErrorView, plan: PlanAccountRef): Promise<void> => {
     const listed = await backend.plan.accounts();
     rememberProfiles(listed);
     const profile = profileOf(listed.profiles, plan.profile);
-    append({ kind: 'notice', level: 'warning', text: `${profile.messages.identityLabel}\n${profile.messages.usageLimitMessage}` });
-    if (code !== USAGE_PAUSED_CODE) await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.usageLimit(profile));
+    const resetLine = stopped.resetsAt === undefined ? undefined : resetLineOf(stopped.resetsAt, now(), props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+    append({ kind: 'notice', level: 'warning', text: [profile.messages.identityLabel, profile.messages.usageLimitMessage, ...(resetLine === undefined ? [] : [resetLine])].join('\n') });
+    if (stopped.code !== USAGE_PAUSED_CODE) await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.usageLimit(profile));
   };
 
   const showPlanBlock = async (error: { code: string; message: string }, plan: PlanAccountRef): Promise<void> => {
     const listed = await backend.plan.accounts();
     rememberProfiles(listed);
     const profile = profileOf(listed.profiles, plan.profile);
-    append({ kind: 'notice', level: 'error', text: `${profile.messages.identityLabel}\n${error.message}` });
+    const loginCommand = externalLoginCommandOf(profile.id);
+    const otherAccountLine = error.code === PLAN_NOT_ELIGIBLE_CODE && loginCommand !== undefined ? [`Run ${loginCommand} in a terminal to use another account.`] : [];
+    append({ kind: 'notice', level: 'error', text: [profile.messages.identityLabel, error.message, ...otherAccountLine].join('\n') });
     await prompts.raise(PLAN_BLOCK_SCREEN, () => (error.code === PLAN_USE_NOT_ENABLED_CODE ? flows.planUseNotEnabled(profile, plan.account) : flows.notEligible(profile)));
   };
 
@@ -1286,9 +1292,17 @@ export function App(props: AppProps) {
     setHint(undefined);
   };
 
-  const follow = (runId: string, replay: Replay | undefined): Promise<RunView> => {
+  const showHandOver = (modelSwitch: ModelSwitch): void => {
+    appendEntry(store, { kind: 'info', tone: 'dim', text: handOverLineOf(escapeTerminalLine(shownModel(modelSwitch.from)), escapeTerminalLine(shownModel(modelSwitch.to))) });
+    modelChosen(store);
+  };
+
+  const handOverOf = (run: RunView): ModelSwitch | undefined => (run.parentRunId === null ? run.modelSwitch : undefined);
+
+  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
     const views = agentsRef.current;
     let firstSeq: number | undefined;
+    let handOver = modelSwitch;
     const deliver = (work: () => void, position?: number): void => {
       if (replay === undefined) work();
       else replay.queue.push(work, position);
@@ -1308,6 +1322,8 @@ export function App(props: AppProps) {
         const seq = 'seq' in event ? event.seq : undefined;
         firstSeq ??= seq;
         const first = firstSeq;
+        const handing = handOver;
+        handOver = undefined;
         const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
         const arrived: Folding = {
           phase: folding,
@@ -1321,6 +1337,7 @@ export function App(props: AppProps) {
         };
         deliver(
           () => {
+            if (handing !== undefined) showHandOver(handing);
             if (replay === undefined) {
               foldLiveEvent(store, event, first, arrived);
               if (isPrompt(event, first)) showPromptNotes();
@@ -1366,10 +1383,10 @@ export function App(props: AppProps) {
     else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui') });
   };
 
-  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined): Promise<RunView> => {
+  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
     runIdRef.current = runId;
     const followedAt = now();
-    const run = await follow(runId, replay);
+    const run = await follow(runId, replay, modelSwitch);
     readBranchWhenTrusted();
     if (run.parentRunId === null) refreshSidebarSessions();
     await replay?.queue.drained();
@@ -1378,7 +1395,7 @@ export function App(props: AppProps) {
     const stopped = run.error;
     if (run.status === 'FAILED' && stopped?.code === SIGN_IN_REQUIRED_CODE && resubmit !== undefined) signInFailedRun.current = resubmit;
     const plan = stopped?.plan;
-    if (stopped !== undefined && plan !== undefined && isUsageLimitCode(stopped.code)) runFlow(() => showUsageLimit(stopped.code, plan));
+    if (stopped !== undefined && plan !== undefined && isUsageLimitCode(stopped.code)) runFlow(() => showUsageLimit(stopped, plan));
     else if (stopped !== undefined && plan !== undefined && PLAN_BLOCK_CODES.has(stopped.code)) runFlow(() => showPlanBlock(stopped, plan));
     else showRunEnd(run);
     return run;
@@ -1446,7 +1463,7 @@ export function App(props: AppProps) {
       for (const run of runs) {
         if (run.parentRunId === null) seenRootRuns.current.add(run.id);
         if (isTerminalStatus(run.status)) {
-          const ended = await follow(run.id, { queue, before, notes });
+          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run));
           queue.push(() => {
             waits.around(() => runLeft(store));
             showRunEnd(ended);
@@ -1455,7 +1472,7 @@ export function App(props: AppProps) {
           store.update({ runId: run.id });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
-          askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined)), false);
+          askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run))), false);
         }
         before += run.lastSeq;
       }
@@ -1598,7 +1615,7 @@ export function App(props: AppProps) {
         });
         opSeq.current += 1;
         runSeq.current = opSeq.current;
-        ended = await watchRun(next.id, undefined, undefined);
+        ended = await watchRun(next.id, undefined, undefined, handOverOf(next));
       }
     } finally {
       betweenRuns.current = false;
@@ -1712,7 +1729,7 @@ export function App(props: AppProps) {
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
       waits.around(() => runCreated(store, started.id, now()));
-      const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit));
+      const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit, handOverOf(started)));
       askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });

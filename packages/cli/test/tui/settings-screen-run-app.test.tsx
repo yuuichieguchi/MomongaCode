@@ -776,7 +776,7 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.backend.finish(USAGE_LIMIT);
     await driver.untilShown(LIMIT_LIST);
     await driver.settled();
-    driver.app.stdin.write('2');
+    driver.app.stdin.write('3');
     await driver.untilShown((frame) => !LIMIT_LIST(frame) && settingsOpen(frame) && frame.includes(LIST_HINT));
     expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
     expect(rowValueOf(driver.frameNow(), 'Automatic updates')).toBe('on');
@@ -796,7 +796,7 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.backend.finish(USAGE_LIMIT);
     await driver.untilShown(LIMIT_LIST);
     await driver.settled();
-    driver.app.stdin.write('2');
+    driver.app.stdin.write('3');
     await driver.untilShown((frame) => !LIMIT_LIST(frame));
     expect(LIMIT_LIST(driver.frameNow())).toBe(false);
     expect(settingsOpen(driver.frameNow())).toBe(true);
@@ -846,7 +846,7 @@ describe('while a run works (cases 38 to 41)', () => {
     const moved = await driver.until((frame) => limitRow(frame) !== before, 'the fresh ↓ moved the list');
     expect(LIMIT_LIST(moved)).toBe(true);
     expect(limitRow(moved)).not.toBe('');
-    driver.app.stdin.write('2');
+    driver.app.stdin.write('3');
     await driver.untilShown((frame) => !LIMIT_LIST(frame) && settingsOpen(frame) && frame.includes(LIST_HINT));
     await driver.settled();
     expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);
@@ -880,7 +880,7 @@ describe('while a run works (cases 38 to 41)', () => {
     driver.backend.finish(USAGE_LIMIT);
     await driver.untilShown(LIMIT_LIST);
     await driver.settled();
-    driver.app.stdin.write('2');
+    driver.app.stdin.write('3');
     await driver.untilShown((frame) => !LIMIT_LIST(frame));
     expect(saving.calls()).toBe(1);
     expect(isSelected('Automatic updates')(driver.frameNow())).toBe(true);

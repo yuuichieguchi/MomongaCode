@@ -91,6 +91,7 @@ import { createClientTable, createClientsStore } from './client-records.ts';
 import { createHookRows } from './hook-host.ts';
 import { createSessionFacts } from './session-facts.ts';
 import { startAnnouncerOf } from './start-announcement.ts';
+import { netModelSwitch } from './model-switch.ts';
 import type { TakingRun } from './session-facts.ts';
 import type {
   ActiveSessionRecord,
@@ -435,6 +436,12 @@ const prepareStatements = (db: DatabaseSync) => ({
   ),
   hasToolOffered: db.prepare("SELECT 1 AS present FROM events WHERE run_id = :runId AND type = 'tool.offered' LIMIT 1"),
   modelChanges: db.prepare("SELECT * FROM events WHERE session_id = :sessionId AND type = 'model.changed' AND id > :after ORDER BY id"),
+  modelChangesBetweenPrompts: db.prepare(
+    `SELECT * FROM events WHERE session_id = :sessionId AND type = 'model.changed'
+       AND id > (SELECT MIN(id) FROM events WHERE run_id = :previousRunId AND type = 'user.message')
+       AND id < (SELECT MIN(id) FROM events WHERE run_id = :runId AND type = 'user.message')
+     ORDER BY id`,
+  ),
   sessionEvents: db.prepare('SELECT * FROM events WHERE session_id = :sessionId AND id > :after ORDER BY id LIMIT :limit'),
   pendingUserShell: db.prepare(
     `SELECT * FROM events WHERE session_id = :sessionId AND run_id IS NULL AND type = 'user_shell'
@@ -640,6 +647,13 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       const reader = readerFor('events', String(row['id']), row);
       return { runId: reader.string('run_id'), approvalId: reader.string('approval_id') };
     });
+
+  const modelChangeOf = (sessionId: string, row: Row): Extract<SessionEvent, { type: 'model.changed' }> => {
+    observeDecode([row]);
+    const event = decodeKnownEvent(row, decodeContext);
+    if (event === undefined || event.type !== 'model.changed') throw new Error(`event ${String(row['id'])} of session ${sessionId} is not a model.changed event`);
+    return event;
+  };
 
   const decodeKnownEvents = (rows: readonly Row[]): (RunEvent | SessionEvent)[] => {
     observeDecode(rows);
@@ -2166,13 +2180,13 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
 
     readSessionEventStream: (sessionId, afterId, limit) => decodeStreamEvents(sql.sessionEvents.all({ sessionId, after: afterId, limit })),
 
-    readModelChanges: (sessionId, afterId) =>
-      sql.modelChanges.all({ sessionId, after: afterId }).map((row) => {
-        observeDecode([row]);
-        const event = decodeKnownEvent(row, decodeContext);
-        if (event === undefined || event.type !== 'model.changed') throw new Error(`event ${String(row['id'])} of session ${sessionId} is not a model.changed event`);
-        return event;
-      }),
+    readModelChanges: (sessionId, afterId) => sql.modelChanges.all({ sessionId, after: afterId }).map((row) => modelChangeOf(sessionId, row)),
+
+    modelSwitchOf: (run) => {
+      if (run.parentRunId !== null || run.history !== 'inherit' || run.previousRunId === null) return undefined;
+      const rows = sql.modelChangesBetweenPrompts.all({ sessionId: run.sessionId, previousRunId: run.previousRunId, runId: run.id });
+      return netModelSwitch(rows.map((row) => modelChangeOf(run.sessionId, row)));
+    },
 
     sessionMaxEventId: (sessionId) => {
       const row = sql.sessionMaxEventId.get({ sessionId });

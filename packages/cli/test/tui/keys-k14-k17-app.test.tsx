@@ -157,7 +157,7 @@ describe('K14: Esc stops one foreground operation at a time', () => {
     await driver.untilShown(LIMIT_LIST);
     await driver.pause(200);
     expect(LIMIT_LIST(driver.frameNow())).toBe(true);
-    driver.app.stdin.write('2');
+    driver.app.stdin.write('3');
     await driver.pause(300);
     expect(LIMIT_LIST(driver.frameNow())).toBe(false);
     expect(driver.frameNow()).not.toContain('Permission mode');

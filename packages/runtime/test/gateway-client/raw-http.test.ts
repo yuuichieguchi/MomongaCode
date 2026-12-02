@@ -602,7 +602,7 @@ describe('gateway client bounds', () => {
 
     const error = await settle(collect(client.stream(streamBody(), callOptions(clock))));
 
-    expect(dispositionOf(error, 0)).toMatchObject(expected);
+    expect(dispositionOf(error, 0, 1_800_000_000_000)).toMatchObject(expected);
   });
 
   it('tells the gateway its idle bound in the momonga-stream-idle-ms header', async () => {

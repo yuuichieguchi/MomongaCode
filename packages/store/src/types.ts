@@ -1,3 +1,4 @@
+import type { ModelSwitch } from './model-switch.ts';
 import type { RuleVerdictStore } from './rule-verdicts.ts';
 import type { Stored, UNKNOWN_VALUE } from './rows.ts';
 import type { Clock, FileSystem, FileSystemSync, ProvenanceKeyProvider, ProvenanceKeyStatus, Random, Redactor, KernelLockMechanism, SandboxNetworkSetting } from '@momonga/foundation';
@@ -127,7 +128,7 @@ export type ActiveSessionRecord = {
   updatedAt: number;
 };
 
-export type RunError = { code: string; message: string; plan?: PlanAccountRef };
+export type RunError = { code: string; message: string; plan?: PlanAccountRef; resetsAt?: number };
 
 export type HistoryMode = 'inherit' | 'fresh';
 
@@ -759,6 +760,7 @@ export type RuntimeStore = {
   readRunEventStream(runId: string, afterSeq: number, limit: number): (RunEvent | SessionEvent | OpaqueEvent)[];
   readSessionEventStream(sessionId: string, afterId: number, limit: number): (RunEvent | SessionEvent | OpaqueEvent)[];
   readModelChanges(sessionId: string, afterId: number): Extract<SessionEvent, { type: 'model.changed' }>[];
+  modelSwitchOf(run: Run): ModelSwitch | undefined;
   sessionMaxEventId(sessionId: string): number;
   load(runId: string, signal: AbortSignal): Promise<RunStateReply>;
   requestApproval(

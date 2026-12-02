@@ -8,7 +8,7 @@ import { JSON_MEDIA_TYPES, readJson, validateBody } from './request.ts';
 import type { McpFolderBody, ResolveElicitationBody } from './request.ts';
 import { routeClientOf } from './route-client.ts';
 import type { RouteScope } from './route-client.ts';
-import { toRunView } from './views.ts';
+import { storedRunView } from './views.ts';
 
 export type McpAdminPort = {
   servers(sessionId: string, signal: AbortSignal, clientId?: string): Promise<McpServerView[]>;
@@ -23,7 +23,7 @@ export type McpAdminPort = {
 };
 
 export type InputRoutesDeps = {
-  store: Pick<RuntimeStore, 'getRun' | 'elicitationView' | 'pendingElicitationViews' | 'resolveElicitation' | 'clients'>;
+  store: Pick<RuntimeStore, 'getRun' | 'elicitationView' | 'pendingElicitationViews' | 'resolveElicitation' | 'clients' | 'modelSwitchOf'>;
   mcp: McpAdminPort;
   maxBodyBytes: number;
   closeSignal: AbortSignal;
@@ -81,7 +81,7 @@ export const registerInputRoutes = (route: RouteRegistrar, deps: InputRoutesDeps
       case 'ok': {
         const resolved = await store.elicitationView(id);
         if (resolved === undefined) throw new Error(`elicitation ${id} vanished after it was answered`);
-        return json({ elicitation: resolved, run: toRunView(result.run) });
+        return json({ elicitation: resolved, run: storedRunView(store, result.run) });
       }
     }
   };

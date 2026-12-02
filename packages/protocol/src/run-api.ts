@@ -1619,7 +1619,7 @@ const runView = closed(
     ordinal: integer,
     status: storedEnumOf(RUN_STATUSES),
     stopReason: storedEnumOf(STOP_REASONS),
-    error: closed({ code: string, message: string, plan: planAccountRef }, ['code', 'message']),
+    error: closed({ code: string, message: string, plan: planAccountRef, resetsAt: integer }, ['code', 'message']),
     usage,
     step: nonNegativeInteger,
     limits: runLimits,
@@ -1634,6 +1634,7 @@ const runView = closed(
     origin: storedEnumOf(MEMORY_ORIGINS),
     agent: string,
     report: runReport,
+    modelSwitch: closed({ from: string, to: string }, ['from', 'to']),
   },
   [
     'id',

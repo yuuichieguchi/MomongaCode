@@ -24,6 +24,7 @@ import { TOOL_NAME_PATTERN, TokenTally, isToolName } from '@momonga/protocol';
 import { MAX_CALL_ARGUMENT_CHARS, MAX_RESPONSE_TEXT_CHARS } from './limits.ts';
 import { MalformedOutputError, UpstreamProtocolError } from './failures.ts';
 import { usableUpstreamJson } from './upstream-json.ts';
+import type { StreamFailureFacts } from '../../core/stream-failure.ts';
 
 type Unsequenced<Event> = Event extends unknown ? Omit<Event, 'sequence_number'> : never;
 
@@ -353,13 +354,19 @@ export class ResponseEmitter {
     this.ended = true;
   }
 
-  fail(code: string, errorType: ErrorType, message: string): void {
+  fail(code: string, errorType: ErrorType, message: string, facts: StreamFailureFacts = this.options.retryAfterMs === undefined ? {} : { retryAfterMs: this.options.retryAfterMs }): void {
     this.closeOpenItems('incomplete');
     this.emit({
       type: 'response.failed',
       response: {
         ...this.resource({ status: 'failed', output: this.doneItems, usage: null }),
-        error: { code, message, type: errorType, ...(this.options.retryAfterMs === undefined ? {} : { retryAfterMs: this.options.retryAfterMs }) },
+        error: {
+          code,
+          message,
+          type: errorType,
+          ...(facts.status === undefined ? {} : { status: facts.status }),
+          ...(facts.retryAfterMs === undefined ? {} : { retryAfterMs: facts.retryAfterMs }),
+        },
       },
     });
     this.ended = true;

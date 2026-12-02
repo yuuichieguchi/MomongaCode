@@ -71,7 +71,7 @@ export const runView = (overrides: Partial<RunView> = {}): RunView => ({
 
 export type FakeReplayedChild = { afterFrames: number; agent: string; runId: string; model: string; frames: readonly RunEventFrame[] };
 
-export type FakeConversationRun = { id: string; status?: RunStatus; frames: readonly RunEventFrame[]; children?: readonly FakeReplayedChild[] };
+export type FakeConversationRun = { id: string; status?: RunStatus; frames: readonly RunEventFrame[]; view?: Partial<RunView>; children?: readonly FakeReplayedChild[] };
 
 export type FakeConversation = { session: Partial<SessionView> & { id: string }; firstPrompt: string; runs: readonly FakeConversationRun[] };
 
@@ -190,6 +190,7 @@ export type FakeBackendOptions = {
   onSessionUpdate?: (patch: { name?: string | null; inbound?: SessionInboundPolicy | null }) => void;
   suggest?: (runId: string, signal: AbortSignal) => Promise<string | null>;
   sandboxUsability?: Readonly<Partial<Record<FakeSandboxKind, FakeSandboxUsability>>>;
+  startedRuns?: readonly Partial<RunView>[];
 };
 
 export type FakeSandboxKind = 'seatbelt' | 'bubblewrap' | 'mxc' | 'none';
@@ -356,7 +357,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     for (const conversation of conversations) {
       const index = conversation.runs.findIndex((run) => run.id === runId);
       const run = conversation.runs[index];
-      if (run !== undefined) return { run, view: runView({ id: run.id, sessionId: conversation.session.id, ordinal: index + 1, status: run.status ?? 'COMPLETED', lastSeq: run.frames.length }) };
+      if (run !== undefined) return { run, view: runView({ id: run.id, sessionId: conversation.session.id, ordinal: index + 1, status: run.status ?? 'COMPLETED', lastSeq: run.frames.length, ...run.view }) };
     }
     return undefined;
   };
@@ -715,7 +716,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       startedPrompt = text;
       started.push({ text, ...(Object.keys(runOptions).length === 0 ? {} : { options: runOptions }) });
       if (!conversations.some((conversation) => conversation.session.id === session.id)) conversations.push({ session: { ...session }, firstPrompt: text, runs: [{ id: 'run-1', frames: [] }] });
-      return runView({ status: 'QUEUED', sessionId: session.id });
+      return runView({ status: 'QUEUED', sessionId: session.id, ...options.startedRuns?.[started.length - 1] });
     },
     compact: async (instructions) => {
       startedHere = true;

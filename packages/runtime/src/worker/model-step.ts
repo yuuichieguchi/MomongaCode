@@ -172,7 +172,7 @@ const handleResult = async (
     if (result.code === DEADLINE_CODE) return terminals.finish('STOPPED', { stopReason: 'timeout' });
     if (result.code === BUDGET_EXCEEDED_CODE) return stopExhausted(ctx, overCeiling(ctx.budget));
     if (result.retryable) throw new GatewayFailureError(`${result.code}: ${result.message}`);
-    const terminal = terminalOf(responseFailureDisposition(result));
+    const terminal = terminalOf(responseFailureDisposition(result, ctx.options.clock.now()));
     return terminals.finish(terminal.to, terminal.patch);
   }
   const { response, incomplete } = result;
