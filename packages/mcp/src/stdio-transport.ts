@@ -146,19 +146,11 @@ class StdioTransportImpl implements StdioTransport {
     this.child = child;
     this.group = launch.pgid;
     this.markerPath = launch.marker;
-    await recordLaunchedGroup(launch, this.groupPort);
-    const { launched } = launch;
-    this.exited = new Promise<void>((resolve) => {
-      const ended = (exit: StdioTransportExit): void => {
-        this.exit = exit;
-        resolve();
-        void this.drainThenClose();
-      };
-      launched.onExit(ended, (error) => {
-        this.reportError(error);
-        ended({ code: null, signal: null });
-      });
+    this.exited = launch.exited.then((exit) => {
+      this.exit = exit;
+      void this.drainThenClose();
     });
+    await recordLaunchedGroup(launch, this.groupPort);
     this.stdoutEnded = new Promise<void>((resolve) => {
       child.stdout.once('close', resolve);
     });
@@ -182,6 +174,7 @@ class StdioTransportImpl implements StdioTransport {
       port: this.groupPort,
       markerDir: this.options.markers?.dir,
       files: this.options.files,
+      onExitWatchFailure: (error) => this.reportError(error),
       ...(this.options.spawnProcess === undefined ? {} : { spawnProcess: this.options.spawnProcess }),
     });
   }

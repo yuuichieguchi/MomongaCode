@@ -429,7 +429,7 @@ export type { ProductSchema, ProductValidator } from './product-schema.ts';
 export { SHORT_TEMP_BASE, shortTempBase } from './short-temp-base.ts';
 export { readStopRecord, writeStopRecord } from './stop-record.ts';
 export { CREDENTIAL_CAPABILITY_ENV, CREDENTIAL_CAPABILITY_HEADER, EXTERNAL_CLI_PATH_ENV } from './process-contract.ts';
-export { externalCliEnv, takeExternalCliEnv } from './external-cli-env.ts';
+export { externalCliEnv } from './external-cli-env.ts';
 export { launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup } from './marked-group.ts';
 export type { MarkedGroupLaunch, MarkedGroupTerminate } from './marked-group.ts';
 export { SETTINGS_APPLIED_ENV, SETTINGS_APPLIED_FILE } from './momonga-paths.ts';

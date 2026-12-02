@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { agentReadiness, isNotListedCapabilities, isToolCallingState, isUnavailableCapabilities, notListedMessage } from '../src/index.ts';
-import type { NotListedCapabilities, ToolCallingState } from '../src/index.ts';
+import { CONVERSATION_CAPABILITIES, agentReadiness, isChainCapabilities, isNotListedCapabilities, isToolCallingState, isUnavailableCapabilities, notListedMessage } from '../src/index.ts';
+import type { ChainCapabilities, ListedCapabilities, NotListedCapabilities, ToolCallingState } from '../src/index.ts';
 
 const UNAVAILABLE = { state: 'unavailable', status: 412, type: 'invalid_request', code: 'capabilities_unknown', message: 'm', param: 'model' } as const;
 const PROBING = { toolCalling: { state: 'probing', message: 'probing local', retryAfterSeconds: 5 }, source: 'unprobed' } as const;
@@ -24,5 +24,13 @@ describe('the unavailable state of a models listing entry', () => {
     expect(samples.map((sample) => isNotListedCapabilities(sample))).toEqual([true, true, false]);
     expect(notListedMessage(PROBING as unknown as NotListedCapabilities)).toBe('probing local');
     expect(notListedMessage(UNAVAILABLE_CAPABILITIES as unknown as NotListedCapabilities)).toBe('m');
+  });
+});
+
+describe('the one predicate that tells a chain member from the other members of a listing', () => {
+  it('isChainCapabilities holds for a chain member only, not for a probing, unavailable or conversation member', () => {
+    const chain = { toolCalling: 'native', contextWindow: 1000 } as unknown as ChainCapabilities;
+    const members: ListedCapabilities[] = [chain, PROBING as unknown as NotListedCapabilities, UNAVAILABLE_CAPABILITIES as unknown as NotListedCapabilities, CONVERSATION_CAPABILITIES];
+    expect(members.map((member) => isChainCapabilities(member))).toEqual([true, false, false, false]);
   });
 });

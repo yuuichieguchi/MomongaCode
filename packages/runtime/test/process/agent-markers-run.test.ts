@@ -2,7 +2,7 @@ import { spawn } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { EXTERNAL_CLI_PATH_ENV, groupAlive, recordMarkerGroup } from '@momonga/foundation';
+import { groupAlive, recordMarkerGroup } from '@momonga/foundation';
 import { HOLD_UNTIL_SIGNALLED, REAL_PROCESS_TEST_TIMEOUT_MS } from '@momonga/testkit';
 import { trackGroup } from './helpers.ts';
 import { launchRuntime, prepareGeneration, prepareStack, scopedPaths, stepsLogged } from './run-helpers.ts';
@@ -50,16 +50,3 @@ describe('markers of kind agents through startRuntimeProcess (real processes, sy
   });
 });
 
-describe('MOMONGA_EXTERNAL_CLI_PATH is the runtime’s own and never reaches what it starts', () => {
-  it('the runtime takes the name out of its environment at start, so no child it starts and no session it opens from that environment carries it', async () => {
-    const stack = await prepareStack();
-    await prepareGeneration(stack.temp);
-    process.env[EXTERNAL_CLI_PATH_ENV] = '/opt/agent-bin:/usr/bin:/bin';
-    try {
-      await launchRuntime(stack.temp);
-      expect(process.env[EXTERNAL_CLI_PATH_ENV]).toBeUndefined();
-    } finally {
-      delete process.env[EXTERNAL_CLI_PATH_ENV];
-    }
-  });
-});

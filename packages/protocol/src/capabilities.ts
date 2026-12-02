@@ -335,16 +335,28 @@ export function agentReadiness(input: ReadinessInput): Readiness {
   return toolCalling === 'none' ? { state: 'no_tools', message: NO_TOOLS_MESSAGE } : { state: 'ready' };
 }
 
-type ListedMember = { toolCalling: ToolCallingState } | ConversationCapabilities;
+type ToolCallingMember = { toolCalling: ToolCallingState };
 
-export const isProbingCapabilities = (capabilities: ListedMember): capabilities is ProbingCapabilities =>
-  !isConversationCapabilities(capabilities) && agentReadiness({ toolCalling: capabilities.toolCalling }).state === 'probing';
+export type ListedCapabilities<C extends ToolCallingMember = ChainCapabilities> = C | NotListedCapabilities | ConversationCapabilities;
 
-export const isUnavailableCapabilities = (capabilities: ListedMember): capabilities is UnavailableCapabilities =>
-  !isConversationCapabilities(capabilities) && typeof capabilities.toolCalling === 'object' && capabilities.toolCalling.state === 'unavailable';
+type ListedMember = ToolCallingMember | ConversationCapabilities;
+
+const toolCallingOf = (capabilities: ListedMember): ToolCallingState | undefined => ('toolCalling' in capabilities ? capabilities.toolCalling : undefined);
+
+export const isProbingCapabilities = (capabilities: ListedMember): capabilities is ProbingCapabilities => {
+  const toolCalling = toolCallingOf(capabilities);
+  return toolCalling !== undefined && agentReadiness({ toolCalling }).state === 'probing';
+};
+
+export const isUnavailableCapabilities = (capabilities: ListedMember): capabilities is UnavailableCapabilities => {
+  const toolCalling = toolCallingOf(capabilities);
+  return typeof toolCalling === 'object' && toolCalling.state === 'unavailable';
+};
 
 export const isNotListedCapabilities = (capabilities: ListedMember): capabilities is NotListedCapabilities =>
   isUnavailableCapabilities(capabilities) || isProbingCapabilities(capabilities);
+
+export const isChainCapabilities = <C extends ToolCallingMember>(capabilities: ListedCapabilities<C>): capabilities is C => toolCallingOf(capabilities) !== undefined && !isNotListedCapabilities(capabilities);
 
 export const CONVERSATION_CAPABILITIES: ConversationCapabilities = { outputKind: 'conversation' };
 

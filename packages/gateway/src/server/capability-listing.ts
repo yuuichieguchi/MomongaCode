@@ -1,12 +1,10 @@
-import type { Capabilities, ChainCapabilities, ChainMemberEntry, ConversationCapabilities, ModelEntryState, MomongaModelEntry, NotListedCapabilities, ReasoningEffort, UnavailableCapabilities } from '@momonga/protocol';
-import { CONVERSATION_CAPABILITIES, isConversationCapabilities, isNotListedCapabilities, isUnavailableCapabilities, outputKindOf } from '@momonga/protocol';
+import type { Capabilities, ChainCapabilities, ChainMemberEntry, ListedCapabilities, ModelEntryState, MomongaModelEntry, ReasoningEffort, UnavailableCapabilities } from '@momonga/protocol';
+import { CONVERSATION_CAPABILITIES, isChainCapabilities, isConversationCapabilities, isUnavailableCapabilities, outputKindOf } from '@momonga/protocol';
 import { ClientDisconnectedError, GatewayError } from '../core/errors.ts';
 import { UpstreamFailure, failureFrom, plainError } from '../core/retry.ts';
 import { mergeCapabilities } from '../core/router.ts';
 import type { Router, TargetRuntime } from '../core/router.ts';
 import { isTargetProbingError, probingOf } from '../probe/auto-probe.ts';
-
-export type ListedCapabilities<C> = C | NotListedCapabilities | ConversationCapabilities;
 
 const unavailableOf = (error: GatewayError): UnavailableCapabilities => ({
   toolCalling: {
@@ -34,8 +32,6 @@ const listedOf = async (router: Router, target: TargetRuntime, signal: AbortSign
   }
 };
 
-const isListed = <C extends Capabilities>(entry: ListedCapabilities<C>): entry is C => !isConversationCapabilities(entry) && !isNotListedCapabilities(entry);
-
 const memberEntryOf = (target: TargetRuntime, capabilities: ListedCapabilities<Capabilities>): ChainMemberEntry => ({
   model: target.name,
   counter: target.counter,
@@ -53,17 +49,17 @@ const memberEntryOf = (target: TargetRuntime, capabilities: ListedCapabilities<C
 const chainCapabilitiesOf = async (router: Router, model: string, members: readonly TargetRuntime[], listed: readonly ListedCapabilities<Capabilities>[]): Promise<MomongaModelEntry['capabilities']> => {
   const [own] = listed;
   if (own === undefined) throw new Error(`model "${router.displayOf(model)}" has no models to try`);
-  if (!isListed(own)) return own;
-  const serving = members.filter((_member, index) => isListed(listed[index] as ListedCapabilities<Capabilities>));
+  if (!isChainCapabilities(own)) return own;
+  const serving = members.filter((_member, index) => isChainCapabilities(listed[index] as ListedCapabilities<Capabilities>));
   const refusal = await router.roomRefusalOf(model, serving);
   if (refusal !== undefined) return unavailableOf(refusal);
-  return mergeCapabilities([own, ...listed.slice(1).filter(isListed)]);
+  return mergeCapabilities([own, ...listed.slice(1).filter(isChainCapabilities)]);
 };
 
 const stateOf = (listed: readonly ListedCapabilities<Capabilities>[]): ModelEntryState => (listed.some(isUnavailableCapabilities) ? 'degraded' : 'available');
 
 const reportedDefaultOf = (listed: ListedCapabilities<Capabilities> | undefined): ReasoningEffort | undefined => {
-  if (listed === undefined || !isListed(listed)) return undefined;
+  if (listed === undefined || !isChainCapabilities(listed)) return undefined;
   const reasoning = listed.reasoning;
   return reasoning?.control === 'reasoning_effort' ? reasoning.default : undefined;
 };

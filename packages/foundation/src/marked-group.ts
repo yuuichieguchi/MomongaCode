@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Deadline } from './deadline.ts';
 import type { FileSystem } from './node-file-system.ts';
 import { launchGroupLeader } from './platform/group-launch.ts';
-import type { GroupLaunch, GroupLaunchRequest } from './platform/group-launch.ts';
+import type { GroupLaunch, GroupLaunchRequest, LeaderExit } from './platform/group-launch.ts';
 import type { ProcessGroupPort } from './platform/group-port.ts';
 import type { ProcessInspector } from './platform/inspector-types.ts';
 import { claimRetry, recordMarkerGroup } from './platform/marker-record.ts';
@@ -23,9 +23,19 @@ export const MARKED_GROUP_STOP_OCCASION: RetryKind = 'shutdown';
 
 export type MarkedGroupFiles = Pick<FileSystem, 'open' | 'rm'>;
 
-export type MarkedGroupLaunchRequest = Omit<GroupLaunchRequest, 'marker' | 'port'> & { port: ProcessGroupPort; markerDir: string | undefined; files: MarkedGroupFiles };
+export type MarkedGroupLaunchRequest = Omit<GroupLaunchRequest, 'marker' | 'port'> & { port: ProcessGroupPort; markerDir: string | undefined; files: MarkedGroupFiles; onExitWatchFailure(error: Error): void };
 
-export type MarkedGroupLaunch = { launched: GroupLaunch; pgid: number; marker: string | undefined };
+export type MarkedGroupLaunch = { launched: GroupLaunch; pgid: number; marker: string | undefined; exited: Promise<LeaderExit> };
+
+const UNWATCHED_EXIT: LeaderExit = { code: null, signal: null };
+
+const exitOf = (launched: GroupLaunch, onExitWatchFailure: (error: Error) => void): Promise<LeaderExit> =>
+  new Promise<LeaderExit>((resolve) => {
+    launched.onExit(resolve, (error) => {
+      onExitWatchFailure(error);
+      resolve(UNWATCHED_EXIT);
+    });
+  });
 
 const spawned = (child: ChildProcess): Promise<void> =>
   new Promise<void>((resolve, reject) => {
@@ -44,10 +54,11 @@ const spawnedGroupOf = async (launched: GroupLaunch, file: string): Promise<numb
 
 export function launchMarkedGroup(request: MarkedGroupLaunchRequest & { markerDir: string }): Promise<MarkedGroupLaunch & { marker: string }>;
 export function launchMarkedGroup(request: MarkedGroupLaunchRequest): Promise<MarkedGroupLaunch>;
-export async function launchMarkedGroup({ markerDir, files, ...request }: MarkedGroupLaunchRequest): Promise<MarkedGroupLaunch> {
+export async function launchMarkedGroup({ markerDir, files, onExitWatchFailure, ...request }: MarkedGroupLaunchRequest): Promise<MarkedGroupLaunch> {
   if (markerDir === undefined) {
     const launched = await launchGroupLeader(request);
-    return { launched, pgid: await spawnedGroupOf(launched, request.file), marker: undefined };
+    const pgid = await spawnedGroupOf(launched, request.file);
+    return { launched, pgid, marker: undefined, exited: exitOf(launched, onExitWatchFailure) };
   }
   const marker = path.join(markerDir, systemRandom.uuid());
   await (await files.open(marker, 'wx', MARKER_FILE_MODE)).close();
@@ -60,7 +71,7 @@ export async function launchMarkedGroup({ markerDir, files, ...request }: Marked
     await files.rm(marker);
     throw error;
   }
-  return { launched, pgid, marker };
+  return { launched, pgid, marker, exited: exitOf(launched, onExitWatchFailure) };
 }
 
 export const recordLaunchedGroup = async ({ pgid, marker }: MarkedGroupLaunch, port: ProcessGroupPort): Promise<void> => {

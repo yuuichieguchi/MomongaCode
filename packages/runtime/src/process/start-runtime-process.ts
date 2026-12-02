@@ -37,8 +37,6 @@ import {
   markerReapClockBoundMs,
   GENERATION_MARKER_LABELS,
   RUNTIME_STOP_SWEPT_MARKER_KINDS,
-  takeExternalCliEnv,
-  hostUsername,
   reapMarkerDirectory,
   hostPaths,
   startDeadlineSignal,
@@ -426,7 +424,6 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
   const inspector = layoutProcessInspector(lockCapability);
 
   try {
-    const agentProgramEnv = takeExternalCliEnv(process.env, hostUsername);
     const sharedPaths = momongaPaths(canonicalHome, platform, process.env);
     const paths = await step('dirs', async () => {
       await requireGenerationDirs(sharedPaths, options.generation);

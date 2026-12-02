@@ -42,19 +42,18 @@ export const startAgentProgram = async (host: AgentProgramHost, command: AgentPr
     port,
     markerDir: host.markers.dir,
     files: host.files,
+    onExitWatchFailure: (error) => host.markers.onWarning(`the exit of the acp agent ${command.file} could not be watched: ${error.message}`),
     ...(host.spawnProcess === undefined ? {} : { spawnProcess: host.spawnProcess }),
   });
-  const { launched, pgid, marker } = launch;
+  const { launched, pgid, marker, exited } = launch;
   const child = launched.child as ChildProcessByStdio<Writable, Readable, Readable>;
-  const exited = new Promise<LeaderExit>((resolve, reject) => launched.onExit(resolve, reject));
-  exited.catch(() => undefined);
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       child.stdin.end();
       await stopMarkedGroup({
         group: pgid,
-        exited: exited.then(() => undefined, () => undefined),
+        exited: exited.then(() => undefined),
         graceMs: ABANDON_KILL_GRACE_MS,
         port,
         timing,

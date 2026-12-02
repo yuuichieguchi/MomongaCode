@@ -18,8 +18,3 @@ export const externalCliEnv = (env: NodeJS.ProcessEnv, currentUser: () => string
   return result;
 };
 
-export const takeExternalCliEnv = (env: NodeJS.ProcessEnv, currentUser: () => string | undefined): Record<string, string> => {
-  const taken = externalCliEnv(env, currentUser);
-  delete env[EXTERNAL_CLI_PATH_ENV];
-  return taken;
-};
