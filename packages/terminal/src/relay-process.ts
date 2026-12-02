@@ -151,7 +151,12 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
     },
     closed: (code, signal) => {
       inputOpen = false;
-      settle(exit ?? { kind: 'failed', cause: withDiagnostics(fault ?? `the relay ended with ${signal === null ? `status ${String(code)}` : signal} before the program's exit`) });
+      const ending = signal === null ? `status ${String(code)}` : signal;
+      const end: RelayEnd = exit ?? { kind: 'failed', cause: withDiagnostics(fault ?? `the relay ended with ${ending} before the program's exit`) };
+      start.resolve({ kind: 'failed', cause: withDiagnostics(`the relay ended with ${ending} before it was spawned`) });
+      void start.promise.then(() => {
+        settle(end);
+      });
     },
   });
 

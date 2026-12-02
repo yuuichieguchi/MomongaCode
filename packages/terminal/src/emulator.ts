@@ -17,6 +17,7 @@ export type Emulator = {
   title(): string;
   mouseEncoding(): MouseEncoding;
   onReply(listener: (reply: string) => void): () => void;
+  onTitleChange(listener: (title: string) => void): () => void;
   dispose(): void;
 };
 
@@ -35,8 +36,10 @@ export const createEmulator = (options: EmulatorOptions): Emulator => {
   let title = '';
   let encoding: MouseEncoding = 'x10';
   const replies = new Set<(reply: string) => void>();
+  const titleListeners = new Set<(title: string) => void>();
   terminal.onTitleChange((changed) => {
     title = changed;
+    for (const listener of [...titleListeners]) listener(changed);
   });
   terminal.onData((reply) => {
     for (const listener of replies) listener(reply);
@@ -92,6 +95,13 @@ export const createEmulator = (options: EmulatorOptions): Emulator => {
       replies.add(own);
       return () => {
         replies.delete(own);
+      };
+    },
+    onTitleChange: (listener) => {
+      const own = (changed: string): void => listener(changed);
+      titleListeners.add(own);
+      return () => {
+        titleListeners.delete(own);
       };
     },
     dispose: () => {

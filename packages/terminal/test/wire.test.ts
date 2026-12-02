@@ -53,7 +53,6 @@ const WITHOUT_BYTES: ReadonlyArray<TerminalMessage> = [
   { op: 'ended', reason: 'exit', code: null, signal: 'SIGHUP' },
   { op: 'ended', reason: 'host-stopped' },
   { op: 'ended', reason: 'too-slow' },
-  { op: 'ended', reason: 'closed' },
   { op: 'ended', reason: 'failed', cause: 'the relay ended with SIGKILL before the program\'s exit' },
 ];
 

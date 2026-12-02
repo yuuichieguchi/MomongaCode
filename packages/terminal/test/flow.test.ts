@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, pollUntil } from '@momonga/testkit';
-import { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, TERMINAL_SCROLLBACK_LINES, connectRelayToEmulator, createEmulator, startRelay } from '@momonga/terminal';
+import { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, TERMINAL_SCROLLBACK_LINES, connectRelayToEmulator, createEmulator, createOutputGate, startRelay } from '@momonga/terminal';
 import type { Emulator } from '@momonga/terminal';
 import { createFakeRelay, dataFrame } from './fake-relay.ts';
 
@@ -107,5 +107,30 @@ describe('the relay output feeds the emulator under flow control', () => {
     await emulator.settled();
     expect(fake.pauses()).toBeGreaterThan(0);
     expect(fake.paused()).toBe(false);
+  });
+});
+
+describe('the output gate', () => {
+  it('pauses once for the first reason held and resumes only when no reason is held', () => {
+    const fake = createFakeRelay();
+    const relay = startRelay(fake.ports, OPTIONS);
+    const gate = createOutputGate(relay);
+    gate.hold('emulator');
+    gate.hold('input');
+    gate.hold('emulator');
+    expect([fake.pauses(), fake.paused()]).toEqual([1, true]);
+    gate.release('emulator');
+    expect([fake.resumes(), fake.paused()]).toEqual([0, true]);
+    gate.release('emulator');
+    expect(fake.resumes()).toBe(0);
+    gate.release('input');
+    expect([fake.pauses(), fake.resumes(), fake.paused()]).toEqual([1, 1, false]);
+  });
+
+  it('does not resume for a reason that was never held', () => {
+    const fake = createFakeRelay();
+    const gate = createOutputGate(startRelay(fake.ports, OPTIONS));
+    gate.release('input');
+    expect([fake.pauses(), fake.resumes()]).toEqual([0, 0]);
   });
 });

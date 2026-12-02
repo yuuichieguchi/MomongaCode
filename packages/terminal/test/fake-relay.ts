@@ -1,5 +1,5 @@
 import { encodeFrame } from '@momonga/terminal';
-import type { RelayChildEvents, RelayPorts } from '@momonga/terminal';
+import type { RelayChildEvents, RelayEnd, RelayOptions, RelayPorts, RelayProcess, RelayStart } from '@momonga/terminal';
 
 export type FakeRelay = {
   ports: RelayPorts;
@@ -89,6 +89,117 @@ export const createFakeRelay = (): FakeRelay => {
     drainData: () => {
       for (const listener of [...drains]) listener();
     },
+    drainListeners: () => drains.size,
+  };
+};
+
+export type FakeRelayProcess = {
+  relay: RelayProcess;
+  options: Omit<RelayOptions, 'relayPath'>;
+  writes: Uint8Array[];
+  resizes: Array<{ cols: number; rows: number }>;
+  stops(): number;
+  kills(): number;
+  pauses(): number;
+  resumes(): number;
+  paused(): boolean;
+  emit(bytes: Uint8Array | string): void;
+  start(outcome: RelayStart): void;
+  end(outcome: RelayEnd): void;
+  setInputBacklog(bytes: number): void;
+  drainInput(): void;
+  written(): string;
+  outputListeners(): number;
+  drainListeners(): number;
+};
+
+export const createFakeRelayProcess = (options: Omit<RelayOptions, 'relayPath'>): FakeRelayProcess => {
+  const outputs = new Set<(bytes: Uint8Array) => void>();
+  const drains = new Set<() => void>();
+  const writes: Uint8Array[] = [];
+  const resizes: Array<{ cols: number; rows: number }> = [];
+  const started = Promise.withResolvers<RelayStart>();
+  const ended = Promise.withResolvers<RelayEnd>();
+  let stops = 0;
+  let kills = 0;
+  let pauses = 0;
+  let resumes = 0;
+  let paused = false;
+  let backlog = 0;
+  const relay: RelayProcess = {
+    onOutput: (listener) => {
+      const own = (bytes: Uint8Array): void => listener(bytes);
+      outputs.add(own);
+      return () => {
+        outputs.delete(own);
+      };
+    },
+    write: (bytes) => {
+      writes.push(bytes.slice());
+      backlog += bytes.length;
+    },
+    resize: (cols, rows) => {
+      resizes.push({ cols, rows });
+    },
+    hangup: () => undefined,
+    pauseOutput: () => {
+      paused = true;
+      pauses += 1;
+    },
+    resumeOutput: () => {
+      paused = false;
+      resumes += 1;
+    },
+    stop: () => {
+      stops += 1;
+      return ended.promise;
+    },
+    kill: () => {
+      kills += 1;
+    },
+    inputBacklogBytes: () => backlog,
+    onInputDrain: (listener) => {
+      const own = (): void => listener();
+      drains.add(own);
+      return () => {
+        drains.delete(own);
+      };
+    },
+    started: started.promise,
+    ended: ended.promise,
+  };
+  return {
+    relay,
+    options,
+    writes,
+    resizes,
+    stops: () => stops,
+    kills: () => kills,
+    pauses: () => pauses,
+    resumes: () => resumes,
+    paused: () => paused,
+    emit: (bytes) => {
+      const payload = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
+      for (const listener of [...outputs]) listener(payload);
+    },
+    start: (outcome) => {
+      started.resolve(outcome);
+    },
+    end: (outcome) => {
+      started.resolve({ kind: 'failed', cause: `the relay ended before it was spawned: ${outcome.kind === 'failed' ? outcome.cause : `status ${String(outcome.code)}`}` });
+      void started.promise.then(() => {
+        ended.resolve(outcome);
+      });
+    },
+    setInputBacklog: (bytes) => {
+      backlog = bytes;
+    },
+    drainInput: () => {
+      backlog = 0;
+      for (const listener of [...drains]) listener();
+    },
+    written: () => Buffer.concat(writes).toString('latin1'),
+    outputListeners: () => outputs.size,
     drainListeners: () => drains.size,
   };
 };

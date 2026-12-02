@@ -71,6 +71,20 @@ describe('the emulator wraps a headless terminal whose state survives a snapshot
     expect(target.title()).toBe('later-title');
   });
 
+  it('tells every title listener each title the child sets, and stops telling one that was removed', async () => {
+    const source = emulator();
+    const seen: string[] = [];
+    const removed: string[] = [];
+    if (source.onTitleChange === undefined) throw new Error('the emulator has no title event');
+    source.onTitleChange((title) => seen.push(title));
+    const remove = source.onTitleChange((title) => removed.push(title));
+    await source.write('\x1b]0;first\x07');
+    remove();
+    await source.write('\x1b]2;second\x1b\\');
+    expect(seen).toEqual(['first', 'second']);
+    expect(removed).toEqual(['first']);
+  });
+
   it('resolves a write only once xterm has parsed those bytes', async () => {
     const source = emulator();
     let resolved = false;

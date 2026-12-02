@@ -7,4 +7,7 @@ export { TERMINAL_SCROLLBACK_LINES, createEmulator } from './emulator.ts';
 export type { Emulator, EmulatorOptions, Snapshot } from './emulator.ts';
 export { ATTACH_TAKES, MOUSE_ENCODINGS, TERMINAL_DIMENSION_MAX, TERMINAL_PROTOCOL_VERSION, isTerminalDimension, TerminalWireError, createMessageReader, encodeMessage } from './wire.ts';
 export type { AttachTake, MessageReader, MouseEncoding, ReceivedMessage, TerminalListing, TerminalMessage } from './wire.ts';
-export { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, connectRelayToEmulator } from './flow.ts';
+export { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, OUTPUT_GATE_REASONS, connectRelayToEmulator, createOutputGate } from './flow.ts';
+export type { OutputGate, OutputGateReason } from './flow.ts';
+export { TERMINAL_CLOSE_BOUND_MS, TERMINAL_HOST_FIRST_CONNECTION_MS, TERMINAL_INPUT_BACKLOG_BYTES, TERMINAL_VIEWER_BACKLOG_BYTES, createTerminalHost } from './host.ts';
+export type { HostConnection, HostPorts, HostSide, HostTimer, TerminalHost } from './host.ts';

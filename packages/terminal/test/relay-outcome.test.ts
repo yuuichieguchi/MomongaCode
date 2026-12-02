@@ -33,6 +33,27 @@ describe('the relay refuses a size it cannot represent', () => {
   });
 });
 
+describe('the start of a relay settles before its end', () => {
+  it('fails the start before the end when the relay closes before it was spawned', async () => {
+    const { fake, relay } = started();
+    const order: string[] = [];
+    void relay.ended.then(() => order.push('ended'));
+    void relay.started.then(() => order.push('started'));
+    fake.events().closed(1, null);
+    expect(await relay.started).toEqual({ kind: 'failed', cause: 'the relay ended with status 1 before it was spawned' });
+    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'failed', cause: "the relay ended with status 1 before the program's exit" });
+    expect(order).toEqual(['started', 'ended']);
+  });
+
+  it('keeps a start that was spawned when the relay closes', async () => {
+    const { fake, relay } = started();
+    fake.events().spawned();
+    fake.events().closed(0, null);
+    expect(await relay.started).toEqual({ kind: 'started' });
+    expect((await relay.ended).kind).toBe('failed');
+  });
+});
+
 describe('the outcome of a relay is decided by its exit frame first', () => {
   it('ends with the exit frame when an input write fails between the exit frame and the close', async () => {
     const { fake, relay } = started();

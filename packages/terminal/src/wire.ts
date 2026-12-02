@@ -42,7 +42,7 @@ export type TerminalMessage =
   | { op: 'title'; title: string }
   | { op: 'ended'; reason: 'exit'; code: number | null; signal: string | null }
   | { op: 'ended'; reason: 'failed'; cause: string }
-  | { op: 'ended'; reason: 'host-stopped' | 'too-slow' | 'closed' };
+  | { op: 'ended'; reason: 'host-stopped' | 'too-slow' };
 
 export type ReceivedMessage = { message: TerminalMessage; bytes?: Uint8Array };
 
@@ -123,7 +123,7 @@ const listing = (value: unknown): TerminalListing => {
 
 const size = (record: Record<string, unknown>): { cols: number; rows: number } => ({ cols: dimension(record, 'cols'), rows: dimension(record, 'rows') });
 
-const ENDED_WITHOUT_EXIT = ['host-stopped', 'too-slow', 'closed'] as const;
+const ENDED_WITHOUT_EXIT = ['host-stopped', 'too-slow'] as const;
 
 const messageOf = (record: Record<string, unknown>): TerminalMessage => {
   const op = record['op'];

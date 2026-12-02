@@ -30,3 +30,23 @@ export const connectRelayToEmulator = (relay: Pick<RelayProcess, 'onOutput' | 'p
     if (paused) resume();
   };
 };
+
+export const OUTPUT_GATE_REASONS = ['emulator', 'input'] as const;
+export type OutputGateReason = (typeof OUTPUT_GATE_REASONS)[number];
+
+export type OutputGate = { hold(reason: OutputGateReason): void; release(reason: OutputGateReason): void };
+
+export const createOutputGate = (relay: Pick<RelayProcess, 'pauseOutput' | 'resumeOutput'>): OutputGate => {
+  const held = new Set<OutputGateReason>();
+  return {
+    hold: (reason) => {
+      if (held.has(reason)) return;
+      held.add(reason);
+      if (held.size === 1) relay.pauseOutput();
+    },
+    release: (reason) => {
+      if (!held.delete(reason)) return;
+      if (held.size === 0) relay.resumeOutput();
+    },
+  };
+};
