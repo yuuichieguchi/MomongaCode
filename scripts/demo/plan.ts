@@ -19,7 +19,7 @@ export type DemoSceneSpec = {
   readonly followUp?: {
     readonly command: string;
     readonly waitFor: string;
-    readonly pressKeyAfter?: string;
+    readonly pressKeysAfter?: readonly DemoNavKey[];
     readonly closeKey?: string;
   };
   readonly focusTarget: 'top' | 'middle' | 'bottom' | 'center';
@@ -238,11 +238,11 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           badge: 'デスクトップ風 TUI',
           title: 'サイドバー・Home カード・フル画面設定をすべてターミナル内で',
           caption: 'サイドバー操作 (Ctrl+X s) から Settings を開き、タブ設定をそのまま操作',
-          preHoldMs: 1400,
+          preHoldMs: 900,
           command: '',
           keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
           waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down'],
+          pressKeysAfter: ['down', 'down', 'up', 'up', 'up', 'right', 'down'],
           closeKey: 'escape',
           focusTarget: 'center',
         },
@@ -261,7 +261,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           title: 'OS 隔離境界をライブプローブで実証',
           caption: '/sandbox check で書込・秘密ファイル・通信の遮断を実証',
           command: '/sandbox check',
-          waitFor: 'sandbox check on ',
+          waitFor: 'boundaries verified',
           focusTarget: 'middle',
         },
         {
@@ -274,6 +274,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           followUp: {
             command: '/inspect',
             waitFor: 'AGENT INSPECTOR',
+            pressKeysAfter: ['right'],
             closeKey: 'escape',
           },
           focusTarget: 'center',
@@ -285,11 +286,11 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           badge: 'Desktop TUI',
           title: 'Sidebar, Home cards, and full-screen Settings — 100% terminal',
           caption: 'Focus the Sidebar (Ctrl+X s), pick Settings, and browse tabs in place',
-          preHoldMs: 1400,
+          preHoldMs: 900,
           command: '',
           keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
           waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down'],
+          pressKeysAfter: ['down', 'down', 'up', 'up', 'up', 'right', 'down'],
           closeKey: 'escape',
           focusTarget: 'center',
         },
@@ -308,7 +309,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           title: 'Prove OS isolation boundaries on the live host',
           caption: 'Run /sandbox check to verify write, secret, and network isolation',
           command: '/sandbox check',
-          waitFor: 'sandbox check on ',
+          waitFor: 'boundaries verified',
           focusTarget: 'middle',
         },
         {
@@ -321,6 +322,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           followUp: {
             command: '/inspect',
             waitFor: 'AGENT INSPECTOR',
+            pressKeysAfter: ['right'],
             closeKey: 'escape',
           },
           focusTarget: 'center',

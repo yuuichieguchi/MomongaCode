@@ -17,10 +17,10 @@ export const GIF_WIDTH = 960;
 export const GIF_HEIGHT = 540;
 export const GIF_FPS = 15;
 
-const FIRST_SCENE_FRAMES = 165; // 5.5s
-const OTHER_SCENE_FRAMES = 150; // 5.0s
-const OUTRO_FRAMES = 105; // 3.5s
-const XFADE_FRAMES = 8; // ~0.27s smooth ease-out blend
+const SCENE_DURATIONS = [165, 145, 145, 165] as const;
+const OTHER_SCENE_FRAMES = 145;
+const OUTRO_FRAMES = 100; // 3.33s (total 720 frames = 24.0s @ 30fps)
+const XFADE_FRAMES = 10; // ~0.33s smooth ease-out blend
 const CHROME_READY_TIMEOUT_MS = 20_000;
 const FFMPEG_TIMEOUT_MS = 180_000;
 
@@ -99,7 +99,7 @@ const fontFaceCss = (): string => {
 };
 
 export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): string => {
-  const sceneDurations = recording.scenes.map((_, index) => (index === 0 ? FIRST_SCENE_FRAMES : OTHER_SCENE_FRAMES));
+  const sceneDurations = recording.scenes.map((_, index) => SCENE_DURATIONS[index] ?? OTHER_SCENE_FRAMES);
   const payloadJson = JSON.stringify({
     version: plan.version,
     lang: plan.lang,
@@ -149,9 +149,9 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 1768px;
     height: 988px;
     border-radius: 16px;
-    background: #0d1016;
-    border: 1px solid #1c222e;
-    box-shadow: 0 0 0 1px #12161f;
+    background: #1f1e2d;
+    border: 1px solid #2e2d42;
+    box-shadow: 0 0 0 1px #141320;
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -160,12 +160,12 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     position: relative;
     height: 50px;
     flex-shrink: 0;
-    border-bottom: 1px solid #1c222e;
+    border-bottom: 1px solid #2c2b3f;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 23px;
-    background: #0d1016;
+    background: #181724;
   }
   .traffic-group {
     display: flex;
@@ -192,8 +192,8 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     font-size: 14px;
     font-weight: 500;
     color: #7cc4fa;
-    background: #141f2e;
-    border: 1px solid #253042;
+    background: #232236;
+    border: 1px solid #353450;
     border-radius: 8px;
     padding: 5px 12px;
     z-index: 1;
@@ -201,28 +201,23 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   .window-content {
     position: relative;
     flex: 1;
+    width: 1768px;
+    height: 938px;
+    padding: 0;
     overflow: hidden;
-    background: #0d1016;
+    background: #1f1e2d;
   }
-  .term-layer {
+  .term-canvas {
     position: absolute;
     inset: 0;
-    padding: 24px 54px;
-    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
-    font-size: 22.8px;
-    line-height: 26px;
-    color: #e6edf3;
-    white-space: pre;
-    overflow: hidden;
-  }
-  .term-row {
-    height: 26px;
-    white-space: pre;
+    width: 1768px;
+    height: 938px;
+    display: block;
   }
   .outro-layer {
     position: absolute;
     inset: 0;
-    background: #0d1016;
+    background: #1f1e2d;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -234,23 +229,18 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 248px;
     height: 210px;
     border-radius: 18px;
-    background: #10151e;
-    border: 2px solid #2b3648;
+    background: #262538;
+    border: 2px solid #383752;
     display: flex;
     align-items: center;
     justify-content: center;
     margin-bottom: 34px;
   }
-  .mascot-art {
-    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
-    font-size: 21px;
-    line-height: 23px;
-    white-space: pre;
-    color: #7cc4fa;
+  .mascot-canvas {
+    width: 248px;
+    height: 210px;
+    display: block;
   }
-  .art-amber { color: #e8a868; }
-  .art-face { color: #f0f4f8; font-weight: 700; }
-  .art-cyan { color: #7cc4fa; }
   .outro-title {
     font-size: 66px;
     font-weight: 700;
@@ -274,8 +264,8 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 780px;
     height: 76px;
     border-radius: 14px;
-    background: #10151e;
-    border: 2px solid #2e3b50;
+    background: #262538;
+    border: 2px solid #383752;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -293,15 +283,15 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 46px;
     height: 46px;
     border-radius: 8px;
-    background: #151c28;
-    border: 1px solid #3a465c;
+    background: #2e2d42;
+    border: 1px solid #444260;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
   .copy-btn.copied {
-    background: #142c1e;
+    background: #173324;
     border: 2px solid #7ee787;
   }
   .outro-url {
@@ -325,21 +315,21 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
       </div>
 
       <div class="window-content">
-        <div class="term-layer" id="term-a"></div>
-        <div class="term-layer" id="term-b" style="opacity:0"></div>
+        <canvas class="term-canvas" id="canvas-a" width="1768" height="938"></canvas>
+        <canvas class="term-canvas" id="canvas-b" width="1768" height="938" style="opacity:0"></canvas>
 
         <div class="outro-layer" id="outro-layer">
-          <div class="mascot-card">
-            <div class="mascot-art" id="mascot-art"></div>
+          <div class="mascot-card" id="outro-el-0">
+            <canvas class="mascot-canvas" id="mascot-canvas" width="248" height="210"></canvas>
           </div>
-          <div class="outro-title">MomongaCode v${escapeHtml(plan.version)}</div>
-          <div class="outro-sub">${escapeHtml(plan.subtitle)}</div>
-          <div class="outro-feat">${featureLine}</div>
-          <div class="install-box">
+          <div class="outro-title" id="outro-el-1">MomongaCode v${escapeHtml(plan.version)}</div>
+          <div class="outro-sub" id="outro-el-2">${escapeHtml(plan.subtitle)}</div>
+          <div class="outro-feat" id="outro-el-3">${featureLine}</div>
+          <div class="install-box" id="outro-el-4">
             <span class="install-cmd">${escapeHtml(plan.installCommand)}</span>
             <div class="copy-btn" id="copy-btn"></div>
           </div>
-          <div class="outro-url">${escapeHtml(plan.websiteUrl)}</div>
+          <div class="outro-url" id="outro-el-5">${escapeHtml(plan.websiteUrl)}</div>
         </div>
       </div>
     </div>
@@ -347,53 +337,353 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
 
 <script>
 const DATA = ${payloadJson};
-const termA = document.getElementById('term-a');
-const termB = document.getElementById('term-b');
+const canvasA = document.getElementById('canvas-a');
+const canvasB = document.getElementById('canvas-b');
 const outroLayer = document.getElementById('outro-layer');
 const titlebarPill = document.getElementById('titlebar-pill');
-const mascotArt = document.getElementById('mascot-art');
+const mascotCanvas = document.getElementById('mascot-canvas');
 const copyBtn = document.getElementById('copy-btn');
+const outroItems = [0, 1, 2, 3, 4, 5].map((idx) => document.getElementById('outro-el-' + idx));
 
-const COPY_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="9" y="5" width="10" height="10" rx="2" stroke="#b3becd" stroke-width="1.8"/><rect x="5" y="9" width="10" height="10" rx="2" fill="#151c28" stroke="#b3becd" stroke-width="1.8"/></svg>';
+const COPY_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="9" y="5" width="10" height="10" rx="2" stroke="#b3becd" stroke-width="1.8"/><rect x="5" y="9" width="10" height="10" rx="2" fill="#2e2d42" stroke="#b3becd" stroke-width="1.8"/></svg>';
 const CHECK_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#7ee787" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const TERMINAL_BG = '#1f1e2d';
+const TERMINAL_FG = '#e6edf3';
+const MONO_FONT_FAMILY = '"JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace';
+const CELL_WIDTH = 1768 / DATA.cols;
+const CELL_HEIGHT = 938 / DATA.rows;
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const renderSnapshotTo = (el, snap) => {
-  const rows = [];
-  for (let r = 0; r < DATA.rows; r += 1) {
-    const spans = snap.lines[r] || [];
-    let html = '';
+const charCells = (ch) => {
+  const cp = ch.codePointAt(0) || 0;
+  if (
+    (cp >= 0x3000 && cp <= 0x30ff) ||
+    (cp >= 0x3400 && cp <= 0x9fff) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff)
+  ) {
+    return 2;
+  }
+  return 1;
+};
+
+const SHADE_ALPHA = {
+  '░': 0.22,
+  '▒': 0.45,
+  '▓': 0.72,
+};
+
+const drawBlockOrShade = (ctx, ch, x0, y0, x1, y1, color, dimAlpha) => {
+  const xm = Math.round((x0 + x1) / 2);
+  const ym = Math.round((y0 + y1) / 2);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  ctx.fillStyle = color;
+  if (ch === '▄') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(x0, ym, w, y1 - ym);
+    return true;
+  }
+  if (ch === '▀') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(x0, y0, w, ym - y0);
+    return true;
+  }
+  if (ch === '█') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(x0, y0, w, h);
+    return true;
+  }
+  if (ch === '▗') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(xm, ym, x1 - xm, y1 - ym);
+    return true;
+  }
+  if (ch === '▖') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(x0, ym, xm - x0, y1 - ym);
+    return true;
+  }
+  if (ch === '▝') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(xm, y0, x1 - xm, ym - y0);
+    return true;
+  }
+  if (ch === '▘') {
+    ctx.globalAlpha = dimAlpha;
+    ctx.fillRect(x0, y0, xm - x0, ym - y0);
+    return true;
+  }
+  const shade = SHADE_ALPHA[ch];
+  if (shade !== undefined) {
+    ctx.globalAlpha = shade * dimAlpha;
+    ctx.fillRect(x0, y0, w, h);
+    return true;
+  }
+  return false;
+};
+
+const BOX_CHARS = new Set(['─', '│', '┌', '┐', '└', '┘', '╭', '╮', '╰', '╯', '┬', '┴', '├', '┤', '┼']);
+
+const drawBoxDrawing = (ctx, ch, x0, y0, x1, y1, color, dimAlpha) => {
+  if (!BOX_CHARS.has(ch)) return false;
+  const xm = (x0 + x1) * 0.5;
+  const ym = (y0 + y1) * 0.5;
+  const r = Math.min(x1 - x0, y1 - y0) * 0.36;
+  ctx.save();
+  ctx.globalAlpha = dimAlpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (ch === '─') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '│') {
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, y1);
+  } else if (ch === '┌') {
+    ctx.moveTo(xm, y1);
+    ctx.lineTo(xm, ym);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '┐') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(xm, ym);
+    ctx.lineTo(xm, y1);
+  } else if (ch === '└') {
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, ym);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '┘') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(xm, ym);
+    ctx.lineTo(xm, y0);
+  } else if (ch === '╭') {
+    ctx.moveTo(xm, y1);
+    ctx.arcTo(xm, ym, x1, ym, r);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '╮') {
+    ctx.moveTo(x0, ym);
+    ctx.arcTo(xm, ym, xm, y1, r);
+    ctx.lineTo(xm, y1);
+  } else if (ch === '╰') {
+    ctx.moveTo(xm, y0);
+    ctx.arcTo(xm, ym, x1, ym, r);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '╯') {
+    ctx.moveTo(x0, ym);
+    ctx.arcTo(xm, ym, xm, y0, r);
+    ctx.lineTo(xm, y0);
+  } else if (ch === '┬') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(x1, ym);
+    ctx.moveTo(xm, ym);
+    ctx.lineTo(xm, y1);
+  } else if (ch === '┴') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(x1, ym);
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, ym);
+  } else if (ch === '├') {
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, y1);
+    ctx.moveTo(xm, ym);
+    ctx.lineTo(x1, ym);
+  } else if (ch === '┤') {
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, y1);
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(xm, ym);
+  } else if (ch === '┼') {
+    ctx.moveTo(x0, ym);
+    ctx.lineTo(x1, ym);
+    ctx.moveTo(xm, y0);
+    ctx.lineTo(xm, y1);
+  }
+  ctx.stroke();
+  ctx.restore();
+  return true;
+};
+
+const renderSnapshotToCanvas = (canvas, snap, timeSec) => {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = TERMINAL_BG;
+  ctx.fillRect(0, 0, 1768, 938);
+
+  const lines = snap.lines || [];
+  for (let row = 0; row < DATA.rows; row += 1) {
+    const spans = lines[row] || [];
+    const y0 = Math.round(row * CELL_HEIGHT);
+    const y1 = Math.round((row + 1) * CELL_HEIGHT);
+    const rowH = y1 - y0;
+    let col = 0;
+
     for (let i = 0; i < spans.length; i += 1) {
       const sp = spans[i];
-      const styles = [];
-      let fg = sp.fg;
-      let bg = sp.bg;
+      const chars = Array.from(sp.text);
+      let spanCols = 0;
+      for (let k = 0; k < chars.length; k += 1) spanCols += charCells(chars[k]);
+
+      let fg = sp.fg || TERMINAL_FG;
+      let bg = sp.bg || '';
       if (sp.inverse) {
-        const tmp = fg || '#e6edf3';
-        fg = bg || '#0d1016';
-        bg = tmp;
+        const nextBg = fg;
+        fg = bg || TERMINAL_BG;
+        bg = nextBg;
       }
-      if (fg) styles.push('color:' + fg);
-      if (bg) styles.push('background:' + bg);
-      if (sp.bold) styles.push('font-weight:700');
-      if (sp.dim) styles.push('opacity:0.65');
-      if (sp.italic) styles.push('font-style:italic');
-      if (sp.underline) styles.push('text-decoration:underline');
-      if (styles.length === 0) html += esc(sp.text);
-      else html += '<span style="' + styles.join(';') + '">' + esc(sp.text) + '</span>';
+
+      const spanX0 = Math.round(col * CELL_WIDTH);
+      const spanX1 = Math.round((col + spanCols) * CELL_WIDTH);
+
+      if (bg) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = bg;
+        ctx.fillRect(spanX0, y0, spanX1 - spanX0, rowH);
+      }
+
+      const dimAlpha = sp.dim ? 0.62 : 1;
+      const fontWeight = sp.bold ? '700 ' : '400 ';
+      const fontStyle = sp.italic ? 'italic ' : '';
+      const fontSpec = fontStyle + fontWeight + '22px ' + MONO_FONT_FAMILY;
+
+      let cellCol = col;
+      for (let k = 0; k < chars.length; k += 1) {
+        const ch = chars[k];
+        const w = charCells(ch);
+        const cx0 = Math.round(cellCol * CELL_WIDTH);
+        const cx1 = Math.round((cellCol + w) * CELL_WIDTH);
+
+        if (
+          !drawBlockOrShade(ctx, ch, cx0, y0, cx1, y1, fg, dimAlpha) &&
+          !drawBoxDrawing(ctx, ch, cx0, y0, cx1, y1, fg, dimAlpha) &&
+          ch !== ' '
+        ) {
+          ctx.globalAlpha = dimAlpha;
+          ctx.fillStyle = fg;
+          ctx.font = fontSpec;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(ch, (cx0 + cx1) * 0.5, y0 + rowH * 0.52);
+        }
+
+        cellCol += w;
+      }
+
+      if (sp.underline && spanCols > 0) {
+        ctx.globalAlpha = dimAlpha;
+        ctx.fillStyle = fg;
+        ctx.fillRect(spanX0, y1 - 3, spanX1 - spanX0, 1.5);
+      }
+
+      col += spanCols;
     }
-    rows.push('<div class="term-row">' + (html || ' ') + '</div>');
   }
-  el.innerHTML = rows.join('');
+
+  const cursor = snap.cursor;
+  if (cursor && cursor.y >= DATA.rows - 6 && cursor.y <= DATA.rows - 3 && cursor.x >= 28 && cursor.x < DATA.cols - 4) {
+    const blinkOn = Math.floor(timeSec * 2) % 2 === 0;
+    if (blinkOn) {
+      const cx0 = Math.round(cursor.x * CELL_WIDTH);
+      const cx1 = Math.round((cursor.x + 1) * CELL_WIDTH);
+      const cy0 = Math.round(cursor.y * CELL_HEIGHT) + 3;
+      const cy1 = Math.round((cursor.y + 1) * CELL_HEIGHT) - 3;
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#e8a868';
+      ctx.fillRect(cx0, cy0, Math.max(2, cx1 - cx0), Math.max(4, cy1 - cy0));
+    }
+  }
+  ctx.globalAlpha = 1;
+};
+
+const renderMascotCanvas = (swing) => {
+  const ctx = mascotCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, 248, 210);
+  const rows = [
+    [{ text: '     ', c: '' }, { text: '∩   ∩', c: '#e8a868' }],
+    [{ text: '╭────', c: '#7cc4fa' }, { text: '(', c: '#e8a868' }, { text: '•ᴥ•', c: '#f0f4f8', bold: true }, { text: ')', c: '#e8a868' }, { text: '────╮', c: '#7cc4fa' }],
+    [{ text: '╰╮', c: '#7cc4fa' }, { text: '░░░░░░░░░░░', c: '#7cc4fa' }, { text: '╭╯', c: '#7cc4fa' }],
+    [{ text: ' ╰─╮', c: '#7cc4fa' }, { text: '░░░░░░░', c: '#7cc4fa' }, { text: '╭─╯', c: '#7cc4fa' }],
+    [{ text: '   ╰─╮', c: '#7cc4fa' }, { text: '░░░', c: '#7cc4fa' }, { text: '╭─╯', c: '#7cc4fa' }],
+    [{ text: '     ╰─', c: '#7cc4fa' }, { text: '┬', c: '#e8a868' }, { text: '─╯', c: '#7cc4fa' }],
+    swing ? [{ text: '     ', c: '' }, { text: '╭─╯', c: '#e8a868' }] : [{ text: '       ', c: '' }, { text: '╰─╮', c: '#e8a868' }],
+  ];
+  const cw = 13.6;
+  const ch = 23.5;
+  const originX = (248 - 15 * cw) * 0.5;
+  const originY = (210 - rows.length * ch) * 0.5;
+  for (let r = 0; r < rows.length; r += 1) {
+    let col = 0;
+    const y0 = Math.round(originY + r * ch);
+    const y1 = Math.round(originY + (r + 1) * ch);
+    const parts = rows[r];
+    for (let p = 0; p < parts.length; p += 1) {
+      const part = parts[p];
+      const chars = Array.from(part.text);
+      for (let k = 0; k < chars.length; k += 1) {
+        const chGlyph = chars[k];
+        const x0 = Math.round(originX + col * cw);
+        const x1 = Math.round(originX + (col + 1) * cw);
+        if (chGlyph === '░' && part.c) {
+          ctx.globalAlpha = 0.22;
+          ctx.fillStyle = part.c;
+          ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        } else if (part.c && drawBoxDrawing(ctx, chGlyph, x0, y0, x1, y1, part.c, 1)) {
+          // drawn cleanly with continuous cell strokes
+        } else if (chGlyph !== ' ' && part.c) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = part.c;
+          ctx.font = (part.bold ? '700 ' : '400 ') + '21px ' + MONO_FONT_FAMILY;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(chGlyph, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        }
+        col += 1;
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+};
+
+const lerpRange = (p, p0, p1, t0, t1) => {
+  if (p <= p0) return t0;
+  if (p >= p1) return t1;
+  return t0 + ((p - p0) / Math.max(1e-6, p1 - p0)) * (t1 - t0);
+};
+
+const mappedSceneTimeMs = (scene, progress01) => {
+  const p = clamp01(progress01);
+  const endMs = Math.max(1, scene.endedAtMs);
+  if (scene.followUpStartAtMs !== undefined && scene.followUpSettledAtMs !== undefined) {
+    const fStart = scene.followUpStartAtMs;
+    const fSettled = scene.followUpSettledAtMs;
+    if (p <= 0.42) return lerpRange(p, 0, 0.42, 0, fStart);
+    if (p <= 0.52) return lerpRange(p, 0.42, 0.52, fStart, fSettled);
+    return lerpRange(p, 0.52, 1, fSettled, endMs);
+  }
+  const waitMs = scene.outputSettledAtMs - scene.commandTypedAtMs;
+  if (waitMs > 700) {
+    if (p <= 0.28) return lerpRange(p, 0, 0.28, 0, scene.commandTypedAtMs);
+    if (p <= 0.44) return lerpRange(p, 0.28, 0.44, scene.commandTypedAtMs, scene.outputSettledAtMs);
+    return lerpRange(p, 0.44, 1, scene.outputSettledAtMs, endMs);
+  }
+  return p * endMs;
 };
 
 const snapshotForProgress = (scene, progress01) => {
   const snaps = scene.snapshots;
   if (!snaps || snaps.length === 0) return { lines: [], cursor: { x: 0, y: 0 } };
-  const targetMs = clamp01(progress01) * Math.max(1, scene.endedAtMs);
+  const targetMs = mappedSceneTimeMs(scene, progress01);
   let chosen = snaps[0];
   for (let i = 0; i < snaps.length; i += 1) {
     if (snaps[i].tMs <= targetMs) chosen = snaps[i];
@@ -402,19 +692,16 @@ const snapshotForProgress = (scene, progress01) => {
   return chosen;
 };
 
-const renderMascot = (swing) => {
-  const tail = swing
-    ? '     <span class="art-amber">╭─╯</span>'
-    : '       <span class="art-amber">╰─╮</span>';
-  mascotArt.innerHTML = [
-    '     <span class="art-amber">∩   ∩</span>',
-    '<span class="art-cyan">╭────</span><span class="art-amber">(</span><span class="art-face">•ᴥ•</span><span class="art-amber">)</span><span class="art-cyan">────╮</span>',
-    '<span class="art-cyan">╰╮░░░░░░░░░░░╭╯</span>',
-    '<span class="art-cyan"> ╰─╮░░░░░░░╭─╯</span>',
-    '<span class="art-cyan">   ╰─╮░░░╭─╯</span>',
-    '<span class="art-cyan">     ╰─</span><span class="art-amber">┬</span><span class="art-cyan">─╯</span>',
-    tail,
-  ].join('\\n');
+const applyOutroReveal = (outroSec) => {
+  for (let i = 0; i < outroItems.length; i += 1) {
+    const el = outroItems[i];
+    if (!el) continue;
+    const start = i * 0.07;
+    const local = easeOutCubic((outroSec - start) / 0.24);
+    const dy = (1 - local) * 12;
+    el.style.opacity = String(local);
+    el.style.transform = 'translateY(' + dy.toFixed(2) + 'px)';
+  }
 };
 
 const sceneStarts = [];
@@ -428,30 +715,31 @@ window.__totalFrames = cursorFrame + DATA.outroFrames;
 
 window.__renderFrame = (frameIndex) => {
   const half = DATA.xfadeFrames / 2;
+  const timeSec = frameIndex / DATA.fps;
 
-  // Check transitions between scenes or into Outro
   for (let i = 0; i < DATA.sceneDurations.length; i += 1) {
     const boundary = sceneStarts[i] + DATA.sceneDurations[i];
     if (frameIndex >= boundary - half && frameIndex <= boundary + half) {
       const alpha = easeOutCubic((frameIndex - (boundary - half)) / DATA.xfadeFrames);
       const outScene = DATA.scenes[i];
-      const outSnap = snapshotForProgress(outScene, 1);
-      renderSnapshotTo(termA, outSnap);
-      termA.style.opacity = '1';
+      renderSnapshotToCanvas(canvasA, snapshotForProgress(outScene, 1), timeSec);
+      canvasA.style.opacity = '1';
 
       if (i + 1 < DATA.scenes.length) {
         const inScene = DATA.scenes[i + 1];
-        renderSnapshotTo(termB, snapshotForProgress(inScene, 0));
-        termB.style.opacity = String(alpha);
+        renderSnapshotToCanvas(canvasB, snapshotForProgress(inScene, 0), timeSec);
+        canvasB.style.opacity = String(alpha);
         outroLayer.style.opacity = '0';
         const activeScene = alpha < 0.5 ? outScene : inScene;
         titlebarPill.style.opacity = '1';
         titlebarPill.textContent = activeScene.spec.badge + '  ·  v' + DATA.version;
       } else {
-        termB.style.opacity = '0';
+        canvasB.style.opacity = '0';
         outroLayer.style.opacity = String(alpha);
         titlebarPill.style.opacity = String(1 - alpha);
-        renderMascot(false);
+        renderMascotCanvas(false);
+        applyOutroReveal(alpha * 0.14);
+        copyBtn.style.transform = 'scale(1)';
         copyBtn.className = 'copy-btn';
         copyBtn.innerHTML = COPY_SVG;
       }
@@ -470,9 +758,9 @@ window.__renderFrame = (frameIndex) => {
     const scene = DATA.scenes[sceneIdx];
     const localFrame = frameIndex - sceneStarts[sceneIdx];
     const progress = localFrame / Math.max(1, DATA.sceneDurations[sceneIdx] - 1);
-    renderSnapshotTo(termA, snapshotForProgress(scene, Math.min(1, progress / 0.88)));
-    termA.style.opacity = '1';
-    termB.style.opacity = '0';
+    renderSnapshotToCanvas(canvasA, snapshotForProgress(scene, progress), timeSec);
+    canvasA.style.opacity = '1';
+    canvasB.style.opacity = '0';
     outroLayer.style.opacity = '0';
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = scene.spec.badge + '  ·  v' + DATA.version;
@@ -480,15 +768,24 @@ window.__renderFrame = (frameIndex) => {
   }
 
   const outroSec = (frameIndex - outroStart) / DATA.fps;
-  termA.style.opacity = '0';
-  termB.style.opacity = '0';
+  canvasA.style.opacity = '0';
+  canvasB.style.opacity = '0';
   outroLayer.style.opacity = '1';
   titlebarPill.style.opacity = '0';
-  renderMascot(Math.floor(outroSec / 0.35) % 2 === 1);
-  if (outroSec >= 1.5) {
+  renderMascotCanvas(Math.floor(outroSec / 0.35) % 2 === 1);
+  applyOutroReveal(0.14 + outroSec);
+
+  if (outroSec >= 1.38 && outroSec < 1.48) {
+    const press = Math.sin(((outroSec - 1.38) / 0.10) * Math.PI);
+    copyBtn.style.transform = 'scale(' + (1 - 0.10 * press).toFixed(3) + ')';
+    copyBtn.className = 'copy-btn';
+    copyBtn.innerHTML = COPY_SVG;
+  } else if (outroSec >= 1.48) {
+    copyBtn.style.transform = 'scale(1)';
     copyBtn.className = 'copy-btn copied';
     copyBtn.innerHTML = CHECK_SVG;
   } else {
+    copyBtn.style.transform = 'scale(1)';
     copyBtn.className = 'copy-btn';
     copyBtn.innerHTML = COPY_SVG;
   }
@@ -636,6 +933,12 @@ export const renderDemoArtifacts = async (
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (totalFrames === 0) throw new Error('compositor page failed to initialize __renderFrame');
+
+    await cdp.call('Runtime.evaluate', {
+      expression: 'document.fonts.ready.then(() => document.fonts.size)',
+      awaitPromise: true,
+      returnByValue: true,
+    });
 
     ffmpegChild = spawn(
       ffmpeg,

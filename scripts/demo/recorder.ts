@@ -9,15 +9,19 @@ import { createFakePrograms, fakeBrowserOf, removeFakePrograms } from '../../pac
 import { startFakeChatCompletions } from '../../packages/testkit/src/fake-chat-completions.ts';
 import type { FakeScriptedReply } from '../../packages/testkit/src/fake-chat-completions.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
-import type { DemoPlan, DemoSceneSpec } from './plan.ts';
+import type { DemoNavKey, DemoPlan, DemoSceneSpec } from './plan.ts';
 
-export const TERMINAL_COLS = 120;
+export const TERMINAL_COLS = 116;
 export const TERMINAL_ROWS = 34;
+export const TERMINAL_BG_HEX = '#1f1e2d';
+export const TERMINAL_BG_OSC11 = 'rgb:1f1f/1e1e/2d2d';
 
 const STARTUP_BOUND_MS = 30_000;
 const SCENE_BOUND_MS = 25_000;
-const TYPE_CHAR_DELAY_MS = 28;
-const DWELL_AFTER_OUTPUT_MS = 1_400;
+const TYPE_CHAR_DELAY_MS = 32;
+const DWELL_AFTER_OUTPUT_MS = 1_200;
+const SNAPSHOT_INTERVAL_MS = 33;
+const RESPONDER_TAIL_LIMIT = 256;
 
 export type CellSpan = {
   readonly text: string;
@@ -41,6 +45,8 @@ export type RecordedScene = {
   readonly startedAtMs: number;
   readonly commandTypedAtMs: number;
   readonly outputSettledAtMs: number;
+  readonly followUpStartAtMs?: number;
+  readonly followUpSettledAtMs?: number;
   readonly endedAtMs: number;
   readonly snapshots: readonly TerminalSnapshot[];
 };
@@ -49,6 +55,41 @@ export type DemoRecording = {
   readonly cols: number;
   readonly rows: number;
   readonly scenes: readonly RecordedScene[];
+};
+
+export const createTerminalQueryResponder = (): { feed: (chunk: string) => string } => {
+  let tail = '';
+  const queryMatchers: readonly { readonly re: RegExp; readonly reply: (match: RegExpExecArray) => string }[] = [
+    { re: /\u001b\]11;\?(?:\u001b\\|\u0007)/, reply: () => `\u001b]11;${TERMINAL_BG_OSC11}\u001b\\` },
+    { re: /\u001b\[\?u/, reply: () => '\u001b[?1u' },
+    { re: /\u001b\[\?(\d+)\$p/, reply: (match) => `\u001b[?${match[1] ?? '0'};2$y` },
+    { re: /\u001b\[c/, reply: () => '\u001b[?62;22c' },
+  ];
+
+  return {
+    feed(chunk: string): string {
+      if (chunk === '') return '';
+      tail += chunk;
+      const replies: string[] = [];
+      for (;;) {
+        let earliest: { index: number; length: number; response: string } | undefined;
+        for (const matcher of queryMatchers) {
+          const hit = matcher.re.exec(tail);
+          if (hit === null) continue;
+          if (earliest === undefined || hit.index < earliest.index) {
+            earliest = { index: hit.index, length: hit[0].length, response: matcher.reply(hit) };
+          }
+        }
+        if (earliest === undefined) break;
+        replies.push(earliest.response);
+        tail = `${tail.slice(0, earliest.index)}${tail.slice(earliest.index + earliest.length)}`;
+      }
+      if (tail.length > RESPONDER_TAIL_LIMIT) {
+        tail = tail.slice(-RESPONDER_TAIL_LIMIT);
+      }
+      return replies.join('');
+    },
+  };
 };
 
 const ANSI_16: readonly string[] = [
@@ -85,10 +126,9 @@ const color256ToCss = (index: number): string => {
   return `#${hex}${hex}${hex}`;
 };
 
-const cellColorCss = (mode: 'fg' | 'bg', colorMode: number, colorValue: number): string => {
-  if (colorMode === 0) return mode === 'fg' ? '' : '';
+const cellColorCss = (isRgb: boolean, colorValue: number): string => {
   if (colorValue < 0) return '';
-  if (colorMode === 0x02000000 || (colorValue > 255 && colorMode !== 0x01000000)) {
+  if (isRgb) {
     const r = (colorValue >> 16) & 0xff;
     const g = (colorValue >> 8) & 0xff;
     const b = colorValue & 0xff;
@@ -117,8 +157,8 @@ const snapshotTerminal = (terminal: xterm.Terminal, tMs: number): TerminalSnapsh
       const width = cell.getWidth();
       if (width === 0) continue;
       const chars = cell.getChars() || ' ';
-      const fg = cell.isFgDefault() ? '' : cellColorCss('fg', cell.getFgColorMode(), cell.getFgColor());
-      const bg = cell.isBgDefault() ? '' : cellColorCss('bg', cell.getBgColorMode(), cell.getBgColor());
+      const fg = cell.isFgDefault() ? '' : cellColorCss(cell.isFgRGB(), cell.getFgColor());
+      const bg = cell.isBgDefault() ? '' : cellColorCss(cell.isBgRGB(), cell.getBgColor());
       const bold = cell.isBold() !== 0;
       const dim = cell.isDim() !== 0;
       const italic = cell.isItalic() !== 0;
@@ -176,10 +216,13 @@ const plainScreenText = (terminal: xterm.Terminal): string => {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const demoTextReply = (text: string): FakeScriptedReply => ({
-  kind: 'stream',
-  chunks: [{ delta: { role: 'assistant', content: text } }, { delta: {}, finishReason: 'stop' }],
-});
+const demoStreamedReply = (text: string): FakeScriptedReply => {
+  const words = text.match(/\S+\s*/g) ?? [text];
+  return {
+    kind: 'stream',
+    chunks: [...words.map((word) => ({ delta: { role: 'assistant', content: word } })), { delta: {}, finishReason: 'stop' }],
+  };
+};
 
 const resolveRipgrep = (repoRoot: string): string | undefined => {
   const target = releaseTargetOf(process.platform, process.arch);
@@ -244,16 +287,22 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     socketPath: upstreamSocket,
     modelId: 'momonga-demo-model',
     contextWindow: 32_768,
+    latencyMs: 35,
     script: [
-      demoTextReply('src/app.ts exports verifiedHandler, trimming input cleanly inside the sandbox boundary.'),
-      demoTextReply('Ready.'),
+      demoStreamedReply('src/app.ts exports verifiedHandler, trimming input cleanly inside the sandbox boundary.'),
+      demoStreamedReply('Ready.'),
     ],
   });
 
   const ripgrepPath = resolveRipgrep(repoRoot);
+  if (ripgrepPath !== undefined) {
+    const rgLink = path.join(fakePrograms.bin, 'rg');
+    if (!fs.existsSync(rgLink)) fs.symlinkSync(ripgrepPath, rgLink);
+  }
   const settings = {
     models: {
       start: 'demo/momonga-demo-model',
+      effort: 'medium',
       connections: [
         {
           adapter: 'chat-completions',
@@ -262,14 +311,17 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
           models: [
             {
               id: 'momonga-demo-model',
-              capabilities: { contextWindow: 32_768, maxOutputTokens: 2_048 },
+              capabilities: {
+                contextWindow: 32_768,
+                maxOutputTokens: 2_048,
+                reasoning: { control: 'reasoning_effort', lowest: 'low' },
+              },
             },
           ],
         },
       ],
     },
     sandbox: process.platform === 'darwin' ? 'seatbelt' : 'none',
-    ...(ripgrepPath === undefined ? {} : { tools: { ripgrep: ripgrepPath } }),
   };
   fs.writeFileSync(path.join(momongaDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
 
@@ -279,10 +331,13 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     HOME: homeDir,
     TMPDIR: root,
     LANG: 'en_US.UTF-8',
+    COLORTERM: 'truecolor',
     TERM: 'xterm-256color',
+    TERM_PROGRAM: 'ghostty',
   };
 
   let ptyChild: ReturnType<typeof spawn> | undefined;
+  let sampleTimer: ReturnType<typeof setInterval> | undefined;
   const terminal = new xterm.Terminal({
     cols: TERMINAL_COLS,
     rows: TERMINAL_ROWS,
@@ -317,6 +372,7 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     let sceneOriginMs = Date.now();
     let renderChain = Promise.resolve();
     let ptyStderr = '';
+    const responder = createTerminalQueryResponder();
 
     const captureNow = async (): Promise<void> => {
       await renderChain;
@@ -330,6 +386,10 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     });
 
     ptyChild.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      const reply = responder.feed(chunk);
+      if (reply !== '' && ptyChild?.stdin?.writable) {
+        ptyChild.stdin.write(reply);
+      }
       renderChain = renderChain.then(
         () =>
           new Promise<void>((resolve) => {
@@ -380,16 +440,22 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       STARTUP_BOUND_MS,
       'MomongaCode desktop startup banner',
     );
-    await sleep(300);
+    await sleep(400);
+    await renderChain;
+    if (plainScreenText(terminal).includes('/login connects it')) {
+      ptyChild.stdin?.write('\u001b');
+      await waitForScreen((text) => !text.includes('/login connects it'), 4_000, 'dismiss ChatGPT invite line').catch(() => undefined);
+      await sleep(250);
+    }
 
-    const sendNavKey = async (nav: 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'ctrlX_s'): Promise<void> => {
+    const sendNavKey = async (nav: DemoNavKey): Promise<void> => {
       if (nav === 'ctrlX_s') {
         ptyChild?.stdin?.write('\u0018');
         await sleep(120);
         ptyChild?.stdin?.write('s');
         return;
       }
-      const navBytes: Record<'up' | 'down' | 'left' | 'right' | 'enter' | 'escape', string> = {
+      const navBytes: Record<Exclude<DemoNavKey, 'ctrlX_s'>, string> = {
         up: '\u001b[A',
         down: '\u001b[B',
         right: '\u001b[C',
@@ -406,73 +472,103 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       sceneOriginMs = Date.now();
       activeSnapshots = [];
       await captureNow();
+      sampleTimer = setInterval(() => {
+        if (activeSnapshots !== undefined) {
+          activeSnapshots.push(snapshotTerminal(terminal, Date.now() - sceneOriginMs));
+        }
+      }, SNAPSHOT_INTERVAL_MS);
 
-      if (spec.preHoldMs !== undefined && spec.preHoldMs > 0) {
-        await sleep(spec.preHoldMs);
-        await captureNow();
-      }
-
-      let commandTypedAtMs: number;
-      if (spec.keySequence !== undefined && spec.keySequence.length > 0) {
-        for (const nav of spec.keySequence) {
-          await sendNavKey(nav);
-          await sleep(350);
+      try {
+        if (spec.preHoldMs !== undefined && spec.preHoldMs > 0) {
+          await sleep(spec.preHoldMs);
           await captureNow();
         }
-        commandTypedAtMs = Date.now() - sceneOriginMs;
-      } else {
-        await typeCommand(spec.command ?? '');
-        commandTypedAtMs = Date.now() - sceneOriginMs;
-        ptyChild.stdin?.write('\r');
-      }
 
-      await waitForScreen((text) => text.includes(spec.waitFor), SCENE_BOUND_MS, `scene ${spec.id} output (${spec.waitFor})`);
-      let outputSettledAtMs = Date.now() - sceneOriginMs;
-      await sleep(DWELL_AFTER_OUTPUT_MS);
-      await captureNow();
-
-      if (spec.pressKeysAfter !== undefined) {
-        for (const nav of spec.pressKeysAfter) {
-          await sendNavKey(nav);
-          await sleep(280);
-          await captureNow();
+        let commandTypedAtMs: number;
+        if (spec.keySequence !== undefined && spec.keySequence.length > 0) {
+          for (const nav of spec.keySequence) {
+            await sendNavKey(nav);
+            await sleep(350);
+            await captureNow();
+          }
+          commandTypedAtMs = Date.now() - sceneOriginMs;
+        } else {
+          await typeCommand(spec.command ?? '');
+          commandTypedAtMs = Date.now() - sceneOriginMs;
+          ptyChild.stdin?.write('\r');
         }
-        await sleep(600);
-        await captureNow();
-      }
 
-      if (spec.closeKey === 'escape') {
-        ptyChild.stdin?.write('\u001b');
-        await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.waitFor), 8_000, `close ${spec.id}`);
-        await sleep(250);
-        await captureNow();
-      }
-
-      if (spec.followUp !== undefined) {
-        await typeCommand(spec.followUp.command);
-        ptyChild.stdin?.write('\r');
-        await waitForScreen((text) => text.includes(spec.followUp!.waitFor), SCENE_BOUND_MS, `scene ${spec.id} followUp (${spec.followUp.waitFor})`);
-        outputSettledAtMs = Date.now() - sceneOriginMs;
+        await waitForScreen((text) => text.includes(spec.waitFor), SCENE_BOUND_MS, `scene ${spec.id} output (${spec.waitFor})`);
+        let outputSettledAtMs = Date.now() - sceneOriginMs;
         await sleep(DWELL_AFTER_OUTPUT_MS);
         await captureNow();
-        if (spec.followUp.closeKey === 'escape') {
+
+        if (spec.pressKeysAfter !== undefined) {
+          for (const nav of spec.pressKeysAfter) {
+            await sendNavKey(nav);
+            await sleep(280);
+            await captureNow();
+          }
+          await sleep(600);
+          await captureNow();
+        }
+
+        if (spec.closeKey === 'escape') {
           ptyChild.stdin?.write('\u001b');
-          await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.followUp!.waitFor), 8_000, `close ${spec.followUp.waitFor}`);
+          await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.waitFor), 8_000, `close ${spec.id}`);
           await sleep(250);
           await captureNow();
         }
-      }
 
-      const endedAtMs = Date.now() - sceneOriginMs;
-      recordedScenes.push({
-        spec,
-        startedAtMs: 0,
-        commandTypedAtMs,
-        outputSettledAtMs,
-        endedAtMs,
-        snapshots: activeSnapshots,
-      });
-      activeSnapshots = undefined;
+        let followUpStartAtMs: number | undefined;
+        let followUpSettledAtMs: number | undefined;
+        if (spec.followUp !== undefined) {
+          followUpStartAtMs = Date.now() - sceneOriginMs;
+          await typeCommand(spec.followUp.command);
+          ptyChild.stdin?.write('\r');
+          await waitForScreen((text) => text.includes(spec.followUp!.waitFor), SCENE_BOUND_MS, `scene ${spec.id} followUp (${spec.followUp.waitFor})`);
+          followUpSettledAtMs = Date.now() - sceneOriginMs;
+          outputSettledAtMs = followUpSettledAtMs;
+          if (spec.followUp.pressKeysAfter !== undefined && spec.followUp.pressKeysAfter.length > 0) {
+            await sleep(700);
+            await captureNow();
+            for (const nav of spec.followUp.pressKeysAfter) {
+              await sendNavKey(nav);
+              await sleep(550);
+              await captureNow();
+            }
+            await sleep(700);
+            await captureNow();
+          } else {
+            await sleep(DWELL_AFTER_OUTPUT_MS);
+            await captureNow();
+          }
+          if (spec.followUp.closeKey === 'escape') {
+            ptyChild.stdin?.write('\u001b');
+            await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.followUp!.waitFor), 8_000, `close ${spec.followUp.waitFor}`);
+            await sleep(250);
+            await captureNow();
+          }
+        }
+
+        const endedAtMs = Date.now() - sceneOriginMs;
+        recordedScenes.push({
+          spec,
+          startedAtMs: 0,
+          commandTypedAtMs,
+          outputSettledAtMs,
+          ...(followUpStartAtMs === undefined ? {} : { followUpStartAtMs }),
+          ...(followUpSettledAtMs === undefined ? {} : { followUpSettledAtMs }),
+          endedAtMs,
+          snapshots: activeSnapshots,
+        });
+      } finally {
+        if (sampleTimer !== undefined) {
+          clearInterval(sampleTimer);
+          sampleTimer = undefined;
+        }
+        activeSnapshots = undefined;
+      }
     }
 
     // Clean exit
@@ -487,6 +583,10 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       scenes: recordedScenes,
     };
   } finally {
+    if (sampleTimer !== undefined) {
+      clearInterval(sampleTimer);
+      sampleTimer = undefined;
+    }
     if (ptyChild !== undefined && ptyChild.exitCode === null && ptyChild.signalCode === null) {
       ptyChild.kill('SIGKILL');
     }

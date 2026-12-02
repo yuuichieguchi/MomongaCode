@@ -12,6 +12,7 @@ import {
   parseDemoVideoArgs,
 } from './demo/plan.ts';
 import { buildCompositorHtml, RendererToolError } from './demo/renderer.ts';
+import { createTerminalQueryResponder } from './demo/recorder.ts';
 import { EXIT_DEMO_MISSING_BUILD, EXIT_DEMO_OK, EXIT_DEMO_USAGE_OR_TOOL, runDemoVideo } from './demo-video.ts';
 import type { DemoVideoDeps } from './demo-video.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
@@ -134,13 +135,21 @@ describe('demo-video planning and validation', () => {
     }
   });
 
+  it('responds to terminal OSC 11, Kitty, DECRQM, and DA1 queries including split chunks', () => {
+    const responder = createTerminalQueryResponder();
+    expect(responder.feed('\u001b[?u')).toBe('\u001b[?1u');
+    expect(responder.feed('\u001b[?2026$p')).toBe('\u001b[?2026;2$y');
+    expect(responder.feed('\u001b]11;?')).toBe('');
+    expect(responder.feed('\u001b\\\u001b[c')).toBe('\u001b]11;rgb:1f1f/1e1e/2d2d\u001b\\\u001b[?62;22c');
+  });
+
   it('renders deterministic compositor HTML containing version badge, highlights, and styled spans', async () => {
     const root = createTempRoot();
     try {
       seedRepo(root, '0.6.0');
       const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.6.0', '--highlights', 'Highlight One|Highlight Two']));
       const html = buildCompositorHtml(plan, {
-        cols: 120,
+        cols: 116,
         rows: 34,
         scenes: [
           {
@@ -161,6 +170,8 @@ describe('demo-video planning and validation', () => {
       });
       expect(html).toContain('v0.6.0');
       expect(html).toContain('#06090f');
+      expect(html).toContain('#1f1e2d');
+      expect(html).toContain('canvas-a');
       expect(html).toContain('Highlight One  ·  Highlight Two');
       expect(html).toContain('window.__renderFrame');
       expect(html).toContain('copy-btn');
