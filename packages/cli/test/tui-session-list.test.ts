@@ -49,7 +49,7 @@ describe('the sessions /resume lists (cli-tui-23)', () => {
   it('reads the sessions of a batch together and never more than the bound at once', async () => {
     const sessions = stored(SESSION_READS_AT_ONCE + 2);
     const { reads, started, startedAtLeast, mostAtOnce, release } = gatedReads(sessions);
-    const listing = listedSessions(reads, CWD, undefined, new AbortController().signal);
+    const listing = listedSessions(reads, CWD, new AbortController().signal);
     await startedAtLeast(SESSION_READS_AT_ONCE);
     expect(started).toHaveLength(SESSION_READS_AT_ONCE);
     for (const id of started.slice()) release(id);
@@ -61,12 +61,13 @@ describe('the sessions /resume lists (cli-tui-23)', () => {
     expect(listed.map((session) => session.id)).toEqual(sessions.map((session) => session.id).reverse());
   });
 
-  it('gives each session its first prompt and the count of its own runs, newest first, without the open session and the ones with no run', async () => {
+  it('gives each session its first prompt and the count of its own runs, newest first, the open one included, without the ones with no run', async () => {
     const sessions = [...stored(3), { ...SESSION, id: 'empty', cwd: CWD, createdAt: 500, latestRunId: null }];
     const { reads, release } = gatedReads(sessions);
     for (const session of sessions) release(session.id);
-    expect(await listedSessions(reads, CWD, 's1', new AbortController().signal)).toEqual([
+    expect(await listedSessions(reads, CWD, new AbortController().signal)).toEqual([
       { id: 's2', createdAt: 102, runs: 2, firstPrompt: 'prompt of first-s2' },
+      { id: 's1', createdAt: 101, runs: 2, firstPrompt: 'prompt of first-s1' },
       { id: 's0', createdAt: 100, runs: 2, firstPrompt: 'prompt of first-s0' },
     ]);
   });
@@ -82,7 +83,7 @@ describe('the title of a listed session (real-use-24)', () => {
         yield frame({ type: 'user.message', text: prompts[runId] ?? '' });
       },
     };
-    const [listed] = await listedSessions(reads, CWD, undefined, new AbortController().signal);
+    const [listed] = await listedSessions(reads, CWD, new AbortController().signal);
     expect(listed?.firstPrompt).toBe('remember the codeword banana');
   });
 });

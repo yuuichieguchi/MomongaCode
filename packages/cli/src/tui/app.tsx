@@ -69,8 +69,8 @@ import type { ServerModelAvailability } from '../commands/models.ts';
 import { CardText, ChipsRow, InfoRow, PLAIN_MARK, ghostCells, infoControlAt, infoLayout, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, prefixWidthOf, textColumns } from './screen/input-box.tsx';
 import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
-import { SidebarView, sidebarHitAt, sidebarRowsOf, sidebarTargetRows } from './screen/sidebar.tsx';
-import type { SidebarRow, SidebarTarget } from './screen/sidebar.tsx';
+import { SidebarView, openSessionIndexOf, resolvedSidebarFocus, sameSidebarTarget, sidebarHitAt, sidebarRowsOf, sidebarSectionAt, sidebarSectionsOf, sidebarShownItemsOf, sidebarTargetsOf, sidebarTopShowing, sidebarWheelTopOf } from './screen/sidebar.tsx';
+import type { SidebarFacts, SidebarRow, SidebarScroll, SidebarSectionName, SidebarTarget, SidebarTargetEntry } from './screen/sidebar.tsx';
 import type { SessionSummary } from './session-list.ts';
 import { cutToWidth, displayWidth } from './screen/wrap.ts';
 import { Card, cardInnerWidth } from './screen/card.tsx';
@@ -374,8 +374,11 @@ export function App(props: AppProps) {
   const infoPress = useRef<{ control: InfoControl; row: number; col: number } | undefined>(undefined);
   const homePress = useRef<{ card: number; row: number; col: number } | undefined>(undefined);
   const sidebarPress = useRef<{ row: number; col: number } | undefined>(undefined);
-  const [sidebarFocusRow, setSidebarFocusRow] = useState<number | undefined>(undefined);
-  const sidebarFocusRef = useRef<number | undefined>(undefined);
+  const [sidebarFocus, setSidebarFocus] = useState<SidebarTargetEntry | undefined>(undefined);
+  const sidebarFocusRef = useRef<SidebarTargetEntry | undefined>(undefined);
+  const [sidebarScroll, setSidebarScrollState] = useState<SidebarScroll>({ sessions: 0, agents: 0 });
+  const sidebarScrollRef = useRef<SidebarScroll>({ sessions: 0, agents: 0 });
+  const sidebarRevealRef = useRef<{ readonly afterSeq: number } | undefined>(undefined);
   const [sidebarHoveredRow, setSidebarHoveredRow] = useState<number | undefined>(undefined);
   const [dropUp, setDropUpState] = useState<DropUpState | undefined>(undefined);
   const dropUpRef = useRef<DropUpState | undefined>(undefined);
@@ -502,7 +505,7 @@ export function App(props: AppProps) {
   const switchingRef = useRef(false);
   const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
-  const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
+  const openedSession = useRef<{ id: string; hasRun: boolean; createdAt: number } | undefined>(undefined);
   const initialPromptSent = useRef(false);
   const exitDecided = useRef<Promise<void> | undefined>(undefined);
   const runIdRef = useRef<string | undefined>(undefined);
@@ -965,17 +968,20 @@ export function App(props: AppProps) {
     const seq = sessionsReadSeq.current;
     void backend.sessions().then(
       (listed) => {
-        if (seq === sessionsReadSeq.current && !unmounted.current) setSidebarSessions(listed);
+        if (seq !== sessionsReadSeq.current || unmounted.current) return;
+        setSidebarSessions(listed);
+        revealOpenSession(listed, seq);
       },
       () => undefined,
     );
   };
 
   const showSession = async (session: SessionView): Promise<void> => {
-    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null };
+    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
+    sidebarRevealRef.current = { afterSeq: sessionsReadSeq.current };
     setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId, cwd: session.cwd }));
     setModeState(session.permissionMode);
     sessionModelRef.current = session.model;
@@ -1643,7 +1649,7 @@ export function App(props: AppProps) {
     readBranchWhenTrusted();
   };
 
-  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow };
+  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow, current: () => openedSession.current?.id };
 
   const restoreInput = (input: HandoverInput): void => {
     replaceEditor({ ...editorRef.current, text: input.text, cursor: input.cursor, historyIndex: input.historyIndex ?? undefined, draft: input.draft ?? '', draftPastes: input.draftPastes ?? [], pastes: input.pastes ?? [], pasteCount: input.pasteCount ?? 0, shell: input.shell ?? false, draftShell: input.draftShell ?? false });
@@ -2392,9 +2398,32 @@ export function App(props: AppProps) {
     setListFocus(target);
   };
 
-  const focusSidebar = (row: number | undefined): void => {
-    sidebarFocusRef.current = row;
-    setSidebarFocusRow(row);
+  const focusSidebar = (entry: SidebarTargetEntry | undefined): void => {
+    sidebarFocusRef.current = entry;
+    setSidebarFocus(entry);
+  };
+
+  const sidebarFactsNow = (): SidebarFacts => ({ ...sidebarFactsRef.current, scroll: sidebarScrollRef.current });
+
+  const scrollSidebar = (section: SidebarSectionName, top: number): void => {
+    if (section === 'sessions') sidebarRevealRef.current = undefined;
+    if (sidebarScrollRef.current[section] === top) return;
+    const next = { ...sidebarScrollRef.current, [section]: top };
+    sidebarScrollRef.current = next;
+    setSidebarScrollState(next);
+  };
+
+  const revealOpenSession = (listed: readonly SessionSummary[], seq: number): void => {
+    const reveal = sidebarRevealRef.current;
+    const opened = openedSession.current;
+    if (reveal === undefined || seq < reveal.afterSeq || opened === undefined) return;
+    sidebarRevealRef.current = undefined;
+    const facts: SidebarFacts = { ...sidebarFactsNow(), sessions: listed, currentSessionId: opened.id, currentCreatedAt: opened.createdAt };
+    const top = sidebarTopShowing(facts, 'sessions', openSessionIndexOf(listed, opened.id, opened.createdAt));
+    if (top === sidebarScrollRef.current.sessions) return;
+    const next = { ...sidebarScrollRef.current, sessions: top };
+    sidebarScrollRef.current = next;
+    setSidebarScrollState(next);
   };
 
   const focusHomeCard = (index: number | undefined): void => {
@@ -2403,6 +2432,22 @@ export function App(props: AppProps) {
   };
 
   const sidebarLinesRef = useRef<readonly SidebarRow[]>([]);
+  const sidebarFactsRef = useRef<SidebarFacts>({
+    width: 0,
+    rows: 0,
+    folder: '',
+    currentSessionId: undefined,
+    currentCreatedAt: undefined,
+    currentTitle: undefined,
+    currentLive: false,
+    currentHasRuns: false,
+    sessions: [],
+    subagents: [],
+    shownAgentId: undefined,
+    modelLabel: '',
+    filled: false,
+    scroll: { sessions: 0, agents: 0 },
+  });
   const sidebarShownRef = useRef(false);
   const homeShownRef = useRef(false);
   const homeFolderRef = useRef(path.basename(backend.cwd));
@@ -2418,6 +2463,13 @@ export function App(props: AppProps) {
 
   const activateSidebarTarget = (target: SidebarTarget): void => {
     focusSidebar(undefined);
+    if (target.kind === 'more') {
+      const facts = sidebarFactsNow();
+      const shown = sidebarShownItemsOf(facts, target.section);
+      const page = shown.end - shown.start;
+      scrollSidebar(target.section, sidebarWheelTopOf(facts, target.section, target.direction === 'up' ? -page : page));
+      return;
+    }
     if (target.kind === 'action') {
       switch (target.action) {
         case 'new':
@@ -2447,15 +2499,23 @@ export function App(props: AppProps) {
   };
 
   const onSidebarKey = (event: KeyEvent, pressed: KeyTable): void => {
-    const rowsNow = sidebarLinesRef.current;
-    const targets = sidebarTargetRows(rowsNow);
-    const currentRow = sidebarFocusRef.current;
-    const pos = currentRow === undefined ? -1 : targets.indexOf(currentRow);
+    const facts = sidebarFactsNow();
+    const targets = sidebarTargetsOf(facts);
+    const current = resolvedSidebarFocus(targets, sidebarFocusRef.current);
+    if (current !== undefined) focusSidebar(current);
+    const pos = current === undefined ? -1 : targets.indexOf(current);
     const sidebarAction = pressed.actionOf(SIDEBAR_CONTEXTS, event);
-    const rowTarget = currentRow === undefined ? undefined : rowsNow[currentRow]?.target;
-    if (sidebarAction === 'sidebar.up' && targets.length > 0) focusSidebar(targets[pos <= 0 ? 0 : pos - 1]);
-    else if (sidebarAction === 'sidebar.down' && targets.length > 0) focusSidebar(targets[pos < 0 ? 0 : Math.min(pos + 1, targets.length - 1)]);
-    else if (sidebarAction === 'sidebar.open' && rowTarget !== undefined) activateSidebarTarget(rowTarget);
+    const focusEntry = (index: number): void => {
+      const entry = targets[index];
+      if (entry === undefined) return;
+      focusSidebar(entry);
+      if (entry.section === 'fixed') return;
+      const top = sidebarTopShowing(facts, entry.section, entry.index);
+      if (top !== sidebarSectionsOf(facts)[entry.section].top) scrollSidebar(entry.section, top);
+    };
+    if (sidebarAction === 'sidebar.up') focusEntry(pos <= 0 ? 0 : pos - 1);
+    else if (sidebarAction === 'sidebar.down') focusEntry(pos < 0 ? 0 : Math.min(pos + 1, targets.length - 1));
+    else if (sidebarAction === 'sidebar.open' && current !== undefined) activateSidebarTarget(current.target);
     else if (sidebarAction === 'sidebar.close') focusSidebar(undefined);
     else {
       const editorAction = pressed.actionOf(EDITOR_CONTEXTS, event);
@@ -2499,8 +2559,8 @@ export function App(props: AppProps) {
     }
     if (action === 'sidebar.focus') {
       if (sidebarShownRef.current) {
-        const targets = sidebarTargetRows(sidebarLinesRef.current);
-        if (targets.length > 0) focusSidebar(targets[0]);
+        const first = sidebarTargetsOf(sidebarFactsNow())[0];
+        if (first !== undefined) focusSidebar(first);
       }
       return;
     }
@@ -3216,23 +3276,40 @@ export function App(props: AppProps) {
     }
     return shown;
   })();
-  const sidebarLines = sidebarShown
-    ? sidebarRowsOf({
-        width: place.sidebarWidth,
-        rows,
-        folder: homeFolder,
-        currentSessionId: openedSession.current?.id,
-        currentTitle: sessionTitle,
-        currentLive: busy,
-        currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
-        sessions: sidebarSessions,
-        subagents: transcript.subagents,
-        shownAgentId: shownAgent?.runId,
-        modelLabel: sidebarModelLabel,
-        filled,
-      })
-    : [];
+  const sidebarFacts: SidebarFacts = {
+    width: place.sidebarWidth,
+    rows,
+    folder: homeFolder,
+    currentSessionId: openedSession.current?.id,
+    currentCreatedAt: openedSession.current?.createdAt,
+    currentTitle: sessionTitle,
+    currentLive: busy,
+    currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
+    sessions: sidebarSessions,
+    subagents: transcript.subagents,
+    shownAgentId: shownAgent?.runId,
+    modelLabel: sidebarModelLabel,
+    filled,
+    scroll: sidebarScroll,
+  };
+  sidebarFactsRef.current = sidebarFacts;
+  const sidebarLines = sidebarShown ? sidebarRowsOf(sidebarFacts) : [];
   sidebarLinesRef.current = sidebarLines;
+  const sidebarFocusedRow = (() => {
+    const focused = resolvedSidebarFocus(sidebarTargetsOf(sidebarFacts), sidebarFocus);
+    if (focused === undefined) return undefined;
+    const row = sidebarLines.findIndex((line) => line.target !== undefined && sameSidebarTarget(line.target, focused.target));
+    return row === -1 ? undefined : row;
+  })();
+  useEffect(() => {
+    const stored = sidebarFocusRef.current;
+    if (stored === undefined) return;
+    const found = resolvedSidebarFocus(sidebarTargetsOf(sidebarFactsRef.current), stored);
+    if (found === undefined) return;
+    if (sameSidebarTarget(found.target, stored.target) && found.section === stored.section && found.index === stored.index) return;
+    sidebarFocusRef.current = found;
+    setSidebarFocus(found);
+  });
   const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
   const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
   const dropUpAnchor = dropUpShown === undefined || infoAnchorLayout === undefined ? undefined : dropUpShown.kind === 'effort' ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to) : infoAnchorLayout.model?.to;
@@ -3370,6 +3447,14 @@ export function App(props: AppProps) {
   };
   const onSidebarPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (!fullscreen || switching || toolView.shown || inspector.shown || settingsShown) return false;
+    if (event.type === 'mouse' && (event.button === 'wheel-up' || event.button === 'wheel-down')) {
+      if (!sidebarShownRef.current || event.col > placeNow().sidebarWidth) return false;
+      const facts = sidebarFactsNow();
+      const section = sidebarSectionAt(facts, event.row - 1);
+      if (section === undefined) return false;
+      scrollSidebar(section, sidebarWheelTopOf(facts, section, event.button === 'wheel-up' ? -WHEEL_ROWS : WHEEL_ROWS));
+      return true;
+    }
     if (event.type !== 'mouse' || event.button !== 'left') return false;
     const pressed = sidebarPress.current;
     if (event.kind === 'press') {
@@ -3632,7 +3717,7 @@ export function App(props: AppProps) {
         panelFollows={followRows}
         settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
         regions={{
-          sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusRow} hoveredRow={sidebarHoveredRow} /> : undefined,
+          sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusedRow} hoveredRow={sidebarHoveredRow} /> : undefined,
           header:
             headerText !== undefined ? (
               <Text bold wrap="truncate">
