@@ -101,23 +101,29 @@ describe('infoLayout model/effort spans and drop-up placement', () => {
       { id: 'medium', label: 'medium', active: true },
       { id: 'high', label: 'high', active: false },
     ];
-    const placement = dropUpPlacement(items, 80, 68, 8);
+    const placement = dropUpPlacement(items, 80, 68, 30, 8);
     expect(placement.colTo).toBe(68);
     expect(placement.framed).toBe(true);
     expect(placement.totalRows).toBe(5);
-    expect(dropUpHitAt(items, 0, placement, 0, placement.colFrom)).toBe('frame');
-    expect(dropUpHitAt(items, 0, placement, 1, placement.colFrom - 1)).toBe('outside');
-    expect(dropUpHitAt(items, 0, placement, 1, placement.colTo)).toBe('outside');
-    expect(dropUpHitAt(items, 0, placement, 2, placement.colFrom + 2)).toEqual({ kind: 'item', index: 1 });
+    expect(placement.rowFrom).toBe(25);
+    expect(placement.rowTo).toBe(29);
+    expect(dropUpHitAt(items, 0, placement, 25, placement.colFrom)).toBe('frame');
+    expect(dropUpHitAt(items, 0, placement, 29, placement.colFrom)).toBe('frame');
+    expect(dropUpHitAt(items, 0, placement, 26, placement.colFrom - 1)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 26, placement.colTo)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 30, placement.colFrom + 2)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 27, placement.colFrom + 2)).toEqual({ kind: 'item', index: 1 });
   });
 
   it('supports scrolling when items exceed visibleRows', () => {
     const items: DropUpItem[] = Array.from({ length: 8 }, (_, idx) => ({ id: `m${idx}`, label: `model-${idx}`, active: idx === 0 }));
-    const placement = dropUpPlacement(items, 80, 68, 6);
+    const placement = dropUpPlacement(items, 80, 68, 30, 6);
     expect(placement.visibleRows).toBe(4);
-    expect(dropUpHitAt(items, 0, placement, 4, placement.colFrom + 2)).toBe('more-down');
-    expect(dropUpHitAt(items, 2, placement, 1, placement.colFrom + 2)).toBe('more-up');
-    expect(dropUpHitAt(items, 2, placement, 2, placement.colFrom + 2)).toEqual({ kind: 'item', index: 2 });
+    expect(placement.rowFrom).toBe(24);
+    expect(placement.rowTo).toBe(29);
+    expect(dropUpHitAt(items, 0, placement, 28, placement.colFrom + 2)).toBe('more-down');
+    expect(dropUpHitAt(items, 2, placement, 25, placement.colFrom + 2)).toBe('more-up');
+    expect(dropUpHitAt(items, 2, placement, 26, placement.colFrom + 2)).toEqual({ kind: 'item', index: 2 });
   });
 });
 
@@ -137,6 +143,9 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
+      const askRowBefore = hitCoords(app, 'Ask anything').row;
+      const chipsRowBefore = hitCoords(app, '▭ project').row;
+      const infoRowBefore = hitCoords(app, 'alpha  medium').row;
 
       const modelHit = hitCoords(app, 'alpha  medium', 1);
       terminal.emit(mouse('move', modelHit.row, modelHit.col, 'none'));
@@ -147,6 +156,12 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       const infoRowIndex = openedLines.findIndex((line) => line.includes('alpha  medium'));
       expect(dropItemRow).toBeGreaterThanOrEqual(0);
       expect(dropItemRow).toBeLessThan(infoRowIndex);
+      expect(hitCoords(app, 'Ask anything').row).toBe(askRowBefore);
+      expect(hitCoords(app, '▭ project').row).toBe(chipsRowBefore);
+      expect(hitCoords(app, 'alpha  medium').row).toBe(infoRowBefore);
+      const rowDirectlyAboveInfo = plainScreenLines(app)[infoRowBefore - 2] ?? '';
+      expect(rowDirectlyAboveInfo).toContain('╰');
+      expect(rowDirectlyAboveInfo).toContain('╯');
 
       const betaHit = hitCoords(app, 'beta', 2);
       click(terminal, betaHit.row, betaHit.col);

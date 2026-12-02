@@ -81,7 +81,7 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { allocate, drawnTranscriptRows, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
@@ -112,7 +112,7 @@ import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
 import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
 import { extractSelection } from './screen/selection.ts';
-import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS } from './screen/constants.ts';
+import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS, WHEEL_ROWS } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
 
 const READING_CLIPBOARD = 'reading the clipboard';
@@ -1116,7 +1116,7 @@ export function App(props: AppProps) {
   };
 
   const dropUpVisibleCap = (): number => {
-    const cap = menuRowsCap(terminal.state().size.rows);
+    const cap = Math.max(menuRowsCap(terminal.state().size.rows), 7);
     return Math.max(1, cap >= 3 ? cap - 2 : cap);
   };
 
@@ -2973,11 +2973,7 @@ export function App(props: AppProps) {
     const name = shownModel(sessionModel);
     return shown?.kind === 'sent' ? { name, effort: effortLine(shown, 'short') } : { name };
   };
-  const dropUpShown = fullscreen && inputShown && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
-  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
-  const dropUpAnchor = dropUpShown === undefined || infoAnchorLayout === undefined ? undefined : dropUpShown.kind === 'effort' ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to) : infoAnchorLayout.model?.to;
-  const dropUpPlacementNow = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, menuRowsCap(rows));
-  const completionOpen = slashMenu.open || atMenu.open || dropUpPlacementNow !== undefined;
+  const completionOpen = slashMenu.open || atMenu.open;
   const menuShown = inputShown && completionOpen;
   const shownAttachments = heldAttachments(attachments, editor.pastes);
   const waitingLines = inputShown ? waitingRows(waitingMessages, cardInnerWidth(columns)) : [];
@@ -3037,7 +3033,7 @@ export function App(props: AppProps) {
     waiting: waiting === undefined || a11y.screenReader ? 0 : 1,
     inputRows: inputRowsOf(editor, columns, cardPrefixWidth),
     invitation: invitationText.length,
-    menu: !menuShown ? 0 : atMenu.open ? atMenu.rows : slashMenu.open ? slashMenu.rows : (dropUpPlacementNow?.totalRows ?? 0),
+    menu: !menuShown ? 0 : atMenu.open ? atMenu.rows : slashMenu.rows,
     subagents: sidebarShown ? 0 : agentListRequest({ ...listBase, focus: listFocus === undefined ? undefined : 0 }),
     footerSecond: (!fullscreen || planRowFits(planRow, footerWidth) ? (planRow === undefined ? 0 : 1) : 0) + (busyHintRow === undefined ? 0 : 1),
     suggestionHint: ghost === undefined ? 0 : 1,
@@ -3190,7 +3186,12 @@ export function App(props: AppProps) {
       })
     : [];
   sidebarLinesRef.current = sidebarLines;
-  const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, regionAllocation.menu);
+  const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
+  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
+  const dropUpAnchor = dropUpShown === undefined || infoAnchorLayout === undefined ? undefined : dropUpShown.kind === 'effort' ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to) : infoAnchorLayout.model?.to;
+  const dropUpAnchorRow = infoRowOf(regionAllocation);
+  const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(rows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
+  const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows);
   usePromptPointer({
     terminal: columnTerminal,
     active: fullscreen && !switching,
@@ -3201,45 +3202,16 @@ export function App(props: AppProps) {
       if (screenNow() === drawnScreen.current) prompts.press(panelFacts, row, col);
     },
     panelWheel: (wheelRows) => prompts.wheel(panelFacts, wheelRows),
-    menuPress: (row, col) => {
+    menuPress: (row) => {
       if (atMenu.open) {
         const atAct = atMenu.press(editorRef.current, row);
         if (atAct !== undefined) applyAtAct(atAct);
         return;
       }
-      if (slashMenu.open) {
-        const act = slashMenu.press(row, allocation.menu);
-        if (act?.kind === 'complete') placeMenuText(act.text);
-        return;
-      }
-      const activeDropUp = dropUpRef.current;
-      if (activeDropUp === undefined || dropUpRenderedPlacement === undefined) return;
-      const hit = dropUpHitAt(activeDropUp.items, activeDropUp.top, dropUpRenderedPlacement, row, col);
-      if (hit === 'outside') {
-        setDropUp(undefined);
-        return;
-      }
-      if (hit === 'frame') return;
-      if (hit === 'more-up' || hit === 'more-down') {
-        const maxTop = Math.max(0, activeDropUp.items.length - Math.max(1, dropUpRenderedPlacement.visibleRows - 1));
-        const delta = hit === 'more-up' ? -1 : 1;
-        const nextTop = Math.max(0, Math.min(activeDropUp.top + delta, maxTop));
-        if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
-        return;
-      }
-      const item = activeDropUp.items[hit.index];
-      if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
+      const act = slashMenu.press(row, allocation.menu);
+      if (act?.kind === 'complete') placeMenuText(act.text);
     },
-    menuWheel: (wheelRows) => {
-      const activeDropUp = dropUpRef.current;
-      if (activeDropUp !== undefined && dropUpRenderedPlacement !== undefined) {
-        const maxTop = Math.max(0, activeDropUp.items.length - Math.max(1, dropUpRenderedPlacement.visibleRows - 1));
-        const nextTop = Math.max(0, Math.min(activeDropUp.top + wheelRows, maxTop));
-        if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
-        return;
-      }
-      slashMenu.wheel(wheelRows);
-    },
+    menuWheel: (wheelRows) => slashMenu.wheel(wheelRows),
   });
   const infoAt = (event: MouseEvent): InfoControl | undefined => {
     if (!segmentsShown || cardForm === 'bare') return undefined;
@@ -3253,6 +3225,17 @@ export function App(props: AppProps) {
   };
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
     if (!fullscreen || switching || panel !== undefined || inspector.shown) return false;
+    if (event.type === 'mouse' && (event.button === 'wheel-up' || event.button === 'wheel-down') && dropUpRef.current !== undefined && dropUpRenderedPlacement !== undefined) {
+      const activeDropUp = dropUpRef.current;
+      if (dropUpHitAt(activeDropUp.items, activeDropUp.top, dropUpRenderedPlacement, event.row, event.col) !== 'outside') {
+        const maxTop = Math.max(0, activeDropUp.items.length - Math.max(1, dropUpRenderedPlacement.visibleRows - 1));
+        const delta = event.button === 'wheel-up' ? -WHEEL_ROWS : WHEEL_ROWS;
+        const nextTop = Math.max(0, Math.min(activeDropUp.top + delta, maxTop));
+        if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
+        return true;
+      }
+      return false;
+    }
     if (event.type !== 'mouse' || event.button !== 'left') return false;
     const pressedHome = homePress.current;
     if (event.kind === 'release' && pressedHome !== undefined) {
@@ -3288,7 +3271,22 @@ export function App(props: AppProps) {
     infoPress.current = undefined;
     const hit = inputShown ? regionAt(allocation, event.row) : undefined;
     if (dropUpRef.current !== undefined) {
-      if (hit?.region === 'menu') return false;
+      const activeDropUp = dropUpRef.current;
+      if (dropUpRenderedPlacement !== undefined) {
+        const dropHit = dropUpHitAt(activeDropUp.items, activeDropUp.top, dropUpRenderedPlacement, event.row, event.col);
+        if (dropHit !== 'outside') {
+          if (dropHit === 'more-up' || dropHit === 'more-down') {
+            const maxTop = Math.max(0, activeDropUp.items.length - Math.max(1, dropUpRenderedPlacement.visibleRows - 1));
+            const delta = dropHit === 'more-up' ? -1 : 1;
+            const nextTop = Math.max(0, Math.min(activeDropUp.top + delta, maxTop));
+            if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
+          } else if (dropHit !== 'frame') {
+            const item = activeDropUp.items[dropHit.index];
+            if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
+          }
+          return true;
+        }
+      }
       if (hit?.region === 'info') {
         const control = infoAt(event);
         if (control === 'model' || control === 'effort') {
@@ -3407,17 +3405,16 @@ export function App(props: AppProps) {
       return undefined;
     }
     if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row, event.col) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
-    if (pointed?.region === 'menu' && inputShown && completionOpen) {
-      if (dropUpShown !== undefined && dropUpRenderedPlacement !== undefined) {
-        const hit = dropUpHitAt(dropUpShown.items, dropUpShown.top, dropUpRenderedPlacement, pointed.row, event.col);
-        if (hit !== 'outside' && hit !== 'frame' && hit !== 'more-up' && hit !== 'more-down') {
-          if (hit.index !== dropUpShown.index) setDropUp({ ...dropUpShown, index: hit.index });
-          return { place: 'menu', row: pointed.row, range: undefined };
+    if (dropUpShown !== undefined && dropUpRenderedPlacement !== undefined) {
+      const dropHit = dropUpHitAt(dropUpShown.items, dropUpShown.top, dropUpRenderedPlacement, event.row, event.col);
+      if (dropHit !== 'outside') {
+        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index) {
+          setDropUp({ ...dropUpShown, index: dropHit.index });
         }
-        return undefined;
+        return { place: 'menu', row: event.row, range: undefined };
       }
-      return (atMenu.open ? atMenu.hover(editorRef.current, pointed.row) : slashMenu.hover(pointed.row, allocation.menu)) ? { place: 'menu', row: pointed.row, range: undefined } : undefined;
     }
+    if (pointed?.region === 'menu' && inputShown && completionOpen) return (atMenu.open ? atMenu.hover(editorRef.current, pointed.row) : slashMenu.hover(pointed.row, allocation.menu)) ? { place: 'menu', row: pointed.row, range: undefined } : undefined;
     const target = listTargetAt(event.row);
     const chosen = listFocusRef.current;
     const sameRow = chosen !== undefined && target !== undefined && (chosen.kind === 'main' ? target.kind === 'main' : target.kind === 'agent' && target.runId === chosen.runId);
@@ -3617,7 +3614,7 @@ export function App(props: AppProps) {
               rows={{ menu: regionAllocation.menu, lines: regionAllocation.lines, input: regionAllocation.input, spacer: cardForm === 'bare' ? 0 : regionAllocation.spacer, info: cardForm === 'bare' ? 0 : regionAllocation.info }}
               limit={fullscreen ? 'exact' : 'atMost'}
               parts={{
-                menu: !menuShown ? null : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.open ? slashMenu.view(regionAllocation.menu) : dropUpShown !== undefined && dropUpRenderedPlacement !== undefined ? <DropUpView items={dropUpShown.items} index={dropUpShown.index} top={dropUpShown.top} placement={dropUpRenderedPlacement} filled={filled} /> : null,
+                menu: !menuShown ? null : atMenu.open ? <AtList labels={atMenu.labels} index={atMenu.index} /> : slashMenu.view(regionAllocation.menu),
                 lines: (
                   <>
                     <AttachmentLines attachments={shownAttachments} keys={keys} />
@@ -3668,6 +3665,10 @@ export function App(props: AppProps) {
                 {suggestionHintText(keys)}
               </Text>
             ),
+          floating:
+            dropUpShown !== undefined && dropUpRenderedPlacement !== undefined && dropUpRenderedPlacement.visibleRows > 0 ? (
+              <DropUpView items={dropUpShown.items} index={dropUpShown.index} top={dropUpShown.top} placement={dropUpRenderedPlacement} screenOffset={place.offset} filled={filled} />
+            ) : undefined,
         }}
       />
     </TailPoseContext>
