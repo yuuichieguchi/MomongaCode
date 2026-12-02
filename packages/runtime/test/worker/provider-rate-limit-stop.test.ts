@@ -11,9 +11,9 @@ const MESSAGE = 'Resource has been exhausted (e.g. check quota).';
 const WAIT_MS = 3_600_000;
 
 const errorOf = (fields: Partial<GatewayRequestErrorFields>): GatewayRequestError =>
-  new GatewayRequestError({ status: 429, type: 'too_many_requests', code: 'rate_limit_exceeded', message: MESSAGE, retryAfterMs: WAIT_MS, deferred: true, ...fields });
+  new GatewayRequestError({ status: 429, type: 'too_many_requests', code: 'provider_rate_limited', message: MESSAGE, retryAfterMs: WAIT_MS, deferred: true, ...fields });
 
-describe('a deferred 429 of a target that is not a plan target stops the run (gemini-api.md 3.9, 4.1c)', () => {
+describe('the gateway code provider_rate_limited stops the run, and every other deferral defers (gemini-api.md 3.9, 4.1c)', () => {
   it('gives a stop usage_limit with provider_rate_limited, the server message and resetsAt = now + the stated wait', () => {
     const disposition = dispositionOf(errorOf({}), 0, NOW_MS);
     expect(disposition).toEqual({ kind: 'stop', reason: 'usage_limit', code: 'provider_rate_limited', message: MESSAGE, resetsAt: NOW_MS + WAIT_MS });
@@ -23,8 +23,12 @@ describe('a deferred 429 of a target that is not a plan target stops the run (ge
     });
   });
 
-  it('keeps a deferred 429 that carries a plan a deferral', () => {
-    expect(dispositionOf(errorOf({ plan: PLAN }), 0, NOW_MS)).toEqual({ kind: 'defer', code: 'rate_limited', message: MESSAGE, retryAfterMs: WAIT_MS });
+  it('keeps a deferred 429 without the code a deferral, as from a keyless target', () => {
+    expect(dispositionOf(errorOf({ code: 'rate_limit_exceeded' }), 0, NOW_MS)).toEqual({ kind: 'defer', code: 'rate_limited', message: MESSAGE, retryAfterMs: WAIT_MS });
+  });
+
+  it('keeps a deferred 429 that carries a plan and no code a deferral', () => {
+    expect(dispositionOf(errorOf({ code: 'rate_limit_exceeded', plan: PLAN }), 0, NOW_MS)).toEqual({ kind: 'defer', code: 'rate_limited', message: MESSAGE, retryAfterMs: WAIT_MS });
   });
 
   it('keeps a deferred answer that is not a 429 a deferral', () => {
@@ -32,7 +36,7 @@ describe('a deferred 429 of a target that is not a plan target stops the run (ge
   });
 
   it('keeps a 429 that is not deferred a failure with its own code', () => {
-    expect(dispositionOf(errorOf({ deferred: false, retryAfterMs: 30_000 }), 0, NOW_MS)).toEqual({ kind: 'fail', code: 'rate_limit_exceeded', message: MESSAGE });
+    expect(dispositionOf(errorOf({ code: 'rate_limit_exceeded', deferred: false, retryAfterMs: 30_000 }), 0, NOW_MS)).toEqual({ kind: 'fail', code: 'rate_limit_exceeded', message: MESSAGE });
   });
 
   it('stores the stop on the run and sends nothing more', async () => {
