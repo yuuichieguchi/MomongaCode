@@ -33,7 +33,7 @@ import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import { formatTokens } from '../format-tokens.ts';
 import { localManagedPorts } from '../local-managed-ports.ts';
 import { windowProblem, wholeNumberWithin } from '../models-check.ts';
-import { NOT_LISTED_BY_SERVER_MARK, NO_SERVER_ANSWERED_TEXT, RUN_AGAIN_WITH_YES_TEXT, noServerAnsweredAtText, noServerAnsweredStatementOf, notListedByServerText } from '../models-texts.ts';
+import { NOT_LISTED_BY_SERVER_MARK, NO_ANSWERING_MODEL_TEXT, NO_SERVER_ANSWERED_TEXT, RUN_AGAIN_WITH_YES_TEXT, noServerAnsweredAtText, noServerAnsweredStatementOf, notListedAtText, notListedByServerText, unsetKeyVariableText } from '../models-texts.ts';
 import { withIdentityReadFetch } from '../network.ts';
 import { announcePlainHttp } from '../plain-http.ts';
 import type { CliFiles, CliPorts } from '../ports.ts';
@@ -52,6 +52,14 @@ export type BuiltInProgram = { id: string; builtIn: true };
 
 export type ServerProgram = DeclaredProgram | BuiltInProgram;
 
+export type GivenKey = { readonly kind: 'value'; readonly value: string } | { readonly kind: 'env'; readonly name: string } | { readonly kind: 'secret'; readonly name: string };
+
+export type ServiceModelsRequest = { readonly adapter: ServerKindAdapter; readonly baseUrl: string; readonly key: GivenKey; readonly signal: AbortSignal };
+
+export type ServiceModel = { readonly id: string; readonly contextWindow: number; readonly maxOutputTokens: number };
+
+export type ServiceModels = { readonly kind: 'listed'; readonly models: readonly ServiceModel[] } | { readonly kind: 'unread'; readonly message: string };
+
 export type ModelsShell = {
   stdout: Writer;
   stderr: Writer;
@@ -66,6 +74,7 @@ export type ModelsShell = {
   describe(server: DetectedLocalServer, model: DetectedModel, signal: AbortSignal): Promise<DetectedModel>;
   programModel(program: ServerProgram, signal: AbortSignal): Promise<string>;
   describe(server: DetectedLocalServer, model: DetectedModel, signal: AbortSignal): Promise<DetectedModel>;
+  serviceModels(request: ServiceModelsRequest): Promise<ServiceModels>;
 };
 
 export type ModelsHost = Omit<ModelsShell, 'stdout' | 'stderr'>;
@@ -433,7 +442,7 @@ export const referenceList = (references: readonly ModelsReference[]): string =>
 
 const alsoModelFor = (references: readonly ModelsReference[]): string => (references.length === 0 ? '' : ` It is also the model for: ${referenceList(references)}.`);
 
-const API_ADAPTERS: Readonly<Record<string, ServerKindAdapter>> = { ollama: 'ollama', openai: 'chat-completions', anthropic: 'anthropic', responses: 'open-responses' };
+const API_ADAPTERS: Readonly<Record<string, ServerKindAdapter>> = { ollama: 'ollama', openai: 'chat-completions', anthropic: 'anthropic', gemini: 'gemini', responses: 'open-responses' };
 
 const adapterOfApi = (api: string): ServerKindAdapter => {
   const adapter = Object.hasOwn(API_ADAPTERS, api) ? API_ADAPTERS[api] : undefined;
@@ -447,6 +456,14 @@ const keyReferenceOf = (input: FormInput): Json => {
   return { ...(env === undefined ? {} : { apiKeyEnv: env }), ...(secret === undefined ? {} : { apiKeySecret: secret }) };
 };
 
+const givenKeyOf = (input: FormInput): GivenKey | undefined => {
+  const env = optionText(input, 'apiKeyEnv');
+  const secret = optionText(input, 'apiKeySecret');
+  if (env !== undefined && secret === undefined) return { kind: 'env', name: env };
+  if (secret !== undefined && env === undefined) return { kind: 'secret', name: secret };
+  return undefined;
+};
+
 export type AddModelChoice = Extract<ModelsOperation, { kind: 'addModel' }>['choice'];
 
 const choiceOf = (connection: Json, model: Json): AddModelChoice => ({ connection: connection as ConnectionDraft, model: model as ModelEntry });
@@ -454,6 +471,8 @@ const choiceOf = (connection: Json, model: Json): AddModelChoice => ({ connectio
 const addOperation = (connection: Json, model: Json): ModelsOperation => ({ kind: 'addModel', choice: choiceOf(connection, model) });
 
 export const entryOf = (id: string, window: number | undefined): Json => ({ id, ...(window === undefined ? {} : { capabilities: { contextWindow: window, maxOutputTokens: maxOutputTokensFor(window) } }) });
+
+export const listedEntryOf = (model: ServiceModel): Json => ({ id: model.id, capabilities: { contextWindow: model.contextWindow, maxOutputTokens: model.maxOutputTokens } });
 
 const REQUIRED_FACTS = [{ fact: 'context window', option: 'window', given: '--window <tokens>' }] as const;
 
@@ -553,6 +572,8 @@ const proposeAddressedAdd = async (shell: ModelsHost, edit: ModelsEdit, input: F
     const service = optionText(input, 'service');
     const connection = { adapter: adapterOfApi(api), baseUrl: address, ...(service === undefined ? {} : { provider: service }), ...keyReferenceOf(input) };
     const window = windowOf(input, undefined);
+    const key = givenKeyOf(input);
+    if (window === undefined && key !== undefined && listsModelsWithKey(connection.adapter)) return listedProposalOf(shell, edit, connection, id, key);
     if (window === undefined && !serverChoosesWindow(edit.ports.kinds.find((kind) => kind.impliedByAdapter === connection.adapter))) {
       throw missingFactsRefusal(input, id, () => `no model server answered at ${address}`, REQUIRED_FACTS);
     }
@@ -563,8 +584,22 @@ const proposeAddressedAdd = async (shell: ModelsHost, edit: ModelsEdit, input: F
     throw new UsageError();
   }
   const model = server.models.find((candidate) => candidate.id === id);
-  if (model === undefined) throw new ShellRefusal(`The server at ${address} does not list "${id}".`);
+  if (model === undefined) throw new ShellRefusal(notListedAtText(address, id));
   return pickedProposalOf(shell, edit, input, server, model);
+};
+
+export const serviceModelsOf = async (shell: ModelsHost, adapter: ServerKindAdapter, baseUrl: string, key: GivenKey, signal: AbortSignal): Promise<readonly ServiceModel[]> => {
+  const listed = await shell.serviceModels({ adapter, baseUrl, key, signal });
+  if (listed.kind === 'unread') throw new ShellRefusal(listed.message);
+  if (listed.models.length === 0) throw new ShellRefusal(NO_ANSWERING_MODEL_TEXT);
+  return listed.models;
+};
+
+const listedProposalOf = async (shell: ModelsHost, edit: ModelsEdit, connection: { adapter: ServerKindAdapter; baseUrl: string }, id: string, key: GivenKey): Promise<ModelsProposal> => {
+  const models = await serviceModelsOf(shell, connection.adapter, connection.baseUrl, key, shell.interrupt);
+  const model = models.find((candidate) => candidate.id === id);
+  if (model === undefined) throw new ShellRefusal(notListedAtText(connection.baseUrl, id));
+  return addProposalOf(edit, connection, listedEntryOf(model));
 };
 
 const PLAN_UNUSABLE_FLAGS = ['address', 'api', 'service', 'apiKeyEnv', 'apiKeySecret'] as const;
@@ -880,7 +915,7 @@ const usage = (form: ModelsForm, rest: string): string => `usage: momonga models
 
 const FORM_SPECS: Readonly<Record<ModelsForm, FormSpec>> = {
   add: {
-    usage: usage('add', '[--address <url>] --model <own name> [--window <tokens>] [--api ollama|openai|anthropic|responses] [--api-key-env <NAME> | --api-key-secret <name>] [--service <name>] [--plan <profile> [--account <label>]] [--builtin <server>] [--yes]'),
+    usage: usage('add', '[--address <url>] --model <own name> [--window <tokens>] [--api ollama|openai|anthropic|gemini|responses] [--api-key-env <NAME> | --api-key-secret <name>] [--service <name>] [--plan <profile> [--account <label>]] [--builtin <server>] [--yes]'),
     propose: proposeAdd,
   },
   remove: { usage: usage('remove', '<model> [--yes]'), propose: proposeRemove },
@@ -1018,6 +1053,59 @@ export const modelDescriber =
     return window === undefined ? described : { ...described, contextWindow: window };
   };
 
+type KeyLister = (typeof import('@momonga/gateway'))['listGeminiModels'];
+
+type KeyListingOptions = Parameters<KeyLister>[0];
+
+const KEY_LISTERS: Readonly<Partial<Record<ServerKindAdapter, () => Promise<KeyLister>>>> = {
+  gemini: async () => (await import('@momonga/gateway')).listGeminiModels,
+};
+
+export const listsModelsWithKey = (adapter: ServerKindAdapter): boolean => Object.hasOwn(KEY_LISTERS, adapter);
+
+export type ServiceModelsPorts = {
+  readonly fetch: KeyListingOptions['fetch'];
+  readonly clock: KeyListingOptions['clock'];
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readSecret(name: string, signal: AbortSignal): Promise<string>;
+};
+
+const keyValueOf = async (ports: ServiceModelsPorts, key: GivenKey, signal: AbortSignal): Promise<string> => {
+  switch (key.kind) {
+    case 'value':
+      return key.value;
+    case 'secret':
+      return ports.readSecret(key.name, signal);
+    case 'env': {
+      const value = ports.env[key.name];
+      if (value === undefined || value === '') throw new ShellRefusal(unsetKeyVariableText(key.name));
+      return value;
+    }
+  }
+};
+
+export const serviceModelsReader =
+  (ports: ServiceModelsPorts): ModelsShell['serviceModels'] =>
+  async (request) => {
+    const lister = KEY_LISTERS[request.adapter];
+    if (lister === undefined) throw new TypeError(`the ${request.adapter} adapter reads no model list with a key`);
+    const key = await keyValueOf(ports, request.key, request.signal);
+    const listed = await (await lister())({ baseUrl: request.baseUrl, key, fetch: ports.fetch, signal: request.signal, clock: ports.clock });
+    switch (listed.kind) {
+      case 'listed':
+        return listed;
+      case 'refused':
+        return { kind: 'unread', message: listed.error.error.message };
+      case 'unreadable':
+        return { kind: 'unread', message: listed.message };
+    }
+  };
+
+export const networkServiceModels =
+  (ports: CliPorts): ModelsShell['serviceModels'] =>
+  (request) =>
+    withIdentityReadFetch(ports, request.signal, (fetch) => serviceModelsReader({ fetch, clock: ports.clock, env: ports.env, readSecret: (name, signal) => ports.secretStore().read(name, signal) })(request));
+
 export const modelsShellOf = (ports: CliPorts, paths: MomongaPaths, interrupt: AbortSignal): ModelsShell => ({
   stdout: ports.stdout,
   stderr: ports.stderr,
@@ -1039,4 +1127,5 @@ export const modelsShellOf = (ports: CliPorts, paths: MomongaPaths, interrupt: A
   detect: (request) => withIdentityReadFetch(ports, request.signal, (fetch) => serversDetector(ports, fetch)(request)),
   describe: (server, model, signal) => withIdentityReadFetch(ports, signal, (fetch) => modelDescriber(fetch)(server, model, signal)),
   programModel: (program, signal) => programModelOf(ports, paths, program, signal, (message) => ports.stderr.write(`${escapedLines([`momonga: ${message}`])}\n`)),
+  serviceModels: networkServiceModels(ports),
 });

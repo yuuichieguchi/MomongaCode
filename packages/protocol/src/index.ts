@@ -55,6 +55,7 @@ export type {
   ThinkingBudgetEffort,
   ThinkingCapability,
   ThinkingOff,
+  GeminiThinkingLevel,
   ReasoningEffort,
   NeedsProbe,
   Probing,
@@ -137,6 +138,8 @@ export {
   ANTHROPIC_API_VERSIONS,
   DEFAULT_ANTHROPIC_API_VERSION,
   DEFAULT_ANTHROPIC_BASE_URL,
+  DEFAULT_GEMINI_BASE_URL,
+  GEMINI_THINKING_LEVELS,
   SAMPLING_FIELDS,
   anthropicVersionSamplingBound,
   DEFAULT_OUTPUT_BOUND_FIELD,
@@ -864,7 +867,7 @@ export type {
   ResponseToolChoice,
   Usage,
 } from './open-responses.ts';
-export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, SERVICE_UNAVAILABLE_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
+export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, PROVIDER_RATE_LIMITED_CODE, SERVICE_UNAVAILABLE_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
 export type {
   CountTokensMethod,
   CountTokensMomongaExtension,

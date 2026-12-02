@@ -106,6 +106,15 @@ describe('the fields the edit flows offer (4.9.2)', () => {
     expect(labelsOf(modelFieldRows(CONNECTIONS.managed))).toEqual(['Concurrent requests', 'Wait for a free slot', 'Tool calling', 'Context window', 'Output limit', 'Reasoning effort', 'Output limit field']);
   });
 
+  it('a gemini server opens its fields, and the API choice offers gemini after anthropic', async (context) => {
+    const gemini = { adapter: 'gemini', provider: 'google', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKeyEnv: 'GEMINI_API_KEY', models: [{ id: 'm', capabilities: CAPABILITIES }] };
+    expect(labelsOf(serverFieldRows(gemini))).toEqual(expect.arrayContaining(['API', 'Address', 'Key']));
+    expect(labelsOf(modelFieldRows(gemini))).toEqual(expect.arrayContaining(['Context window', 'Output limit']));
+    const harness = flowOf(context, { models: { connections: [gemini] } }, [{ pick: /^API/ }]);
+    await runServerFields(harness.context, 'google');
+    expect(harness.picks().find((pick) => pick.title === 'API')?.rows).toEqual(['Ollama API', 'OpenAI-compatible API', 'Anthropic API', 'Gemini API', 'OpenAI Responses API']);
+  });
+
   it('the labels are the label column of the table, in its order', () => {
     expect(labelsOf(serverFieldRows(CONNECTIONS.responses))).toEqual(['API', 'Address', 'Socket', 'Key', 'Billing', 'Who answers', 'Idempotency key header', 'Concurrent requests', 'Wait for a free slot']);
     expect(labelsOf(modelFieldRows(CONNECTIONS.responses))).toEqual([

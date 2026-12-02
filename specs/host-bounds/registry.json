@@ -105,6 +105,7 @@
     {"name":"SSE_EVENT_MAX_BYTES","file":"packages/foundation/src/sse.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"SERVER_TEXT_EXCERPT_CHARS","file":"packages/foundation/src/untrusted-text.ts","kind":"stated","owner":"foundation","row":"foundation-supervisor-packaging.md"},
     {"name":"POLL_INTERVAL_MS","file":"packages/foundation/src/wait-until.ts","kind":"C","owner":"foundation","row":"foundation-supervisor-packaging.md"},
+    {"name":"GEMINI_LISTING_PAGE_MAX_BYTES","file":"packages/gateway/src/adapters/gemini/listing.ts","kind":"stated","owner":"gateway","row":"gateway-config.md"},
     {"name":"MAX_UNARY_BODY_BYTES","file":"packages/gateway/src/adapters/shared/limits.ts","kind":"stated","owner":"gateway","row":"gateway-config.md"},
     {"name":"HEADER_BYTES","file":"packages/gateway/src/core/image-size.ts","kind":"stated","owner":"gateway","row":"gateway-config.md"},
     {"name":"PLAN_ACCESS_LIFETIME_MS","file":"packages/gateway/src/defaults.ts","kind":"P","owner":"gateway","row":"gateway-config.md"},

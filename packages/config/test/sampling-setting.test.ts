@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { loadSettings } from '@momonga/config';
 import { connectionOf, makeTree, modelOf, trusting, userSettingsPath, writeJson } from './helpers.ts';
 
-type SamplingAdapter = 'anthropic' | 'chat-completions' | 'open-responses' | 'ollama';
+type SamplingAdapter = 'anthropic' | 'chat-completions' | 'gemini' | 'open-responses' | 'ollama';
 
-const ADAPTERS_THAT_RENDER_SAMPLING: readonly SamplingAdapter[] = ['anthropic', 'chat-completions', 'open-responses', 'ollama'];
+const ADAPTERS_THAT_RENDER_SAMPLING: readonly SamplingAdapter[] = ['anthropic', 'chat-completions', 'gemini', 'open-responses', 'ollama'];
 
 const CAPABILITIES = { contextWindow: 32768, maxOutputTokens: 4096 };
 
@@ -13,6 +13,8 @@ const targetOf = (adapter: SamplingAdapter, sampling: unknown): Record<string, u
   switch (adapter) {
     case 'anthropic':
       return { adapter, model: 'model-a', baseUrl: 'https://api.example.com', apiKeySecret: 'anthropic-main', apiVersion: '2023-06-01', capabilities };
+    case 'gemini':
+      return { adapter, model: 'model-a', baseUrl: 'https://gemini.example.com/v1beta', apiKeySecret: 'gemini-main', capabilities };
     case 'ollama':
       return { adapter, model: 'model-a', baseUrl: 'http://127.0.0.1:11434', capabilities };
     default:

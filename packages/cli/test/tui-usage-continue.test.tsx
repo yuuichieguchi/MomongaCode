@@ -468,3 +468,84 @@ describe('the blocks of a profile that signs in through its own CLI (sign-in.md 
     app.unmount();
   });
 });
+
+const PROVIDER_LIMIT = 'Resource has been exhausted (e.g. check quota).';
+
+const providerStopped = (resetsAt?: number) =>
+  runView({ status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'provider_rate_limited', message: PROVIDER_LIMIT, ...(resetsAt === undefined ? {} : { resetsAt }) } as never });
+
+const messageLines = (app: Instance, message: string): [string, string | undefined] => {
+  const lines = app.frames.join('\n').split('\n').map(bare);
+  const at = lines.lastIndexOf(message);
+  if (at === -1) throw new Error(`no line ${message}`);
+  return [lines[at] ?? '', lines[at + 1]];
+};
+
+describe('the usage stop of a service that is not a plan (gemini-api.md 4.2)', () => {
+  it('the server message, the reset line, and only Continue with another model and Dismiss', async () => {
+    const { app, backend } = await working({ accounts: [account()] });
+    backend.finish(providerStopped(SAME_DAY_END));
+    const block = await untilRow(app, CONTINUE);
+    expect(messageLines(app, PROVIDER_LIMIT)).toEqual([PROVIDER_LIMIT, SAME_DAY_LINE]);
+    expect(rowNumberOf(block, CONTINUE)).toBe(1);
+    expect(rowNumberOf(block, 'Dismiss')).toBe(2);
+    expect(numberedRows(block)).toEqual([CONTINUE, 'Dismiss']);
+    expect(app.frames.join('\n')).not.toContain('Manage usage');
+    app.unmount();
+  });
+
+  it('an end on another day names the day', async () => {
+    const { app, backend } = await working({ accounts: [account()] });
+    backend.finish(providerStopped(NEXT_DAY_END));
+    await untilRow(app, CONTINUE);
+    expect(messageLines(app, PROVIDER_LIMIT)).toEqual([PROVIDER_LIMIT, NEXT_DAY_LINE]);
+    app.unmount();
+  });
+
+  it('no resetsAt: no reset line, and the same two rows', async () => {
+    const { app, backend } = await working({ accounts: [account()] });
+    backend.finish(providerStopped());
+    const block = await untilRow(app, CONTINUE);
+    expect(messageLines(app, PROVIDER_LIMIT)[0]).toBe(PROVIDER_LIMIT);
+    expect(app.frames.join('\n')).not.toContain('Resets at');
+    expect(numberedRows(block)).toEqual([CONTINUE, 'Dismiss']);
+    app.unmount();
+  });
+
+  it('Continue with another model opens the /model list without the current model, and choosing one switches the model and starts no run', async () => {
+    const { app, backend } = await working(CONTINUE_SETUP);
+    backend.finish(providerStopped(SAME_DAY_END));
+    await choose(app, CONTINUE);
+    const list = await untilFrame(app, listShown);
+    const displays = await displaysOf(backend);
+    const rows = modelRows(list);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(displays.get(KEYED) ?? KEYED);
+    expect(list).not.toContain(displays.get(QWEN) ?? QWEN);
+    const display = displays.get(KEYED) ?? KEYED;
+    await choose(app, display);
+    await untilOutput(app, `model: ${display} (effort: not available); applies from the next run`);
+    expect(switches(backend)).toEqual([`model:${KEYED}`]);
+    expect(backend.started).toHaveLength(1);
+    app.unmount();
+  });
+
+  it('Dismiss closes the block, switches nothing and starts no run', async () => {
+    const { app, backend } = await working(CONTINUE_SETUP);
+    backend.finish(providerStopped(SAME_DAY_END));
+    await choose(app, 'Dismiss');
+    await untilFrame(app, (shown) => !numberedRows(shown).includes(CONTINUE));
+    await untilPromptDrawn(app);
+    expect(switches(backend)).toEqual([]);
+    expect(backend.started).toHaveLength(1);
+    app.unmount();
+  });
+
+  it('a plan usage stop still offers Manage usage first', async () => {
+    const { app, backend } = await working({ accounts: [account()] });
+    backend.finish(stopped('plan_usage_limit', CHATGPT_PLAN, 'Manage usage', SAME_DAY_END));
+    const block = await untilRow(app, CONTINUE);
+    expect(numberedRows(block)).toEqual(['Manage usage', CONTINUE, 'Dismiss']);
+    app.unmount();
+  });
+});

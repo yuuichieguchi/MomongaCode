@@ -4,7 +4,7 @@ import { askProjectCheck } from './project-check.ts';
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
@@ -417,6 +417,7 @@ export function App(props: AppProps) {
     catalogPicker: (profile, account) => flows.catalogPicker(profile, account),
     welcome: (listed) => flows.welcome(listed),
     usageLimit: (profile) => flows.usageLimit(profile),
+    providerUsageLimit: () => flows.providerUsageLimit(),
     planUseNotEnabled: (profile, account) => flows.planUseNotEnabled(profile, account),
     notEligible: (profile) => flows.notEligible(profile),
   };
@@ -1279,6 +1280,12 @@ export function App(props: AppProps) {
     if (stopped.code !== USAGE_PAUSED_CODE) await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.usageLimit(profile));
   };
 
+  const showProviderUsageLimit = async (stopped: RunErrorView): Promise<void> => {
+    const resetLine = stopped.resetsAt === undefined ? undefined : resetLineOf(stopped.resetsAt, now(), props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+    append({ kind: 'notice', level: 'warning', text: [stopped.message, ...(resetLine === undefined ? [] : [resetLine])].join('\n') });
+    await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.providerUsageLimit());
+  };
+
   const showPlanBlock = async (error: { code: string; message: string }, plan: PlanAccountRef): Promise<void> => {
     const listed = await backend.plan.accounts();
     rememberProfiles(listed);
@@ -1462,6 +1469,7 @@ export function App(props: AppProps) {
     const plan = stopped?.plan;
     if (stopped !== undefined && plan !== undefined && isUsageLimitCode(stopped.code)) runFlow(() => showUsageLimit(stopped, plan));
     else if (stopped !== undefined && plan !== undefined && PLAN_BLOCK_CODES.has(stopped.code)) runFlow(() => showPlanBlock(stopped, plan));
+    else if (stopped !== undefined && plan === undefined && stopped.code === PROVIDER_RATE_LIMITED_CODE) runFlow(() => showProviderUsageLimit(stopped));
     else showRunEnd(run);
     return run;
   };

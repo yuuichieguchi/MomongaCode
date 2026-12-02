@@ -1,6 +1,6 @@
 export type JsonCheck = { path: string[]; is: 'string' | 'number' | 'array' | 'object' } | { path: string[]; eachHas: string[]; atLeastOne: true };
 
-export type ServerKindAdapter = 'ollama' | 'chat-completions' | 'open-responses' | 'anthropic';
+export type ServerKindAdapter = 'ollama' | 'chat-completions' | 'open-responses' | 'anthropic' | 'gemini';
 
 export type ServerKindRecognise = { requests: { method: 'GET'; path: string; expect: JsonCheck[] }[] };
 
@@ -35,6 +35,7 @@ export const SERVER_ADAPTER_LABELS: Readonly<Record<ServerKindAdapter, string>> 
   ollama: 'Ollama API',
   'chat-completions': 'OpenAI-compatible API',
   anthropic: 'Anthropic API',
+  gemini: 'Gemini API',
   'open-responses': 'OpenAI Responses API',
 };
 
@@ -83,6 +84,15 @@ export const SERVER_KINDS: ServerKinds = [
     adapterLabel: 'the Anthropic API',
     adapter: 'anthropic',
     impliedByAdapter: 'anthropic',
+    baseUrlSuffix: '',
+    settings: {},
+  },
+  {
+    kind: 'gemini',
+    label: 'Gemini',
+    adapterLabel: 'the Gemini API',
+    adapter: 'gemini',
+    impliedByAdapter: 'gemini',
     baseUrlSuffix: '',
     settings: {},
   },

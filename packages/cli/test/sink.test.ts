@@ -10,6 +10,8 @@ import { runView } from './fake-backend.ts';
 
 let sequence = 0;
 
+const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC');
+
 const frame = (event: Record<string, unknown>): RunEventFrame => {
   sequence += 1;
   return { id: sequence, event: String(event['type']), data: { id: sequence, runId: 'run-1', sessionId: 'session-1', seq: sequence, step: 1, createdAt: 1, ...event } as PublicRunEvent };
@@ -144,10 +146,10 @@ describe('hooks, auto mode and denials', () => {
   });
 
   it('states that a hook blocked the prompt or stopped the run', () => {
-    expect(describeEnd(runView({ status: 'FAILED', error: { code: 'user_prompt_blocked', message: 'no prompts today' } }))).toBe(
+    expect(endOf(runView({ status: 'FAILED', error: { code: 'user_prompt_blocked', message: 'no prompts today' } }))).toBe(
       'momonga: run run-1 FAILED (a UserPromptSubmit hook blocked the prompt: no prompts today)',
     );
-    expect(describeEnd(runView({ status: 'FAILED', error: { code: 'hook_stopped', message: 'PostToolUse hook halted' } }))).toBe(
+    expect(endOf(runView({ status: 'FAILED', error: { code: 'hook_stopped', message: 'PostToolUse hook halted' } }))).toBe(
       'momonga: run run-1 FAILED (a hook stopped the run: PostToolUse hook halted)',
     );
   });
@@ -179,7 +181,7 @@ describe('text a person did not write', () => {
 
   it('is escaped in the reason a run ended with', () => {
     const written: string[] = [];
-    terminalSink(() => ({ write: (text) => void written.push(text) })).write(`${describeEnd(runView({ status: 'FAILED', error: { code: 'model_error', message: HOSTILE } }))}\n`);
+    terminalSink(() => ({ write: (text) => void written.push(text) })).write(`${endOf(runView({ status: 'FAILED', error: { code: 'model_error', message: HOSTILE } }))}\n`);
     expect(written.join('')).not.toMatch(UNSAFE);
     expect(written.join('')).toContain(ESCAPED);
   });
@@ -218,7 +220,7 @@ describe('results', () => {
 
   it('keeps the line breaks of a precondition failure, which the product composes line by line, and escapes control characters on every line', () => {
     const message = 'the target "fm" has no probe record\nno record for the fm binary\nremedy: run momonga gateway probe fm\u001b]0;pwn\u0007';
-    const shown = describeEnd(runView({ status: 'FAILED', error: { code: PRECONDITION_FAILED_CODE, message } }));
+    const shown = endOf(runView({ status: 'FAILED', error: { code: PRECONDITION_FAILED_CODE, message } }));
     expect(shown).toBe(
       'momonga: run run-1 FAILED (precondition_failed: the target "fm" has no probe record\nno record for the fm binary\nremedy: run momonga gateway probe fm\\u001b]0;pwn\\u0007)',
     );
@@ -227,9 +229,9 @@ describe('results', () => {
   it('describes failures with their error and stop reason', () => {
     const failed = runView({ status: 'FAILED', error: { code: 'provider_unavailable', message: 'run `sudo fm license`' } });
     expect(resultOf(failed, '')).toMatchObject({ subtype: 'error', is_error: true, error: { code: 'provider_unavailable' } });
-    expect(describeEnd(failed)).toBe('momonga: run run-1 FAILED (provider_unavailable: run `sudo fm license`)');
-    expect(describeEnd(runView({ status: 'STOPPED', stopReason: 'max_steps' }))).toBe('momonga: run run-1 STOPPED (max_steps)');
-    expect(describeEnd(runView({ status: 'CANCELLED' }))).toBe('momonga: run run-1 CANCELLED');
+    expect(endOf(failed)).toBe('momonga: run run-1 FAILED (provider_unavailable: run `sudo fm license`)');
+    expect(endOf(runView({ status: 'STOPPED', stopReason: 'max_steps' }))).toBe('momonga: run run-1 STOPPED (max_steps)');
+    expect(endOf(runView({ status: 'CANCELLED' }))).toBe('momonga: run run-1 CANCELLED');
   });
 });
 
@@ -413,6 +415,23 @@ describe('a value interpolated into a print-mode note stays on its own line', ()
   });
 
   it('describes the end of a run with a newline in its error message on one line', () => {
-    expect(describeEnd(runView({ status: 'FAILED', error: { code: 'model_error', message: FORGED } }))).toBe(`momonga: run run-1 FAILED (model_error: ${SHOWN})`);
+    expect(endOf(runView({ status: 'FAILED', error: { code: 'model_error', message: FORGED } }))).toBe(`momonga: run run-1 FAILED (model_error: ${SHOWN})`);
+  });
+});
+
+describe('a usage stop of a service that is not a plan, at the end of a headless run (gemini-api.md 4.2)', () => {
+  const NOW = Date.parse('2026-12-01T03:00:00Z');
+  const MESSAGE = 'Resource has been exhausted (e.g. check quota).';
+  const rateLimited = (resetsAt?: number) =>
+    runView({ status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'provider_rate_limited', message: MESSAGE, ...(resetsAt === undefined ? {} : { resetsAt }) } as never });
+
+  it('prints the message, the cause and the reset line', () => {
+    expect(describeEnd(rateLimited(Date.parse('2026-12-01T13:01:00Z')), NOW, 'Asia/Tokyo')).toBe(
+      ['momonga: run run-1 STOPPED (Resource has been exhausted (e.g. check quota).', 'cause: provider_rate_limited', 'Resets at 22:01 (Asia/Tokyo).)'].join('\n'),
+    );
+  });
+
+  it('prints no reset line without a resetsAt', () => {
+    expect(describeEnd(rateLimited(), NOW, 'Asia/Tokyo')).toBe(['momonga: run run-1 STOPPED (Resource has been exhausted (e.g. check quota).', 'cause: provider_rate_limited)'].join('\n'));
   });
 });

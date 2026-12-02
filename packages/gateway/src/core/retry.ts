@@ -1,12 +1,13 @@
 import { computeBackoff } from '@momonga/foundation';
 import type { Clock } from '@momonga/foundation';
 import type { ClassifiedError, FallbackCause, PlanAccountRef, TargetBilling } from '@momonga/protocol';
-import { BILLING_CHANGE_ALLOWED, BILLING_CHANGE_REFUSED, DEFERRED_HEADER, fallbackCauseName } from '@momonga/protocol';
+import { BILLING_CHANGE_ALLOWED, BILLING_CHANGE_REFUSED, DEFERRED_HEADER, PROVIDER_RATE_LIMITED_CODE, fallbackCauseName } from '@momonga/protocol';
+import { TOO_MANY_REQUESTS_STATUS } from '../plan/http-status.ts';
 import { CandidateDropped, CandidateRefused, UnprobedTarget, refusalErrorOf } from './candidate-refusal.ts';
 import type { Refusal } from './candidate-refusal.ts';
 import { breakerVerdictOf } from './breaker-verdict.ts';
 import type { BreakerVerdict } from './breaker-verdict.ts';
-import { GatewayError, SKIPPABLE_CODES, deadlineExceededError, gatewayErrorFromBody } from './errors.ts';
+import { GatewayError, SKIPPABLE_CODES, deadlineExceededError, gatewayErrorFromBody, statusFor } from './errors.ts';
 import type { GuardedAdapter } from './guarded-adapter.ts';
 import type { BreakerOutcome, RequestToken } from './request-breaker.ts';
 import type { TargetRuntime } from './router.ts';
@@ -92,11 +93,14 @@ const sleep = (timers: GatewayTimers, ms: number, signal: AbortSignal): Promise<
 
 export const retryAfterSeconds = (retryAfterMs: number): string => String(Math.max(1, Math.ceil(retryAfterMs / 1000)));
 
-const finalError = (classified: ClassifiedError, totalWaitMs: number): GatewayError => {
+const isApiKeyTarget = (target: Pick<TargetRuntime, 'keyGroup' | 'plan'>): boolean => target.keyGroup !== undefined && target.plan === undefined;
+
+const finalError = (classified: ClassifiedError, totalWaitMs: number, apiKeyTarget: boolean): GatewayError => {
   const { retryAfterMs } = classified;
   if (retryAfterMs === undefined) return gatewayErrorFromBody(classified.error);
   const deferred = retryAfterMs > totalWaitMs;
-  return gatewayErrorFromBody(classified.error, {
+  const serviceRateLimited = deferred && apiKeyTarget && statusFor(classified.error.type, classified.error.code) === TOO_MANY_REQUESTS_STATUS;
+  return gatewayErrorFromBody(serviceRateLimited ? { ...classified.error, code: PROVIDER_RATE_LIMITED_CODE } : classified.error, {
     'retry-after': retryAfterSeconds(retryAfterMs),
     ...(deferred ? { [DEFERRED_HEADER]: 'true' } : {}),
   });
@@ -147,7 +151,7 @@ const withPlan = (error: GatewayError, plan: PlanAccountRef | undefined): Gatewa
   return new GatewayError({ status: error.status, type: error.body.type, code: error.body.code, message: error.body.message, param: error.body.param, headers: { ...error.headers }, plan });
 };
 
-type LastFailure = { kind: 'upstream'; classified: ClassifiedError; plan: PlanAccountRef | undefined } | { kind: 'skip'; error: GatewayError; plan: PlanAccountRef | undefined };
+type LastFailure = { kind: 'upstream'; classified: ClassifiedError; plan: PlanAccountRef | undefined; apiKeyTarget: boolean } | { kind: 'skip'; error: GatewayError; plan: PlanAccountRef | undefined };
 
 export const runWithRetry = async <T>(request: RetryRequest<T>): Promise<RetryOutcome<T>> => {
   const { candidates, policy, signal, deadlineAt, billing } = request;
@@ -180,7 +184,7 @@ export const runWithRetry = async <T>(request: RetryRequest<T>): Promise<RetryOu
     if (lastFailure === undefined && refusals.length > 0) throw withNotTried(refusalErrorOf(refusals), notTried);
     if (lastFailure === undefined) throw new Error('runWithRetry ended without trying any candidate');
     if (lastFailure.kind === 'skip') throw withNotTried(withPlan(lastFailure.error, lastFailure.plan), notTried);
-    throw withNotTried(withPlan(finalError(lastFailure.classified, policy.totalWaitMs), lastFailure.plan), notTried);
+    throw withNotTried(withPlan(finalError(lastFailure.classified, policy.totalWaitMs, lastFailure.apiKeyTarget), lastFailure.plan), notTried);
   };
 
   for (const [index, target] of candidates.entries()) {
@@ -260,7 +264,7 @@ export const runWithRetry = async <T>(request: RetryRequest<T>): Promise<RetryOu
           }
           verdict = classified.verdict ?? breakerVerdictOf(classified.error.type, classified.error.code);
           if (!classified.retryable || classified.stalled === true) throw withPlan(plainError(classified), plan);
-          lastFailure = { kind: 'upstream', classified, plan };
+          lastFailure = { kind: 'upstream', classified, plan, apiKeyTarget: isApiKeyTarget(target) };
           const movesOn = nextEligible() !== undefined && classified.fallback !== 'stop';
           const decision = nextWait({
             attempt: sends - 1,

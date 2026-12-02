@@ -126,6 +126,7 @@ import type { SecretResolver } from './secrets.ts';
 import { reachableEndpoint } from './adapters/shared/http-client.ts';
 import type { UpstreamLiveness } from './adapters/shared/http-client.ts';
 import { createAnthropicAdapter } from './adapters/anthropic/adapter.ts';
+import { createGeminiAdapter } from './adapters/gemini/adapter.ts';
 import { createChatCompletionsAdapter } from './adapters/chat-completions/adapter.ts';
 import { createCliSubprocessAdapter } from './adapters/cli-subprocess/adapter.ts';
 import type { SpawnCliProcess } from './adapters/cli-subprocess/adapter.ts';
@@ -1448,6 +1449,8 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
             createAnthropicAdapter({ ...common, apiVersion: target.apiVersion, authSource: authSourceOf(target, readKey) }),
             counter,
           );
+        case 'gemini':
+          return unmanagedPart(keys.part, createGeminiAdapter({ ...common, authSource: authSourceOf(target, readKey) }), counter);
         case 'system-one':
           return unmanagedPart(
             keys.part,
