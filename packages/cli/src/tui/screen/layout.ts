@@ -76,6 +76,9 @@ export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'hea
 
 export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
 
+export const infoRowOf = (rows: RowAllocation): number =>
+  rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
+
 export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
   let top = 1;
   for (const region of REGIONS) {

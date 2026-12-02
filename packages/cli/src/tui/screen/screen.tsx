@@ -17,6 +17,7 @@ export type ScreenRegions = {
   footer: ReactNode;
   subagents: ReactNode;
   suggestionHint?: ReactNode;
+  floating?: ReactNode;
 };
 
 export type ScreenView = 'fullscreen' | 'scrollback' | 'blank';
@@ -167,6 +168,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
           </Box>
         )}
       </Box>
+      {regions.floating ?? null}
     </Box>
   );
 }

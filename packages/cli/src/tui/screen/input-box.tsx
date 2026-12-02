@@ -163,15 +163,18 @@ export const SEND_MARK = ' ↑ ';
 const MODE_PREFIX = '◇ ';
 const CONTROL_GAP = '  ';
 
-export type InfoControl = 'attach' | 'mode' | 'send';
+export type InfoControl = 'attach' | 'mode' | 'model' | 'effort' | 'send';
 
-type InfoSpan = { readonly label: string; readonly from: number; readonly to: number };
+export type InfoSpan = { readonly label: string; readonly from: number; readonly to: number };
 
 export type InfoLayout = {
   readonly attach: InfoSpan | undefined;
   readonly modeGap: number;
   readonly mode: InfoSpan | undefined;
   readonly modelText: string;
+  readonly model: InfoSpan | undefined;
+  readonly effortGap: number;
+  readonly effort: InfoSpan | undefined;
   readonly middleGap: number;
   readonly sendGap: number;
   readonly send: InfoSpan;
@@ -215,7 +218,23 @@ export const infoLayout = (facts: FooterFacts, columns: number, filled: boolean)
   const modelText = facts.model === undefined || modelMax < 2 ? '' : fit([{ side: 'right', forms: cardModelForms(facts.model) }], modelMax);
   const sendGap = modelText === '' ? Math.max(0, beforeSend - usedLeft) : CONTROL_GAP.length;
   const middleGap = modelText === '' ? 0 : Math.max(1, beforeSend - usedLeft - displayWidth(modelText) - sendGap);
-  return { attach, modeGap, mode, modelText, middleGap, sendGap, send };
+  const modelStart = leftStart + usedLeft + middleGap;
+  let model: InfoSpan | undefined;
+  let effortGap = 0;
+  let effort: InfoSpan | undefined;
+  if (modelText !== '') {
+    const effortLabel = facts.model?.effort?.replace(/^effort:\s*/, '');
+    if (facts.model !== undefined && effortLabel !== undefined && modelText === `${facts.model.name}${CONTROL_GAP}${effortLabel}`) {
+      const modelWidth = displayWidth(facts.model.name);
+      const effortWidth = displayWidth(effortLabel);
+      model = { label: facts.model.name, from: modelStart, to: modelStart + modelWidth };
+      effortGap = CONTROL_GAP.length;
+      effort = { label: effortLabel, from: modelStart + modelWidth + effortGap, to: modelStart + modelWidth + effortGap + effortWidth };
+    } else {
+      model = { label: modelText, from: modelStart, to: modelStart + displayWidth(modelText) };
+    }
+  }
+  return { attach, modeGap, mode, modelText, model, effortGap, effort, middleGap, sendGap, send };
 };
 
 export const infoControlAt = (facts: FooterFacts | undefined, columns: number, filled: boolean, col: number): InfoControl | undefined => {
@@ -223,6 +242,8 @@ export const infoControlAt = (facts: FooterFacts | undefined, columns: number, f
   const layout = infoLayout(facts, columns, filled);
   if (layout.attach !== undefined && col >= layout.attach.from && col < layout.attach.to) return 'attach';
   if (layout.mode !== undefined && col >= layout.mode.from && col < layout.mode.to) return 'mode';
+  if (layout.model !== undefined && col >= layout.model.from && col < layout.model.to) return 'model';
+  if (layout.effort !== undefined && col >= layout.effort.from && col < layout.effort.to) return 'effort';
   if (col >= layout.send.from && col < layout.send.to) return 'send';
   return undefined;
 };
@@ -248,7 +269,17 @@ export function InfoRow({ facts, columns, filled, lit }: InfoRowProps) {
         </Text>
       )}
       {layout.middleGap > 0 ? ' '.repeat(layout.middleGap) : null}
-      {layout.modelText === '' ? null : <Text dimColor>{layout.modelText}</Text>}
+      {layout.model === undefined ? null : (
+        <Text {...(lit === 'model' ? selectionOver('surface.input') : { dimColor: true })}>
+          {layout.model.label}
+        </Text>
+      )}
+      {layout.effortGap > 0 ? ' '.repeat(layout.effortGap) : null}
+      {layout.effort === undefined ? null : (
+        <Text {...(lit === 'effort' ? selectionOver('surface.input') : { dimColor: true })}>
+          {layout.effort.label}
+        </Text>
+      )}
       {layout.sendGap > 0 ? ' '.repeat(layout.sendGap) : null}
       <Control label={layout.send.label} lit={lit === 'send'} variant="accent" />
     </Text>

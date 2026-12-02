@@ -1,0 +1,276 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { describe, expect, it, vi } from 'vitest';
+import { acceptedReasoningEfforts } from '@momonga/protocol';
+import { modelSettings } from '@momonga/testkit';
+import { dropUpHitAt, dropUpPlacement } from '../../src/tui/screen/drop-up.tsx';
+import type { DropUpItem } from '../../src/tui/screen/drop-up.tsx';
+import { infoControlAt, infoLayout } from '../../src/tui/screen/input-box.tsx';
+import type { FooterFacts } from '../../src/tui/screen/footer.tsx';
+import { displayWidth } from '../../src/tui/screen/wrap.ts';
+import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
+import { SESSION } from '../fake-backend.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
+import type { Instance } from '../ink-helpers.ts';
+import { runStarted, start } from '../tui-harness.tsx';
+import { columnOf } from './screen-fakes.ts';
+import { freshPlace } from './settings-harness.tsx';
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
+
+const MODEL_A = 'scripted/alpha';
+const MODEL_B = 'scripted/beta';
+const MODEL_C = 'scripted/gamma';
+const REASONING = { control: 'reasoning_effort', lowest: 'low' } as const;
+const PLAIN_MODIFIERS = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
+
+const mouse = (kind: 'press' | 'release' | 'move', row: number, col: number, button: 'left' | 'none' = 'left'): TerminalEvent => ({
+  type: 'mouse',
+  kind,
+  button,
+  col,
+  row,
+  ...PLAIN_MODIFIERS,
+});
+
+const click = (terminal: { emit(event: TerminalEvent): boolean }, row: number, col: number): void => {
+  terminal.emit(mouse('press', row, col));
+  terminal.emit(mouse('release', row, col));
+};
+
+const plainScreenLines = (app: Instance): string[] => stripVTControlCharacters(app.lastFrame() ?? '').split('\n');
+
+const hitCoords = (app: Instance, snippet: string, offset = 0): { row: number; col: number } => {
+  const lines = plainScreenLines(app);
+  const index = lines.findLastIndex((line) => line.includes(snippet));
+  if (index < 0) throw new Error(`missing "${snippet}" in screen:\n${lines.join('\n')}`);
+  const line = lines[index] ?? '';
+  return { row: index + 1, col: displayWidth(line.slice(0, line.indexOf(snippet))) + 1 + offset };
+};
+
+const prepareModelsPlace = (models: readonly string[], startModel: string) => {
+  const place = freshPlace();
+  fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+  fs.writeFileSync(
+    place.userFile,
+    JSON.stringify(
+      modelSettings({
+        start: startModel,
+        models: models.map((id) => ({ provider: 'scripted', id: id.replace(/^scripted\//, '') })),
+      }),
+      null,
+      2,
+    ),
+  );
+  return place;
+};
+
+const readStoredSettings = (settingsFile: string): { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> } } =>
+  JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> } };
+
+const sampleFacts = (effort?: string): FooterFacts => ({
+  mode: 'manual',
+  tokens: 0,
+  contextPercent: 0,
+  imageInput: false,
+  answer: undefined,
+  newline: undefined,
+  model: effort === undefined ? { name: 'alpha' } : { name: 'alpha', effort },
+});
+
+describe('infoLayout model/effort spans and drop-up placement', () => {
+  it('separates model and effort controls and drops effort before model when narrow', () => {
+    const facts = sampleFacts('effort: medium');
+    const wide = infoLayout(facts, 80, false);
+    expect(wide.model?.label).toBe('alpha');
+    expect(wide.effort?.label).toBe('medium');
+    expect(wide.effort?.from).toBe((wide.model?.to ?? 0) + 2);
+    expect(infoControlAt(facts, 80, false, wide.model!.from)).toBe('model');
+    expect(infoControlAt(facts, 80, false, wide.effort!.from)).toBe('effort');
+
+    const narrow = infoLayout(facts, 30, false);
+    expect(narrow.model?.label).toBe('alpha');
+    expect(narrow.effort).toBeUndefined();
+    expect(infoControlAt(facts, 30, false, narrow.model!.from)).toBe('model');
+  });
+
+  it('right-aligns the drop-up box to anchorEnd and resolves hit regions accurately', () => {
+    const items: DropUpItem[] = [
+      { id: 'low', label: 'low', active: false },
+      { id: 'medium', label: 'medium', active: true },
+      { id: 'high', label: 'high', active: false },
+    ];
+    const placement = dropUpPlacement(items, 80, 68, 30, 8);
+    expect(placement.colTo).toBe(68);
+    expect(placement.framed).toBe(true);
+    expect(placement.totalRows).toBe(5);
+    expect(placement.rowFrom).toBe(25);
+    expect(placement.rowTo).toBe(29);
+    expect(dropUpHitAt(items, 0, placement, 25, placement.colFrom)).toBe('frame');
+    expect(dropUpHitAt(items, 0, placement, 29, placement.colFrom)).toBe('frame');
+    expect(dropUpHitAt(items, 0, placement, 26, placement.colFrom - 1)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 26, placement.colTo)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 30, placement.colFrom + 2)).toBe('outside');
+    expect(dropUpHitAt(items, 0, placement, 27, placement.colFrom + 2)).toEqual({ kind: 'item', index: 1 });
+  });
+
+  it('supports scrolling when items exceed visibleRows', () => {
+    const items: DropUpItem[] = Array.from({ length: 8 }, (_, idx) => ({ id: `m${idx}`, label: `model-${idx}`, active: idx === 0 }));
+    const placement = dropUpPlacement(items, 80, 68, 30, 6);
+    expect(placement.visibleRows).toBe(4);
+    expect(placement.rowFrom).toBe(24);
+    expect(placement.rowTo).toBe(29);
+    expect(dropUpHitAt(items, 0, placement, 28, placement.colFrom + 2)).toBe('more-down');
+    expect(dropUpHitAt(items, 2, placement, 25, placement.colFrom + 2)).toBe('more-up');
+    expect(dropUpHitAt(items, 2, placement, 26, placement.colFrom + 2)).toEqual({ kind: 'item', index: 2 });
+  });
+});
+
+describe('clicking model and effort in InfoRow opens a drop-up and persists defaults', () => {
+  it('switches the session model, writes models.start to settings, and shows the hand-over line on next send', async () => {
+    const place = prepareModelsPlace([MODEL_A, MODEL_B, MODEL_C], MODEL_A);
+    const { app, backend, terminal } = await start(
+      {
+        models: [MODEL_A, MODEL_B, MODEL_C],
+        reasoning: { [MODEL_A]: REASONING, [MODEL_B]: REASONING, [MODEL_C]: REASONING },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: MODEL_A, effort: 'medium' },
+        startedRuns: [{ modelSwitch: { from: MODEL_A, to: MODEL_B } }],
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
+      const askRowBefore = hitCoords(app, 'Ask anything').row;
+      const chipsRowBefore = hitCoords(app, '▭ project').row;
+      const infoRowBefore = hitCoords(app, 'alpha  medium').row;
+
+      const modelHit = hitCoords(app, 'alpha  medium', 1);
+      terminal.emit(mouse('move', modelHit.row, modelHit.col, 'none'));
+      click(terminal, modelHit.row, modelHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha') && stripVTControlCharacters(shown).includes('beta'));
+      const openedLines = columnOf(stripVTControlCharacters(opened), 120);
+      const dropItemRow = openedLines.findIndex((line) => line.includes('✓ alpha'));
+      const infoRowIndex = openedLines.findIndex((line) => line.includes('alpha  medium'));
+      expect(dropItemRow).toBeGreaterThanOrEqual(0);
+      expect(dropItemRow).toBeLessThan(infoRowIndex);
+      expect(hitCoords(app, 'Ask anything').row).toBe(askRowBefore);
+      expect(hitCoords(app, '▭ project').row).toBe(chipsRowBefore);
+      expect(hitCoords(app, 'alpha  medium').row).toBe(infoRowBefore);
+      const rowDirectlyAboveInfo = plainScreenLines(app)[infoRowBefore - 2] ?? '';
+      expect(rowDirectlyAboveInfo).toContain('╰');
+      expect(rowDirectlyAboveInfo).toContain('╯');
+
+      const betaHit = hitCoords(app, 'beta', 2);
+      click(terminal, betaHit.row, betaHit.col);
+      await untilFrame(app, (shown) => shown.includes('beta  medium') && !stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilOutput(app, 'model: beta (effort: medium); applies from the next run');
+      expect(readStoredSettings(place.userFile).models.start).toBe(MODEL_B);
+      expect(backend.calls.filter((call) => call === 'openSession')).toHaveLength(1);
+
+      await runStarted(backend, app, 'after switch');
+      await untilOutput(app, '── conversation handed over: alpha → beta ──');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('switches reasoning effort from drop-up, saves the model default to settings, and toggles/closes cleanly', async () => {
+    const place = prepareModelsPlace([MODEL_A, MODEL_B], MODEL_A);
+    const { app, backend, terminal } = await start(
+      {
+        models: [MODEL_A, MODEL_B],
+        reasoning: { [MODEL_A]: REASONING, [MODEL_B]: REASONING },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: MODEL_A, effort: 'medium' },
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
+
+      const effortHit = hitCoords(app, 'medium', 1);
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium') && stripVTControlCharacters(shown).includes('high'));
+
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ medium'));
+
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
+      const modelHit = hitCoords(app, 'alpha  medium', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha'));
+
+      click(terminal, 3, 40);
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ alpha'));
+
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
+      const openCalls = backend.calls.filter((call) => call === 'openSession').length;
+      click(terminal, 4, 5);
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ medium'));
+      expect(backend.calls.filter((call) => call === 'openSession')).toHaveLength(openCalls);
+
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
+      const highHit = hitCoords(app, '  high ', 2);
+      click(terminal, highHit.row, highHit.col);
+      await untilFrame(app, (shown) => shown.includes('alpha  high') && !stripVTControlCharacters(shown).includes('✓ medium'));
+      await untilOutput(app, 'effort: high for alpha; saved');
+
+      const stored = readStoredSettings(place.userFile);
+      const alphaEntry = stored.models.connections[0]?.models.find((entry) => entry.id === 'alpha');
+      expect(alphaEntry?.effort).toBe('high');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('supports keyboard navigation (Up/Down/Enter/Esc) and ignores unavailable efforts when model declares none', async () => {
+    const place = prepareModelsPlace([MODEL_A, MODEL_B], MODEL_A);
+    const { app, terminal } = await start(
+      {
+        models: [MODEL_A, MODEL_B],
+        reasoning: { [MODEL_A]: REASONING },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: MODEL_A, effort: 'medium' },
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, 'alpha  medium');
+
+      const effortHit = hitCoords(app, 'medium', 1);
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
+
+      app.stdin.write(KEYS.escape);
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ medium'));
+
+      click(terminal, effortHit.row, effortHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
+      const accepted = acceptedReasoningEfforts(REASONING);
+      const mediumIndex = accepted.indexOf('medium');
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      const nextLevel = accepted[(mediumIndex + 1) % accepted.length]!;
+      await untilFrame(app, `alpha  ${nextLevel}`);
+
+      const modelHit = hitCoords(app, `alpha  ${nextLevel}`, 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha'));
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('beta') && !shown.includes(`beta  ${nextLevel}`));
+      await untilOutput(app, 'model: beta (effort: not available); applies from the next run');
+      expect(readStoredSettings(place.userFile).models.start).toBe(MODEL_B);
+    } finally {
+      app.unmount();
+    }
+  });
+});
