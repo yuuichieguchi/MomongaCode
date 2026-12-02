@@ -29,7 +29,7 @@ import { layoutOf } from './layout.ts';
 import { FIVE_MINUTES_MS } from './setting-defaults.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { ADAPTERS } from './adapters.ts';
-import type { AdapterKind, WireFacts } from './adapters.ts';
+import type { AdapterKind, AdapterTraits, WireFacts } from './adapters.ts';
 import { addressProblem, withDefaultAddress } from './probe-record-key.ts';
 import type { PlanProfile } from './plan-profiles.ts';
 import { PROVIDER_NAME_RULE_TEXT, derivedNameProblem, isProviderName, providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
@@ -64,7 +64,7 @@ import type {
   TargetCapabilitiesCore,
 } from './settings.ts';
 
-export type ResolvedModel = ResolvedModelTarget & { canon: string; provider: string; providerWritten: boolean; ownName: string; defaultTag?: string; naming: ModelNaming; outputKind: ModelOutputKind };
+export type ResolvedModel = ResolvedModelTarget & { reasoningNotice?: string; canon: string; provider: string; providerWritten: boolean; ownName: string; defaultTag?: string; naming: ModelNaming; outputKind: ModelOutputKind };
 
 export type ResolvedConnection = {
   provider: string;
@@ -338,14 +338,11 @@ const checkSamplingVersion = (target: AnthropicTarget, apiVersion: AnthropicApiV
   }
 };
 
-const resolveAnthropic = (target: AnthropicTarget, place: Where, warnings: string[]): ResolvedAnthropicTarget => {
+const resolveAnthropic = (target: AnthropicTarget, place: Where): ResolvedAnthropicTarget => {
   const where = place.entry;
   checkThinkingBudgets(target, where);
   const apiVersion = target.apiVersion ?? DEFAULT_ANTHROPIC_API_VERSION;
   checkSamplingVersion(target, apiVersion, where);
-  if (target.capabilities.reasoning === undefined) {
-    warnings.push(`${where}: capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it`);
-  }
   return {
     adapter: 'anthropic',
     model: target.model,
@@ -396,9 +393,9 @@ const checkJsonMode = (target: ModelTarget, where: string): void => {
   throw new ConfigError(`${where}: capabilities.jsonMode is json_object, but the adapter ${target.adapter} has no JSON-only request form; declare jsonMode none or remove it`);
 };
 
-type ResolveContext = { warnings: string[]; servers: ServerRegistry; profiles: PlanProfiles };
+type ResolveContext = { servers: ServerRegistry; profiles: PlanProfiles };
 
-const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { warnings, servers, profiles }: ResolveContext): ResolvedModelTarget => {
+const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { servers, profiles }: ResolveContext): ResolvedModelTarget => {
   switch (target.adapter) {
     case 'managed':
       return resolveManaged(target, where, servers);
@@ -407,7 +404,7 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { w
     case 'open-responses':
       return 'plan' in target ? resolvePlan(target, provider, where, profiles) : resolveOpenResponses(target, provider, where);
     case 'anthropic':
-      return resolveAnthropic(target, where, warnings);
+      return resolveAnthropic(target, where);
     case 'ollama':
       return resolveOllama(target, where);
     case 'system-one':
@@ -426,8 +423,16 @@ const idempotencyKeyHeaderOf = (target: ModelTarget, where: string): { idempoten
   return { idempotencyKeyHeader };
 };
 
-const resolveTarget = (target: ModelTarget, provider: string, where: Where, context: ResolveContext): ResolvedModelTarget => ({
+const reasoningNoticeOf = (target: ModelTarget, { entry }: Where): { reasoningNotice?: string } => {
+  const traits: AdapterTraits = ADAPTERS[target.adapter];
+  const sentence = traits.undeclaredReasoning;
+  const declared = target.capabilities !== undefined && 'reasoning' in target.capabilities ? target.capabilities.reasoning : undefined;
+  return sentence === undefined || declared !== undefined ? {} : { reasoningNotice: `${entry}: ${sentence}` };
+};
+
+const resolveTarget = (target: ModelTarget, provider: string, where: Where, context: ResolveContext): ResolvedModelTarget & { reasoningNotice?: string } => ({
   ...resolveAdapter(target, provider, where, context),
+  ...reasoningNoticeOf(target, where),
   ...('answers' in target && target.answers !== undefined ? { answers: target.answers } : {}),
   ...idempotencyKeyHeaderOf(target, where.connection),
 });
@@ -530,7 +535,7 @@ const resolveConnections = (connections: readonly ModelConnection[], source: str
     });
   });
   const premature = 'unnamed';
-  targets.forEach((entries) => entries.forEach(({ flat, place }) => resolveTarget(flat, premature, place, { ...context, warnings: [] })));
+  targets.forEach((entries) => entries.forEach(({ flat, place }) => resolveTarget(flat, premature, place, context)));
   connections.forEach((connection, index) => checkDuplicateIds(connection, ownNames[index] as string[], tags[index], source, `models.connections[${index}]`));
   connections.forEach((connection, index) => checkProviderName(connection, wheres[index] as string, kinds));
   const providers = connections.map((connection) => providerNameOf(connection, kinds));
@@ -659,7 +664,7 @@ const warnUnallowedBillingChanges = (changes: readonly BillingChange[], { models
 
 export const resolveModels = (models: ModelsSettings | undefined, { source, warnings, servers, planProfiles = PLAN_PROFILES, classifier, memoryReviewModel, kinds = SERVER_KINDS }: ResolveModelsOptions): ResolvedModels => {
   const dialects = resolveDialects(models?.dialects, source);
-  const configured = resolveConnections((models?.connections ?? []).map(withDefaultAddress), source, kinds, { warnings, servers, profiles: planProfiles });
+  const configured = resolveConnections((models?.connections ?? []).map(withDefaultAddress), source, kinds, { servers, profiles: planProfiles });
   const displays = displayMapOf(configured.views);
   const references = resolveReferences(models, { classifier, memoryReviewModel }, configured.views, displays, source);
   checkModelDialects(models?.connections ?? [], dialects, source);

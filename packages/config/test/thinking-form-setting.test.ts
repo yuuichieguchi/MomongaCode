@@ -14,9 +14,11 @@ const anthropicTarget = (reasoning?: Record<string, unknown>): Record<string, un
 
 const load = async (target: Record<string, unknown>) => {
   const tree = makeTree();
-  writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', target)] } });
-  return loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+  const file = writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', target)] } });
+  return { file, ...(await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) })) };
 };
+
+const UNDECLARED_REASONING = 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it';
 
 const expectRejected = async (target: Record<string, unknown>, ...fragments: (string | RegExp)[]): Promise<void> => {
   const tree = makeTree();
@@ -91,9 +93,29 @@ describe('declared thinking form of an anthropic target', () => {
 });
 
 describe('an anthropic target that declares no thinking form', () => {
-  it('tells the user that the target will be sent no thinking request', async () => {
+  it('keeps the model fact out of the settings warnings', async () => {
     const { warnings } = await load(anthropicTarget());
-    expect(thinkingWarningsOf(warnings)).toHaveLength(1);
+    expect(thinkingWarningsOf(warnings)).toEqual([]);
+  });
+
+  it('carries the fact on the resolved model as its reasoning notice, naming the file and the entry', async () => {
+    const { file, settings } = await load(anthropicTarget());
+    expect(modelOf(settings, 'remote')['reasoningNotice']).toBe(`${file}: models.connections[0].models[0]: ${UNDECLARED_REASONING}`);
+  });
+
+  it.for([
+    { control: 'thinking', form: 'adaptive', efforts: ['low'] },
+    { control: 'thinking', form: 'budget', budgets: { low: 2048 } },
+    { control: 'none' },
+  ])('carries no reasoning notice once the target declares its reasoning %o', async (reasoning) => {
+    const { settings } = await load(anthropicTarget(reasoning));
+    expect(modelOf(settings, 'remote')).not.toHaveProperty('reasoningNotice');
+  });
+
+  it.for(['chat-completions', 'open-responses'])('carries no reasoning notice on an undeclared %s target', async (adapter) => {
+    const { settings, warnings } = await load({ adapter, provider: 'ollama', model: 'model-a', baseUrl: 'http://127.0.0.1:1234/v1', capabilities: CAPABILITIES });
+    expect(modelOf(settings, 'remote')).not.toHaveProperty('reasoningNotice');
+    expect(thinkingWarningsOf(warnings)).toEqual([]);
   });
 
   it('says nothing about thinking once the target declares a form', async () => {

@@ -21,6 +21,7 @@ export type AdapterTraits = {
   readonly measured: 'always' | 'when-tool-calling-auto' | 'never';
   readonly serverListable: boolean;
   readonly wire: WireFacts;
+  readonly undeclaredReasoning?: string;
 };
 
 const ANTHROPIC_WIRE_CACHE_BREAKPOINTS = 4;
@@ -77,6 +78,7 @@ export const ADAPTERS = {
     measured: 'never',
     serverListable: true,
     wire: { stopSequences: false, parallelToolCalls: true, tokenCounting: 'exact', promptCache: { kind: 'breakpoints', maxBreakpoints: ANTHROPIC_WIRE_CACHE_BREAKPOINTS } },
+    undeclaredReasoning: 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it',
   },
   ollama: {
     outputKind: 'text',

@@ -251,7 +251,7 @@ const MCP_FILES_ONLY = { hooks: false, mcp: true } as const;
 export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEnv, clientValues = {}, signal, user, kept, sessionServers, recordFlagApprovals }: LoadMcpServersOptions): Promise<LoadMcpServersResult> => {
   const asker = askerOf(signal);
   const loaded = await loadLayersForUser({ home, projectDir, trust, asker, integration: MCP_FILES_ONLY, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
-  const warnings = [...loaded.warnings, ...loaded.mcpWarnings];
+  const warnings = [...loaded.mcpWarnings];
   const userSettings = loaded.layers.find((layer) => layer.origin === 'user');
   const approvingSettings = loaded.layers.filter((layer) => layer.origin === 'user' || layer.origin === 'local').map((layer) => layer.settings);
 
