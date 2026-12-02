@@ -819,7 +819,88 @@ describe('desktop-look Sidebar sections scroll on their own', () => {
     expect(sessionsBodyOf(top).slice(1)).toEqual([...tasksFrom(0, 8), '↓ 6 more below']);
     app.unmount();
   });
+  it('scrolls only the Agents section with the wheel over it, and moves it one page when its mark is clicked', async () => {
+    const { app, terminal } = await startWithTasksAndTwelveSubagents();
+    const first = app.lastFrame() ?? '';
+    expect(agentsBodyOf(first)).toEqual(['◆  main', ...subagentRows(1, 3), '↓ 9 more below']);
+    const sessionsBefore = sessionsBodyOf(first);
+
+    const over = hitCoords(app, subagentName(2), 1);
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    const down = await untilFrame(app, (shown) => agentsBodyOf(shown)[0] === '↑ 3 more above');
+    expect(agentsBodyOf(down)).toEqual(['↑ 3 more above', ...subagentRows(3, 3), '↓ 7 more below']);
+    expect(sessionsBodyOf(down)).toEqual(sessionsBefore);
+
+    const mark = hitCoords(app, '↓ 7 more below', 1);
+    click(terminal, mark.row, mark.col);
+    const paged = await untilFrame(app, (shown) => agentsBodyOf(shown)[0] === '↑ 6 more above');
+    expect(agentsBodyOf(paged)).toEqual(['↑ 6 more above', ...subagentRows(6, 3), '↓ 4 more below']);
+    expect(sessionsBodyOf(paged)).toEqual(sessionsBefore);
+
+    const lastMark = hitCoords(app, '↓ 4 more below', 1);
+    click(terminal, lastMark.row, lastMark.col);
+    const clamped = await untilFrame(app, (shown) => agentsBodyOf(shown)[0] === '↑ 9 more above');
+    expect(agentsBodyOf(clamped)).toEqual(['↑ 9 more above', ...subagentRows(9, 4)]);
+    expect(sessionsBodyOf(clamped)).toEqual(sessionsBefore);
+    app.unmount();
+  });
+
+  it('follows ctrl+x s and down into a hidden agent and opens it with enter', async () => {
+    const { app } = await startWithTasksAndTwelveSubagents();
+    await focusSidebarRow(app, subagentName(8));
+    const focused = app.lastFrame() ?? '';
+    expect(agentsBodyOf(focused)).toEqual(['↑ 6 more above', ...subagentRows(6, 3), '↓ 4 more below']);
+    expect(invertedSidebarRowsOf(focused).filter((row) => row.includes('main') || TWELVE_SUBAGENTS.some((agent) => row.includes(agent)))).toEqual([subagentRow(8)]);
+
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, `Subagent ${subagentName(8)}`);
+    app.unmount();
+  });
+
+  it("keeps each section's scroll position, clamped, when the terminal is resized", async () => {
+    const { app, terminal } = await startWithTasks();
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    const over = hitCoords(app, taskTitle(2), 1);
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 3 more above');
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    const end = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 5 more above');
+    expect(sessionsBodyOf(end)).toEqual(['↑ 5 more above', ...tasksFrom(5, 9)]);
+
+    terminal.resize(140, 30);
+    const tall = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === taskTitle(0));
+    expect(sessionsBodyOf(tall)).toEqual(tasksFrom(0, 14));
+
+    terminal.resize(140, 27);
+    const middle = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 2 more above');
+    expect(sessionsBodyOf(middle)).toEqual(['↑ 2 more above', ...tasksFrom(2, 12)]);
+
+    terminal.resize(140, 24);
+    const back = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 5 more above');
+    expect(sessionsBodyOf(back)).toEqual(['↑ 5 more above', ...tasksFrom(5, 9)]);
+    expect(agentsBodyOf(back)).toEqual(['◆  main']);
+    app.unmount();
+  });
 });
+
+const agentsBodyOf = (shown: string): string[] => {
+  const column = sidebarColumnOf(shown);
+  const heading = column.findIndex((line) => line === 'Agents');
+  const end = column.findIndex((line, index) => index > heading && line === '');
+  return column.slice(heading + 1, end);
+};
+const subagentName = (index: number): string => `g${String(index).padStart(2, '0')}`;
+const subagentRow = (index: number): string => `◇  ${subagentName(index)}: starting`;
+const subagentRows = (first: number, count: number): string[] => Array.from({ length: count }, (_, offset) => subagentRow(first + offset));
+const TWELVE_SUBAGENTS = Array.from({ length: 12 }, (_, index) => subagentName(index + 1));
+const startWithTasksAndTwelveSubagents = async () => {
+  const started = await startWithTasks();
+  await untilFrame(started.app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+  await runStarted(started.backend, started.app, 'work');
+  TWELVE_SUBAGENTS.forEach((agent, index) => started.backend.following().onChildStarted(agent, `sub-${index + 1}`, 0, 'm', undefined));
+  await untilFrame(started.app, (shown) => agentsBodyOf(shown).includes('↓ 9 more below'));
+  return started;
+};
 
 describe('desktop-look button panels and O3(b)', () => {
   it('renders filled horizontal button cards for approvals and outlined cards for pickers, with two-click O3(b) on enter lists', async () => {
