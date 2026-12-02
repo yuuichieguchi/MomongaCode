@@ -159,6 +159,8 @@ From the command line:
 
    Use `--api` (`ollama`, `openai`, `anthropic`, `gemini`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. With `--api gemini` and no `--window`, the context window and the largest reply are read from the model list of the service with the given key. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
 
+When a service you reach with an API key answers HTTP 429 and states a wait longer than MomongaCode waits on its own in total (84 seconds), the run stops instead of failing. The session shows the service's message and, when the wait is known, the time it ends in your time zone (`Resets at 22:01 (Asia/Tokyo).`). Choose `Continue with another model` to pick a model from the `/model` list, which works as described for a subscription account above, or `Dismiss`; there is no `Manage usage` row, because an API-key service names no usage page. A shorter stated wait is waited out and the request is sent again, and a service reached without a key (a local server, for example) keeps its earlier behaviour. With `momonga -p` the run ends `STOPPED` with a non-zero exit status, and stderr carries the message, `cause: provider_rate_limited` and the reset line.
+
 > **Note on metered models:** Pay-per-use models are never probed without your consent. The first probe request stops and tells you the maximum requests, input tokens, and output tokens it may send, along with the command to approve it. That consent is saved for that model and bound.
 
 ### The first prompt
@@ -185,7 +187,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 ### Interface, models & tools
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
-- **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
+- **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
 - **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 
@@ -749,7 +751,7 @@ MomongaCode is organized as an npm workspace under `packages/`. The `momonga` CL
 | Client | `packages/cli` | CLI, terminal UI, and ACP editor server; starts and talks to the daemon. |
 | Supervisor | `packages/supervisor` | Manages gateway and runtime lifecycles across versioned daemon generations so updates hand over without interrupting active work. Settings are read per operation with no child restart. |
 | Runtime | `packages/runtime` | Drives sessions, runs, and the model/tool loop—combining context, policy, tools, sandbox, and persistence. |
-| Gateway | `packages/gateway` | Centralizes model traffic across Ollama, chat-completions, Open Responses, and Anthropic adapters (plus routing, retries, admission, probing, and managed servers like Apple's `fm`). |
+| Gateway | `packages/gateway` | Centralizes model traffic across Ollama, chat-completions, Open Responses, Anthropic, and Gemini adapters (plus routing, retries, admission, probing, and managed servers like Apple's `fm`). |
 | Store | `packages/store` | Persists runs, events, approvals, memories, rules, and jobs in databases under `~/.momonga/state`. |
 | Context | `packages/context` | Builds budgeted prompts, compacts session history, and formats tool outputs. |
 | Memory | `packages/memory` | Handles memory validity checks, recall ranking, deduplication, forgetting, and adaptive budget sizing. |
