@@ -1,6 +1,7 @@
 import type { TestContext } from 'vitest';
 import type { GatewayHealth, LocalServerDetection, PlanAccountsResponse } from '@momonga/protocol';
-import type { DetectRequest, ModelsShell } from '../src/commands/models.ts';
+import { serviceModelsReader } from '../src/commands/models.ts';
+import type { DetectRequest, ModelsShell, ServiceModelsPorts } from '../src/commands/models.ts';
 import { createFoundServers } from '../src/tui/models/context.ts';
 import type { ModelsFlowContext } from '../src/tui/models/context.ts';
 import type { PickRequest, TextRequest } from '../src/tui/picker.tsx';
@@ -23,6 +24,8 @@ export type FlowFakes = {
   cancelPhase?: string;
   cancelOccurrence?: number;
   model?: string;
+  env?: Readonly<Record<string, string>>;
+  fetch?: ServiceModelsPorts['fetch'];
 };
 
 export type FlowHarness = {
@@ -94,6 +97,16 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
         },
         describe: harness.shell.describe,
         programModel: harness.shell.programModel,
+        serviceModels: serviceModelsReader({
+          fetch: fakes.fetch ?? globalThis.fetch,
+          clock: { now: () => Date.now() },
+          env: fakes.env ?? {},
+          readSecret: async (name) => {
+            const value = secrets.get(name);
+            if (value === undefined) throw new Error(`this case stores no secret ${name}`);
+            return value;
+          },
+        }),
       }),
       storeSecret: async (name, value) => void secrets.set(name, value),
       health: async () =>

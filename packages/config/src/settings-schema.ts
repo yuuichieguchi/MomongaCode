@@ -506,6 +506,8 @@ const GEMINI_CONNECTION_SCHEMA = {
 
 const KEY_REQUIRED_ADAPTERS: readonly unknown[] = [ANTHROPIC_CONNECTION_SCHEMA.properties.adapter.const, GEMINI_CONNECTION_SCHEMA.properties.adapter.const];
 
+export const requiresApiKey = (adapter: string): boolean => KEY_REQUIRED_ADAPTERS.includes(adapter);
+
 const API_KEY_NAMES = Object.keys(API_KEY_PROPERTIES);
 
 export const apiKeyChoiceProblem = (connection: Readonly<Record<string, unknown>>): string | undefined => {

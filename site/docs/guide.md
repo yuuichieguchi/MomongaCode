@@ -141,6 +141,10 @@ When a subscription account reaches its usage limit, the run stops and the sessi
 
 ### An API key
 
+In a session, run `/login` and choose `Add an API key` (or `/model` → `Model settings…` → `Add a model` → `Use a service with an API key`), then choose the API: `OpenAI-compatible API`, `Anthropic API`, `Gemini API`, or `OpenAI Responses API`. MomongaCode asks for the address (for `Anthropic API` and `Gemini API` the prompt names the known address, and Enter takes it), the key (an environment variable or the system secret store) and a service name. For `Gemini API` it then reads the models the service lists with that key and shows them; the model you choose is written with the context window and the largest reply, in tokens, that the service lists. A key you type is saved in the secret store only when a model is added.
+
+From the command line:
+
 1. Store your API key in the OS secret store under a name of your choice. The key is read interactively from the terminal and never written to settings files:
 
    ```sh
@@ -153,7 +157,7 @@ When a subscription account reaches its usage limit, the run stops and the sessi
    momonga models add --address <url> --api <api> --model <own name> --api-key-secret <name> --yes
    ```
 
-   Use `--api` (`ollama`, `openai`, `anthropic`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
+   Use `--api` (`ollama`, `openai`, `anthropic`, `gemini`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. With `--api gemini` and no `--window`, the context window and the largest reply are read from the model list of the service with the given key. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
 
 > **Note on metered models:** Pay-per-use models are never probed without your consent. The first probe request stops and tells you the maximum requests, input tokens, and output tokens it may send, along with the command to approve it. That consent is saved for that model and bound.
 
@@ -584,13 +588,13 @@ With no hooks file, no MCP file and none of the new keys or events in any settin
 
 **Naming models.** Every model uses the exact name its server reports. Its full name is `server/own-name` (for example, `ollama/devstral-small-2:latest`). If the model name is unique across your configured servers, you can pass just the short name (`--model devstral-small-2`); if two servers expose the same name, use the full name.
 
-**Connections.** Each server or account is an entry in `models.connections` specifying an `adapter` (`ollama`, `chat-completions`, `open-responses`, `anthropic`, `managed`, or `system-one`), its address, and its `models` list (each with an `id` and `capabilities`). `system-one` connections serve choice-only judging models (such as TypeSafe Jev on OpenRouter) for `autoMode.classifier` and `memory.autoReviewModel`; they require `baseUrl` and `capabilities.contextWindow` and cannot be used as session, fallback, or other role models (see [Judging models](judging-models.md)). The server prefix of the full name comes from `provider`; if omitted, it defaults to `ollama` or `anthropic` for those adapters, the account name for subscriptions, the server program for `managed` connections, or a name derived from the address (such as `srv-127.0.0.1-1234`).
+**Connections.** Each server or account is an entry in `models.connections` specifying an `adapter` (`ollama`, `chat-completions`, `open-responses`, `anthropic`, `gemini`, `managed`, or `system-one`), its address, and its `models` list (each with an `id` and `capabilities`). `system-one` connections serve choice-only judging models (such as TypeSafe Jev on OpenRouter) for `autoMode.classifier` and `memory.autoReviewModel`; they require `baseUrl` and `capabilities.contextWindow` and cannot be used as session, fallback, or other role models (see [Judging models](judging-models.md)). The server prefix of the full name comes from `provider`; if omitted, it defaults to `ollama`, `anthropic` or `gemini` for those adapters, the account name for subscriptions, the server program for `managed` connections, or a name derived from the address (such as `srv-127.0.0.1-1234`).
 
 **Credentials.** Keys are always referenced, never stored directly in `settings.json`:
 
 - `apiKeyEnv` — name of an environment variable holding the key.
 - `apiKeySecret` — name of an entry in the OS secret store created with `momonga secret set <name>`.
-- `anthropic` connections require exactly one of the two; `chat-completions`, `open-responses`, and `system-one` accept at most one; `ollama` and `managed` take none.
+- `anthropic` and `gemini` connections require exactly one of the two; `chat-completions`, `open-responses`, and `system-one` accept at most one; `ollama` and `managed` take none.
 
 Example configuration:
 

@@ -1,11 +1,11 @@
 import path from 'node:path';
-import { baseUrlProblem, modelNamingOf, providerNameOf, serverNameFromCommand } from '@momonga/config';
+import { baseUrlProblem, defaultBaseUrlOf, modelNamingOf, providerNameOf, requiresApiKey, serverNameFromCommand } from '@momonga/config';
 import { LOCAL_SERVER_CANDIDATES, MANAGED_SERVERS, PROVIDER_NAME_PATTERN, canonOf, displayMapOf, managedServerOf, withDefaultTag } from '@momonga/protocol';
-import type { ManagedServerDescription, DetectedLocalServer, DetectedModel, LocalServerDetection, ModelView } from '@momonga/protocol';
+import type { ManagedServerDescription, DetectedLocalServer, DetectedModel, LocalServerDetection, ModelView, ServerKindAdapter } from '@momonga/protocol';
 import { describeFailure } from '../../failure.ts';
 import { wholeNumberWithin } from '../../models-check.ts';
-import { addProposalOf, entryOf, foundProposalOf, foundRowOf, kindOf, nameInputOf, offeredServers, proposeForm, serverChoosesWindow } from '../../commands/models.ts';
-import type { ModelsEdit, ModelsProposal } from '../../commands/models.ts';
+import { addProposalOf, entryOf, foundProposalOf, foundRowOf, kindOf, listedEntryOf, listsModelsWithKey, nameInputOf, offeredServers, proposeForm, serverChoosesWindow, serviceModelsOf } from '../../commands/models.ts';
+import type { GivenKey, ModelsEdit, ModelsProposal } from '../../commands/models.ts';
 import { NO_SERVER_ANSWERED_TEXT, noServerAnsweredAtText } from '../../models-texts.ts';
 import { MEASURING_TEXT } from '../screen/waiting-row.tsx';
 import { cancellable, chosenOf, chosenThen, confirmAndWrite, hostOf, openEdit, refusedSentence } from './context.ts';
@@ -37,7 +37,7 @@ import {
   SAVING_KEY_PHASE,
   SEARCHING_PHASE,
   SEARCH_ROW,
-  SERVICE_ADDRESS_PROMPT,
+  READING_MODELS_PHASE,
   SERVICE_API_ROWS,
   SERVICE_NAME_PROMPT,
   SERVICE_ROW,
@@ -45,6 +45,7 @@ import {
   builtInServerRow,
   nameTakenText,
   programNamePrompt,
+  serviceAddressPrompt,
   windowPrompt,
   windowProblem,
 } from './texts.ts';
@@ -158,7 +159,11 @@ const addTyped = async (context: ModelsFlowContext, opened: Opened, connection: 
 const addUnanswered = async (context: ModelsFlowContext, opened: Opened, address: string): Promise<AddOutcome> => {
   const added = await chosenThen(context, { title: noServerAnsweredAtText(address), rows: API_ROWS.map((row) => ({ label: row.label })) }, async (api) => {
     const row = API_ROWS[api];
-    return row === undefined ? NOT_ADDED : addTyped(context, opened, { adapter: row.adapter, baseUrl: address });
+    if (row === undefined) return NOT_ADDED;
+    const base = { adapter: row.adapter, baseUrl: address };
+    if (!requiresApiKey(row.adapter)) return addTyped(context, opened, base);
+    const key = await askKey(context);
+    return key === undefined ? NOT_ADDED : addKeyed(context, opened, base, key);
   });
   return added?.value;
 };
@@ -232,18 +237,50 @@ export const secretNameOf = (server: string): string => `${server}${SECRET_NAME_
 
 export const storeKey = (context: ModelsFlowContext, name: string, value: string): Promise<void> => context.wait(SAVING_KEY_PHASE, (signal) => context.backend.storeSecret(name, value, signal));
 
+const askServiceAddress = async (context: ModelsFlowContext, known: string | undefined): Promise<string | undefined> => {
+  const typed = await context.overlays.promptText({ title: serviceAddressPrompt(known), validate: (text) => (known !== undefined && text.trim() === '' ? undefined : addressProblem(text)) });
+  if (typed === undefined) return undefined;
+  return known !== undefined && typed.trim() === '' ? known : typed.trim();
+};
+
+type ListedConnection = Record<string, unknown> & { readonly adapter: ServerKindAdapter; readonly baseUrl: string };
+
+const addListed = async (context: ModelsFlowContext, opened: Opened, connection: ListedConnection, key: GivenKey, before?: () => Promise<void>): Promise<AddOutcome> => {
+  const read = await refusedSentence(context, () => cancellable(context, READING_MODELS_PHASE, (signal) => serviceModelsOf(hostOf(context, signal), connection.adapter, connection.baseUrl, key, signal)));
+  if (read?.value === undefined) return NOT_ADDED;
+  const models = read.value.value;
+  const added = await chosenThen(context, { rows: [...models.map((model) => ({ label: model.id })), { label: BACK_ROW }] }, async (index) => {
+    const model = models[index];
+    if (model === undefined) return NOT_ADDED;
+    const written = await confirmAndWrite(opened, context, addProposalOf(opened.edit, connection, listedEntryOf(model)), before);
+    return written === undefined ? NOT_ADDED : { model: written.model };
+  });
+  return added?.value;
+};
+
 const serviceEntry = async (context: ModelsFlowContext, row: (typeof SERVICE_API_ROWS)[number]): Promise<AddOutcome> => {
-  const typed = await context.overlays.promptText({ title: SERVICE_ADDRESS_PROMPT, validate: addressProblem });
-  if (typed === undefined) return NOT_ADDED;
+  const address = await askServiceAddress(context, defaultBaseUrlOf(row.adapter));
+  if (address === undefined) return NOT_ADDED;
   const key = await askKey(context);
   if (key === undefined) return NOT_ADDED;
   const service = await context.overlays.promptText({ title: SERVICE_NAME_PROMPT, validate: (text) => (text.trim() === '' || PROVIDER_NAME_PATTERN.test(text.trim()) ? undefined : NAME_PROBLEM) });
   if (service === undefined) return NOT_ADDED;
   const opened = await openEdit(context);
-  const base = { adapter: row.adapter, baseUrl: typed.trim(), ...(service.trim() === '' ? {} : { provider: service.trim() }) };
-  if (key.kind === 'env') return addTyped(context, opened, { ...base, apiKeyEnv: key.name });
+  return addKeyed(context, opened, { adapter: row.adapter, baseUrl: address, ...(service.trim() === '' ? {} : { provider: service.trim() }) }, key);
+};
+
+type KeyedBase = { readonly adapter: ServerKindAdapter; readonly baseUrl: string; readonly provider?: string };
+
+const addKeyed = async (context: ModelsFlowContext, opened: Opened, base: KeyedBase, key: EnteredKey): Promise<AddOutcome> => {
+  const listed = listsModelsWithKey(base.adapter);
+  if (key.kind === 'env') {
+    const connection = { ...base, apiKeyEnv: key.name };
+    return listed ? addListed(context, opened, connection, key) : addTyped(context, opened, connection);
+  }
   const name = secretNameOf(providerNameOf(nameInputOf(base), opened.edit.ports.kinds));
-  return addTyped(context, opened, { ...base, apiKeySecret: name }, () => storeKey(context, name, key.value));
+  const connection = { ...base, apiKeySecret: name };
+  const store = (): Promise<void> => storeKey(context, name, key.value);
+  return listed ? addListed(context, opened, connection, { kind: 'value', value: key.value }, store) : addTyped(context, opened, connection, store);
 };
 
 export const addService = async (context: ModelsFlowContext): Promise<AddOutcome> => {

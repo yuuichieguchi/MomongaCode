@@ -607,6 +607,9 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         if (options.programModel === undefined) throw new Error('the fake backend starts no server program');
         return options.programModel;
       },
+      serviceModels: async () => {
+        throw new Error('the fake backend reads the models of no service');
+      },
     }),
     storeSecret: async (name, value) => {
       record(`secret:${name}`);
