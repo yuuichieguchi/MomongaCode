@@ -3137,7 +3137,7 @@ export function App(props: AppProps) {
   const ghost = ghostNow(baseRouteFacts());
   const rowRequests: RowRequests = {
     header: headerText === undefined && !chatHeaderShown ? 0 : 1,
-    waiting: waiting === undefined || a11y.screenReader ? 0 : chipsShown ? 2 : 1,
+    waiting: waiting === undefined || a11y.screenReader ? 0 : 1,
     inputRows: inputRowsOf(editor, columns, cardPrefixWidth),
     invitation: invitationText.length,
     menu: !menuShown ? 0 : atMenu.open ? atMenu.rows : slashMenu.rows,
@@ -3146,7 +3146,7 @@ export function App(props: AppProps) {
     suggestionHint: ghost === undefined ? 0 : 1,
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
     panel: shownPanel?.rows,
-    chips: chipsShown ? 1 : 0,
+    chips: chipsShown ? 2 : 0,
     spacer: 1,
   };
   const allocation = allocate(rows, rowRequests);
@@ -3737,15 +3737,14 @@ export function App(props: AppProps) {
           ) : (
             <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
-          waiting:
-            waiting === undefined || a11y.screenReader ? null : (
-              <>
-                <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />
-                {regionAllocation.waiting > 1 ? <Text> </Text> : null}
-              </>
-            ),
+          waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
           invitation: invitationText.length === 0 ? null : <InvitationLine rows={invitationText.slice(0, regionAllocation.invitation)} />,
-          chips: chipsShown ? <ChipsRow folder={homeFolder} branch={branch} columns={columns} filled={filled} /> : null,
+          chips: !chipsShown ? null : (
+            <>
+              {regionAllocation.chips > 1 ? <Text> </Text> : null}
+              <ChipsRow folder={homeFolder} branch={branch} columns={columns} filled={filled} />
+            </>
+          ),
           card: inputShown ? (
             <Card
               form={cardForm}
