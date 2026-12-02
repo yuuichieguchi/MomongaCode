@@ -55,9 +55,9 @@ describe('/clear while the startup attach is still in flight (D-a)', () => {
         },
       } as AppProps),
     );
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await pollUntil(() => sessionIds.length === 1, { description: 'the first session', ...WAIT });
-    await type(app, '/clear', '> /clear');
+    await type(app, '/clear', '/clear');
     app.stdin.write(KEYS.enter);
     await pollUntil(() => sessionIds.length === 2, { description: 'the session of /clear', ...WAIT });
     app.stdin.write(KEYS.ctrlD);
@@ -110,9 +110,9 @@ describe('/clear while the startup attach is still in flight (D-a)', () => {
         },
       } as AppProps),
     );
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await pollUntil(() => scripted.bodies.length === 1, { description: 'the startup attach', ...WAIT });
-    await type(app, '/clear', '> /clear');
+    await type(app, '/clear', '/clear');
     app.stdin.write(KEYS.enter);
     app.stdin.write(KEYS.ctrlD);
     await untilFrame(app, 'Press ctrl+d again to exit');
@@ -170,13 +170,13 @@ describe('/clear while the startup attach is still in flight (D-a)', () => {
     const app = renderObservable(
       createElement(App, { backend, terminal: fakeScreenTerminal({ ...WIDE_TEST_SCREEN }), initialMode: undefined, now: Date.now, timers: systemTiming, onExit: () => closing.abort() } as AppProps),
     );
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await pollUntil(() => scripted.bodies.length === 1, { description: 'the startup attach', ...WAIT });
-    await type(app, '/clear', '> /clear');
+    await type(app, '/clear', '/clear');
     app.stdin.write(KEYS.enter);
     await pollUntil(() => sessionIds.length === 2, { description: 'the session of /clear', ...WAIT });
     clearGate.resolve();
-    await type(app, 'go', '> go');
+    await type(app, 'go', '│ go');
     app.stdin.write(KEYS.enter);
     await pollUntil(() => runsAsked === 1, { description: 'the run asking for the record id', ...WAIT });
     gate.resolve();

@@ -125,16 +125,22 @@ describe('the keys of the one selection component', () => {
     expect(shown.toLowerCase()).not.toContain('provider');
   });
 
-  it('a press on a row decides it whether the keyboard mode is enter or immediate, and honours confirm', () => {
+  it('decides at once on click when immediate, and highlights then decides on click when decideOn is enter (O3(b)), honouring confirm', () => {
     const entered = spec({ decideOn: 'enter' });
-    expect(selectClick(entered, selectStart(entered), 2).outcome).toEqual({ kind: 'decide', index: 2 });
+    const move = selectClick(entered, selectStart(entered), 2);
+    expect(move.outcome).toBeUndefined();
+    expect(move.state.index).toBe(2);
+    expect(selectClick(entered, move.state, 2).outcome).toEqual({ kind: 'decide', index: 2 });
     const immediate = spec({ decideOn: 'immediate' });
     expect(selectClick(immediate, selectStart(immediate), 2).outcome).toEqual({ kind: 'decide', index: 2 });
     const confirmed = spec({ decideOn: 'enter', confirm: (row) => `press enter again for ${row.label}` });
-    const first = selectClick(confirmed, selectStart(confirmed), 2);
-    expect(first.state).toMatchObject({ index: 2, confirming: 2 });
-    expect(first.outcome).toBeUndefined();
-    expect(selectClick(confirmed, first.state, 2).outcome).toEqual({ kind: 'decide', index: 2 });
+    const moved = selectClick(confirmed, selectStart(confirmed), 2);
+    expect(moved.state).toMatchObject({ index: 2, confirming: undefined });
+    expect(moved.outcome).toBeUndefined();
+    const armed = selectClick(confirmed, moved.state, 2);
+    expect(armed.state).toMatchObject({ index: 2, confirming: 2 });
+    expect(armed.outcome).toBeUndefined();
+    expect(selectClick(confirmed, armed.state, 2).outcome).toEqual({ kind: 'decide', index: 2 });
   });
 
   it('a disabled row and a separator are never decided, and a separator is never highlighted', () => {

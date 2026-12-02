@@ -6,10 +6,12 @@ import { VIEWPORT_ROWS, panelRowsCap } from './layout.ts';
 import type { RowAllocation } from './layout.ts';
 
 export type ScreenRegions = {
+  sidebar?: ReactNode;
   header: ReactNode;
   transcript: ReactNode;
   waiting: ReactNode;
   invitation: ReactNode;
+  chips: ReactNode;
   card: ReactNode;
   keptDraft: ReactNode;
   footer: ReactNode;
@@ -24,6 +26,9 @@ export type ScreenProps = {
   columns: number;
   rows: number;
   host: ScreenHost;
+  sidebar?: boolean;
+  fullWidthHeader?: boolean;
+  fullWidthFooter?: boolean;
   allocation: RowAllocation;
   regions: ScreenRegions;
   panel: ReactNode | undefined;
@@ -72,11 +77,11 @@ function PanelRows({ rows, width, children }: { rows: number; width: number; chi
   );
 }
 
-const cardRowsOf = (allocation: RowAllocation): number => allocation.top + allocation.menu + allocation.lines + allocation.chips + allocation.input + allocation.bottom;
+const cardRowsOf = (allocation: RowAllocation): number => allocation.top + allocation.menu + allocation.lines + allocation.input + allocation.spacer + allocation.info + allocation.bottom;
 
-export function Screen({ view, columns, rows, host, allocation, regions, panel, panelFollows, settings }: ScreenProps) {
+export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHeader = false, fullWidthFooter = false, allocation, regions, panel, panelFollows, settings }: ScreenProps) {
   if (view === 'blank') return <Box />;
-  const place = hostPlace(host, { size: { columns, rows }, screen: view });
+  const place = hostPlace(host, { size: { columns, rows }, screen: view }, sidebar);
   if (settings !== undefined) {
     return (
       <Box flexDirection="column" width={place.width} {...(view === 'fullscreen' ? { height: rows, overflow: 'hidden' } : {})}>
@@ -96,6 +101,7 @@ export function Screen({ view, columns, rows, host, allocation, regions, panel, 
         {regions.transcript}
         <Limited rows={allocation.waiting}>{regions.waiting}</Limited>
         <Limited rows={allocation.invitation}>{regions.invitation}</Limited>
+        <Limited rows={allocation.chips}>{regions.chips}</Limited>
         {panel === undefined ? (
           <Limited rows={cardRowsOf(allocation)}>{regions.card}</Limited>
         ) : (
@@ -110,27 +116,56 @@ export function Screen({ view, columns, rows, host, allocation, regions, panel, 
       </Box>
     );
   }
+  const columnLeft = place.offset - place.mainOffset;
   return (
     <Box width={columns} height={rows} overflow="hidden">
-      <Box flexDirection="column" marginLeft={place.offset} width={place.width} height={rows} flexShrink={0} overflow="hidden">
-        <Region rows={allocation.header}>{regions.header}</Region>
-        {panel === undefined ? <Region rows={allocation.viewport}>{regions.transcript}</Region> : panelFollows === undefined ? <NewestRows>{regions.transcript}</NewestRows> : <Region rows={panelFollows}>{regions.transcript}</Region>}
-        <Region rows={allocation.waiting}>{regions.waiting}</Region>
-        <Region rows={allocation.invitation}>{regions.invitation}</Region>
-        {panel === undefined ? (
-          <Region rows={cardRowsOf(allocation)}>{regions.card}</Region>
+      {place.sidebarWidth > 0 && regions.sidebar !== undefined ? (
+        <Box width={place.sidebarWidth} height={rows} flexShrink={0} overflow="hidden">
+          {regions.sidebar}
+        </Box>
+      ) : null}
+      <Box flexDirection="column" width={place.mainWidth} height={rows} flexShrink={0} overflow="hidden">
+        {allocation.header === 0 ? null : fullWidthHeader ? (
+          <Box height={allocation.header} width={place.mainWidth} paddingX={2} flexShrink={0} flexDirection="column" overflow="hidden">
+            {regions.header}
+          </Box>
         ) : (
-          <>
-            <Region rows={allocation.lines}>{regions.keptDraft}</Region>
-            <PanelRows rows={rows} width={place.width}>
-              {panel}
-            </PanelRows>
-          </>
+          <Box height={allocation.header} marginLeft={columnLeft} width={place.width} flexShrink={0} flexDirection="column" overflow="hidden">
+            {regions.header}
+          </Box>
         )}
-        {panelFollows === undefined ? null : <Box flexGrow={1} flexShrink={1} />}
-        <Region rows={allocation.footer}>{regions.footer}</Region>
-        <Region rows={allocation.subagents}>{regions.subagents}</Region>
-        <Region rows={allocation.suggestionHint}>{regions.suggestionHint}</Region>
+        <Box flexDirection="column" marginLeft={columnLeft} width={place.width} flexGrow={panel === undefined ? 0 : 1} flexShrink={1} overflow="hidden">
+          {panel === undefined ? <Region rows={allocation.viewport}>{regions.transcript}</Region> : panelFollows === undefined ? <NewestRows>{regions.transcript}</NewestRows> : <Region rows={panelFollows}>{regions.transcript}</Region>}
+          <Region rows={allocation.waiting}>{regions.waiting}</Region>
+          <Region rows={allocation.invitation}>{regions.invitation}</Region>
+          <Region rows={allocation.chips}>{regions.chips}</Region>
+          {panel === undefined ? (
+            <Region rows={cardRowsOf(allocation)}>{regions.card}</Region>
+          ) : (
+            <>
+              <Region rows={allocation.lines}>{regions.keptDraft}</Region>
+              <PanelRows rows={rows} width={place.width}>
+                {panel}
+              </PanelRows>
+            </>
+          )}
+          {panelFollows === undefined ? null : <Box flexGrow={1} flexShrink={1} />}
+        </Box>
+        {allocation.footer === 0 ? null : fullWidthFooter ? (
+          <Box height={allocation.footer} width={place.mainWidth} paddingX={2} flexShrink={0} flexDirection="column" overflow="hidden">
+            {regions.footer}
+          </Box>
+        ) : (
+          <Box height={allocation.footer} marginLeft={columnLeft} width={place.width} flexShrink={0} flexDirection="column" overflow="hidden">
+            {regions.footer}
+          </Box>
+        )}
+        {allocation.subagents === 0 && !allocation.suggestionHint ? null : (
+          <Box flexDirection="column" marginLeft={columnLeft} width={place.width} flexShrink={0} overflow="hidden">
+            <Region rows={allocation.subagents}>{regions.subagents}</Region>
+            <Region rows={allocation.suggestionHint}>{regions.suggestionHint}</Region>
+          </Box>
+        )}
       </Box>
     </Box>
   );

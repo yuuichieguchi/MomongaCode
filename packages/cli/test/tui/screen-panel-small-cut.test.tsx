@@ -9,7 +9,7 @@ import { Screen } from '../../src/tui/screen/screen.tsx';
 const COLUMNS = 30;
 const PANEL_MARK = /[╭╮│╰╯]|panel row/;
 
-const emptyAllocation: RowAllocation = { header: 0, viewport: 0, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
+const emptyAllocation: RowAllocation = { header: 0, viewport: 0, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: 0, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
 
 const borderedPanel = (): ReactNode => (
   <Box flexDirection="column" borderStyle="round" width={COLUMNS}>
@@ -19,7 +19,7 @@ const borderedPanel = (): ReactNode => (
   </Box>
 );
 
-const regions = { header: null, transcript: null, waiting: null, invitation: null, card: null, keptDraft: null, footer: <Text>the footer</Text>, subagents: null };
+const regions = { header: null, transcript: null, waiting: null, invitation: null, chips: null, card: null, keptDraft: null, footer: <Text>the footer</Text>, subagents: null };
 
 const panelRowsOf = (frame: string): string[] => frame.split('\n').filter((line) => PANEL_MARK.test(line));
 

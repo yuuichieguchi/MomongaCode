@@ -48,7 +48,7 @@ const exitWhileAttaching = async (answer: ScriptedAttach) => {
       },
     } as AppProps),
   );
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   app.stdin.write(KEYS.ctrlD);
   await untilFrame(app, 'Press ctrl+d again to exit');
   app.stdin.write(KEYS.ctrlD);

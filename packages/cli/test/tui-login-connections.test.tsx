@@ -29,7 +29,7 @@ const connectionsIn = (file: string): { provider?: string }[] => (JSON.parse(fs.
 const openLogin = async () => {
   const place = placeWith();
   const started = await startPlan({ session: { model: LOCAL }, models: [LOCAL, LOCAL_KEYED, KEYED], billing: { [LOCAL]: 'local' }, keyGroups: { [KEYED]: 'openai', [LOCAL_KEYED]: 'lmstudio' }, accounts: [], settingsPlace: { home: place.home, projectDir: place.project } });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await submitLine(started.app, '/login');
   return { ...started, place };
 };
@@ -72,7 +72,7 @@ const openAccounts = async () => {
   fs.mkdirSync(path.dirname(place.userFile), { recursive: true, mode: 0o700 });
   fs.writeFileSync(place.userFile, JSON.stringify({ models: { connections: [{ adapter: 'open-responses', plan: { profile: 'chatgpt', account: 'work' }, models: [{ id: 'gpt-6-luna', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] }] } }), { mode: 0o600 });
   const started = await startPlan({ session: { model: PLAN_MODEL }, models: [PLAN_MODEL], planTargets: { [PLAN_MODEL]: { profile: 'chatgpt', account: 'work' } }, accounts: [account({ label: 'work', pinnedBy: [PLAN_MODEL] })], settingsPlace: { home: place.home, projectDir: place.project } });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await submitLine(started.app, '/login');
   await choose(started.app, '[subscription]');
   return { ...started, place };
@@ -135,7 +135,7 @@ const openProfileOnly = async (accounts: ReturnType<typeof account>[]) => {
   fs.mkdirSync(path.dirname(place.userFile), { recursive: true, mode: 0o700 });
   fs.writeFileSync(place.userFile, JSON.stringify({ models: { connections: [{ adapter: 'open-responses', plan: { profile: 'chatgpt' }, models: [{ id: 'gpt-6-luna', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] }] } }), { mode: 0o600 });
   const started = await startPlan({ session: { model: PROFILE_MODEL }, models: [PROFILE_MODEL], planTargets: { [PROFILE_MODEL]: { profile: 'chatgpt' } }, accounts, settingsPlace: { home: place.home, projectDir: place.project } });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   return { ...started, place };
 };
 

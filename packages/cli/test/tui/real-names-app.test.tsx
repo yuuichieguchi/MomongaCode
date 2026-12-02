@@ -4,7 +4,7 @@ import { startPlan, submitLine } from '../fake-plan-gateway.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { pollUntil } from '@momonga/testkit';
-import { columnOf } from './screen-fakes.ts';
+import { columnOf, mainPaneOf } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -16,7 +16,7 @@ const MODELS = [THINK, PLAIN, ...MORE];
 const REASONING: ReasoningCapability = { control: 'reasoning_effort', lowest: 'none' };
 
 
-const HINT_AT: Readonly<Record<number, string>> = { 80: "enter to choose · up/down to move · type to filter · tab: also use at every…", 120: "enter to choose · up/down to move · type to filter · tab: also use at every start · esc: go back" };
+const HINT_AT: Readonly<Record<number, string>> = { 80: "enter to choose · up/down to move · type to filter · tab: also use at every…", 120: "enter to choose · up/down to move · type to filter · tab: also use at every sta…" };
 const LIST_ROWS = [
   "Models",
   "a change applies from the next run",
@@ -35,23 +35,23 @@ const LIST_ROWS = [
   "  12. Model settings…"
 ];
 const PICKER = ['Reasoning effort', '  1. none', '  2. minimal', '  3. low', '› 4. medium  in use', '  5. high', '  6. xhigh', '  7. max', 'up/down to move · enter to choose · tab: this session only · esc: go back'].join('\n');
-const MODE = 'mode: manual (shift+tab)';
-const THINK_WITH_EFFORT = 'ollama-127.0.0.1-18477/think-c (effort: medium)';
+const MODE = '+  ◇ manual';
+const THINK_WITH_EFFORT = 'ollama-127.0.0.1-18477/think-c  medium';
 const THINK_SHOWN = 'ollama-127.0.0.1-18477/think-c';
 const PLAIN_SHOWN = 'ollama-127.0.0.1-18477/plain-b';
-const INFO_THINK_80 = `${MODE}${' '.repeat(3)}${THINK_WITH_EFFORT}`;
-const INFO_THINK_120 = `${MODE}${' '.repeat(23)}${THINK_WITH_EFFORT}`;
-const INFO_PLAIN_80 = `${MODE}${' '.repeat(20)}${PLAIN_SHOWN}`;
-const INFO_PLAIN_120 = `${MODE}${' '.repeat(40)}${PLAIN_SHOWN}`;
+const INFO_THINK_80 = `${MODE}${' '.repeat(22)}${THINK_WITH_EFFORT}`;
+const INFO_THINK_120 = `${MODE}${' '.repeat(26)}${THINK_WITH_EFFORT}`;
+const INFO_PLAIN_80 = `${MODE}${' '.repeat(30)}${PLAIN_SHOWN}`;
+const INFO_PLAIN_120 = `${MODE}${' '.repeat(34)}${PLAIN_SHOWN}`;
 const INFO_START: Readonly<Record<number, string>> = { 80: INFO_THINK_80, 120: INFO_THINK_120 };
 const INFO_PLAIN: Readonly<Record<number, string>> = { 80: INFO_PLAIN_80, 120: INFO_PLAIN_120 };
 const FOOTER_AT: Readonly<Record<number, string>> = {
-  80: `tokens: 0 · context: 0%${' '.repeat(41)}ctrl+j: new line`,
-  120: `tokens: 0 · context: 0%${' '.repeat(61)}ctrl+j: new line`,
+  80: `tokens: 0 · context: 0%${' '.repeat(37)}ctrl+j: new line`,
+  120: `tokens: 0 · context: 0%${' '.repeat(47)}ctrl+j: new line`,
 };
 const LINE_PLAIN: Readonly<Record<number, readonly string[]>> = {
   80: ['model: ollama-127.0.0.1-18477/plain-b (effort: not available); applies from', 'the next run'],
-  120: ['model: ollama-127.0.0.1-18477/plain-b (effort: not available); applies from the next run'],
+  120: ['model: ollama-127.0.0.1-18477/plain-b (effort: not available); applies from the', 'next run'],
 };
 const LINE_THINK: Readonly<Record<number, readonly string[]>> = {
   80: ['model: ollama-127.0.0.1-18477/think-c (effort: medium); applies from the next', 'run'],
@@ -59,9 +59,9 @@ const LINE_THINK: Readonly<Record<number, readonly string[]>> = {
 };
 
 const rowsOf = (frame: string, columns: number): string[] => columnOf(frame, columns).map((line) => line.trimEnd());
-const INFO_ROW = /^│ (.*?) *↑ ?│$/;
+const INFO_ROW = /^│ (.*?) *↑ *│$/;
 const infoOf = (frame: string, columns: number): string => rowsOf(frame, columns).map((line) => INFO_ROW.exec(line)?.[1] ?? '').find((info) => info !== '') ?? '';
-const footerOf = (frame: string, columns: number): string => rowsOf(frame, columns).find((line) => line.startsWith('tokens: ')) ?? '';
+const footerOf = (frame: string, columns: number): string => mainPaneOf(frame, columns).map((line) => line.trim()).find((line) => line.startsWith('tokens: ')) ?? '';
 const blockOf = (frame: string, columns: number, title: string, end: string): string => {
   const lines = rowsOf(frame, columns).map((line) => line.replace(/^│ ?/, '').replace(/ *│$/, ''));
   const start = lines.indexOf(title);
@@ -78,7 +78,8 @@ const started = async (columns: number, options: { session?: string; reasoning?:
 const lineOf = (frame: string, columns: number): string[] => {
   const lines = rowsOf(frame, columns);
   const at = lines.findIndex((line) => line.startsWith('model: '));
-  return lines.slice(at, at + (columns === 80 ? 2 : 1));
+  const end = lines.findIndex((line, index) => index > at && line === '');
+  return at === -1 ? [] : lines.slice(at, end === -1 ? at + 1 : end);
 };
 
 const listOf = async (app: Instance, columns: number): Promise<string> => {
@@ -129,9 +130,9 @@ describe('real-length server model names at real widths', () => {
   }
 
   const INFOS: Readonly<Record<number, readonly [string, string, string]>> = {
-    120: [INFO_THINK_120, INFO_PLAIN_120, `${MODE}${' '.repeat(40)}${THINK_SHOWN}`],
-    80: [INFO_THINK_80, INFO_PLAIN_80, `${MODE}${' '.repeat(20)}${THINK_SHOWN}`],
-    60: [`${MODE} ollama-127.0.0.1-18477/think…`, `${MODE} ollama-127.0.0.1-18477/plain…`, `${MODE} ollama-127.0.0.1-18477/think…`],
+    120: [INFO_THINK_120, INFO_PLAIN_120, `${MODE}${' '.repeat(34)}${THINK_SHOWN}`],
+    80: [INFO_THINK_80, INFO_PLAIN_80, `${MODE}${' '.repeat(30)}${THINK_SHOWN}`],
+    60: [`${MODE}  ${THINK_WITH_EFFORT}`, `${MODE}${' '.repeat(10)}${PLAIN_SHOWN}`, `${MODE}${' '.repeat(10)}${THINK_SHOWN}`],
   };
 
   for (const columns of [120, 80, 60]) {

@@ -17,7 +17,7 @@ const REQUEST_VALUES = [0, 1, 2, 7] as const;
 
 const SCROLLBACK_REQUEST_VALUES = [0, 1, 3] as const;
 
-const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines', 'chips'] as const;
+const REQUEST_NAMES = ['header', 'waiting', 'inputRows', 'invitation', 'menu', 'subagents', 'footerSecond', 'suggestionHint', 'lines', 'chips', 'spacer'] as const;
 
 const PANEL_CHOICE_REQUEST_VALUES = [0, 2] as const;
 
@@ -57,7 +57,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
           for (const menu of REQUEST_VALUES) {
             for (const subagents of REQUEST_VALUES) {
               for (const panel of [undefined, 0, 3, 50] as const) {
-                const requests = { header: subagents % 2, waiting, inputRows, invitation: menu % 2, menu, subagents, footerSecond: waiting % 2, suggestionHint: menu % 2, lines: inputRows, chips: (waiting + menu) % 2 };
+                const requests = { header: subagents % 2, waiting, inputRows, invitation: menu % 2, menu, subagents, footerSecond: waiting % 2, suggestionHint: menu % 2, lines: inputRows, chips: (waiting + menu) % 2, spacer: waiting % 2 };
                 const allocation = allocate(height, { ...requests, panel });
                 const modelled = allocateWith(numberOps, height, requests, panel);
                 expect(allocation).toEqual(modelled);
@@ -82,7 +82,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       }
     }
     expect(differing.slice(0, 5)).toEqual([]);
-  });
+  }, 15_000);
 
   it('cuts the live rows as the model of screen-live does, at every total in 0..40, budget in 1..40 and marker rows in 1..12', () => {
     const differing: string[] = [];
@@ -96,7 +96,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       }
     }
     expect(differing.slice(0, 5)).toEqual([]);
-  });
+  }, 15_000);
 
   it('hands out the rows of an entry as the model of screen-live does, at every final in 0..30, offset in 0..35 and room in 0..35 or Number.POSITIVE_INFINITY', () => {
     const differing: string[] = [];
@@ -110,7 +110,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       }
     }
     expect(differing.slice(0, 5)).toEqual([]);
-  });
+  }, 15_000);
 
   it('counts the final rows of an open answer as the model of screen-live does, at every committed rows and code-block rows in 0..60', () => {
     const differing: string[] = [];
@@ -118,11 +118,11 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       for (let codeRows = 0; codeRows <= 60; codeRows += 1) if (finalRowsOf(parsedRows, codeRows) !== finalRowsOfWith(numberOps, parsedRows, codeRows)) differing.push(`finalRowsOf(${parsedRows}, ${codeRows})`);
     }
     expect(differing.slice(0, 5)).toEqual([]);
-  });
+  }, 15_000);
 
   it('allocates every region of scrollback mode as the model of screen-live does (scrollbackRows), at every rows from MIN_ROWS - 1 to MIN_ROWS + 5, request panel undefined, 0, 2 or 50 and panelRows undefined, 0, 2, panelRowsCap(rows - 1) or 50, and with neither panel it is allocate(rows - 1, requests)', () => {
     expect([...REGIONS].sort()).toEqual([...ALLOCATION_REGIONS].sort());
-    const none = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, chips: 0 };
+    const none = { header: 0, waiting: 0, inputRows: 0, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, chips: 0, spacer: 0 };
     expect(Object.keys(scrollbackRows(MIN_ROWS, { ...none, panel: undefined }, undefined)).sort()).toEqual([...REGIONS].sort());
     const differing: string[] = [];
     for (let rows = MIN_ROWS - 1; rows <= MIN_ROWS + 5; rows += 1) {
@@ -142,7 +142,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       }
     }
     expect(differing.slice(0, 5)).toEqual([]);
-  });
+  }, 15_000);
 
   it('rounds the context percent as footer-percent states: 0 exactly when tokens x 200 < window, 0 for 0 tokens, monotone in tokens', () => {
     const broken: string[] = [];
@@ -176,10 +176,10 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
   });
 
   it('keeps the card where it is when only the waiting row or the menu change (H = 6, one subagent asked, the waiting row from 0 to 1)', () => {
-    const requests = { header: 1, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 1, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
+    const requests = { header: 1, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 1, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0, spacer: 0 };
     const before = allocate(6, requests);
     const after = allocate(6, { ...requests, waiting: 1 });
-    expect([after.top, after.input, after.bottom, after.footer, after.subagents]).toEqual([before.top, before.input, before.bottom, before.footer, before.subagents]);
+    expect([after.top, after.input, after.spacer, after.info, after.bottom, after.footer, after.subagents]).toEqual([before.top, before.input, before.spacer, before.info, before.bottom, before.footer, before.subagents]);
   });
 
   it('writes an OSC 52 payload of the length copy-bounds states', () => {

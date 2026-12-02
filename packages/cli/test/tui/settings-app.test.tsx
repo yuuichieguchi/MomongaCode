@@ -407,7 +407,7 @@ describe('/config, the settings screen', () => {
     expect(noticeOf(bell)).toBe('');
     expect(stored(place.userFile)).toEqual({ tui: { notify: 'bell' } });
     await press(started, KEYS.escape, (frame) => searchBoxOf(frame).trim() === SEARCH_PLACEHOLDER);
-    await press(started, KEYS.escape, 'mode: manual');
+    await press(started, KEYS.escape, '◇ manual');
     await open(started);
     expect(rowValueOf(started.app.lastFrame() ?? '', 'Notify when a run ends or needs you')).toBe('bell');
     started.app.unmount();

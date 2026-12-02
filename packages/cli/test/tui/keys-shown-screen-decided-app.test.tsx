@@ -49,10 +49,10 @@ describe('(a) the last step of a flow is a save: the list closes at the choice, 
         await driver.pause(20);
         driver.app.stdin.write(PROBE);
         await driver.pause(20);
-        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(`> ${PROBE}`);
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(PROBE);
         held.release();
         await driver.pause(500);
-        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(`> ${PROBE}`);
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(PROBE);
         expect(driver.backend.started).toEqual([]);
         driver.app.unmount();
       });
@@ -67,7 +67,7 @@ describe('(a) the last step of a flow is a save: the list closes at the choice, 
         held.release();
         await driver.pause(500);
         expect(driver.backend.started).toEqual([]);
-        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
         expect(shows(ending.list)(driver.frameNow())).toBe(false);
         driver.app.unmount();
       });
@@ -83,7 +83,7 @@ describe('(a) the last step of a flow is a save: the list closes at the choice, 
         await driver.pause(500);
         expect(cancels(driver)).toEqual([]);
         expect(shows(ending.list)(driver.frameNow())).toBe(false);
-        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
         driver.app.unmount();
       });
     });
@@ -238,10 +238,10 @@ describe('(c) a text field left with esc and opened again starts empty or with i
     await toAddress();
     await driver.step('http://half', 'http://half');
     await driver.step(KEYS.escape, (frame) => !frame.includes('Address:'));
-    for (let leave = 0; leave < 4 && !driver.frameNow().includes('mode: manual'); leave += 1) await driver.step(KEYS.escape, () => true);
+    for (let leave = 0; leave < 4 && !driver.frameNow().includes('◇ manual'); leave += 1) await driver.step(KEYS.escape, () => true);
     await driver.pause(300);
     expect(driver.frameNow()).not.toContain('http://half');
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     await toAddress();
     expect(driver.frameNow()).not.toContain('http://half');
     driver.app.unmount();
@@ -259,9 +259,9 @@ describe('(c) a text field left with esc and opened again starts empty or with i
     await driver.step(KEYS.escape, SETTINGS);
     await driver.step(KEYS.enter, 'a whole number from 1');
     expect(driver.frameNow()).not.toContain('987');
-    for (let leave = 0; leave < 4 && !driver.frameNow().includes('mode: manual'); leave += 1) await driver.step(KEYS.escape, () => true);
+    for (let leave = 0; leave < 4 && !driver.frameNow().includes('◇ manual'); leave += 1) await driver.step(KEYS.escape, () => true);
     await driver.pause(300);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 });

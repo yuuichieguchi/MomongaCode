@@ -8,7 +8,7 @@ import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { PLAN_TEST_TIMEOUT_MS, choose, startPlan, untilRow } from '../fake-plan-gateway.tsx';
-import { KEYS, renderObservable, settleAtOnce, untilFrame } from '../ink-helpers.ts';
+import { KEYS, renderObservable, settleAtOnce, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { fakeScreenTerminal } from './screen-fakes.ts';
 import type { FakeScreenSize } from './screen-fakes.ts';
 
@@ -22,14 +22,14 @@ const OTHER = 'scripted/other-model';
 const REASONING = { control: 'reasoning_effort', lowest: 'low' } as const;
 const DECLARED: FakeBackendOptions['reasoning'] = { [SCRIPTED_MODEL]: REASONING, [OTHER]: REASONING };
 const EFFORT = 'effort: medium';
-const TRUST_ROW = '1. Yes, I trust this folder';
+const TRUST_ROW = 'Yes, I trust this folder';
 const WELCOME_TITLE = 'Connect a model to start';
 const UNCONNECTED_FOOTER = 'no model connected · /login';
-const TALL: FakeScreenSize = { columns: 100, rows: 50 };
-const NARROW: FakeScreenSize = { columns: 36, rows: 50 };
+const TALL: FakeScreenSize = { columns: 100, rows: 50, screen: 'scrollback' };
+const NARROW: FakeScreenSize = { columns: 36, rows: 50, screen: 'scrollback' };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given },
   save: async () => undefined,
 });
 
@@ -109,7 +109,7 @@ const runToEffortMarked = async (screen: FakeScreenSize, tui: Partial<ResolvedTu
   await bootEntered;
   expect(app.frames[0] ?? '').toContain(VERSION);
   releaseBoot();
-  const ready = await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes('mode: manual'));
+  const ready = await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes(tui.screenReader ? 'mode: manual' : '◇ manual'));
   expect(ready).not.toContain('effort:');
   const effortGivenAt = app.frames.length;
   capabilities.resolve();
@@ -137,9 +137,8 @@ const expectPrintedOnceFromRelease = ({ frames, effortGivenAt }: RunToEffort): v
 
 describe('the four text rows of the start screen keep their places from the first frame to the effort line', () => {
   it.each([
-    ['fullscreen', { ...TALL, screen: 'fullscreen' }, {}],
-    ['scrollback', { ...TALL, screen: 'scrollback' }, {}],
-    ['a narrow width without the figure', { ...NARROW, screen: 'fullscreen' }, {}],
+    ['scrollback', TALL, {}],
+    ['a narrow width without the figure', NARROW, {}],
   ] as const)('in %s the version, model, effort and folder rows never move', async (_name, screen, tui) => {
     const frames = await runToEffort(screen, tui);
     expectPhasesSeen(frames);
@@ -147,11 +146,11 @@ describe('the four text rows of the start screen keep their places from the firs
   });
 
   it('in screen-reader mode the version, model and folder rows never move while the start screen is drawn, it leaves the frame only once the effort is known, and it is printed once with the four rows in order', async () => {
-    expectPrintedOnceFromRelease(await runToEffortMarked({ ...TALL, screen: 'scrollback' }, { screenReader: true, screen: 'scrollback' }));
+    expectPrintedOnceFromRelease(await runToEffortMarked(TALL, { screenReader: true, screen: 'scrollback' }));
   });
 
   it('pin: at the narrow width no frame draws the figure', async () => {
-    const frames = await runToEffort({ ...NARROW, screen: 'fullscreen' });
+    const frames = await runToEffort(NARROW);
     expect(frames.filter((frame) => frame.includes(FIGURE))).toEqual([]);
   });
 });
@@ -164,7 +163,7 @@ describe('the four text rows keep their places through the other launch paths', 
     const asked = await untilFrame(app, (shown) => shown.includes(TRUST_ROW) && shown.includes(VERSION));
     expect(asked).not.toContain('model:');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes('mode: manual'));
+    await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes('◇ manual'));
     capabilities.resolve();
     await untilFrame(app, EFFORT);
     expectPhasesSeen(app.frames);
@@ -192,8 +191,9 @@ describe('the four text rows keep their places through the other launch paths', 
     await choose(app, 'llama3.2');
     await untilFrame(app, 'Add ollama/llama3.2 to your settings?');
     await choose(app, 'Yes');
-    await untilFrame(app, (shown) => shown.includes('mode: manual') && shown.includes('model: ollama') && shown.includes('effort:'));
-    expectFixedRows(app.frames);
+    await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/llama3.2'));
+    const liveWithBanner = app.frames.filter((shown) => shown.includes(VERSION) && headerOf(shown) !== undefined);
+    expectFixedRows(liveWithBanner, { effort: false });
     app.unmount();
   });
 });
@@ -203,12 +203,12 @@ describe('/model to a model whose capabilities are not read yet', () => {
     const capabilities = Promise.withResolvers<void>();
     const { app, releaseBoot } = launch({ reasoning: DECLARED, models: [SCRIPTED_MODEL, OTHER], probing: [OTHER], modelPending: capabilities.promise }, TALL);
     releaseBoot();
-    const ready = await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes(EFFORT) && shown.includes('mode: manual'));
+    const ready = await untilFrame(app, (shown) => shown.includes('model: scripted-model') && shown.includes(EFFORT) && shown.includes('◇ manual'));
     const before = headerOf(ready);
     expect(before?.effort).toBe((before?.version ?? 0) + 2);
     const switchedFrom = app.frames.length;
     app.stdin.write('/model other-model');
-    await untilFrame(app, '> /model other-model');
+    await untilFrame(app, '/model other-model');
     app.stdin.write(KEYS.enter);
     const switched = await untilFrame(app, (shown) => modelRowOf(shown).includes('model: other-model'));
     const blankEffort = headerOf(switched);

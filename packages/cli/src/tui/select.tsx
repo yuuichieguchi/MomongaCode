@@ -6,7 +6,9 @@ import type { ActionId, KeyContext, KeyTable } from './keys/table.ts';
 import { currentA11y } from './screen/a11y.ts';
 import type { KeyEvent } from './terminal/events.ts';
 import { OnSurface } from './screen/on-surface.ts';
-import { selectionOver, styleOf as styleOfTokens } from './screen/theme.ts';
+import { Control } from './screen/control.tsx';
+import { edgeText } from './screen/row-text.tsx';
+import { borderOf, fillOf, selectionOver, styleOf as styleOfTokens } from './screen/theme.ts';
 import type { StyleToken } from './screen/theme.ts';
 import { displayWidth, segmentsOf, withoutTabs, wrapLine } from './screen/wrap.ts';
 
@@ -26,6 +28,7 @@ export type SelectSpec = {
   readonly confirm?: (row: SelectRow, decideKey: string) => string;
   readonly alt?: { readonly label: string; readonly key?: SecondKey };
   readonly enterOff?: true;
+  readonly buttons?: boolean;
 };
 
 export type SecondKey = Extract<ActionId, 'select.alt' | 'select.delete'>;
@@ -46,6 +49,8 @@ export type SelectFrame = { readonly width: number; readonly rows: number; reado
 
 export type TextRow = { readonly text: string; readonly token?: StyleToken; readonly dim?: boolean; readonly bold?: boolean };
 
+export type ButtonSpan = { readonly index: number; readonly label: string; readonly from: number; readonly to: number };
+
 export type SelectLayout = {
   readonly text: readonly TextRow[];
   readonly more: number;
@@ -58,6 +63,7 @@ export type SelectLayout = {
   readonly below: number;
   readonly listTop: number;
   readonly capacity: number;
+  readonly buttons?: readonly ButtonSpan[];
 };
 
 export const SENDING_TEXT = 'sending...';
@@ -88,12 +94,12 @@ export const joinHint = (parts: readonly string[]): string => parts.join(HINT_SE
 
 export const SELECT_CONTEXTS: readonly KeyContext[] = ['select'];
 
-export const selectHint = (spec: SelectSpec, keys: KeyTable): string => {
+export const selectHint = (spec: SelectSpec, keys: KeyTable, horizontal = false): string => {
   const decide = keys.keyHint('select.decide');
   const digits = spec.decideOn === 'immediate' && !spec.filter ? ['1-9'] : [];
   const choosers = [...digits, ...(decide === '' || spec.enterOff === true ? [] : [decide])];
   const choose = choosers.length === 0 ? [] : [`${choosers.join(' or ')} to choose`];
-  const move = keyed(keyPair(keys, 'select.up', 'select.down'), (key) => `${key} to move`);
+  const move = horizontal ? keyed(keyPair(keys, 'select.left', 'select.right'), (key) => `${key} to move`) : keyed(keyPair(keys, 'select.up', 'select.down'), (key) => `${key} to move`);
   const escapeKey = keys.keyHint('select.escape');
   const escapeRow = typeof spec.escape === 'number' ? spec.rows[spec.escape] : undefined;
   const alt = spec.alt;
@@ -174,7 +180,7 @@ const PRINTABLE = /^[^\p{Control}]+$/u;
 const stepUp = (position: number, count: number): number => (position + count - 1) % count;
 const stepDown = (position: number, count: number): number => (position + 1) % count;
 
-export const selectAct = (spec: SelectSpec, state: SelectState, action: ActionId, capacity: number): SelectStep => {
+export const selectAct = (spec: SelectSpec, state: SelectState, action: ActionId, capacity: number, horizontal = false): SelectStep => {
   switch (action) {
     case 'select.interrupt':
       return { state, outcome: { kind: 'interrupt', action: spec.interrupt } };
@@ -182,6 +188,10 @@ export const selectAct = (spec: SelectSpec, state: SelectState, action: ActionId
       return moved(spec, state, capacity, stepUp);
     case 'select.down':
       return moved(spec, state, capacity, stepDown);
+    case 'select.left':
+      return horizontal ? moved(spec, state, capacity, stepUp) : { state };
+    case 'select.right':
+      return horizontal ? moved(spec, state, capacity, stepDown) : { state };
     case 'select.pageUp':
       return moved(spec, state, capacity, (position) => Math.max(0, position - capacity));
     case 'select.pageDown':
@@ -207,10 +217,10 @@ export const selectAct = (spec: SelectSpec, state: SelectState, action: ActionId
   }
 };
 
-export const selectKey = (spec: SelectSpec, state: SelectState, event: KeyEvent, keys: KeyTable, capacity: number): SelectStep => {
+export const selectKey = (spec: SelectSpec, state: SelectState, event: KeyEvent, keys: KeyTable, capacity: number, horizontal = false): SelectStep => {
   const typed = keys.typedOf(event);
   const action = spec.filter && typed !== undefined ? undefined : keys.actionOf(SELECT_CONTEXTS, event, 'plain');
-  if (action !== undefined) return selectAct(spec, state, action, capacity);
+  if (action !== undefined) return selectAct(spec, state, action, capacity, horizontal);
   if (typed === undefined) return { state };
   if (spec.filter) return PRINTABLE.test(typed) ? filtered(spec, state, `${state.filter}${typed}`, capacity) : { state };
   if (DIGIT.test(typed)) {
@@ -225,6 +235,9 @@ export const selectKey = (spec: SelectSpec, state: SelectState, event: KeyEvent,
 export const selectClick = (spec: SelectSpec, state: SelectState, index: number): SelectStep => {
   const row = spec.rows[index];
   if (row === undefined || row.separator === true) return { state };
+  if (spec.decideOn === 'enter' && index !== state.index) {
+    return row.disabled === true ? { state } : { state: { ...highlighted(spec, state, index, Number.POSITIVE_INFINITY), confirming: undefined } };
+  }
   return chosen(spec, state, index, Number.POSITIVE_INFINITY);
 };
 
@@ -334,7 +347,27 @@ const rowHeights = (
   };
 };
 
-export const selectLayout = (spec: SelectSpec, state: SelectState, text: readonly TextRow[], frame: SelectFrame, extraRows: number, screenReader: boolean): SelectLayout => {
+const BUTTON_GAP = 2;
+
+const buttonSpanWidth = (label: string, filled: boolean): number => displayWidth(label) + (filled ? 2 : 4);
+
+const buttonLayoutOf = (spec: SelectSpec, listed: readonly number[], frame: SelectFrame, rowWidth: number, screenReader: boolean, confirming: number | undefined, filled: boolean): ButtonSpan[] | undefined => {
+  if (spec.buttons !== true || screenReader || spec.filter || confirming !== undefined || listed.length === 0) return undefined;
+  if (listed.some((index) => spec.rows[index]?.separator === true || spec.rows[index]?.description !== undefined || spec.rows[index]?.value !== undefined)) return undefined;
+  const labels = listed.map((index) => escapeTerminalLine(spec.rows[index]?.label ?? ''));
+  const totalWidth = labels.reduce((sum, label) => sum + buttonSpanWidth(label, filled), 0) + BUTTON_GAP * Math.max(0, labels.length - 1);
+  if (totalWidth > rowWidth) return undefined;
+  let col = 1 + (frame.border ? 2 : 0);
+  return listed.map((index, pos) => {
+    const label = labels[pos] ?? '';
+    const width = buttonSpanWidth(label, filled);
+    const span: ButtonSpan = { index, label, from: col, to: col + width };
+    col += width + BUTTON_GAP;
+    return span;
+  });
+};
+
+export const selectLayout = (spec: SelectSpec, state: SelectState, text: readonly TextRow[], frame: SelectFrame, extraRows: number, screenReader: boolean, filled = fillOf('surface.input') !== undefined): SelectLayout => {
   const listed = listedOf(spec, state.filter);
   const stops = stopsOf(spec, state.filter);
   const place = placeOf(spec);
@@ -343,6 +376,30 @@ export const selectLayout = (spec: SelectSpec, state: SelectState, text: readonl
   const border = frame.border ? BORDER_ROWS : 0;
   const filterRows = spec.filter ? 1 : 0;
   const rowWidth = innerWidth(frame);
+  const buttons = buttonLayoutOf(spec, listed, frame, rowWidth, screenReader, state.confirming, filled);
+  if (buttons !== undefined) {
+    const chrome = border + extraRows + 1;
+    const available = Math.max(0, frame.rows - chrome);
+    const listRows = available >= 2 ? 2 : 1;
+    const textRoom = Math.max(0, available - listRows);
+    const shown = text.length <= textRoom ? text : text.slice(0, Math.max(0, textRoom - 1));
+    const more = text.length - shown.length;
+    const moreRow = more > 0 && textRoom > 0;
+    return {
+      text: shown,
+      more,
+      moreRow,
+      items: listed,
+      itemLines: listed.map(() => 1),
+      described: false,
+      rowWidth,
+      above: 0,
+      below: 0,
+      listTop: border / 2 + shown.length + (moreRow ? 1 : 0),
+      capacity: listed.length,
+      buttons,
+    };
+  }
   const baseHeights: number[] = [];
   const descHeights: number[] = [];
   let tallBase = 0;
@@ -404,6 +461,12 @@ export const selectRowAt = (layout: SelectLayout, row: number): number | undefin
   return undefined;
 };
 
+export const selectHitAt = (layout: SelectLayout, row: number, col?: number): number | undefined => {
+  if (layout.buttons === undefined) return selectRowAt(layout, row);
+  if (row !== layout.listTop + 1 || col === undefined) return undefined;
+  return layout.buttons.find((btn) => col >= btn.from && col < btn.to)?.index;
+};
+
 export const detailCapacity = (frame: SelectFrame): number => Math.max(1, frame.rows - (frame.border ? BORDER_ROWS : 0) - 1);
 
 export const detailTop = (text: readonly TextRow[], frame: SelectFrame, top: number): number => Math.max(0, Math.min(top, text.length - detailCapacity(frame)));
@@ -426,14 +489,27 @@ function TextRows({ rows }: { rows: readonly TextRow[] }) {
   );
 }
 
-function Panel({ border, children }: { border: boolean; children: ReactNode }) {
+function Panel({ border, width, filledCard = false, children }: { border: boolean; width: number; filledCard?: boolean; children: ReactNode }) {
   const { screenReader } = currentA11y();
-  return border && !screenReader ? (
-    <Box flexDirection="column" borderStyle="round" paddingX={1}>
+  if (!border || screenReader) return <Box flexDirection="column">{children}</Box>;
+  const fill = filledCard ? fillOf('surface.input') : undefined;
+  if (fill !== undefined) {
+    return (
+      <OnSurface value="surface.input">
+        <Box flexDirection="column" width={width}>
+          <Text color={fill}>{edgeText('top', width)}</Text>
+          <Box flexDirection="column" paddingX={2} backgroundColor={fill}>
+            {children}
+          </Box>
+          <Text color={fill}>{edgeText('bottom', width)}</Text>
+        </Box>
+      </OnSurface>
+    );
+  }
+  return (
+    <Box flexDirection="column" borderStyle="round" {...borderOf('border')} paddingX={1}>
       {children}
     </Box>
-  ) : (
-    <Box flexDirection="column">{children}</Box>
   );
 }
 
@@ -476,7 +552,7 @@ export const selectPanelRows = (spec: SelectSpec, state: SelectState, layout: Se
   const highlighted = screenReader && spec.rows[state.index] !== undefined ? 1 : 0;
   const filterRow = spec.filter ? 1 : 0;
   const aboveRow = layout.above > 0 ? 1 : 0;
-  const itemsRows = layout.items.length === 0 ? 1 : layout.itemLines.reduce((sum, lines) => sum + lines, 0);
+  const itemsRows = layout.buttons !== undefined ? 2 : layout.items.length === 0 ? 1 : layout.itemLines.reduce((sum, lines) => sum + lines, 0);
   const belowRow = layout.below > 0 ? 1 : 0;
   const confirmRow = state.confirming !== undefined && spec.rows[state.confirming] !== undefined && spec.confirm !== undefined ? 1 : 0;
   const errorRow = error === undefined ? 0 : 1;
@@ -498,24 +574,52 @@ export function SelectView({ spec, state, layout, border, sending, keys, error }
   for (let pos = 0; pos < stops.length; pos += 1) stopNumber.set(stops[pos]!, pos + 1);
   const confirming = state.confirming === undefined ? undefined : spec.rows[state.confirming];
   const highlightedRow = spec.rows[state.index];
+  const panelWidth = layout.rowWidth + (border && !screenReader ? BORDER_COLUMNS : 0);
+  const filled = fillOf('surface.input') !== undefined;
   return (
-    <Panel border={border}>
+    <Panel border={border} width={panelWidth} filledCard={spec.buttons === true}>
       <TextRows rows={layout.text} />
       {layout.moreRow ? <Text dimColor wrap="truncate">{moreLinesText(layout.more, keys)}</Text> : null}
       {screenReader && highlightedRow !== undefined ? <Text wrap="truncate">{escapeTerminalLine(selectedText(rowText(highlightedRow)))}</Text> : null}
       {spec.filter ? <Text wrap="truncate">{`filter: ${escapeTerminalLine(state.filter)}`}</Text> : null}
-      {layout.above > 0 ? <MoreRow direction="up" count={layout.above} /> : null}
-      {layout.items.length === 0 ? <Text dimColor>{screenReader ? 'no match' : '  no match'}</Text> : null}
-      {layout.items.map((index) => {
-        const row = spec.rows[index];
-        if (row === undefined) return null;
-        if (row.separator === true) return <Text key={index} dimColor wrap="truncate">{`${screenReader ? '' : '  '}${escapeTerminalLine(row.label)}`}</Text>;
-        return <ChoiceRow key={index} selected={index === state.index} number={stopNumber.get(index) ?? 0} place={place} label={row.label} width={layout.rowWidth} {...(row.value === undefined ? {} : { value: row.value })} {...(row.kept === undefined ? {} : { kept: row.kept })} {...(row.disabled === true ? { disabled: true } : {})} {...(!layout.described || row.description === undefined ? {} : { description: row.description })} />;
-      })}
-      {layout.below > 0 ? <MoreRow direction="down" count={layout.below} /> : null}
+      {layout.buttons !== undefined ? (
+        <>
+          <Text> </Text>
+          <Text wrap="truncate">
+            {layout.buttons.map((btn, pos) => {
+              const selected = btn.index === state.index;
+              const disabled = spec.rows[btn.index]?.disabled === true;
+              return (
+                <Text key={btn.index}>
+                  {pos === 0 ? '' : '  '}
+                  {filled ? (
+                    <Control label={` ${btn.label} `} variant={selected ? 'accent' : 'secondary'} lit={false} />
+                  ) : (
+                    <Text bold={selected} inverse={selected} dimColor={disabled}>
+                      {`[ ${btn.label} ]`}
+                    </Text>
+                  )}
+                </Text>
+              );
+            })}
+          </Text>
+        </>
+      ) : (
+        <>
+          {layout.above > 0 ? <MoreRow direction="up" count={layout.above} /> : null}
+          {layout.items.length === 0 ? <Text dimColor>{screenReader ? 'no match' : '  no match'}</Text> : null}
+          {layout.items.map((index) => {
+            const row = spec.rows[index];
+            if (row === undefined) return null;
+            if (row.separator === true) return <Text key={index} dimColor wrap="truncate">{`${screenReader ? '' : '  '}${escapeTerminalLine(row.label)}`}</Text>;
+            return <ChoiceRow key={index} selected={index === state.index} number={stopNumber.get(index) ?? 0} place={place} label={row.label} width={layout.rowWidth} {...(row.value === undefined ? {} : { value: row.value })} {...(row.kept === undefined ? {} : { kept: row.kept })} {...(row.disabled === true ? { disabled: true } : {})} {...(!layout.described || row.description === undefined ? {} : { description: row.description })} />;
+          })}
+          {layout.below > 0 ? <MoreRow direction="down" count={layout.below} /> : null}
+        </>
+      )}
       {confirming === undefined || spec.confirm === undefined ? null : <Text {...styleOfTokens(['warning'])} wrap="truncate">{escapeTerminalLine(spec.confirm(confirming, keys.keyHint('select.decide')))}</Text>}
       {error === undefined ? null : <Text {...styleOfTokens(['error'])} wrap="truncate">{escapeTerminalLine(error)}</Text>}
-      <Text dimColor wrap="truncate">{sending ? SENDING_TEXT : layout.more > 0 && !layout.moreRow ? moreLinesText(layout.more, keys) : selectHint(spec, keys)}</Text>
+      <Text dimColor wrap="truncate">{sending ? SENDING_TEXT : layout.more > 0 && !layout.moreRow ? moreLinesText(layout.more, keys) : selectHint(spec, keys, layout.buttons !== undefined)}</Text>
     </Panel>
   );
 }
@@ -523,7 +627,7 @@ export function SelectView({ spec, state, layout, border, sending, keys, error }
 export function DetailView({ text, frame, top, keys }: { text: readonly TextRow[]; frame: SelectFrame; top: number; keys: KeyTable }) {
   const from = detailTop(text, frame, top);
   return (
-    <Panel border={frame.border}>
+    <Panel border={frame.border} width={frame.width}>
       <TextRows rows={text.slice(from, from + detailCapacity(frame))} />
       <Text dimColor wrap="truncate">{joinHint(detailHintParts(keys))}</Text>
     </Panel>

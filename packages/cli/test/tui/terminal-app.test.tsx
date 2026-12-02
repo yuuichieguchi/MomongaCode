@@ -85,9 +85,9 @@ const startOnLayer = (options: FakeBackendOptions = {}) => {
 describe('the existing screen on top of the terminal layer', () => {
   it('echoes typed text, takes Shift+Enter in the kitty form as a new line, and exits on Ctrl+C with the terminal restored', async () => {
     const app = startOnLayer();
-    await app.shows('mode: manual');
+    await app.shows('◇ manual');
     app.feed('hi');
-    await app.shows('> hi');
+    await app.shows('hi');
     await app.shows(`${ESC}[?25h`);
     app.feed(`${ESC}[13;2u`);
     app.feed('yo');
@@ -111,7 +111,7 @@ describe('the existing screen on top of the terminal layer', () => {
 describe('focus reporting on the terminal layer', () => {
   it('is turned on at the start with the default notification setting', async () => {
     const app = startOnLayer();
-    await app.shows('mode: manual');
+    await app.shows('◇ manual');
     await vi.waitFor(() => expect(app.control.join('')).toContain(`${ESC}[?1004h`), { timeout: 3000 });
   });
 });
@@ -131,9 +131,9 @@ describe('a signal ends the screen through the one exit path, picker or waiting 
 
   it('restores the terminal and ends the process with SIGTERM while a run is waiting', async () => {
     const app = startOnLayer();
-    await app.shows('mode: manual');
+    await app.shows('◇ manual');
     app.feed('go');
-    await app.shows('> go');
+    await app.shows('go');
     app.feed('\r');
     await app.shows('esc to cancel');
     app.raise('SIGTERM');

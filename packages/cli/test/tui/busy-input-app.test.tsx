@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { startOnModedTerminal } from './terminal-app.tsx';
 import type { ModedTerminalApp } from './terminal-app.tsx';
-import { boxedTextLinesOf, columnOf } from './screen-fakes.ts';
+import { boxedTextLinesOf, columnOf, mainPaneOf } from './screen-fakes.ts';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import { INBOX_MAX_PENDING } from '@momonga/protocol';
 import { runView } from '../fake-backend.ts';
@@ -10,7 +10,7 @@ import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpe
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
 
-const READY = 'mode: manual (shift+tab)';
+const READY = '◇ manual';
 const WIDE = { columns: 140, rows: 40 };
 const COLUMN = { columns: 100, rows: 40 };
 const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
@@ -23,14 +23,15 @@ const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE.col
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const rowWith = (shown: string, columns: number, text: string): string => columnOf(shown, columns).map((row) => row.trimEnd()).find((row) => row.includes(text)) ?? '';
+const hintRowWith = (shown: string, columns: number, text: string): string => mainPaneOf(shown, columns).map((row) => row.trim()).find((row) => row.includes(text)) ?? '';
 
 const shownWith = (app: ModedTerminalApp, text: string, description: string): Promise<string> => app.type('', (lines) => lines.some((line) => line.includes(text)), description).then((lines) => lines.join('\n'));
 
 const workingOn = async (size: { columns: number; rows: number }): Promise<ModedTerminalApp> => {
   const app = await startOnModedTerminal({ ...size, screen: 'fullscreen' }, {});
-  await app.type('one', (lines) => lines.some((line) => line.includes('> one')), 'the prompt is typed');
+  await app.type('one', (lines) => lines.some((line) => line.includes('one')), 'the prompt is typed');
   await app.type(KEYS.enter, () => true, 'the prompt is sent');
-  await shownWith(app, BUSY_HINT, 'the run works');
+  await shownWith(app, 'enter: steer after the next tool call', 'the run works');
   return app;
 };
 
@@ -43,9 +44,10 @@ const working = async () => {
 };
 
 const send = async (backend: FakeBackend, app: Instance, key: string, text: string, row: string): Promise<string> => {
-  await type(app, text, `> ${text}`);
+  app.stdin.write(text);
+  await untilFrame(app, (shown) => inputLines(shown).at(-1) === text);
   app.stdin.write(key);
-  return untilFrame(app, (shown) => shown.includes(row) && inputLines(shown).join('') === '>');
+  return untilFrame(app, (shown) => shown.includes(row) && inputLines(shown).at(-1) === 'Ask anything');
 };
 
 describe('typing while a run works (design 5.3)', () => {
@@ -65,7 +67,7 @@ describe('typing while a run works (design 5.3)', () => {
   it('queues the draft at Tab, clears the input, and shows the waiting row and the take-back hint as a 100-column screen does', async () => {
     const queuedAt = async (size: { columns: number; rows: number }) => {
       const app = await workingOn(size);
-      await app.type('two', (lines) => lines.some((line) => line.includes('> two')), 'the draft is typed');
+      await app.type('two', (lines) => lines.some((line) => line.includes('two')), 'the draft is typed');
       await app.type(KEYS.tab, () => true, 'the draft is queued');
       const shown = await shownWith(app, 'queued  two', 'the waiting row is shown');
       expect(app.backend.calls).toContain('inbox:queue:two');
@@ -73,13 +75,13 @@ describe('typing while a run works (design 5.3)', () => {
       expect(app.backend.recorded).toEqual(['one', 'two']);
       expect(shown).not.toContain(TASK_RUNNING);
       app.close();
-      return { queued: rowWith(shown, size.columns, 'queued  two'), hint: rowWith(shown, size.columns, BUSY_HINT) };
+      return { queued: rowWith(shown, size.columns, 'queued  two').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, 'enter: steer after the next tool call') };
     };
     const column = await queuedAt(COLUMN);
     const wide = await queuedAt(WIDE);
-    expect(wide).toEqual(column);
-    expect(column.hint.trimStart().startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
-    expect(TAKE_BACK_HINT.startsWith(column.hint.trimStart().replace(/…$/, ''))).toBe(true);
+    expect(wide.queued).toBe(column.queued);
+    expect(wide.hint.startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
+    expect(TAKE_BACK_HINT.startsWith(column.hint.replace(/…$/, ''))).toBe(true);
     expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
@@ -89,7 +91,7 @@ describe('typing while a run works (design 5.3)', () => {
     const shown = await send(backend, app, KEYS.tab, 'then release', 'queued  then release');
     expect(backend.calls.filter((call) => call.startsWith('inbox:'))).toEqual(['inbox:steer:also the docs', 'inbox:queue:then release']);
     expect(shown.indexOf('steer   also the docs')).toBeLessThan(shown.indexOf('queued  then release'));
-    expect(shown.indexOf('queued  then release')).toBeLessThan(shown.indexOf('│ >'));
+    expect(shown.indexOf('queued  then release')).toBeLessThan(shown.indexOf('Ask anything'));
     app.unmount();
   });
 
@@ -100,12 +102,13 @@ describe('typing while a run works (design 5.3)', () => {
       app.backend.addFromAnotherClient('from the other window');
       const shown = await shownWith(app, 'queued  from the other window', 'the other client message is shown');
       app.close();
-      return { queued: rowWith(shown, size.columns, 'queued  from the other window'), hint: rowWith(shown, size.columns, BUSY_HINT) };
+      return { queued: rowWith(shown, size.columns, 'queued  from the other window').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, 'enter: steer after the next tool call') };
     };
     const column = await addedAt(COLUMN);
-    expect(await addedAt(WIDE)).toEqual(column);
-    expect(column.hint.trimStart().startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
-    expect(TAKE_BACK_HINT.startsWith(column.hint.trimStart().replace(/…$/, ''))).toBe(true);
+    const wide = await addedAt(WIDE);
+    expect(wide.queued).toBe(column.queued);
+    expect(wide.hint.startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
+    expect(TAKE_BACK_HINT.startsWith(column.hint.replace(/…$/, ''))).toBe(true);
     expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
@@ -121,31 +124,32 @@ describe('typing while a run works (design 5.3)', () => {
     const { backend, app } = await working();
     app.stdin.write(KEYS.enter);
     app.stdin.write(KEYS.tab);
-    await type(app, 'x', '> x');
+    app.stdin.write('x');
+    await untilFrame(app, (now) => inputLines(now).at(-1) === 'x');
     expect(backend.calls.filter((call) => call.startsWith('inbox:'))).toEqual([]);
-    expect(inputLines(app.lastFrame() ?? '')).toEqual(['> x']);
+    expect(inputLines(app.lastFrame() ?? '')).toEqual(['x']);
     app.unmount();
   });
 
   it('completes at Tab while the slash menu is open and does not queue, and names the keys of the list in the hint', async () => {
     const { backend, app } = await working();
-    await type(app, '/mod', '> /mod');
+    await type(app, '/mod', '/mod');
     const open = await untilFrame(app, COMPLETION_HINT);
     expect(open).not.toContain(BUSY_HINT);
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (shown) => inputLines(shown)[0]?.startsWith('> /mode') === true);
+    await untilFrame(app, (shown) => inputLines(shown).at(-1)?.startsWith('/mode') === true);
     expect(backend.calls.filter((call) => call.startsWith('inbox:'))).toEqual([]);
     app.unmount();
   });
 
   it('closes the list at Esc without stopping the run, and never queues a draft that is a slash command', async () => {
     const { backend, app } = await working();
-    await type(app, '/mod', '> /mod');
+    await type(app, '/mod', '/mod');
     await untilFrame(app, COMPLETION_HINT);
     app.stdin.write(KEYS.escape);
     await untilFrame(app, BUSY_HINT);
     app.stdin.write(KEYS.tab);
-    await type(app, 'x', '> /modx');
+    await type(app, 'x', '/modx');
     expect(backend.calls.filter((call) => call.startsWith('inbox:') || call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
   });
@@ -154,10 +158,10 @@ describe('typing while a run works (design 5.3)', () => {
     const { backend, app } = await working();
     await send(backend, app, KEYS.tab, 'one more', 'queued  one more');
     await send(backend, app, KEYS.enter, 'and steer', 'steer   and steer');
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(KEYS.up);
-    const shown = await untilFrame(app, (now) => inputLines(now).length === 3);
-    expect(inputLines(shown)).toEqual(['> one more', '  and steer', '  draft']);
+    const shown = await untilFrame(app, (now) => !now.includes('queued  one more') && inputLines(now).length === 3);
+    expect(inputLines(shown)).toEqual(['one more', 'and steer', 'draft']);
     expect(shown).not.toContain('queued  one more');
     expect(shown).not.toContain('steer   and steer');
     expect(shown).toContain(BUSY_HINT);
@@ -176,17 +180,18 @@ describe('typing while a run works (design 5.3)', () => {
     await send(backend, app, KEYS.tab, 'still waiting', 'queued  still waiting');
     backend.deliverInbox('row-1');
     app.stdin.write(KEYS.up);
-    const shown = await untilFrame(app, '> still waiting');
-    expect(inputLines(shown)).toEqual(['> still waiting']);
+    const shown = await untilFrame(app, (now) => inputLines(now).at(-1) === 'still waiting');
+    expect(inputLines(shown)).toEqual(['still waiting']);
     app.unmount();
   });
 
   it(`answers the hint row when ${INBOX_MAX_PENDING} messages already wait, keeps the draft, and draws 5 rows and the count of the rest`, async () => {
     const { backend, app } = await working();
     for (let index = 0; index < INBOX_MAX_PENDING; index += 1) await backend.inbox.add('queue', `m${index + 1}`);
-    await type(app, 'x', '> x');
+    app.stdin.write('x');
+    await untilFrame(app, (now) => inputLines(now).at(-1) === 'x');
     app.stdin.write(KEYS.enter);
-    const shown = await untilFrame(app, (now) => now.includes('20 messages are already waiting') && now.includes('> x') && now.includes('queued  m1'));
+    const shown = await untilFrame(app, (now) => now.includes('20 messages are already waiting') && inputLines(now).at(-1) === 'x' && now.includes('queued  m1'));
     expect(shown).toContain('queued  m5');
     expect(shown).not.toContain('queued  m6');
     expect(shown).toContain('+15 more waiting');
@@ -224,7 +229,7 @@ describe('typing while a run works (design 5.3)', () => {
 
   it('still runs a slash command at Enter and puts nothing in the inbox', async () => {
     const { backend, app } = await working();
-    await type(app, '/mode plan', '> /mode plan');
+    await type(app, '/mode plan', '/mode plan');
     app.stdin.write(KEYS.enter);
     await backend.called('mode:plan');
     expect(backend.calls.filter((call) => call.startsWith('inbox:'))).toEqual([]);

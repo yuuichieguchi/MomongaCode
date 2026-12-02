@@ -48,6 +48,7 @@ export const SETTING_READ_POINTS: Readonly<Record<string, SettingReadPoint>> = {
   'tui.reducedMotion': 'operation',
   'tui.notify': 'operation',
   'tui.promptSuggestions': 'operation',
+  'tui.sidebar': 'operation',
   'tui.screen': 'start',
   'tui.mouse': 'start',
   'tui.copyOnSelect': 'start',

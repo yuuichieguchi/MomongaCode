@@ -12,7 +12,7 @@ const TRANSPORT_TEXT = 'POST /v1/momonga/plan/sign-in/complete answered 400: {"e
 const flat = (frame: string): string => frame.replace(/\s+/g, ' ');
 
 const signInFromLogin = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   await submitLine(app, '/login chatgpt');
 };
 

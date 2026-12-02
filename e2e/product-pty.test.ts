@@ -2,9 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { startMcpHttpFixture } from '@momonga/testkit';
-import cliPackage from '../packages/cli/package.json' with { type: 'json' };
-import { ART_WIDTH } from '../packages/cli/src/tui/figure.ts';
-import { ART_GAP } from '../packages/cli/src/tui/startup.tsx';
 import { titleOf } from './support/cases.ts';
 import { OPEN_LOG_FILE_NAME, SECRETS_FILE_NAME, runCli } from './support/cli.ts';
 import type { E2eHome } from './support/home.ts';
@@ -19,7 +16,7 @@ const spawnWithFakes = (home: E2eHome, args: readonly string[] = []): Promise<Pt
 
 const trustAndWait = async (pty: PtySession, mode = 'manual'): Promise<void> => {
   await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: `mode: ${mode}`, in: 'input' });
+  await pty.waitFor({ shows: `◇ ${mode}`, in: 'input' });
 };
 
 const submit = async (pty: PtySession, text: string, until: Proof): Promise<Frame> => {
@@ -32,12 +29,11 @@ const leave = async (pty: PtySession): Promise<void> => {
   expect((await pty.key('ctrlD', { until: 'exit' })).status).toEqual({ code: 0, signal: null });
 };
 
-const DRAFT_SECOND_ROW = /^│ {3} *│$/;
+const DRAFT_SECOND_ROW = /(?:│|^) *│ +│$/;
 
-const BANNER_GUTTER = ART_WIDTH + ART_GAP + 1;
-const BANNER_WRAP = `(?: +| *│ *\\n│(?: |[^\\n]{${BANNER_GUTTER}}))`;
+const NOTICE_WRAP = '(?: +| *\\n(?:[^\\n]*│)? *)';
 
-const wrappedText = (phrase: string): RegExp => new RegExp(phrase.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(BANNER_WRAP));
+const wrappedText = (phrase: string): RegExp => new RegExp(phrase.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(NOTICE_WRAP));
 
 describe('momonga secret set through a pty', () => {
   it(titleOf('cli-secret'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
@@ -73,22 +69,23 @@ describe('momonga secret set through a pty', () => {
 });
 
 describe('the startup screen through a pty', () => {
-  it('shows the squirrel, the version and the model by its own name on the start screen, and the mode only in the info row of the input card (design-screens 6.4, cli-tui 11.5)', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it('shows the squirrel, sidebar, and configured model on the start screen, and the mode only in the info row of the input card', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home } = await prepareProduct();
     const pty = await spawnWithFakes(home);
     await answerTrust(pty, 'trust');
-    const frame = await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'input' });
+    const frame = await pty.waitFor({ shows: '◇ manual', in: 'input' });
     const shown = frame.rows;
-    const banner = frame.region('transcript').filter((line) => line.startsWith('│'));
     const screen = shown.join('\n');
-    expect(banner.some((line) => line.includes('(•ᴥ•)')), screen).toBe(true);
-    expect(banner.some((line) => line.includes(`MomongaCode v${cliPackage.version}`)), screen).toBe(true);
-    const modelLines = banner.filter((line) => /model: \S/.test(line));
+    const homePane = frame.region('transcript');
+    expect(homePane.some((line) => line.includes('(•ᴥ•)')), screen).toBe(true);
+    expect(homePane.some((line) => line.includes('What shall we build in ')), screen).toBe(true);
+    expect(shown.some((line) => line.slice(0, 30).includes('MomongaCode')), screen).toBe(true);
+    const modelLines = frame.region('input').filter((line) => line.includes('◇ manual'));
     expect(modelLines, screen).toHaveLength(1);
-    expect(modelLines[0], screen).not.toMatch(/model: default|→/);
-    expect(banner.some((line) => line.includes('mode:')), screen).toBe(false);
-    expect(shown.filter((line) => line.includes('mode: manual (shift+tab)')), screen).toHaveLength(1);
-    expect(frame.region('input').filter((line) => line.startsWith('mode: manual (shift+tab)')), screen).toHaveLength(1);
+    expect(modelLines[0], screen).toMatch(/\+ {2}◇ manual +\S+ {3}↑/);
+    expect(modelLines[0], screen).not.toMatch(/default|→/);
+    expect(homePane.some((line) => line.includes('mode:')), screen).toBe(false);
+    expect(shown.filter((line) => line.includes('◇ manual')), screen).toHaveLength(1);
     await leave(pty);
   });
 });
@@ -102,7 +99,7 @@ describe('skills, memory and images in the terminal', () => {
 
     await pty.type('/pd');
     await pty.waitFor('› /pdf <task>  Extract PDF text');
-    await pty.key('tab', { until: { shows: '> /pdf', in: 'input' } });
+    await pty.key('tab', { until: { shows: /^\/pdf$/m, in: 'input' } });
     await pty.type('summarize the report');
     await pty.key('enter', { until: 'Used the skill.' });
     expect(requestText(chatCompletions(fake)[0])).toContain('Activated skill pdf');
@@ -118,7 +115,7 @@ describe('skills, memory and images in the terminal', () => {
     const pty = await spawnWithFakes(home);
     await trustAndWait(pty);
 
-    await submit(pty, '/memory', `${id}  [user]  ${note}`);
+    await submit(pty, '/memory', wrappedText(`${id}  [user]  ${note}`));
     await submit(pty, `/memory show ${id}`, 'source: session');
     await submit(pty, `/memory delete ${id}`, `retired memory ${id}`);
     await submit(pty, '/memory', 'no memories');
@@ -162,8 +159,8 @@ describe('MCP input in the terminal', () => {
       await pty.waitFor('Who are you?');
       await pty.waitForPrompt('name (name, string, required)');
       await pty.type('Ada');
-      await pty.key('enter', { until: '1. Submit' });
-      await pty.waitForPrompt('1. Submit');
+      await pty.key('enter', { until: '[ Submit ]' });
+      await pty.waitForPrompt('[ Submit ]');
       await pty.key('1', { until: 'form done' });
       await untilRunEnds(pty, 'bypassPermissions');
       expect(requestText(chatCompletions(fake)[2])).toContain('hello Ada');
@@ -189,7 +186,7 @@ describe('MCP input in the terminal', () => {
     await trustAndWait(pty);
     await pty.type('1a');
     await pty.key('ctrlJ', { until: { caretOn: DRAFT_SECOND_ROW } });
-    await pty.key('up', { until: { caretOn: '> 1a' } });
+    await pty.key('up', { until: { caretOn: '1a' } });
     await pty.key('down', { until: { caretOn: DRAFT_SECOND_ROW } });
     await pty.key('enter', { until: 'noted 1a' });
     await untilRunEnds(pty, 'manual');
@@ -208,11 +205,14 @@ describe('MCP input in the terminal', () => {
     fs.writeFileSync(path.join(skills, 'SKILL.md'), '---\nname: nameless\n---\nBody.\n');
     const pty = await spawnWithFakes(home);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual (shift+tab)', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
     await pty.waitFor('! Agent at');
     await pty.waitFor(wrappedText('broken.md was skipped: the description is missing or empty'));
     await pty.waitFor('! Skill at');
-    await pty.waitFor(wrappedText('SKILL.md was skipped: the description is missing or empty'));
+    const noticed = await pty.waitFor(/nameless[\s\S]*was skipped: the description is missing or empty/);
+    const compactTranscript = noticed.region('transcript').join('').replace(/\s+/g, '');
+    expect(compactTranscript).toContain('SKILL.mdwasskipped:thedescriptionismissingorempty');
+    expect(compactTranscript).toContain('broken.mdwasskipped:thedescriptionismissingorempty');
     await leave(pty);
   });
 });

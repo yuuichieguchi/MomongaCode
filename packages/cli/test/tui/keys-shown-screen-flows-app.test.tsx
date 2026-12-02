@@ -24,11 +24,11 @@ const go = (driver: AtRealTiming, transition: Transition): void => {
 };
 
 const leave = async (driver: AtRealTiming): Promise<void> => {
-  for (let step = 0; step < 6 && !driver.frameNow().includes('mode: manual'); step += 1) {
+  for (let step = 0; step < 6 && !driver.frameNow().includes('◇ manual'); step += 1) {
     driver.app.stdin.write(KEYS.escape);
     await driver.pause(300);
   }
-  for (let step = 0; step < 6 && inputLineOf(driver.frameNow()).trimEnd() !== '>' && /esc: go back|esc: Cancel|enter to confirm/.test(driver.frameNow()); step += 1) {
+  for (let step = 0; step < 6 && inputLineOf(driver.frameNow()).trimEnd() !== 'Ask anything' && /esc: go back|esc: Cancel|enter to confirm/.test(driver.frameNow()); step += 1) {
     driver.app.stdin.write(KEYS.escape);
     await driver.pause(300);
   }
@@ -78,8 +78,8 @@ describe('between two screens of a flow, the screen showing stays until the next
         expect(driver.frameNow()).toContain(NO_MATCH);
         expect(held.calls()).toBe(1);
         await leave(driver);
-        expect(driver.frameNow()).toContain('mode: manual');
-        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+        expect(driver.frameNow()).toContain('◇ manual');
+        expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
         expect(driver.backend.started).toEqual([]);
         driver.app.unmount();
       });
@@ -209,7 +209,7 @@ describe('a second enter after a screen opened with no wait, where the rule deci
       await driver.burst([[KEYS.enter, gap]]);
       await driver.pause(500);
       expect(driver.backend.started.map((run) => run.text)).toEqual([...started]);
-      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(gap === 0 ? '> an earlier prompt' : '>');
+      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(gap === 0 ? 'an earlier prompt' : 'Ask anything');
       driver.app.unmount();
     });
   }
@@ -239,6 +239,7 @@ describe('a second enter after a screen opened with no wait, where the rule deci
       await driver.pause(100);
       expect(saving.calls()).toBe(1);
       saving.release();
+      await saving.finished?.();
       await driver.untilShown((frame) => frame.includes('Settings   General   Advanced') && !frame.includes('a whole number from 1'));
       expect(since().some((frame) => frame.includes('saving the setting'))).toBe(false);
       expect(screenHead(driver.frameNow())).toBe('Settings General Advanced / › Forget after (days) 90 ›');

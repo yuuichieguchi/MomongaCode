@@ -64,10 +64,14 @@ const isInputBoxTop = (line: string): boolean => line.startsWith('╭');
 
 export const waitingRowAt = (lines: readonly string[]): number => {
   const boxTop = lines.findLastIndex(isInputBoxTop);
-  if (boxTop < 1) return -1;
-  const above = lines[boxTop - 1] ?? '';
-  const [mark] = above;
-  return mark !== undefined && WAITING_MARKS.has(mark) && above[1] === ' ' ? boxTop - 1 : -1;
+  for (const offset of [1, 2]) {
+    if (boxTop - offset < 0) continue;
+    if (offset === 2 && !/^ ▭ /.test(lines[boxTop - 1] ?? '')) continue;
+    const above = lines[boxTop - offset] ?? '';
+    const [mark] = above;
+    if (mark !== undefined && WAITING_MARKS.has(mark) && above[1] === ' ') return boxTop - offset;
+  }
+  return -1;
 };
 
 const insideBottomBox = (lines: readonly string[], index: number): boolean => {

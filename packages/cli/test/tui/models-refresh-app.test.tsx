@@ -61,9 +61,10 @@ describe('adding a local model refreshes the connection while Models remains ope
     expect(opening.calls()).toBe(1);
     opening.release();
 
+    const isPanelFooter = (row: string): boolean => row.replace(/^\s*│\s*/, '').trim() === MODEL;
     if (entry === '/model') {
       const connected = await driver.until(
-        (frame) => frame.includes(`model: ${MODEL}`) && frame.split('\n').some((row) => row.trim() === MODEL) && highlighted('Add a model')(frame),
+        (frame) => frame.includes('qwen3.8:27b · ollama') && frame.split('\n').some(isPanelFooter) && highlighted('Add a model')(frame),
         'the banner and footer show the model while the Models panel is open',
       ).catch((error: unknown) => { throw new Error(driver.frameNow(), { cause: error }); });
       expect(connected).not.toContain('no model connected · /login');
@@ -74,21 +75,20 @@ describe('adding a local model refreshes the connection while Models remains ope
       return;
     }
 
-    const isPanelFooter = (row: string): boolean => row.trim() === MODEL;
     const listed = await driver.until(
       (frame) => settingsOpen(frame) && frame.includes(MODEL) && highlighted('Add a model')(frame) && driver.backend.opened.length === 1,
       'the Models panel is back with Add a model highlighted while the settings screen is open above it',
     ).catch((error: unknown) => { throw new Error(driver.frameNow(), { cause: error }); });
     expect(listed).not.toContain('no model connected · /login');
     expect(listed).not.toContain(`model: ${MODEL}`);
-    expect(listed).not.toContain('mode: manual');
+    expect(listed).not.toContain('◇ manual');
     expect(listed.split('\n').some(isPanelFooter)).toBe(false);
     const back = await driver.step(KEYS.escape, (frame) => settingsOpen(frame) && !highlighted('Add a model')(frame) && isSelected('Models')(frame));
     expect(searchBoxOf(back)).toBe('Models');
     const cleared = await driver.step(KEYS.escape, (frame) => settingsOpen(frame) && searchBoxOf(frame).trim() === SEARCH_PLACEHOLDER);
     expect(cleared).not.toContain(`model: ${MODEL}`);
-    const closed = await driver.step(KEYS.escape, (frame) => !settingsOpen(frame) && frame.includes(`model: ${MODEL}`));
-    expect(closed.split('\n').some((row) => row.includes('mode: manual') && row.includes(MODEL))).toBe(true);
+    const closed = await driver.step(KEYS.escape, (frame) => !settingsOpen(frame) && frame.includes(MODEL));
+    expect(closed.split('\n').some((row) => row.includes('◇ manual') && row.includes(MODEL))).toBe(true);
     expect(closed).not.toContain('no model connected · /login');
     expect(driver.backend.opened).toHaveLength(1);
     driver.app.unmount();

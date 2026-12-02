@@ -12,6 +12,7 @@ type Switch = { setting: TuiSwitch; label: string; applies: string };
 const SWITCHES: ReadonlyMap<string, Switch> = new Map([
   ['mouse', { setting: 'mouse', label: 'Mouse', applies: APPLIES_NEXT_START }],
   ['copy-on-select', { setting: 'copyOnSelect', label: 'Copy on select', applies: APPLIES_AT_ONCE }],
+  ['sidebar', { setting: 'sidebar', label: 'Sidebar', applies: APPLIES_AT_ONCE }],
 ]);
 
 const SWITCH_VALUES: ReadonlyMap<string, boolean> = new Map([
@@ -19,7 +20,7 @@ const SWITCH_VALUES: ReadonlyMap<string, boolean> = new Map([
   ['off', false],
 ]);
 
-export const TUI_USAGE = `usage: /tui [${SCREEN_MODES.join('|')}] | /tui mouse on|off | /tui copy-on-select on|off`;
+export const TUI_USAGE = `usage: /tui [${SCREEN_MODES.join('|')}] | /tui mouse on|off | /tui copy-on-select on|off | /tui sidebar on|off`;
 
 const setSwitch = async (context: SlashContext, chosen: Switch, value: boolean, word: string): Promise<void> => {
   await context.background(SAVING_TUI_SETTING, (signal) => context.display.storeTui(chosen.setting, value, signal));
@@ -28,8 +29,8 @@ const setSwitch = async (context: SlashContext, chosen: Switch, value: boolean, 
 
 export const tuiCommand: SlashCommand = {
   name: 'tui',
-  description: 'show or switch the screen mode (fullscreen, or scrollback: the terminal\'s own history), and turn the mouse or copy on select on or off',
-  usage: `[${SCREEN_MODES.join('|')}|mouse on|off|copy-on-select on|off]`,
+  description: 'show or switch the screen mode (fullscreen, or scrollback: the terminal\'s own history), and turn the mouse, copy on select or the sidebar on or off',
+  usage: `[${SCREEN_MODES.join('|')}|mouse on|off|copy-on-select on|off|sidebar on|off]`,
   standalone: true,
   subcommands: [
     ...SCREEN_MODES.map((mode) => ({ name: mode, description: `switch screen mode to ${mode}` })),
@@ -49,6 +50,15 @@ export const tuiCommand: SlashCommand = {
       subcommands: [
         { name: 'on', description: 'turn copy on select on' },
         { name: 'off', description: 'turn copy on select off' },
+      ],
+    },
+    {
+      name: 'sidebar',
+      usage: 'on|off',
+      description: 'turn the sidebar on or off',
+      subcommands: [
+        { name: 'on', description: 'turn the sidebar on' },
+        { name: 'off', description: 'turn the sidebar off' },
       ],
     },
   ],

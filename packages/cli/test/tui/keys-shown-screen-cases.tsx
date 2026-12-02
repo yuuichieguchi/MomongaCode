@@ -16,7 +16,7 @@ import type { FakeConversation } from '../fake-backend.ts';
 import { account } from '../fake-plan-gateway.tsx';
 import type { FakePlanOptions } from '../fake-plan-gateway.tsx';
 import { KEYS } from '../ink-helpers.ts';
-import { highlighted, hold, shows } from './keys-shown-screen.tsx';
+import { highlighted, hold, inputLineOf, shows } from './keys-shown-screen.tsx';
 import type { AtRealTiming, Held, Shown, StartGiven } from './keys-shown-screen.tsx';
 import { freshPlace, writeSettings } from './settings-harness.tsx';
 
@@ -755,7 +755,7 @@ export const transitions: readonly Transition[] = [
       await toRow(driver, 'an earlier prompt');
     },
     previous: HISTORY_SEARCH_TITLE,
-    next: (frame) => !frame.includes(HISTORY_SEARCH_TITLE) && frame.includes('> an earlier prompt'),
+    next: (frame) => !frame.includes(HISTORY_SEARCH_TITLE) && inputLineOf(frame) === 'an earlier prompt',
     row: 'an earlier prompt',
   },
 ];
@@ -775,7 +775,7 @@ export const heldPort = () => {
   const gate = Promise.withResolvers<void>();
   const saves: string[] = [];
   const port = {
-    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true },
+    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true },
     save: async (name: string, value: unknown) => {
       saves.push(`${name}:${String(value)}`);
       await gate.promise;
@@ -797,7 +797,7 @@ export const endings = (): readonly Ending[] => {
       list: 'Permission mode',
       holdOn: (driver) => hold(driver.backend, 'setMode'),
       saved: (driver) => driver.backend.calls.some((call) => call.startsWith('mode:')),
-      result: 'mode: acceptEdits',
+      result: '◇ acceptEdits',
     },
     {
       flow: '/effort',
@@ -873,7 +873,7 @@ export const SECOND_ENTER: Readonly<Record<string, { readonly opened: string; re
   "/login: Add an API key → the list of APIs": { opened: "Use a service with an API key / › 1. OpenAI-compatible API", acted: "Address: / >" },
   "/login: OpenAI-compatible API → Address field": { opened: "Address: / >", acted: "Address: / >" },
   "/login provider flow: Rename account → its text field": { opened: "Rename account chatgpt / > chatgpt", acted: "Rename account chatgpt / > chatgpt" },
-  "/login provider flow: Add another account → the label field": { opened: "Label for the new account or workspace / The workspace is chosen in the browser; each account or workspace is saved under its own label.", acted: "project / >" },
+  "/login provider flow: Add another account → the label field": { opened: "Label for the new account or workspace / The workspace is chosen in the browser; each account or workspace is saved under its own label.", acted: "Ask anything / + ◇ manual gpt-5 ↑" },
   "/config: the Sandbox row → the question before the sandbox is turned off": { opened: "Run commands without a sandbox? / › 1. No", acted: "Settings General Advanced / › Sandbox seatbelt" },
   "/config collection: Verification commands → its collection list": { opened: "Verification commands (user) / › 1. Add", acted: "Verification commands / >" },
   "/config collection: Add → its text field": { opened: "Verification commands / >", acted: "Verification commands / >" },

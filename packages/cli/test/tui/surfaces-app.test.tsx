@@ -8,6 +8,8 @@ import { runView } from '../fake-backend.ts';
 import { frame } from '../tui-harness.tsx';
 import { DARK_REPLY, SURFACE_PAINT, background, plainLinesOf, startSurfaces } from './surface-harness.tsx';
 
+import { columnOf, mainPaneOf } from './screen-fakes.ts';
+
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 vi.hoisted(() => {
@@ -22,11 +24,11 @@ const withoutScrollbar = (lines: readonly string[]): string[] => lines.map((line
 const indexOfLine = (lines: readonly string[], text: string): number => lines.findIndex((line) => line.includes(text));
 const footerOf = (lines: readonly string[]): string => lines[lines.findLastIndex((line) => line.includes('tokens: 0'))] ?? '';
 
-const ready = async (app: Instance): Promise<string[]> => plainLinesOf(await untilFrame(app, 'mode: manual'));
+const ready = async (app: Instance): Promise<string[]> => plainLinesOf(await untilFrame(app, '◇ manual'));
 
 const typed = async (app: Instance, text: string): Promise<string[]> => {
   app.stdin.write(text);
-  return plainLinesOf(await untilFrame(app, `> ${text}`));
+  return plainLinesOf(await untilFrame(app, (shown) => columnOf(shown, 100).some((row) => row.includes(text))));
 };
 
 const sent = async (started: ReturnType<typeof startSurfaces>, text: string): Promise<void> => {
@@ -44,29 +46,33 @@ afterEach(() => {
 describe('the filled screen', () => {
   it('draws the input card filled between half-block edges on a dark reply, with the mode, the model and the send mark inside it', async () => {
     const { app } = startSurfaces({ reply: DARK_REPLY });
-    const lines = await ready(app);
+    const rawLines = await ready(app);
+    const lines = columnOf(rawLines.join('\n'), 100);
+    const pane = mainPaneOf(rawLines.join('\n'), 100);
     const written = app.lastFrame() ?? '';
     expect(written).toContain(SURFACE_PAINT.input);
     expect(written).toContain(SURFACE_PAINT.accentDark);
     expect(lines.some((line) => line.includes('╭') || line.includes('╰'))).toBe(false);
     expect(lines.some((line) => TOP_EDGE.test(line))).toBe(true);
     expect(lines.some((line) => BOTTOM_EDGE.test(line))).toBe(true);
-    const info = lines[indexOfLine(lines, 'mode: manual (shift+tab)')] ?? '';
+    const info = lines[indexOfLine(lines, '◇ manual')] ?? '';
     expect(info).toContain('↑');
-    expect(footerOf(lines)).toContain('tokens: 0 · context:');
-    expect(footerOf(lines)).not.toContain('mode:');
+    expect(footerOf(pane)).toContain('tokens: 0 · context:');
+    expect(footerOf(pane)).not.toContain('mode:');
     app.unmount();
   });
 
   it('draws the same card inside the rounded border with no background colour when the terminal gave no reply', async () => {
     const { app } = startSurfaces({ reply: undefined });
-    const lines = await ready(app);
+    const rawLines = await ready(app);
+    const lines = columnOf(rawLines.join('\n'), 100);
+    const pane = mainPaneOf(rawLines.join('\n'), 100);
     expect(app.frames.join('')).not.toContain(ANY_BACKGROUND);
-    const info = lines[indexOfLine(lines, 'mode: manual (shift+tab)')] ?? '';
+    const info = lines[indexOfLine(lines, '◇ manual')] ?? '';
     expect(info.startsWith('│ ')).toBe(true);
     expect(info).toContain('↑');
-    expect(lines[indexOfLine(lines, 'mode: manual (shift+tab)') + 1]?.startsWith('╰')).toBe(true);
-    expect(footerOf(lines)).not.toContain('mode:');
+    expect(lines[indexOfLine(lines, '◇ manual') + 1]?.startsWith('╰')).toBe(true);
+    expect(footerOf(pane)).not.toContain('mode:');
     app.unmount();
   });
 
@@ -75,11 +81,13 @@ describe('the filled screen', () => {
     for (const reply of [undefined, DARK_REPLY]) {
       const { app } = startSurfaces({ reply });
       await ready(app);
-      const lines = await typed(app, 'hello');
-      const draft = indexOfLine(lines, '> hello');
-      expect(lines[draft]?.indexOf('> hello')).toBe(2);
-      expect(lines[draft + 1]).toContain('mode: manual');
-      expect(lines.findLastIndex((line) => line.includes('tokens: 0')) - draft).toBe(3);
+      const rawLines = await typed(app, 'hello');
+      const lines = columnOf(rawLines.join('\n'), 100);
+      const pane = mainPaneOf(rawLines.join('\n'), 100);
+      const draft = indexOfLine(lines, 'hello');
+      expect(lines[draft]?.indexOf('hello')).toBe(2);
+      expect(lines[draft + 2]).toContain('◇ manual');
+      expect(pane.findLastIndex((line) => line.includes('tokens: 0')) - draft).toBe(4);
       draftRows.push(draft);
       app.unmount();
     }
@@ -89,13 +97,17 @@ describe('the filled screen', () => {
   it('turns filled when a focus-in reply arrives, without moving the input', async () => {
     const { app, report } = startSurfaces({ reply: undefined });
     await ready(app);
-    const before = await typed(app, 'hello');
+    const beforeRaw = await typed(app, 'hello');
+    const before = columnOf(beforeRaw.join('\n'), 100);
+    const beforePane = mainPaneOf(beforeRaw.join('\n'), 100);
     expect(before.some((line) => line.startsWith('╭'))).toBe(true);
     report(DARK_REPLY);
-    const after = plainLinesOf(await untilFrame(app, (shown) => shown.includes(SURFACE_PAINT.input)));
+    const afterRaw = plainLinesOf(await untilFrame(app, (shown) => shown.includes(SURFACE_PAINT.input)));
+    const after = columnOf(afterRaw.join('\n'), 100);
+    const afterPane = mainPaneOf(afterRaw.join('\n'), 100);
     expect(after.some((line) => line.includes('╭'))).toBe(false);
-    expect(indexOfLine(after, '> hello')).toBe(indexOfLine(before, '> hello'));
-    expect(after.findLastIndex((line) => line.includes('tokens: 0'))).toBe(before.findLastIndex((line) => line.includes('tokens: 0')));
+    expect(indexOfLine(after, 'hello')).toBe(indexOfLine(before, 'hello'));
+    expect(afterPane.findLastIndex((line) => line.includes('tokens: 0'))).toBe(beforePane.findLastIndex((line) => line.includes('tokens: 0')));
     app.unmount();
   });
 
@@ -104,10 +116,12 @@ describe('the filled screen', () => {
     { why: '16 colours', colour: { noColor: false, level: 1 } as const },
   ])('stays outlined under $why even with a reply, with the mode inside the border', async ({ colour }) => {
     const { app } = startSurfaces({ reply: DARK_REPLY, colour });
-    const lines = await ready(app);
+    const rawLines = await ready(app);
+    const lines = columnOf(rawLines.join('\n'), 100);
+    const pane = mainPaneOf(rawLines.join('\n'), 100);
     expect(app.frames.join('')).not.toContain(ANY_BACKGROUND);
-    expect(lines[indexOfLine(lines, 'mode: manual')]?.startsWith('│ ')).toBe(true);
-    expect(footerOf(lines)).not.toContain('mode:');
+    expect(lines[indexOfLine(lines, '◇ manual')]?.startsWith('│ ')).toBe(true);
+    expect(footerOf(pane)).not.toContain('mode:');
     app.unmount();
   });
 
@@ -124,12 +138,12 @@ describe('the filled screen', () => {
     const started = startSurfaces({ reply: DARK_REPLY });
     await ready(started.app);
     await sent(started, 'hello there');
-    const shown = await untilFrame(started.app, (now) => withoutScrollbar(plainLinesOf(now)).some((line) => line.trim() === 'hello there'));
-    const lines = withoutScrollbar(plainLinesOf(shown));
+    const shown = await untilFrame(started.app, (now) => withoutScrollbar(columnOf(plainLinesOf(now).join('\n'), 100)).some((line) => line.trim() === 'hello there'));
+    const lines = withoutScrollbar(columnOf(plainLinesOf(shown).join('\n'), 100));
     expect(shown).toContain(SURFACE_PAINT.user);
     const row = lines.findIndex((line) => line.trim() === 'hello there');
     const textStart = lines[row]?.indexOf('hello there') ?? -1;
-    expect(textStart).toBeGreaterThanOrEqual(80);
+    expect(textStart).toBeGreaterThanOrEqual(45);
     expect(lines[row - 1]).toBe(`${' '.repeat(textStart - 2)}▗${'▄'.repeat(13)}▖`);
     expect(lines[row + 1]).toBe(`${' '.repeat(textStart - 2)}▝${'▀'.repeat(13)}▘`);
     expect(lines.slice(0, row).some((line) => line.includes('> hello there'))).toBe(false);
@@ -143,7 +157,7 @@ describe('the filled screen', () => {
     started.backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Edit', kind: 'edit', title: 'Edit src/a.ts', rawInput: { file_path: 'src/a.ts', old_string: 'line10', new_string: 'changed10' } }));
     started.backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: 'Updated', hunks: [{ oldStart: 9, newStart: 9, lines: [' line9', '-line10', '+changed10'] }], added: 1, removed: 1 }));
     const shown = await untilFrame(started.app, '+changed10');
-    const lines = plainLinesOf(shown);
+    const lines = columnOf(plainLinesOf(shown).join('\n'), 100);
     const tool = indexOfLine(lines, '✓ Edit src/a.ts');
     expect(lines[tool]?.startsWith('▎ ✓ Edit src/a.ts')).toBe(true);
     expect(lines[tool + 1]?.startsWith('▎ • Edited src/a.ts (+1 -1)')).toBe(true);
@@ -162,7 +176,7 @@ describe('the filled screen', () => {
     await untilFrame(started.app, '+changed10');
     started.backend.finish(runView());
     started.app.stdin.write('/theme');
-    await untilFrame(started.app, '> /theme');
+    await untilFrame(started.app, '/theme');
     started.app.stdin.write(KEYS.enter);
     await untilFrame(started.app, '4. dark-colorblind');
     started.app.stdin.write('4');
@@ -189,11 +203,11 @@ describe('one side for text and fills', () => {
 describe('the info row and the footer', () => {
   it('leaves the info row out while the trust question replaces the card, and shows it in the card once the folder is trusted', async () => {
     const { app } = startSurfaces({ reply: undefined, backend: { trust: { path: '/work/project', decision: null } } });
-    const asking = plainLinesOf(await untilFrame(app, 'Do you trust the files in /work/project?'));
-    expect(asking.some((line) => line.includes('mode:'))).toBe(false);
+    const asking = columnOf(plainLinesOf(await untilFrame(app, 'Do you trust the files in /work/project?')).join('\n'), 100);
+    expect(asking.some((line) => line.includes('◇ '))).toBe(false);
     app.stdin.write(KEYS.enter);
-    const lines = await ready(app);
-    const info = lines[indexOfLine(lines, 'mode: manual (shift+tab)')] ?? '';
+    const lines = columnOf((await ready(app)).join('\n'), 100);
+    const info = lines[indexOfLine(lines, '◇ manual')] ?? '';
     expect(info.startsWith('│ ')).toBe(true);
     expect(info).toContain('↑');
     app.unmount();
@@ -201,18 +215,20 @@ describe('the info row and the footer', () => {
 
   it('keeps tokens, context and the newline hint in the footer and nothing of the mode or the model', async () => {
     const { app } = startSurfaces({ reply: DARK_REPLY });
-    const lines = await ready(app);
-    const info = lines[indexOfLine(lines, 'mode: manual (shift+tab)')] ?? '';
-    const model = info.replace(/^.*mode: manual \(shift\+tab\)/, '').replace(/↑.*$/, '').trim();
+    const readyLines = await ready(app);
+    const lines = columnOf(readyLines.join('\n'), 100);
+    const main = mainPaneOf(readyLines.join('\n'), 100);
+    const info = lines[indexOfLine(lines, '◇ manual')] ?? '';
+    const model = info.replace(/^.*◇ manual/, '').replace(/↑.*$/, '').trim();
     expect(model.length).toBeGreaterThan(0);
-    const footer = footerOf(lines);
+    const footer = footerOf(main);
     expect(footer).toMatch(/^ *tokens: 0 · context: /);
     expect(footer).not.toContain(model);
     app.unmount();
   });
 });
 
-describe('the chips inside the card', () => {
+describe('the chips above the card', () => {
   it('shows the folder and, only after the folder is trusted, its branch read from .git/HEAD', async () => {
     const root = createTempDir();
     roots.push(root);
@@ -220,18 +236,19 @@ describe('the chips inside the card', () => {
     fs.mkdirSync(path.join(project, '.git'), { recursive: true });
     fs.writeFileSync(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/feat/chip-test\n');
     const { app } = startSurfaces({ reply: DARK_REPLY, backend: { session: { cwd: project }, trust: { path: project, decision: null } } });
-    const asking = plainLinesOf(await untilFrame(app, 'Do you trust the files in'));
-    expect(asking.some((line) => line.includes('branch:'))).toBe(false);
+    const asking = columnOf(plainLinesOf(await untilFrame(app, 'Do you trust the files in')).join('\n'), 100);
+    expect(asking.some((line) => line.includes('⑂ '))).toBe(false);
     app.stdin.write(KEYS.enter);
-    const shown = await untilFrame(app, 'branch: feat/chip-test');
-    const lines = plainLinesOf(shown);
-    const chips = lines[indexOfLine(lines, 'branch: feat/chip-test')] ?? '';
-    expect(chips).toMatch(/^ +chip-project {3}branch: feat\/chip-test$/);
+    const shown = await untilFrame(app, '⑂ feat/chip-test');
+    const lines = columnOf(plainLinesOf(shown).join('\n'), 100);
+    const row = indexOfLine(lines, '⑂ feat/chip-test');
+    const chips = lines[row] ?? '';
+    expect(chips).toContain('▭ chip-project');
+    expect(chips).toContain('⑂ feat/chip-test');
     expect(shown).toContain(SURFACE_PAINT.chip);
-    const row = indexOfLine(lines, 'branch: feat/chip-test');
-    expect(TOP_EDGE.test(lines[row - 1] ?? '')).toBe(true);
-    expect(lines[row + 1]?.startsWith('  >')).toBe(true);
-    expect(shown.split('\n')[row]).toContain(SURFACE_PAINT.input);
+    expect(TOP_EDGE.test(lines[row + 1] ?? '')).toBe(true);
+    expect(lines[row + 2]).toContain('Ask anything');
+    expect(shown.split('\n')[row + 2]).toContain(SURFACE_PAINT.input);
     app.unmount();
   });
 });

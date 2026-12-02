@@ -1,0 +1,442 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { describe, expect, it, vi } from 'vitest';
+import { cardModelForms, modelForms } from '../../src/tui/screen/footer.tsx';
+import { HOME_SUGGESTIONS, homeLayout } from '../../src/tui/screen/home.tsx';
+import { ASK_ANYTHING_PLACEHOLDER, branchChipText, folderChipText } from '../../src/tui/screen/input-box.tsx';
+import { allocate } from '../../src/tui/screen/layout.ts';
+import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
+import { SIDEBAR_MIN_COLUMNS, SIDEBAR_WIDTH } from '../../src/tui/screen/surface.ts';
+import { displayWidth } from '../../src/tui/screen/wrap.ts';
+import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
+import { SESSION } from '../fake-backend.ts';
+import { freshHome } from '../fresh-home.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
+import type { Instance } from '../ink-helpers.ts';
+import { frame, runStarted, start, type } from '../tui-harness.tsx';
+import { columnOf, mainPaneOf } from './screen-fakes.ts';
+import { freshPlace } from './settings-harness.tsx';
+import { DARK_REPLY, LIGHT_REPLY, SURFACE_PAINT, startSurfaces } from './surface-harness.tsx';
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
+
+vi.hoisted(() => {
+  process.env['FORCE_COLOR'] = '3';
+});
+
+const STARTUP = { version: '0.5.0', home: '/tmp' } as const;
+const CTRL_J = '\n';
+const CTRL_X_B = '\u0018b';
+const CTRL_X_S = '\u0018s';
+const PLAIN_MODIFIERS = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
+const mouse = (kind: 'press' | 'release' | 'move', row: number, col: number, button: 'left' | 'none' = 'left'): TerminalEvent => ({
+  type: 'mouse',
+  kind,
+  button,
+  col,
+  row,
+  ...PLAIN_MODIFIERS,
+});
+const click = (terminal: { emit(event: TerminalEvent): boolean }, row: number, col: number): void => {
+  terminal.emit(mouse('press', row, col));
+  terminal.emit(mouse('release', row, col));
+};
+
+const plainScreenLines = (app: Instance): string[] => stripVTControlCharacters(app.lastFrame() ?? '').split('\n');
+
+const cardContentLines = (shown: string, columns: number): string[] => {
+  const rows = columnOf(stripVTControlCharacters(shown), columns).map((line) => line.trimEnd());
+  const bottom = rows.findLastIndex((line) => line.startsWith('╰'));
+  const top = rows.findLastIndex((line, index) => index < bottom && line.startsWith('╭'));
+  if (top < 0 || bottom <= top + 1) return [];
+  return rows.slice(top + 1, bottom).map((line) => line.replace(/^│ ?/, '').replace(/ *│$/, '').trimEnd());
+};
+
+const hitCoords = (app: Instance, snippet: string, offset = 0): { row: number; col: number } => {
+  const lines = plainScreenLines(app);
+  const index = lines.findIndex((line) => line.includes(snippet));
+  if (index < 0) throw new Error(`missing "${snippet}" in screen:\n${lines.join('\n')}`);
+  const line = lines[index] ?? '';
+  return { row: index + 1, col: displayWidth(line.slice(0, line.indexOf(snippet))) + 1 + offset };
+};
+
+const gitRepoInFreshHome = (folder: string, branch: string): string => {
+  const cwd = path.join(freshHome(), folder);
+  fs.mkdirSync(path.join(cwd, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`);
+  return cwd;
+};
+
+const recordingSettings = (initialOverrides: Partial<TuiSettingsPort['initial']> = {}): { port: TuiSettingsPort; saved: { key: string; value: unknown }[] } => {
+  const saved: { key: string; value: unknown }[] = [];
+  const port: TuiSettingsPort = {
+    initial: {
+      theme: 'auto',
+      notify: 'off',
+      screenReader: false,
+      reducedMotion: false,
+      screen: 'fullscreen',
+      mouse: true,
+      copyOnSelect: true,
+      attachFileMentions: true,
+      promptSuggestions: true,
+      sidebar: true,
+      ...initialOverrides,
+    },
+    save: async (key, value) => {
+      saved.push({ key, value });
+    },
+  };
+  return { port, saved };
+};
+
+const ALLOW_ONCE = { optionId: 'o1', name: 'Allow once', kind: 'allow_once' };
+const ALWAYS_REJECT = { optionId: 'o2', name: 'Always reject', kind: 'reject_always' };
+
+describe('desktop-look InputCard', () => {
+  it('places folder and branch chips above the card and drops the branch chip when narrow', async () => {
+    const cwd = gitRepoInFreshHome('my-app', 'feat/demo');
+    const { app, terminal } = await start(
+      { session: { ...SESSION, cwd }, trust: { path: cwd, decision: 'trusted' } },
+      {},
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, '⑂ feat/demo');
+    const wideCol = columnOf(stripVTControlCharacters(app.lastFrame() ?? ''), 140);
+    const chipIndex = wideCol.findIndex((line) => line.includes(folderChipText('my-app')));
+    const cardTopIndex = wideCol.findIndex((line) => line.trimStart().startsWith('╭'));
+    expect(chipIndex).toBeGreaterThanOrEqual(0);
+    expect(cardTopIndex).toBeGreaterThan(chipIndex);
+    expect(wideCol[chipIndex]).toContain(branchChipText('feat/demo'));
+
+    terminal.resize(18, 35);
+    await untilFrame(app, (shown) => {
+      const lines = columnOf(stripVTControlCharacters(shown), 18);
+      const row = lines.find((line) => line.includes('▭'));
+      return row !== undefined && !row.includes('⑂');
+    });
+    app.unmount();
+  });
+
+  it('shows Ask anything without a > prefix in chat, keeps a blank spacer row on tall screens, and collapses it when tight', async () => {
+    expect(
+      allocate(6, {
+        header: 0,
+        waiting: 0,
+        inputRows: 1,
+        invitation: 0,
+        menu: 0,
+        subagents: 0,
+        footerSecond: 0,
+        suggestionHint: 0,
+        lines: 0,
+        panel: undefined,
+        chips: 1,
+        spacer: 1,
+      }).spacer,
+    ).toBe(0);
+
+    const { app, terminal } = await start({}, {}, { columns: 120, rows: 35 });
+    await untilFrame(app, '◇ manual');
+
+    const lines = cardContentLines(app.lastFrame() ?? '', 120);
+    expect(lines[0]).toBe(ASK_ANYTHING_PLACEHOLDER);
+    expect(lines.some((line) => line.startsWith('> '))).toBe(false);
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    expect(lines[1]).toBe('');
+    expect(lines.at(-1)).toContain('◇ manual');
+
+    await type(app, 'hello world', 'hello world');
+    const typedLines = cardContentLines(app.lastFrame() ?? '', 120);
+    expect(typedLines[0]).toBe('hello world');
+    expect(typedLines[0]).not.toContain('> ');
+
+    // Resize to 7 rows and add a second line (ctrl+j) so inputExtra consumes the last row before spacer.
+    terminal.resize(120, 7);
+    app.stdin.write(CTRL_J);
+    await type(app, 'line2', 'line2');
+    const tightLines = cardContentLines(app.lastFrame() ?? '', 120);
+    expect(tightLines[0]).toBe('hello world');
+    expect(tightLines[1]).toBe('line2');
+    expect(tightLines).toHaveLength(3);
+    expect(tightLines[2]).toContain('◇ manual');
+    app.unmount();
+  });
+
+  it('supports clicking + to insert @, clicking the mode pill to cycle mode, and clicking ↑ to submit, as well as hover', async () => {
+    const { app, backend, terminal } = await start({}, {}, { columns: 140, rows: 35 });
+    await untilFrame(app, '◇ manual');
+
+    const plusHit = hitCoords(app, '+  ◇ manual', 0);
+    terminal.emit(mouse('move', plusHit.row, plusHit.col, 'none'));
+    click(terminal, plusHit.row, plusHit.col);
+    await untilFrame(app, (shown) => cardContentLines(shown, 140)[0] === '@');
+
+    const modeHit = hitCoords(app, '◇ manual', 2);
+    terminal.emit(mouse('move', modeHit.row, modeHit.col, 'none'));
+    click(terminal, modeHit.row, modeHit.col);
+    await untilFrame(app, '◇ acceptEdits');
+
+    await type(app, 'fix it', '@fix it');
+    const sendHit = hitCoords(app, ' ↑', 1);
+    terminal.emit(mouse('move', sendHit.row, sendHit.col, 'none'));
+    click(terminal, sendHit.row, sendHit.col);
+    await backend.called('openSession');
+    await untilFrame(app, () => backend.started.length === 1);
+    expect(backend.started[0]?.text).toBe('@fix it');
+    app.unmount();
+  });
+
+  it('renders bare effort in cardModelForms while keeping effort: prefix in modelForms', () => {
+    expect(cardModelForms({ name: 'qwen3-coder:30b', effort: 'effort: medium' })).toEqual([
+      'qwen3-coder:30b  medium',
+      'qwen3-coder:30b',
+      ...cardModelForms({ name: 'qwen3-coder:30b' }).slice(1),
+    ]);
+    expect(modelForms({ name: 'qwen3-coder:30b', effort: 'effort: medium' })[0]).toBe('qwen3-coder:30b (effort: medium)');
+  });
+
+  it('draws filled cards on dark, light, and 256-color replies, outlined without bg or in ANSI-16, and bare for screen readers', async () => {
+    const dark = startSurfaces({ reply: DARK_REPLY });
+    const darkFrame = await untilFrame(dark.app, '◇ manual');
+    expect(darkFrame).toContain('▗▄');
+    expect(darkFrame).toContain('▝▀');
+    expect(darkFrame).toContain(SURFACE_PAINT.input);
+    expect(columnOf(stripVTControlCharacters(darkFrame), 100).some((row) => row.trimStart().startsWith('╭'))).toBe(false);
+    dark.app.unmount();
+
+    const light = startSurfaces({ reply: LIGHT_REPLY });
+    const lightFrame = await untilFrame(light.app, '◇ manual');
+    expect(lightFrame).toContain('▗▄');
+    expect(lightFrame).toContain('\u001b[48;2;242;242;242m');
+    light.app.unmount();
+
+    const filled256 = startSurfaces({ reply: DARK_REPLY, colour: { noColor: false, level: 2 } });
+    const c256Frame = await untilFrame(filled256.app, '◇ manual');
+    expect(c256Frame).toContain('▗▄');
+    expect(c256Frame).toContain('\u001b[48;5;');
+    filled256.app.unmount();
+
+    const outlinedNoBg = startSurfaces({ reply: undefined });
+    const noBgFrame = await untilFrame(outlinedNoBg.app, '◇ manual');
+    expect(columnOf(stripVTControlCharacters(noBgFrame), 100).some((row) => row.trimStart().startsWith('╭'))).toBe(true);
+    expect(noBgFrame).not.toContain('▗▄');
+    outlinedNoBg.app.unmount();
+
+    const outlinedAnsi16 = startSurfaces({ reply: DARK_REPLY, colour: { noColor: false, level: 1 } });
+    const ansi16Frame = await untilFrame(outlinedAnsi16.app, '◇ manual');
+    expect(columnOf(stripVTControlCharacters(ansi16Frame), 100).some((row) => row.trimStart().startsWith('╭'))).toBe(true);
+    expect(ansi16Frame).not.toContain('▗▄');
+    outlinedAnsi16.app.unmount();
+
+    const bare = startSurfaces({ reply: DARK_REPLY, a11y: { screenReaderFlag: true, env: {} } });
+    const bareFrame = await untilOutput(bare.app, 'mode: manual');
+    const barePlain = stripVTControlCharacters(bareFrame);
+    expect(barePlain).not.toContain('▗▄');
+    expect(barePlain.split('\n').some((row) => row.trimStart().startsWith('╭'))).toBe(false);
+    bare.app.unmount();
+  });
+});
+
+describe('desktop-look HomeView and Chat transition', () => {
+  it('renders frameless mascot, bold underlined heading, and 4 suggestion cards, and clears Home on submit', async () => {
+    const { app, backend } = await start(
+      { session: { ...SESSION, cwd: '/tmp/my-app' } },
+      { startup: STARTUP },
+      { columns: 100, rows: 35 },
+    );
+    const shown = await untilFrame(app, (frameText) => stripVTControlCharacters(frameText).includes('What shall we build in my-app?'));
+    const plain = stripVTControlCharacters(shown);
+
+    expect(shown).toContain('\u001b[4mmy-app\u001b[24m');
+    for (const item of HOME_SUGGESTIONS) {
+      expect(plain).toContain(item.icon);
+      expect(plain).toContain(item.label.split(' ')[0] ?? '');
+    }
+    const earsRow = plain.split('\n').findIndex((line) => line.includes('∩   ∩'));
+    expect(earsRow).toBeGreaterThanOrEqual(0);
+    expect(plain.split('\n').slice(0, earsRow).some((line) => line.includes('╭'))).toBe(false);
+
+    await runStarted(backend, app, 'build feature');
+    const chat = await untilFrame(app, 'mode: manual (shift+tab)');
+    const chatPlain = stripVTControlCharacters(chat);
+    expect(chatPlain).not.toContain('What shall we build in my-app?');
+    expect(chatPlain.split('\n').find((line) => line.includes('mode: manual (shift+tab)'))).toContain('build feature');
+    app.unmount();
+  });
+
+  it('supports clicking suggestion cards and navigating them with Tab, Left/Right, Enter, and Esc', async () => {
+    const { app, terminal } = await start({}, { startup: STARTUP }, { columns: 100, rows: 35 });
+    await untilFrame(app, (frameText) => stripVTControlCharacters(frameText).includes('What shall we build in'));
+
+    app.stdin.write(KEYS.tab);
+    app.stdin.write(KEYS.right);
+    app.stdin.write(KEYS.left);
+    app.stdin.write(KEYS.escape);
+    app.stdin.write(KEYS.tab);
+    app.stdin.write(KEYS.right);
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, (shown) => cardContentLines(shown, 100).join(' ').includes(HOME_SUGGESTIONS[1]?.label ?? ''));
+
+    // Clear draft (Ctrl+U) and test mouse hover + click on suggestion card 0.
+    app.stdin.write('\u0015');
+    await untilFrame(app, ASK_ANYTHING_PLACEHOLDER);
+    const card0 = hitCoords(app, 'Explore', 1);
+    terminal.emit(mouse('move', card0.row, card0.col, 'none'));
+    click(terminal, card0.row, card0.col);
+    await untilFrame(app, (shown) => cardContentLines(shown, 100).join(' ').includes(HOME_SUGGESTIONS[0]?.label ?? ''));
+    app.unmount();
+  });
+
+  it('applies narrow and short fallbacks cleanly on HomeView', async () => {
+    expect(homeLayout(42, 35, 'my-app', 0)).toMatchObject({ showFigure: true, showCards: false });
+    expect(homeLayout(100, 7, 'my-app', 0)).toMatchObject({ showFigure: false, showCards: false });
+
+    const { app, terminal } = await start({}, { startup: STARTUP }, { columns: 42, rows: 35 });
+    const narrowHome = await untilFrame(app, 'What shall we build in');
+    expect(stripVTControlCharacters(narrowHome)).not.toContain(HOME_SUGGESTIONS[0]?.icon ?? '⌕');
+
+    terminal.resize(42, 10);
+    const shortHome = await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('▗'));
+    expect(stripVTControlCharacters(shortHome)).toContain('What shall we build');
+    app.unmount();
+  });
+
+  it('wraps long startup notices across multiple lines in HomeView', async () => {
+    const notice = 'Agent at /very/long/project/subdir/.momonga/agents/broken.md was skipped: the description is missing or empty';
+    const { app } = await start({ startupNotices: [notice] }, { startup: STARTUP }, { columns: 100, rows: 35 });
+    const frame = await untilFrame(app, 'the description is missing or empty');
+    const plain = mainPaneOf(stripVTControlCharacters(frame), 100).map((line) => line.trim()).filter(Boolean).join(' ');
+    expect(plain).toContain(`! ${notice}`);
+    app.unmount();
+  });
+});
+
+describe('desktop-look Sidebar', () => {
+  it('auto-shows at >=100 cols and hides below 100 cols, and persists ctrl+x b and /tui sidebar toggles', async () => {
+    const { port, saved } = recordingSettings();
+    const { app, terminal } = await start({}, { tuiSettings: port }, { columns: SIDEBAR_MIN_COLUMNS, rows: 35 });
+    await untilFrame(app, 'MomongaCode');
+    const initialLines = plainScreenLines(app);
+    expect(initialLines.some((line) => line.slice(0, SIDEBAR_WIDTH).includes('MomongaCode'))).toBe(true);
+    expect(initialLines.some((line) => line.slice(0, SIDEBAR_WIDTH).includes('New conversation'))).toBe(true);
+
+    terminal.resize(SIDEBAR_MIN_COLUMNS - 1, 35);
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('New conversation'));
+
+    terminal.resize(130, 35);
+    await untilFrame(app, 'New conversation');
+
+    app.stdin.write(CTRL_X_B);
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('New conversation'));
+    expect(saved.at(-1)).toEqual({ key: 'sidebar', value: false });
+
+    app.stdin.write(CTRL_X_B);
+    await untilFrame(app, 'New conversation');
+    expect(saved.at(-1)).toEqual({ key: 'sidebar', value: true });
+
+    await type(app, '/tui sidebar off', '/tui sidebar off');
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('New conversation'));
+    expect(saved.at(-1)).toEqual({ key: 'sidebar', value: false });
+
+    await type(app, '/tui sidebar on', '/tui sidebar on');
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'New conversation');
+    expect(saved.at(-1)).toEqual({ key: 'sidebar', value: true });
+    app.unmount();
+  });
+
+  it('supports ctrl+x s focus navigation, mouse clicks on actions and agents, live ● indicator, and AgentList suppression', async () => {
+    const place = freshPlace();
+    const { app, backend, terminal } = await start(
+      {
+        settingsPlace: { home: place.home, projectDir: place.project },
+        conversations: [{ session: { id: 'sess-prev', createdAt: 1000 }, firstPrompt: 'earlier task', runs: [{ id: 'r-prev', frames: [] }] }],
+      },
+      {},
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'earlier task');
+
+    // Focus sidebar via ctrl+x s, move down to Commands (index 0=search, 1=New, 2=Resume, 3=Commands), activate with Enter.
+    app.stdin.write(CTRL_X_S);
+    app.stdin.write(KEYS.down);
+    app.stdin.write(KEYS.down);
+    app.stdin.write(KEYS.down);
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, (shown) => cardContentLines(shown, 140).includes('/'));
+    app.stdin.write(KEYS.backspace);
+    await untilFrame(app, ASK_ANYTHING_PLACEHOLDER);
+
+    // Click Settings in sidebar to open Settings screen, then close with Esc.
+    const settingsHit = hitCoords(app, '◇  Settings', 2);
+    click(terminal, settingsHit.row, settingsHit.col);
+    await untilFrame(app, 'Search settings…');
+    app.stdin.write(KEYS.escape);
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('Search settings…'));
+
+    // Start a run + child subagent: live ● appears in sidebar, and bottom AgentList is suppressed while sidebar is shown.
+    await runStarted(backend, app, 'work');
+    backend.following().onChildStarted('explore', 'sub-1', 0, 'm', undefined);
+    const duringRun = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('●') && stripVTControlCharacters(shown).includes('explore'));
+    expect(mainPaneOf(duringRun, 140).some((line) => line.includes('● main'))).toBe(false);
+
+    // Hide sidebar with ctrl+x b: bottom AgentList becomes visible.
+    app.stdin.write(CTRL_X_B);
+    const hiddenSidebar = await untilFrame(app, (shown) => mainPaneOf(shown, 140, 'fullscreen', false).some((line) => line.includes('● main')));
+    expect(stripVTControlCharacters(hiddenSidebar)).not.toContain('New conversation');
+    app.stdin.write(CTRL_X_B);
+    await untilFrame(app, 'New conversation');
+
+    // Clicking the subagent row in the sidebar opens the subagent view.
+    const subHit = hitCoords(app, 'explore:', 2);
+    click(terminal, subHit.row, subHit.col);
+    await untilFrame(app, 'Subagent explore');
+    app.unmount();
+  });
+});
+
+describe('desktop-look button panels and O3(b)', () => {
+  it('renders filled horizontal button cards for approvals and outlined cards for pickers, with two-click O3(b) on enter lists', async () => {
+    const { app, backend, terminal } = startSurfaces({ reply: DARK_REPLY });
+    await untilFrame(app, '◇ manual');
+
+    // /mode opens an outlined list (╭─╰) with decideOn: 'enter' -> first click highlights, second confirms.
+    await type(app, '/mode', '/mode');
+    app.stdin.write(KEYS.enter);
+    const modePicker = await untilFrame(app, 'Permission mode');
+    const pickerPlain = columnOf(stripVTControlCharacters(modePicker), 100);
+    expect(pickerPlain.some((line) => line.trimStart().startsWith('╭'))).toBe(true);
+    expect(modePicker).not.toContain(SURFACE_PAINT.input);
+
+    const acceptHit = hitCoords(app, 'acceptEdits', 1);
+    click(terminal, acceptHit.row, acceptHit.col);
+    await untilFrame(app, (shown) => stripVTControlCharacters(shown).split('\n').some((row) => row.includes('›') && row.includes('acceptEdits')));
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Permission mode');
+
+    click(terminal, acceptHit.row, acceptHit.col);
+    await untilFrame(app, '◇ acceptEdits');
+
+    // Run + tool approval opens a filled card with horizontal buttons (no brackets on filled surface).
+    await runStarted(backend, app, 'run check');
+    backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'c1', name: 'Bash', kind: 'execute', title: 'Bash c1', rawInput: { command: 'npm test' } }));
+    backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'asks', options: [ALLOW_ONCE, ALWAYS_REJECT], shown: { title: 'approval', input: {} } }));
+    const approval = await untilFrame(app, (shown) => shown.includes('Permission requested: Bash c1') && shown.includes('Allow once') && shown.includes('Always reject'));
+    expect(approval).toContain('▗▄');
+    expect(approval).toContain('▝▀');
+    expect(stripVTControlCharacters(approval).split('\n').some((line) => line.includes('Allow once') && line.includes('Always reject'))).toBe(true);
+
+    // Click Always reject on horizontal buttons, wait for approve call, then emit resolution.
+    const rejectHit = hitCoords(app, 'Always reject', 1);
+    click(terminal, rejectHit.row, rejectHit.col);
+    await untilFrame(app, 'sending...');
+    await backend.called('approve:ap1:o2');
+    expect(backend.calls.filter((call) => call.startsWith('approve:'))).toEqual(['approve:ap1:o2']);
+
+    backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', callId: 'c1', outcome: 'selected', optionId: 'o2' }));
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('Permission requested: Bash c1'));
+    app.unmount();
+  });
+});

@@ -181,7 +181,7 @@ const routesOf = (backend: FakePlanBackend): string[] => backend.planCalls.map((
 
 const tuiWaitingScreen = async (options: Parameters<typeof startPlan>[0]) => {
   const started = await startPlan({ accounts: [], ...options });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await submitLine(started.app, '/login chatgpt');
   await untilFrame(started.app, PASTE_LABEL);
   return started;

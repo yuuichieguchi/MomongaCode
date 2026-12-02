@@ -69,8 +69,8 @@ const gapsInside = (row: string): number => row.trim().split(/ +/).length - 1;
 export const startupCases = (forceColor: 'set' | 'cleared'): void => {
   describe(`startup screen with FORCE_COLOR ${forceColor}`, () => {
   it('shows the squirrel, the version, the model by its name, its effort and the shortened folder side by side, and no mode line', async () => {
-    const { app } = await start({ session: { cwd: '/Users/ada/projects/demo', model: 'lmstudio/smart' }, models: ['lmstudio/smart', 'openai/cloud'], chain: ['lmstudio/smart', 'openai/cloud'] }, { startup: config() }, { columns: 80, rows: 16 });
-    const screen = await untilFrame(app, 'mode: manual (shift+tab)');
+    const { app } = await start({ session: { cwd: '/Users/ada/projects/demo', model: 'lmstudio/smart' }, models: ['lmstudio/smart', 'openai/cloud'], chain: ['lmstudio/smart', 'openai/cloud'] }, { startup: config() }, { columns: 80, rows: 18, screen: 'scrollback' });
+    const screen = await untilFrame(app, '◇ manual');
     const text = screen
       .replace(/\u001b\[[0-9;]*m/g, '')
       .split('\n')
@@ -78,7 +78,7 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
       .map((row) => row.slice(ART_WIDTH + ART_GAP + 2).replace(/ *│.*$/, ''));
     expect(text.slice(0, 4)).toEqual(['MomongaCode v1.2.3', 'model: lmstudio/smart', 'effort: not available for this model', '~/projects/demo']);
     expect(screen).not.toContain('→');
-    expect(screen.split('mode: ')).toHaveLength(2);
+    expect(screen.split('◇ manual')).toHaveLength(2);
     expect(screen).toContain('•ᴥ•');
     expect(screen).not.toContain('! ');
     app.unmount();
@@ -86,9 +86,9 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
 
   it('shows the model line before the gateway answers, does not block the prompt and does not rewrite the line afterwards', async () => {
     const pending = Promise.withResolvers<void>();
-    const { app } = await start({ modelPending: pending.promise }, { startup: config() });
+    const { app } = await start({ modelPending: pending.promise }, { startup: config() }, { screen: 'scrollback' });
     const before = await untilFrame(app, 'model: scripted-model');
-    expect(before).toContain('mode: manual (shift+tab)');
+    expect(before).toContain('◇ manual');
     pending.resolve();
     const after = await untilFrame(app, 'context: 0%');
     expect(after).toContain('model: scripted-model');
@@ -166,7 +166,7 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
     expect(artFits(needed, lines)).toBe(true);
     expect(artFits(needed - 1, lines)).toBe(false);
 
-    const { app } = await start({ session: { cwd: '/Users/ada/p' } }, { startup: config() }, { columns: needed - 1 + SCROLLBAR_COLUMNS });
+    const { app } = await start({ session: { cwd: '/Users/ada/p' } }, { startup: config() }, { columns: needed - 1 + SCROLLBAR_COLUMNS, screen: 'scrollback' });
     const screen = await untilFrame(app, 'model: scripted-model');
     expect(screen).not.toContain('•ᴥ•');
     app.unmount();
@@ -176,6 +176,7 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
     const { app } = await start(
       { startupNotices: ['unknown setting "colour" was ignored'], skills: [], skillWarnings: ['Project skills were skipped because the folder is not trusted'] },
       { startup: config() },
+      { screen: 'scrollback' },
     );
     const screen = await untilFrame(app, '! Project skills were skipped');
     expect(screen).toContain('! unknown setting "colour" was ignored');
@@ -216,7 +217,7 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
   });
 
   it('is shown once at the top: after the first message it scrolls into the output and does not come back', async () => {
-    const { app, backend } = await start({}, { startup: config() });
+    const { app, backend } = await start({}, { startup: config() }, { screen: 'scrollback' });
     await untilFrame(app, 'MomongaCode v1.2.3');
     app.stdin.write('hi\r');
     await backend.called('openSession');
@@ -228,14 +229,14 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
   });
 
   it(forceColor === 'set' ? 'paints in colour unless NO_COLOR asks for none' : 'paints nothing in colour when the output is no colour terminal, with or without NO_COLOR', async () => {
-    const coloured = await start({}, { startup: config() });
+    const coloured = await start({}, { startup: config() }, { screen: 'scrollback' });
     await untilFrame(coloured.app, 'MomongaCode v1.2.3');
     const figure = figureRowsOf(coloured.app.frames.join('\n')).join('\n');
     if (forceColor === 'set') expect(figure).toMatch(COLORED);
     else expect(figure).not.toMatch(COLORED);
     coloured.app.unmount();
 
-    const plain = await start({}, { startup: config(), colour: { noColor: true, level: 3 } });
+    const plain = await start({}, { startup: config(), colour: { noColor: true, level: 3 } }, { screen: 'scrollback' });
     await untilFrame(plain.app, 'MomongaCode v1.2.3');
     expect(figureRowsOf(plain.app.frames.join('\n')).join('\n')).not.toMatch(COLORED);
     plain.app.unmount();

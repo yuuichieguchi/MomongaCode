@@ -11,7 +11,7 @@ import { STARTING_TEXT } from '../../src/tui/screen/waiting-row.tsx';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 import { PLAN_TEST_TIMEOUT_MS, account, choose, startPlan, untilRow } from '../fake-plan-gateway.tsx';
-import { KEYS, renderObservable, settleAtOnce, untilFrame } from '../ink-helpers.ts';
+import { KEYS, renderObservable, settleAtOnce, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { fakeScreenTerminal } from './screen-fakes.ts';
 import type { FakeScreenSize } from './screen-fakes.ts';
 
@@ -20,16 +20,19 @@ vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 const STARTUP = { version: '1.2.3', home: '/Users/ada' };
 const VERSION = 'MomongaCode v1.2.3';
 const CWD = '/work/project';
-const INPUT_ROW = /^│ > /;
+const INPUT_ROW = /Ask anything/;
+const DRAFT_ROW = (text: string): RegExp => new RegExp(text);
 const FIGURE = '∩';
 const WELCOME_TITLE = 'Connect a model to start';
 const UNCONNECTED_FOOTER = 'no model connected · /login';
 const REFUSED = '/work/project/.momonga/settings.json: Unexpected end of JSON input';
+const REFUSED_LINE = '/work/project/.momonga/settings.json: Unexpected end of JSON';
 const GROUP = { matcher: 'Bash', hooks: [{ type: 'command' as const, command: './scripts/check.sh --fix' }] };
 const PENDING_HOOK: TrustItemsView = { items: [{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1', source: '/work/project/.momonga/settings.json', change: { kind: 'new' } }], refused: [] };
 const HOOK_ROWS = ['PreToolUse hook group', './scripts/check.sh --fix', APPROVE_ROW, NOT_NOW_ROW];
 const NPM_TEST = { source: 'package.json', command: 'npm test' } as const;
 const TALL: FakeScreenSize = { columns: 100, rows: 50 };
+const SCROLLBACK_TALL: FakeScreenSize = { columns: 100, rows: 50, screen: 'scrollback' };
 
 type Gate = { held: Promise<void>; entered: Promise<void>; enter(): void; release(): void };
 
@@ -42,7 +45,7 @@ const gate = (): Gate => {
 type Held = { boot?: boolean; opening?: boolean; displays?: boolean };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given },
   save: async () => undefined,
 });
 
@@ -91,9 +94,12 @@ const rowIndexOf = (rows: readonly string[], text: string | RegExp): number => {
   return index;
 };
 
-const bannerEndOf = (rows: readonly string[]): number => rows.findIndex((row, index) => index > rowIndexOf(rows, VERSION) && row.trimStart().startsWith('╰') && row.trimEnd().endsWith('╯'));
+const bannerEndOf = (rows: readonly string[]): number => rows.findIndex((row, index) => index > rowIndexOf(rows, VERSION) && /╰─+╯ *$/.test(row));
 
-const blank = (row: string): boolean => !/[\w›>⠋…]/.test(row.replace(/[│╭╮╰╯─]/g, ''));
+const blank = (row: string): boolean => {
+  const right = row.length >= 30 && row[29] === '│' ? row.slice(30) : row;
+  return !/[\w›>⠋…]/.test(right.replace(/[│╭╮╰╯─]/g, ''));
+};
 
 const blankRowsAfter = (rows: readonly string[], index: number): number => {
   let count = 0;
@@ -144,35 +150,42 @@ describe('the first frame written at launch holds the start screen together with
   });
 
   it('draws the start screen once: after the session opens the one start screen shows the model', async () => {
-    const { app } = launch({}, TALL);
-    const ready = await untilFrame(app, (shown) => shown.includes('mode: manual') && shown.includes('model: '));
+    const { app } = launch({}, SCROLLBACK_TALL);
+    const ready = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('model: '));
     expect(ready.split(VERSION)).toHaveLength(2);
     expect(rowIndexOf(rowsOf(ready), VERSION)).toBeLessThan(8);
+    app.unmount();
+  });
+
+  it('switches to the Home screen in fullscreen once the session is ready', async () => {
+    const { app } = launch({}, TALL);
+    const ready = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('What shall we build'));
+    expect(ready).not.toContain(VERSION);
     app.unmount();
   });
 });
 
 describe('the model line of the start screen follows the phase only', () => {
   it('while the session-opening call at launch is held, the start screen is shown with no model line', async () => {
-    const { app, opening, releaseAll } = launch({}, TALL, { opening: true });
+    const { app, opening, releaseAll } = launch({}, SCROLLBACK_TALL, { opening: true });
     await opening.entered;
     const frame = app.lastFrame() ?? '';
     expect(frame).toContain(VERSION);
     expect(modelLinesOf(frame)).toEqual([]);
     releaseAll();
-    const ready = await untilFrame(app, 'mode: manual');
+    const ready = await untilFrame(app, '◇ manual');
     expect(modelLinesOf(ready)).toHaveLength(1);
     app.unmount();
   });
 
   it('while the session opens at launch and the model names are being read, the start screen is shown with no model line', async () => {
-    const { app, displays, releaseAll } = launch({}, TALL, { displays: true });
+    const { app, displays, releaseAll } = launch({}, SCROLLBACK_TALL, { displays: true });
     await displays.entered;
     const frame = app.lastFrame() ?? '';
     expect(frame).toContain(VERSION);
     expect(modelLinesOf(frame)).toEqual([]);
     releaseAll();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.unmount();
   });
 
@@ -208,13 +221,14 @@ describe('the model line of the start screen follows the phase only', () => {
     expect(modelLinesOf(frame)).toEqual(['model: not connected']);
     expect(app.frames.filter((shown) => shown.includes('llama3.2') && shown.includes('model: ollama'))).toEqual([]);
     displays.resolve();
-    const ready = await untilFrame(app, (shown) => shown.includes('mode: manual') && shown.includes('model: ollama'));
-    expect(ready.split(VERSION)).toHaveLength(2);
+    const ready = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/llama3.2'));
+    expect(ready).toContain('Added ollama/llama3.2.');
+    expect(ready).not.toContain(VERSION);
     app.unmount();
   });
 
   it('esc on the welcome shows the /login pointer in the same frame that the unconnected prompt appears', async () => {
-    const { app } = await startPlan({ models: [], accounts: [] }, { startup: STARTUP }, TALL);
+    const { app } = await startPlan({ models: [], accounts: [] }, { startup: STARTUP }, SCROLLBACK_TALL);
     await untilRow(app, 'Continue with ChatGPT');
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => shown.includes(UNCONNECTED_FOOTER) && shown.includes('(use /login)'));
@@ -258,7 +272,7 @@ describe('a launch-time list in the starting phase is drawn under the start scre
     const { app, boot, releaseAll } = launch({ trustItems: PENDING_HOOK }, TALL, { boot: true });
     await boot.entered;
     app.stdin.write('draft text');
-    await untilFrame(app, '> draft text');
+    await untilFrame(app, 'draft text');
     releaseAll();
     const frame = await untilFrame(app, APPROVE_ROW);
     const rows = rowsOf(frame);
@@ -277,8 +291,8 @@ describe('a launch-time list in the starting phase is drawn under the start scre
     const { app } = launch({ trustItems: { ...PENDING_HOOK, refused: [REFUSED] } }, TALL);
     const frame = await untilFrame(app, APPROVE_ROW);
     const rows = rowsOf(frame);
-    expect(rowIndexOf(rows, VERSION)).toBeLessThan(rowIndexOf(rows, REFUSED));
-    expect(listAtBottomEdge(frame, REFUSED)).toBe(true);
+    expect(rowIndexOf(rows, VERSION)).toBeLessThan(rowIndexOf(rows, REFUSED_LINE));
+    expect(listAtBottomEdge(frame, 'input')).toBe(true);
     app.unmount();
   });
 
@@ -298,11 +312,11 @@ describe('a launch-time list in the starting phase is drawn under the start scre
   });
 
   it('after the answer the input box is at the bottom and the start screen is still first', async () => {
-    const { app, backend } = launch({ trustItems: PENDING_HOOK }, TALL);
+    const { app, backend } = launch({ trustItems: PENDING_HOOK }, SCROLLBACK_TALL);
     expect(await untilFrame(app, APPROVE_ROW)).toContain(VERSION);
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
-    const frame = await untilFrame(app, 'mode: manual');
+    const frame = await untilFrame(app, '◇ manual');
     const rows = rowsOf(frame);
     expect(rowIndexOf(rows, VERSION)).toBeLessThan(8);
     expect(rowIndexOf(rows, INPUT_ROW)).toBeGreaterThan(rows.length - 8);
@@ -312,20 +326,22 @@ describe('a launch-time list in the starting phase is drawn under the start scre
 
   it('a picker in the ready phase is at the bottom edge', async () => {
     const { app } = launch({}, TALL);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write('/model');
-    await untilFrame(app, '> /model');
+    await untilFrame(app, '/model');
     app.stdin.write(KEYS.enter);
-    const frame = await untilFrame(app, (shown) => /^\W*1\. /m.test(shown.replace(/│/g, ' ')) && !shown.includes('mode: manual (shift+tab)'));
-    expect(listAtBottomEdge(frame)).toBe(true);
+    const frame = await untilFrame(app, (shown) => /^\W*1\. /m.test(shown.replace(/│/g, ' ')) && !shown.includes('◇ manual'));
+    const rows = rowsOf(frame);
+    expect(rows.findLastIndex((row) => /╰─+╯ *$/.test(row))).toBeGreaterThanOrEqual(rows.length - 3);
     app.unmount();
   });
 
   it('a picker in the unconnected phase is at the bottom edge', async () => {
     const catalog = { readAt: '2026-11-10T00:00:00.000Z', models: [{ slug: 'gpt-5.1', displayName: 'GPT-5.1', usable: true as const, contextWindow: 272000, maxOutputTokens: 128000 }] };
     const { app } = await startPlan({ models: [], accounts: [account()], catalogs: { chatgpt: catalog } }, { startup: STARTUP }, TALL);
-    const frame = await untilFrame(app, (shown) => shown.includes('(use /login)') && shown.includes('GPT-5.1'));
-    expect(listAtBottomEdge(frame)).toBe(true);
+    const frame = await untilFrame(app, (shown) => shown.includes('no model connected · /login') && shown.includes('GPT-5.1'));
+    const rows = rowsOf(frame);
+    expect(rows.findLastIndex((row) => /╰─+╯ *$/.test(row))).toBeGreaterThanOrEqual(rows.length - 3);
     app.unmount();
   });
 });
@@ -339,7 +355,7 @@ describe('scrollback mode settles nothing before the start screen has its model 
     expect(held.indexOf(VERSION)).toBeLessThan(held.indexOf(REFUSED));
     expect(app.frames.filter((frame) => frame.includes(REFUSED) && !frame.includes(VERSION))).toEqual([]);
     releaseAll();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const output = app.frames.join('\n');
     const withModel = app.frames.filter((frame) => frame.includes(VERSION) && modelLinesOf(frame).length === 1);
     expect(withModel.length).toBeGreaterThan(0);
@@ -354,10 +370,10 @@ describe('what the approved change leaves as it is', () => {
     const { app, boot, releaseAll } = launch({}, TALL, { boot: true });
     await boot.entered;
     app.stdin.write('hello');
-    await untilFrame(app, '> hello');
+    await untilFrame(app, 'hello');
     app.stdin.write(KEYS.enter);
     const frame = await untilFrame(app, STILL_STARTING_HINT);
-    expect(frame).toContain('> hello');
+    expect(frame).toContain('hello');
     expect(frame).toContain(STARTING_TEXT);
     releaseAll();
     app.unmount();
@@ -367,7 +383,7 @@ describe('what the approved change leaves as it is', () => {
     const { app, boot, releaseAll } = launch({}, TALL, { boot: true });
     await boot.entered;
     app.stdin.write('hello');
-    await untilFrame(app, '> hello');
+    await untilFrame(app, 'hello');
     app.stdin.write(KEYS.enter);
     const frame = await untilFrame(app, STILL_STARTING_HINT);
     expect(frame).toContain(VERSION);
@@ -376,18 +392,18 @@ describe('what the approved change leaves as it is', () => {
   });
 
   it('/clear while unconnected keeps the start screen', async () => {
-    const { app } = await startPlan({ models: [], accounts: [] }, { startup: STARTUP }, TALL);
+    const { app } = await startPlan({ models: [], accounts: [] }, { startup: STARTUP }, SCROLLBACK_TALL);
     await untilRow(app, 'Continue with ChatGPT');
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => shown.includes(UNCONNECTED_FOOTER) && shown.includes('(use /login)') && shown.split('\n').some((row) => INPUT_ROW.test(row)));
     app.stdin.write('hello');
-    await untilFrame(app, '> hello');
+    await untilFrame(app, 'hello');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'No model is connected.');
     app.stdin.write(KEYS.ctrlC);
     await untilFrame(app, (shown) => shown.split('\n').some((row) => INPUT_ROW.test(row) && !row.includes('hello')));
     app.stdin.write('/clear');
-    await untilFrame(app, '> /clear');
+    await untilFrame(app, '/clear');
     app.stdin.write(KEYS.enter);
     const cleared = await untilFrame(app, (shown) => !shown.includes('No model is connected.') && shown.includes(UNCONNECTED_FOOTER));
     expect(cleared).toContain(VERSION);

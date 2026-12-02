@@ -23,7 +23,7 @@ import { PROBE, hold, inputLineOf, shows, startAtRealTiming } from './keys-shown
 import type { AtRealTiming, Held, Shown } from './keys-shown-screen.tsx';
 import { CONVERSATION, EFFORT_PICKER, MODEL_LIST, QWEN, SIGNED_IN, toRow } from './keys-shown-screen-cases.tsx';
 import { freshPlace, writeSettings } from './settings-harness.tsx';
-import { WIDE_TEST_SCREEN, columnText } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnText, mainPaneOf } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -69,7 +69,7 @@ const autoModeGiven = (mode: 'auto' | 'manual' = 'auto') => {
       session: { model: QWEN, permissionMode: mode, autoClassifier: VIEW_A },
       classifierViews: { [QWEN]: VIEW_A, [GEMMA]: VIEW_B },
     } satisfies FakePlanOptions,
-    ready: `mode: ${mode}`,
+    ready: `◇ ${mode}`,
   };
 };
 
@@ -117,11 +117,11 @@ describe('/auto-mode closes at Yes and accepts typed keys, digits, edits, and pa
       driver.oneWrite(`${KEYS.enter}/frob`);
       await driver.pause(30);
       expect(shows(CONFIRM_QUESTION)(driver.frameNow())).toBe(false);
-      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
       held.release();
       await driver.untilShown(resultLine);
       await driver.untilShown(noticePart);
-      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
       expect(driver.backend.started).toEqual([]);
       driver.app.unmount();
     });
@@ -137,9 +137,9 @@ describe('/auto-mode closes at Yes and accepts typed keys, digits, edits, and pa
     driver.oneWrite(`2${KEYS.enter}/frob`);
     await driver.pause(100);
     expect(shows(CONFIRM_QUESTION)(driver.frameNow())).toBe(false);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     await driver.untilShown(RESULT_SESSION);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     driver.app.unmount();
   });
 
@@ -147,11 +147,11 @@ describe('/auto-mode closes at Yes and accepts typed keys, digits, edits, and pa
     const driver = await startAtRealTiming(autoModeGiven('manual'));
     await reachAutoModeConfirm(driver, GEMMA);
     driver.oneWrite(`${KEYS.enter}123${KEYS.backspace}${KEYS.left}x`);
-    await driver.untilShown('> 1x2');
+    await driver.untilShown((frame) => inputLineOf(frame) === '1x2');
     driver.app.stdin.write(PASTE_HELLO);
-    await driver.untilShown('> 1xhello2');
+    await driver.untilShown((frame) => inputLineOf(frame) === '1xhello2');
     await driver.untilShown(RESULT_OTHER);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> 1xhello2');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('1xhello2');
     driver.app.unmount();
   });
 
@@ -165,11 +165,11 @@ describe('/auto-mode closes at Yes and accepts typed keys, digits, edits, and pa
     await driver.step(KEYS.enter, CONFIRM_QUESTION);
     await toRow(driver, 'No');
     driver.oneWrite(`${KEYS.enter}abc`);
-    await driver.untilShown('> abc');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'abc');
     await driver.pause(100);
     expect(shows(CONFIRM_QUESTION)(driver.frameNow())).toBe(false);
     expect(driver.frameNow()).not.toContain(RESULT_OTHER);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> abc');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('abc');
     driver.app.unmount();
   });
 
@@ -301,7 +301,7 @@ const promptReturnCases: readonly PromptTransitionCase[] = [
       options: SIGNED_IN,
       extra: {
         tuiSettings: {
-          initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true },
+          initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true },
           save: async () => undefined,
         },
       },
@@ -515,7 +515,7 @@ describe('all screens returning to prompt accept keys and pastes right after clo
       await scenario.reach(driver);
       const trigger = scenario.trigger === KEYS.escape ? KITTY_ESCAPE : scenario.trigger;
       driver.oneWrite(`${trigger}${PROBE}9`);
-      await driver.untilShown((frame) => !shows(scenario.screenShown)(frame) && inputLineOf(frame).includes(`${PROBE}9`));
+      await driver.untilShown((frame) => !shows(scenario.screenShown)(mainPaneOf(frame, WIDE_TEST_SCREEN.columns).join('\n')) && inputLineOf(frame).includes(`${PROBE}9`));
       expect(driver.backend.started).toEqual([]);
       driver.app.unmount();
     });
@@ -544,10 +544,10 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     await driver.pause(50);
     expect(calls).toBe(1);
     expect(shows(TEMPLATE_NAME_TITLE)(driver.frameNow())).toBe(false);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     gate.resolve();
     await driver.pause(100);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     driver.app.unmount();
   });
 
@@ -560,9 +560,9 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     driver.oneWrite(`${KEYS.enter}/frob`);
     await driver.pause(50);
     expect(shows(MEMORY_REVIEW_MODEL_TITLE)(driver.frameNow())).toBe(false);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     await driver.untilShown(GEMMA);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> /frob');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('/frob');
     driver.app.unmount();
   });
 
@@ -608,12 +608,12 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     const held = hold(driver.backend.plan, 'setActive');
     const frames = withholdFrames(driver);
     driver.app.stdin.write(KEYS.enter);
-    await frames.untilRendered((chunk) => !chunk.includes('Add another account or workspace') && chunk.includes('mode: manual'), 'prompt rendered after /login closeScreen');
+    await frames.untilRendered((chunk) => !chunk.includes('Add another account or workspace') && chunk.includes('◇ manual'), 'prompt rendered after /login closeScreen');
     driver.app.stdin.write(`m4${KEYS.backspace}n`);
     driver.app.stdin.write(PASTE_HELLO);
     held.release();
     frames.release();
-    await driver.untilShown('> mnhello');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'mnhello');
     expect(driver.backend.started).toEqual([]);
     driver.app.unmount();
   });
@@ -625,11 +625,11 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     await driver.settled();
     const frames = withholdFrames(driver);
     driver.app.stdin.write(KEYS.enter);
-    await frames.untilRendered((chunk) => chunk.includes('mode: manual') && !chunk.includes('Permission mode'), 'prompt rendered while stdout withheld');
+    await frames.untilRendered((chunk) => chunk.includes('◇ manual') && !chunk.includes('Permission mode'), 'prompt rendered while stdout withheld');
     driver.app.stdin.write(`a1${KEYS.backspace}b`);
     driver.app.stdin.write(PASTE_HELLO);
     frames.release();
-    await driver.untilShown('> abhello');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'abhello');
     expect(driver.backend.started).toEqual([]);
     driver.app.unmount();
   });
@@ -645,11 +645,11 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     await driver.settled();
     const frames = withholdFrames(driver);
     driver.backend.emit(eventFrame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
-    await frames.untilRendered((chunk) => !chunk.includes(APPROVAL) && chunk.includes('mode: manual'), 'prompt rendered after approval');
+    await frames.untilRendered((chunk) => !chunk.includes(APPROVAL) && chunk.includes('◇ manual'), 'prompt rendered after approval');
     driver.app.stdin.write(`z9${KEYS.backspace}k`);
     driver.app.stdin.write(PASTE_HELLO);
     frames.release();
-    await driver.untilShown('> zkhello');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'zkhello');
     expect(driver.backend.started).toHaveLength(1);
     driver.app.unmount();
   });
@@ -665,11 +665,11 @@ describe('all screens returning to prompt accept keys and pastes right after clo
     await driver.settled();
     const frames = withholdFrames(driver);
     driver.backend.emit(eventFrame({ type: 'tool.elicitation.resolved', inputId: 'in1', action: 'cancel' }));
-    await frames.untilRendered((chunk) => !chunk.includes(ELICITATION) && chunk.includes('mode: manual'), 'prompt rendered after elicitation');
+    await frames.untilRendered((chunk) => !chunk.includes(ELICITATION) && chunk.includes('◇ manual'), 'prompt rendered after elicitation');
     driver.app.stdin.write(`p7${KEYS.backspace}q`);
     driver.app.stdin.write(PASTE_HELLO);
     frames.release();
-    await driver.untilShown('> pqhello');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'pqhello');
     expect(driver.backend.started).toHaveLength(1);
     driver.app.unmount();
   });
@@ -682,7 +682,7 @@ describe('案 A1 Row 5 & Row 7 contracts', () => {
     driver.oneWrite(`${KEYS.enter}abc${KEYS.enter}`);
     await driver.pause(150);
     await driver.untilShown(RESULT_OTHER);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> abc');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('abc');
     expect(driver.backend.started).toEqual([]);
     driver.app.unmount();
   });
@@ -694,7 +694,7 @@ describe('案 A1 Row 5 & Row 7 contracts', () => {
     await driver.settled();
     driver.oneWrite(`${KEYS.enter}abc${KEYS.enter}`);
     await driver.pause(100);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> abc');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('abc');
     expect(driver.backend.started).toEqual([]);
     driver.app.unmount();
 
@@ -704,7 +704,7 @@ describe('案 A1 Row 5 & Row 7 contracts', () => {
     await empty.settled();
     empty.oneWrite(`${KEYS.enter}${KEYS.enter}`);
     await empty.pause(100);
-    expect(inputLineOf(empty.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(empty.frameNow()).trimEnd()).toBe('Ask anything');
     expect(empty.backend.started).toEqual([]);
     empty.app.unmount();
 
@@ -718,12 +718,12 @@ describe('案 A1 Row 5 & Row 7 contracts', () => {
     await approved.settled();
     const frames = withholdFrames(approved);
     approved.backend.emit(eventFrame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
-    await frames.untilRendered((chunk) => !chunk.includes(APPROVAL) && chunk.includes('mode: manual'), 'prompt rendered after approval');
+    await frames.untilRendered((chunk) => !chunk.includes(APPROVAL) && chunk.includes('◇ manual'), 'prompt rendered after approval');
     approved.app.stdin.write(`abc${KEYS.enter}`);
     frames.release();
-    await approved.untilShown('> abc');
+    await approved.untilShown((frame) => inputLineOf(frame) === 'abc');
     await approved.pause(50);
-    expect(inputLineOf(approved.frameNow()).trimEnd()).toBe('> abc');
+    expect(inputLineOf(approved.frameNow()).trimEnd()).toBe('abc');
     expect(approved.backend.started).toHaveLength(1);
     approved.app.unmount();
   });
@@ -752,12 +752,12 @@ describe('案 A1 Row 5 & Row 7 contracts', () => {
     await driver.pause(150);
     expect(driver.frameNow()).not.toContain(PROBE);
     expect(driver.backend.started).toEqual([]);
-    for (let step = 0; step < 5 && !driver.frameNow().includes('mode: manual'); step += 1) {
+    for (let step = 0; step < 5 && !driver.frameNow().includes('◇ manual'); step += 1) {
       driver.app.stdin.write(KEYS.escape);
       await driver.pause(150);
     }
     expect(driver.frameNow()).not.toContain(PROBE);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 });

@@ -57,7 +57,7 @@ const ANSWER = 'The answer is forty-two.';
 const SETTINGS_ROW = 'Automatic updates';
 
 const onTerminal = (shown: readonly string[], text: string): boolean => shown.some((line) => line.includes(text));
-const closedOnTerminal = (shown: readonly string[]): boolean => !onTerminal(shown, TITLE_ROW) && onTerminal(shown, CHAT_FOOTER);
+const closedOnTerminal = (shown: readonly string[]): boolean => !onTerminal(shown, TITLE_ROW) && (onTerminal(shown, CHAT_FOOTER) || onTerminal(shown, 'mode: manual'));
 const selectedOnTerminal = (label: string) => (shown: readonly string[]): boolean => shown.some((line) => line.replace(/^[│\s]*/, '').startsWith(`› ${label}`));
 
 const withChat = async (place: ReturnType<typeof freshPlace>, screen: 'scrollback' | 'fullscreen', tuiSettings?: TuiSettingsPort, size: { columns: number; rows: number } = { columns: 100, rows: 30 }): Promise<ModedTerminalApp> => {
@@ -111,7 +111,7 @@ const indexesOf = (text: string, part: string, from: number): number[] => {
   return found;
 };
 
-const isLiveOrSettingsRow = (line: string): boolean => line.startsWith('│ >') || line.includes('/config') || line.includes(CHAT_FOOTER) || line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT);
+const isLiveOrSettingsRow = (line: string): boolean => line.includes('Ask anything') || line.includes('/config') || line.includes(CHAT_FOOTER) || line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT);
 
 const expectSwitchesInOrder = async (bytes: string, from: number): Promise<void> => {
   const enters = indexesOf(bytes, ALT_ENTER, from);
@@ -216,7 +216,7 @@ describe('scrollback mode (cases 36 and 37)', () => {
     expect(linesOf(frame).filter((line) => line.trim() !== '').at(-1)?.trim()).toBe(LIST_HINT);
     expect(frame).not.toContain(CHAT_FOOTER);
     const closed = await driver.step(KEYS.escape, chatShown);
-    expect(inputLineOf(closed, SCROLLBACK_COLUMNS, 'scrollback').trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SCROLLBACK_COLUMNS, 'scrollback').trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 
@@ -328,7 +328,7 @@ describe('scrollback mode (cases 36 and 37)', () => {
     expect([...order].sort((left, right) => left - right)).toEqual(order);
     expect(buffer.filter((line) => line.includes(TITLE_ROW) || line.includes(SETTINGS_ROW) || line.includes(LIST_HINT))).toEqual([]);
     const after = buffer.slice((order.at(-1) ?? 0) + 1).find((line) => line.trim() !== '') ?? '';
-    expect(after).toMatch(/^\s*(╭|│ >|> |>$)/);
+    expect(after).toMatch(/^\s*(╭|│ >|> |>$|\s*▭ )/);
   });
 
   it('R1.1 at real timing: with no run, /config, Enter and Esc sent at once erase the live rows before the switch, write nothing of the settings screen after it, and leave the terminal as before', async () => {
@@ -740,7 +740,7 @@ describe('while a run works (cases 38 to 41)', () => {
     const shown = driver.frameNow();
     expect(approvals(driver.backend)).toEqual([]);
     expect(shown).toContain(APPROVAL);
-    expect(linesOf(shown).map((line) => line.trim()).filter((line) => line.includes(KEPT_DRAFT_LABEL))).toEqual([`${KEPT_DRAFT_LABEL}yes`]);
+    expect(linesOf(columnOf(shown, SETTINGS_TEST_COLUMNS).join('\n')).map((line) => line.trim()).filter((line) => line.includes(KEPT_DRAFT_LABEL))).toEqual([`${KEPT_DRAFT_LABEL}yes`]);
     driver.app.unmount();
   });
 
@@ -764,7 +764,7 @@ describe('while a run works (cases 38 to 41)', () => {
     await driver.untilShown((frame) => !frame.includes(APPROVAL));
     await driver.settled();
     await driver.pause(300);
-    expect(linesOf(columnOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).join('\n')).map((line) => line.trim()).filter((line) => line.includes(typed))).toEqual([`> ${typed}`]);
+    expect(linesOf(columnOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).join('\n')).map((line) => line.trim()).filter((line) => line.includes(typed))).toEqual([typed]);
     driver.app.unmount();
   });
 
@@ -966,7 +966,7 @@ describe('a kept click is the row it pointed at (section 4.3)', () => {
     await driver.untilShown(chatShown);
     await driver.settled();
     const after = driver.frameNow();
-    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
+    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('Ask anything');
     expect(after).not.toContain('Copy on select');
     expect(driver.backend.started).toEqual([]);
     expect(saving.calls()).toBe(1);

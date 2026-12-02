@@ -1,19 +1,36 @@
 import type { MouseEvent, TerminalEvent } from '../terminal/events.ts';
 import type { TerminalState } from '../terminal/layer.ts';
 import type { ClaimPriority, EventClaim, ScreenTerminal } from './input.ts';
-import { columnOffset, columnWidth } from './surface.ts';
+import { SIDEBAR_MIN_COLUMNS, SIDEBAR_WIDTH, columnOffset, columnWidth, mainColumnWidth } from './surface.ts';
 
 export type ScreenHost = 'conversation' | 'replacing';
 
-export type HostPlace = { readonly offset: number; readonly width: number };
+export type HostPlace = {
+  readonly sidebarWidth: number;
+  readonly mainOffset: number;
+  readonly mainWidth: number;
+  readonly offset: number;
+  readonly width: number;
+};
 
 type HostTerminal = Pick<TerminalState, 'size' | 'screen'>;
 
-export const hostWidth = (host: ScreenHost, terminal: HostTerminal): number => (host === 'conversation' ? columnWidth(terminal.size.columns, terminal.screen) : terminal.size.columns);
+export const sidebarShownIn = (host: ScreenHost, terminal: HostTerminal, sidebarEnabled: boolean): boolean =>
+  host === 'conversation' && terminal.screen === 'fullscreen' && sidebarEnabled && terminal.size.columns >= SIDEBAR_MIN_COLUMNS;
 
-export const hostPlace = (host: ScreenHost, terminal: HostTerminal): HostPlace => {
-  const width = hostWidth(host, terminal);
-  return { offset: columnOffset(terminal.size.columns, width), width };
+export const hostWidth = (host: ScreenHost, terminal: HostTerminal, sidebarEnabled = false): number => {
+  if (host !== 'conversation') return terminal.size.columns;
+  if (!sidebarShownIn(host, terminal, sidebarEnabled)) return columnWidth(terminal.size.columns, terminal.screen);
+  return mainColumnWidth(Math.max(1, terminal.size.columns - SIDEBAR_WIDTH), terminal.screen, true);
+};
+
+export const hostPlace = (host: ScreenHost, terminal: HostTerminal, sidebarEnabled = false): HostPlace => {
+  const hasSidebar = sidebarShownIn(host, terminal, sidebarEnabled);
+  const sidebarWidth = hasSidebar ? SIDEBAR_WIDTH : 0;
+  const mainOffset = sidebarWidth;
+  const mainWidth = Math.max(1, terminal.size.columns - sidebarWidth);
+  const width = hostWidth(host, terminal, sidebarEnabled);
+  return { sidebarWidth, mainOffset, mainWidth, offset: mainOffset + columnOffset(mainWidth, width), width };
 };
 
 const FIRST_COLUMN = 1;

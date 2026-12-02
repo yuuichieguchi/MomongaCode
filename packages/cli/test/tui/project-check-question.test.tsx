@@ -22,7 +22,7 @@ describe('the check a trusted folder declares is proposed at the start', () => {
     expect(question).toContain(DECLINE_CHECK_ROW);
     app.stdin.write(KEYS.enter);
     await backend.called('check:{"commands":["npm test"]}');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.unmount();
   });
 
@@ -30,12 +30,12 @@ describe('the check a trusted folder declares is proposed at the start', () => {
     const left = start({ checkProposal: { ask: true, checks: [NPM_TEST] } });
     await untilFrame(left.app, useCheckRow(NPM_TEST));
     left.app.stdin.write(KEYS.escape);
-    await untilFrame(left.app, 'mode: manual');
+    await untilFrame(left.app, '◇ manual');
     expect(left.backend.calls.some((call) => call.startsWith('check:'))).toBe(false);
     left.app.unmount();
 
     const none = start({});
-    const frame = await untilFrame(none.app, 'mode: manual');
+    const frame = await untilFrame(none.app, '◇ manual');
     expect(frame).not.toContain(DECLINE_CHECK_ROW);
     none.app.unmount();
   });

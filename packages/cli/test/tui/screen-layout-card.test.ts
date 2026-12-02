@@ -7,12 +7,12 @@ import { seeded } from './screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PROPERTY_TIMEOUT_MS });
 
-const none = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 } as RowRequests;
-const withChips = { ...none, chips: 1 } as RowRequests;
+const none: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0, spacer: 0 };
+const withChips: RowRequests = { ...none, chips: 1 };
 
-const ZERO = { header: 0, viewport: 0, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
+const ZERO = { header: 0, viewport: 0, waiting: 0, invitation: 0, chips: 0, top: 0, menu: 0, lines: 0, input: 0, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
 const rowsOf = (given: Partial<typeof ZERO>) => ({ ...ZERO, ...given });
-const CARD = { top: 1, input: 2, bottom: 1, footer: 1 };
+const CARD = { top: 1, input: 1, info: 1, bottom: 1, footer: 1 };
 
 describe('row allocation of the input card', () => {
   it('reserves four rows for the card (its top, one text row, the info row, its bottom), so the reserve is six rows and MIN_ROWS, with the row scrollback keeps for the cursor, seven', () => {
@@ -31,7 +31,7 @@ describe('row allocation of the input card', () => {
   });
 
   it('serves input rows, subagents, the second footer row and the view header before the chips row', () => {
-    expect(allocate(7, { ...withChips, inputRows: 2 })).toMatchObject({ chips: 0, input: 3, viewport: 1 });
+    expect(allocate(7, { ...withChips, inputRows: 2 })).toMatchObject({ chips: 0, input: 2, info: 1, viewport: 1 });
     expect(allocate(7, { ...withChips, subagents: 1 })).toMatchObject({ chips: 0, subagents: 1, viewport: 1 });
     expect(allocate(7, { ...withChips, footerSecond: 1 })).toMatchObject({ chips: 0, footer: 2, viewport: 1 });
     expect(allocate(7, { ...withChips, header: 1 })).toMatchObject({ chips: 0, header: 1, viewport: 1 });
@@ -48,7 +48,7 @@ describe('row allocation of the input card', () => {
     const random = seeded(41);
     for (let round = 0; round < 2000; round += 1) {
       const height = RESERVED_ROWS + Math.floor(random() * 60);
-      const asked = {
+      const asked: RowRequests = {
         header: Math.floor(random() * 2),
         waiting: Math.floor(random() * 2),
         inputRows: 1 + Math.floor(random() * 20),
@@ -60,11 +60,12 @@ describe('row allocation of the input card', () => {
         lines: Math.floor(random() * 6),
         panel: undefined,
         chips: Math.floor(random() * 2),
-      } as RowRequests;
+        spacer: 0,
+      };
       const rows = allocate(height, asked);
       expect(Object.values(rows).reduce((total, value) => total + value, 0)).toBe(height);
       expect(rows.chips).toBeLessThanOrEqual(asked.chips);
-      expect(rows.top + rows.input + rows.bottom).toBeGreaterThanOrEqual(4);
+      expect(rows.top + rows.input + rows.info + rows.bottom).toBeGreaterThanOrEqual(4);
       const more = allocate(height, { ...asked, waiting: 1, menu: asked.menu + 3, lines: asked.lines + 2 });
       expect(more.chips).toBe(rows.chips);
       expect(more.input).toBe(rows.input);
@@ -73,17 +74,17 @@ describe('row allocation of the input card', () => {
 });
 
 describe('regionAt with the chips row', () => {
-  it('places the chips row inside the card, between the lines and the text rows', () => {
-    expect(REGIONS).toEqual(['header', 'viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer', 'subagents', 'suggestionHint']);
+  it('places the chips row above the card, between the invitation and the top border', () => {
+    expect(REGIONS).toEqual(['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint']);
   });
 
-  it('finds the card top, the chips row, the text and info rows and the card bottom in that order', () => {
+  it('finds the chips row, card top, the text and info rows and the card bottom in that order', () => {
     const rows = allocate(24, withChips);
     expect(regionAt(rows, 18)).toEqual({ region: 'viewport', row: 17 });
-    expect(regionAt(rows, 19)).toEqual({ region: 'top', row: 0 });
-    expect(regionAt(rows, 20)).toEqual({ region: 'chips', row: 0 });
+    expect(regionAt(rows, 19)).toEqual({ region: 'chips', row: 0 });
+    expect(regionAt(rows, 20)).toEqual({ region: 'top', row: 0 });
     expect(regionAt(rows, 21)).toEqual({ region: 'input', row: 0 });
-    expect(regionAt(rows, 22)).toEqual({ region: 'input', row: 1 });
+    expect(regionAt(rows, 22)).toEqual({ region: 'info', row: 0 });
     expect(regionAt(rows, 23)).toEqual({ region: 'bottom', row: 0 });
     expect(regionAt(rows, 24)).toEqual({ region: 'footer', row: 0 });
     expect(regionAt(rows, 25)).toBeUndefined();
@@ -113,9 +114,9 @@ describe('the card in the vertical order (P1)', () => {
     expect(rows['menu']).toBe(2);
   });
 
-  it('stands the waiting row and the invitation above the card, and the menu, the lines and the chips inside it between its top and the text rows', () => {
+  it('stands the waiting row, the invitation and the chips above the card, and the menu and the lines inside it between its top and the text rows', () => {
     const order = regionsTopDown(allocate(30, everything), 30);
-    expect(order).toEqual(['viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer']);
+    expect(order).toEqual(['viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'info', 'bottom', 'footer']);
   });
 
   it('keeps the text rows where they are when only the waiting row, the invitation, the menu, the lines or the chips change', () => {

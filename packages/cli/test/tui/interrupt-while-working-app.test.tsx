@@ -32,7 +32,7 @@ const exitedOnce = (outcomes: readonly TuiOutcome[]): Promise<void> =>
 const workingRun = async () => {
   const clock = manualClock();
   const started = await start({}, { now: clock.now, timers: clock.timers });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'long work');
   await untilFrame(started.app, 'esc to cancel');
   return { ...started, clock };
@@ -101,7 +101,7 @@ describe('ctrl+c while a run is working arms the exit as it cancels', () => {
   ] as const) {
     it(`${name}, a second press within the window exits after the cancellation has completed`, async () => {
       const { app, backend, outcomes } = await workingRun();
-      if (draft !== '') await type(app, draft, `> ${draft}`);
+      if (draft !== '') await type(app, draft, draft);
       app.stdin.write(KEYS.ctrlC);
       await backend.called('cancel:run-1');
       await untilFrame(app, HINT);
@@ -110,7 +110,7 @@ describe('ctrl+c while a run is working arms the exit as it cancels', () => {
       const before = app.frames.length;
       app.stdin.write(KEYS.ctrlC);
       await exitedOnce(outcomes);
-      for (const shown of app.frames.slice(before).filter((frame) => frame.includes('mode: manual'))) expect(shown).toContain(`> ${draft}`.trimEnd());
+      for (const shown of app.frames.slice(before).filter((frame) => frame.includes('◇ manual'))) expect(shown).toContain(draft === '' ? 'Ask anything' : draft);
       expect(cancels(backend)).toBe(1);
       app.unmount();
     });
@@ -138,8 +138,8 @@ describe('ctrl+c while a background task is working is never swallowed', () => {
     const clock = manualClock();
     const { command, seen } = stubbornTask();
     const { app, outcomes } = await start({}, { now: clock.now, timers: clock.timers, tasks: createBackgroundTasks(), slash: createSlashRegistry([...BUILTIN_SLASH_COMMANDS, command]) } as never);
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/stubborn', '> /stubborn');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/stubborn', '/stubborn');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, /running stubborn check \d+s · esc to cancel/);
     app.stdin.write(KEYS.ctrlC);
@@ -154,8 +154,8 @@ describe('ctrl+c while a background task is working is never swallowed', () => {
     const clock = manualClock();
     const { command, seen } = stubbornTask();
     const { app, outcomes } = await start({}, { now: clock.now, timers: clock.timers, tasks: createBackgroundTasks(), slash: createSlashRegistry([...BUILTIN_SLASH_COMMANDS, command]) } as never);
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/stubborn', '> /stubborn');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/stubborn', '/stubborn');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, /running stubborn check \d+s · esc to cancel/);
     app.stdin.write(KEYS.escape);

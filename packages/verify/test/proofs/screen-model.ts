@@ -38,9 +38,9 @@ export const NUMBER_OPS: Ops<number> = {
   floorDiv: (value, divisor) => Math.floor(value / divisor),
 };
 
-export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T; chips: T };
+export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T; chips: T; spacer: T };
 
-export const ALLOCATION_REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
+export const ALLOCATION_REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Allocation<T> = Record<(typeof ALLOCATION_REGIONS)[number], T>;
 
@@ -59,8 +59,9 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
   const panelRows = panel === undefined ? undefined : ops.min(panel, ops.sub(height, ops.lit(SCREEN_CONSTANTS.PANEL_KEEPS_ROWS)));
   const carded = panelRows === undefined;
   const edge = ops.lit(carded ? CARD_EDGE_ROWS : 0);
-  const reservedInput = panelRows ?? ops.lit(CARD_INNER_ROWS);
-  let left = ops.sub(ops.sub(ops.sub(ops.sub(ops.sub(height, ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS)), ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS)), reservedInput), edge), edge);
+  const info = ops.lit(carded ? SCREEN_CONSTANTS.INPUT_CARD_INFO_ROWS : 0);
+  const reservedInput = panelRows ?? ops.lit(SCREEN_CONSTANTS.INPUT_TEXT_ROWS_RESERVED);
+  let left = ops.sub(ops.sub(ops.sub(ops.sub(ops.sub(ops.sub(height, ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS)), ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS)), reservedInput), info), edge), edge);
   const take = (request: T): T => {
     const given = ops.max(zero, ops.min(request, left));
     left = ops.sub(left, given);
@@ -70,6 +71,7 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
   const inputExtra = carded ? take(ops.sub(ops.min(requests.inputRows, inputRowsCapOf(ops, height)), ops.lit(1))) : zero;
   const subagents = take(ops.min(requests.subagents, subagentRowsCapOf(ops, height)));
   const footerSecond = take(requests.footerSecond);
+  const spacer = carded ? take(requests.spacer) : zero;
   const header = take(requests.header);
   const chips = carded ? take(requests.chips) : zero;
   const invitation = carded ? take(requests.invitation) : zero;
@@ -81,11 +83,13 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
     viewport: ops.add(ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS), left),
     waiting,
     invitation,
+    chips,
     top: edge,
     menu,
     lines,
-    chips,
     input: ops.add(reservedInput, inputExtra),
+    spacer,
+    info,
     bottom: edge,
     footer: ops.add(ops.lit(SCREEN_CONSTANTS.FOOTER_ROWS), footerSecond),
     subagents,

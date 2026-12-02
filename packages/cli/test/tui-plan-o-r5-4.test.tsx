@@ -8,7 +8,7 @@ import { PLAN_TEST_TIMEOUT_MS, account, choose, eventually, startPlan, submitLin
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
 const ready = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
 };
 
 const expired = () => runView({ status: 'FAILED', error: { code: 'sign_in_required', message: 'ChatGPT sign-in expired' } });

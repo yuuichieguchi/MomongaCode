@@ -537,7 +537,7 @@ export type TuiNotify = (typeof TUI_NOTIFY_MODES)[number];
 
 export type TuiScreen = (typeof TUI_SCREEN_MODES)[number];
 
-export type TuiSettings = { theme?: TuiTheme; notify?: TuiNotify; screenReader?: boolean; reducedMotion?: boolean; screen?: TuiScreen; mouse?: boolean; copyOnSelect?: boolean; attachFileMentions?: boolean; promptSuggestions?: boolean };
+export type TuiSettings = { theme?: TuiTheme; notify?: TuiNotify; screenReader?: boolean; reducedMotion?: boolean; screen?: TuiScreen; mouse?: boolean; copyOnSelect?: boolean; attachFileMentions?: boolean; promptSuggestions?: boolean; sidebar?: boolean };
 
 export type ResolvedTuiSettings = Required<TuiSettings>;
 

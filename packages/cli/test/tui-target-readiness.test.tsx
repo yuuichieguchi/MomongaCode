@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NeedsProbe, ToolCallingState } from '@momonga/protocol';
 import { FRAME_BOUND_MS, KEYS, untilFrame, untilOutput } from './ink-helpers.ts';
 import { frame, runStarted, start, type } from './tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './tui/screen-fakes.ts';
 import { SESSION } from './fake-backend.ts';
 
 const BOUND = { timeout: 3 * FRAME_BOUND_MS };
@@ -28,15 +29,15 @@ describe('the TUI shows the readiness verdict before any request', () => {
 
   it('shows no readiness notice for a target that calls tools', BOUND, async () => {
     const { app } = await start();
-    const frame = await untilFrame(app, 'mode: manual');
+    const frame = await untilFrame(app, '◇ manual');
     expect(frame).not.toContain(NO_TOOLS_NOTICE);
     app.unmount();
   });
 
   it('shows the no-tools notice when /model switches to a target that reports no tool calling', BOUND, async () => {
     const { backend, app } = await start({ models: [SESSION.model, CHAT_ONLY], toolCalling: { [CHAT_ONLY]: 'none' } });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/model chat-only', '> /model chat-only');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model chat-only', '/model chat-only');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'model: lmstudio/chat-only');
     await untilOutput(app, NO_TOOLS_NOTICE);
@@ -77,7 +78,7 @@ describe('the TUI shows why a model the gateway lists as unavailable cannot be u
     const lines = output.split('\n').map((line) => line.trim());
     const at = lines.findIndex((line) => line.includes(UNAVAILABLE_MESSAGE.slice(0, 40)));
     expect(at).toBeGreaterThan(-1);
-    expect(output.replace(/\s+/g, ' ')).toContain(`${UNAVAILABLE_MESSAGE} ${UNAVAILABLE_REMEDY}`);
+    expect(columnText(output, WIDE_TEST_SCREEN.columns).replace(/\s+/g, ' ')).toContain(`${UNAVAILABLE_MESSAGE} ${UNAVAILABLE_REMEDY}`);
     expect(backend.started).toEqual([]);
     app.unmount();
   });

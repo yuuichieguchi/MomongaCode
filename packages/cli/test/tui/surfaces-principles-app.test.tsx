@@ -8,6 +8,8 @@ import { freshPlace } from './settings-harness.tsx';
 import { startOnModedTerminal } from './terminal-app.tsx';
 import type { ModedTerminalApp } from './terminal-app.tsx';
 
+import { columnOf } from './screen-fakes.ts';
+
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 vi.hoisted(() => {
@@ -22,57 +24,62 @@ const CONTROL_ON_DARK = background(127, 178, 201);
 
 const indexOf = (lines: readonly string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
-const ready = (app: Instance): Promise<string> => untilFrame(app, 'mode: manual');
+const ready = (app: Instance): Promise<string> => untilFrame(app, '◇ manual');
 
 const runningIn = async (started: ReturnType<typeof startSurfaces>): Promise<void> => {
   await ready(started.app);
   started.app.stdin.write('go');
-  await untilFrame(started.app, '> go');
+  await untilFrame(started.app, (shown) => columnOf(shown, 100).some((row) => row.includes('go') && !row.includes('Ask anything')));
   started.app.stdin.write(KEYS.enter);
   await vi.waitFor(() => expect(started.backend.started).toHaveLength(1));
   await untilFrame(started.app, 'esc to cancel');
 };
 
-describe('P1: one card for composing', () => {
-  it('stands the waiting row above the card top and the chips row inside the card, directly above the text rows', async () => {
+describe('P1: one card for composing with chips above it', () => {
+  it('stands the waiting row and chips row above the card top, and the spacer and info row inside the card below text', async () => {
     const started = startSurfaces({ reply: DARK_REPLY });
     await runningIn(started);
     const shown = await untilFrame(started.app, 'esc to cancel');
-    const lines = plainLinesOf(shown).map((line) => line.replace(/ *[│█]$/, ''));
+    const lines = columnOf(plainLinesOf(shown).join('\n'), 100).map((line) => line.replace(/ *[│█]$/, ''));
     const waiting = indexOf(lines, 'esc to cancel');
-    const draft = lines.findIndex((line) => /^ {2}> /.test(line) || line.trim() === '>');
+    const chips = indexOf(lines, '▭ project');
+    const draft = indexOf(lines, 'Ask anything');
     const top = lines.slice(0, draft).findLastIndex((line) => TOP_EDGE.test(line));
-    expect(waiting).toBeLessThan(top);
-    expect(lines[draft - 1]).toContain('project');
-    expect(top).toBe(draft - 2);
-    expect(shown.split('\n')[draft - 1]).toContain(SURFACE_PAINT.input);
-    expect(shown.split('\n')[draft - 1]).toContain(SURFACE_PAINT.chip);
+    expect(waiting).toBeLessThan(chips);
+    expect(chips).toBe(top - 1);
+    expect(top).toBe(draft - 1);
+    expect(lines[draft + 1]?.trim()).toBe('');
+    expect(lines[draft + 2]).toContain('◇ manual');
+    expect(shown.split('\n')[chips]).toContain(SURFACE_PAINT.chip);
+    expect(shown.split('\n')[chips]).not.toContain(SURFACE_PAINT.input);
+    expect(shown.split('\n')[draft]).toContain(SURFACE_PAINT.input);
     started.app.unmount();
   });
 
-  it('puts a queued message inside the card, above the chips row', async () => {
+  it('puts a queued message inside the card above the input text, while chips sit outside above the top edge', async () => {
     const started = startSurfaces({ reply: undefined });
     await runningIn(started);
     started.app.stdin.write('two');
-    await untilFrame(started.app, '> two');
+    await untilFrame(started.app, 'two');
     started.app.stdin.write('\t');
-    const lines = plainLinesOf(await untilFrame(started.app, 'queued  two'));
+    const lines = columnOf(plainLinesOf(await untilFrame(started.app, 'queued  two')).join('\n'), 100);
     const queued = indexOf(lines, 'queued  two');
     const top = lines.findIndex((line) => line.startsWith('╭'));
-    const chips = lines.findIndex((line) => line.startsWith('│') && line.includes('project'));
+    const chips = lines.findIndex((line) => line.includes('▭ project'));
+    expect(chips).toBe(top - 1);
     expect(top).toBeLessThan(queued);
     expect(lines[queued]?.startsWith('│')).toBe(true);
-    expect(queued).toBeLessThan(chips);
     started.app.unmount();
   });
 
-  it('draws the chips row as dim text inside the rounded border when outlined', async () => {
+  it('draws the chips row as dim text outside above the rounded border when outlined', async () => {
     const { app } = startSurfaces({ reply: undefined });
-    const lines = plainLinesOf(await ready(app));
+    const lines = columnOf(plainLinesOf(await ready(app)).join('\n'), 100);
     const top = lines.findIndex((line) => line.startsWith('╭'));
-    expect(lines[top + 1]?.startsWith('│')).toBe(true);
-    expect(lines[top + 1]).toContain('project');
-    expect(lines[top + 2]?.startsWith('│ >')).toBe(true);
+    expect(lines[top - 1]).toContain('▭ project');
+    expect(lines[top + 1]).toContain('Ask anything');
+    expect(lines[top + 2]?.trimEnd()).toMatch(/^│ +│$|^│$/);
+    expect(lines[top + 3]).toContain('◇ manual');
     app.unmount();
   });
 
@@ -80,12 +87,12 @@ describe('P1: one card for composing', () => {
     const { app } = startSurfaces({ reply: undefined });
     await ready(app);
     app.stdin.write('/theme');
-    await untilFrame(app, '> /theme');
+    await untilFrame(app, '/theme');
     app.stdin.write(KEYS.enter);
-    const lines = plainLinesOf(await untilFrame(app, '5. light-colorblind'));
-    expect(lines.some((line) => line.includes('mode: manual'))).toBe(false);
-    expect(lines.some((line) => line.trim() === 'project' || /^│ +project/.test(line))).toBe(false);
-    expect(lines.some((line) => /^│ >( |$)/.test(line))).toBe(false);
+    const lines = columnOf(plainLinesOf(await untilFrame(app, '5. light-colorblind')).join('\n'), 100);
+    expect(lines.some((line) => line.includes('◇ manual'))).toBe(false);
+    expect(lines.some((line) => line.includes('▭ project'))).toBe(false);
+    expect(lines.some((line) => line.includes('Ask anything'))).toBe(false);
     app.unmount();
   });
 });
@@ -95,18 +102,18 @@ describe('P2: one block for a sent message', () => {
     const started = startSurfaces({ reply, backend: { promptAttachments: [{ type: 'attached_file', path: 'src/app.tsx', lines: 412 }] } });
     await ready(started.app);
     started.app.stdin.write('explain @src/app.tsx');
-    await untilFrame(started.app, '> explain @src/app.tsx');
+    await untilFrame(started.app, 'explain @src/app.tsx');
     started.app.stdin.write(KEYS.enter);
     await vi.waitFor(() => expect(started.backend.started).toHaveLength(1));
     started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     started.backend.finish(runView());
     const shown = await untilFrame(started.app, 'attached src/app.tsx (412 lines)');
-    return { started, shown, lines: plainLinesOf(shown).map((line) => line.replace(/ *[│█]?$/, '')) };
+    return { started, shown, lines: columnOf(plainLinesOf(shown).join('\n'), 100) };
   };
 
   it('draws the attachment row inside the bubble of its message, dim, before the bottom edge', async () => {
     const { started, shown, lines } = await attached(DARK_REPLY);
-    const text = lines.findIndex((line) => line.trim() === 'explain @src/app.tsx');
+    const text = lines.findIndex((line, index) => index > 0 && line.trim() === 'explain @src/app.tsx');
     expect(text).toBeGreaterThan(0);
     expect(TOP_EDGE.test(lines[text - 1] ?? '')).toBe(true);
     expect(lines[text + 1]?.trim()).toBe('attached src/app.tsx (412 lines)');
@@ -119,7 +126,8 @@ describe('P2: one block for a sent message', () => {
 
   it('draws the attachment row directly under > text in the same entry when outlined', async () => {
     const { started, lines } = await attached(undefined);
-    const text = lines.findIndex((line) => line.startsWith('> explain @src/app.tsx'));
+    const text = lines.findIndex((line, index) => index > 0 && line.startsWith('> explain @src/app.tsx'));
+    expect(text).toBeGreaterThan(0);
     expect(lines[text + 1]?.trim()).toBe('attached src/app.tsx (412 lines)');
     started.app.unmount();
   });
@@ -134,7 +142,7 @@ const wide = (options: Parameters<typeof startOnModedTerminal>[1] = {}, reply?: 
   startOnModedTerminal({ columns: 140, rows: 30, screen: 'fullscreen' }, options, reply === undefined ? {} : { backgroundColor: reply, colour: TRUECOLOR });
 
 const shownOn = (app: ModedTerminalApp, text: string): Promise<string[]> => app.type('', (lines) => lines.some((line) => line.includes(text)), `${text} is shown`);
-const typedOn = (app: ModedTerminalApp, text: string): Promise<string[]> => app.type(text, (lines) => lines.some((line) => line.includes(`> ${text}`)), `the draft ${text}`);
+const typedOn = (app: ModedTerminalApp, text: string): Promise<string[]> => app.type(text, (lines) => lines.some((line) => line.includes(text) && !line.includes('Ask anything')), `the draft ${text}`);
 
 const answeredOn = async (app: ModedTerminalApp, text: string): Promise<string[]> => {
   await typedOn(app, 'go');
@@ -146,16 +154,16 @@ const answeredOn = async (app: ModedTerminalApp, text: string): Promise<string[]
   return shownOn(app, text.split('\n').at(-1) ?? text);
 };
 
-const OUTSIDE = 5;
+const OUTSIDE = 33;
 
 describe('P3: the column is the coordinate system', () => {
   it('ignores a press outside the column on a slash-menu row, and acts on the same row inside it', async () => {
     const app = await wide();
     const lines = await typedOn(app, '/the');
-    const row = lines.findIndex((line) => line.includes('/theme') && !line.includes('> /the'));
+    const row = lines.findIndex((line) => line.includes('/theme') && line.includes('choose'));
     await app.type(click(OUTSIDE, row), () => true, 'a click left of the column');
-    await app.type('x', (shown) => shown.some((line) => line.includes('> /thex')), 'a later key still reaches the draft');
-    await app.type('\u007f', (shown) => shown.some((line) => line.includes('> /the') && !line.includes('/thex')), 'the x is removed');
+    await app.type('x', (shown) => shown.some((line) => line.includes('/thex')), 'a later key still reaches the draft');
+    await app.type('\u007f', (shown) => shown.some((line) => line.includes('/the') && !line.includes('/thex')), 'the x is removed');
     await app.type(click((lines[row]?.indexOf('/theme') ?? 0) + 1, row), (shown) => shown.some((line) => line.includes('light-colorblind')), 'a click inside opens /theme');
     app.close();
   });
@@ -168,14 +176,16 @@ describe('P3: the column is the coordinate system', () => {
     await app.type(click(OUTSIDE, row), () => true, 'a click left of the column');
     await app.settled();
     expect(app.screen().some((line) => line.includes('› 1. auto'))).toBe(true);
-    await app.type(click((lines[row]?.indexOf('3. light') ?? 0) + 1, row), (shown) => !shown.some((line) => line.includes('5. light-colorblind')), 'a click inside decides the row');
+    const col = (lines[row]?.indexOf('3. light') ?? 0) + 1;
+    await app.type(click(col, row), (shown) => shown.some((line) => line.includes('› 3. light')), 'first click highlights the row');
+    await app.type(click(col, row), (shown) => !shown.some((line) => line.includes('5. light-colorblind')), 'second click inside decides the row');
     app.close();
   });
 
   it('ignores a press outside the column on the send mark row, and sends inside', async () => {
     const app = await wide();
     const lines = await typedOn(app, 'hello');
-    const row = lines.findIndex((line) => line.includes('mode: manual') && line.includes('↑'));
+    const row = lines.findIndex((line) => line.includes('◇ manual') && line.includes('↑'));
     await app.type(click(135, row), () => true, 'a click right of the column');
     await app.settled();
     expect(app.backend.started).toEqual([]);
@@ -237,7 +247,7 @@ describe('P3: controls and chosen rows', () => {
   it('draws the send mark plain at rest and inverse when hovered on an outlined screen', async () => {
     const app = await wide();
     const lines = app.screen();
-    const row = lines.findIndex((line) => line.includes('mode: manual') && line.includes('↑'));
+    const row = lines.findIndex((line) => line.includes('◇ manual') && line.includes('↑'));
     const column = lines[row]?.lastIndexOf('↑') ?? 0;
     expect(app.inverseAt(row, column)).toBe(false);
     await app.type(hover(column, row), () => app.inverseAt(row, column), 'the hovered mark is highlighted');
@@ -247,7 +257,8 @@ describe('P3: controls and chosen rows', () => {
   it('draws the send mark on fill.control at rest on a filled screen', async () => {
     const app = await wide({}, DARK_REPLY);
     await app.settled();
-    expect(app.bytes()).toContain(`${CONTROL_ON_DARK}↑`);
+    expect(app.bytes()).toContain(CONTROL_ON_DARK);
+    expect(app.bytes()).toContain(' ↑ ');
     app.close();
   });
 

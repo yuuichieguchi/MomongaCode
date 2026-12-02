@@ -32,11 +32,11 @@ const projectOn = (branch: string) => {
   return { cwd, checkout };
 };
 
-const chipOf = (app: Instance, branch: string): Promise<string> => untilFrame(app, `branch: ${branch}`);
+const chipOf = (app: Instance, branch: string): Promise<string> => untilFrame(app, `⑂ ${branch}`);
 
 const typed = async (app: Instance, text: string): Promise<void> => {
   app.stdin.write(text);
-  await untilFrame(app, `> ${text}`);
+  await untilFrame(app, text);
 };
 
 const NOW = 10_000_000_000;
@@ -87,6 +87,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again at the end of a root run', async () => {
     const { cwd, checkout } = projectOn('main');
     const started = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
+    await untilFrame(started.app, 'ctrl+j: new line');
     await chipOf(started.app, 'main');
     await started.backend.called(`memory-judgements:${cwd}`);
     await typed(started.app, 'go');
@@ -103,6 +104,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('does not read at the end of a subagent run alone, and reads at the end of its root run', async () => {
     const { cwd, checkout } = projectOn('main');
     const started = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
+    await untilFrame(started.app, 'ctrl+j: new line');
     await chipOf(started.app, 'main');
     await started.backend.called(`memory-judgements:${cwd}`);
     await typed(started.app, 'go');
@@ -111,13 +113,13 @@ describe('when the branch chip reads .git/HEAD', () => {
     await untilFrame(started.app, 'esc to cancel');
     const follow = started.backend.following();
     follow.onChildStarted?.('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
-    await untilFrame(started.app, 'reviewer · starting');
+    await untilFrame(started.app, 'reviewer: starting');
     checkout('after-child');
     follow.onChildEnded?.('reviewer', 'child-1', { kind: 'finished', run: runView({ id: 'child-1', status: 'COMPLETED' }) });
-    await untilFrame(started.app, (shown) => !shown.includes('reviewer · starting'));
+    await untilFrame(started.app, (shown) => !shown.includes('reviewer: starting'));
     await typed(started.app, 'still');
-    expect(started.app.lastFrame()).toContain('branch: main');
-    expect(started.app.frames.join('\n')).not.toContain('branch: after-child');
+    expect(started.app.lastFrame()).toContain('⑂ main');
+    expect(started.app.frames.join('\n')).not.toContain('⑂ after-child');
     started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     started.backend.finish(runView());
     await chipOf(started.app, 'after-child');
@@ -137,6 +139,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again after /clear', async () => {
     const { cwd, checkout } = projectOn('main');
     const { app, backend } = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
+    await untilFrame(app, 'ctrl+j: new line');
     await chipOf(app, 'main');
     await backend.called(`memory-judgements:${cwd}`);
     checkout('cleared');
@@ -149,6 +152,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again after /resume of a session of this folder', async () => {
     const { cwd, checkout } = projectOn('main');
     const { app, backend } = startSurfaces({ reply: undefined, backend: { session: { cwd }, conversations: [conversationIn(cwd)] } });
+    await untilFrame(app, 'ctrl+j: new line');
     await chipOf(app, 'main');
     await backend.called(`memory-judgements:${cwd}`);
     checkout('resumed');
@@ -165,11 +169,11 @@ describe('when the branch chip reads .git/HEAD', () => {
     await untilFrame(app, 'Do you trust the files in');
     terminal.emit({ type: 'focus', direction: 'in' });
     await untilFrame(app, 'Do you trust the files in');
-    expect(app.frames.join('\n')).not.toContain('branch:');
+    expect(app.frames.join('\n')).not.toContain('⑂');
     checkout('trusted');
     app.stdin.write(KEYS.enter);
     await chipOf(app, 'trusted');
-    expect(app.frames.join('\n')).not.toContain('branch: early');
+    expect(app.frames.join('\n')).not.toContain('⑂ early');
     app.unmount();
   });
 });

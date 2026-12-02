@@ -11,7 +11,7 @@ import { HANDOVER_FORMAT } from '../../src/handover/record.ts';
 import type { TuiRecord } from '../../src/handover/record.ts';
 
 const NOW = 10_000_000_000;
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 const BOUND = { boundMs: 2000 };
 
 const framesOf = (runId: string, sessionId: string, events: readonly Record<string, unknown>[]): RunEventFrame[] =>
@@ -29,7 +29,7 @@ const HERE = conversation('aaaaaaaa11111111', 'fix the login bug', 'It is fixed.
 const ELSEWHERE = conversation('cccccccc33333333', 'work over there', 'Done there.', '/work/other');
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
@@ -46,7 +46,7 @@ const ofClient = (log: readonly string[]): string[] => log.filter((entry) => !en
 describe('the terminal UI attaches when a session is opened (design §3.3 TUI)', () => {
   it('attaches with startup on the new session it opens for the first prompt', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     expect(started.log.slice(0, 2)).toEqual(['opened:session-1', 'attach:startup:session-1']);
     started.app.unmount();
@@ -72,7 +72,7 @@ describe('the terminal UI attaches when a session is opened (design §3.3 TUI)',
 describe('/clear and /resume of a session of this folder replace the record in the attach of the new session (design §3.3, C2 row i)', () => {
   it('/clear attaches with clear on the new session and sends no separate detach', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'first task');
     await enter(started.app, '/clear');
     await pollUntil(() => started.log.includes('attach:clear:session-2'), { description: 'the clear attach', ...BOUND });
@@ -82,7 +82,7 @@ describe('/clear and /resume of a session of this folder replace the record in t
 
   it('/resume <id> of this folder attaches with resume on that session and sends no separate detach', async () => {
     const started = startRecorded({ conversations: [HERE] }, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     await enter(started.app, '/resume aaaaaaaa');
     await untilFrame(started.app, 'It is fixed.');
@@ -95,7 +95,7 @@ describe('/clear and /resume of a session of this folder replace the record in t
 describe('the terminal UI detaches with prompt_input_exit when the person exits from the prompt (design §3.3, C2 row f)', () => {
   it('detaches at /exit before it leaves', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     await enter(started.app, '/exit');
     expect(await started.exited).toEqual({ reopen: 'session-1' });
@@ -108,7 +108,7 @@ describe('the terminal UI detaches with prompt_input_exit when the person exits 
     ['ctrl+c', KEYS.ctrlC, 'Press ctrl+c again to exit'],
   ])('detaches at %s pressed twice at the prompt', async (_name, key, hint) => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     started.app.stdin.write(key);
     await untilFrame(started.app, hint);
@@ -122,7 +122,7 @@ describe('the terminal UI detaches with prompt_input_exit when the person exits 
 describe('/resume of a session of another folder detaches with resume before the process is replaced (design §3.3, §11)', () => {
   it('detaches with resume and attaches nothing before it leaves to relaunch', async () => {
     const started = startRecorded({ conversations: [ELSEWHERE] }, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     await enter(started.app, '/resume cccccccc');
     await pollUntil(() => started.outcomes.length > 0, { description: 'the TUI left', ...BOUND });

@@ -35,7 +35,7 @@ const started = async (columns: number, reply: string | undefined, options: Para
   startOnModedTerminal({ columns, rows: 24, screen: 'fullscreen' }, options, reply === undefined ? {} : { backgroundColor: reply, colour: TRUECOLOR });
 
 const running = async (app: ModedTerminalApp): Promise<void> => {
-  await app.type('go', (lines) => lines.some((line) => line.includes('> go')), 'the prompt is typed');
+  await app.type('go', (lines) => lines.some((line) => line.includes('go') && !line.includes('What shall we build')), 'the prompt is typed');
   await app.type('\r', () => true, 'the prompt is sent');
   await app.backend.called('openSession');
 };
@@ -168,9 +168,9 @@ describe('hit tests at 140 columns', () => {
 
   it('puts the hardware cursor after the typed text inside the centred card', async () => {
     const app = await started(140, undefined);
-    const lines = await app.type('abc', (shown) => shown.some((line) => line.includes('> abc')), 'the draft is shown');
+    const lines = await app.type('abc', (shown) => shown.some((line) => line.includes('abc')), 'the draft is shown');
     await app.settled();
-    expect(app.cursor()).toEqual({ row: rowOf(lines, '> abc'), column: 27 });
+    expect(app.cursor()).toEqual({ row: rowOf(lines, 'abc'), column: 42 });
     app.close();
   });
 });
@@ -179,10 +179,10 @@ describe('the send mark on an empty draft', () => {
   it('sends nothing on a click while the draft is empty', async () => {
     const app = await started(80, undefined);
     const lines = app.screen();
-    const row = lines.findIndex((line) => line.includes('mode: manual') && line.includes('↑'));
+    const row = lines.findIndex((line) => line.includes('◇ manual') && line.includes('↑'));
     expect(row).toBeGreaterThanOrEqual(0);
     await app.type(click(lines[row]?.lastIndexOf('↑') ?? 0, row), () => true, 'the send mark is clicked');
-    await app.type('x', (shown) => shown.some((line) => line.includes('> x')), 'a later key still reaches the draft');
+    await app.type('x', (shown) => shown.some((line) => line.includes('x') && !shown.some((l) => l.includes('Ask anything'))), 'a later key still reaches the draft');
     expect(app.backend.started).toEqual([]);
     app.close();
   });

@@ -98,7 +98,7 @@ describe('an answer that streams in scrollback mode (cases 1, 2, 3)', () => {
     expect(lineIndexes(historyOf(app), label('answer', 1))).toHaveLength(1);
     const screen = app.screen();
     const unfinished = lineIndexes(screen, 'answer row 15 is still')[0] ?? -1;
-    const input = lineIndexes(screen, '│ >')[0] ?? -1;
+    const input = lineIndexes(screen, 'Ask anything')[0] ?? -1;
     expect(unfinished).toBeGreaterThanOrEqual(0);
     expect(input).toBeGreaterThan(unfinished);
     expect(screen.slice(unfinished, input).some((line) => line.includes('esc to cancel'))).toBe(true);
@@ -121,7 +121,7 @@ describe('an answer that streams in scrollback mode (cases 1, 2, 3)', () => {
 
 describe('what is held at the bottom until it is complete (cases 4, 5, 6)', () => {
   it('case 4: a code block longer than the screen shows `… N earlier lines` and its last rows, none of it is in the history before the fence closes, and it is printed whole, once, when it closes', async () => {
-    const { app, watched } = await begin();
+    const { app, watched } = await begin({ size: { columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED } });
     await ask(app, QUESTION);
     await streamRows(app, 'm1', 'answer', 1, 2);
     const code = labels('code', 1, 30).map((text) => `const ${text.replaceAll(' ', '_')} = 1;`);
@@ -175,7 +175,7 @@ describe('what is held at the bottom until it is complete (cases 4, 5, 6)', () =
 
 describe('an answer that closes early (case 7)', () => {
   it('case 7: stopped with Esc mid-answer, what was printed stays, the rest is printed once, an open code block too, then the run ends', async () => {
-    const { app, watched } = await begin();
+    const { app, watched } = await begin({ size: { columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED } });
     await ask(app, QUESTION);
     await streamRows(app, 'm1', 'answer', 1, 12);
     await delta(app, 'm1', '```\nconst code_row_01 = 1;\nconst code_row_02 = 2;\n');
@@ -234,7 +234,7 @@ describe('an answer streaming beside other live entries (cases 11, 12, 13, 14, 1
     await streamRows(app, 'm1', 'answer', 1, 10);
     await delta(app, 'm1', 'answer row 11 open');
     const screen = await shown(app, 'answer row 11 open');
-    const order = ['answer row 11 open', 'plan row 01', 'plan row 02', 'esc to cancel', '│ >'].map((text) => lineIndexes(screen, text)[0] ?? -1);
+    const order = ['answer row 11 open', 'plan row 01', 'plan row 02', 'esc to cancel', 'Ask anything'].map((text) => lineIndexes(screen, text)[0] ?? -1);
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((left, right) => left - right)).toEqual(order);
     const settledRows = labels('answer', 1, 10);

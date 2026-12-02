@@ -2,24 +2,26 @@ import { Box, Text, useCursor } from 'ink';
 import { escapeTerminalLine } from '@momonga/protocol';
 import { characterEndAfter } from '../editor.ts';
 import type { EditorState } from '../editor.ts';
-import type { KeyTable } from '../keys/table.ts';
 import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
-import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS } from './constants.ts';
+import { INPUT_BOX_FRAME_ROWS } from './constants.ts';
 import { Control } from './control.tsx';
-import { infoRow } from './footer.tsx';
+import { cardModelForms, fit } from './footer.tsx';
 import type { FooterFacts } from './footer.tsx';
-import { borderOf, fillOf, styleOf } from './theme.ts';
+import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
 import { cutToWidth, displayWidth, inertText, isPrintableAscii, segmentsOf } from './wrap.ts';
 
 const FIRST_PREFIX = '> ';
 const REST_PREFIX = '  ';
 const CURSOR_COLUMNS = 1;
+export const ASK_ANYTHING_PLACEHOLDER = 'Ask anything';
 
 export type InputRow = { start: number; end: number; text: string; drawn: string };
 
 export type InputLayout = { rows: readonly InputRow[]; caretRow: number; caretCol: number };
 
-export const textColumns = (columns: number): number => Math.max(1, cardInnerWidth(columns) - FIRST_PREFIX.length - CURSOR_COLUMNS);
+export const prefixWidthOf = (mark: string): number => (mark === '' ? 0 : mark.length + 1);
+
+export const textColumns = (columns: number, prefixWidth = 0): number => Math.max(1, cardInnerWidth(columns) - prefixWidth - CURSOR_COLUMNS);
 
 type DrawnCell = { index: number; drawn: string; width: number };
 
@@ -58,8 +60,8 @@ const rowsOfLine = (line: string, offset: number, width: number): InputRow[] => 
   return rows;
 };
 
-export const layoutInput = (text: string, cursor: number, columns: number): InputLayout => {
-  const width = textColumns(columns);
+export const layoutInput = (text: string, cursor: number, columns: number, prefixWidth = 0): InputLayout => {
+  const width = textColumns(columns, prefixWidth);
   const rows: InputRow[] = [];
   let offset = 0;
   for (const line of text.split('\n')) {
@@ -73,18 +75,16 @@ export const layoutInput = (text: string, cursor: number, columns: number): Inpu
   return { rows, caretRow, caretCol: isPrintableAscii(slice) ? slice.length : displayWidth(inertText(slice)) };
 };
 
-export const inputRowsOf = (editor: EditorState, columns: number): number => layoutInput(editor.text, editor.cursor, columns).rows.length;
-
-export const inputContentRows = (inputRows: number): number => Math.max(1, inputRows - INPUT_CARD_INFO_ROWS);
+export const inputRowsOf = (editor: EditorState, columns: number, prefixWidth = 0): number => layoutInput(editor.text, editor.cursor, columns, prefixWidth).rows.length;
 
 const windowTopOf = (layout: InputLayout, visible: number): number => Math.max(0, layout.caretRow - visible + 1);
 
-export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number): number | undefined => {
+export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number, prefixWidth = 0): number | undefined => {
   if (textRow >= visible) return undefined;
-  const layout = layoutInput(editor.text, editor.cursor, columns);
+  const layout = layoutInput(editor.text, editor.cursor, columns, prefixWidth);
   const row = layout.rows[windowTopOf(layout, visible) + textRow];
   if (row === undefined) return undefined;
-  const wanted = column - 1 - CARD_TEXT_LEFT - FIRST_PREFIX.length;
+  const wanted = column - 1 - CARD_TEXT_LEFT - prefixWidth;
   if (isPrintableAscii(row.text)) {
     if (row.text.length === 0) return row.end;
     const idx = Math.max(0, Math.floor(wanted));
@@ -110,7 +110,7 @@ export type EditorViewProps = { editor: EditorState; columns: number; rows: numb
 
 export const editorViewRows = (editor: EditorState, columns: number, rows: number | undefined, hidden: boolean, framed: boolean): number => {
   const shown = caretPlace(editor.text, editor.cursor, hidden);
-  const layout = layoutInput(shown.text, shown.cursor, columns);
+  const layout = layoutInput(shown.text, shown.cursor, columns, FIRST_PREFIX.length);
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   const drawn = Math.min(visible, Math.max(0, layout.rows.length - first));
@@ -119,7 +119,7 @@ export const editorViewRows = (editor: EditorState, columns: number, rows: numbe
 
 export function EditorView({ editor, columns, rows, hidden, framed }: EditorViewProps) {
   const shown = caretPlace(editor.text, editor.cursor, hidden);
-  const layout = layoutInput(shown.text, shown.cursor, columns);
+  const layout = layoutInput(shown.text, shown.cursor, columns, FIRST_PREFIX.length);
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   return (
@@ -144,6 +144,7 @@ export function EditorView({ editor, columns, rows, hidden, framed }: EditorView
 }
 
 export const CHAT_MARK = '>';
+export const PLAIN_MARK = '';
 
 export const ghostCells = (remainder: string, columns: number, caretCol: number): string => {
   const room = columns - caretCol;
@@ -157,28 +158,99 @@ export const ghostCells = (remainder: string, columns: number, caretCol: number)
   return cells;
 };
 
-export const SEND_MARK = '↑';
+export const ATTACH_MARK = '+';
+export const SEND_MARK = ' ↑ ';
+const MODE_PREFIX = '◇ ';
+const CONTROL_GAP = '  ';
 
-const SEND_MARK_GAP = 1;
+export type InfoControl = 'attach' | 'mode' | 'send';
 
-const sendMarkColumn = (columns: number): number => CARD_TEXT_LEFT + cardInnerWidth(columns) - displayWidth(SEND_MARK) + 1;
+type InfoSpan = { readonly label: string; readonly from: number; readonly to: number };
 
-export const onSendMark = (columns: number, textRows: number, inputRow: number, column: number): boolean => inputRow === textRows && column === sendMarkColumn(columns);
-
-export const infoText = (facts: FooterFacts, columns: number, keys: KeyTable): string => {
-  const room = cardInnerWidth(columns) - SEND_MARK_GAP - displayWidth(SEND_MARK);
-  const fitted = infoRow(facts, Math.max(0, room), keys);
-  return `${fitted}${' '.repeat(Math.max(0, room - displayWidth(fitted)))}${' '.repeat(SEND_MARK_GAP)}`;
+export type InfoLayout = {
+  readonly attach: InfoSpan | undefined;
+  readonly modeGap: number;
+  readonly mode: InfoSpan | undefined;
+  readonly modelText: string;
+  readonly middleGap: number;
+  readonly sendGap: number;
+  readonly send: InfoSpan;
 };
 
-export type InfoRowProps = { facts: FooterFacts | undefined; columns: number; keys: KeyTable; sendLit: boolean };
+const modePillLabel = (text: string, filled: boolean): string => (filled ? ` ${text} ` : text);
 
-export function InfoRow({ facts, columns, keys, sendLit }: InfoRowProps) {
+export const infoLayout = (facts: FooterFacts, columns: number, filled: boolean): InfoLayout => {
+  const room = cardInnerWidth(columns);
+  const sendWidth = displayWidth(SEND_MARK);
+  const leftStart = 1 + CARD_TEXT_LEFT;
+  const send: InfoSpan = { label: SEND_MARK, from: leftStart + Math.max(0, room - sendWidth), to: leftStart + Math.max(0, room - sendWidth) + sendWidth };
+  const beforeSend = Math.max(0, room - sendWidth);
+  const modeForms = [modePillLabel(`${MODE_PREFIX}${facts.mode}`, filled), modePillLabel(facts.mode, filled)];
+  const attachWidth = displayWidth(ATTACH_MARK);
+  let attach: InfoSpan | undefined;
+  let mode: InfoSpan | undefined;
+  let modeGap = 0;
+  let usedLeft = 0;
+  for (const candidate of modeForms) {
+    const candidateWidth = displayWidth(candidate);
+    if (attachWidth + CONTROL_GAP.length + candidateWidth + 1 <= beforeSend) {
+      attach = { label: ATTACH_MARK, from: leftStart, to: leftStart + attachWidth };
+      modeGap = CONTROL_GAP.length;
+      mode = { label: candidate, from: leftStart + attachWidth + modeGap, to: leftStart + attachWidth + modeGap + candidateWidth };
+      usedLeft = attachWidth + modeGap + candidateWidth;
+      break;
+    }
+  }
+  if (mode === undefined) {
+    for (const candidate of modeForms) {
+      const candidateWidth = displayWidth(candidate);
+      if (candidateWidth + 1 <= beforeSend) {
+        mode = { label: candidate, from: leftStart, to: leftStart + candidateWidth };
+        usedLeft = candidateWidth;
+        break;
+      }
+    }
+  }
+  const modelMax = Math.max(0, beforeSend - usedLeft - (usedLeft > 0 ? 1 : 0) - CONTROL_GAP.length);
+  const modelText = facts.model === undefined || modelMax < 2 ? '' : fit([{ side: 'right', forms: cardModelForms(facts.model) }], modelMax);
+  const sendGap = modelText === '' ? Math.max(0, beforeSend - usedLeft) : CONTROL_GAP.length;
+  const middleGap = modelText === '' ? 0 : Math.max(1, beforeSend - usedLeft - displayWidth(modelText) - sendGap);
+  return { attach, modeGap, mode, modelText, middleGap, sendGap, send };
+};
+
+export const infoControlAt = (facts: FooterFacts | undefined, columns: number, filled: boolean, col: number): InfoControl | undefined => {
+  if (facts === undefined) return undefined;
+  const layout = infoLayout(facts, columns, filled);
+  if (layout.attach !== undefined && col >= layout.attach.from && col < layout.attach.to) return 'attach';
+  if (layout.mode !== undefined && col >= layout.mode.from && col < layout.mode.to) return 'mode';
+  if (col >= layout.send.from && col < layout.send.to) return 'send';
+  return undefined;
+};
+
+export type InfoRowProps = { facts: FooterFacts | undefined; columns: number; filled: boolean; lit: InfoControl | undefined };
+
+export function InfoRow({ facts, columns, filled, lit }: InfoRowProps) {
   if (facts === undefined) return <Text> </Text>;
+  const layout = infoLayout(facts, columns, filled);
+  const chipFill = filled ? fillOf('surface.chip') : undefined;
+  const modeStyle = lit === 'mode' ? selectionOver(filled ? 'surface.chip' : undefined) : chipFill === undefined ? {} : { backgroundColor: chipFill };
   return (
     <Text wrap="truncate">
-      <Text dimColor>{infoText(facts, columns, keys)}</Text>
-      <Control label={SEND_MARK} lit={sendLit} />
+      {layout.attach === undefined ? null : (
+        <Text {...(lit === 'attach' ? selectionOver('surface.input') : { dimColor: true })}>
+          {layout.attach.label}
+        </Text>
+      )}
+      {layout.modeGap > 0 ? ' '.repeat(layout.modeGap) : null}
+      {layout.mode === undefined ? null : (
+        <Text dimColor {...modeStyle}>
+          {layout.mode.label}
+        </Text>
+      )}
+      {layout.middleGap > 0 ? ' '.repeat(layout.middleGap) : null}
+      {layout.modelText === '' ? null : <Text dimColor>{layout.modelText}</Text>}
+      {layout.sendGap > 0 ? ' '.repeat(layout.sendGap) : null}
+      <Control label={layout.send.label} lit={lit === 'send'} variant="accent" />
     </Text>
   );
 }
@@ -187,34 +259,56 @@ export type CardTextProps = { editor: EditorState; columns: number; left: number
 
 export function CardText({ editor, columns, left, top, rows, mark, inactiveHint, ghost }: CardTextProps) {
   const { setCursorPosition } = useCursor();
-  const layout = layoutInput(editor.text, editor.cursor, columns);
+  const prefixWidth = prefixWidthOf(mark);
+  const firstPrefix = mark === '' ? '' : `${mark} `;
+  const restPrefix = mark === '' ? '' : REST_PREFIX;
+  const layout = layoutInput(editor.text, editor.cursor, columns, prefixWidth);
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   const inactive = inactiveHint !== undefined;
-  setCursorPosition(inactive ? undefined : { x: left + CARD_TEXT_LEFT + FIRST_PREFIX.length + layout.caretCol, y: top + layout.caretRow - first });
-  const placeholder = inactive && editor.text === '' ? `${mark} ${inactiveHint}` : undefined;
+  setCursorPosition(inactive ? undefined : { x: left + CARD_TEXT_LEFT + prefixWidth + layout.caretCol, y: top + layout.caretRow - first });
+  if (inactive && editor.text === '') {
+    return (
+      <Text {...styleOf(['dim'])} wrap="truncate">
+        {`${firstPrefix}${inactiveHint}`}
+      </Text>
+    );
+  }
+  if (!inactive && editor.text === '' && ghost === undefined && mark === '') {
+    return (
+      <Text {...styleOf(['dim'])} wrap="truncate">
+        {cutToWidth(ASK_ANYTHING_PLACEHOLDER, cardInnerWidth(columns))}
+      </Text>
+    );
+  }
   return layout.rows.slice(first, first + visible).map((row, index) => (
     <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
-      {placeholder !== undefined && first + index === 0 ? placeholder : `${first + index === 0 ? `${mark} ` : REST_PREFIX}${row.drawn}`}
-      {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns), layout.caretCol)}</Text>}
+      {`${first + index === 0 ? firstPrefix : restPrefix}${row.drawn}`}
+      {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns, prefixWidth), layout.caretCol)}</Text>}
     </Text>
   ));
 }
 
 const CHIP_PADDING = ' ';
 const CHIP_GAP = ' ';
+const CHIP_OUTER_INDENT = ' ';
 const OUTLINED_CHIP_SEPARATOR = ' · ';
+const FOLDER_CHIP_PREFIX = '▭ ';
+const BRANCH_CHIP_PREFIX = '⑂ ';
 
-export const branchChipText = (branch: string): string => `branch: ${branch}`;
+export const branchChipText = (branch: string): string => `${BRANCH_CHIP_PREFIX}${branch}`;
+
+export const folderChipText = (folder: string): string => `${FOLDER_CHIP_PREFIX}${folder}`;
 
 const chipsWidth = (chips: readonly string[], filled: boolean): number =>
   filled ? chips.reduce((total, chip) => total + displayWidth(chip) + 2 * CHIP_PADDING.length, 0) + CHIP_GAP.length * Math.max(0, chips.length - 1) : displayWidth(chips.join(OUTLINED_CHIP_SEPARATOR));
 
 export const chipTexts = (folder: string, branch: string | undefined, columns: number, filled: boolean): string[] => {
-  const room = cardInnerWidth(columns);
-  const all = [folder, ...(branch === undefined ? [] : [branchChipText(branch)])];
+  const room = Math.max(1, columns - CHIP_OUTER_INDENT.length - 1);
+  const folderLabel = folderChipText(folder);
+  const all = [folderLabel, ...(branch === undefined ? [] : [branchChipText(branch)])];
   if (chipsWidth(all, filled) <= room) return all;
-  return [cutToWidth(folder, Math.max(1, room - (filled ? 2 * CHIP_PADDING.length : 0)))];
+  return [cutToWidth(folderLabel, Math.max(1, room - (filled ? 2 * CHIP_PADDING.length : 0)))];
 };
 
 export type ChipsRowProps = { folder: string; branch: string | undefined; columns: number; filled: boolean };
@@ -225,12 +319,13 @@ export function ChipsRow({ folder, branch, columns, filled }: ChipsRowProps) {
   if (fill === undefined) {
     return (
       <Text dimColor wrap="truncate">
-        {chips.join(OUTLINED_CHIP_SEPARATOR)}
+        {`${CHIP_OUTER_INDENT}${chips.join(OUTLINED_CHIP_SEPARATOR)}`}
       </Text>
     );
   }
   return (
     <Text dimColor wrap="truncate">
+      {CHIP_OUTER_INDENT}
       {chips.map((chip, index) => (
         <Text key={index}>
           {index === 0 ? '' : CHIP_GAP}

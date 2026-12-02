@@ -161,6 +161,7 @@ describe('the TUI', () => {
       lines: TEXT_TWO,
       rows: [{ label: 'Continue' }],
       initial: 0,
+      buttons: true,
       decideOn: 'immediate',
       escape: 'inactive',
       interrupt: 'cancel-run',

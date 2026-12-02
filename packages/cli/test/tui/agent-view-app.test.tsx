@@ -7,6 +7,7 @@ import { createAgentViews } from '../../src/tui/screen/agent-views.ts';
 import { createKeyTable } from '../../src/tui/keys/table.ts';
 import type { KeyName, TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
+import { inputLineOf } from './keys-shown-screen.tsx';
 import { runView } from '../fake-backend.ts';
 import { frame, runStarted, start } from '../tui-harness.tsx';
 import { realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,13 +22,14 @@ const mouse = (kind: 'press' | 'release', col: number, row: number): TerminalEve
 const linesOf = (text: string | undefined): string[] => (text ?? '').split('\n');
 
 const SIZE = { columns: 100, rows: 40 };
+const NO_SIDEBAR = { initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: false }, save: async () => undefined } as const;
 const childFrame = (runId: string, event: Record<string, unknown>) => frame({ runId, ...event });
 
 const running = async (size = SIZE) => {
   let now = 1000;
-  const started = await start({}, { now: () => now }, size);
+  const started = await start({}, { now: () => now, tuiSettings: NO_SIDEBAR }, size);
   const { app, backend } = started;
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   await runStarted(backend, app, 'go');
   backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'main says hello' }));
   await untilFrame(app, 'main says hello');
@@ -102,7 +104,7 @@ describe('the list of the running subagents (design cli-tui 3.3)', () => {
     await untilFrame(app, 'Subagent reviewer');
     terminal.emit(named('down'));
     terminal.emit(typed('x'));
-    await untilFrame(app, '> x');
+    await untilFrame(app, (now) => inputLineOf(now, SIZE.columns, 'fullscreen', false) === 'x');
     expect(app.lastFrame()).toContain('Subagent reviewer');
     expect(app.lastFrame()).toContain('down on an empty input: choose a view');
     app.unmount();
@@ -123,10 +125,10 @@ describe('the list of the running subagents (design cli-tui 3.3)', () => {
 
   it('lists and opens a row in screen-reader mode as plain lines that do not tick', async () => {
     let now = 1000;
-    const started = await start({}, { now: () => now, tuiSettings: { initial: { theme: 'auto', notify: 'off', screenReader: true, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true }, save: async () => undefined } }, { ...SIZE, screen: 'scrollback' });
+    const started = await start({}, { now: () => now, tuiSettings: { initial: { theme: 'auto', notify: 'off', screenReader: true, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true }, save: async () => undefined } }, { ...SIZE, screen: 'scrollback' });
     const { app, backend, terminal } = started;
     await untilOutput(app, 'mode: manual');
-    await untilFrame(app, (shown) => shown.includes('>'));
+    await untilFrame(app, (shown) => shown.includes('Ask anything'));
     await runStarted(backend, app, 'go');
     backend.following().onChildStarted('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
     backend.following().onChildEvent(childFrame('child-1', { type: 'agent.message.delta', attempt: 0, itemId: 'c1', text: 'child one looks' }), 'reviewer');
@@ -182,7 +184,7 @@ describe('the list of the running subagents (design cli-tui 3.3)', () => {
     await openWithKeys(started, 2);
     await untilFrame(app, 'Subagent reviewer');
     app.stdin.write('also the docs');
-    await untilFrame(app, '> also the docs');
+    await untilFrame(app, (now) => inputLineOf(now, SIZE.columns, 'fullscreen', false) === 'also the docs');
     app.stdin.write(KEYS.enter);
     await backend.called('inbox:steer:also the docs');
     expect(app.lastFrame()).toContain('Subagent reviewer');
@@ -263,9 +265,9 @@ describe('the rows of the list', () => {
     expect(agentListRequest({ ...base, subagents, shown: undefined, columns: 40 })).toBe(3);
     expect(agentListRequest({ ...base, subagents: [], shown: 'child-1', columns: 100 })).toBe(1);
     expect(agentListRequest({ ...base, subagents: [], shown: undefined, columns: 100 })).toBe(0);
-    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: agentListRequest({ ...base, subagents, shown: undefined, columns: 100 }), footerSecond: 1, suggestionHint: 0, lines: 0, panel: undefined, chips: 0 };
-    expect(allocate(40, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 2, bottom: 1, viewport: 29 });
-    expect(allocate(24, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 2, bottom: 1, viewport: 13 });
+    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: agentListRequest({ ...base, subagents, shown: undefined, columns: 100 }), footerSecond: 1, suggestionHint: 0, lines: 0, panel: undefined, chips: 0, spacer: 0 };
+    expect(allocate(40, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 1, info: 1, bottom: 1, viewport: 29 });
+    expect(allocate(24, requests)).toMatchObject({ subagents: 4, footer: 2, top: 1, input: 1, info: 1, bottom: 1, viewport: 13 });
   });
 
   it('lists the new actions in the key table', () => {
@@ -278,9 +280,9 @@ describe('the rows of the list', () => {
 
   it('names the new actions in /keybindings', async () => {
     const { app } = await start({}, {}, { columns: 150, rows: 40 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write('/keybindings');
-    await untilFrame(app, '> /keybindings');
+    await untilFrame(app, '/keybindings');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'Key bindings');
     app.stdin.write('agents.');
@@ -298,7 +300,7 @@ describe('the conversations kept for the views', () => {
     backend.finish(runView());
     await untilFrame(app, (shown) => !shown.includes('esc to cancel'));
     app.stdin.write('/clear');
-    await untilFrame(app, '> /clear');
+    await untilFrame(app, (now) => inputLineOf(now, SIZE.columns, 'fullscreen', false) === '/clear');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
     follow.onChildEvent(childFrame('child-1', { type: 'agent.message.delta', attempt: 0, itemId: 'c9', text: 'late child text' }), 'reviewer');
@@ -330,9 +332,9 @@ describe('the parts of a subagent view (design cli-tui 3.3, 2.6)', () => {
   it('links a file a subagent names exactly as in the main conversation', async () => {
     const cwd = realpathSync(createTempDir());
     writeFileSync(path.join(cwd, 'gomoku.html'), '<html></html>');
-    const started = await start({ session: { cwd }, fileLinksIn: { home: cwd } }, {}, SIZE);
+    const started = await start({ session: { cwd }, fileLinksIn: { home: cwd } }, { tuiSettings: NO_SIDEBAR }, SIZE);
     const { app, backend, terminal } = started;
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     const follow = backend.following();
     follow.onChildStarted('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
@@ -348,8 +350,8 @@ describe('the parts of a subagent view (design cli-tui 3.3, 2.6)', () => {
   });
 
   it('holds a view whose backlog is still arriving, shows the loading row, and shows the whole conversation in one frame once it is reached', async () => {
-    const { app, backend, terminal } = await start({}, {}, SIZE);
-    await untilFrame(app, 'mode: manual');
+    const { app, backend, terminal } = await start({}, { tuiSettings: NO_SIDEBAR }, SIZE);
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     const follow = backend.following();
     follow.onChildStarted('reviewer', 'child-1', 3, SCRIPTED_MODEL, undefined);
@@ -393,8 +395,8 @@ describe('the parts of a subagent view (design cli-tui 3.3, 2.6)', () => {
   });
 
   it('scrolls the list with the chosen row so every subagent can be opened, with markers for the rows above and below', async () => {
-    const { app, backend, terminal } = await start({}, {}, SIZE);
-    await untilFrame(app, 'mode: manual');
+    const { app, backend, terminal } = await start({}, { tuiSettings: NO_SIDEBAR }, SIZE);
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     const follow = backend.following();
     for (let index = 1; index <= 7; index += 1) follow.onChildStarted(`agent${index}`, `child-${index}`, 0, SCRIPTED_MODEL, undefined);

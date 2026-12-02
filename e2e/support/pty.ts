@@ -5,6 +5,7 @@ import type { TerminalScreen } from '@momonga/testkit/terminal-screen';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { CLI_BUNDLE, CLI_FAKES_BUNDLE, cliEnv, commandOf, fakePortsEnv } from './cli.ts';
+import { SIDEBAR_WIDTH } from '../../packages/cli/src/tui/screen/surface.ts';
 import { registerE2eCleanup } from './home.ts';
 import { requirePosixHost } from './posix-host.ts';
 import type { E2eHome } from './home.ts';
@@ -69,9 +70,12 @@ export type PtySession = {
   written(): Promise<string>;
 };
 
-const FOOTER_ROW = /^tokens: \S+/;
+const FOOTER_ROW = /^\s*tokens: \S+/;
 const BOX_TOP = '╭';
 const BOX_BOTTOM = '╰';
+const FILLED_TOP = '▗';
+const FILLED_BOTTOM = '▝';
+const FILLED_SIDE_PADDING = 2;
 const BOX_SIDE = /^│ ?|\s?│\s*$/g;
 const SETTLED_PROMPT_HINT = /to choose|to move|to confirm the value/;
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
@@ -87,14 +91,36 @@ const lastIndexWhere = (rows: readonly string[], before: number, test: (row: str
 
 const trimTrailingBlank = (rows: readonly string[]): string[] => rows.slice(0, rows.findLastIndex((row) => row.trim() !== '') + 1);
 
+const hasSidebarIn = (rows: readonly string[]): boolean =>
+  rows.length > 0 && rows.some((row) => row.length >= SIDEBAR_WIDTH) && rows.filter((row) => row[SIDEBAR_WIDTH - 1] === '│').length >= Math.ceil(rows.length / 2);
+
 const regionsOf = (rows: readonly string[]): Record<Exclude<Region, 'screen'>, string[]> => {
-  const footerAt = rows.findLastIndex((row) => FOOTER_ROW.test(row));
-  const above = footerAt === -1 ? rows.length : footerAt;
-  const footer = footerAt === -1 ? [] : trimTrailingBlank(rows.slice(footerAt));
-  const bottomAt = lastIndexWhere(rows, above, (row) => row.trim() !== '');
-  const topAt = rows[bottomAt]?.startsWith(BOX_BOTTOM) === true ? lastIndexWhere(rows, bottomAt, (row) => row.startsWith(BOX_TOP)) : -1;
-  if (topAt === -1) return { transcript: rows.slice(0, above), input: [], footer };
-  return { transcript: rows.slice(0, topAt), input: rows.slice(topAt + 1, bottomAt).map((row) => row.replace(BOX_SIDE, '').trimEnd()), footer };
+  const mainRows = hasSidebarIn(rows) ? rows.map((row) => row.slice(SIDEBAR_WIDTH)) : [...rows];
+  const tokenFooterAt = mainRows.findLastIndex((row) => FOOTER_ROW.test(row));
+  const fallbackBottomAt =
+    tokenFooterAt !== -1
+      ? -1
+      : lastIndexWhere(mainRows, mainRows.length, (row) => {
+          const trimmed = row.trimStart();
+          return trimmed.startsWith(BOX_BOTTOM) || trimmed.startsWith(FILLED_BOTTOM);
+        });
+  const footerAt = tokenFooterAt !== -1 ? tokenFooterAt : fallbackBottomAt !== -1 ? fallbackBottomAt + 1 : -1;
+  const above = footerAt === -1 ? mainRows.length : footerAt;
+  const footer = footerAt === -1 ? [] : trimTrailingBlank(mainRows.slice(footerAt).map((row) => row.trimStart()));
+  const bottomAt = fallbackBottomAt !== -1 ? fallbackBottomAt : lastIndexWhere(mainRows, above, (row) => row.trim() !== '');
+  const bottomTrimmed = mainRows[bottomAt]?.trimStart() ?? '';
+  const isOutlined = bottomTrimmed.startsWith(BOX_BOTTOM);
+  const isFilled = bottomTrimmed.startsWith(FILLED_BOTTOM);
+  const topMark = isOutlined ? BOX_TOP : isFilled ? FILLED_TOP : undefined;
+  const topAt = topMark === undefined ? -1 : lastIndexWhere(mainRows, bottomAt, (row) => row.trimStart().startsWith(topMark));
+  if (topAt === -1) return { transcript: mainRows.slice(0, above).map((row) => row.trimEnd()), input: [], footer };
+  const cardIndent = Math.max(0, mainRows[bottomAt]?.search(/\S/) ?? 0);
+  const unindent = (row: string): string => row.slice(Math.min(cardIndent, row.search(/\S|$/))).trimEnd();
+  const transcript = mainRows.slice(0, topAt).map(unindent);
+  const input = isOutlined
+    ? mainRows.slice(topAt + 1, bottomAt).map((row) => row.trimStart().replace(BOX_SIDE, '').trimEnd())
+    : mainRows.slice(topAt + 1, bottomAt).map((row) => row.slice(cardIndent + FILLED_SIDE_PADDING).trimEnd());
+  return { transcript, input, footer };
 };
 
 const frameOf = (rows: readonly string[], lines: readonly string[], caretRow: number): Frame => {
@@ -261,7 +287,7 @@ export const attachPtySession = ({ input, output, closed, terminal }: PtyIo): Pt
 const WAITING_ROW = /\d+s · esc to cancel/;
 
 export const untilRunEnds = (pty: PtySession, mode: string): Promise<Frame> =>
-  pty.waitFor([{ shows: new RegExp(`^mode: ${mode} \\(shift\\+tab\\)`, 'm'), in: 'input' }, { shows: /^tokens: [\d.]+k?( · context: \d+%)?( |$)/m, in: 'footer' }, { lacks: WAITING_ROW }, { changed: 'footer' }]);
+  pty.waitFor([{ shows: new RegExp(`(?:^\\+\\s+)?◇ ${mode}(?: |$)`, 'm'), in: 'input' }, { shows: /^tokens: [\d.]+k?( · context: \d+%)?( |$)/m, in: 'footer' }, { lacks: WAITING_ROW }, { changed: 'footer' }]);
 
 const TRUST_PROMPT = 'Do you trust the files in';
 

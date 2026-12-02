@@ -9,6 +9,8 @@ import { baseSettings, sandboxChoiceOf, startUpstream, upstreamModelRef, withStr
 import { chatCompletions, hangReply, messagesOf, textReply, toolCallReply } from './support/upstream.ts';
 import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
 
+const wrapped = (text: string): RegExp => new RegExp(text.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
+
 describe('cli: interactive TUI through a pty', () => {
   it(titleOf('cli-pty-approval'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
@@ -27,13 +29,13 @@ describe('cli: interactive TUI through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
 
-    await pty.key('shiftTab', { until: { shows: 'mode: acceptEdits', in: 'input' } });
-    await pty.key('shiftTab', { until: { shows: 'mode: plan', in: 'input' } });
-    const entered = await pty.key('shiftTab', { until: [{ shows: 'mode: auto', in: 'input' }, { shows: 'measured for this version', in: 'transcript' }] });
+    await pty.key('shiftTab', { until: { shows: '◇ acceptEdits', in: 'input' } });
+    await pty.key('shiftTab', { until: { shows: '◇ plan', in: 'input' } });
+    const entered = await pty.key('shiftTab', { until: [{ shows: '◇ auto', in: 'input' }, { shows: wrapped('measured for this version'), in: 'transcript' }] });
     expect(entered.region('transcript').join('\n').replace(/\s+/g, ' ')).toMatch(/auto: classifier \S+ has not been measured for this version/);
-    await pty.key('shiftTab', { until: { shows: 'mode: manual', in: 'input' } });
+    await pty.key('shiftTab', { until: { shows: '◇ manual', in: 'input' } });
 
     await pty.type('change the greeting');
     await pty.key('enter', { until: 'Permission requested: Edit config.toml' });
@@ -67,7 +69,7 @@ describe('cli: interactive TUI through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
     await pty.type('change the greeting');
     await pty.key('enter', { until: 'waiting for subagent editor' });
     await pty.waitFor('Permission requested: editor: Edit');
@@ -87,7 +89,7 @@ describe('cli: interactive TUI through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'decline');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
 
     await pty.type('/help');
     await pty.key('enter', { until: { shows: 'click on a menu row  complete it', in: 'transcript' } });
@@ -101,9 +103,9 @@ describe('cli: interactive TUI through a pty', () => {
     await pty.key('ctrlEnd', { until: { shows: 'click on a menu row  complete it', in: 'transcript' } });
 
     await pty.type('/mode plan');
-    await pty.key('enter', { until: { shows: 'mode: plan', in: 'input' } });
-    await pty.key('shiftTab', { until: { shows: 'mode: auto', in: 'input' } });
-    await pty.key('shiftTab', { until: { shows: 'mode: manual', in: 'input' } });
+    await pty.key('enter', { until: { shows: '◇ plan', in: 'input' } });
+    await pty.key('shiftTab', { until: { shows: '◇ auto', in: 'input' } });
+    await pty.key('shiftTab', { until: { shows: '◇ manual', in: 'input' } });
 
     await pty.type('line one\\');
     await pty.key('enter', { until: { lacks: 'line one\\', in: 'input' } });
@@ -130,7 +132,7 @@ describe('cli: interactive TUI through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
     await pty.type('a long task');
     await pty.key('enter', { until: /\d+s · esc to cancel/ });
     await until(() => chatCompletions(fake).length > 0, { deadlineMs: E2E_RUN_COMPLETED_BOUND_MS, description: 'the upstream to receive the request' });
@@ -152,10 +154,10 @@ describe('cli: interactive TUI through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
 
     await pty.type('/mode auto');
-    await pty.key('enter', { until: [{ shows: 'mode: auto', in: 'input' }, { shows: `auto: classifier ${sessionRef} has not been measured for this version`, in: 'transcript' }] });
+    await pty.key('enter', { until: [{ shows: '◇ auto', in: 'input' }, { shows: wrapped(`auto: classifier ${sessionRef} has not been measured for this version`), in: 'transcript' }] });
 
     await pty.type('/auto-mode');
     await pty.key('enter', { until: { shows: 'Auto-mode classifier', in: 'input' } });
@@ -165,8 +167,8 @@ describe('cli: interactive TUI through a pty', () => {
     const afterSecond = await pty.key('enter', {
       until: [
         { shows: `The auto-mode classifier is now ${secondRef}.`, in: 'transcript' },
-        { shows: `auto: classifier ${secondRef} has not been measured for this version`, in: 'transcript' },
-        { shows: /^>$/m, in: 'input' },
+        { shows: wrapped(`auto: classifier ${secondRef} has not been measured for this version`), in: 'transcript' },
+        { shows: /^Ask anything$/m, in: 'input' },
       ],
     });
     const transcriptSecond = afterSecond.region('transcript').join('\n').replace(/\s+/g, ' ');
@@ -183,8 +185,8 @@ describe('cli: interactive TUI through a pty', () => {
     const afterInherit = await pty.key('enter', {
       until: [
         { shows: "The auto-mode classifier is now the session's model.", in: 'transcript' },
-        { shows: new RegExp(`The auto-mode classifier is now the session's model\\.[\\s\\S]*auto: classifier ${sessionRef} has not been measured for this version`), in: 'transcript' },
-        { shows: /^>$/m, in: 'input' },
+        { shows: new RegExp(`The auto-mode classifier is now the session's model\\.[\\s\\S]*${wrapped(`auto: classifier ${sessionRef} has not been measured for this version`).source}`), in: 'transcript' },
+        { shows: /^Ask anything$/m, in: 'input' },
       ],
     });
     const transcriptInherit = afterInherit.region('transcript').join('\n').replace(/\s+/g, ' ');

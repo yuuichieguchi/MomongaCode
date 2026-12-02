@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WIDE_TEST_SCREEN, columnOf } from './screen-fakes.ts';
+import { inputLineOf } from './keys-shown-screen.tsx';
 import { PLAN_TEST_TIMEOUT_MS, startPlan } from '../fake-plan-gateway.tsx';
 import type { FakePlanBackend } from '../fake-plan-gateway.tsx';
 import { KEYS, untilFrame } from '../ink-helpers.ts';
@@ -12,12 +13,10 @@ const DEVSTRAL = 'ollama/devstral-small-2:latest';
 const QWEN = 'ollama/qwen3.8:27b';
 const LIST = 'a change applies from the next run';
 
-const inputLineOf = (frame: string): string | undefined => columnOf(frame, WIDE_TEST_SCREEN.columns).map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '')).find((row) => row.startsWith('> ') || row === '>');
-
 const loadingModels = async () => {
   const started = await startPlan({ models: [DEVSTRAL, QWEN], accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
   await started.backend.called('openSession');
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   const held = Promise.withResolvers<void>();
   const accounts = started.backend.plan.accounts;
   started.backend.plan.accounts = async (...given: Parameters<FakePlanBackend['plan']['accounts']>) => {
@@ -25,7 +24,7 @@ const loadingModels = async () => {
     return accounts(...given);
   };
   started.app.stdin.write('/model');
-  await untilFrame(started.app, '> /model');
+  await untilFrame(started.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === '/model');
   return { ...started, release: held.resolve };
 };
 
@@ -36,8 +35,8 @@ const typedWhileLoading = async (app: Instance, release: () => void, typed: stri
   const list = await untilFrame(app, (shown) => shown.includes(LIST) && !shown.includes(READING));
   expect(list).toContain('› 1.');
   app.stdin.write(KEYS.escape);
-  const closed = await untilFrame(app, (shown) => !shown.includes(LIST) && shown.includes('mode: manual'));
-  expect(inputLineOf(closed)?.trimEnd()).toBe('>');
+  const closed = await untilFrame(app, (shown) => !shown.includes(LIST) && shown.includes('◇ manual'));
+  expect(inputLineOf(closed, WIDE_TEST_SCREEN.columns).trimEnd()).toBe('Ask anything');
 };
 
 describe('a key typed while a list is loading is dropped: it never reaches the draft and is never applied to the list', () => {
@@ -69,10 +68,10 @@ describe('a key typed while a list is loading is dropped: it never reaches the d
     app.stdin.write(KEYS.enter);
     await untilFrame(app, READING);
     app.stdin.write(KEYS.escape);
-    const closed = await untilFrame(app, (shown) => !shown.includes(READING) && shown.includes('mode: manual'));
+    const closed = await untilFrame(app, (shown) => !shown.includes(READING) && shown.includes('◇ manual'));
     release();
     expect(closed).not.toContain(LIST);
-    expect(inputLineOf(closed) ?? '>').toBe('>'.padEnd((inputLineOf(closed) ?? '>').length, ' '));
+    expect(inputLineOf(closed, WIDE_TEST_SCREEN.columns).trimEnd()).toBe('Ask anything');
     app.unmount();
   });
 });

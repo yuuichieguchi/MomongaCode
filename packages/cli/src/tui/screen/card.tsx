@@ -6,7 +6,7 @@ import { borderOf, fillOf } from './theme.ts';
 
 export type CardForm = 'filled' | 'outlined' | 'bare';
 
-export type CardPart = 'menu' | 'lines' | 'chips' | 'input';
+export type CardPart = 'menu' | 'lines' | 'input' | 'spacer' | 'info';
 
 export type CardRows = Readonly<Record<CardPart, number>>;
 
@@ -18,7 +18,7 @@ export const CARD_TEXT_LEFT = CARD_SIDE_COLUMNS;
 
 export const cardInnerWidth = (width: number): number => Math.max(1, width - 2 * CARD_SIDE_COLUMNS);
 
-const CARD_PARTS: readonly CardPart[] = ['menu', 'lines', 'chips', 'input'];
+const CARD_PARTS: readonly CardPart[] = ['menu', 'lines', 'input', 'spacer', 'info'];
 
 export type CardLimit = 'exact' | 'atMost';
 

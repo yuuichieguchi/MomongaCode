@@ -9,7 +9,7 @@ vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 const STARTUP: StartupConfig = { version: '1.2.3', home: '/Users/ada' };
 const VERSION = 'MomongaCode v1.2.3';
 const TRUST_TITLE = 'Do you trust the files in /work/project?';
-const TRUST_ROW = '1. Yes, I trust this folder';
+const TRUST_ROW = 'Yes, I trust this folder';
 const DEVSTRAL = 'ollama/devstral-small-2:latest';
 const QWEN = 'ollama/qwen3.8:27b';
 const WELCOME_TITLE = 'Connect a model to start';
@@ -21,12 +21,12 @@ const modelLinesOf = (frame: string): string[] => frame.split('\n').flatMap((row
 
 describe('the start figure while the trust question is on the screen says nothing about the model', () => {
   it('with a configured model, the trust frame has no model line, and after trusting the one start figure shows the configured model', async () => {
-    const { app, backend } = await start({ session: { model: DEVSTRAL }, models: [DEVSTRAL, QWEN], chain: [DEVSTRAL, QWEN], trust: { path: '/work/project', decision: null } }, { startup: STARTUP });
+    const { app, backend } = await start({ session: { model: DEVSTRAL }, models: [DEVSTRAL, QWEN], chain: [DEVSTRAL, QWEN], trust: { path: '/work/project', decision: null } }, { startup: STARTUP }, { screen: 'scrollback', columns: 100 });
     const asked = await untilFrame(app, (shown) => shown.includes(TRUST_TITLE) && shown.includes(TRUST_ROW) && shown.includes(VERSION));
     expect(modelLinesOf(asked)).toEqual([]);
     for (const frame of app.frames.filter((shown) => shown.includes(TRUST_TITLE))) expect(modelLinesOf(frame)).toEqual([]);
     app.stdin.write(KEYS.enter);
-    const trusted = await untilFrame(app, (shown) => shown.includes('mode: manual') && shown.includes('model: ollama/devstral-small-2'));
+    const trusted = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('model: ollama/devstral-small-2'));
     expect(backend.calls).toContain('trust:trusted');
     expect(modelLinesOf(trusted)).toEqual(['model: ollama/devstral-small-2']);
     expect(trusted.split(VERSION)).toHaveLength(2);

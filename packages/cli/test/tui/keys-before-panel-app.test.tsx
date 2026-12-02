@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { KEPT_DRAFT_LABEL } from '../../src/tui/screen/input-box.tsx';
 import { pollUntil } from '@momonga/testkit';
 import { KEY_SETTLE_MS } from '../../src/tui/terminal/constants.ts';
-import { throughTheLayer } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, throughTheLayer } from './screen-fakes.ts';
+import { inputLineOf } from './keys-shown-screen.tsx';
 import type { FakeBackend } from '../fake-backend.ts';
 import type { FakePlanBackend } from '../fake-plan-gateway.tsx';
 import { PLAN_TEST_TIMEOUT_MS, eventually, startPlan, untilRow } from '../fake-plan-gateway.tsx';
@@ -34,7 +35,7 @@ const renderedAfter = (app: Instance, backend: FakeBackend): Promise<string> => 
 const working = async () => {
   const clock = manualClock();
   const started = await start({}, { now: clock.now, timers: clock.timers });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'write a file');
   clock.advance(KEY_SETTLE_MS);
   return { ...started, clock };
@@ -58,7 +59,7 @@ const withheldFrames = (app: Instance) => {
 
 const withdrawn = async (app: Instance, backend: FakeBackend, draft: string): Promise<void> => {
   backend.emit(frame({ type: 'tool.permission.cancelled', approvalId: 'ap1', reason: 'withdrawn' }));
-  await untilFrame(app, (shown) => !shown.includes(PANEL) && shown.includes(`> ${draft}`));
+  await untilFrame(app, (shown) => !shown.includes(PANEL) && inputLineOf(shown, WIDE_TEST_SCREEN.columns) === (draft === '' ? 'Ask anything' : draft));
 };
 
 describe('keys that arrive before an approval is on the screen never answer it', () => {
@@ -173,7 +174,7 @@ describe('text typed at an approval that is on the screen is kept for the input,
     await backend.called('approve:ap1:o1');
     expect(approvals(backend)).toEqual(['approve:ap1:o1']);
     backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
-    await untilFrame(app, (now) => !now.includes(PANEL) && now.includes('> /exit'));
+    await untilFrame(app, (now) => !now.includes(PANEL) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === '/exit');
     app.unmount();
   });
 });
@@ -203,7 +204,7 @@ describe('the folder trust prompt', () => {
     app.stdin.write(KEYS.enter);
     await backend.called('trust:trusted');
     expect(backend.calls.filter((call) => call.startsWith('trust:'))).toEqual(['trust:trusted']);
-    await untilFrame(app, '> /exit');
+    await untilFrame(app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === '/exit');
     app.unmount();
   });
 });

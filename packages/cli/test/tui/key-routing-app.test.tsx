@@ -71,7 +71,7 @@ describe('the invitation is one line that takes no key', () => {
     const { app, backend } = await invited();
     app.stdin.write('j');
     app.stdin.write('1');
-    await untilFrame(app, '> j1');
+    await untilFrame(app, 'j1');
     app.stdin.write(KEYS.enter);
     await eventually(() => backend.started.length === 1, 'the run');
     expect(backend.started.map((run) => run.text)).toEqual(['j1']);
@@ -116,7 +116,7 @@ describe('the invitation is one line that takes no key', () => {
   it('/login has no Not now row once the answer is stored', async () => {
     const { app, backend } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': '2026-11-01T00:00:00.000Z' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await submitLine(app, '/login');
     const shown = await untilRow(app, 'Add an API key');
     expect(shown).not.toContain(NOT_NOW_LABEL);
@@ -131,7 +131,7 @@ describe('the loading overlay has a key that leaves it and is closed by the flow
   it('esc closes it, and the list the read would have opened is never shown', async () => {
     const { app, backend } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const answer = Promise.withResolvers<Awaited<ReturnType<typeof backend.plan.accounts>>>();
     const read = backend.plan.accounts;
     backend.plan.accounts = () => answer.promise;
@@ -141,14 +141,14 @@ describe('the loading overlay has a key that leaves it and is closed by the flow
     await untilFrame(app, (shown) => !shown.includes(READING));
     answer.resolve(await read());
     app.stdin.write('typed');
-    expect(await untilFrame(app, '> typed')).not.toContain('Connect a model');
+    expect(await untilFrame(app, 'typed')).not.toContain('Connect a model');
     app.unmount();
   });
 
   it('ctrl+c closes it too', async () => {
     const { app, backend } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     backend.plan.accounts = () => new Promise(() => undefined);
     await submitLine(app, '/login');
     await untilFrame(app, READING);
@@ -160,13 +160,13 @@ describe('the loading overlay has a key that leaves it and is closed by the flow
   it.each(['/login', '/logout', '/model'])('is closed when the read of %s fails, and the failure is shown', async (command) => {
     const { app, backend } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     backend.plan.accounts = () => Promise.reject(new Error('the gateway did not answer'));
     await submitLine(app, command);
     await untilOutput(app, 'the gateway did not answer');
     await untilFrame(app, (shown) => !shown.includes(READING));
     app.stdin.write('typed');
-    await untilFrame(app, '> typed');
+    await untilFrame(app, 'typed');
     app.unmount();
   });
 });
@@ -175,7 +175,7 @@ describe('a key typed between two lists of one flow never acts on the list that 
   it('drops the key while the flow works: none acts on the next list and no typed text reaches the input', async () => {
     const { app, backend } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const held = Promise.withResolvers<void>();
     const asked = Promise.withResolvers<void>();
     backend.sandbox = async () => {
@@ -191,10 +191,10 @@ describe('a key typed between two lists of one flow never acts on the list that 
     held.resolve();
     await untilFrame(app, (shown) => shown.includes('The sandbox is off') && shown.includes('esc: Cancel'));
     expect(app.lastFrame()).toContain('› 2. Cancel');
-    expect(app.lastFrame()).not.toContain('> x');
+    expect(app.lastFrame()).not.toContain('│ x');
     app.stdin.write(KEYS.escape);
     const closed = await untilFrame(app, (shown) => !shown.includes('The sandbox is off') && shown.split('\n').some((row) => row.includes('›') && row.includes('ChatGPT')));
-    expect(closed).not.toContain('> x');
+    expect(closed).not.toContain('│ x');
     expect(signInSteps(backend)).toEqual([]);
     app.unmount();
   });
@@ -202,7 +202,7 @@ describe('a key typed between two lists of one flow never acts on the list that 
   it('puts the keys typed while the last step of the flow is saved in the input at once, once, and replays nothing when it ends', async () => {
     const { app, backend } = await startPlan({ accounts: [account()], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const held = Promise.withResolvers<void>();
     const signOut = backend.plan.signOut;
     backend.plan.signOut = async (request) => {
@@ -217,12 +217,12 @@ describe('a key typed between two lists of one flow never acts on the list that 
     await untilFrame(app, (shown) => !shown.includes('again to sign out'));
     app.stdin.write('a');
     app.stdin.write('b');
-    const typed = await untilFrame(app, (shown) => shown.includes('> ab') || shown.includes('> a'));
-    expect(typed).toContain('> ab');
+    const typed = await untilFrame(app, (shown) => shown.includes('│ ab') || shown.includes('│ a'));
+    expect(typed).toContain('│ ab');
     held.resolve();
     const ended = await untilFrame(app, 'Signed out chatgpt');
-    expect(ended).toContain('> ab');
-    expect(ended).not.toContain('> abab');
+    expect(ended).toContain('│ ab');
+    expect(ended).not.toContain('│ abab');
     app.unmount();
   });
 });
@@ -245,7 +245,7 @@ describe('a browser starts only from enter or a click on the row that says so', 
 
   it('the digit of the Manage usage row opens no URL, and enter opens it', async () => {
     const { app, backend } = await startPlan({ accounts: [account({ paused: {} })] });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.finish(runView({ status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'plan_usage_limit', message: 'Manage usage', plan: { profile: 'chatgpt', account: 'chatgpt' } } as never }));
     await untilRow(app, 'Manage usage');

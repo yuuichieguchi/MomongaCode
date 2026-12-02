@@ -57,9 +57,9 @@ export const type = async (app: Instance, text: string, echo: string): Promise<v
 };
 
 export const runStarted = async (backend: FakeBackend, app: Instance, text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
-  await untilOutput(app, `> ${text}`);
+  await untilOutput(app, text);
   await backend.called('openSession');
 };
 

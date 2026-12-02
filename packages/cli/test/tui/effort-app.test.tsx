@@ -4,8 +4,9 @@ import { SCRIPTED_MODEL } from '@momonga/testkit';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { freshPlace, stored, writeSettings } from './settings-harness.tsx';
 import type { Place } from './settings-harness.tsx';
-import { startOnTerminal } from './terminal-app.tsx';
+import { startOnModedTerminal } from './terminal-app.tsx';
 import type { TerminalApp } from './terminal-app.tsx';
+import { mainPaneOf } from './screen-fakes.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
@@ -13,7 +14,7 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 const SIZE = { columns: 100, rows: 30 };
 const DECLARED: FakeBackendOptions['reasoning'] = { [SCRIPTED_MODEL]: { control: 'reasoning_effort', lowest: 'low' } };
 const shows = (text: string) => (lines: string[]): boolean => lines.some((line) => line.includes(text));
-const infoRowShows = (text: string) => (lines: string[]): boolean => lines.some((line) => line.startsWith('│ mode: ') && line.includes(`${text} ↑`));
+const infoRowShows = (text: string) => (lines: string[]): boolean => lines.some((line) => line.includes('◇ manual') && line.includes(text));
 
 const OTHER = 'scripted/other-model';
 const REASONING = { control: 'reasoning_effort', lowest: 'low' } as const;
@@ -36,7 +37,7 @@ const savedEffortOf = (place: Place, model: string): unknown => {
   return document.models.connections[0]?.models.find((entry) => `scripted/${entry.id}` === model)?.effort;
 };
 
-const started = async (options: FakeBackendOptions, place: Place = freshPlace()): Promise<TerminalApp> => startOnTerminal(SIZE, { settingsPlace: { home: place.home, projectDir: place.project }, ...options });
+const started = async (options: FakeBackendOptions, place: Place = freshPlace()): Promise<TerminalApp> => startOnModedTerminal({ ...SIZE, screen: 'scrollback' }, { settingsPlace: { home: place.home, projectDir: place.project }, ...options });
 
 const opened = async (options: FakeBackendOptions, place?: Place): Promise<TerminalApp> => {
   const app = await started(options, place);
@@ -77,7 +78,7 @@ describe('the start figure names the effort that is sent', () => {
 
   it('keeps the effort line in the start screen at 40 columns', async () => {
     const place = freshPlace();
-    const app = await startOnTerminal({ columns: 40, rows: 30 }, { settingsPlace: { home: place.home, projectDir: place.project }, reasoning: DECLARED });
+    const app = await startOnModedTerminal({ columns: 40, rows: 30, screen: 'scrollback' }, { settingsPlace: { home: place.home, projectDir: place.project }, reasoning: DECLARED });
     await app.type('go', shows('go'), 'the prompt is typed');
     await app.type(KEYS.enter, () => true, 'the prompt is sent');
     await app.backend.called('openSession');
@@ -104,7 +105,8 @@ describe('/effort', () => {
   it('sets an accepted level from its argument, saves it for the model and rewrites the effort line of the start figure', async () => {
     const place = freshPlace();
     settingsWith(place, {});
-    const app = await opened({ reasoning: DECLARED }, place);
+    const app = await started({ reasoning: DECLARED }, place);
+    await app.type('', shows('effort: medium'), 'the start figure is drawn');
     await app.type(`/effort high${KEYS.enter}`, shows('effort: high for scripted-model; saved'), 'the level is set and saved');
     expect(app.backend.calls).toContain('effort:high');
     expect(savedEffortOf(place, SCRIPTED_MODEL)).toBe('high');
@@ -198,7 +200,7 @@ describe('/model and the effort', () => {
   });
 
   const listBlockOf = (lines: readonly string[], title: string): string => {
-    const shown = lines.map((line) => line.replace(/^│ /, '').replace(/│$/, '').trimEnd());
+    const shown = mainPaneOf(lines.join('\n'), SIZE.columns, 'scrollback').map((line) => line.replace(/^│ /, '').replace(/│$/, '').trimEnd());
     const start = shown.indexOf(title);
     const end = shown.findIndex((line, index) => index > start && line.includes('esc: go back'));
     return shown.slice(start, end + 1).join('\n');
@@ -256,8 +258,8 @@ describe('the footer names the model and its effort', () => {
     const place = freshPlace();
     settingsWith(place, {});
     const app = await opened({ reasoning: DECLARED }, place);
-    await app.type('', infoRowShows('scripted-model (effort: medium)'), 'the info row names the effort');
-    await app.type(`/effort high --session${KEYS.enter}`, shows('scripted-model (effort: high)'), 'the footer follows');
+    await app.type('', infoRowShows('scripted-model  medium'), 'the info row names the effort');
+    await app.type(`/effort high --session${KEYS.enter}`, infoRowShows('scripted-model  high'), 'the footer follows');
     app.close();
   });
 
@@ -265,12 +267,12 @@ describe('the footer names the model and its effort', () => {
     const place = freshPlace();
     settingsWith(place, {});
     const app = await opened({ reasoning: DECLARED }, place);
-    await app.type('', shows('scripted-model (effort: medium)'), 'the standard level is in the footer');
+    await app.type('', infoRowShows('scripted-model  medium'), 'the standard level is in the footer');
     settingsWith(place, { own: { [SCRIPTED_MODEL]: 'xhigh' } });
     await app.type(`/model${KEYS.enter}`, shows(MODEL_SETTINGS_ROW), 'the model list opens');
     await app.type(`${KEYS.up}${KEYS.enter}`, shows('Check the servers'), 'the models screen opens from its last row');
     await app.type(KEYS.ctrlC, shows(MODEL_SETTINGS_ROW), 'leaving the models screen comes back to the model list');
-    await app.type(KEYS.ctrlC, shows('scripted-model (effort: xhigh)'), 'the footer follows the written level');
+    await app.type(KEYS.ctrlC, infoRowShows('scripted-model  xhigh'), 'the footer follows the written level');
     app.close();
   });
 });

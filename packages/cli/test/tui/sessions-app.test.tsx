@@ -5,16 +5,19 @@ import type { RunEventFrame } from '../../src/client/runtime-client.ts';
 import { RESUME_PICKER_TITLE, conversationRow } from '../../src/tui/commands/resume.ts';
 import { runView } from '../fake-backend.ts';
 import type { FakeConversation } from '../fake-backend.ts';
-import { KEYS, settleAtOnce, untilFrame, untilOutput } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, settleAtOnce, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { runStarted, start, type } from '../tui-harness.tsx';
 import { manualClock } from './screen-clock.ts';
 import { turnTimers } from './turn-timers.ts';
 import { SESSION } from '../fake-backend.ts';
 import { describeRunEnd } from '../../src/run/headless.ts';
+import { columnText } from './screen-fakes.ts';
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const NOW = 10_000_000_000;
 const HOUR = 3_600_000;
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 const QWEN = 'ollama/qwen3.8:27b';
 const ERASE_SCROLLBACK = '\u001b[3J';
 const ERASE_SCREEN = '\u001b[2J\u001b[H';
@@ -53,7 +56,7 @@ const TESTS: FakeConversation = {
 const conversations = [TESTS, LOGIN];
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
@@ -140,14 +143,17 @@ describe('reopening a session from the shell (9.1, 9.2)', () => {
 describe('/resume (9.1, 4.3)', () => {
   it('lists the sessions of this folder newest first, filters by typing and opens the chosen one', async () => {
     const { app, backend } = await start({ conversations }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume');
     const listed = await untilFrame(app, (frame) => frame.includes(RESUME_PICKER_TITLE) && frame.includes('type to filter'));
     expect(listed.indexOf('fix the login bug · 2h ago · 1 run')).toBeLessThan(listed.indexOf('add tests · 3d ago · 2 runs'));
     expect(listed).toContain('type to filter');
 
     app.stdin.write('tests');
-    const filtered = await untilFrame(app, (frame) => frame.includes('add tests') && !frame.includes('fix the login bug'));
+    const filtered = await untilFrame(app, (frame) => {
+      const text = columnText(frame, 160);
+      return text.includes('add tests') && !text.includes('fix the login bug');
+    });
     expect(filtered).toContain('add tests · 3d ago · 2 runs');
     app.stdin.write(KEYS.enter);
 
@@ -158,7 +164,7 @@ describe('/resume (9.1, 4.3)', () => {
 
   it('/resume <id> opens that session, and an unknown id is refused in the transcript', async () => {
     const { app } = await start({ conversations }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume ffffffff');
     await untilFrame(app, 'No session has the id ffffffff.');
     await enter(app, '/resume aaaaaaaa');
@@ -168,7 +174,7 @@ describe('/resume (9.1, 4.3)', () => {
 
   it('says so when this folder has no earlier conversation', async () => {
     const { app } = await start({}, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume');
     await untilFrame(app, 'No earlier conversation in /work/project.');
     app.unmount();
@@ -176,7 +182,7 @@ describe('/resume (9.1, 4.3)', () => {
 
   it('is refused while a task runs', async () => {
     const { app, backend } = await start({ conversations }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     await enter(app, '/resume aaaaaaaa');
     await untilFrame(app, 'A run is working. Esc stops it.');
@@ -194,7 +200,7 @@ describe('/resume (9.1, 4.3)', () => {
 describe('the session named at exit (9.3)', () => {
   it('names the session after at least one message', async () => {
     const { app, backend, exited } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.finish(runView());
     await untilFrame(app, IDLE);
@@ -206,7 +212,7 @@ describe('the session named at exit (9.3)', () => {
 
   it('names no session when nothing was sent', async () => {
     const { app, exited } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/exit');
 
     expect(await exited).toEqual({});
@@ -227,9 +233,9 @@ describe('the session named at exit (9.3)', () => {
 describe('/clear (9.4)', () => {
   it.each(['fullscreen', 'scrollback'] as const)('opens a new session with the current mode and model, keeps the old one reopenable and never erases the scrollback (%s)', async (screen) => {
     const { app, backend, exited } = await start({ models: [SESSION.model, QWEN] }, { now: () => 300_001 }, { screen });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/mode acceptEdits');
-    await untilFrame(app, 'mode: acceptEdits');
+    await untilFrame(app, '◇ acceptEdits');
     await enter(app, '/model qwen3.8:27b');
     await backend.called(`model:${QWEN}`);
     await untilOutput(app, 'applies from the next run');
@@ -260,7 +266,7 @@ describe('/clear (9.4)', () => {
 
   it('is refused while a task runs', async () => {
     const { app, backend } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     await enter(app, '/clear');
     await untilFrame(app, 'A run is working. Esc stops it.');
@@ -303,7 +309,7 @@ const manyReplies = (id: string, runId: string): FakeConversation => {
   return { session: { id, createdAt: NOW }, firstPrompt: 'question 0', runs: [{ id: runId, status: 'RUNNING', frames: framesOf(runId, events) }] };
 };
 
-const showsEntry = (frame: string): boolean => /question \d+|reply number \d+/.test(frame);
+const showsEntry = (frame: string): boolean => /question \d+|reply number \d+/.test(columnText(frame, 160));
 
 const readInOneFrame = async (app: Parameters<typeof type>[0], clock: ReturnType<typeof turnTimers>, from: number): Promise<string> => {
   await untilFrame(app, 'loading the conversation 0 of 1200 events');
@@ -340,7 +346,7 @@ describe('a reopened conversation appears in one frame (9.2)', () => {
     const time = manualClock(NOW);
     const clock = turnTimers(time);
     const { app } = await start({ conversations: [manyReplies('ffffffff66666666', 'many-1')] }, { now: time.now, timers: settleAtOnce(clock.timers) });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     while (clock.waiting() > 0) clock.turn();
     const from = app.frames.length;
     await enter(app, '/resume ffffffff');

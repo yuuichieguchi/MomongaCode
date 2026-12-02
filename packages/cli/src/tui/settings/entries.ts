@@ -24,7 +24,7 @@ export type SettingsEntry = {
 
 export type ListedItem = { readonly kind: 'heading'; readonly label: string } | { readonly kind: 'row'; readonly entry: SettingsEntry };
 
-const GENERAL_IDS = ['style', 'tui.theme', 'tui.notify', 'tui.screenReader', 'tui.reducedMotion', 'tui.screen', 'tui.mouse', 'tui.copyOnSelect', 'tui.attachFileMentions', 'tui.promptSuggestions', 'permissions', 'context.autoCompact', 'models', 'models.effort', 'sandbox', 'autoUpdates'] as const;
+const GENERAL_IDS = ['style', 'tui.theme', 'tui.notify', 'tui.screenReader', 'tui.reducedMotion', 'tui.screen', 'tui.mouse', 'tui.copyOnSelect', 'tui.attachFileMentions', 'tui.promptSuggestions', 'tui.sidebar', 'permissions', 'context.autoCompact', 'models', 'models.effort', 'sandbox', 'autoUpdates'] as const;
 
 const VALUE_COLUMN_GAP = 4;
 

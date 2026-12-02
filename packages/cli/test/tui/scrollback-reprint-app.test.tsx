@@ -67,8 +67,8 @@ const expectOneReprintAfterItsWait = (app: ModedTerminalApp, from: number): numb
 const expectWholeOnce = (app: ModedTerminalApp, texts: readonly string[]): void => {
   const lines = app.everyLine();
   expectOnceInOrder(lines, texts);
-  expect(lineIndexes(lines, '│ >')).toHaveLength(1);
-  expect(lineIndexes(lines, 'mode: manual')).toHaveLength(1);
+  expect(lineIndexes(lines, 'Ask anything')).toHaveLength(1);
+  expect(lineIndexes(lines, '◇ manual')).toHaveLength(1);
   expect(lines.filter((line) => /^─+[╮╯]?$/.test(line))).toEqual([]);
 };
 
@@ -80,7 +80,7 @@ const resizedAndSettled = async (app: ModedTerminalApp, columns: number, rows: n
 describe('a size change prints the conversation again (cases 20 to 24)', () => {
   it('case 20 at real timing: one width change writes nothing of the conversation during the wait, clears screen and history once after the wait\'s timer fired, and leaves the conversation once at the new width with no fragment of the old one', async () => {
     const { app, watched } = await answered();
-    const liveBefore = app.screen().slice(lineIndexes(app.screen(), '│ >')[0] ?? 0);
+    const liveBefore = app.screen().slice(lineIndexes(app.screen(), 'Ask anything')[0] ?? 0);
     expect(CONVERSATION.filter((text) => onScreen(liveBefore, text))).toEqual([]);
     const from = app.bytes().length;
     await resizedAndSettled(app, NARROW.columns, NARROW.rows);
@@ -226,7 +226,7 @@ const openSettings = async (app: ModedTerminalApp): Promise<void> => {
 };
 
 const closeSettings = async (app: ModedTerminalApp): Promise<void> => {
-  await app.type(KITTY_ESCAPE, (lines) => !onScreen(lines, TITLE_ROW) && onScreen(lines, 'mode: manual'), 'the settings screen closed');
+  await app.type(KITTY_ESCAPE, (lines) => !onScreen(lines, TITLE_ROW) && onScreen(lines, '◇ manual'), 'the settings screen closed');
   await app.settled();
 };
 
@@ -275,7 +275,7 @@ describe('a size change while the normal screen is not the product\'s (cases 25,
     await resizedAndSettled(app, NARROW.columns, NARROW.rows);
     expect(lent.writtenWhileLent()).toBe('');
     editor.giveBack();
-    await app.type('', (lines) => onScreen(lines, 'mode: manual'), 'the chat is drawn again');
+    await app.type('', (lines) => onScreen(lines, '◇ manual'), 'the chat is drawn again');
     await app.settled();
     expect(clearsIn(app, from)).toHaveLength(1);
     expectWholeOnce(app, CONVERSATION);
@@ -306,7 +306,7 @@ describe('a size change while the normal screen is not the product\'s (cases 25,
     await resizedAndSettled(app, NARROW.columns, NARROW.rows);
     expect(stopped.writtenWhileLent()).toBe('');
     await stopped.giveBack();
-    await app.type('', (lines) => onScreen(lines, 'mode: manual'), 'the chat is drawn again');
+    await app.type('', (lines) => onScreen(lines, '◇ manual'), 'the chat is drawn again');
     await app.settled();
     expect(clearsIn(app, from)).toHaveLength(1);
     expectWholeOnce(app, CONVERSATION);
@@ -338,7 +338,7 @@ describe('a size change while the normal screen is not the product\'s (cases 25,
         writtenWhileLent: () => lent.writtenWhileLent(),
         back: async () => {
           editor.giveBack();
-          await app.type('', (lines) => onScreen(lines, 'mode: manual'), 'the chat is drawn again');
+          await app.type('', (lines) => onScreen(lines, '◇ manual'), 'the chat is drawn again');
         },
       };
     });
@@ -369,7 +369,7 @@ describe('a size change while the normal screen is not the product\'s (cases 25,
         writtenWhileLent: () => stopped.writtenWhileLent(),
         back: async () => {
           await stopped.giveBack();
-          await app.type('', (lines) => onScreen(lines, 'mode: manual'), 'the chat is drawn again');
+          await app.type('', (lines) => onScreen(lines, '◇ manual'), 'the chat is drawn again');
         },
       };
     });
@@ -381,7 +381,7 @@ describe('a size change while the normal screen is not the product\'s (cases 25,
     const lent = app.lend('');
     await app.settled();
     await lent.giveBack();
-    await app.type('', (lines) => onScreen(lines, 'mode: manual'), 'the chat is drawn again');
+    await app.type('', (lines) => onScreen(lines, '◇ manual'), 'the chat is drawn again');
     await app.settled();
     expect(app.bytes().slice(from).includes(HISTORY_ERASE)).toBe(false);
   });
@@ -585,7 +585,7 @@ describe('what stays as today (cases 32, 34, 35)', () => {
     expect(countsOf(app.everyLine(), ['answer row 08']).every((count) => count >= 1)).toBe(true);
   });
 
-  const fullscreenAnswer = async (size: { columns: number; rows: number } = SMALL) => {
+  const fullscreenAnswer = async (size: { columns: number; rows: number } = { columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED + 2 }) => {
     const started = await begin({ screen: 'fullscreen', size });
     await ask(started.app, QUESTION);
     return started;
@@ -594,10 +594,10 @@ describe('what stays as today (cases 32, 34, 35)', () => {
   it('case 35 (guard): in fullscreen mode a long answer, a size change and the end of the run never write ESC[3J', async () => {
     const { app } = await fullscreenAnswer();
     await streamRows(app, 'm1', 'answer', 1, 14);
-    await app.resize(NARROW.columns, NARROW.rows);
+    await app.resize(NARROW.columns, NARROW.rows + CARD_ROWS_ADDED + 2);
     await streamRows(app, 'm1', 'answer', 15, 16);
     await finish(app);
-    await resizedAndSettled(app, SMALL.columns, 9);
+    await resizedAndSettled(app, SMALL.columns, 9 + CARD_ROWS_ADDED);
     expect(app.bytes().includes(HISTORY_ERASE)).toBe(false);
     expect(onScreen(app.screen(), 'answer row 16')).toBe(true);
   });
@@ -614,7 +614,7 @@ describe('what stays as today (cases 32, 34, 35)', () => {
   });
 
   it('case 35 (guard): in fullscreen mode the plan stays above the streaming answer, as today', async () => {
-    const { app } = await fullscreenAnswer({ columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED });
+    const { app } = await fullscreenAnswer({ columns: SMALL.columns, rows: SMALL.rows + CARD_ROWS_ADDED + 4 });
     await emit(app, { type: 'plan.updated', entries: [{ content: 'plan row 01', priority: 'medium', status: 'pending' }] });
     await shown(app, 'plan row 01');
     await streamRows(app, 'm1', 'answer', 1, 2);

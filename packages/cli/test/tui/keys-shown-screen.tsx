@@ -14,7 +14,7 @@ import { manualClock } from './screen-clock.ts';
 const STEP_MS = 5;
 const KITTY_ESCAPE = '\u001b[27u';
 
-export type Held = { release(): void; calls(): number };
+export type Held = { release(): void; calls(): number; finished?(): Promise<void> };
 
 export type Shown = string | ((frame: string) => boolean);
 
@@ -32,7 +32,7 @@ export type StartGiven = {
 };
 
 export const startAtRealTiming = async (given: FakePlanOptions | StartGiven = {}) => {
-  const { options = {}, extra = {}, screen = {}, ready = 'mode: manual', prepare, early } = 'options' in given || 'extra' in given || 'ready' in given || 'prepare' in given || 'screen' in given || 'early' in given ? (given as StartGiven) : { options: given as FakePlanOptions };
+  const { options = {}, extra = {}, screen = {}, ready = '◇ manual', prepare, early } = 'options' in given || 'extra' in given || 'ready' in given || 'prepare' in given || 'screen' in given || 'early' in given ? (given as StartGiven) : { options: given as FakePlanOptions };
   const clock = manualClock(1_000_000);
   const backend = fakePlanBackend({ ...options, answerTimers: clock.timers });
   prepare?.(backend);
@@ -66,7 +66,7 @@ export const startAtRealTiming = async (given: FakePlanOptions | StartGiven = {}
   const settled = (): Promise<void> => pause(KEY_SETTLE_MS * 2);
   const submit = async (line: string): Promise<void> => {
     app.stdin.write(line);
-    await untilShown(`> ${line}`);
+    await untilShown(line);
     app.stdin.write(KEYS.enter);
   };
   const step = async (keys: string, shown: Shown): Promise<string> => {
@@ -96,29 +96,46 @@ export const startAtRealTiming = async (given: FakePlanOptions | StartGiven = {}
 
 export type AtRealTiming = Awaited<ReturnType<typeof startAtRealTiming>>;
 
-export const NOTHING_HELD: Held = { release: () => undefined, calls: () => 0 };
+export const NOTHING_HELD: Held = { release: () => undefined, calls: () => 0, finished: () => Promise.resolve() };
 
 export const hold = <Target extends object, Name extends keyof Target>(target: Target, name: Name): Held => {
   const original = target[name] as unknown as (...given: unknown[]) => Promise<unknown>;
   const gate = Promise.withResolvers<void>();
   let calls = 0;
-  const replaced = async (...given: unknown[]): Promise<unknown> => {
+  let inflight: Promise<void> = Promise.resolve();
+  const replaced = (...given: unknown[]): Promise<unknown> => {
     calls += 1;
-    await gate.promise;
-    return original.apply(target, given);
+    const run = gate.promise.then(() => original.apply(target, given));
+    inflight = inflight.then(() => run.then(() => undefined, () => undefined));
+    return run;
   };
   Object.assign(target, { [name]: replaced });
-  return { release: () => gate.resolve(), calls: () => calls };
+  return { release: () => gate.resolve(), calls: () => calls, finished: () => inflight };
 };
 
-export const inputLineOf = (frame: string, columns: number = WIDE_TEST_SCREEN.columns, screen: ScreenMode = 'fullscreen'): string =>
-  hostRowsOf(frame, columns, screen)
-    .map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '').trimEnd())
-    .findLast((row) => row.startsWith('> ') || row === '>') ?? '';
+export const inputLineOf = (frame: string, columns: number = WIDE_TEST_SCREEN.columns, screen: ScreenMode = 'fullscreen', sidebar = true): string => {
+  const rows = hostRowsOf(frame, columns, screen, sidebar);
+  const bottom = rows.findLastIndex((row) => row.trimStart().startsWith('╰') || row.trimStart().startsWith('▝'));
+  const clean = (row: string): string => row.trimStart().replace(/^(?:│|▎) ?/, '').replace(/\s*(?:│|▎)?$/, '').trimEnd();
+  const editorIndex = rows.findLastIndex((row) => {
+    const text = clean(row);
+    return text.startsWith('> ') || text === '>';
+  });
+  if (editorIndex > bottom || (frame.includes(SETTINGS_SCREEN_TITLE) && editorIndex >= 0)) {
+    return clean(rows[editorIndex] ?? '');
+  }
+  const top = rows.findLastIndex((row, index) => index < bottom && (row.trimStart().startsWith('╭') || row.trimStart().startsWith('▗')));
+  if (top < 0 || bottom <= top + 1) return '';
+  const inside = rows.slice(top + 1, bottom).map(clean);
+  const hasInfo = inside.length >= 2 && (/◇ |mode:|↑/.test(inside.at(-1) ?? '') || inside.at(-1) === '');
+  const aboveInfo = hasInfo ? inside.slice(0, -1) : inside;
+  const textRows = aboveInfo.at(-1) === '' ? aboveInfo.slice(0, -1) : aboveInfo;
+  return textRows.at(-1) ?? '';
+};
 
 const SETTINGS_SCREEN_TITLE = 'Settings   General   Advanced';
 
-const hostRowsOf = (frame: string, columns: number, screen: ScreenMode): string[] => (frame.includes(SETTINGS_SCREEN_TITLE) ? frame.split('\n') : columnOf(frame, columns, screen));
+const hostRowsOf = (frame: string, columns: number, screen: ScreenMode, sidebar = true): string[] => (frame.includes(SETTINGS_SCREEN_TITLE) ? frame.split('\n') : columnOf(frame, columns, screen, sidebar));
 
 export const highlighted = (label: string) => (frame: string): boolean => frame.split('\n').some((row) => row.includes('›') && row.includes(label));
 

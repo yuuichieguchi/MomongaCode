@@ -25,7 +25,7 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     expect(question).toContain(NOT_NOW_ROW);
     app.stdin.write(KEYS.enter);
     await backend.called(`approve:${JSON.stringify([{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1' }])}`);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.unmount();
   });
 
@@ -36,7 +36,7 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     expect(question).toMatch(/1 -\{\}/);
     expect(question).toMatch(/1 \+\{ "deny": \["Bash\(curl:\*\)"\] \}/);
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls.some((call) => call.startsWith('approve:'))).toBe(false);
     app.unmount();
   });
@@ -44,7 +44,7 @@ describe('a hook group or mandate file of a trusted folder that is new or change
   it('shows the sentence of a settings file the loader refuses and goes on to the start', async () => {
     const { app } = start({ trustItems: { items: [], refused: ['/work/.momonga/settings.json: Unexpected end of JSON input'] } });
     await untilFrame(app, '/work/.momonga/settings.json: Unexpected end of JSON input');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.unmount();
   });
 

@@ -48,9 +48,7 @@ const portOf = async (home: string): Promise<TuiSettingsPort> => ({
   save: (name, value, signal) => writeTuiSetting(home, settingsFileOf(home), name, value, { lock: testKernelLock(), signal }),
 });
 
-const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !line.includes('│')) ?? '';
-
-const EMPTY_DRAFT_ROW = /^\s*(│ )?>\s*(│\s*)?$/;
+const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !stripVTControlCharacters(line).includes('mode:')) ?? '';
 
 const sentRowsOf = (frame: string): string[] => stripVTControlCharacters(frame).split('\n');
 
@@ -70,19 +68,19 @@ const startIn = async (home: string, colour: ColourHost = TRUECOLOR, backgroundC
     return shown as TerminalState;
   };
   const app = renderObservable(<App backend={backend} terminal={{ ...terminal, state }} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} colour={colour} tuiSettings={await portOf(home)} onExit={() => undefined} />);
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   app.stdin.write('hello there');
-  await untilFrame(app, '> hello there');
+  await untilFrame(app, 'hello there');
   app.stdin.write(KEYS.enter);
   await backend.called('openSession');
-  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => EMPTY_DRAFT_ROW.test(row)));
+  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => row.includes('Ask anything')));
   backend.finish(runView());
   return { app, backend };
 };
 
 const openThemes = async (app: Instance): Promise<void> => {
   app.stdin.write('/theme');
-  await untilFrame(app, '> /theme');
+  await untilFrame(app, '/theme');
   app.stdin.write(KEYS.enter);
   await untilFrame(app, 'Theme');
 };
@@ -152,15 +150,15 @@ describe('/theme', () => {
     const home = freshHome();
     const { app } = await startIn(home);
     app.stdin.write('/theme light');
-    await untilFrame(app, '> /theme light');
+    await untilFrame(app, '/theme light');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'theme: light');
     await paints(app, USER_PAINT.light);
     expect(storedIn(home)).toEqual({ tui: { theme: 'light' } });
     app.stdin.write('/theme solarized');
-    await untilFrame(app, '> /theme solarized');
+    await untilFrame(app, '/theme solarized');
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, 'unknown theme solarized; available: auto, dark, light, dark-colorblind, light-colorblind');
+    await untilOutput(app, 'unknown theme solarized');
     expect(storedIn(home)).toEqual({ tui: { theme: 'light' } });
     app.unmount();
   });

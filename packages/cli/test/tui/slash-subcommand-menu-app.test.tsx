@@ -133,6 +133,8 @@ describe('slashMenuEntries after a space', () => {
   });
 });
 
+const cardHas = (lines: readonly string[], text: string): boolean => lines.some((line) => line.replace(/│\s*$/, '').replace(/^.*│/, '').trim() === text);
+
 describe('staged slash subcommand completion in the terminal UI', () => {
   it('keeps predictions open after Tab or space on /context, drills into guideline on Enter, and runs the leaf subcommand on Enter', async () => {
     const place = freshPlace();
@@ -183,12 +185,16 @@ describe('staged slash subcommand completion in the terminal UI', () => {
     await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /tui mouse off')), 'down arrow highlights off');
     await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Mouse: off')), 'Enter executes /tui mouse off');
     expect(saved).toEqual([['mouse', false]]);
+    await app.type('/tui sidebar ', (lines) => lines.some((line) => line.includes('› /tui sidebar on')) && lines.some((line) => line.includes('/tui sidebar off')), 'second-level sidebar switch choices appear after space');
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /tui sidebar off')), 'down arrow highlights sidebar off');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('Sidebar: off')), 'Enter executes /tui sidebar off');
+    expect(saved).toEqual([['mouse', false], ['sidebar', false]]);
     await app.type('/config', (lines) => lines.some((line) => line.includes('› /config')) && lines.some((line) => line.includes('open the settings screen')), 'the /config row shows its description');
-    await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('> /config')) && !lines.some((line) => line.includes('/config notify')), 'Tab completes /config and opens no subcommand menu');
-    await app.type(KEYS.ctrlC, (lines) => !lines.some((line) => line.includes('> /config')), 'Ctrl+C clears draft');
-    expect(saved).toEqual([['mouse', false]]);
+    await app.type(KEYS.tab, (lines) => cardHas(lines, '/config') && !lines.some((line) => line.includes('/config notify')), 'Tab completes /config and opens no subcommand menu');
+    await app.type(KEYS.ctrlC, (lines) => !cardHas(lines, '/config'), 'Ctrl+C clears draft');
+    expect(saved).toEqual([['mouse', false], ['sidebar', false]]);
     await app.type('/context imp', (lines) => lines.some((line) => line.includes('› /context improve')), 'prefix filters /context improve');
-    await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('> /context improve ')) && !lines.some((line) => line.includes('› /context improve')), 'Tab on leaf subcommand completes with space and closes menu');
+    await app.type(KEYS.tab, (lines) => cardHas(lines, '/context improve') && !lines.some((line) => line.includes('› /context improve')), 'Tab on leaf subcommand completes with space and closes menu');
     app.close();
   });
 
@@ -209,7 +215,7 @@ describe('staged slash subcommand completion in the terminal UI', () => {
       },
     );
     await app.type('/sand', (lines) => lines.some((line) => line.includes('› /sandbox ')), 'top-level /sandbox menu is shown');
-    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('> /sandbox check ')) && !lines.some((line) => line.includes('has these subcommands')), 'Enter stages single-leaf /sandbox check without executing invalid bare /sandbox');
+    await app.type(KEYS.enter, (lines) => cardHas(lines, '/sandbox check') && !lines.some((line) => line.includes('has these subcommands')), 'Enter stages single-leaf /sandbox check without executing invalid bare /sandbox');
     expect(ran).toEqual([]);
     await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('[BLOCKED] Write outside workspace')), 'second Enter executes /sandbox check');
     expect(ran).toEqual([['sandbox', 'check']]);
@@ -238,21 +244,21 @@ describe('history recall vs. slash completion menu', () => {
         },
       },
     );
-    await app.type('draft note', (lines) => lines.some((line) => line.includes('> draft note')), 'draft is entered');
-    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> plain prompt')), 'first Up recalls newest history');
-    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> /sandbox check')) && !lines.some((line) => line.includes('› /sandbox')), 'second Up recalls /sandbox check without opening slash menu');
-    await app.type(KEYS.up, (lines) => lines.some((line) => line.includes('> /exit')) && !lines.some((line) => line.includes('› /exit')), 'oldest Up recalls /exit without opening slash menu');
+    await app.type('draft note', (lines) => cardHas(lines, 'draft note'), 'draft is entered');
+    await app.type(KEYS.up, (lines) => cardHas(lines, 'plain prompt'), 'first Up recalls newest history');
+    await app.type(KEYS.up, (lines) => cardHas(lines, '/sandbox check') && !lines.some((line) => line.includes('› /sandbox')), 'second Up recalls /sandbox check without opening slash menu');
+    await app.type(KEYS.up, (lines) => cardHas(lines, '/exit') && !lines.some((line) => line.includes('› /exit')), 'oldest Up recalls /exit without opening slash menu');
 
-    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> /sandbox check')), 'Down from /exit returns to /sandbox check');
-    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> plain prompt')), 'Down returns to plain prompt');
-    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('> draft note')), 'Down restores original draft');
+    await app.type(KEYS.down, (lines) => cardHas(lines, '/sandbox check'), 'Down from /exit returns to /sandbox check');
+    await app.type(KEYS.down, (lines) => cardHas(lines, 'plain prompt'), 'Down returns to plain prompt');
+    await app.type(KEYS.down, (lines) => cardHas(lines, 'draft note'), 'Down restores original draft');
 
-    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.down}`, (lines) => lines.some((line) => line.includes('> /sandbox check')), 'rapid burst reaching /exit and stepping down lands on /sandbox check');
+    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.down}`, (lines) => cardHas(lines, '/sandbox check'), 'rapid burst reaching /exit and stepping down lands on /sandbox check');
     await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('[BLOCKED] Write outside workspace')), 'Enter executes recalled /sandbox check directly');
     expect(ran).toEqual([['sandbox', 'check']]);
 
-    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.up}`, (lines) => lines.some((line) => line.includes('> /exit')), 'Up recalls oldest /exit again');
-    await app.type(KEYS.backspace, (lines) => lines.some((line) => line.includes('> /exi')) && lines.some((line) => line.includes('› /exit ')), 'editing recalled /exit opens the slash menu');
+    await app.type(`${KEYS.up}${KEYS.up}${KEYS.up}${KEYS.up}`, (lines) => cardHas(lines, '/exit'), 'Up recalls oldest /exit again');
+    await app.type(KEYS.backspace, (lines) => cardHas(lines, '/exi') && lines.some((line) => line.includes('› /exit ')), 'editing recalled /exit opens the slash menu');
     app.close();
   });
 });

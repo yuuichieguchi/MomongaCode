@@ -23,7 +23,7 @@ const CTRL_Y = '\u0019';
 
 const waitingScreen = async (options: { completeHeld?: Promise<void>; completeFails?: Error } = {}) => {
   const started = await startPlan({ accounts: [], callbackArrives: false, ...options });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await submitLine(started.app, '/login chatgpt');
   await untilFrame(started.app, PASTE_LABEL);
   return started;
@@ -157,7 +157,7 @@ describe('the paste box of the sign-in waiting screen (P6.6, D11, O-R5-4 S2)', (
   it('a loopback callback marks the screen delivered, and esc then cancels the sign-in: the screen closes and it is not kept', async () => {
     const held = new Promise<void>(() => undefined);
     const { app, backend } = await startPlan({ accounts: [], callbackArrives: true, completeHeld: held });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await submitLine(app, '/login chatgpt');
     await eventually(() => routesOf(backend).includes('sign-in/complete'), 'the delivery of the callback');
     const frame = await untilFrame(app, 'Finishing the sign-in…');
@@ -228,7 +228,7 @@ describe('the paste box of the sign-in waiting screen (P6.6, D11, O-R5-4 S2)', (
     await end(app);
     await untilPromptDrawn(app);
     app.stdin.write(KEYS.up);
-    const frame = (await untilFrame(app, '> /login chatgpt')).replace(/\s+/g, '');
+    const frame = (await untilFrame(app, '/login chatgpt')).replace(/\s+/g, '');
     expect(frame).not.toContain('auth.openai.com/api/accounts/authorize');
     expect(frame).not.toContain('pasted-code');
     expect(frame).not.toContain('state=st-1');

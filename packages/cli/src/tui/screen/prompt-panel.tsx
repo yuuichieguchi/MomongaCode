@@ -35,6 +35,7 @@ export const trustSpec = (path: string): SelectSpec => ({
   escape: TRUST_CHOICES.findIndex((choice) => choice.decision === 'untrusted'),
   interrupt: 'exit',
   filter: false,
+  buttons: true,
 });
 
 const shownLines = (shown: ApprovalShown): SelectLine[] =>
@@ -79,6 +80,7 @@ export const approvalSpec = (approval: PendingApproval, title: string, lines: re
   escape: escapeOf(approval),
   interrupt: 'cancel-run',
   filter: false,
+  buttons: true,
 });
 
 export const decisionChoices = (flow: ElicitationFlow): readonly { decision: ElicitationDecision; label: string }[] => {
@@ -108,6 +110,7 @@ export const elicitationSpec = (elicitation: PendingElicitation, title: string, 
     escape: choices.findIndex((choice) => choice.decision === 'decline'),
     interrupt: 'cancel-run',
     filter: false,
+    buttons: true,
   };
 };
 

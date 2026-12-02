@@ -22,7 +22,7 @@ export const APPLIES_NEXT_SESSION_TEXT = 'applies from the next session';
 export const SANDBOX_QUESTION = 'Run commands without a sandbox?';
 export const BUBBLEWRAP_UNUSABLE = 'bubblewrap cannot be used here: bwrap is not available at /usr/bin/bwrap; the sandbox launchers looked for are /usr/bin/sandbox-exec (seatbelt) and /usr/bin/bwrap (bubblewrap)';
 export const MXC_UNUSABLE = 'mxc cannot be used here: this build has no Windows sandbox program';
-export const CHAT_FOOTER = 'mode: manual';
+export const CHAT_FOOTER = '◇ manual';
 
 export const GENERAL_ROWS = [
   'Output style  /style ›',
@@ -35,6 +35,7 @@ export const GENERAL_ROWS = [
   'Copy on select',
   'Attach @files when sending',
   'Prompt suggestions',
+  'Sidebar',
   'Start mode, rules and directories  /permissions ›',
   'Automatic compaction',
   'Models ›',
@@ -67,6 +68,7 @@ export const TODAYS_ORDER: readonly string[] = [
   'Copy on select',
   'Attach @files when sending',
   'Prompt suggestions',
+  'Sidebar',
   'Start mode, rules and directories  /permissions',
   'Approvals by folder',
   'VIGIL trace contracts',

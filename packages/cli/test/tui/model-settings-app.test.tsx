@@ -23,7 +23,7 @@ const started = async (options: FakeBackendOptions = {}, size = SIZE): Promise<T
   return startOnTerminal(size, { settingsPlace: { home: place.home, projectDir: place.project }, ...options });
 };
 
-const listRows = (lines: string[]): string[] => lines.filter((line) => /^[│ ]*[› ] +\d+\. /.test(line));
+const listRows = (lines: string[]): string[] => lines.filter((line) => /[│ ]*[› ] +\d+\. /.test(line));
 
 describe('the model settings are reached from /model and /config, never from /models', () => {
   it('/model ends its list with a Model settings row that is not chosen, opens the Models screen, esc comes back to the list and esc again closes it', async () => {
@@ -42,8 +42,8 @@ describe('the model settings are reached from /model and /config, never from /mo
 
   it('/config has a Models entry that opens the Models screen, and esc comes back to the settings', async () => {
     const app = await started();
-    await app.type(`/config${KEYS.enter}`, shows(SETTINGS_TITLE), 'the settings open');
-    const filtered = await app.type('Models', (lines) => lines.some((line) => /^› Models ›\s*$/.test(line)), 'the Models entry is chosen by the search');
+    await app.type(`/config${KEYS.enter}`, shows('Search settings…'), 'the settings open');
+    const filtered = await app.type('Models', (lines) => lines.some((line) => line.includes('› Models ›')), 'the Models entry is chosen by the search');
     expect(filtered.join('\n')).not.toContain('/models');
     await app.type(KEYS.enter, shows('Wait limits'), 'the Models screen opens');
     await app.type(ESC_KEY, (lines) => shows(SETTINGS_TITLE)(lines) && hides('Wait limits')(lines), 'esc comes back to the settings');

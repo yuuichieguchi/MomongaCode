@@ -27,6 +27,7 @@ import type { FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS as PRESS, renderObservable, untilFrame, untilOutput, settleAtOnce } from '../ink-helpers.ts';
 import { frame } from '../tui-harness.tsx';
 import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal } from './screen-fakes.ts';
+import { inputLineOf } from './keys-shown-screen.tsx';
 import type { FakeScreenSize } from './screen-fakes.ts';
 
 const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
@@ -87,7 +88,7 @@ const withFile = async (initial: ReturnType<typeof file> | undefined, options: F
 
 const command = async (app: Awaited<ReturnType<typeof startWith>>['app'], line: string): Promise<void> => {
   app.stdin.write(line);
-  await untilFrame(app, `> ${line}`);
+  await untilFrame(app, line);
   app.stdin.write(PRESS.enter);
 };
 
@@ -176,9 +177,10 @@ describe('a rebound key on the screen', () => {
   it('acts in the editor, the viewer and the footer hint, and the old key does not', async () => {
     const started = await withFile(file(['chat', { 'ctrl+t': 'transcript.detail', 'ctrl+o': null, 'alt+m': 'mode.cycle', 'shift+tab': null }], ['viewer', { q: 'viewer.close', escape: null }]), {}, { columns: 70, rows: 18 });
     const { app, backend, terminal } = started;
+    await untilFrame(app, '◇ manual');
+    await running(started);
     const ready = await untilFrame(app, 'mode: manual (alt+m)');
     expect(ready).not.toContain('shift+tab');
-    await running(started);
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash seq', rawInput: {} }));
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: numbered(30) }));
     const shown = await untilFrame(app, 'out 29');
@@ -186,7 +188,7 @@ describe('a rebound key on the screen', () => {
     expect(shown).not.toContain('ctrl+o');
     app.stdin.write(PRESS.ctrlO);
     app.stdin.write('x');
-    expect(await untilFrame(app, '> x')).not.toContain('to return');
+    expect(await untilFrame(app, (now) => inputLineOf(now, 70, 'fullscreen', false) === 'x')).not.toContain('to return');
     app.stdin.write(PRESS.backspace);
     terminal.emit(text('t', { ctrl: true }));
     const viewer = await untilFrame(app, 'up/down to scroll · q to return');
@@ -204,16 +206,15 @@ describe('a rebound key on the screen', () => {
     const started = await withFile(file(['select', { f3: 'select.decide', enter: null, q: 'select.escape', escape: null }]), { trust: { path: '/work/project', decision: null } });
     const { app, backend, terminal } = started;
     const shown = await untilFrame(app, 'f3 to choose');
-    expect(shown).toContain('up/down to move · f3 to choose · q: No, continue without its project settings');
+    expect(shown).toContain('left/right to move · f3 to choose · q: No, continue without its project settings');
+    expect(shown).toContain('[ Yes, I trust this folder ]');
+    expect(shown).toContain('[ No, continue without its project settings ]');
     app.stdin.write(PRESS.enter);
     app.stdin.write(PRESS.escape);
-    app.stdin.write(PRESS.down);
-    await untilFrame(app, '› 2. No, continue without its project settings');
     expect(backend.calls.filter((name) => name.startsWith('trust:'))).toEqual([]);
-    app.stdin.write(PRESS.up);
-    await untilFrame(app, '› 1. Yes, I trust this folder');
+    app.stdin.write(PRESS.right);
     terminal.emit(named('f3'));
-    await backend.called('trust:trusted');
+    await backend.called('trust:untrusted');
     app.unmount();
   });
 
@@ -228,9 +229,9 @@ describe('a rebound key on the screen', () => {
     });
     const started = await withFile(file(['chat', { 'ctrl+x enter': 'prompt.submit' }]), {}, {}, { timers: recorded });
     const { app, backend } = started;
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write('hello');
-    await untilFrame(app, '> hello');
+    await untilFrame(app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === 'hello');
     const asked = delays.length;
     app.stdin.write('\u0018');
     expect(delays.slice(asked)).toEqual([]);
@@ -242,7 +243,7 @@ describe('a rebound key on the screen', () => {
     app.stdin.write('\u0018');
     app.stdin.write('z');
     app.stdin.write('y');
-    const typed = await untilFrame(app, '> y');
+    const typed = await untilFrame(app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === 'y');
     expect(typed).not.toContain('zy');
     app.unmount();
   });
@@ -250,11 +251,13 @@ describe('a rebound key on the screen', () => {
   it('follows the file when it changes while the screen is open, at the next key press', async () => {
     const started = await withFile(undefined);
     const { app, edit } = started;
+    await untilFrame(app, '◇ manual');
+    await running(started);
     await untilFrame(app, 'mode: manual (shift+tab)');
     edit(JSON.stringify(file(['chat', { 'alt+m': 'mode.cycle', 'shift+tab': null, 'ctrl+c': 'editor.undo' }])));
     app.stdin.write('a');
     const shown = await untilFrame(app, 'mode: manual (alt+m)');
-    expect(shown).toContain('> a');
+    expect(inputLineOf(shown, WIDE_TEST_SCREEN.columns)).toBe('a');
     await untilOutput(app, '1 key binding in ~/.momonga/keybindings.json was ignored; /keybindings shows why');
     app.unmount();
   });
@@ -269,7 +272,7 @@ describe('a rebound key on the screen', () => {
 describe('/keybindings', () => {
   const opened = async (initial?: ReturnType<typeof file>, size: { columns: number; rows: number } = { columns: 150, rows: 40 }) => {
     const started = await withFile(initial, {}, size);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await command(started.app, '/keybindings');
     await untilFrame(started.app, 'Key bindings');
     return started;
@@ -281,15 +284,16 @@ describe('/keybindings', () => {
   };
 
   it('lists every action by context with its keys in force, marks a changed one, and shows why an entry was ignored, at 150 columns as at 100', async () => {
+    const noSidebar = { initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: false }, save: async () => undefined } as const;
     const newlineRowAt = async (columns: number, screen: 'fullscreen' | 'scrollback'): Promise<string> => {
       const host = disk(JSON.stringify(file(['chat', { 'ctrl+s': 'history.search', 'ctrl+c': 'editor.undo' }])));
       const keyBindings = createKeyBindings({ file: FILE, shownFile: SHOWN, files: host.files });
       await keyBindings.load();
-      const app = await startOnModedTerminal({ columns, rows: 40, screen }, {}, { props: { keyBindings } });
-      await app.type('/keybindings', (lines) => lines.some((line) => line.includes('> /keybindings')), 'the command is typed');
+      const app = await startOnModedTerminal({ columns, rows: 40, screen }, {}, { tuiSettings: noSidebar, props: { keyBindings } });
+      await app.type('/keybindings', (lines) => lines.some((line) => line.includes('/keybindings')), 'the command is typed');
       const listed = await app.type(PRESS.enter, (lines) => lines.some((line) => line.includes('type to filter')), 'the list is open');
       app.close();
-      return columnOf(listed.join('\n'), columns, screen).map((row) => row.trimEnd()).find((row) => row.includes('prompt.newline')) ?? '';
+      return columnOf(listed.join('\n'), columns, screen, false).map((row) => row.trimEnd()).find((row) => row.includes('prompt.newline')) ?? '';
     };
     const column = await newlineRowAt(100, 'fullscreen');
     expect(await newlineRowAt(150, 'fullscreen')).toBe(column);
@@ -312,7 +316,7 @@ describe('/keybindings', () => {
   it('opens the key-binding file in $EDITOR from the row Open the file and comes back to the list', async () => {
     const openedFiles: string[] = [];
     const started = await withFile(undefined, {}, { columns: 150, rows: 40 }, { externalEditor: { edit: () => Promise.reject(new Error('not edited')), open: async (file) => { openedFiles.push(file); return { kind: 'opened' }; } } });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await command(started.app, '/keybindings');
     await untilFrame(started.app, 'Key bindings');
     started.app.stdin.write(PRESS.enter);
@@ -460,7 +464,7 @@ describe('/keybindings', () => {
     const keyBindings = createKeyBindings({ file: FILE, shownFile: SHOWN, files: host.files });
     await keyBindings.load();
     const { app, terminal } = await startWith({}, { keyBindings }, { columns: 150, rows: 40 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await command(app, '/keybindings');
     const shown = await untilFrame(app, 'Key bindings');
     expect(shown).toMatch(/~\/\.momonga\/keybindings\.json was ignored: not valid JSON/);

@@ -12,7 +12,7 @@ import { KEYS } from '../ink-helpers.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
-const READER: TuiSettingsPort = { initial: { theme: 'auto', notify: 'off', screenReader: true, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true }, save: async () => undefined };
+const READER: TuiSettingsPort = { initial: { theme: 'auto', notify: 'off', screenReader: true, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true }, save: async () => undefined };
 const SCREEN = { columns: 80, rows: 30, screen: 'fullscreen' } as const;
 const PROMPT = 'go';
 
@@ -90,8 +90,8 @@ describe('the wait lines of the screen-reader display after a restore (S10)', ()
     const attached = Promise.withResolvers<void>();
     const fresh = await startStillStarting({ conversations: [conversation] }, { move: freshMove.port, tuiSettings: scrollbackReader, adoption: { record: recordOf(snapshot), attached: () => attached.resolve() } }, { ...SCREEN, screen: 'scrollback' });
     await attached.promise;
-    await untilFrame(fresh.app, '>');
-    await type(fresh.app, 'second', '> second');
+    await untilFrame(fresh.app, 'Ask anything');
+    await type(fresh.app, 'second', 'second');
     const beforeSubmit = fresh.app.frames.length;
     fresh.app.stdin.write(KEYS.enter);
     await vi.waitFor(() => expect(fresh.backend.followed).toHaveLength(2));

@@ -32,7 +32,12 @@ const themeSetting: LiveSetting = {
 
 const promptSuggestionsSetting: LiveSetting = { name: 'prompt-suggestions', store: suggestionsRow.store };
 
-export const liveSettings = (): readonly LiveSetting[] => [notifyRow, ...a11yRows, suggestionsRow, themeSetting, promptSuggestionsSetting];
+const sidebarSetting: LiveSetting = {
+  name: 'sidebar',
+  store: (context, value, signal) => context.display.storeTui('sidebar', value === switchWordOf(true), signal),
+};
+
+export const liveSettings = (): readonly LiveSetting[] => [notifyRow, ...a11yRows, suggestionsRow, themeSetting, promptSuggestionsSetting, sidebarSetting];
 
 export const configCommand: SlashCommand = {
   name: 'config',

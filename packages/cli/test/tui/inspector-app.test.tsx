@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { emptyInspectorSnapshot } from '@momonga/protocol';
 import type { InspectorSnapshot, MemoryView } from '@momonga/protocol';
-import { KEYS, untilFrame } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from '../ink-helpers.ts';
 import { start, type } from '../tui-harness.tsx';
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const WIDE = { columns: 120, rows: 45 };
 const NARROW = { columns: 50, rows: 18 };
-const READY = 'mode: manual (shift+tab)';
+const READY = '◇ manual';
 const CLOSED = (text: string): boolean => !text.includes('AGENT INSPECTOR') && text.includes(READY);
 
 const memView = (fields: Partial<MemoryView> & { id: string; text: string }): MemoryView => ({
@@ -263,10 +265,10 @@ describe('Agent Inspector TUI', () => {
     }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect', '> /inspect');
+    await type(started.app, '/inspect', '/inspect');
     started.app.stdin.write(KEYS.enter);
     const overview = await untilFrame(started.app, 'MOMONGACODE / AGENT INSPECTOR');
-    expect(overview).toContain('> esc to return');
+    expect(overview).toContain('esc to return');
     expect(overview).toContain('anthropic/claude-sonnet-4-6');
     expect(overview).toContain('42,800 / 128,000 tokens');
     expect(overview).toContain('$0.082');
@@ -322,7 +324,7 @@ describe('Agent Inspector TUI', () => {
 
     started.app.stdin.write(KEYS.ctrlX);
     started.app.stdin.write('i');
-    const narrowFrame = await untilFrame(started.app, 'AGENT INSPECTOR');
+    const narrowFrame = await untilFrame(started.app, 'esc to return');
     for (const line of narrowFrame.split('\n')) {
       expect(line.length).toBeLessThanOrEqual(52);
     }
@@ -338,7 +340,7 @@ describe('Agent Inspector TUI', () => {
     }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect memory', '> /inspect memory');
+    await type(started.app, '/inspect memory', '/inspect memory');
     started.app.stdin.write(KEYS.enter);
     await untilFrame(started.app, 'JWT middleware lives in src/auth.ts');
 
@@ -370,7 +372,7 @@ describe('Agent Inspector TUI', () => {
     }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect memory', '> /inspect memory');
+    await type(started.app, '/inspect memory', '/inspect memory');
     started.app.stdin.write(KEYS.enter);
     await untilFrame(started.app, 'JWT middleware lives in src/auth.ts');
 
@@ -391,7 +393,7 @@ describe('Agent Inspector TUI', () => {
     const started = await start({ inspectorSnapshot: richSnapshot() }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect', '> /inspect');
+    await type(started.app, '/inspect', '/inspect');
     started.app.stdin.write(KEYS.enter);
     const initial = await untilFrame(started.app, '[1:Overview]');
     expect(initial).toContain('[left/right] Switch tab');
@@ -444,7 +446,7 @@ describe('Agent Inspector TUI', () => {
     const started = await start({ inspectorSnapshot: withZeroRow }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect context', '> /inspect context');
+    await type(started.app, '/inspect context', '/inspect context');
     started.app.stdin.write(KEYS.enter);
     const breakdown = await untilFrame(started.app, 'Tool Results');
     // 24,000 / 128,000 = 18.8%, Free space = 85,200 (66.6%); zero-token row hidden.
@@ -494,7 +496,7 @@ describe('Agent Inspector TUI', () => {
     const started = await start({ inspectorSnapshot: twoRequests }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect usage', '> /inspect usage');
+    await type(started.app, '/inspect usage', '/inspect usage');
     started.app.stdin.write(KEYS.enter);
     await untilFrame(started.app, '[4:Usage]');
     started.app.stdin.write(KEYS.down);
@@ -515,14 +517,14 @@ describe('Agent Inspector TUI', () => {
     const started = await start({ inspectorSnapshot: richSnapshot() }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, 'draft text', '> draft text');
+    await type(started.app, 'draft text', 'draft text');
     started.app.stdin.write(KEYS.ctrlX);
     started.app.stdin.write('i');
     const openFrame = await untilFrame(started.app, 'MOMONGACODE / AGENT INSPECTOR');
-    expect(openFrame).toContain('> draft text');
+    expect(openFrame).toContain('draft text');
 
     started.app.stdin.write(KEYS.escape);
-    await untilFrame(started.app, (frame) => !frame.includes('AGENT INSPECTOR') && frame.includes('> draft text'));
+    await untilFrame(started.app, (frame) => !frame.includes('AGENT INSPECTOR') && frame.includes('draft text'));
   });
 
   it('shows prompt-cache prefix diffs under Usage > cache and wire boundaries in Detail View', async () => {
@@ -585,7 +587,7 @@ describe('Agent Inspector TUI', () => {
     const started = await start({ inspectorSnapshot: withDiffs }, {}, WIDE);
     await untilFrame(started.app, READY);
 
-    await type(started.app, '/inspect usage', '> /inspect usage');
+    await type(started.app, '/inspect usage', '/inspect usage');
     started.app.stdin.write(KEYS.enter);
     await untilFrame(started.app, '[tokens]');
     started.app.stdin.write(KEYS.down);

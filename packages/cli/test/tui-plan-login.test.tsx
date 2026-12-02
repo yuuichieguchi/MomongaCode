@@ -9,7 +9,7 @@ import { frame, runStarted } from './tui-harness.tsx';
 import { authLogout } from '../src/commands/auth.ts';
 import { account, AUTHORIZATION_URL, CHATGPT, choose, eventually, fakePlanBackend, LISTENER_PORT, PLAN_TEST_TIMEOUT_MS, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
-import { WIDE_TEST_SCREEN, columnText, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnOf, columnText, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
@@ -20,7 +20,7 @@ const PASTE_LABEL = 'On a remote machine? Paste the redirect URL here';
 const flat = (shown: string): string => flatColumnText(shown, WIDE_TEST_SCREEN.columns);
 
 const ready = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
 };
 
 const routesOf = (backend: FakePlanBackend): string[] => backend.planCalls.map((call) => call.route);
@@ -257,7 +257,12 @@ describe('an account that becomes the one in use', () => {
 
   const STARTUP = { version: '1.2.3', home: '/Users/ada' };
 
-  const figureModel = (shown: string): string => /model: (\S+)/.exec(shown.split('\n').filter((line) => line.includes('model: ')).at(-1) ?? '')?.[1] ?? '';
+  const figureModel = (shown: string): string => {
+    const banner = /model: (\S+)/.exec(shown.split('\n').filter((line) => line.includes('model: ')).at(-1) ?? '')?.[1];
+    if (banner !== undefined) return banner;
+    const info = columnOf(shown, WIDE_TEST_SCREEN.columns).find((line) => line.includes('◇ ') && line.includes('↑'));
+    return /\s(\S+)\s+(?:\([^)]+\)\s+)?↑/.exec(info ?? '')?.[1] ?? '';
+  };
 
   it('an active account that serves no configured model, chosen from /login, opens its model list, and Enter on a model moves the session, and the start figure to it', async () => {
     const { app, backend } = await startPlan({ accounts: [account({ pinnedBy: [] })], catalogs: { chatgpt: GPT } }, { startup: STARTUP });
@@ -268,9 +273,9 @@ describe('an account that becomes the one in use', () => {
     await untilFrame(app, 'Choose a model of chatgpt');
     await choose(app, 'gpt-5.1');
     await untilOutput(app, 'ChatGPT account in use: chatgpt');
-    await untilOutput(app, 'model: chatgpt/gpt-5.1');
+    await untilOutput(app, 'model: gpt-5.1');
     expect(bodyOf(backend, 'accounts/chatgpt/targets')).toEqual({ profile: 'chatgpt', slug: 'gpt-5.1' });
-    const after = await untilFrame(app, (shown) => figureModel(shown) === 'chatgpt/gpt-5.1');
+    const after = await untilFrame(app, (shown) => figureModel(shown) === 'gpt-5.1');
     expect(after).not.toContain('still runs on');
     expect(app.frames.join('\n')).not.toContain('ChatGPT: using');
     app.unmount();

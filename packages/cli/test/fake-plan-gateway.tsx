@@ -245,7 +245,11 @@ export const startPlan = async (options: FakePlanOptions = {}, extra: Pick<AppPr
   return { backend, app, outcomes, terminal };
 };
 
-const numberedRowOf = (frame: string, label: string): string | undefined => frame.split('\n').find((candidate) => /^[\s│]*\W?\s*\d+\. /.test(candidate) && candidate.includes(label));
+const numberedRowOf = (frame: string, label: string): string | undefined =>
+  frame.split('\n').find((candidate) => {
+    const main = candidate.length >= 30 && candidate[29] === '│' ? candidate.slice(30) : candidate;
+    return /^[\s│]*\W?\s*\d+\. /.test(main) && main.includes(label);
+  });
 
 export const rowNumberOf = (frame: string, label: string): number => {
   const line = numberedRowOf(frame, label);
@@ -272,7 +276,10 @@ export const eventually = (holds: () => boolean, what: string): Promise<void> =>
 
 export const TYPED_AFTER = 'typed-after';
 
-export const promptDrawn = (frame: string, columns: number = WIDE_TEST_SCREEN.columns): boolean => frame.includes('mode: ') && columnOf(frame, columns).some((row) => /^│ >( |$)/.test(row));
+export const promptDrawn = (frame: string, columns: number = WIDE_TEST_SCREEN.columns): boolean => {
+  const rows = columnOf(frame, columns);
+  return rows.some((row) => row.startsWith('╭') || row.startsWith('▄')) && rows.some((row) => row.startsWith('╰') || row.startsWith('▀')) && rows.some((row) => row.includes('▭ '));
+};
 
 export const untilPromptDrawn = (app: Instance): Promise<string> => untilFrame(app, promptDrawn);
 

@@ -40,7 +40,7 @@ const startWith = async (given: { settings?: Partial<ResolvedTuiSettings>; asked
   const terminal = fakeScreenTerminal(given.screen ?? { screen: 'scrollback', columns: 80, rows: 30 });
   const saved: Saved[] = [];
   const tuiSettings: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given.settings },
+    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given.settings },
     save: async (name, value, signal) => {
       saved.push({ name, value });
       if (place !== undefined) await writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal });
@@ -62,7 +62,7 @@ type Started = Awaited<ReturnType<typeof startWith>>;
 
 const command = async ({ app }: Started, line: string): Promise<void> => {
   app.stdin.write(line);
-  await untilFrame(app, `> ${line}`);
+  await untilFrame(app, line);
   app.stdin.write(KEYS.enter);
 };
 
@@ -211,8 +211,8 @@ describe('the screen-reader display', () => {
     expect(idle).not.toContain('new line');
     expect(BOX.test(idle)).toBe(false);
     started.app.stdin.write('abc');
-    const typed = (await untilFrame(started.app, '> abc')).split('\n').map((line) => line.trimEnd());
-    expect(typed).toContain('> abc');
+    const typed = (await untilFrame(started.app, (shown) => shown.split('\n').some((line) => line.trimEnd() === 'abc'))).split('\n').map((line) => line.trimEnd());
+    expect(typed).toContain('abc');
     for (let erased = 0; erased < 3; erased += 1) started.app.stdin.write(KEYS.backspace);
     started.app.stdin.write(KEYS.shiftTab);
     await untilOutput(started.app, /mode: (?!manual)\w+ · tokens: 0 · context:/);
@@ -259,7 +259,7 @@ describe('the screen-reader display', () => {
 describe('reduced motion on the screen', () => {
   const waitingRow = async (given: Parameters<typeof startWith>[0]) => {
     const started = await startWith(given);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await running(started);
     started.backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd' }));
     return started;
@@ -298,7 +298,7 @@ describe('the two switches from inside the TUI', () => {
 
   it('Reduced motion on the settings screen stores the value and applies it at once', async () => {
     const started = await startWith({ place: freshPlace() });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await openScreen(started);
     started.app.stdin.write(KEYS.down.repeat(4));
     await untilFrame(started.app, (shown) => isSelected('Reduced motion')(shown));
@@ -306,7 +306,7 @@ describe('the two switches from inside the TUI', () => {
     await untilFrame(started.app, (shown) => rowValueOf(shown, 'Reduced motion') === 'on');
     expect(started.saved).toEqual([{ name: 'reducedMotion', value: true }]);
     started.app.stdin.write(KEYS.escape);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.app.lastFrame()).not.toContain('reduced-motion: on');
     await running(started);
     started.backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd' }));
@@ -316,7 +316,7 @@ describe('the two switches from inside the TUI', () => {
 
   it('Screen-reader display on the settings screen stores the value, leaves the full screen and draws the plain display at once', async () => {
     const started = await startWith({ place: freshPlace(), screen: { screen: 'fullscreen', columns: 80, rows: 30 } });
-    await untilFrame(started.app, 'mode: manual (shift+tab)');
+    await untilFrame(started.app, '◇ manual');
     await openScreen(started);
     started.app.stdin.write(KEYS.down.repeat(3));
     await untilFrame(started.app, (shown) => isSelected('Screen-reader display')(shown));
@@ -335,13 +335,13 @@ describe('the two switches from inside the TUI', () => {
     await untilFrame(started.app, (shown) => isSelected('Screen-reader display')(shown));
     expect(started.saved).toEqual([{ name: 'screenReader', value: true }, { name: 'screenReader', value: false }]);
     started.app.stdin.write(KEYS.escape);
-    await untilFrame(started.app, 'mode: manual (shift+tab)');
+    await untilFrame(started.app, '◇ manual');
     started.app.unmount();
   });
 
   it('/config with a switch name and a value after it opens the settings screen and stores nothing', async () => {
     const started = await startWith({ place: freshPlace() });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await command(started, '/config screen-reader on');
     await untilFrame(started.app, (shown) => shown.includes('Search settings…'));
     expect(started.saved).toEqual([]);

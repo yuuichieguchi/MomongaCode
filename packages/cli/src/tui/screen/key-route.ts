@@ -1,7 +1,7 @@
 import type { KeyContext } from '../keys/table.ts';
 import type { Overlay } from '../picker.tsx';
 
-export type KeyRoute = 'trust' | 'tool-view' | 'overlay' | 'settings' | 'inspector' | 'welcome' | 'prompt' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
+export type KeyRoute = 'trust' | 'tool-view' | 'overlay' | 'settings' | 'inspector' | 'welcome' | 'prompt' | 'sidebar' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
 
 export type KeyRouteFacts = {
   readonly trust: boolean;
@@ -12,6 +12,7 @@ export type KeyRouteFacts = {
   readonly welcome: boolean;
   readonly prompt: 'decision' | 'fields' | undefined;
   readonly detail: boolean;
+  readonly sidebarFocused?: boolean;
   readonly shellDraft: boolean;
   readonly menuOpen: boolean;
   readonly suggestionShown: boolean;
@@ -27,6 +28,7 @@ export const keyRouteOf = (facts: KeyRouteFacts): KeyRoute => {
   if (facts.inspector) return 'inspector';
   if (facts.welcome) return 'welcome';
   if (facts.prompt !== undefined) return 'prompt';
+  if (facts.sidebarFocused) return 'sidebar';
   if (facts.agentsChosen) return 'agents';
   if (facts.shellDraft) return 'shell';
   if (facts.menuOpen) return 'menu';
@@ -63,6 +65,8 @@ export const chordContextsOf = (facts: KeyRouteFacts): readonly KeyContext[] => 
       return NO_CONTEXT;
     case 'prompt':
       return facts.prompt === 'fields' ? LINE_ENTRY : listContexts(facts);
+    case 'sidebar':
+      return draftContexts(facts, ['sidebar']);
     case 'agents':
       return draftContexts(facts, ['agents']);
     case 'shell':

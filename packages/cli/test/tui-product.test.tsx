@@ -28,7 +28,7 @@ const pasted = (text: string): string => `\u001b[200~${text}\u001b[201~`;
 describe('elicitation in the TUI', () => {
   it('names the server, validates each field and sends the accepted content to the elicitation', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask the calculator');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in1', 'c1', [FORM]));
@@ -48,7 +48,7 @@ describe('elicitation in the TUI', () => {
     app.stdin.write('36');
     await untilFrame(app, '> 36');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, '1. Submit');
+    await untilFrame(app, 'Submit');
     app.stdin.write('1');
     await backend.called('elicit:in1');
     expect(backend.elicitationAnswers).toEqual([{ inputId: 'in1', responses: { profile: { action: 'accept', content: { name: 'Ada', age: 36 } } } }]);
@@ -57,13 +57,13 @@ describe('elicitation in the TUI', () => {
 
   it('lets an optional field be skipped and a person decline instead of answering', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in1', 'c1', [FORM]));
     await untilFrame(app, 'MCP server calc asks for input');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, '2. Decline');
+    await untilFrame(app, 'Decline');
     app.stdin.write('2');
     await backend.called('elicit:in1');
     expect(backend.elicitationAnswers[0]?.responses).toEqual({ profile: { action: 'decline' } });
@@ -72,7 +72,7 @@ describe('elicitation in the TUI', () => {
 
   it('shows the whole url of a url request and opens it only after the person consents', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in2', 'c1', [URL_REQUEST]));
@@ -89,7 +89,7 @@ describe('elicitation in the TUI', () => {
 
   it('answers the URL elicitation and reports a failed browser launch as a notice', { timeout: 3 * FRAME_BOUND_MS }, async () => {
     const { backend, app } = await start({ openUrlFailure: new Error('no browser') });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in2', 'c1', [URL_REQUEST]));
@@ -108,7 +108,7 @@ describe('elicitation in the TUI', () => {
 
   it('the URL elicitation hears of a failed launch until the next key press, and not after it', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in2', 'c1', [URL_REQUEST]));
@@ -128,7 +128,7 @@ describe('elicitation in the TUI', () => {
 
   it('clears the prompt when the runtime reports the elicitation resolved', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'ask');
     backend.emit(toolCall('c1'));
     backend.emit(requestInput('in1', 'c1', [URL_REQUEST]));
@@ -143,7 +143,7 @@ describe('elicitation in the TUI', () => {
 describe('MCP authorization in the TUI', () => {
   it('tells the person which command authorizes the server', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'use remote');
     backend.emit(frame({ type: 'mcp.authorization.required', callId: 'c1', server: 'remote' }));
     await untilOutput(app, 'MCP server remote needs authorization; run: momonga mcp login remote');
@@ -154,13 +154,13 @@ describe('MCP authorization in the TUI', () => {
 describe('skills in the TUI', () => {
   it('completes a skill name with tab and starts the run with the skill field', async () => {
     const { backend, app } = await start({ skills: [PDF] });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/pd', '> /pd');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/pd', '/pd');
     await untilFrame(app, '› /pdf <task>  Extract PDF text');
     app.stdin.write('\t');
-    await untilFrame(app, '> /pdf');
+    await untilFrame(app, '/pdf');
     app.stdin.write('summarize report.pdf');
-    await untilFrame(app, '> /pdf summarize report.pdf');
+    await untilFrame(app, '/pdf summarize report.pdf');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, '> summarize report.pdf');
     expect(backend.started).toEqual([{ text: 'summarize report.pdf', options: { skill: 'pdf' } }]);
@@ -170,7 +170,7 @@ describe('skills in the TUI', () => {
   it('reports the warnings of the skill scan and lists the skill in /help', async () => {
     const { app } = await start({ skills: [PDF], skillWarnings: ['Project skills were skipped because the folder is not trusted'] }, { startup: { version: '1.0.0', home: '/home/none' } });
     await untilOutput(app, 'Project skills were skipped because the folder is not trusted');
-    await type(app, '/help', '> /help');
+    await type(app, '/help', '/help');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, '/pdf <task>  Extract PDF text');
     app.unmount();
@@ -183,7 +183,7 @@ describe('images in the TUI', () => {
     await untilFrame(app, 'image input: paste a file path');
     app.stdin.write(pasted('/tmp/shot.png'));
     await untilFrame(app, 'attached shot.png (image/png, 9 bytes)');
-    await type(app, 'what is this', '> what is this');
+    await type(app, 'what is this', 'what is this');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, '> what is this');
     await backend.called('openSession');
@@ -193,12 +193,12 @@ describe('images in the TUI', () => {
 
   it('inserts a pasted path as text when the model does not declare image input', async () => {
     const { backend, app } = await start({ imageInput: false, images: { '/tmp/shot.png': PNG } });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'first');
     backend.emit(frame({ type: 'usage.updated', inputTokens: 1, outputTokens: 1, totalTokens: 2 }));
     await untilFrame(app, 'tokens: 2');
     app.stdin.write(pasted('/tmp/shot.png'));
-    await untilFrame(app, '> /tmp/shot.png');
+    await untilFrame(app, '/tmp/shot.png');
     expect(backend.started).toEqual([{ text: 'first' }]);
     app.unmount();
   });
@@ -218,7 +218,7 @@ describe('images in the TUI', () => {
 describe('approval diff size', () => {
   it('clips the diff to the rows the terminal leaves after the prompt chrome', async () => {
     const { backend, app } = await start({}, {}, { rows: 20 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'write a file');
     const content = Array.from({ length: 30 }, (_, index) => `line ${index}`).join('\n');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Write', kind: 'edit', title: 'Write /work/a.txt', rawInput: { file_path: '/work/a.txt', content } }));

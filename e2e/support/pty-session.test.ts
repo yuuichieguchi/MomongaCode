@@ -132,4 +132,42 @@ describe('the pty session of the e2e tests', () => {
     expect(frame.region('input')).toEqual(['>', 'mode: manual (shift+tab)']);
     expect(frame.region('footer')).toEqual([FOOTER]);
   });
+
+  it('extracts regions when a 30-column sidebar, centered outlined card, and padded footer are shown', async () => {
+    const cols = 100;
+    const rows = 8;
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const closed = new Promise<PtyExit>(() => undefined);
+    const terminal = createTerminalScreen({ columns: cols, rows });
+    disposals.push(() => terminal.dispose());
+    const session = attachPtySession({ input, output, closed, terminal });
+    const side = (label: string) => `${label.padEnd(29)}│`;
+    const mainCard = (line: string) => `   │ ${line.padEnd(60)} │`;
+    const frame = [
+      `${side('  MomongaCode')}   Commands`,
+      `${side('  +  New conversation')}   ╭${'─'.repeat(62)}╮`,
+      `${side('  ↺  Resume')}${mainCard('Ask anything')}`,
+      `${side('  ≡  Commands')}${mainCard('')}`,
+      `${side('  ◇  Settings')}${mainCard('+  ◇ manual')}`,
+      `${side('')}   ╰${'─'.repeat(62)}╯`,
+      `${side('  scripted-model')}  ${FOOTER}`,
+      `${side('')}`,
+    ].join('\r\n');
+    output.write(HOME_AND_CLEAR + frame);
+    const parsed = await session.waitFor({ shows: '◇ manual', in: 'input' });
+    expect(parsed.region('transcript')).toEqual(['Commands']);
+    expect(parsed.region('input')).toEqual(['Ask anything', '', '+  ◇ manual']);
+    expect(parsed.region('footer')).toEqual([FOOTER]);
+  });
+
+  it('extracts input and footer when a mode toast replaces tokens below the card', async () => {
+    const { session, draw } = harness();
+    const toast = 'acceptEdits: accepts file edits';
+    draw(HOME_AND_CLEAR + ['header', `╭${'─'.repeat(COLUMNS - 2)}╮`, `│ ${'Ask anything'.padEnd(COLUMNS - 4)} │`, `│ ${'+  ◇ acceptEdits'.padEnd(COLUMNS - 4)} │`, `╰${'─'.repeat(COLUMNS - 2)}╯`, `  ${toast}`].join('\r\n'));
+    const parsed = await session.waitFor({ shows: '◇ acceptEdits', in: 'input' });
+    expect(parsed.region('transcript')).toEqual(['header']);
+    expect(parsed.region('input')).toEqual(['Ask anything', '+  ◇ acceptEdits']);
+    expect(parsed.region('footer')).toEqual([toast]);
+  });
 });

@@ -87,7 +87,7 @@ const approvalNotificationOf = (home: E2eHome): string => `${OSC9}Permission req
 const startSession = async (home: E2eHome, env: Readonly<Record<string, string>>): Promise<PtySession> => {
   const pty = await spawnPty(home, [], env, { fakes: true });
   await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+  await pty.waitFor({ shows: '◇ manual', in: 'input' });
   return pty;
 };
 

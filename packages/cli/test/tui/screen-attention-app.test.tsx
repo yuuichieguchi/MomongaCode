@@ -48,7 +48,7 @@ const SCREEN_REACHED_BOUND_MS = 3000;
 const storedSettings = (initial: Partial<ResolvedTuiSettings> = {}, place?: Place) => {
   const saved: { name: string; value: string | boolean; aborted: boolean }[] = [];
   const port: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...initial },
+    initial: { theme: 'auto', notify: 'auto', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...initial },
     save: async (name, value, signal) => {
       saved.push({ name, value, aborted: signal.aborted });
       if (place !== undefined) await writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal });
@@ -121,7 +121,7 @@ const notifyThroughTheScreen = async (started: Started, to: 'auto' | 'bell' | 'o
   started.app.stdin.write(forward === 2 ? KEYS.left : KEYS.right);
   await untilFrame(started.app, (frame) => rowValueOf(frame, NOTIFY_ROW) === to);
   started.app.stdin.write(KEYS.escape);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
 };
 
 const untilTitle = async (started: Started, title: string, what: string): Promise<void> => {
@@ -135,7 +135,7 @@ const afterTheDelay = async (started: Started, signals: number): Promise<void> =
   await until(() => signalCount(started) >= signals, `${signals} signal(s) after the delay`);
 };
 
-const FOOTER_SHOWN = /^tokens: \d+ · context: /m;
+const FOOTER_SHOWN = /tokens: \d+ · context: /;
 
 const nothingAfterTheDelay = async (started: Started): Promise<void> => {
   started.manual.advance(100);
@@ -147,13 +147,13 @@ const nothingAfterTheDelay = async (started: Started): Promise<void> => {
 
 const ready = async (options: FakeBackendOptions = {}, initial: Partial<ResolvedTuiSettings> = {}, given: StartGiven = {}) => {
   const started = await start(options, initial, given);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   return started;
 };
 
 const submit = async (started: Awaited<ReturnType<typeof start>>, text: string): Promise<void> => {
   started.app.stdin.write(text);
-  await untilFrame(started.app, `> ${text}`);
+  await untilFrame(started.app, text);
   started.app.stdin.write(KEYS.enter);
 };
 
@@ -174,10 +174,10 @@ describe('the terminal title names the state of the session', () => {
     const started = await ready();
     expect(started.terminal.titles).toEqual([PLAIN]);
     started.app.stdin.write('abc');
-    await untilFrame(started.app, '> abc');
+    await untilFrame(started.app, 'abc');
     started.terminal.resize(100, 31);
     started.manual.advance(3000);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.titles).toEqual([PLAIN]);
     started.app.unmount();
   });
@@ -223,7 +223,7 @@ describe('the terminal title names the state of the session', () => {
 
   it.each([{ setting: 'reducedMotion' }, { setting: 'screenReader' }] as const)('with $setting shows the static mark while working and a steady action title while a prompt is shown', async ({ setting }) => {
     const started = await start({}, { [setting]: true }, { scrollback: true });
-    await untilOutput(started.app, 'mode: manual');
+    await untilOutput(started.app, setting === 'screenReader' ? 'mode: manual' : '◇ manual');
     await submit(started, 'go');
     await until(() => started.backend.started.length === 1, 'the run is started');
     await untilTitle(started, STILL, 'the static mark');
@@ -245,7 +245,7 @@ describe('the terminal title names the state of the session', () => {
     await untilTitle(started, PLAIN, 'the plain title after the failure');
     started.terminal.emit(keyX);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.titles).toEqual([PLAIN, WORKING, PLAIN]);
     started.app.unmount();
   });
@@ -392,11 +392,11 @@ describe('the notification setting in the running screen', () => {
     started.terminal.emit(focus('out'));
     await finishDone(started);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([]);
     started.manual.advance(99);
     started.terminal.resize(100, 30);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([]);
     started.manual.advance(1);
     await until(() => started.terminal.notifications.length === 1, 'the notification');
@@ -466,13 +466,13 @@ describe('the notification setting in the running screen', () => {
     await untilTitle(started, WORKING, 'the spinner again');
     started.manual.advance(99);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([]);
     started.manual.advance(1);
     await until(() => started.terminal.notifications.length === 1, 'the approval notification');
     started.manual.advance(1000);
     started.terminal.resize(100, 30);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([{ text: NOTICE('Permission requested: Bash c1'), tmux: false }]);
     expect(started.terminal.bells).toEqual([]);
     started.app.unmount();
@@ -485,13 +485,13 @@ describe('the notification setting in the running screen', () => {
     await run(started, 'again');
     started.manual.advance(99);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([]);
     started.manual.advance(1);
     await until(() => started.terminal.notifications.length === 1, 'the run-end notification');
     started.manual.advance(1000);
     started.terminal.resize(100, 30);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([{ text: NOTICE('Run complete in 0s'), tmux: false }]);
     expect(started.terminal.bells).toEqual([]);
     started.app.unmount();
@@ -505,13 +505,13 @@ describe('the notification setting in the running screen', () => {
     started.terminal.emit(focus('in'));
     started.manual.advance(49);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([]);
     started.manual.advance(1);
     await until(() => started.terminal.notifications.length === 1, 'the run-end notification');
     started.manual.advance(1000);
     started.terminal.resize(100, 30);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([{ text: NOTICE('Run complete in 0s'), tmux: false }]);
     started.app.unmount();
   });
@@ -525,7 +525,7 @@ describe('the notification setting in the running screen', () => {
     await afterTheDelay(started, 1);
     started.manual.advance(1000);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.notifications).toEqual([{ text: NOTICE('Run complete in 0s'), tmux: false }]);
     expect(started.terminal.bells).toEqual([]);
     started.app.unmount();
@@ -582,7 +582,7 @@ describe('the notification setting in the running screen', () => {
     waits.endEveryHeldWait();
     started.manual.advance(5000);
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.bells).toEqual([]);
     expect(started.terminal.notifications).toEqual([]);
     started.app.unmount();
@@ -711,7 +711,7 @@ describe('the notification setting in the running screen', () => {
     await nothingAfterTheDelay(started);
     started.manual.advance(5000);
     started.terminal.resize(100, 30);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.terminal.titles.at(-1)).toBe(PLAIN);
     expect(started.terminal.notifications).toEqual([{ text: NOTICE('Run complete in 0s'), tmux: false }]);
     expect(started.terminal.bells).toEqual([]);
@@ -844,7 +844,7 @@ describe('the notification setting in the running screen', () => {
   it('auto keeps focus reporting the terminal was adopted with', async () => {
     const started = await ready({}, { notify: 'auto' }, { before: (_backend, terminal) => terminal.enable('focus') });
     started.terminal.resize(100, 31);
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     expect(started.disabled).not.toContain('focus');
     expect(started.terminal.state().enabled).toContain('focus');
     started.app.unmount();
@@ -935,11 +935,11 @@ const onLayer = async (notify: ResolvedTuiSettings['notify'] | undefined, attent
   });
   const written = (): string => control.join('');
   const waitFor = (met: () => boolean, what: string): Promise<void> => pollUntil(met, { description: what, boundMs: LAYER_BOUND_MS });
-  await waitFor(() => stdout.written.join('').includes('mode: manual'), 'the app is ready');
+  await waitFor(() => stdout.written.join('').includes('◇ manual'), 'the app is ready');
   const feed = (text: string): void => void terminalInput.emit('data', Buffer.from(text, 'utf8'));
   const runToDone = async (): Promise<void> => {
     feed('go');
-    await waitFor(() => stdout.written.join('').includes('> go'), 'the prompt is typed');
+    await waitFor(() => stdout.written.join('').includes('│ go'), 'the prompt is typed');
     feed('\r');
     await waitFor(() => backend.started.length === 1, 'the run is started');
     await waitFor(() => written().includes(LAYER_WORKING), 'the title shows the first spinner frame');
@@ -989,7 +989,7 @@ describe('the signal in the bytes the terminal layer writes', () => {
     const t = await onLayer('auto', OSC9_TERMINAL);
     t.feed(FOCUS_OUT);
     t.feed('go');
-    await t.typed('> go');
+    await t.typed('│ go');
     t.feed('\r');
     await t.waitFor(() => t.written().includes(LAYER_WORKING), 'the title shows the first spinner frame');
     t.backend.emit(frame({ type: 'tool.call', callId: 'e1', providerCallId: 'e1', name: 'Edit', kind: 'edit', title: 'Edit src/app.ts', rawInput: { file_path: 'src/app.ts' } }));
@@ -1021,7 +1021,7 @@ describe('the signal in the bytes the terminal layer writes', () => {
     await t.runToDone();
     t.pastTheDelay();
     t.feed('x');
-    await t.typed('> x');
+    await t.typed('│ x ');
     expect(t.written()).not.toContain(FOCUS_ON);
     expect(t.written()).not.toContain(BEL);
     expect(t.written()).not.toContain(FOCUS_OFF);
@@ -1034,7 +1034,7 @@ describe('the signal in the bytes the terminal layer writes', () => {
     t.feed(FOCUS_OUT);
     t.pastTheDelay();
     t.feed('x');
-    await t.typed('> x');
+    await t.typed('│ x ');
     expect(t.written()).not.toContain(`${ESC}]9;`);
     expect(count(t.written(), BEL)).toBe(0);
   });

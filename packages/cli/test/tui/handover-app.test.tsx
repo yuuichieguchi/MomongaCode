@@ -10,9 +10,10 @@ import { runView } from '../fake-backend.ts';
 import type { FakeBackendOptions, FakeConversation } from '../fake-backend.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { frame, runStarted, start, startStillStarting, type } from '../tui-harness.tsx';
+import { columnText } from './screen-fakes.ts';
 import { SCRIPTED_MODEL, waitFor, afterMicrotasks } from '@momonga/testkit';
 
-const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*steer after)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*steer after)[\s\S]*◇ \w+/;
 
 const read = (shown: string): boolean => IDLE.test(shown) && shown.includes('All green.');
 const SESSION_ID = 'aaaaaaaa11111111';
@@ -110,7 +111,7 @@ const adopt = async (options: FakeBackendOptions, record: TuiRecord, extra: Extr
 describe('the prompt on the screen comes from its event (16.2, red test 5)', () => {
   it('appears once when the event arrives', async () => {
     const { backend, app } = await open({});
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'list the files');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Two files.' }));
     const shown = await untilFrame(app, 'Two files.');
@@ -123,7 +124,7 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
   it('is not quiet before a session is open, and is quiet when idle and while a run streams', async () => {
     const { backend, app, move } = await openStillStarting({});
     expect(move.surface().session()).toBeUndefined();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(move.surface().session()).toBe('session-1');
     expect(move.surface().quiet('live')).toBe(true);
     await runStarted(backend, app, 'go');
@@ -135,7 +136,7 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
 
   it('is not quiet with an approval open, and the check is made again when it closes', async () => {
     const { backend, app, move } = await open({});
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: {} }));
     backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'commands require approval', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }], shown: { title: 'approval', input: {} } }));
@@ -151,7 +152,7 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
 
   it('is quiet with an approval open once its own generation is gone, since the approval waits in the store for the next process', async () => {
     const { backend, app, move } = await open({});
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: {} }));
     backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'commands require approval', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }], shown: { title: 'approval', input: {} } }));
@@ -163,7 +164,7 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
 
   it('is not quiet with an elicitation open, even when its generation is gone', async () => {
     const { backend, app, move } = await open({});
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'mcp__remote__ask', kind: 'other', title: 'Ask', rawInput: {} }));
     backend.emit(frame({ type: 'tool.elicitation.requested', inputId: 'in1', callId: 'c1', server: 'remote', expiresAt: 10, requests: [{ key: 'k1', mode: 'form', message: 'Which branch?', requestedSchema: { type: 'object', properties: { branch: { type: 'string' } } } }] }));
@@ -176,7 +177,7 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
   it('is not quiet while a task of its own runs, and the check is made again when it ends', async () => {
     const tasks = createBackgroundTasks();
     const { app, move } = await open({}, { tasks });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const work = Promise.withResolvers<void>();
     const running = tasks.run(() => work.promise);
     expect(move.surface().quiet('live')).toBe(false);
@@ -191,14 +192,14 @@ describe('the quiet point of the TUI (16.5, red tests 12 and 28)', () => {
 
   it('is not quiet while a /tui switch is under way, and is quiet at the event that ends it', async () => {
     const { app, move, terminal } = await open({});
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const during: boolean[] = [];
     const setScreen = terminal.setScreen;
     terminal.setScreen = (screen) => {
       during.push(move.surface().quiet('live'));
       setScreen(screen);
     };
-    await type(app, '/tui scrollback', '> /tui scrollback');
+    await type(app, '/tui scrollback', '/tui scrollback');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'screen: scrollback');
     expect(during).toEqual([false]);
@@ -212,11 +213,11 @@ describe('what the old process puts in the record, and what the new one restores
     const old = await open({ conversations: [LONG], history: ['first', 'second'] }, { reopen: { kind: 'id', id: SESSION_ID } });
     await untilFrame(old.app, read);
     old.terminal.negotiate('kitty');
-    await type(old.app, '/nope', '> /nope');
+    await type(old.app, '/nope', '/nope');
     old.app.stdin.write(KEYS.enter);
     await untilFrame(old.app, 'unknown command /nope');
     old.move.surface().say('a note of the mover');
-    await type(old.app, 'half a prompt', '> half a prompt');
+    await type(old.app, 'half a prompt', 'half a prompt');
     old.terminal.emit({ type: 'key', name: 'left', ...plain });
     old.terminal.emit({ type: 'key', name: 'left', ...plain });
     const snapshot = old.move.surface().snapshot();
@@ -241,7 +242,7 @@ describe('what the old process puts in the record, and what the new one restores
     const fresh = await adopt({ conversations: [LONG], history: ['first', 'second'] }, recordOf(snapshot));
     fresh.terminal.negotiate('kitty');
     await fresh.attached;
-    const shown = await untilFrame(fresh.app, '> half a prompt');
+    const shown = await untilFrame(fresh.app, 'half a prompt');
     expect(shown.indexOf('All green.')).toBeLessThan(shown.indexOf('unknown command /nope'));
     expect(shown.indexOf('unknown command /nope')).toBeLessThan(shown.indexOf('a note of the mover'));
     expect(fresh.backend.calls).toContain(`resume:${SESSION_ID}`);
@@ -301,7 +302,7 @@ describe('what the old process puts in the record, and what the new one restores
     old.app.unmount();
     const fresh = await adopt({ conversations: [LONG], imageInput: true, images: { '/work/kept.png': kept, '/work/changed.png': changed } }, record);
     await fresh.attached;
-    const shown = await untilFrame(fresh.app, 'gone.png');
+    const shown = columnText(await untilFrame(fresh.app, 'gone.png'), 160).replace(/\n(?=\S)/g, ' ');
     expect(shown).toContain('The attached file /work/changed.png has changed and was dropped.');
     expect(shown).toContain('The attached file /work/gone.png could not be read and was dropped (no such image /work/gone.png).');
     expect(fresh.move.surface().snapshot()?.attachments).toEqual([{ file: '/work/kept.png', sha256: attachmentDigest(kept) }]);
@@ -423,7 +424,7 @@ describe('the scrollback output across the move (16.6, red test 8)', () => {
 
 describe('a handover while a subagent view is shown (cli-tui 3.3)', () => {
   it('records the main view at its end, and the new process shows the main conversation, never the child view', async () => {
-    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID } });
+    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID } }, { columns: 90, rows: 40 });
     await untilFrame(old.app, 'Found two files, now checking');
     const follow = old.backend.following();
     follow.onChildStarted('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
@@ -436,7 +437,7 @@ describe('a handover while a subagent view is shown (cli-tui 3.3)', () => {
     const snapshot = old.move.surface().snapshot();
     old.app.unmount();
     expect(snapshot).toMatchObject({ view: { following: true } });
-    const fresh = await adopt({ conversations: [STREAMING] }, recordOf(snapshot));
+    const fresh = await adopt({ conversations: [STREAMING] }, recordOf(snapshot), {}, { columns: 90, rows: 40 });
     await fresh.attached;
     const shown = await untilFrame(fresh.app, 'Found two files, now checking');
     expect(shown).not.toContain('child words');
@@ -448,7 +449,7 @@ describe('a handover while a subagent view is shown (cli-tui 3.3)', () => {
 describe('version banner and update notices across handover', () => {
   it('renders the new version in the banner and shows the update completion notice in fullscreen mode', async () => {
     const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID }, startup: { version: '1.0.0', home: '/home/u' } });
-    await untilFrame(old.app, 'MomongaCode v1.0.0');
+    await untilFrame(old.app, 'Found two files, now checking');
     const snapshot = old.move.surface().snapshot();
     old.app.unmount();
 

@@ -13,7 +13,7 @@ import { contextOf } from './slash-context.ts';
 
 const OWN_SESSION = 'bbbbbbbb22222222';
 const OTHER_SESSION = 'cccccccc33333333';
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: manual \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ manual/;
 
 const recordingShell = () => {
   const argvs: string[][] = [];
@@ -34,12 +34,12 @@ const open = async (options: FakeBackendOptions, reopen?: { kind: 'id'; id: stri
   const app = renderObservable(
     <App backend={backend} terminal={fakeScreenTerminal(WIDE_TEST_SCREEN)} now={Date.now} timers={systemTiming} initialMode={undefined} shell={shell} {...(reopen === undefined ? {} : { reopen })} onExit={() => undefined} />,
   );
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   return { backend, app, argvs };
 };
 
 const typedJobs = async (app: Awaited<ReturnType<typeof open>>['app'], argvs: string[][]): Promise<void> => {
-  await type(app, '/jobs', '> /jobs');
+  await type(app, '/jobs', '/jobs');
   app.stdin.write(KEYS.enter);
   await vi.waitFor(() => expect(argvs).toHaveLength(1), { timeout: FRAME_BOUND_MS });
 };

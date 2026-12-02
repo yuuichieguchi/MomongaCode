@@ -2,7 +2,7 @@ import { NO_COLOR_ENV } from '@momonga/foundation';
 import { TUI_THEMES } from '@momonga/config';
 import type { TuiTheme } from '@momonga/config';
 import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn } from './surface.ts';
-import type { ReportedBackground, Rgb, SurfaceName } from './surface.ts';
+import type { ReportedBackground, Rgb, Side, SurfaceName } from './surface.ts';
 
 export type TextStyle = { color?: string; backgroundColor?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean };
 
@@ -206,6 +206,18 @@ export const fillOf = (fill: FillName, appearance: Appearance = current, theme: 
 export const controlFillOf = (appearance: Appearance = current, theme: ThemeId = shownTheme): string | undefined => {
   const { surface } = appearance;
   return surface === undefined ? undefined : paintOfRgb(sideColourOf('accent', surface, theme), surface, appearance);
+};
+
+const CONTROL_TEXT: Readonly<Record<Side, Paint>> = {
+  dark: { truecolor: '#101114', ansi256: 233 },
+  light: { truecolor: '#ffffff', ansi256: 231 },
+};
+
+export const controlTextOf = (appearance: Appearance = current): string | undefined => {
+  const { surface } = appearance;
+  if (surface === undefined) return undefined;
+  const paint: Paint = CONTROL_TEXT[surface.side];
+  return appearance.level === ANSI256_LEVEL ? `ansi256(${paint.ansi256})` : paint.truecolor;
 };
 
 export const selectionOver = (fill: FillName | undefined, appearance: Appearance = current, theme: ThemeId = shownTheme): TextStyle => {

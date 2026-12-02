@@ -16,26 +16,27 @@ const done = (callId: string, output: string) => frame({ type: 'tool.completed',
 
 const startRun = async (size: { columns: number; rows: number; screen?: 'fullscreen' | 'scrollback' }, extra: Parameters<typeof start>[1] = {}) => {
   const started = await start({}, extra, size);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   return started;
 };
 
 describe('tool output on the screen', () => {
   it('shows the last 5 lines under the tool line and opens all of it with ctrl+o, scrolls, and returns with esc', async () => {
-    const { app, backend } = await startRun({ columns: 60, rows: 16 });
+    const { app, backend } = await startRun({ columns: 60, rows: 18 });
     backend.emit(bash('c1', 'Bash seq'));
     backend.emit(done('c1', numbered(30)));
     const shown = linesOf(await untilFrame(app, 'out 29'));
-    expect(shown.filter((line) => line.startsWith('  '))).toEqual(['  … +25 lines (ctrl+o to expand)', '  out 25', '  out 26', '  out 27', '  out 28', '  out 29']);
+    const collapsed = shown.findIndex((line) => line.startsWith('  … +25 lines'));
+    expect(shown.slice(collapsed, collapsed + 6)).toEqual(['  … +25 lines (ctrl+o to expand)', '  out 25', '  out 26', '  out 27', '  out 28', '  out 29']);
     app.stdin.write(CTRL_O);
     const viewer = linesOf(await untilFrame(app, 'esc to return'));
     const height = viewer.indexOf('up/down to scroll · esc to return');
     expect(viewer.slice(0, height)).toEqual(Array.from({ length: height }, (_, index) => `out ${index}`));
     app.stdin.write(KEYS.down);
-    expect(linesOf(await untilFrame(app, /^out 1 *\n/))[0]).toBe('out 1');
+    expect(linesOf(await untilFrame(app, (text) => linesOf(text)[0] === 'out 1'))[0]).toBe('out 1');
     app.stdin.write(PAGE_DOWN);
-    expect(linesOf(await untilFrame(app, new RegExp(`^out ${1 + height} *\\n`)))[0]).toBe(`out ${1 + height}`);
+    expect(linesOf(await untilFrame(app, (text) => linesOf(text)[0] === `out ${1 + height}`))[0]).toBe(`out ${1 + height}`);
     app.stdin.write(KEYS.escape);
     const back = await untilFrame(app, '✓ Bash seq');
     expect(back).not.toContain('esc to return');
@@ -70,7 +71,7 @@ describe('tool output on the screen', () => {
     await untilFrame(app, 'one line');
     app.stdin.write(CTRL_O);
     app.stdin.write('x');
-    const typed = await untilFrame(app, '> x');
+    const typed = await untilFrame(app, (text) => text.split('\n').some((line) => line.replace(/^│\s*|\s*│$/g, '').trim() === 'x'));
     expect(typed).not.toContain('esc to return');
     app.unmount();
   });

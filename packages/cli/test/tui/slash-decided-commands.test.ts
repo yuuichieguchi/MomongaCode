@@ -57,11 +57,18 @@ describe('/tui mouse and /tui copy-on-select (design-screens 12.1 rows 2, 3)', (
     expect(recorded.infos).toEqual(['Copy on select: on  applies now']);
   });
 
+  it('stores tui.sidebar and says it applies now', async () => {
+    const { context, recorded } = contextOf();
+    await runSlash('tui', 'sidebar off', context);
+    expect(recorded.stored).toEqual([['sidebar', false]]);
+    expect(recorded.infos).toEqual(['Sidebar: off  applies now']);
+  });
+
   it('refuses a value other than on or off', async () => {
     const { context, recorded } = contextOf();
     await runSlash('tui', 'mouse maybe', context);
     expect(recorded.stored).toEqual([]);
-    expect(recorded.infos).toEqual(['usage: /tui [fullscreen|scrollback] | /tui mouse on|off | /tui copy-on-select on|off']);
+    expect(recorded.infos).toEqual(['usage: /tui [fullscreen|scrollback] | /tui mouse on|off | /tui copy-on-select on|off | /tui sidebar on|off']);
   });
 });
 

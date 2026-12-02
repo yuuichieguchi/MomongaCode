@@ -17,7 +17,7 @@ const NEEDS_SESSION = 'This command needs a session. Connect a model first with 
 const UNCONNECTED_FOOTER = 'no model connected · /login';
 
 const sessionShown = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
 };
 
 describe('the welcome screen predicate: no model and no plan account record in any state', () => {
@@ -122,8 +122,8 @@ describe('the unconnected phase', () => {
     const { app, backend } = await unconnected();
     await untilFrame(app, UNCONNECTED_FOOTER);
     await submitLine(app, 'refactor the parser');
-    const frame = await untilFrame(app, NO_MODEL);
-    expect(frame).toContain('> refactor the parser');
+    const frame = await untilFrame(app, (shown) => wrappedAtWordGaps(NO_MODEL).test(columnText(shown, WIDE_TEST_SCREEN.columns)));
+    expect(frame).toContain('refactor the parser');
     expect(backend.started).toEqual([]);
     expect(backend.calls).not.toContain('openSession');
     app.unmount();

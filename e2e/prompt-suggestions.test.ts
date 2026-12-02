@@ -67,7 +67,7 @@ const prepare = async (options: { script: FakeScriptedReply[]; routes?: FakeRout
 const openTui = async (home: E2eHome): Promise<PtySession> => {
   const pty = await spawnPty(home, [], {}, { fakes: true });
   await answerTrust(pty, 'trust');
-  await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+  await pty.waitFor({ shows: '◇ manual', in: 'input' });
   return pty;
 };
 
@@ -168,8 +168,8 @@ describe('prompt suggestions end to end', () => {
     const prepared = await prepare({ script: [cachedText('first answer'), cachedText('second answer')], routes: [suggestionRoute(cachedText(SUGGESTION))] });
     const pty = await openTui(prepared.home);
     await turn(pty, 'fix the failing test', 'first answer');
-    await pty.waitFor([{ shows: HINT, in: 'footer' }, { shows: `> ${SUGGESTION}`, in: 'input' }]);
-    await pty.key('tab', { until: [{ lacks: HINT, in: 'footer' }, { shows: `> ${SUGGESTION}`, in: 'input' }] });
+    await pty.waitFor([{ shows: HINT, in: 'footer' }, { shows: SUGGESTION, in: 'input' }]);
+    await pty.key('tab', { until: [{ lacks: HINT, in: 'footer' }, { shows: SUGGESTION, in: 'input' }] });
     await pty.key('enter', { until: { shows: 'second answer', in: 'transcript' } });
     const runs = runRequests(chatCompletions(prepared.fake));
     expect(runs).toHaveLength(2);

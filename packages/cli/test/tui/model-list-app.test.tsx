@@ -36,7 +36,8 @@ const APPROVED: FakePlanOptions = {
   catalogs: catalogOf(SLUGS.map(usable)),
 };
 
-const HINT = 'enter to choose · up/down to move · type to filter · tab: also use at every start · esc: go back';
+const SCREEN_READER_HINT = 'enter to choose · up/down to move · type to filter · tab: also use at every start · esc: go back';
+const HINT = 'enter to choose · up/down to move · type to filter · tab: also use at every start · esc: go…';
 
 const APPROVED_BLOCK = [
   'Models',
@@ -64,25 +65,25 @@ const lineOf = (line: string): string => line.replace(/^│ /, '').replace(/│$
 const listBlock = (frame: string, title = 'Models'): string => {
   const lines = columnOf(frame, 160).map(lineOf);
   const start = lines.indexOf(title);
-  const end = lines.findIndex((line, index) => index > start && line.includes('esc: go back'));
+  const end = lines.findIndex((line, index) => index > start && line.includes('esc: go'));
   if (start === -1 || end === -1) throw new Error(`no ${title} list in:\n${frame}`);
   return lines.slice(start, end + 1).join('\n');
 };
 
 const ready = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, (frame) => frame.includes('◇ manual') || frame.includes('mode: manual'));
 };
 
 const openList = async (app: Instance): Promise<string> => {
   await ready(app);
   await submitLine(app, '/model');
-  return listBlock(await untilFrame(app, (frame) => frame.includes('Model settings…') && frame.includes('esc: go back')));
+  return listBlock(await untilFrame(app, (frame) => frame.includes('Model settings…') && frame.includes('esc: go')));
 };
 
 const startReading = (options: FakePlanOptions, screenReader: Partial<ResolvedTuiSettings>) => {
   const backend = fakePlanBackend(options);
   const tuiSettings: TuiSettingsPort = {
-    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...screenReader },
+    initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...screenReader },
     save: async () => undefined,
   };
   const terminal = fakeScreenTerminal({ screen: 'scrollback', columns: 160, rows: 40 });
@@ -189,7 +190,7 @@ describe('the rows of the /model list', () => {
     const { app } = await startPlan(APPROVED);
     await openList(app);
     app.stdin.write('zzqx');
-    const filtered = await untilFrame(app, 'filter: zzqx');
+    const filtered = columnText(await untilFrame(app, 'filter: zzqx'), 160);
     expect(filtered).not.toContain('gpt-');
     expect(filtered).not.toContain('qwen');
     expect(filtered).not.toContain('Model settings');
@@ -232,7 +233,7 @@ describe('the rows of the /model list', () => {
         '10. gpt-6.2-lyra                  plan',
         '11. gpt-6.2-mira                  plan',
         '12. Model settings…',
-        HINT,
+        SCREEN_READER_HINT,
       ].join('\n'),
     );
     app.unmount();
@@ -262,7 +263,7 @@ const switches = (backend: { calls: readonly string[] }): string[] => backend.ca
 const effortCalls = (backend: { calls: readonly string[] }): string[] => backend.calls.filter((call) => call.startsWith('effort:'));
 const shownLines = (frame: string): string[] => columnOf(frame, 160).map(lineOf).filter((line) => line !== '');
 const pickerShown = (frame: string): boolean => frame.includes('Reasoning effort') && frame.includes('tab: this session only');
-const listShown = (frame: string): boolean => frame.includes('Model settings…') && frame.includes('esc: go back');
+const listShown = (frame: string): boolean => frame.includes('Model settings…') && frame.includes('esc: go');
 const loadingShown = (frame: string): boolean => shownLines(frame).includes(LOADING_BLOCK);
 const LIST_COLUMNS = 160;
 
@@ -276,8 +277,7 @@ const expectNotes = (output: string, notes: readonly string[]): void => {
 };
 
 const notesOf = (output: string): string[] =>
-  output
-    .split('\n')
+  columnOf(output, LIST_COLUMNS)
     .map(lineOf)
     .filter((line) => /^(model:|effort:|Starting model set|model information unavailable|the model gpt-6-luna|Choose a model with|PATCH |the settings could not)/.test(line.trim()))
     .map((line) => line.trim())
@@ -421,13 +421,13 @@ describe('choosing a model in the /model list switches nothing until its effort 
     await untilFrame(app, pickerShown);
     expect(backend.calls.filter((call) => call === 'openSession' || call.startsWith('model:') || call.startsWith('effort:'))).toEqual([]);
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (frame) => frame.includes('mode: manual') && !pickerShown(frame));
+    await untilFrame(app, (frame) => frame.includes('◇ manual') && !pickerShown(frame));
     const line = 'model: gpt-6.2-sol (effort: medium); applies from the next run';
     await untilOutput(app, line);
     expect(backend.calls.filter((call) => call === 'openSession' || call.startsWith('model:') || call.startsWith('effort:'))).toEqual(['openSession']);
     expect(backend.opened).toEqual([{ model: SOL, permissionMode: undefined, effort: 'medium' }]);
     expect(notesOf(app.frames.join('\n'))).toEqual([line]);
-    expect(columnOf(app.lastFrame() ?? '', LIST_COLUMNS).some((row) => row.startsWith('│ mode: ') && row.includes('gpt-6.2-sol (effort: medium) ↑'))).toBe(true);
+    expect(columnOf(app.lastFrame() ?? '', LIST_COLUMNS).some((row) => row.includes('◇ manual') && row.includes('gpt-6.2-sol  medium') && row.includes('↑'))).toBe(true);
     app.unmount();
   });
 
@@ -519,7 +519,7 @@ describe('choosing a model in the /model list switches nothing until its effort 
     await untilFrame(app, loadingShown);
     held.resolve();
     const output = await untilOutput(app, 'model information unavailable: the listing could not be read');
-    await untilFrame(app, (frame) => !loadingShown(frame) && !listShown(frame) && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => !loadingShown(frame) && !listShown(frame) && frame.includes('◇ manual'));
     await settled();
     expect(notesOf(app.frames.join('\n'))).toEqual(['model information unavailable: the listing could not be read']);
     expect(output.split('model information unavailable').length - 1).toBe(1);
@@ -588,7 +588,7 @@ describe('choosing a model in the /model list switches nothing until its effort 
     const unavailable: ToolCallingState = { state: 'unavailable', status: 412, type: 'invalid_request', code: 'capabilities_unknown', message: UNAVAILABLE_MESSAGE, param: 'model' };
     const { app, backend } = await chooseLuna({ toolCalling: { [LUNA]: unavailable } });
     const output = await untilOutput(app, UNAVAILABLE_REMEDY);
-    await untilFrame(app, (frame) => !listShown(frame) && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => !listShown(frame) && frame.includes('◇ manual'));
     expectNotes(output, [UNAVAILABLE_MESSAGE, UNAVAILABLE_REMEDY]);
     expect(output.split(UNAVAILABLE_REMEDY).length - 1).toBe(1);
     expect(switches(backend)).toEqual([]);
@@ -694,7 +694,7 @@ describe('the effort step after a plan model that is not configured is chosen', 
   it('a model whose information cannot be read is not switched to: the warning is shown once and the list is closed', async () => {
     const { app, backend } = await chooseSol({ reasoning: { ...APPROVED.reasoning, [SOL]: REASONING }, modelOfFailures: { [SOL]: new Error('the probe failed') } });
     const output = await untilOutput(app, 'model information unavailable: the probe failed');
-    await untilFrame(app, (frame) => !loadingShown(frame) && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => !loadingShown(frame) && frame.includes('◇ manual'));
     expect(notesOf(output)).toEqual(['model information unavailable: the probe failed']);
     expect(output.split('model information unavailable').length - 1).toBe(1);
     expect(switches(backend)).toEqual([]);
@@ -728,7 +728,7 @@ describe('the /model flow with the timing of the real program', () => {
     };
     const untilShown = (holds: string | ((frame: string) => boolean)): Promise<string> => until(typeof holds === 'string' ? (frame) => frame.includes(holds) : holds, String(holds));
     const untilWritten = (text: string): Promise<string> => until(() => started.app.frames.join('\n').includes(text), text);
-    await untilShown('mode: manual');
+    await untilShown('◇ manual');
     started.app.stdin.write('/model');
     await untilShown('/model');
     started.app.stdin.write(KEYS.enter);

@@ -55,6 +55,11 @@
     "description": "Shows a gray suggested next message in the empty input."
   },
   {
+    "label": "Sidebar",
+    "section": "Display",
+    "description": "Shows the sidebar on the left in wide full-screen terminals."
+  },
+  {
     "label": "Start mode, rules and directories  /permissions",
     "section": "Permissions",
     "description": "Opens the screen for the start mode, allow, ask and deny rules and extra folders."

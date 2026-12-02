@@ -2,7 +2,7 @@ import type { KeyEvent, KeyModifiers } from '../terminal/events.ts';
 import { NEWLINE_HINT } from '../terminal/negotiation.ts';
 import type { NegotiationState } from '../terminal/negotiation.ts';
 
-export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'settings', 'global'] as const;
+export const KEY_CONTEXTS = ['chat', 'menu', 'suggestion', 'agents', 'sidebar', 'select', 'viewport', 'viewer', 'shell', 'inspector', 'settings', 'global'] as const;
 
 export type KeyContext = (typeof KEY_CONTEXTS)[number];
 
@@ -53,8 +53,16 @@ export const KEYS = [
   { id: 'agents.previous', context: 'agents', default: ['up'], description: 'the row above in the list of views; above main, back to the input' },
   { id: 'agents.next', context: 'agents', default: ['down'], description: 'the row below in the list of views' },
   { id: 'agents.open', context: 'agents', default: ['enter'], description: 'show the view of the chosen row: main or a running subagent' },
+  { id: 'sidebar.toggle', context: 'chat', default: ['ctrl+x b'], description: 'show or hide the sidebar' },
+  { id: 'sidebar.focus', context: 'chat', default: ['ctrl+x s'], description: 'focus the sidebar' },
+  { id: 'sidebar.up', context: 'sidebar', default: ['up'], description: 'move up in the sidebar' },
+  { id: 'sidebar.down', context: 'sidebar', default: ['down'], description: 'move down in the sidebar' },
+  { id: 'sidebar.open', context: 'sidebar', default: ['enter'], description: 'choose the highlighted sidebar row' },
+  { id: 'sidebar.close', context: 'sidebar', default: ['escape'], description: 'return focus from the sidebar to the input' },
   { id: 'select.up', context: 'select', default: ['up', 'ctrl+p', 'k'], description: 'move up' },
   { id: 'select.down', context: 'select', default: ['down', 'ctrl+n', 'j'], description: 'move down' },
+  { id: 'select.left', context: 'select', default: ['left'], description: 'previous button' },
+  { id: 'select.right', context: 'select', default: ['right'], description: 'next button' },
   { id: 'select.pageUp', context: 'select', default: ['pageup'], description: 'move up by a page' },
   { id: 'select.pageDown', context: 'select', default: ['pagedown'], description: 'move down by a page' },
   { id: 'select.first', context: 'select', default: ['home'], description: 'move to the first row' },

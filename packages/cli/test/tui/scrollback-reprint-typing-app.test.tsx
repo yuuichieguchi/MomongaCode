@@ -29,14 +29,14 @@ describe('a reprint longer than one chunk while the person types (S5, S2.7)', ()
         return app.everyLine().some((line) => line.includes(label(kind, 1)));
       }, { description: `${label(kind, 1)} is printed again`, boundMs: FRAME_BOUND_MS });
       typed += TYPED[typed.length] ?? '';
-      await app.type(TYPED[typed.length - 1] ?? '', (lines) => onScreen(lines, `> ${typed}`), `${typed} is in the input box`);
+      await app.type(TYPED[typed.length - 1] ?? '', (lines) => onScreen(lines, `│ ${typed}`), `${typed} is in the input box`);
     }
     await inBuffer(app, label(KINDS.at(-1) ?? 'note', ROWS_PER_ANSWER));
     await app.settled();
     const clears = clearsIn(app, from).length;
     expect(clears, `clears written for the one width change: ${clears}`).toBe(1);
     expectOnceInOrder(app.everyLine(), KINDS.flatMap((kind) => labels(kind, 1, ROWS_PER_ANSWER)));
-    expect(onScreen(app.screen(), `> ${TYPED.slice(0, KINDS.length - 1)}`)).toBe(true);
+    expect(onScreen(app.screen(), `│ ${TYPED.slice(0, KINDS.length - 1)}`)).toBe(true);
     expect(firstViolations(watched)).toEqual([]);
   });
 });

@@ -268,7 +268,7 @@ The commands you will use most:
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
 | `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
-| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours and the screen mode. |
+| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`), and the screen mode (`/tui sidebar on\|off`). |
 
 **Runs and cost**
 
@@ -381,7 +381,7 @@ Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServer
 
 VIGIL skill contracts and SkillGuard dynamic confinement are enabled by default (`security.vigil`: `true`, `security.skillGuard`: `"fractional"` in user settings). Declarative contracts can appear in `SKILL.md` `policy:` frontmatter (`tools`, `deny`, `paths`, `network`, `trace` with `forbid_flow`, `never_after`, and `require_before`) or in `skillPolicies` and `tracePolicies` in settings, and can only narrow existing permissions monotonically. Inspect the resolved contracts and narrowing notes for this folder in a session with `/skills inspect [name]` (or from the shell with `momonga skill inspect`), and verify them formally with Z3 using `/policy verify` (or `momonga policy verify`).
 
-They also cannot set `tools.ripgrep`, `tui.screen`, `tui.mouse`, or `tui.copyOnSelect`, and cannot set `permissions.defaultMode` to `bypassPermissions` or `auto`. In `env`, only a small allowlist of variable names is kept. Unknown keys are ignored with a warning.
+They also cannot set `tools.ripgrep`, `tui.screen`, `tui.mouse`, `tui.copyOnSelect`, or `tui.sidebar`, and cannot set `permissions.defaultMode` to `bypassPermissions` or `auto`. In `env`, only a small allowlist of variable names is kept. Unknown keys are ignored with a warning.
 
 ### Integration files
 

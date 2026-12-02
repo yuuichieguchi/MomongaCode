@@ -194,9 +194,10 @@ const plainBannerRows = (banner: Extract<Entry, { kind: 'banner' }>['banner'], w
 export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[] => {
   switch (entry.kind) {
     case 'banner':
+      if (facts.hideEmptyBanner === true && entry.banner.notices.length === 0 && !facts.a11y.screenReader) return [];
       return facts.a11y.screenReader
         ? plainBannerRows(entry.banner, width)
-        : bannerRows(facts.bannerFigure === undefined ? entry.banner : { ...entry.banner, figure: entry.banner.figure && facts.bannerFigure }, width);
+        : bannerRows(facts.bannerFigure === undefined ? entry.banner : { ...entry.banner, figure: entry.banner.figure && facts.bannerFigure }, width, facts.filled === true);
     case 'user':
       return userRows(entry, width, facts);
     case 'assistant':

@@ -60,7 +60,7 @@ const assertRipgrepSetting = (value: unknown, file: string): void => {
 
 const USER_ONLY_MODES = ['bypassPermissions', 'auto'] as const;
 
-const USER_ONLY_TUI_KEYS = ['screen', 'mouse', 'copyOnSelect'] as const;
+const USER_ONLY_TUI_KEYS = ['screen', 'mouse', 'copyOnSelect', 'sidebar'] as const;
 
 const USER_ONLY_KEYS = [
   'sandbox',

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { systemTiming } from '@momonga/foundation';
 import type { SkillView } from '@momonga/protocol';
 import { App, EXIT_ARM_MS, taskRunningHint } from '../../src/tui/app.tsx';
@@ -7,14 +7,16 @@ import type { AppProps, TuiOutcome } from '../../src/tui/app.tsx';
 import type { ExternalEdit } from '../../src/tui/external-editor.ts';
 import { fakeBackend, runView } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
-import { KEYS, renderObservable, untilFrame, untilOutput } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, renderObservable, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
-import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
+import { hostPlace } from '../../src/tui/screen/host.ts';
 import { manualClock } from './screen-clock.ts';
 import { WIDE_TEST_SCREEN, boxedTextLinesOf, columnOf, fakeScreenTerminal } from './screen-fakes.ts';
 
-const READY = 'mode: manual (shift+tab)';
-const COLUMN_LEFT = (WIDE_TEST_SCREEN.columns - COLUMN_MAX_WIDTH) / 2;
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
+
+const READY = '◇ manual';
+const COLUMN_LEFT = hostPlace('conversation', { size: WIDE_TEST_SCREEN, screen: 'fullscreen' }, true).offset;
 const TASK_RUNNING = taskRunningHint(DEFAULT_KEY_TABLE);
 const paste = (text: string): string => `${KEYS.pasteStart}${text}${KEYS.pasteEnd}`;
 
@@ -42,21 +44,21 @@ describe('the editor while the daemon is starting', () => {
     return { backend, app, ready: gate.resolve, exited: exited.promise };
   };
 
-  const drawn = (app: ReturnType<typeof renderObservable>): Promise<string> => untilFrame(app, (now) => columnOf(now, WIDE_TEST_SCREEN.columns).some((row) => /^│ >( |$)/.test(row)));
+  const drawn = (app: ReturnType<typeof renderObservable>): Promise<string> => untilFrame(app, (now) => columnOf(now, WIDE_TEST_SCREEN.columns).some((row) => row.includes('Ask anything')));
 
   it('edits the draft, keeps it at Enter with the hint, and has it when the session is ready', async () => {
     const { backend, app, ready } = starting();
     await drawn(app);
-    await type(app, 'early', '> early');
+    await type(app, 'early', 'early');
     app.stdin.write(KEYS.enter);
     const shown = await untilFrame(app, 'Still starting. Your text is kept.');
-    expect(shown).toContain('> early');
+    expect(shown).toContain('early');
     expect(backend.started).toEqual([]);
     app.stdin.write('!');
-    await untilFrame(app, (now) => now.includes('> early!') && !now.includes('Still starting. Your text is kept.'));
+    await untilFrame(app, (now) => now.includes('early!') && !now.includes('Still starting. Your text is kept.'));
     ready();
     const idle = await untilFrame(app, READY);
-    expect(idle).toContain('> early!');
+    expect(idle).toContain('early!');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
     await untilOutput(app, '> early!');
@@ -67,12 +69,12 @@ describe('the editor while the daemon is starting', () => {
   it('takes the newline keys and leaves Tab, Esc and ctrl+d without effect', async () => {
     const { app, backend } = starting();
     await drawn(app);
-    await type(app, 'a', '> a');
+    await type(app, 'a', 'a');
     app.stdin.write(KEYS.ctrlJ);
-    await type(app, 'b', '  b');
+    await type(app, 'b', 'b');
     for (const key of [KEYS.tab, KEYS.escape, KEYS.ctrlD]) app.stdin.write(key);
-    await type(app, 'c', '  bc');
-    expect(inputLines(app.lastFrame() ?? '')).toEqual(['> a', '  bc']);
+    await type(app, 'c', 'bc');
+    expect(inputLines(app.lastFrame() ?? '')).toEqual(['a', 'bc']);
     expect(backend.calls).toEqual([]);
     app.unmount();
   });
@@ -80,7 +82,7 @@ describe('the editor while the daemon is starting', () => {
   it('exits at ctrl+c', async () => {
     const { app, exited } = starting();
     await drawn(app);
-    await type(app, 'a', '> a');
+    await type(app, 'a', 'a');
     app.stdin.write(KEYS.ctrlC);
     expect(await exited).toEqual({});
   });
@@ -95,10 +97,10 @@ describe('the newline keys', () => {
   ])('%s inserts a line and sends nothing', async (_name, key) => {
     const { backend, app } = await start();
     await untilFrame(app, READY);
-    await type(app, 'abc', '> abc');
+    await type(app, 'abc', 'abc');
     app.stdin.write(key);
-    await type(app, 'def', '  def');
-    expect(inputLines(app.lastFrame() ?? '')).toEqual(['> abc', '  def']);
+    await type(app, 'def', 'def');
+    expect(inputLines(app.lastFrame() ?? '')).toEqual(['abc', 'def']);
     expect(backend.started).toEqual([]);
     app.stdin.write(KEYS.enter);
     await untilOutput(app, (output) => columnOf(output, WIDE_TEST_SCREEN.columns).join('\n').includes('> abc\n  def'));
@@ -126,50 +128,50 @@ describe('the editing keys on the screen', () => {
   it('moves by line end, word and character, deletes to the slot and inserts it again, and undoes', async () => {
     const { app } = await start();
     await untilFrame(app, READY);
-    await type(app, 'alpha beta', '> alpha beta');
+    await type(app, 'alpha beta', 'alpha beta');
     app.stdin.write(KEYS.ctrlW);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '> alpha');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'alpha');
     app.stdin.write(KEYS.ctrlA);
     app.stdin.write(KEYS.ctrlY);
-    await untilFrame(app, '> betaalpha');
+    await untilFrame(app, 'betaalpha');
     app.stdin.write(KEYS.altF);
     app.stdin.write(KEYS.altB);
     app.stdin.write(KEYS.right);
     app.stdin.write(KEYS.delete);
-    await untilFrame(app, '> btaalpha');
+    await untilFrame(app, 'btaalpha');
     app.stdin.write(KEYS.ctrlE);
     app.stdin.write(KEYS.backspace);
-    await untilFrame(app, '> btaalph');
+    await untilFrame(app, 'btaalph');
     app.stdin.write(KEYS.home);
     app.stdin.write(KEYS.ctrlK);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '>');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'Ask anything');
     app.stdin.write(KEYS.ctrlUnderscore);
-    await untilFrame(app, '> btaalph');
+    await untilFrame(app, 'btaalph');
     app.stdin.write(KEYS.ctrlUnderscore);
-    await untilFrame(app, '> btaalpha');
+    await untilFrame(app, 'btaalpha');
     app.stdin.write(KEYS.end);
     app.stdin.write(KEYS.ctrlU);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '>');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'Ask anything');
     app.unmount();
   });
 
   it('places the caret where the mouse is pressed in the input box', async () => {
     const { app, terminal } = await start();
     await untilFrame(app, READY);
-    await type(app, 'hello', '> hello');
+    await type(app, 'hello', 'hello');
     const rows = terminal.state().size.rows;
-    expect(terminal.emit({ type: 'mouse', kind: 'press', button: 'left', col: COLUMN_LEFT + 7, row: rows - 3, ctrl: false, alt: false, shift: false })).toBe(true);
-    await type(app, 'X', '> heXllo');
+    expect(terminal.emit({ type: 'mouse', kind: 'press', button: 'left', col: COLUMN_LEFT + 5, row: rows - 4, ctrl: false, alt: false, shift: false })).toBe(true);
+    await type(app, 'X', 'heXllo');
     app.unmount();
   });
 
   it('does nothing at Tab and at Esc while nothing runs', async () => {
     const { backend, app } = await start();
     await untilFrame(app, READY);
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(KEYS.tab);
     app.stdin.write(KEYS.escape);
-    await type(app, '!', '> draft!');
+    await type(app, '!', 'draft!');
     expect(backend.calls).toEqual(['boot', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -180,8 +182,8 @@ describe('pastes', () => {
     const { app } = await start();
     await untilFrame(app, READY);
     app.stdin.write(paste('one\r\ntwo'));
-    await untilFrame(app, '  two');
-    expect(inputLines(app.lastFrame() ?? '')).toEqual(['> one', '  two']);
+    await untilFrame(app, 'two');
+    expect(inputLines(app.lastFrame() ?? '')).toEqual(['one', 'two']);
     app.unmount();
   });
 
@@ -189,13 +191,13 @@ describe('pastes', () => {
     const { backend, app } = await start();
     await untilFrame(app, READY);
     const pasted = 'l1\nl2\nl3\nl4\nl5';
-    await type(app, 'see ', '> see');
+    await type(app, 'see ', 'see');
     app.stdin.write(paste(pasted));
-    await untilFrame(app, '> see [Pasted text #1 +5 lines]');
+    await untilFrame(app, 'see [Pasted text #1 +5 lines]');
     app.stdin.write(KEYS.backspace);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '> see');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'see');
     app.stdin.write(paste(pasted));
-    await untilFrame(app, '> see [Pasted text #2 +5 lines]');
+    await untilFrame(app, 'see [Pasted text #2 +5 lines]');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
     await untilOutput(app, '> see l1');
@@ -208,7 +210,7 @@ describe('pastes', () => {
     const { app } = await start();
     await untilFrame(app, READY);
     app.stdin.write(paste('z'.repeat(801)));
-    await untilFrame(app, '> [Pasted text #1 +1 lines]');
+    await untilFrame(app, '[Pasted text #1 +1 lines]');
     app.unmount();
   });
 });
@@ -220,10 +222,10 @@ describe('typed text while a run works', () => {
     const { backend, app } = await start();
     await untilFrame(app, READY);
     await runStarted(backend, app, 'one');
-    await type(app, 'two', '> two');
+    await type(app, 'two', 'two');
     app.stdin.write(KEYS.enter);
     await backend.called('inbox:steer:two');
-    await type(app, 'three', '> three');
+    await type(app, 'three', 'three');
     app.stdin.write(KEYS.tab);
     await backend.called('inbox:queue:three');
     expect(app.lastFrame()).not.toContain(TASK_RUNNING);
@@ -235,10 +237,10 @@ describe('typed text while a run works', () => {
     const { backend, app } = await start({ skills: [PDF] });
     await untilFrame(app, READY);
     await runStarted(backend, app, 'one');
-    await type(app, '/mode plan', '> /mode plan');
+    await type(app, '/mode plan', '/mode plan');
     app.stdin.write(KEYS.enter);
     await backend.called('mode:plan');
-    await type(app, '/pdf read it', '> /pdf read it');
+    await type(app, '/pdf read it', '/pdf read it');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, TASK_RUNNING);
     expect(backend.started).toHaveLength(1);
@@ -249,11 +251,11 @@ describe('typed text while a run works', () => {
     const { backend, app } = await start();
     await untilFrame(app, READY);
     await runStarted(backend, app, 'one');
-    await type(app, 'kept', '> kept');
+    await type(app, 'kept', 'kept');
     app.stdin.write(KEYS.escape);
     await backend.called('cancel:run-1');
     app.stdin.write(KEYS.ctrlC);
-    await untilFrame(app, '> kept');
+    await untilFrame(app, 'kept');
     expect(backend.calls.filter((call) => call === 'cancel:run-1')).toHaveLength(2);
     app.unmount();
   });
@@ -266,9 +268,9 @@ describe('typed text while a run works', () => {
     await runStarted(backend, app, 'one');
     backend.finish(runView({ status: 'CANCELLED' }));
     await untilFrame(app, (shown) => shown.includes('CANCELLED') && !shown.includes(TASK_RUNNING));
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(`${KEYS.ctrlC}/exit`);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '> /exit');
+    await untilFrame(app, (shown) => inputLines(shown).at(-1) === '/exit');
     expect(backend.calls.filter((call) => call === 'cancel:run-1')).toEqual([]);
     lookup.resolve(undefined);
     app.unmount();
@@ -279,14 +281,14 @@ describe('history', () => {
   it('walks the history at Up on the first line and returns to the draft at Down', async () => {
     const { app } = await start({ history: ['first', 'second'] });
     await untilFrame(app, READY);
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(KEYS.up);
-    await untilFrame(app, '> second');
+    await untilFrame(app, 'second');
     app.stdin.write(KEYS.up);
-    await untilFrame(app, '> first');
+    await untilFrame(app, 'first');
     app.stdin.write(KEYS.down);
     app.stdin.write(KEYS.down);
-    await untilFrame(app, '> draft');
+    await untilFrame(app, 'draft');
     app.unmount();
   });
 
@@ -300,7 +302,7 @@ describe('history', () => {
     app.stdin.write('pars');
     await untilFrame(app, (shown) => shown.includes('fix the parser') && !shown.includes('write the tests'));
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, '> fix the parser');
+    await untilFrame(app, 'fix the parser');
     expect(backend.started).toEqual([]);
     app.unmount();
   });
@@ -308,11 +310,11 @@ describe('history', () => {
   it('closes the history search at Esc and keeps the draft', async () => {
     const { app } = await start({ history: ['older'] });
     await untilFrame(app, READY);
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(KEYS.ctrlR);
     await untilFrame(app, 'History');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (shown) => shown.includes('> draft') && !shown.includes('History'));
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'draft' && !shown.includes('History'));
     app.unmount();
   });
 });
@@ -321,9 +323,9 @@ describe('leaving', () => {
   it('clears the input at ctrl+c, arms the exit on the empty input and exits at the second press', async () => {
     const { app, exited, outcomes } = await start();
     await untilFrame(app, READY);
-    await type(app, 'text', '> text');
+    await type(app, 'text', 'text');
     app.stdin.write(KEYS.ctrlC);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '>');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'Ask anything');
     expect(outcomes).toEqual([]);
     app.stdin.write(KEYS.ctrlC);
     await untilFrame(app, 'Press ctrl+c again to exit');
@@ -365,10 +367,10 @@ describe('leaving', () => {
   it('deletes the character after the caret at ctrl+d when there is text', async () => {
     const { app, outcomes } = await start();
     await untilFrame(app, READY);
-    await type(app, 'abc', '> abc');
+    await type(app, 'abc', 'abc');
     app.stdin.write(KEYS.left);
     app.stdin.write(KEYS.ctrlD);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '> ab');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === 'ab');
     expect(outcomes).toEqual([]);
     app.unmount();
   });
@@ -378,29 +380,29 @@ describe('the slash menu keys', () => {
   it('completes at Tab, closes at Esc keeping the text, and runs the highlighted command at Enter', async () => {
     const { app } = await start();
     await untilFrame(app, READY);
-    await type(app, '/he', '> /he');
+    await type(app, '/he', '/he');
     await untilFrame(app, '/help  list the commands, the keys and the mouse actions');
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (shown) => inputLines(shown)[0] === '> /help');
+    await untilFrame(app, (shown) => inputLines(shown)[0] === '/help');
     app.stdin.write(KEYS.ctrlU);
-    await type(app, '/mod', '> /mod');
+    await type(app, '/mod', '/mod');
     await untilFrame(app, '/model');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (shown) => shown.includes('> /mod') && !shown.includes('/model'));
+    await untilFrame(app, (shown) => inputLines(shown)[0] === '/mod' && !shown.includes('/model'));
     app.stdin.write(KEYS.ctrlU);
-    await type(app, '/hel', '> /hel');
+    await type(app, '/hel', '/hel');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (shown) => shown.includes('click on a menu row  complete it') && inputLines(shown)[0]?.trimEnd() === '>');
+    await untilFrame(app, (shown) => shown.includes('click on a menu row  complete it') && inputLines(shown)[0]?.trimEnd() === 'Ask anything');
     app.unmount();
   });
 
   it('closes the menu at ctrl+c without clearing the text and says when nothing matches', async () => {
     const { app } = await start();
     await untilFrame(app, READY);
-    await type(app, '/xyz', '> /xyz');
+    await type(app, '/xyz', '/xyz');
     await untilFrame(app, 'No commands match "/xyz"');
     app.stdin.write(KEYS.ctrlC);
-    await untilFrame(app, (shown) => shown.includes('> /xyz') && !shown.includes('No commands match'));
+    await untilFrame(app, (shown) => inputLines(shown)[0] === '/xyz' && !shown.includes('No commands match'));
     app.unmount();
   });
 });
@@ -427,7 +429,7 @@ describe('the external editor key', () => {
     app.stdin.write(paste('a\nb\nc\nd'));
     await untilFrame(app, '[Pasted text #1 +4 lines]');
     app.stdin.write(KEYS.ctrlG);
-    await untilFrame(app, '> rewritten');
+    await untilFrame(app, 'rewritten');
     expect(drafts).toEqual(['a\nb\nc\nd']);
     app.unmount();
   });
@@ -436,9 +438,9 @@ describe('the external editor key', () => {
     const { port } = editorOf({ kind: 'unset' });
     const { app } = startWith({}, { externalEditor: port });
     await untilFrame(app, READY);
-    await type(app, 'draft', '> draft');
+    await type(app, 'draft', 'draft');
     app.stdin.write(KEYS.ctrlG);
-    expect(await untilFrame(app, 'Set $EDITOR to use ctrl+g.')).toContain('> draft');
+    expect(await untilFrame(app, 'Set $EDITOR to use ctrl+g.')).toContain('draft');
     app.unmount();
   });
 });

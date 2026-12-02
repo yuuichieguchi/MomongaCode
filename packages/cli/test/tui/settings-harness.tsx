@@ -24,7 +24,13 @@ export const freshPlace = (): Place => {
 
 export const localFileOf = (place: Place): string => path.join(momongaLayout(place.home, process.platform, {}).projects, sha256Hex(fs.realpathSync(place.project)), 'settings.local.json');
 
-export const unwrapped = (frame: string): string => frame.replace(/[│\s]+/g, ' ');
+const mainOf = (frame: string): string =>
+  frame
+    .split('\n')
+    .map((line) => (line.length >= 30 && line[29] === '│' ? line.slice(30) : line))
+    .join('\n');
+
+export const unwrapped = (frame: string): string => mainOf(frame).replace(/[│\s]+/g, ' ');
 
 const packed = (text: string): string => text.replace(/[│\s]+/g, '');
 
@@ -43,20 +49,20 @@ export const startAt = async (place: Place, options: FakeBackendOptions = {}, tu
   const backend = fakeBackend({ settingsPlace: { home: place.home, projectDir: place.project }, ...options });
   const terminal = fakeScreenTerminal(size);
   const app = renderObservable(<App backend={backend} terminal={terminal} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} {...(tuiSettings === undefined ? {} : { tuiSettings })} {...extra} onExit={() => undefined} />);
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   return { app, backend, place };
 };
 
 export const command = async ({ app }: Started, line: string, shown: string): Promise<string> => {
   app.stdin.write(line);
-  await untilFrame(app, `> ${line}`);
+  await untilFrame(app, (frame) => mainOf(frame).includes(line));
   app.stdin.write(KEYS.enter);
-  return untilFrame(app, shown);
+  return untilFrame(app, (frame) => mainOf(frame).includes(shown));
 };
 
 export const press = async ({ app }: Started, keys: string, shown: string | RegExp | ((frame: string) => boolean)): Promise<string> => {
   app.stdin.write(keys);
-  return untilFrame(app, typeof shown === 'string' ? (frame) => frame.includes(shown) || unwrapped(frame).includes(shown) : shown);
+  return untilFrame(app, typeof shown === 'string' ? (frame) => mainOf(frame).includes(shown) || unwrapped(frame).includes(shown) : shown);
 };
 
 export const typeInto = async (started: Started, text: string, shown: string | ((frame: string) => boolean)): Promise<string> => {

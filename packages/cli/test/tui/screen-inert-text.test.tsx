@@ -42,7 +42,7 @@ describe('the draft in the input box', () => {
   });
 
   it('counts a tab and an escaped character by the columns they are drawn in', () => {
-    const layout = layoutInput('\t\tab', 2, 15);
+    const layout = layoutInput('\t\tab', 2, 13);
     expect(layout.rows.map((row) => row.drawn)).toEqual([' '.repeat(2 * TAB_COLUMNS), 'ab']);
     expect(layout.rows.map((row) => [row.start, row.end])).toEqual([[0, 2], [2, 4]]);
     expect(layoutInput('\tx', 1, 80).caretCol).toBe(TAB_COLUMNS);
@@ -64,15 +64,15 @@ describe('the draft in the input box', () => {
       for (const row of layout.rows) {
         expect(row.drawn, `round ${round}`).not.toMatch(FORBIDDEN);
         expect(row.drawn).toBe(inertText(row.text));
-        expect(displayWidth(row.drawn), `round ${round}`).toBeLessThanOrEqual(columns - 7);
+        expect(displayWidth(row.drawn), `round ${round}`).toBeLessThanOrEqual(columns - 5);
       }
     }
   });
 
   it('finds the character under a column that follows a tab', () => {
     const editor = editorWith('\tab');
-    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + 2 + TAB_COLUMNS)).toBe(1);
-    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + 2 + TAB_COLUMNS + 1)).toBe(2);
+    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + TAB_COLUMNS)).toBe(1);
+    expect(inputOffsetAt(editor, 80, 1, 0, 1 + 2 + TAB_COLUMNS + 1)).toBe(2);
   });
 });
 
@@ -110,7 +110,7 @@ describe('the field panel of an MCP server', () => {
 describe('the command menu', () => {
   it('names a draft that matches no command with no control character', async () => {
     const { app } = await start({}, {}, { columns: 100, rows: 20 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write(`${ESC}[200~/zz${OSC_52}${ESC}[201~`);
     const frame = await untilFrame(app, 'No commands match');
     expect(frame).toContain('No commands match "/zz\\u001b]52;c;AA==\\u0007"');

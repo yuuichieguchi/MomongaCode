@@ -25,15 +25,15 @@ const wheel = (button: 'wheel-up' | 'wheel-down'): TerminalEvent => ({ type: 'mo
 
 const linesOf = (text: string | undefined): string[] => (text ?? '').split('\n');
 
-const FOOTER = /^tokens: \d+ · context: /;
+const FOOTER = /^\s*tokens: \d+ · context: /;
 
-const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*enter: steer)[\s\S]*mode: manual/;
+const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*enter: steer)[\s\S]*◇ manual/;
 
 const numbered = (count: number, word = 'line'): string => Array.from({ length: count }, (_, index) => `${word} ${index}`).join('\n');
 
 const startWith = async (size: { columns: number; rows: number; screen?: 'fullscreen' | 'scrollback' }, text: string, extra: Parameters<typeof start>[1] = {}) => {
   const started = await start({}, extra, size);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   started.backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text }));
   started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
@@ -47,12 +47,13 @@ describe('the layout of the full screen', () => {
     const { app } = await start({}, {}, { columns: 80, rows: 12 });
     const lines = linesOf(await untilFrame(app, 'context: 0%'));
     expect(lines).toHaveLength(12);
+    expect(lines[5]).toMatch(/^ ▭ project/);
     expect(lines[6]).toMatch(/^╭─+╮$/);
-    expect(lines[7]).toMatch(/^│ project +│$/);
-    expect(lines[8]).toMatch(/^│ > +│$/);
-    expect(lines[9]).toMatch(/^│ mode: manual \(shift\+tab\) +scripted-model ↑ │$/);
+    expect(lines[7]).toMatch(/^│ Ask anything +│$/);
+    expect(lines[8]).toMatch(/^│ +│$/);
+    expect(lines[9]).toMatch(/^│ \+  ◇ manual +scripted-model   ↑  │$/);
     expect(lines[10]).toMatch(/^╰─+╯$/);
-    expect(lines[11]).toMatch(/^tokens: 0 · context: 0% +ctrl\+j: new line$/);
+    expect(lines[11]).toMatch(/^  tokens: 0 · context: 0% +ctrl\+j: new line *$/);
     app.unmount();
   });
 
@@ -60,9 +61,9 @@ describe('the layout of the full screen', () => {
     const { app } = await startWith({ columns: 60, rows: 12 }, numbered(40));
     const lines = linesOf(app.lastFrame());
     expect(lines).toHaveLength(12);
-    expect(lines.slice(0, 6).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(Array.from({ length: 6 }, (_, index) => `line ${34 + index}`));
-    expect(lines[8]).toMatch(/^│ > +│$/);
-    expect(lines[9]).toContain('mode: manual');
+    expect(lines.slice(1, 5).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(Array.from({ length: 4 }, (_, index) => `line ${36 + index}`));
+    expect(lines[7]).toMatch(/^│ Ask anything +│$/);
+    expect(lines[9]).toContain('◇ manual');
     expect(lines[11]).toMatch(FOOTER);
     app.unmount();
   });
@@ -72,10 +73,9 @@ describe('the layout of the full screen', () => {
     const lines = linesOf(await untilFrame(app, (shown) => shown.startsWith('line 8')));
     expect(lines).toHaveLength(7);
     expect(lines.slice(0, 1).map((line) => line.replace(/ *[│█]$/, ''))).toEqual(['line 8']);
-    expect(lines[2]).toBe('│ project          │');
-    expect(lines[3]).toMatch(/^│ > +│$/);
-    expect(lines[4]?.startsWith('│ mode: manual')).toBe(true);
-    expect(lines[6]?.startsWith('tokens: 0')).toBe(true);
+    expect(lines[2]).toMatch(/^│ Ask anything +│$/);
+    expect(lines[4]?.startsWith('│ +  ◇ manual')).toBe(true);
+    expect(lines[6]?.trim().startsWith('tokens: 0')).toBe(true);
     app.unmount();
   });
 
@@ -91,35 +91,36 @@ describe('the layout of the full screen', () => {
   it('puts the waiting row above the input while a run works and takes it from the viewport', async () => {
     const clock = manualClock(5000);
     const { app, backend } = await start({}, { now: clock.now, timers: clock.timers }, { columns: 60, rows: 12 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     const lines = linesOf(await untilFrame(app, 'esc to cancel'));
     expect(lines).toHaveLength(12);
-    expect(lines[4]).toBe('⠋ waiting for the model 0s · esc to cancel');
+    expect(lines[3]).toBe('⠋ waiting for the model 0s · esc to cancel');
+    expect(lines[4]).toMatch(/^ ▭ project/);
     expect(lines[5]).toMatch(/^╭─+╮$/);
-    expect(lines[8]).toContain('mode: manual');
+    expect(lines[8]).toContain('◇ manual');
     expect(lines[10]).toMatch(FOOTER);
-    expect(lines[11]).toBe('enter: steer after the next tool call · tab: queue for afte…');
+    expect(lines[11]).toBe('  enter: steer after the next tool call · tab: queue for …');
     app.unmount();
   });
 
   it('shows a prompt panel in the place of the input box and gives it the rows it needs', async () => {
     const { app, backend } = await start({}, {}, { columns: 80, rows: 16 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: { command: 'ls' } }));
     backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'asks', options: [{ optionId: 'o1', name: 'Allow once', kind: 'allow_once' }], shown: { title: 'approval', input: {} } }));
     const lines = linesOf(await untilFrame(app, (now) => now.includes('Permission requested: Bash ls') && now.includes('to choose')));
     expect(lines).toHaveLength(16);
-    expect(lines.filter((line) => line.includes('│ >'))).toEqual([]);
-    expect(lines.slice(9, 15).map((line) => line.replace(/^│ /, '').replace(/ *│$/, ''))).toEqual([expect.stringMatching(/^╭─+╮$/), 'Permission requested: Bash ls', 'asks', '› 1. Allow once', '1-9 or enter to choose · up/down to move · ctrl+c: cancel the run', expect.stringMatching(/^╰─+╯$/)]);
+    expect(lines.filter((line) => line.includes('Ask anything'))).toEqual([]);
+    expect(lines.slice(8, 15).map((line) => line.replace(/^│ /, '').replace(/ *│$/, ''))).toEqual([expect.stringMatching(/^╭─+╮$/), 'Permission requested: Bash ls', 'asks', '', '[ Allow once ]', '1-9 or enter to choose · left/right to move · ctrl+c: cancel the run', expect.stringMatching(/^╰─+╯$/)]);
     expect(lines[15]).toMatch(FOOTER);
     app.unmount();
   });
 
   it('fills the transcript in every frame when a panel shrinks, with no blank row above the panel', async () => {
     const { app, backend } = await start({}, {}, { columns: 60, rows: 16 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: numbered(40) }));
     const askFor = (callId: string, approvalId: string, options: readonly unknown[]): void => {
@@ -145,7 +146,7 @@ describe('the layout of the full screen', () => {
   it('lists main and the running subagents below the footer, one row each, with the hint of the keys', async () => {
     let now = 1000;
     const { app, backend } = await start({}, { now: () => now }, { columns: 60, rows: 30 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.following().onChildStarted('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
     now = 13_000;
@@ -161,35 +162,35 @@ describe('the layout of the full screen', () => {
 
   it('shows a notice of the terminal layer as an entry of the transcript', async () => {
     const { app, terminal } = await start({}, {}, { columns: 80, rows: 12 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     terminal.request({ type: 'notice', text: 'The paste was larger than 1 MiB and was not inserted.' });
-    expect(linesOf(await untilFrame(app, 'The paste was larger'))[0]).toBe('The paste was larger than 1 MiB and was not inserted.');
+    expect(linesOf(await untilFrame(app, 'The paste was larger'))[1]).toBe('The paste was larger than 1 MiB and was not inserted.');
     app.unmount();
   });
 });
 
 describe('the viewport on the screen', () => {
-  const top = (app: Awaited<ReturnType<typeof start>>['app']): string => (linesOf(app.lastFrame())[0] ?? '').replace(/ *[│█]$/, '');
+  const top = (app: Awaited<ReturnType<typeof start>>['app']): string => (linesOf(app.lastFrame())[1] ?? '').replace(/ *[│█]$/, '');
 
   it('scrolls by half a viewport, by three rows a wheel notch, to the top and back to the end, and marks the way back', async () => {
     const { app, terminal } = await startWith({ columns: 60, rows: 12 }, numbered(40));
-    expect(top(app)).toBe('line 34');
+    expect(top(app)).toBe('line 36');
     expect(terminal.emit(named('pageup'))).toBe(true);
+    await untilFrame(app, 'line 34');
+    expect(top(app)).toBe('line 34');
+    expect(linesOf(app.lastFrame())[4]).toContain(JUMP_TO_BOTTOM);
+    terminal.emit(wheel('wheel-up'));
     await untilFrame(app, 'line 31');
     expect(top(app)).toBe('line 31');
-    expect(linesOf(app.lastFrame())[5]).toContain(JUMP_TO_BOTTOM);
-    terminal.emit(wheel('wheel-up'));
-    await untilFrame(app, 'line 28');
-    expect(top(app)).toBe('line 28');
     terminal.emit(wheel('wheel-down'));
-    await untilFrame(app, (shown) => !shown.includes('line 28'));
-    expect(top(app)).toBe('line 31');
+    await untilFrame(app, (shown) => !shown.includes('line 31'));
+    expect(top(app)).toBe('line 34');
     terminal.emit(named('home', { ctrl: true }));
     await untilFrame(app, '> go');
     expect(top(app)).toBe('> go');
     terminal.emit(named('pagedown'));
     await untilFrame(app, (shown) => !shown.includes('> go'));
-    expect(top(app)).toBe('line 2');
+    expect(top(app)).toBe('line 1');
     expect(terminal.emit(named('end'))).toBe(true);
     await untilFrame(app, 'line 39');
     expect(app.lastFrame()).not.toContain(JUMP_TO_BOTTOM);
@@ -203,10 +204,10 @@ describe('the viewport on the screen', () => {
     terminal.emit(named('pageup'));
     await untilFrame(app, JUMP_TO_BOTTOM);
     app.stdin.write('/clear');
-    await untilFrame(app, '> /clear');
+    await untilFrame(app, '/clear');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
-    await untilFrame(app, (shown) => !shown.includes('line 31'));
+    await untilFrame(app, (shown) => !shown.includes('line 34'));
     await runStarted(backend, app, 'again');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: numbered(30, 'fresh') }));
     await untilFrame(app, 'fresh 29');
@@ -217,12 +218,12 @@ describe('the viewport on the screen', () => {
   it('stays where it was scrolled to while the transcript grows, and follows the end again after the jump marker is clicked', async () => {
     const { app, terminal, backend } = await startWith({ columns: 60, rows: 12 }, numbered(40));
     terminal.emit(named('pageup'));
-    await untilFrame(app, 'line 31');
+    await untilFrame(app, 'line 34');
     await runStarted(backend, app, 'more');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: 'fresh answer' }));
     await backend.called('openSession');
     await untilFrame(app, 'esc to cancel');
-    expect((linesOf(app.lastFrame())[0] ?? '').startsWith('line 31')).toBe(true);
+    expect((linesOf(app.lastFrame())[1] ?? '').startsWith('line 34')).toBe(true);
     expect(app.lastFrame()).not.toContain('fresh answer');
     const marker = linesOf(app.lastFrame()).findIndex((line) => line.includes(JUMP_TO_BOTTOM));
     terminal.emit(mouse('press', 3, marker + 1));
@@ -233,15 +234,15 @@ describe('the viewport on the screen', () => {
   it('leaves the viewport keys to the editor while the input holds text, except the Ctrl chords', async () => {
     const { app, terminal } = await startWith({ columns: 60, rows: 12 }, numbered(40));
     app.stdin.write('draft');
-    await untilFrame(app, '> draft');
+    await untilFrame(app, 'draft');
     terminal.emit(named('pageup'));
     terminal.emit(named('home'));
     app.stdin.write('X');
-    const edited = await untilFrame(app, '> Xdraft');
+    const edited = await untilFrame(app, 'Xdraft');
     expect(edited).not.toContain('> go');
     terminal.emit(named('end'));
     app.stdin.write('Y');
-    await untilFrame(app, '> XdraftY');
+    await untilFrame(app, 'XdraftY');
     terminal.emit(named('home', { ctrl: true }));
     await untilFrame(app, '> go');
     app.unmount();
@@ -257,11 +258,11 @@ describe('the viewport on the screen', () => {
     terminal.resize(30, 12);
     const narrow = linesOf(await untilFrame(app, (shown) => linesOf(shown).every((line) => line.length <= 30) && shown.includes('word')));
     expect(narrow).toHaveLength(12);
-    expect(narrow[0]).toContain('word');
+    expect(narrow[1]).toContain('word');
     terminal.resize(96, 12);
     const wide = linesOf(await untilFrame(app, (shown) => linesOf(shown).some((line) => line.length > 60) && shown.includes('word29')));
-    expect(wide[0]).toContain('word29');
-    expect(wide[1]?.startsWith('line 0')).toBe(true);
+    expect(wide[1]).toContain('word29');
+    expect(wide[2]?.startsWith('line 0')).toBe(true);
     app.unmount();
   });
 });
@@ -269,14 +270,14 @@ describe('the viewport on the screen', () => {
 describe('selection and copy on the screen', () => {
   it('copies the dragged text on release, says so in the footer until the next key, and clears the selection on Esc', async () => {
     const { app, terminal, backend } = await startWith({ columns: 80, rows: 12 }, 'alpha beta gamma\ndelta');
-    terminal.emit(mouse('press', 7, 2));
-    terminal.emit(mouse('move', 5, 3));
-    terminal.emit(mouse('release', 5, 3));
+    terminal.emit(mouse('press', 7, 3));
+    terminal.emit(mouse('move', 5, 4));
+    terminal.emit(mouse('release', 5, 4));
     await backend.called('copy:beta gamma\ndelta');
     const copied = await untilFrame(app, 'Copied 16 characters');
-    expect(linesOf(copied)[11]).toMatch(/^tokens: 0 · context: 0% +Copied 16 characters$/);
+    expect(linesOf(copied)[11]).toMatch(/^  tokens: 0 · context: 0% +Copied 16 characters *$/);
     expect(terminal.emit(named('escape'))).toBe(true);
-    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && /^tokens: 0 · context: 0% +ctrl\+j: new line$/.test(linesOf(frame)[11] ?? ''));
+    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && /^  tokens: 0 · context: 0% +ctrl\+j: new line *$/.test(linesOf(frame)[11] ?? ''));
     terminal.emit(named('escape'));
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
@@ -285,20 +286,20 @@ describe('selection and copy on the screen', () => {
   it('selects the word under a double click and the line under a triple click', async () => {
     let now = 0;
     const { terminal, backend, app } = await startWith({ columns: 60, rows: 12 }, 'alpha beta gamma', { now: () => now });
-    for (const kind of ['press', 'release', 'press', 'release'] as const) terminal.emit(mouse(kind, 8, 2));
+    for (const kind of ['press', 'release', 'press', 'release'] as const) terminal.emit(mouse(kind, 8, 3));
     await backend.called('copy:beta');
     now += 100;
-    terminal.emit(mouse('press', 8, 2));
-    terminal.emit(mouse('release', 8, 2));
+    terminal.emit(mouse('press', 8, 3));
+    terminal.emit(mouse('release', 8, 3));
     await backend.called('copy:alpha beta gamma');
     app.unmount();
   });
 
   it('keeps the highlight and copies on Ctrl+Shift+C when copying on selection is turned off', async () => {
     const { app, terminal, backend } = await startWith({ columns: 80, rows: 12 }, 'alpha beta gamma', { copyOnSelect: false });
-    terminal.emit(mouse('press', 1, 2));
-    terminal.emit(mouse('move', 5, 2));
-    terminal.emit(mouse('release', 5, 2));
+    terminal.emit(mouse('press', 1, 3));
+    terminal.emit(mouse('move', 5, 3));
+    terminal.emit(mouse('release', 5, 3));
     expect(backend.calls.filter((call) => call.startsWith('copy:'))).toEqual([]);
     expect(terminal.emit(typed('c', { ctrl: true, shift: true }))).toBe(true);
     await backend.called('copy:alpha');
@@ -309,8 +310,8 @@ describe('selection and copy on the screen', () => {
   it('opens a link on a click without movement and writes it as an OSC 8 link around its text', async () => {
     const { app, terminal, backend } = await startWith({ columns: 60, rows: 12 }, 'see https://example.test/page now');
     expect(app.lastFrame()).toContain('\u001b]8;;https://example.test/page\u0007https://example.test/page\u001b]8;;\u0007');
-    terminal.emit(mouse('press', 8, 2));
-    terminal.emit(mouse('release', 8, 2));
+    terminal.emit(mouse('press', 8, 3));
+    terminal.emit(mouse('release', 8, 3));
     await vi.waitFor(() => expect(backend.openedUrls).toEqual(['https://example.test/page']));
     expect(backend.calls.filter((call) => call.startsWith('copy:'))).toEqual([]);
     app.unmount();
@@ -321,11 +322,11 @@ describe('selection and copy on the screen', () => {
     expect(app.lastFrame()).toContain('see http://[ and ');
     expect(app.lastFrame()).not.toContain('\u001b]8;;http://[');
     expect(() => {
-      terminal.emit(mouse('press', 8, 2));
-      terminal.emit(mouse('release', 8, 2));
+      terminal.emit(mouse('press', 8, 3));
+      terminal.emit(mouse('release', 8, 3));
     }).not.toThrow();
-    terminal.emit(mouse('press', 20, 2));
-    terminal.emit(mouse('release', 20, 2));
+    terminal.emit(mouse('press', 20, 3));
+    terminal.emit(mouse('release', 20, 3));
     await vi.waitFor(() => expect(backend.openedUrls).toEqual(['https://example.test/page']));
     app.unmount();
   });
@@ -340,7 +341,7 @@ describe('file links in the full screen', () => {
 
   const answered = async (cwd: string, text: string) => {
     const started = await start({ session: { cwd }, fileLinksIn: { home: cwd } }, {}, { columns: 60, rows: 12 });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await runStarted(started.backend, started.app, 'go');
     started.backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text }));
     started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
@@ -354,8 +355,8 @@ describe('file links in the full screen', () => {
     const url = pathToFileURL(path.join(cwd, 'gomoku.html')).href;
     const { app, terminal, backend } = await answered(cwd, 'Open `gomoku.html` now');
     await untilFrame(app, `\u001b]8;;${url}\u0007gomoku.html\u001b]8;;\u0007`);
-    terminal.emit(mouse('press', 8, 2));
-    terminal.emit(mouse('release', 8, 2));
+    terminal.emit(mouse('press', 8, 3));
+    terminal.emit(mouse('release', 8, 3));
     await vi.waitFor(() => expect(backend.openUrlCalls.map((call) => ({ url: call.url.href, kind: call.kind }))).toEqual([{ url, kind: 'file' }]));
     app.unmount();
     rmSync(cwd, { recursive: true, force: true });
@@ -368,8 +369,8 @@ describe('file links in the full screen', () => {
     await untilFrame(app, `\u001b]8;;${pathToFileURL(file).href}\u0007`);
     rmSync(file);
     expect(() => {
-      terminal.emit(mouse('press', 8, 2));
-      terminal.emit(mouse('release', 8, 2));
+      terminal.emit(mouse('press', 8, 3));
+      terminal.emit(mouse('release', 8, 3));
     }).not.toThrow();
     await untilFrame(app, 'no longer exists');
     expect(backend.openUrlCalls).toEqual([]);
@@ -392,13 +393,13 @@ describe('the two screen modes', () => {
 
   it('/tui names the mode, and a name it does not know changes nothing', async () => {
     const { app, terminal } = await start({}, {}, { columns: 80, rows: 12 });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write('/tui');
-    await untilFrame(app, '> /tui');
+    await untilFrame(app, '/tui');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'screen: fullscreen');
     app.stdin.write('/tui inline');
-    await untilFrame(app, '> /tui inline');
+    await untilFrame(app, '/tui inline');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'unknown screen mode inline; available: fullscreen, scrollback');
     expect(terminal.screens).toEqual([]);
@@ -408,7 +409,7 @@ describe('the two screen modes', () => {
   it('writes the whole conversation to the terminal in chunks of at most 200 rows when it switches to scrollback, and comes back', async () => {
     const { app, terminal } = await startWith({ columns: 60, rows: 12 }, numbered(450, 'row'));
     app.stdin.write('/tui scrollback');
-    await untilFrame(app, '> /tui scrollback');
+    await untilFrame(app, '/tui scrollback');
     const switched = app.frames.length;
     app.stdin.write(KEYS.enter);
     await untilOutput(app, (shown) => shown.includes('row 449\n') && shown.includes('screen: scrollback'));
@@ -422,7 +423,7 @@ describe('the two screen modes', () => {
     expect(written.indexOf('row 10\n')).toBeLessThan(written.indexOf('row 400\n'));
     expect(linesOf(app.lastFrame() ?? '').at(-1)).toMatch(FOOTER);
     app.stdin.write('/tui fullscreen');
-    await untilFrame(app, '> /tui fullscreen');
+    await untilFrame(app, '/tui fullscreen');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'screen: fullscreen');
     expect(terminal.screens).toEqual(['scrollback', 'fullscreen']);
@@ -431,7 +432,7 @@ describe('the two screen modes', () => {
 
   it('in scrollback mode writes each settled entry once and keeps the open one in the live region', async () => {
     const { app, backend } = await start({}, {}, { columns: 60, rows: 12, screen: 'scrollback' });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'streaming' }));
     await untilFrame(app, 'streaming');

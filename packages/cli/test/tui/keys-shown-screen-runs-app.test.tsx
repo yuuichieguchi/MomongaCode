@@ -107,7 +107,7 @@ describe('while a run is working and no screen of a flow is showing, a key acts 
       await nested.run(driver);
       driver.app.stdin.write('hello');
       await driver.pause(50);
-      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('> hello');
+      expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('hello');
       driver.app.unmount();
     });
   }
@@ -147,7 +147,7 @@ const runPanels: readonly RunPanel[] = [
       driver.backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'c1', name: 'Bash', kind: 'execute', title: 'sleep 60', rawInput: { command: 'sleep 60' } }));
       driver.backend.emit(frame({ type: 'tool.unknown.requested', approvalId: 'ap1', callIds: ['c1'], options: [ALLOW, REJECT] }));
     },
-    shown: '1. Allow once',
+    shown: 'Allow once',
     answer: '1',
     answered: touchesAp1,
   },

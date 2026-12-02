@@ -40,7 +40,7 @@ describe('the row under the mouse pointer', () => {
     expect(wholeRowInverse(app, row)).toBe(false);
     await app.type(hover(5, row + 1), () => wholeRowInverse(app, row), 'the hovered row is lit across the screen');
     expect(wholeRowInverse(app, rowOf(app.screen(), 'main'))).toBe(false);
-    const typed = await app.type('x', (lines) => lines.some((line) => line.includes('> x')), 'a typed character goes to the draft');
+    const typed = await app.type('x', (lines) => lines.some((line) => line.startsWith('│ x ')), 'a typed character goes to the draft');
     expect(typed.join('\n')).not.toContain('Subagent general-purpose');
     expect(wholeRowInverse(app, row)).toBe(true);
     await app.type(hover(5, 1), () => !app.inverseAt(row, SIZE.columns - 1), 'the light goes when the pointer leaves');
@@ -79,9 +79,10 @@ describe('the row under the mouse pointer', () => {
       { ready: 'Do you trust the files in /work/project?' },
     );
     const trustLines = trusted.screen();
-    const noRow = rowOf(trustLines, '2. No, continue without its project settings');
-    await trusted.type(hover(10, noRow + 1), (lines) => (lines[noRow] ?? '').includes('› '), 'hover moves to No');
-    await trusted.type(click(10, noRow + 1), (lines) => lines.some((line) => line.includes('mode: manual')), 'left click decides the trust row');
+    const noRow = rowOf(trustLines, 'No, continue without its project settings');
+    const noCol = (trustLines[noRow]?.indexOf('No, continue without its project settings') ?? 0) + 1;
+    await trusted.type(hover(noCol, noRow + 1), () => trusted.inverseAt(noRow, noCol - 1), 'hover moves to No');
+    await trusted.type(click(noCol, noRow + 1), (lines) => lines.some((line) => line.includes('◇ manual')), 'left click decides the trust row');
     expect(trusted.backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     trusted.close();
 

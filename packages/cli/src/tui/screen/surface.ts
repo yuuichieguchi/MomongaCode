@@ -5,9 +5,13 @@ export type Rgb = { r: number; g: number; b: number };
 
 export type Side = 'dark' | 'light';
 
-export type SurfaceName = 'surface.input' | 'surface.user' | 'surface.tool' | 'surface.chip';
+export type SurfaceName = 'surface.input' | 'surface.user' | 'surface.tool' | 'surface.chip' | 'surface.side' | 'surface.sideSel' | 'surface.card' | 'surface.cardHi';
 
 export const SURFACE_SHARES: Readonly<Record<SurfaceName, Readonly<Record<Side, number>>>> = {
+  'surface.side': { dark: 0.04, light: 0.05 },
+  'surface.sideSel': { dark: 0.1, light: 0.09 },
+  'surface.card': { dark: 0.05, light: 0.04 },
+  'surface.cardHi': { dark: 0.1, light: 0.09 },
   'surface.input': { dark: 0.07, light: 0.05 },
   'surface.user': { dark: 0.09, light: 0.06 },
   'surface.tool': { dark: 0.03, light: 0.04 },
@@ -21,6 +25,11 @@ const BUBBLE_WIDTH_DENOMINATOR = 10;
 export const BUBBLE_WIDTH_SHARE = BUBBLE_WIDTH_NUMERATOR / BUBBLE_WIDTH_DENOMINATOR;
 const BUBBLE_PADDING_COLS = 4;
 export const COLUMN_MAX_WIDTH = 100;
+export const SIDEBAR_WIDTH = 30;
+export const SIDEBAR_MIN_COLUMNS = 100;
+export const CONVERSATION_COLUMN_MAX = 96;
+export const COLUMN_SIDE_MARGIN = 6;
+const SIDEBAR_COLUMN_MARGIN_MIN_MAIN = 46;
 
 const CHANNEL_MAX = 255;
 const WHITE: Rgb = { r: CHANNEL_MAX, g: CHANNEL_MAX, b: CHANNEL_MAX };
@@ -183,6 +192,12 @@ export const fillIndex256 = (fill: Rgb, background: ReportedBackground): number 
 };
 
 export const columnWidth = (columns: number, mode: ScreenMode): number => (mode === 'fullscreen' ? Math.min(columns, COLUMN_MAX_WIDTH) : columns);
+
+export const mainColumnWidth = (mainWidth: number, mode: ScreenMode, hasSidebar: boolean): number => {
+  if (mode !== 'fullscreen') return mainWidth;
+  if (!hasSidebar) return columnWidth(mainWidth, mode);
+  return mainWidth >= SIDEBAR_COLUMN_MARGIN_MIN_MAIN ? Math.min(mainWidth - COLUMN_SIDE_MARGIN, CONVERSATION_COLUMN_MAX) : mainWidth;
+};
 
 export const columnOffset = (columns: number, width: number): number => Math.floor((columns - width) / 2);
 

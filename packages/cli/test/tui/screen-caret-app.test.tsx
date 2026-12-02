@@ -15,15 +15,15 @@ vi.mock('ink', async (original) => ({
   }),
 }));
 
-const INPUT_ROW = /^│ > /;
+const INPUT_ROW = /(?:Ask anything|esc to return|^│ \/)/;
 const BOX_TOP_ROWS = 1;
 
-const inputRowOf = (frame: string): number => frame.split('\n').findLastIndex((line) => INPUT_ROW.test(line));
+const inputRowOf = (frame: string): number => frame.split('\n').findLastIndex((line) => INPUT_ROW.test(line) && !line.includes('› '));
 
 describe('the caret of the input in scrollback mode (P-199)', () => {
   it('is on the row of the input in every frame, also in the frame that puts the command menu above the input', async () => {
     const { app } = await start({}, {}, { columns: 80, rows: 24, screen: 'scrollback' });
-    const settled = await untilFrame(app, 'mode: manual');
+    const settled = await untilFrame(app, '◇ manual');
     const offset = inputRowOf(settled) - ((caret.latest?.y ?? Number.NaN) - BOX_TOP_ROWS);
     const seen: { row: number; caretRow: number | undefined; frame: string }[] = [];
     app.stdout.on('write', (frame: string) => {
@@ -40,19 +40,19 @@ describe('the caret of the input in scrollback mode (P-199)', () => {
 
   it('keeps InputBox visible with a return hint and clears caret position when Agent Inspector opens in fullscreen, and restores both on close', async () => {
     const { app } = await start({}, {}, { columns: 100, rows: 30, screen: 'fullscreen' });
-    const settled = await untilFrame(app, 'mode: manual');
+    const settled = await untilFrame(app, '◇ manual');
     expect(inputRowOf(settled)).toBeGreaterThanOrEqual(0);
     expect(caret.latest).toBeDefined();
 
-    await type(app, '/inspect', '> /inspect');
+    await type(app, '/inspect', '/inspect');
     app.stdin.write(KEYS.enter);
     const openFrame = await untilFrame(app, 'MOMONGACODE / AGENT INSPECTOR');
     expect(inputRowOf(openFrame)).toBeGreaterThanOrEqual(0);
-    expect(openFrame).toContain('> esc to return');
+    expect(openFrame).toContain('esc to return');
     expect(caret.latest).toBeUndefined();
 
     app.stdin.write(KEYS.escape);
-    const closedFrame = await untilFrame(app, (text) => !text.includes('MOMONGACODE / AGENT INSPECTOR') && text.includes('mode: manual'));
+    const closedFrame = await untilFrame(app, (text) => !text.includes('MOMONGACODE / AGENT INSPECTOR') && text.includes('◇ manual'));
     expect(inputRowOf(closedFrame)).toBeGreaterThanOrEqual(0);
     expect(closedFrame).not.toContain('esc to return');
     expect(caret.latest).toBeDefined();

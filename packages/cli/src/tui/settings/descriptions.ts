@@ -10,6 +10,7 @@ export const SETTING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'tui.notify': 'Rings the bell or notifies you when a run ends or waits and the terminal is unfocused.',
   'tui.attachFileMentions': 'Attaches the files you name with @ in a message when you send it.',
   'tui.promptSuggestions': 'Shows a gray suggested next message in the empty input.',
+  'tui.sidebar': 'Shows the sidebar on the left in wide full-screen terminals.',
   permissions: 'Opens the screen for the start mode, allow, ask and deny rules and extra folders.',
   projectApprovals: 'Records which hooks, mandates and agents you approved for each folder.',
   'security.vigil': 'Denies tool calls that break a skill policy or a trace policy.',

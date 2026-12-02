@@ -302,7 +302,7 @@ const startWith = async (size: { columns: number; rows: number }, options: FakeB
     }
     return screen();
   };
-  await until((lines) => lines.some((line) => line.includes(ports?.ready ?? 'mode: manual')), 'the app is ready');
+  await until((lines) => lines.some((line) => line.includes(ports?.ready ?? '◇ manual') || (ports?.ready === undefined && line.includes('mode: manual'))), 'the app is ready');
   return {
     screen,
     inverseAt: (row, column) => shown.inverseAt(row, column),

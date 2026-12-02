@@ -14,7 +14,7 @@ const typedOnUnconfigured = async () => {
   const started = await start({ session: { model: GEMMA }, models: [QWEN] });
   await untilOutput(started.app, (output) => wrappedAtWordGaps(NOT_CONFIGURED).test(columnText(output, WIDE_TEST_SCREEN.columns)));
   started.app.stdin.write('hello');
-  await untilFrame(started.app, '> hello');
+  await untilFrame(started.app, 'hello');
   started.app.stdin.write(KEYS.enter);
   await untilFrame(started.app, LIST);
   return started;
@@ -31,7 +31,7 @@ describe('a message on a session whose model is not configured any more (cli-tui
   it('leaves the text in the draft when the list is left', async () => {
     const { app, backend } = await typedOnUnconfigured();
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (shown) => !shown.includes(LIST) && shown.includes('> hello'));
+    await untilFrame(app, (shown) => !shown.includes(LIST) && shown.includes('hello'));
     expect(backend.started).toEqual([]);
     app.unmount();
   });
@@ -44,7 +44,7 @@ describe('a message on a session whose model is not configured any more (cli-tui
     app.stdin.write(KEYS.escape);
     await backend.called('cancel:run-1');
     app.stdin.write('/model');
-    await untilFrame(app, '> /model');
+    await untilFrame(app, '/model');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, LIST);
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual(['cancel:run-1']);

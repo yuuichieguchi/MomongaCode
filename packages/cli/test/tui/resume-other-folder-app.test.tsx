@@ -27,12 +27,12 @@ const SAME_FOLDER: FakeConversation = {
 };
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
 const idleAfterAFirstRun = async (started: ReturnType<typeof startRecorded>): Promise<void> => {
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await enter(started.app, 'go');
   await untilOutput(started.app, '> go');
   await started.backend.called('openSession');

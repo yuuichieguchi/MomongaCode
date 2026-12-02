@@ -18,30 +18,30 @@ const release = (column: number, row: number): string => `${ESC}[<0;${column + 1
 const rowOf = (lines: readonly string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
 const sendMark = (lines: readonly string[]): { row: number; column: number } => {
-  const row = lines.findIndex((line) => line.includes('mode: manual') && line.includes('↑'));
+  const row = lines.findIndex((line) => line.includes('◇ manual') && line.includes('↑'));
   return { row, column: lines[row]?.lastIndexOf('↑') ?? -1 };
 };
 
-const typeDraft = (app: ModedTerminalApp, text: string): Promise<string[]> => app.type(text, (lines) => lines.some((line) => line.includes(`> ${text}`)), `the draft ${text} is shown`);
+const typeDraft = (app: ModedTerminalApp, text: string): Promise<string[]> => app.type(text, (lines) => lines.some((line) => line.includes(text) && !line.includes('Ask anything')), `the draft ${text} is shown`);
 
 describe('the conversation column in fullscreen', () => {
-  it('stands 100 columns wide in the middle of a 140-column screen, the card, the footer and the draft with it', async () => {
+  it('stands 96 columns wide in the main pane of a 140-column screen beside the 30-column sidebar', async () => {
     const app = await startOnModedTerminal({ columns: 140, rows: 30, screen: 'fullscreen' }, {});
     const lines = await typeDraft(app, 'abc');
-    const top = lines[rowOf(lines, '> abc') - 2] ?? '';
-    expect(lines[rowOf(lines, '> abc') - 1]?.startsWith(`${' '.repeat(20)}│`)).toBe(true);
-    expect(top.indexOf('╭')).toBe(20);
-    expect(top.indexOf('╮')).toBe(119);
-    expect(lines[rowOf(lines, 'tokens: 0')]?.indexOf('tokens: 0')).toBe(20);
-    const draft = rowOf(lines, '> abc');
-    expect(lines[draft]?.indexOf('> abc')).toBe(22);
+    const draft = rowOf(lines, 'abc');
+    const top = lines[draft - 1] ?? '';
+    expect(lines[draft]?.startsWith(`${' '.repeat(29)}│${' '.repeat(7)}│`)).toBe(true);
+    expect(top.indexOf('╭')).toBe(37);
+    expect(top.indexOf('╮')).toBe(132);
+    expect(lines[rowOf(lines, 'tokens: 0')]?.indexOf('tokens: 0')).toBe(32);
+    expect(lines[draft]?.indexOf('abc')).toBe(39);
     app.close();
   });
 
   it('fills the card inside the centred column on a dark reply', async () => {
     const app = await startOnModedTerminal({ columns: 140, rows: 30, screen: 'fullscreen' }, {}, { backgroundColor: DARK_REPLY, colour: TRUECOLOR });
     await app.settled();
-    expect(app.screen().some((line) => /^ {20}▗▄{98}▖$/.test(line))).toBe(true);
+    expect(app.screen().some((line) => /^ {37}▗▄{94}▖$/.test(line))).toBe(true);
     expect(app.bytes()).toContain(SURFACE_PAINT.input);
     app.close();
   });
@@ -50,8 +50,8 @@ describe('the conversation column in fullscreen', () => {
     const app = await startOnModedTerminal({ columns: 140, rows: 30, screen: 'fullscreen' }, {});
     const lines = await typeDraft(app, 'hello');
     const mark = sendMark(lines);
-    expect(mark.column).toBeGreaterThanOrEqual(20);
-    expect(mark.column).toBeLessThan(120);
+    expect(mark.column).toBeGreaterThanOrEqual(37);
+    expect(mark.column).toBeLessThan(133);
     expect(app.backend.started).toEqual([]);
     await app.type(click(mark.column, mark.row), () => true, 'the send mark is clicked');
     await vi.waitFor(() => expect(app.backend.started.map((run) => run.text)).toEqual(['hello']));
@@ -65,10 +65,10 @@ describe('hit tests in the centred column', () => {
     await typeDraft(app, 'alpha beta gamma');
     await app.type('\r', () => true, 'the draft is sent');
     await app.backend.called('openSession');
-    const lines = await app.type('', (shown) => shown.filter((line) => line.includes('alpha beta gamma')).length === 1 && !shown.some((line) => line.includes('> alpha beta gamma') && line.includes('│')), 'the message is in the transcript');
-    const row = rowOf(lines, 'alpha beta gamma');
-    const start = lines[row]?.indexOf('alpha') ?? -1;
-    expect(start).toBeGreaterThanOrEqual(20);
+    const lines = await app.type('', (shown) => shown.some((line, index) => index >= 1 && line.slice(37).includes('alpha beta gamma')) && !shown.some((line) => line.includes('│ alpha beta gamma')), 'the message is in the transcript');
+    const row = lines.findIndex((line, index) => index >= 1 && line.slice(37).includes('alpha beta gamma'));
+    const start = lines[row]?.indexOf('alpha', 37) ?? -1;
+    expect(start).toBeGreaterThanOrEqual(37);
     await app.type(`${press(start, row)}${moveTo(start + 4, row)}${release(start + 4, row)}`, () => true, 'the word is dragged over');
     await app.backend.called('copy:alpha');
     app.close();
@@ -87,7 +87,7 @@ describe('the send mark', () => {
     expect(app.backend.started.map((run) => run.text)).toEqual(['go']);
     await app.type(click(mark.column, mark.row), (shown) => shown.some((line) => line.includes('steer   also')), 'the draft steers the run');
     expect(app.backend.started.map((run) => run.text)).toEqual(['go']);
-    expect(app.screen().some((line) => line.includes('> also'))).toBe(false);
+    expect(app.screen().some((line) => line.includes('│ also'))).toBe(false);
     app.close();
   });
 

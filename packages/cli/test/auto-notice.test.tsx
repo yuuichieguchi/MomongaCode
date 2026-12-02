@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { stripVTControlCharacters } from 'node:util';
+import { describe, expect, it, vi } from 'vitest';
 import * as protocol from '@momonga/protocol';
 import type { AutoClassifierView } from '@momonga/protocol';
 import { autoNoticeDue } from '../src/tui/notices.ts';
-import { KEYS, untilFrame, untilOutput } from './ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from './ink-helpers.ts';
 import { start, type } from './tui-harness.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './tui/screen-fakes.ts';
 import { freshPlace, writeSettings } from './tui/settings-harness.tsx';
+
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 type Key = { classifier: string; codeDigest: string; datasetDigest: string };
 type Pair = { key: Key; measurement: 'passed' | 'did_not_pass' | 'not_measured' };
@@ -63,6 +67,7 @@ describe('when the auto notice shows (F7)', () => {
 });
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ');
+const flatScreen = (frame: string): string => columnText(stripVTControlCharacters(frame), WIDE_TEST_SCREEN.columns).replace(/\s+/g, ' ');
 
 const QWEN = 'ollama/qwen3.8:27b';
 const SESSION_MODEL = 'scripted-model';
@@ -80,15 +85,16 @@ const SWITCHED = 'model: ollama/qwen3.8:27b';
 type StartedApp = Awaited<ReturnType<typeof start>>['app'];
 
 const nextCommandShown = async (app: StartedApp): Promise<string> => {
-  await type(app, '/frobnicate', '> /frobnicate');
+  await type(app, '/frobnicate', '/frobnicate');
   app.stdin.write(KEYS.enter);
-  return untilOutput(app, 'unknown command /frobnicate; /help lists the commands');
+  return untilFrame(app, 'unknown command /frobnicate; /help lists the commands');
 };
 
 const expectModelLineFirst = (shown: string, notice: string): void => {
-  const modelLine = flat(shown).indexOf(`${SWITCHED} (effort: not available); applies from the next run`);
+  const screenText = flatScreen(shown);
+  const modelLine = screenText.indexOf(`${SWITCHED} (effort: not available); applies from the next run`);
   expect(modelLine).toBeGreaterThanOrEqual(0);
-  expect(modelLine).toBeLessThan(flat(shown).indexOf(flat(notice)));
+  expect(modelLine).toBeLessThan(screenText.indexOf(flat(notice)));
 };
 
 describe('the auto notice in the TUI', () => {
@@ -96,10 +102,10 @@ describe('the auto notice in the TUI', () => {
     const view: AutoClassifierView = { model: 'guard', key: KEY_A, measurement: 'not_measured' };
     const line = noticeOf(view, 'guard');
     const { app } = await start({ session: { permissionMode: 'auto', autoClassifier: view } });
-    await untilOutput(app, 'mode: auto');
-    await untilOutput(app, (output) => flat(output).includes(flat(line)));
-    expect(flat(app.frames.join('\n'))).toContain(flat(line));
-    expect(flat(app.frames.join('\n'))).not.toContain('momonga auto-mode check');
+    await untilFrame(app, '◇ auto');
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(line)));
+    expect(app.frames.map(flatScreen).join('\n')).toContain(flat(line));
+    expect(app.frames.map(flatScreen).join('\n')).not.toContain('momonga auto-mode check');
     app.unmount();
   });
 
@@ -107,13 +113,13 @@ describe('the auto notice in the TUI', () => {
     const before = noticeOf(SESSION_VIEW, SESSION_MODEL);
     const after = noticeOf(QWEN_VIEW, QWEN);
     const { app } = await start({ models: [SESSION_MODEL, QWEN], session: { permissionMode: 'auto', autoClassifier: SESSION_VIEW }, classifierViews: { [QWEN]: QWEN_VIEW } });
-    await untilOutput(app, 'mode: auto');
-    await untilOutput(app, (output) => flat(output).includes(flat(before)));
-    await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
+    await untilFrame(app, '◇ auto');
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(before)));
+    await type(app, '/model qwen3.8:27b', '/model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, SWITCHED);
-    const shown = await untilOutput(app, (output) => flat(output).includes(flat(after)));
-    expect(flat(shown)).toContain(flat(after));
+    await untilFrame(app, SWITCHED);
+    const shown = await untilFrame(app, (frame) => flatScreen(frame).includes(flat(after)));
+    expect(flatScreen(shown)).toContain(flat(after));
     expectModelLineFirst(shown, after);
     app.unmount();
   });
@@ -121,15 +127,15 @@ describe('the auto notice in the TUI', () => {
   it('shows the notice of the new classifier after a model is chosen in the /model picker while the session is in auto', async () => {
     const after = noticeOf(QWEN_VIEW, QWEN);
     const { app } = await start({ models: [SESSION_MODEL, QWEN], session: { permissionMode: 'auto', autoClassifier: SESSION_VIEW }, classifierViews: { [QWEN]: QWEN_VIEW } });
-    await untilOutput(app, 'mode: auto');
-    await type(app, '/model', '> /model');
+    await untilFrame(app, '◇ auto');
+    await type(app, '/model', '/model');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (shown) => shown.includes('qwen3.8:27b ') && shown.includes('esc: go back'));
     app.stdin.write(KEYS.down);
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, SWITCHED);
-    const shown = await untilOutput(app, (output) => flat(output).includes(flat(after)));
-    expect(flat(shown)).toContain(flat(after));
+    await untilFrame(app, SWITCHED);
+    const shown = await untilFrame(app, (frame) => flatScreen(frame).includes(flat(after)));
+    expect(flatScreen(shown)).toContain(flat(after));
     expectModelLineFirst(shown, after);
     app.unmount();
   });
@@ -137,23 +143,23 @@ describe('the auto notice in the TUI', () => {
   it('shows nothing new after /model when the returned session view has no classifier view', async () => {
     const before = noticeOf(SESSION_VIEW, SESSION_MODEL);
     const { app } = await start({ models: [SESSION_MODEL, QWEN], session: { permissionMode: 'auto', autoClassifier: SESSION_VIEW }, classifierViews: { [QWEN]: null } });
-    await untilOutput(app, (output) => flat(output).includes(flat(before)));
-    await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(before)));
+    await type(app, '/model qwen3.8:27b', '/model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, SWITCHED);
+    await untilFrame(app, SWITCHED);
     const shown = await nextCommandShown(app);
-    expect(flat(shown)).not.toContain(`auto: classifier ${QWEN}`);
+    expect(flatScreen(shown)).not.toContain(`auto: classifier ${QWEN}`);
     app.unmount();
   });
 
   it('shows no notice after /model while the session is not in auto', async () => {
     const { app } = await start({ models: [SESSION_MODEL, QWEN], session: { permissionMode: 'manual', autoClassifier: SESSION_VIEW }, classifierViews: { [QWEN]: QWEN_VIEW } });
-    await untilOutput(app, 'mode: manual');
-    await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model qwen3.8:27b', '/model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
-    await untilOutput(app, SWITCHED);
+    await untilFrame(app, SWITCHED);
     const shown = await nextCommandShown(app);
-    expect(flat(shown)).not.toContain('auto: classifier');
+    expect(flatScreen(shown)).not.toContain('auto: classifier');
     app.unmount();
   });
 });
@@ -196,15 +202,15 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       ...(options.classifierViews === undefined ? {} : { classifierViews: options.classifierViews }),
       ...(options.sessionFailure === undefined ? {} : { sessionFailure: options.sessionFailure }),
     });
-    await untilOutput(started.app, `mode: ${options.permissionMode}`);
+    await untilFrame(started.app, `◇ ${options.permissionMode}`);
     return started;
   };
 
   const waitForInputReturned = (app: StartedApp): Promise<string> =>
-    untilFrame(app, (frame) => !frame.includes('esc: go back') && !frame.includes('to choose') && frame.includes('│ >'));
+    untilFrame(app, (frame) => !frame.includes('esc: go back') && !frame.includes('to choose') && frame.includes('Ask anything'));
 
   const openAutoModeList = async (app: StartedApp): Promise<string> => {
-    await type(app, '/auto-mode', '> /auto-mode');
+    await type(app, '/auto-mode', '/auto-mode');
     app.stdin.write(KEYS.enter);
     return untilFrame(app, (frame) => frame.includes('Auto-mode classifier') && frame.includes('esc: go back'));
   };
@@ -245,14 +251,14 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       initialAutoClassifier: SESSION_CLASSIFIER_VIEW,
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: OTHER_CLASSIFIER_VIEW },
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickOtherClassifier(app, 'Yes');
-    await untilOutput(app, RESULT_OTHER);
-    const shown = await untilOutput(app, (output) => flat(output).includes(flat(afterNotice)));
+    await untilFrame(app, RESULT_OTHER);
+    const shown = await untilFrame(app, (frame) => flatScreen(frame).includes(flat(afterNotice)));
     expect(backend.calls).toContain('session');
-    const resultPos = flat(shown).indexOf(RESULT_OTHER);
-    const noticePos = flat(shown).indexOf(flat(afterNotice));
+    const resultPos = flatScreen(shown).indexOf(RESULT_OTHER);
+    const noticePos = flatScreen(shown).indexOf(flat(afterNotice));
     expect(resultPos).toBeGreaterThanOrEqual(0);
     expect(resultPos).toBeLessThan(noticePos);
     app.unmount();
@@ -267,14 +273,14 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       initialAutoClassifier: OTHER_CLASSIFIER_VIEW,
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: OTHER_CLASSIFIER_VIEW },
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickSessionModelClassifier(app, 'Yes');
-    await untilOutput(app, RESULT_SESSION);
-    const shown = await untilOutput(app, (output) => flat(output).includes(flat(afterNotice)));
+    await untilFrame(app, RESULT_SESSION);
+    const shown = await untilFrame(app, (frame) => flatScreen(frame).includes(flat(afterNotice)));
     expect(backend.calls).toContain('session');
-    const resultPos = flat(shown).indexOf(RESULT_SESSION);
-    const noticePos = flat(shown).indexOf(flat(afterNotice));
+    const resultPos = flatScreen(shown).indexOf(RESULT_SESSION);
+    const noticePos = flatScreen(shown).indexOf(flat(afterNotice));
     expect(resultPos).toBeGreaterThanOrEqual(0);
     expect(resultPos).toBeLessThan(noticePos);
     app.unmount();
@@ -288,14 +294,14 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       initialAutoClassifier: OTHER_CLASSIFIER_VIEW,
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: OTHER_CLASSIFIER_VIEW },
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickOtherClassifier(app, 'Yes');
-    await untilOutput(app, RESULT_OTHER);
+    await untilFrame(app, RESULT_OTHER);
     await waitForInputReturned(app);
     await backend.called('session');
     await nextCommandShown(app);
-    const finalFrame = flat(app.lastFrame() ?? '');
+    const finalFrame = flatScreen(app.lastFrame() ?? '');
     expect(backend.calls).toContain('session');
     expect(countOccurrences(finalFrame, flat(initialNotice))).toBe(1);
     const resultPos = finalFrame.indexOf(RESULT_OTHER);
@@ -312,16 +318,16 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
     });
 
     await pickOtherClassifier(app, 'Yes');
-    await untilOutput(app, RESULT_OTHER);
+    await untilFrame(app, RESULT_OTHER);
     await waitForInputReturned(app);
     const beforeAuto = await nextCommandShown(app);
     expect(backend.calls).not.toContain('session');
-    expect(flat(beforeAuto)).not.toContain('auto: classifier');
+    expect(flatScreen(beforeAuto)).not.toContain('auto: classifier');
 
-    await type(app, '/mode auto', '> /mode auto');
+    await type(app, '/mode auto', '/mode auto');
     app.stdin.write(KEYS.enter);
-    const entered = await untilOutput(app, (output) => flat(output).includes(flat(afterNotice)));
-    expect(flat(entered)).toContain(flat(afterNotice));
+    const entered = await untilFrame(app, (frame) => flatScreen(frame).includes(flat(afterNotice)));
+    expect(flatScreen(entered)).toContain(flat(afterNotice));
     app.unmount();
   });
 
@@ -332,15 +338,15 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       initialAutoClassifier: SESSION_CLASSIFIER_VIEW,
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: null },
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickOtherClassifier(app, 'Yes');
-    await untilOutput(app, RESULT_OTHER);
+    await untilFrame(app, RESULT_OTHER);
     await waitForInputReturned(app);
     await backend.called('session');
     const shown = await nextCommandShown(app);
     expect(backend.calls).toContain('session');
-    expect(flat(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
+    expect(flatScreen(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
     app.unmount();
   });
 
@@ -352,18 +358,18 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: OTHER_CLASSIFIER_VIEW },
       sessionFailure: new Error('runtime session read failed'),
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickOtherClassifier(app, 'Yes');
-    await untilOutput(app, 'runtime session read failed');
+    await untilFrame(app, 'runtime session read failed');
     await waitForInputReturned(app);
     const shown = await nextCommandShown(app);
     expect(backend.calls).toContain('session');
-    const resultPos = flat(shown).indexOf(RESULT_OTHER);
-    const errorPos = flat(shown).indexOf('runtime session read failed');
+    const resultPos = flatScreen(shown).indexOf(RESULT_OTHER);
+    const errorPos = flatScreen(shown).indexOf('runtime session read failed');
     expect(resultPos).toBeGreaterThanOrEqual(0);
     expect(resultPos).toBeLessThan(errorPos);
-    expect(flat(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
+    expect(flatScreen(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
     app.unmount();
   });
 
@@ -374,7 +380,7 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
       initialAutoClassifier: SESSION_CLASSIFIER_VIEW,
       classifierViews: { [CLASSIFIER_SESSION_MODEL]: SESSION_CLASSIFIER_VIEW, [CLASSIFIER_OTHER_MODEL]: OTHER_CLASSIFIER_VIEW },
     });
-    await untilOutput(app, (output) => flat(output).includes(flat(initialNotice)));
+    await untilFrame(app, (frame) => flatScreen(frame).includes(flat(initialNotice)));
 
     await pickOtherClassifier(app, 'No');
     await waitForInputReturned(app);
@@ -383,8 +389,8 @@ describe('the auto notice after /auto-mode changes the classifier in the TUI (E)
     await waitForInputReturned(app);
     const shown = await nextCommandShown(app);
     expect(backend.calls).not.toContain('session');
-    expect(flat(shown)).not.toContain(RESULT_OTHER);
-    expect(flat(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
+    expect(flatScreen(shown)).not.toContain(RESULT_OTHER);
+    expect(flatScreen(shown)).not.toContain(`auto: classifier ${CLASSIFIER_OTHER_MODEL}`);
     app.unmount();
   });
 });

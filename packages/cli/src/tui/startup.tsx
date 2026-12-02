@@ -63,9 +63,10 @@ const rowOf = (cells: readonly Cell[]): Row => {
 
 export const figureDrawn = (banner: StartupBanner, columns: number): boolean => banner.figure && artFits(columns, textLines(banner.config, banner.model, banner.cwd));
 
-export const bannerRows = (banner: StartupBanner, columns: number): Row[] => {
+export const bannerRows = (banner: StartupBanner, columns: number, filled = false): Row[] => {
   const { config, model, cwd, notices } = banner;
-  const inner = Math.max(1, columns - BOX_CHROME_COLUMNS);
+  const chrome = filled ? 0 : BOX_CHROME_COLUMNS;
+  const inner = Math.max(1, columns - chrome);
   const lines = textLines(config, model, cwd);
   const art = figureDrawn(banner, columns) ? FIGURE : [];
   const textWidth = art.length === 0 ? inner : inner - ART_WIDTH - ART_GAP;
@@ -80,11 +81,11 @@ export const bannerRows = (banner: StartupBanner, columns: number): Row[] => {
     ...(rightColumn[index] ?? []),
   ];
   const edge = (text: string): Cell => ({ text, token: 'banner.border' });
-  const framed = (cells: readonly Cell[]): Row => rowOf([edge('│'), { text: ' ' }, ...padded(cells, inner), { text: ' ' }, edge('│')]);
+  const framed = (cells: readonly Cell[]): Row => (filled ? rowOf(padded(cells, inner)) : rowOf([edge('│'), { text: ' ' }, ...padded(cells, inner), { text: ' ' }, edge('│')]));
   const bodyRows = Array.from({ length: Math.max(art.length, rightColumn.length) }, (_, index): Row => {
     const swing = art[index]?.swing;
     const rest = framed(bodyCells(index, art[index]?.rest));
     return swing === undefined ? rest : { ...rest, swing: framed(bodyCells(index, swing)) };
   });
-  return [rowOf([edge(`╭${'─'.repeat(inner + 2)}╮`)]), ...bodyRows, rowOf([edge(`╰${'─'.repeat(inner + 2)}╯`)])];
+  return filled ? bodyRows : [rowOf([edge(`╭${'─'.repeat(inner + 2)}╮`)]), ...bodyRows, rowOf([edge(`╰${'─'.repeat(inner + 2)}╯`)])];
 };

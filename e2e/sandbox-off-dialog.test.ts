@@ -13,13 +13,14 @@ describe('the sandbox-off dialog of a sign-in, reached through a runtime whose s
     const { home } = await prepareProduct({ settings: { sandbox: 'none' } });
     const pty = await spawnPty(home, [], {}, { fakes: true });
     await answerTrust(pty, 'trust');
-    await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
     await pty.type('/login chatgpt');
     await pty.key('enter', { until: 'The sandbox is off' });
     const dialog = await pty.waitForPrompt('The sandbox is off');
     expect(dialog.rows.join('\n')).toContain('› 2. Cancel');
-    const closed = await pty.key('escape', { until: [{ lacks: 'The sandbox is off' }, { shows: 'mode: manual', in: 'input' }] });
-    expect(closed.region('input')).toEqual([PROJECT_DIR_NAME, '>', expect.stringMatching(/^mode: manual \(shift\+tab\) +\S+ ↑$/)]);
+    const closed = await pty.key('escape', { until: [{ lacks: 'The sandbox is off' }, { shows: '◇ manual', in: 'input' }] });
+    expect(closed.region('transcript').join('\n')).toContain(PROJECT_DIR_NAME);
+    expect(closed.region('input')).toEqual(['Ask anything', '', expect.stringMatching(/^\+ {2}◇ manual +\S+ {3}↑$/)]);
     expect(fs.existsSync(path.join(home.root, OPEN_LOG_FILE_NAME))).toBe(false);
     await pty.key('ctrlD', { until: 'Press ctrl+d again to exit' });
     expect((await pty.key('ctrlD', { until: 'exit' })).status).toEqual({ code: 0, signal: null });

@@ -47,7 +47,7 @@ const panels: readonly Panel[] = [
     open: async (backend, app) => {
       callStarted(backend);
       backend.emit(frame({ type: 'tool.unknown.requested', approvalId: 'ap1', callIds: ['c1'], options: OPTIONS }));
-      await untilFrame(app, (shown) => shown.includes('1. Allow once') && shown.includes('cancel the run'));
+      await untilFrame(app, (shown) => shown.includes('Allow once') && shown.includes('cancel the run'));
     },
   },
   {
@@ -59,14 +59,14 @@ const panels: readonly Panel[] = [
     open: async (backend, app) => {
       await inputAsked(backend, app);
       app.stdin.write(KEYS.escape);
-      await untilFrame(app, (shown) => shown.includes('2. Decline') && shown.includes('cancel the run'));
+      await untilFrame(app, (shown) => shown.includes('Decline') && shown.includes('cancel the run'));
     },
   },
 ];
 
 const opened = async (panel: Panel, extra: Partial<AppProps> = {}) => {
   const started = await start({}, extra);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   await panel.open(started.backend, started.app);
   return started;
@@ -178,7 +178,7 @@ describe('ctrl+c with the exit armed and no panel open', () => {
   it('ctrl+c on the wait after a row was chosen ends the wait and goes back to the list, as esc does, and does not exit', { timeout: PLAN_TEST_TIMEOUT_MS }, async () => {
     const { app, backend, outcomes } = await startPlan({ accounts: [], dismissed: { 'invite:chatgpt': 'x' } });
     await backend.called('openSession');
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     const held = Promise.withResolvers<void>();
     const asked = Promise.withResolvers<void>();
     backend.sandbox = async () => {
@@ -199,14 +199,14 @@ describe('ctrl+c with the exit armed and no panel open', () => {
     expect(app.frames.slice(since).filter((shown) => shown.includes('The sandbox is off'))).toEqual([]);
     expect(app.frames.filter((shown) => shown.includes(HINT))).toEqual([]);
     app.stdin.write('typed');
-    await untilFrame(app, '> typed');
+    await untilFrame(app, 'typed');
     expect(outcomes).toEqual([]);
     app.unmount();
   });
 
   it('falls through the tool view to the input and exits at the second press', async () => {
     const { app, backend, exited } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash seq', rawInput: {} }));
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: Array.from({ length: 30 }, (_, index) => `out ${index}`).join('\n') }));
@@ -233,7 +233,7 @@ const freshPanels: readonly FreshPanel[] = [
   { name: 'the approval panel', title: 'Permission requested: sleep 60', ask: approvalAsked },
   {
     name: 'the effect-unknown panel',
-    title: '1. Allow once',
+    title: 'Allow once',
     ask: (backend) => {
       callStarted(backend);
       backend.emit(frame({ type: 'tool.unknown.requested', approvalId: 'ap1', callIds: ['c1'], options: OPTIONS }));
@@ -252,7 +252,7 @@ const freshPanels: readonly FreshPanel[] = [
 const workingWithSettle = async () => {
   const clock = manualClock();
   const started = await start({}, { now: clock.now, timers: clock.timers });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   clock.advance(KEY_SETTLE_MS);
   return { ...started, clock };

@@ -15,7 +15,7 @@ import { capturedOf } from '../keys/capture.ts';
 import type { ActionId, KeyContext, KeyTable } from '../keys/table.ts';
 import { LOADING_HINTS, OverlayView, overlayPanelRows, pickerSpec } from '../picker.tsx';
 import type { KeptScreen, Loaded, LoadingHint, Overlay, OverlayPorts, PanelOverlay, PickChoice, PickRequest, PickUpdate, WaitingOverlay } from '../picker.tsx';
-import { detailCapacity, detailPanelRows, detailTop, DetailView, SELECT_CONTEXTS, selectClick, selectHover, selectKey, selectLayout, selectPanelRows, selectRowAt, selectStart, selectText, SelectView, selectWheel, selectWithFilter } from '../select.tsx';
+import { detailCapacity, detailPanelRows, detailTop, DetailView, SELECT_CONTEXTS, selectClick, selectHitAt, selectHover, selectKey, selectLayout, selectPanelRows, selectStart, selectText, SelectView, selectWheel, selectWithFilter } from '../select.tsx';
 import type { SelectFrame, SelectLayout, SelectLine, SelectOutcome, SelectSpec, SelectState, SelectStep, TextRow } from '../select.tsx';
 import type { KeyEvent, TerminalEvent } from '../terminal/events.ts';
 import { promptTakesFocus, toolOf, withElicitationFlow } from '../transcript.ts';
@@ -116,8 +116,8 @@ export type Prompts = {
   runPromptKey(event: KeyEvent, keys: KeyTable): boolean;
   paste(text: string): boolean;
   panel(facts: PanelFacts): DrawnPanel | undefined;
-  press(facts: PanelFacts, row: number): void;
-  hover(facts: PanelFacts, row: number): boolean;
+  press(facts: PanelFacts, row: number, col?: number): void;
+  hover(facts: PanelFacts, row: number, col?: number): boolean;
   wheel(facts: PanelFacts, rows: number): void;
 };
 
@@ -138,7 +138,7 @@ export type PromptPointerHost = {
   allocation: RowAllocation;
   panelOpen: boolean;
   menuOpen: boolean;
-  panelPress(row: number): void;
+  panelPress(row: number, col: number): void;
   panelWheel(rows: number): void;
   menuPress(row: number): void;
   menuWheel(rows: number): void;
@@ -151,8 +151,10 @@ export const usePromptPointer = (host: PromptPointerHost): void => {
     if (hit === undefined) return false;
     const panel = hit.region === 'input' && host.panelOpen;
     if (!panel && !(hit.region === 'menu' && host.menuOpen)) return false;
-    if (event.kind === 'press' && event.button === 'left') (panel ? host.panelPress : host.menuPress)(hit.row);
-    else if (event.button === 'wheel-up') (panel ? host.panelWheel : host.menuWheel)(-WHEEL_ROWS);
+    if (event.kind === 'press' && event.button === 'left') {
+      if (panel) host.panelPress(hit.row, event.col);
+      else host.menuPress(hit.row);
+    } else if (event.button === 'wheel-up') (panel ? host.panelWheel : host.menuWheel)(-WHEEL_ROWS);
     else if (event.button === 'wheel-down') (panel ? host.panelWheel : host.menuWheel)(WHEEL_ROWS);
     return true;
   });
@@ -499,18 +501,18 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       if (layout.more > 0) scrollDetail(active, 0);
       return;
     }
-    apply(active, selectKey(active.spec, stateOf(active), event, keys, layout.capacity));
+    apply(active, selectKey(active.spec, stateOf(active), event, keys, layout.capacity, layout.buttons !== undefined));
   };
 
-  const selectPress = (active: Active, row: number): void => {
+  const selectPress = (active: Active, row: number, col?: number): void => {
     if (active.sending || detailOf(active) !== undefined) return;
-    const index = selectRowAt(layoutOf(active), row);
+    const index = selectHitAt(layoutOf(active), row, col);
     if (index !== undefined) apply(active, selectClick(active.spec, stateOf(active), index));
   };
 
-  const selectHoverAt = (active: Active, row: number): boolean => {
+  const selectHoverAt = (active: Active, row: number, col?: number): boolean => {
     if (active.sending || detailOf(active) !== undefined) return false;
-    const index = selectRowAt(layoutOf(active), row);
+    const index = selectHitAt(layoutOf(active), row, col);
     if (index === undefined) return false;
     const state = stateOf(active);
     const next = selectHover(active.spec, state, index);
@@ -1043,13 +1045,13 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         rows: elicitationFieldsRows({ ...fieldsProps, screenReader: host.screenReader }),
       };
     },
-    press: (facts, row) => {
+    press: (facts, row, col) => {
       const active = panelActive(facts);
-      if (active !== undefined) selectPress(active, row);
+      if (active !== undefined) selectPress(active, row, col);
     },
-    hover: (facts, row) => {
+    hover: (facts, row, col) => {
       const active = panelActive(facts);
-      return active === undefined ? false : selectHoverAt(active, row);
+      return active === undefined ? false : selectHoverAt(active, row, col);
     },
     wheel: (facts, rows) => {
       const active = panelActive(facts);

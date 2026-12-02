@@ -9,7 +9,7 @@ const API_ROW = 'OpenAI-compatible API';
 describe('an esc pressed right after enter on a list row is not remembered for a later screen', () => {
   it('acts on the screen showing: the list of APIs shows again, no address field is left open and nothing is saved', async () => {
     const { app, backend } = await startPlan({ accounts: [] });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await submitLine(app, '/login');
     const listed = await untilFrame(app, 'Add an API key');
     app.stdin.write(`${KEYS.down.repeat(rowNumberOf(listed, 'Add an API key') - 1)}${KEYS.enter}`);

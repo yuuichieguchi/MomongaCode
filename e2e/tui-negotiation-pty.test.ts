@@ -13,12 +13,12 @@ describe('tui: terminal negotiation through a pty', () => {
 
     const pty = await spawnPty(home, []);
     await answerTrust(pty, 'trust');
-    const { rows } = await pty.waitFor({ shows: 'mode: manual', in: 'input' });
+    const { rows } = await pty.waitFor({ shows: '◇ manual', in: 'input' });
     const screen = rows.join('\n');
     expect(screen, screen).toContain('(•ᴥ•)');
-    expect(screen, screen).toMatch(/MomongaCode v\S+/);
-    expect(screen, screen).toMatch(/model: \S+/);
-    expect(screen, screen).toContain('mode: manual (shift+tab)');
+    expect(screen, screen).toContain('MomongaCode');
+    expect(screen, screen).toContain('What shall we build in ');
+    expect(screen, screen).toMatch(/\+ {2}◇ manual +\S+ {3}↑/);
 
     await pty.key('ctrlD', { until: 'Press ctrl+d again to exit' });
     expect((await pty.key('ctrlD', { until: 'exit' })).status).toEqual({ code: 0, signal: null });

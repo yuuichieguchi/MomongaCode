@@ -16,7 +16,7 @@ const NOT_ELIGIBLE_MESSAGE = 'This account is not eligible for plan use in this 
 const PLAN = { profile: 'chatgpt', account: 'work' };
 
 const ready = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
 };
 
 const failWith = (backend: FakePlanBackend, code: string, message: string, plan: { profile: string; account?: string } = PLAN): void => {

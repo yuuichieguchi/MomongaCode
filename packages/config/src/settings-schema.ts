@@ -767,6 +767,7 @@ export const SETTINGS_SCHEMA = {
         copyOnSelect: { type: 'boolean', default: TUI_DEFAULTS.copyOnSelect },
         attachFileMentions: { type: 'boolean', default: TUI_DEFAULTS.attachFileMentions },
         promptSuggestions: { type: 'boolean', default: TUI_DEFAULTS.promptSuggestions },
+        sidebar: { type: 'boolean', default: TUI_DEFAULTS.sidebar },
       },
       additionalProperties: false,
     },

@@ -17,14 +17,14 @@ const HERE_TWO = conversationOf('0123456700000000', 'here second', 'Also here.')
 const THERE = conversationOf('fedcba9876543210', 'over there', 'Done there.', '/work/other');
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
 describe('/resume, unchanged (11)', () => {
   it('/resume <id> of a session of this folder opens it in this TUI', async () => {
     const { app, backend, outcomes } = await start({ conversations: [HERE_ONE, THERE] }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume 0123456789abcdef');
     await untilFrame(app, 'Done here.');
     expect(backend.calls).toContain('resume:0123456789abcdef');
@@ -34,7 +34,7 @@ describe('/resume, unchanged (11)', () => {
 
   it('the list without an id shows only the sessions of this folder', async () => {
     const { app } = await start({ conversations: [HERE_ONE, THERE] }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume');
     const listed = await untilFrame(app, (frame) => frame.includes(RESUME_PICKER_TITLE) && frame.includes('here first'));
     expect(listed).not.toContain('over there');
@@ -43,7 +43,7 @@ describe('/resume, unchanged (11)', () => {
 
   it('a prefix that matches more than one session is refused with the matching ids', async () => {
     const { app, outcomes } = await start({ conversations: [HERE_ONE, HERE_TWO] }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await enter(app, '/resume 01234567');
     await untilFrame(app, '01234567 matches more than one session: 0123456789abcdef, 0123456700000000');
     expect(outcomes).toEqual([]);
@@ -59,7 +59,7 @@ describe('/resume, unchanged (11)', () => {
 
   it('is refused while a run is working, for a session of another folder too, and nothing restarts', async () => {
     const { app, backend, outcomes } = await start({ conversations: [THERE] }, { now: () => NOW });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
 
     await enter(app, '/resume fedcba98');

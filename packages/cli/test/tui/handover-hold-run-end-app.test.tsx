@@ -7,7 +7,7 @@ import { frame, runStarted, start, type } from '../tui-harness.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS * 2 });
 
-const READY = 'mode: manual';
+const READY = '◇ manual';
 const BUSY = 'esc to cancel';
 const ROWS = ['answer row 01', 'answer row 02', 'answer row 03', 'answer row 04 last'];
 
@@ -70,7 +70,7 @@ describe.each(['scrollback', 'fullscreen'] as const)('a run that ends while a ha
   it('with a message queued before the attempt, the run it becomes is followed after the first ends, and its approval and waiting row are intact after resume', async () => {
     const started = await opened(screen);
     const { app, backend } = started;
-    await type(app, 'two', '> two');
+    await type(app, 'two', 'two');
     app.stdin.write(KEYS.tab);
     await untilFrame(app, 'queued  two');
     backend.deliverInbox('row-1');

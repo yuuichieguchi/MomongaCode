@@ -7,22 +7,29 @@ import type { Instance } from '../ink-helpers.ts';
 import { choose, startPlan, submitLine } from '../fake-plan-gateway.tsx';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
 import { SESSION } from '../fake-backend.ts';
+import { stripVTControlCharacters } from 'node:util';
 import { WIDE_TEST_SCREEN, columnOf } from './screen-fakes.ts';
-import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
+import { displayWidth } from '../../src/tui/screen/wrap.ts';
 
 const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
 const press = (row: number, col = 6): TerminalEvent => ({ type: 'mouse', kind: 'press', button: 'left', col, row, ...plain });
-const wheel = (button: 'wheel-up' | 'wheel-down', row: number): TerminalEvent => ({ type: 'mouse', kind: 'wheel', button, col: 6, row, ...plain });
+const wheel = (button: 'wheel-up' | 'wheel-down', row: number, col = 6): TerminalEvent => ({ type: 'mouse', kind: 'wheel', button, col, row, ...plain });
 
 const CTRL_O = '\u000f';
 
-const COLUMN_LEFT = (WIDE_TEST_SCREEN.columns - COLUMN_MAX_WIDTH) / 2;
-
 const cardRowsOf = (shown: string): string => columnOf(shown, WIDE_TEST_SCREEN.columns).map((row) => row.replace(/^│ /, '')).join('\n');
 
-const screenRowOf = (app: Instance, text: string): number => (app.lastFrame() ?? '').split('\n').findIndex((line) => line.includes(text)) + 1;
+const plainLines = (app: Instance): string[] => stripVTControlCharacters(app.lastFrame() ?? '').split('\n');
 
-const TRUST_HINT = 'up/down to move · enter to choose · esc: No, continue without its project settings';
+const screenRowOf = (app: Instance, text: string): number => plainLines(app).findIndex((line) => line.includes(text)) + 1;
+
+const screenColOf = (app: Instance, text: string): number => {
+  const line = plainLines(app).find((candidate) => candidate.includes(text));
+  if (line === undefined) return 6;
+  return displayWidth(line.slice(0, line.indexOf(text))) + 2;
+};
+
+const TRUST_HINT = 'left/right to move · enter to choose · esc: No, continue without its project settings';
 const NO_TRUST = 'No, continue without its project settings';
 
 const ALLOW = { optionId: 'o1', name: 'Allow once', kind: 'allow_once' };
@@ -36,7 +43,7 @@ const askFor = (backend: FakeBackend, callId: string, approvalId: string, option
 
 const approving = async (options: readonly unknown[], size: { columns?: number; rows?: number } = {}, reason = 'asks') => {
   const started = await start({}, {}, size);
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   askFor(started.backend, 'c1', 'ap1', options, reason);
   await untilFrame(started.app, (now) => now.includes('Permission requested: Bash c1') && now.includes('to choose'));
@@ -50,22 +57,21 @@ describe('the folder trust prompt is the selection component and only enter deci
     return started;
   };
 
-  it('starts on Yes, numbers its rows and names the keys that act', async () => {
+  it('starts on Yes, shows horizontal buttons and names the keys that act', async () => {
     const { app } = await trusting();
     const shown = app.lastFrame() ?? '';
-    expect(shown).toContain('› 1. Yes, I trust this folder');
-    expect(shown).toContain(`  2. ${NO_TRUST}`);
+    expect(shown).toContain('[ Yes, I trust this folder ]');
+    expect(shown).toContain(`[ ${NO_TRUST} ]`);
     expect(shown).toContain(TRUST_HINT);
     app.unmount();
   });
 
-  it('a digit only moves the highlight and enter decides the highlighted row', async () => {
+  it('a digit only moves the highlight and enter decides the highlighted button', async () => {
     const { app, backend } = await trusting();
     app.stdin.write('2');
-    await untilFrame(app, `› 2. ${NO_TRUST}`);
     expect(backend.calls).toEqual(['boot']);
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -73,15 +79,19 @@ describe('the folder trust prompt is the selection component and only enter deci
   it('escape is the same as choosing No', async () => {
     const { app, backend } = await trusting();
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
 
-  it('a press on a row decides it', async () => {
+  it('a first press on an unselected button moves highlight and a second press decides it (O3(b))', async () => {
     const { app, backend, terminal } = await trusting();
-    expect(terminal.emit(press(screenRowOf(app, `2. ${NO_TRUST}`), COLUMN_LEFT + 6))).toBe(true);
-    await untilFrame(app, 'mode: manual');
+    const row = screenRowOf(app, NO_TRUST);
+    const col = screenColOf(app, NO_TRUST);
+    expect(terminal.emit(press(row, col))).toBe(true);
+    expect(backend.calls).toEqual(['boot']);
+    expect(terminal.emit(press(row, col))).toBe(true);
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -91,8 +101,9 @@ describe('the tool approval is the selection component and decides at once', () 
   it('names the keys that act, with the row escape decides', async () => {
     const { app } = await approving([ALLOW, ALWAYS_REJECT, REJECT]);
     const shown = app.lastFrame() ?? '';
-    expect(shown).toContain('› 1. Allow once');
-    expect(shown).toContain('1-9 or enter to choose · up/down to move · esc: Reject once · ctrl+c: cancel the run');
+    expect(shown).toContain('[ Allow once ]');
+    expect(shown).toContain('[ Reject once ]');
+    expect(shown).toContain('1-9 or enter to choose · left/right to move · esc: Reject once · ctrl+c: cancel the run');
     app.unmount();
   });
 
@@ -114,7 +125,7 @@ describe('the tool approval is the selection component and decides at once', () 
 
   it('escape does nothing and is not in the hint when no option rejects', async () => {
     const { app, backend } = await approving([ALLOW]);
-    expect(app.lastFrame()).toContain('1-9 or enter to choose · up/down to move · ctrl+c: cancel the run');
+    expect(app.lastFrame()).toContain('1-9 or enter to choose · left/right to move · ctrl+c: cancel the run');
     app.stdin.write(KEYS.escape);
     app.stdin.write('1');
     await backend.called('approve:ap1:o1');
@@ -130,17 +141,17 @@ describe('the tool approval is the selection component and decides at once', () 
     app.unmount();
   });
 
-  it('a press on a row decides it as enter on that row would', async () => {
+  it('a press on a button decides it as enter on that choice would', async () => {
     const { app, backend, terminal } = await approving([ALLOW, REJECT], { columns: 80, rows: 16 });
-    expect(terminal.emit(press(screenRowOf(app, '2. Reject once')))).toBe(true);
+    expect(terminal.emit(press(screenRowOf(app, 'Reject once'), screenColOf(app, 'Reject once')))).toBe(true);
     await backend.called('approve:ap1:o3');
     app.unmount();
   });
 
   it('a press elsewhere in the panel decides nothing', async () => {
     const { app, backend, terminal } = await approving([ALLOW, REJECT], { columns: 80, rows: 16 });
-    expect(terminal.emit(press(screenRowOf(app, 'Permission requested')))).toBe(true);
-    expect(terminal.emit(wheel('wheel-down', screenRowOf(app, '2. Reject once')))).toBe(true);
+    expect(terminal.emit(press(screenRowOf(app, 'Permission requested'), screenColOf(app, 'Permission requested')))).toBe(true);
+    expect(terminal.emit(wheel('wheel-down', screenRowOf(app, 'Reject once'), screenColOf(app, 'Reject once')))).toBe(true);
     app.stdin.write('1');
     await backend.called('approve:ap1:o1');
     expect(backend.calls.filter((call) => call.startsWith('approve:'))).toEqual(['approve:ap1:o1']);
@@ -149,13 +160,14 @@ describe('the tool approval is the selection component and decides at once', () 
 
   it('ignores keys and presses after a decision was sent and shows sending... until the prompt is withdrawn', async () => {
     const { app, backend, terminal } = await approving([ALLOW, REJECT], { columns: 80, rows: 16 });
-    const rejectRow = screenRowOf(app, '2. Reject once');
+    const rejectRow = screenRowOf(app, 'Reject once');
+    const rejectCol = screenColOf(app, 'Reject once');
     app.stdin.write('1');
     await untilFrame(app, 'sending...');
     app.stdin.write('2');
     app.stdin.write(KEYS.enter);
     app.stdin.write(KEYS.escape);
-    terminal.emit(press(rejectRow));
+    terminal.emit(press(rejectRow, rejectCol));
     backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
     await untilFrame(app, (shown) => !shown.includes('Permission requested'));
     expect(backend.calls.filter((call) => call.startsWith('approve:'))).toEqual(['approve:ap1:o1']);
@@ -180,7 +192,7 @@ describe('the tool approval is the selection component and decides at once', () 
     backend.emit(frame({ type: 'tool.permission.cancelled', approvalId: 'ap1' }));
     await untilFrame(app, (shown) => !shown.includes('Permission requested'));
     app.stdin.write('1');
-    await untilFrame(app, '> 1');
+    await untilFrame(app, (shown) => columnOf(shown, WIDE_TEST_SCREEN.columns).some((row) => row.includes('1') && !row.includes('Ask anything')));
     expect(backend.calls.filter((call) => call.startsWith('approve:'))).toEqual([]);
     app.unmount();
   });
@@ -201,7 +213,7 @@ describe('the tool approval is the selection component and decides at once', () 
     const clipped = app.lastFrame() ?? '';
     expect(clipped).toMatch(/… \d+ more lines \(ctrl\+o shows all\)/);
     expect(clipped).not.toContain('reason 29');
-    expect(clipped).toContain('2. Reject once');
+    expect(clipped).toContain('Reject once');
     app.stdin.write(CTRL_O);
     const detail = await untilFrame(app, 'up/down to scroll · esc to return');
     expect(detail).not.toContain('Reject once');
@@ -211,7 +223,7 @@ describe('the tool approval is the selection component and decides at once', () 
     await untilFrame(app, 'reason 29');
     app.stdin.write('1');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, '2. Reject once');
+    await untilFrame(app, 'Reject once');
     expect(backend.calls.filter((call) => call.startsWith('approve:') || call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
   });
@@ -222,7 +234,7 @@ describe('the decision of an MCP input is the selection component', () => {
 
   const asked = async () => {
     const started = await start();
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await runStarted(started.backend, started.app, 'ask');
     started.backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'mcp__calc__ask', kind: 'other', title: 'mcp__calc__ask {}', rawInput: {} }));
     started.backend.emit(frame({ type: 'tool.elicitation.requested', inputId: 'in1', callId: 'c1', server: 'calc', requests: [FORM] }));
@@ -234,9 +246,9 @@ describe('the decision of an MCP input is the selection component', () => {
     const { app, backend } = await asked();
     expect(app.lastFrame()).toContain('enter to confirm the value · esc: decline or cancel instead');
     app.stdin.write(KEYS.escape);
-    const decision = await untilFrame(app, '2. Decline');
-    expect(decision).toContain('› 1. Submit');
-    expect(decision).toContain('1-9 or enter to choose · up/down to move · esc: Decline · ctrl+c: cancel the run');
+    const decision = await untilFrame(app, '[ Decline ]');
+    expect(decision).toContain('[ Submit ]');
+    expect(decision).toContain('1-9 or enter to choose · left/right to move · esc: Decline · ctrl+c: cancel the run');
     app.stdin.write(KEYS.escape);
     await backend.called('elicit:in1');
     expect(backend.elicitationAnswers[0]?.responses).toEqual({ profile: { action: 'decline' } });
@@ -247,7 +259,7 @@ describe('the decision of an MCP input is the selection component', () => {
   it('ctrl+c cancels the run', async () => {
     const { app, backend } = await asked();
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, '2. Decline');
+    await untilFrame(app, '[ Decline ]');
     app.stdin.write(KEYS.ctrlC);
     await backend.called('cancel:run-1');
     expect(backend.elicitationAnswers).toEqual([]);
@@ -258,21 +270,21 @@ describe('the decision of an MCP input is the selection component', () => {
 describe('a picker is the selection component', () => {
   it('decides at once by a digit and escape goes back', async () => {
     const { app, backend } = await startPlan({ models: [SESSION.model, 'ollama/qwen3.8:27b'] });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/model', '> /model');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model', '/model');
     app.stdin.write(KEYS.enter);
     const picker = await untilFrame(app, (shown) => shown.includes('qwen3.8:27b ') && shown.includes('esc: go back'));
     expect(picker).toContain('› 1. scripted-model (current)  metered');
     expect(picker).toContain('a change applies from the next run');
     expect(picker).toContain('1-9 or enter to choose · up/down to move · tab: also use at every start · esc: go back');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, /^(?![\s\S]*qwen3\.8:27b +metered)[\s\S]*mode: manual/);
-    await type(app, '/model', '> /model');
+    await untilFrame(app, /^(?![\s\S]*qwen3\.8:27b +metered)[\s\S]*◇ manual/);
+    await type(app, '/model', '/model');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'esc: go back');
     app.stdin.write('2');
     await untilOutput(app, 'model: ollama/qwen3.8:27b');
-    await untilFrame(app, /^(?![\s\S]*esc: go back)[\s\S]*mode: manual/);
+    await untilFrame(app, /^(?![\s\S]*esc: go back)[\s\S]*◇ manual/);
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
   });
@@ -282,7 +294,7 @@ describe('the sandbox-off dialog is decided only by enter and starts on the safe
   it('starts on Cancel, a digit only moves, and escape cancels', async () => {
     const { app, backend } = await startPlan({ accounts: [] });
     backend.sandbox = async () => 'none';
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await submitLine(app, '/login chatgpt');
     const dialog = await untilFrame(app, (shown) => shown.includes('The sandbox is off') && shown.includes('esc: Cancel'));
     expect(dialog).toContain('› 2. Cancel');
@@ -293,7 +305,7 @@ describe('the sandbox-off dialog is decided only by enter and starts on the safe
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => !shown.includes('The sandbox is off'));
     app.stdin.write('typed');
-    await untilFrame(app, '> typed');
+    await untilFrame(app, 'typed');
     expect(backend.planCalls.map((call) => call.route)).not.toContain('sign-in/begin');
     app.unmount();
   });
@@ -302,8 +314,8 @@ describe('the sandbox-off dialog is decided only by enter and starts on the safe
 describe('the slash menu is the same rows, inline above the input', () => {
   it('lists the matching commands with their descriptions, the highlighted one first', async () => {
     const { app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/mo', '> /mo');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/mo', '/mo');
     const shown = await untilFrame(app, '› /mode');
     expect(cardRowsOf(shown)).toMatch(/› \/mode .*\n {2}\/model \[model\] \[effort\] \[--start\] {2}/);
     expect(shown).not.toMatch(/\/models\b/);
@@ -312,20 +324,20 @@ describe('the slash menu is the same rows, inline above the input', () => {
 
   it('down moves and tab completes the highlighted name into the input', async () => {
     const { app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/mo', '> /mo');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/mo', '/mo');
     await untilFrame(app, '› /mode');
     app.stdin.write(KEYS.down);
     await untilFrame(app, '› /model [model]');
     app.stdin.write('\t');
-    await untilFrame(app, /│ > \/model {2}/);
+    await untilFrame(app, /│ \/model {2}/);
     app.unmount();
   });
 
   it('enter runs the highlighted command', async () => {
     const { app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/hel', '> /hel');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/hel', '/hel');
     await untilFrame(app, '› /help');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, '/help  list the commands, the keys and the mouse actions');
@@ -334,23 +346,23 @@ describe('the slash menu is the same rows, inline above the input', () => {
 
   it('says when no command matches and escape closes the menu and keeps the text', async () => {
     const { app, backend } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/xyz', '> /xyz');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/xyz', '/xyz');
     await untilFrame(app, 'No commands match "/xyz"');
     app.stdin.write(KEYS.escape);
-    const closed = await untilFrame(app, /^(?![\s\S]*No commands match)[\s\S]*> \/xyz/);
-    expect(closed).toContain('> /xyz');
+    const closed = await untilFrame(app, /^(?![\s\S]*No commands match)[\s\S]*\/xyz/);
+    expect(closed).toContain('/xyz');
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
   });
 
   it('a press on a row completes it into the input and does not run it', async () => {
     const { app, terminal } = await start({}, {}, { columns: 80, rows: 24 });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/mo', '> /mo');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/mo', '/mo');
     await untilFrame(app, '› /mode');
     expect(terminal.emit(press(screenRowOf(app, '/model [model]')))).toBe(true);
-    await untilFrame(app, /│ > \/model {2}/);
+    await untilFrame(app, /│ \/model {2}/);
     app.unmount();
   });
 });

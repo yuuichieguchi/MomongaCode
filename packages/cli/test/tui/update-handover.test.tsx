@@ -218,7 +218,7 @@ describe('runInteractive background update handover wiring', () => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
     try {
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
       expect(watchCount()).toBe(1);
 
       harness.state.value = { checkedAt: 10, outcome: { kind: 'installed', version: '2.0.0' }, announced: false };
@@ -337,7 +337,7 @@ describe('runInteractive background update handover wiring', () => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
     try {
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
       const drawn = output();
       const clearAt = drawn.indexOf(CLEAR_BEFORE_FIRST_FRAME);
       const bannerAt = drawn.indexOf('MomongaCode v2.0.0');
@@ -380,7 +380,7 @@ describe('runInteractive background update handover wiring', () => {
     try {
       await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('MomongaCode v2.0.0'), { timeout: 5000 })]);
       expect(output()).not.toContain(CLEAR_BEFORE_FIRST_FRAME);
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
       expect(output()).not.toContain(CLEAR_BEFORE_FIRST_FRAME);
 
       send('\u0004');
@@ -419,7 +419,7 @@ describe('runInteractive background update handover wiring', () => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
     try {
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
 
       harness.state.value = { checkedAt: 10, outcome: { kind: 'installed', version: '2.0.0' }, announced: false };
       bg.resolve();

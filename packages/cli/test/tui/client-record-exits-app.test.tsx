@@ -17,13 +17,13 @@ import { type } from '../tui-harness.tsx';
 
 const ESC = '\u001b';
 const NOW = 10_000_000_000;
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 const BOUND = { boundMs: 2000 };
 
 const ofClient = (log: readonly string[]): string[] => log.filter((entry) => !entry.startsWith('opened:'));
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
@@ -95,7 +95,7 @@ const startOnLayer = (options: FakeBackendOptions = {}) => {
 describe('the terminal UI and its client record at the other ways out (design §3.3, C2 row f)', () => {
   it('/clear before any session is open attaches nothing, and the first session attaches startup', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await enter(started.app, '/clear');
     await enter(started.app, 'go');
     await untilOutput(started.app, '> go');
@@ -110,9 +110,9 @@ describe('the terminal UI and its client record at the other ways out (design §
 
   it('sends no detach when a signal ends the process', async () => {
     const app = startOnLayer();
-    await app.shows('mode: manual');
+    await app.shows('◇ manual');
     app.feed('go');
-    await app.shows('> go');
+    await app.shows('go');
     app.feed('\r');
     await app.backend.called('openSession');
     app.backend.finish(runView());

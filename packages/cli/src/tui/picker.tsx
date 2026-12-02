@@ -13,7 +13,7 @@ export type PickRow = SelectRow;
 
 export type PickUpdate = Pick<SelectSpec, 'rows'> & Partial<Pick<SelectSpec, 'lines'>> & { readonly alt?: SelectSpec['alt'] | undefined; readonly highlight: number };
 
-export type PickRequest = Pick<SelectSpec, 'title' | 'lines' | 'rows' | 'confirm' | 'alt'> &
+export type PickRequest = Pick<SelectSpec, 'title' | 'lines' | 'rows' | 'confirm' | 'alt' | 'buttons'> &
   Partial<Pick<SelectSpec, 'initial' | 'decideOn' | 'escape' | 'filter'>> & { readonly showModelInFooter?: boolean; readonly onHighlight?: (index: number) => void; readonly watch?: (show: (update: PickUpdate) => void) => () => void };
 
 const FILTER_FROM_ROWS = 10;

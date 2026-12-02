@@ -22,7 +22,7 @@ const namedKey = (name: 'enter' | 'escape' | 'tab' | 'backspace' | 'up'): Termin
 const mouseClick: TerminalEvent = { type: 'mouse', kind: 'press', button: 'left', row: 2, col: 4, ...plain };
 
 const settings = (): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true } satisfies ResolvedTuiSettings,
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true } satisfies ResolvedTuiSettings,
   save: async () => undefined,
 });
 
@@ -86,8 +86,8 @@ describe('early input collector before App takes input', () => {
         onExit={() => undefined}
       />,
     );
-    expect(app.frames[0] ?? '').toContain('> ab');
-    const ready = await untilFrame(app, (frame) => frame.includes('> abcd') && frame.includes('mode: manual'));
+    expect(app.frames[0] ?? '').toContain('ab');
+    const ready = await untilFrame(app, (frame) => frame.includes('abcd') && frame.includes('◇ manual'));
     expect(ready).not.toContain('abcdabcd');
     app.unmount();
   });

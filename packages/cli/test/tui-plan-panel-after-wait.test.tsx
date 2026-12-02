@@ -28,7 +28,7 @@ const waitingForBrowser = async () => {
   const clock = manualClock(1_000_000);
   const started = await startPlan({ ...FIRST_SIGN_IN, completeHeld: browser.promise }, {}, {}, { now: clock.now, timers: clock.timers });
   const { app, backend } = started;
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   app.stdin.write('/login');
   await untilFrame(app, '/login');
   clock.advance(QUIET);
@@ -81,7 +81,7 @@ describe('a panel that follows a wait or another list of the same flow opens fre
   it('Esc on the waiting screen returns to the list fresh', async () => {
     const clock = manualClock(1_000_000);
     const { app } = await startPlan({ ...FIRST_SIGN_IN, callbackArrives: false }, {}, {}, { now: clock.now, timers: clock.timers });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write('/login');
     await untilFrame(app, '/login');
     clock.advance(QUIET);

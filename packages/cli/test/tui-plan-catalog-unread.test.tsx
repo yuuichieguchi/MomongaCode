@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GatewayAnswerError } from '../src/client/gateway-client.ts';
 import { untilFrame } from './ink-helpers.ts';
 import { PLAN_TEST_TIMEOUT_MS, account, startPlan, submitLine } from './fake-plan-gateway.tsx';
+import { WIDE_TEST_SCREEN, columnText } from './tui/screen-fakes.ts';
 
 vi.hoisted(() => {
   process.env['FORCE_COLOR'] = '3';
@@ -25,11 +26,11 @@ describe('/login: a model list that cannot be read after a sign-in leaves a way 
       complete: { outcome: 'signed_in', account: signedIn, firstSignIn: false },
       catalogFailures: { chatgpt: new GatewayAnswerError(OVER_BOUND, 502, { code: 'list_invalid', message: OVER_BOUND }) },
     });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await submitLine(app, '/login chatgpt');
     const frame = await untilFrame(app, (shown) => shown.replace(/\u001b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').includes('--window <tokens> --yes'));
     expect(lineWith(frame, OVER_BOUND)).toMatch(ERROR_COLOUR);
-    const plain = frame.replace(/\u001b\[[0-9;]*m/g, '');
+    const plain = columnText(frame.replace(/\u001b\[[0-9;]*m/g, ''), WIDE_TEST_SCREEN.columns);
     expect(plain).toContain('Signed in as');
     expect(plain.replace(/\s+/g, ' ')).toContain(HINT);
     expect(plain).not.toContain('Choose a model of chatgpt');

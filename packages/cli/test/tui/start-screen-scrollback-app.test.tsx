@@ -27,7 +27,7 @@ const SCREEN = { columns: 100, rows: 30, screen: 'scrollback' as const };
 const REFUSED = '/work/project/.momonga/settings.json: Unexpected end of JSON input';
 
 const settings = (given: Partial<ResolvedTuiSettings> = {}): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'scrollback', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'scrollback', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given },
   save: async () => undefined,
 });
 
@@ -127,7 +127,7 @@ describe('Decision 7: scrollback holds the start screen until connected model ca
         onExit={() => undefined}
       />,
     );
-    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('◇ manual'));
     await new Promise<void>((resolve) => systemTiming.setTimeout(resolve, 40));
     expect(writtenBlocks(app.frames).filter((block) => block.includes(VERSION))).toEqual([]);
 
@@ -221,14 +221,14 @@ describe('Decision 7: scrollback holds the start screen until connected model ca
         onExit={() => undefined}
       />,
     );
-    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('◇ manual'));
     app.stdin.write('/model other-model');
-    await untilFrame(app, '> /model other-model');
+    await untilFrame(app, '/model other-model');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (frame) => modelLinesOf(frame).some((line) => line.includes('other-model')));
 
     app.stdin.write('/note-test');
-    await untilFrame(app, '> /note-test');
+    await untilFrame(app, '/note-test');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'after model');
 
@@ -290,17 +290,17 @@ describe('Decision 7: scrollback holds the start screen until connected model ca
     app.stdin.write(KEYS.escape);
     await untilFrame(app, 'no model connected');
     app.stdin.write('hello');
-    await untilFrame(app, '> hello');
+    await untilFrame(app, 'hello');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (frame) => !frame.includes(VERSION));
     app.stdin.write(KEYS.ctrlC);
-    await untilFrame(app, (frame) => !frame.includes('> hello'));
+    await untilFrame(app, (frame) => !frame.includes('hello'));
 
     // Simulate adding a model in settings + connecting while backend.model() stays pending.
     const nextModels = [SCRIPTED_MODEL];
     backend.models = async () => nextModels.map((id) => listedEntryOf(id, capabilitiesOf()));
     app.stdin.write('/connect-test');
-    await untilFrame(app, '> /connect-test');
+    await untilFrame(app, '/connect-test');
     app.stdin.write(KEYS.enter);
 
     // The note written after connecting must flush to scrollback without waiting for secondRead!
@@ -349,13 +349,13 @@ describe('Decision 7: scrollback holds the start screen until connected model ca
         onExit={() => undefined}
       />,
     );
-    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('mode: manual'));
+    await untilFrame(app, (frame) => frame.includes('model: scripted-model') && frame.includes('◇ manual'));
     await new Promise<void>((resolve) => systemTiming.setTimeout(resolve, 40));
     expect(writtenBlocks(app.frames).filter((block) => block.includes(VERSION))).toEqual([]);
 
     available = [];
     app.stdin.write('/refresh-test');
-    await untilFrame(app, '> /refresh-test');
+    await untilFrame(app, '/refresh-test');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (frame) => !frame.includes(VERSION));
     readHeld.resolve();

@@ -12,7 +12,7 @@ const userTui = async (tui: Record<string, unknown> | undefined) => {
   return (await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui;
 };
 
-const A11Y_OFF = { screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true };
+const A11Y_OFF = { screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true };
 
 describe('tui.theme and tui.notify', () => {
   it('name the five sets and the three notification values', () => {
@@ -26,7 +26,7 @@ describe('tui.theme and tui.notify', () => {
 
   it('are described by the settings schema under one tui object', () => {
     const tui = SETTINGS_SCHEMA.properties['tui'] as { properties: Record<string, unknown> };
-    expect(Object.keys(tui.properties).sort()).toEqual(['attachFileMentions', 'copyOnSelect', 'mouse', 'notify', 'promptSuggestions', 'reducedMotion', 'screen', 'screenReader', 'theme']);
+    expect(Object.keys(tui.properties).sort()).toEqual(['attachFileMentions', 'copyOnSelect', 'mouse', 'notify', 'promptSuggestions', 'reducedMotion', 'screen', 'screenReader', 'sidebar', 'theme']);
   });
 
   it.each(TUI_THEMES)('accepts the theme %s', async (theme) => {
@@ -186,5 +186,34 @@ describe('tui.promptSuggestions', () => {
     const tree = makeTree();
     await writeTuiSetting(tree.home, userSettingsPath(tree), 'promptSuggestions', false, UNABORTED);
     expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.promptSuggestions).toBe(false);
+  });
+});
+
+describe('tui.sidebar', () => {
+  it('defaults to true and accepts false in user settings', async () => {
+    expect((await userTui(undefined)).sidebar).toBe(true);
+    expect((await userTui({ sidebar: false })).sidebar).toBe(false);
+  });
+
+  it('refuses a value that is not a boolean', async () => {
+    const tree = makeTree();
+    writeJson(userSettingsPath(tree), { tui: { sidebar: 'yes' } });
+    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/sidebar');
+  });
+
+  it('cannot be set by a project or local file', async () => {
+    const tree = makeTree();
+    writeJson(projectSettingsPath(tree), { tui: { sidebar: false } });
+    writeJson(localSettingsPath(tree), { tui: { sidebar: false } });
+    const { settings, warnings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    expect(settings.tui.sidebar).toBe(true);
+    expect(warnings).toContain(`${projectSettingsPath(tree)}: tui.sidebar is only honored in user settings; discarded`);
+    expect(warnings).toContain(`${localSettingsPath(tree)}: tui.sidebar is only honored in user settings; discarded`);
+  });
+
+  it('is written by writeTuiSetting', async () => {
+    const tree = makeTree();
+    await writeTuiSetting(tree.home, userSettingsPath(tree), 'sidebar', false, UNABORTED);
+    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.sidebar).toBe(false);
   });
 });

@@ -7,7 +7,7 @@ import { runView } from '../fake-backend.ts';
 import { type } from '../tui-harness.tsx';
 
 const NOW = 10_000_000_000;
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 const WAIT = { boundMs: 3000 };
 
 const ELSEWHERE: FakeConversation = {
@@ -17,13 +17,13 @@ const ELSEWHERE: FakeConversation = {
 };
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
 const startedIdle = async () => {
   const started = startRecorded({ conversations: [ELSEWHERE] }, { now: () => NOW });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await enter(started.app, 'go');
   await untilOutput(started.app, '> go');
   await started.backend.called('openSession');

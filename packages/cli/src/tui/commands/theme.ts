@@ -5,7 +5,7 @@ import { THEME_IDS } from '../screen/theme.ts';
 import type { ThemeId } from '../screen/theme.ts';
 import type { SlashCommand } from '../slash.ts';
 
-export type TuiSwitch = 'mouse' | 'copyOnSelect' | 'promptSuggestions';
+export type TuiSwitch = 'mouse' | 'copyOnSelect' | 'promptSuggestions' | 'sidebar';
 
 export type DisplayPort = {
   theme(): ThemeId;

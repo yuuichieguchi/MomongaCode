@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
+import { columnOf } from './screen-fakes.ts';
 import { inputLineOf } from './keys-shown-screen.tsx';
 import type { AtRealTiming } from './keys-shown-screen.tsx';
 import { freshPlace } from './settings-harness.tsx';
@@ -25,29 +26,29 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
       const driver = await openedAndClosed(screen);
       const frame = driver.frameNow();
       expect(frame).toContain(CHAT_FOOTER);
-      expect(inputLineOf(frame, 100).trimEnd()).toBe('>');
-      await driver.step('abc', (shown) => inputLineOf(shown, 100).trimEnd() === '> abc');
-      await driver.step(`${KEYS.left}${KEYS.left}x`, (shown) => inputLineOf(shown, 100).trimEnd() === '> axbc');
+      expect(inputLineOf(frame, 100, screen).trimEnd()).toBe('Ask anything');
+      await driver.step('abc', (shown) => inputLineOf(shown, 100, screen).trimEnd() === 'abc');
+      await driver.step(`${KEYS.left}${KEYS.left}x`, (shown) => inputLineOf(shown, 100, screen).trimEnd() === 'axbc');
       driver.app.unmount();
     });
 
     it('opens the slash menu on / and closes it on Esc (menu route)', async () => {
       const driver = await openedAndClosed(screen);
       await driver.step('/con', (shown) => shown.includes('› /config'));
-      await driver.step(KEYS.escape, (shown) => !shown.includes('› /config') && inputLineOf(shown, 100).trimEnd() === '> /con');
+      await driver.step(KEYS.escape, (shown) => !shown.includes('› /config') && inputLineOf(shown, 100, screen).trimEnd() === '/con');
       driver.app.unmount();
     });
 
     it('enters the shell draft on ! (shell route)', async () => {
       const driver = await openedAndClosed(screen);
-      await driver.step('!', (shown) => shown.includes('! shell: output goes to the model · !! keeps it out · enter runs · esc leaves'));
+      await driver.step('!', (shown) => shown.includes('! shell: output goes to the model'));
       driver.app.unmount();
     });
 
     it('sends a message with Enter and draws it in the transcript (transcript region)', async () => {
       const driver = await openedAndClosed(screen);
       const sinceClosed = driver.mark();
-      const messageRows = (): number => sinceClosed().flatMap((shown) => shown.split('\n')).filter((row) => row.trimEnd() === '> hello after settings').length;
+      const messageRows = (): number => sinceClosed().flatMap((shown) => columnOf(shown, 100, screen)).filter((row) => row.trim() === '> hello after settings').length;
       await driver.submit('hello after settings');
       await driver.until(() => driver.backend.started.length === 1 && messageRows() >= 1, 'the run started and the message is written');
       await driver.settled();
@@ -68,7 +69,7 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
 
     it('puts a paste into the input box (typing route)', async () => {
       const driver = await openedAndClosed(screen);
-      await driver.step(`${PASTE_START}pasted text${PASTE_END}`, (shown) => inputLineOf(shown, 100).trimEnd() === '> pasted text');
+      await driver.step(`${PASTE_START}pasted text${PASTE_END}`, (shown) => inputLineOf(shown, 100, screen).trimEnd() === 'pasted text');
       expect(settingsOpen(driver.frameNow())).toBe(false);
       driver.app.unmount();
     });
@@ -76,13 +77,13 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
     if (screen === 'fullscreen')
       it('places the caret where the input box is clicked, so the settings claim takes no click once the screen is closed (input-caret route)', async () => {
         const driver = await openedAndClosed(screen);
-        const typed = await driver.step('abc', (shown) => inputLineOf(shown, 100).trimEnd() === '> abc');
+        const typed = await driver.step('abc', (shown) => inputLineOf(shown, 100).trimEnd() === 'abc');
         const rows = typed.split('\n');
-        const row = rows.findIndex((line) => line.includes('> abc'));
-        const col = (rows[row] ?? '').indexOf('> abc') + 3;
+        const row = rows.findIndex((line) => line.includes('abc'));
+        const col = (rows[row] ?? '').indexOf('abc') + 1;
         driver.app.stdin.write(click(col + 1, row + 1));
         await driver.settled();
-        await driver.step('x', (shown) => inputLineOf(shown, 100).trimEnd() === '> axbc');
+        await driver.step('x', (shown) => inputLineOf(shown, 100).trimEnd() === 'axbc');
         expect(settingsOpen(driver.frameNow())).toBe(false);
         driver.app.unmount();
       });

@@ -16,7 +16,7 @@ const contentLines = (value: unknown): string[] => (typeof value === 'string' ? 
 
 const approved = async (choose: OverlayPorts['choose'], title: string, lines: readonly SelectLine[]): Promise<boolean> => {
   const rows = [APPROVE_ROW, NOT_NOW_ROW];
-  const choice = await choose({ title, lines, rows: rows.map((label) => ({ label })), initial: 0, decideOn: 'enter', escape: 'back', filter: false });
+  const choice = await choose({ title, lines, rows: rows.map((label) => ({ label })), initial: 0, decideOn: 'enter', escape: 'back', filter: false, buttons: true });
   return choice?.index === 0;
 };
 

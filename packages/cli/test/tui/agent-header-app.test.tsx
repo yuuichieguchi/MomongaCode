@@ -19,7 +19,7 @@ const rowOf = (lines: string[], text: string): number => lines.findIndex((line) 
 const isHeader = (line: string): boolean => line.startsWith('Subagent ') || line.startsWith('running · ') || line.includes('… · running');
 const headerOf = (lines: string[]): string => (lines.find(isHeader) ?? '').trimEnd();
 const widths = new WeakMap<TerminalApp, number>();
-const inColumn = (lines: string[], columns: number): string[] => columnOf(lines.join('\n'), columns);
+const inColumn = (lines: string[], columns: number): string[] => columnOf(lines.join('\n'), columns, 'fullscreen', false);
 const shownOf = (app: TerminalApp): string[] => {
   const columns = widths.get(app);
   if (columns === undefined) throw new Error('the app was not opened by openChild');
@@ -29,10 +29,11 @@ const shownOf = (app: TerminalApp): string[] => {
 const THINK = 'ollama-127.0.0.1-18477/think-c:latest';
 const PLAIN = 'ollama-127.0.0.1-18477/plain-b:latest';
 const REASONING = { [OTHER]: { control: 'reasoning_effort', lowest: 'low' }, [THINK]: { control: 'reasoning_effort', lowest: 'none' } } as const;
+const NO_SIDEBAR = { initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: false }, save: async () => undefined } as const;
 
 const openChild = async (size: { columns: number; rows: number }, childModel: string, childEffort?: ReasoningEffort): Promise<TerminalApp> => {
   const place = freshPlace();
-  const app = await startOnTerminal(size, { settingsPlace: { home: place.home, projectDir: place.project }, models: [SCRIPTED_MODEL, OTHER, BACKUP, THINK, PLAIN], reasoning: REASONING });
+  const app = await startOnTerminal(size, { settingsPlace: { home: place.home, projectDir: place.project }, models: [SCRIPTED_MODEL, OTHER, BACKUP, THINK, PLAIN], reasoning: REASONING }, { tuiSettings: NO_SIDEBAR });
   await app.type('go', (lines) => lines.some((line) => line.includes('go')), 'the prompt is typed');
   await app.type(KEYS.enter, () => true, 'the prompt is sent');
   await app.backend.called('openSession');

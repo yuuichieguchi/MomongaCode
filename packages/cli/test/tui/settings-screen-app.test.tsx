@@ -228,7 +228,7 @@ describe('search (cases 26 to 28, 32, 33)', () => {
   it('in the screen-reader display numbers the rows, reads the selection as selected: and puts a typed digit into the search (case 33)', async () => {
     const place = freshPlace();
     writeSettings(place.userFile, { tui: { screenReader: true } });
-    const driver = await begin(place, { live: true, ready: (frame) => frame.includes('>') });
+    const driver = await begin(place, { live: true, ready: (frame) => frame.includes('Ask anything') });
     await driver.submit('/config');
     const opened = await driver.untilShown((frame) => frame.includes('Settings') && /\d+\. Output style/.test(frame));
     await driver.settled();
@@ -250,7 +250,7 @@ describe('search (cases 26 to 28, 32, 33)', () => {
     it(`R2.6: in the screen-reader display at ${columns} columns each row is one line, number, label, two spaces and value, with no value column and no value on a line of its own`, async () => {
       const place = freshPlace();
       writeSettings(place.userFile, { tui: { screenReader: true } });
-      const driver = await begin(place, { live: true, ready: (frame) => frame.includes('>'), screen: { columns, rows: 40 } });
+      const driver = await begin(place, { live: true, ready: (frame) => frame.includes('Ask anything'), screen: { columns, rows: 40 } });
       await driver.submit('/config');
       const opened = await driver.untilShown((frame) => frame.includes('Settings') && /\d+\. Output style/.test(frame));
       await driver.settled();

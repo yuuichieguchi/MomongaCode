@@ -14,7 +14,7 @@ const completions = (backend: FakePlanBackend): unknown[] => backend.planCalls.f
 const cancellations = (backend: FakePlanBackend): unknown[] => backend.planCalls.filter((call) => call.route === 'sign-in/cancel').map((call) => call.body);
 
 const toTheQuestion = async (app: Instance): Promise<string> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   await submitLine(app, '/login chatgpt');
   return untilRow(app, 'Save this account');
 };

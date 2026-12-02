@@ -46,6 +46,10 @@ const paletteColour = (index: number): Rgb => {
 describe('the constants of the surfaces', () => {
   it('holds the shares the person approved', () => {
     expect(SURFACE_SHARES).toEqual({
+      'surface.side': { dark: 0.04, light: 0.05 },
+      'surface.sideSel': { dark: 0.1, light: 0.09 },
+      'surface.card': { dark: 0.05, light: 0.04 },
+      'surface.cardHi': { dark: 0.1, light: 0.09 },
       'surface.input': { dark: 0.07, light: 0.05 },
       'surface.user': { dark: 0.09, light: 0.06 },
       'surface.tool': { dark: 0.03, light: 0.04 },
@@ -107,8 +111,8 @@ describe('blendOver', () => {
 });
 
 describe('surfaceColour', () => {
-  const darkExpected: Record<SurfaceName, number> = { 'surface.input': 46, 'surface.user': 50, 'surface.tool': 37, 'surface.chip': 39 };
-  const lightExpected: Record<SurfaceName, number> = { 'surface.input': 242, 'surface.user': 240, 'surface.tool': 245, 'surface.chip': 237 };
+  const darkExpected: Record<SurfaceName, number> = { 'surface.input': 46, 'surface.user': 50, 'surface.tool': 37, 'surface.chip': 39, 'surface.side': 39, 'surface.sideSel': 53, 'surface.card': 41, 'surface.cardHi': 53 };
+  const lightExpected: Record<SurfaceName, number> = { 'surface.input': 242, 'surface.user': 240, 'surface.tool': 245, 'surface.chip': 237, 'surface.side': 242, 'surface.sideSel': 232, 'surface.card': 245, 'surface.cardHi': 232 };
 
   it('mixes white into #1e1e1e by the dark share of each surface', () => {
     for (const [surface, value] of Object.entries(darkExpected)) expect(surfaceColour(DARK_BG, surface as SurfaceName)).toEqual(grey(value));

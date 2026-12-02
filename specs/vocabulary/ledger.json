@@ -201,6 +201,9 @@
       "packages/cli/src/tui/screen/prompt-panel.tsx": {
         "project": 2
       },
+      "packages/cli/src/tui/screen/sidebar.tsx": {
+        "conversation": 1
+      },
       "packages/cli/src/tui/screen/waiting-row.tsx": {
         "conversation": 1
       },

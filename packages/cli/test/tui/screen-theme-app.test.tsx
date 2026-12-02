@@ -42,13 +42,13 @@ const startOn = async (backgroundColor: string | undefined, colour: ColourHost |
   const app = renderObservable(
     <App backend={backend} terminal={{ ...terminal, state }} initialMode={undefined} now={Date.now} timers={systemTiming} startup={{ version: '1.2.3', home: '/home/none' }} {...(colour === undefined ? {} : { colour })} onExit={() => undefined} />,
   );
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   await untilFrame(app, NOTICE);
   app.stdin.write('hello there');
-  await untilFrame(app, '> hello there');
+  await untilFrame(app, 'hello there');
   app.stdin.write('\r');
   await backend.called('openSession');
-  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => EMPTY_DRAFT_ROW.test(row)));
+  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => row.includes('Ask anything')));
   return {
     app,
     report: (next: string): void => {
@@ -58,13 +58,11 @@ const startOn = async (backgroundColor: string | undefined, colour: ColourHost |
   };
 };
 
-const EMPTY_DRAFT_ROW = /^\s*(│ )?>\s*(│\s*)?$/;
-
 const sentRowsOf = (frame: string): string[] => stripVTControlCharacters(frame).split('\n');
 
 const everythingWritten = (app: Instance): string => app.frames.join('\n');
 
-const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !line.includes('│')) ?? '';
+const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !stripVTControlCharacters(line).includes('mode:')) ?? '';
 
 describe('colour on the screen', () => {
   it('writes no colour sequence anywhere when NO_COLOR is asked, and keeps the attributes', async () => {
@@ -72,7 +70,7 @@ describe('colour on the screen', () => {
     const written = everythingWritten(app);
     expect(colourSequencesOf(written)).toEqual([]);
     expect(written).toContain('\u001b[1m');
-    expect(written).not.toContain('\u001b[7m');
+    expect(written).toContain('\u001b[7m');
     app.unmount();
   });
 

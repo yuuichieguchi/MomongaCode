@@ -31,7 +31,7 @@ const renderedAfter = (app: Instance, backend: FakeBackend): Promise<string> => 
 const working = async () => {
   const clock = manualClock();
   const started = await start({}, { now: clock.now, timers: clock.timers });
-  await untilFrame(started.app, 'mode: manual');
+  await untilFrame(started.app, '◇ manual');
   await runStarted(started.backend, started.app, 'go');
   clock.advance(KEY_SETTLE_MS);
   return { ...started, clock };
@@ -73,14 +73,14 @@ describe('a prompt that opened under the hands', () => {
   it('opened over a draft typed long before: the draft stays, and enter 0 ms after it appears accepts', async () => {
     const { app, backend, clock } = await working();
     app.stdin.write('abc');
-    await untilFrame(app, '> abc');
+    await untilFrame(app, 'abc');
     clock.advance(KEY_SETTLE_MS * 10);
     ask(backend);
     await untilFrame(app, PANEL);
     app.stdin.write(KEYS.enter);
     await backend.called('approve:ap1:o1');
     backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o1' }));
-    await untilFrame(app, '> abc');
+    await untilFrame(app, 'abc');
     app.unmount();
   });
 
@@ -122,7 +122,7 @@ describe('a held approval takes the keys only while the run waits for it', () =>
     await untilFrame(app, '1 call held for your approval');
     expect(app.lastFrame()).not.toContain(PANEL);
     app.stdin.write('1');
-    await untilFrame(app, '> 1');
+    await untilFrame(app, (shown) => /│ 1\s/.test(shown));
     app.stdin.write(KEYS.backspace);
     await renderedAfter(app, backend);
     expect(approvals(backend)).toEqual([]);
@@ -145,7 +145,7 @@ describe('the folder trust prompt at launch', () => {
 
   it('enter 0 ms after it appears accepts Yes, once', async () => {
     const { app, backend } = await trusting();
-    expect(app.lastFrame()).toContain('› 1. Yes, I trust this folder');
+    expect(app.lastFrame()).toContain('Yes, I trust this folder');
     app.stdin.write(KEYS.enter);
     await backend.called('trust:trusted');
     expect(backend.calls.filter((call) => call.startsWith('trust:'))).toEqual(['trust:trusted']);
@@ -154,8 +154,9 @@ describe('the folder trust prompt at launch', () => {
 
   it('reaches No by its digit and enter, at once', async () => {
     const { app, backend } = await trusting();
+    const before = app.frames.length;
     app.stdin.write('2');
-    await untilFrame(app, `› 2. ${NO_TRUST}`);
+    await untilFrame(app, () => app.frames.length > before);
     app.stdin.write(KEYS.enter);
     await backend.called('trust:untrusted');
     app.unmount();

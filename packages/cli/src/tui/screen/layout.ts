@@ -1,8 +1,8 @@
 import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, SUBAGENT_ROWS_MAX } from './constants.ts';
 
-export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined; chips: number };
+export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined; chips: number; spacer: number };
 
-export const REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'top', 'menu', 'lines', 'chips', 'input', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
+export const REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Region = (typeof REGIONS)[number];
 
@@ -28,8 +28,9 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const panel = requests.panel === undefined ? undefined : Math.min(requests.panel, panelRowsCap(height));
   const carded = panel === undefined;
   const edge = carded ? CARD_EDGE_ROWS : 0;
-  const reservedInput = panel ?? INPUT_TEXT_ROWS_RESERVED + INPUT_CARD_INFO_ROWS;
-  let left = height - FOOTER_ROWS - VIEWPORT_ROWS - reservedInput - 2 * edge;
+  const info = carded ? INPUT_CARD_INFO_ROWS : 0;
+  const reservedInput = panel ?? INPUT_TEXT_ROWS_RESERVED;
+  let left = height - FOOTER_ROWS - VIEWPORT_ROWS - reservedInput - info - 2 * edge;
   const take = (request: number): number => {
     const given = Math.max(0, Math.min(request, left));
     left -= given;
@@ -39,13 +40,14 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const inputExtra = carded ? take(Math.min(requests.inputRows, inputRowsCap(height)) - 1) : 0;
   const subagents = take(Math.min(requests.subagents, subagentRowsCap(height)));
   const footerSecond = take(requests.footerSecond);
+  const spacer = carded ? take(requests.spacer) : 0;
   const header = take(requests.header);
   const chips = carded ? take(requests.chips) : 0;
   const invitation = carded ? take(requests.invitation) : 0;
   const waiting = take(requests.waiting);
   const menu = carded ? take(Math.min(requests.menu, menuRowsCap(height))) : 0;
   const lines = take(requests.lines);
-  return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, top: edge, menu, lines, chips, input: reservedInput + inputExtra, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
+  return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, chips, top: edge, menu, lines, input: reservedInput + inputExtra, spacer, info, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
 export const cutLive = (total: number, budget: number, markerRows: number): { first: number; earlier: number } => {
@@ -73,7 +75,7 @@ export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'hea
   chips: requests.chips,
 });
 
-export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.invitation + rows.top + rows.menu + rows.lines + rows.chips;
+export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.invitation + rows.chips + rows.top + rows.menu + rows.lines;
 
 export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
   let top = 1;

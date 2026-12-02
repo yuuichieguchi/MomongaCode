@@ -6,7 +6,6 @@ import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import { NOT_NOW_LABEL, invitationLine } from '../../src/tui/screen/menu.tsx';
 import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
 import { HISTORY_SEARCH_TITLE } from '../../src/tui/app.tsx';
-import { SETTINGS_TITLE } from '../../src/tui/settings-screen.tsx';
 import { runView } from '../fake-backend.ts';
 import { freshPlace } from './settings-harness.tsx';
 import { layoutInput } from '../../src/tui/screen/input-box.tsx';
@@ -17,8 +16,8 @@ import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start } from '../tui-harness.tsx';
 import { inputLineOf } from './keys-shown-screen.tsx';
-import { WIDE_TEST_SCREEN, columnOf } from './screen-fakes.ts';
-import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
+import { WIDE_TEST_SCREEN, columnOf, mainPaneOf } from './screen-fakes.ts';
+import { hostPlace } from '../../src/tui/screen/host.ts';
 import { CONVERSATION } from './keys-shown-screen-cases.tsx';
 import { RESUME_PICKER_TITLE } from '../../src/tui/commands/resume.ts';
 import { busyHint } from '../../src/tui/busy-input.ts';
@@ -28,14 +27,14 @@ import { writeTuiSetting } from '@momonga/config';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
-const READY = 'mode: manual';
+const READY = '◇ manual';
 const infoRowShowsMode = (frame: string, mode: string, columns = WIDE.columns): boolean =>
   columnOf(stripVTControlCharacters(frame), columns)
-    .map((line) => line.replace(/^│ /, ''))
-    .some((line) => line.startsWith(`mode: ${mode}`) || line.startsWith(`${mode} `));
+    .map((line) => line.replace(/^(?:│|▎) ?/, ''))
+    .some((line) => line.includes(`◇ ${mode}`) || line.startsWith(`mode: ${mode}`) || line.startsWith(`${mode} `));
 const SUGGESTION = 'run the tests';
 const HINT = 'right or tab accept suggestion';
-const EMPTY = '>';
+const EMPTY = 'Ask anything';
 const WIDE = { columns: 120, rows: 40 };
 const WORKING = busyHint(DEFAULT_KEY_TABLE, false);
 const PNG = { mediaType: 'image/png' as const, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64') };
@@ -47,7 +46,7 @@ const named = (name: KeyName): TerminalEvent => ({ type: 'key', name, ...plain }
 const mouse = (kind: 'press' | 'release' | 'move', col: number, row: number): TerminalEvent => ({ type: 'mouse', kind, button: 'left', col, row, ...plain });
 
 const settingsPort = (given: Partial<TuiSettingsPort['initial']> = {}): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given } as TuiSettingsPort['initial'],
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given },
   save: async () => undefined,
 });
 
@@ -73,37 +72,34 @@ const untilAsked = async (replies: readonly Reply[], count: number): Promise<Rep
   return replies[count - 1] as Reply;
 };
 
-const promptLineOf = (shown: string, columns = WIDE.columns): string =>
-  columnOf(stripVTControlCharacters(shown), columns)
-    .filter((row) => row.startsWith('│ '))
-    .map((row) => row.replace(/^│ /, '').replace(/\s*│$/, '').trimEnd())
-    .findLast((row) => /^[>!](?: |$)/.test(row)) ?? '';
+const promptLineOf = (shown: string, columns = WIDE.columns): string => inputLineOf(shown, columns);
 
 const line = (app: Instance): string => inputLineOf(app.lastFrame() ?? '', WIDE.columns);
 
-const rowsOf = (shown: string, columns = WIDE.columns): string[] => columnOf(stripVTControlCharacters(shown), columns).map((row) => row.trimEnd());
+const rowsOf = (shown: string, columns = WIDE.columns): string[] => mainPaneOf(stripVTControlCharacters(shown), columns).map((row) => row.trim());
 const lastRowOf = (shown: string, columns = WIDE.columns): string => rowsOf(shown, columns).at(-1) ?? '';
-const boxTopOf = (shown: string): number => rowsOf(shown).findLastIndex((row) => row.startsWith('╭'));
+const SETTINGS_SCREEN_HEADER = 'Settings   General';
+const boxTopOf = (shown: string): number => rowsOf(shown).findLastIndex((row) => row.startsWith('╭') || row.startsWith('▗'));
 const hintRowShown = (shown: string): boolean => lastRowOf(shown) === HINT;
 const FOOTER_ROW = /^tokens: \d+ · context: /;
 
-const untilLine = (app: Instance, shown: string, columns = WIDE.columns): Promise<string> => untilFrame(app, (now) => inputLineOf(now, columns) === shown);
+const untilLine = (app: Instance, shown: string, columns = WIDE.columns, sidebar = true): Promise<string> => untilFrame(app, (now) => inputLineOf(now, columns, 'fullscreen', sidebar) === shown);
 
-const endTurn = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, columns = WIDE.columns): Promise<void> => {
+const endTurn = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, columns = WIDE.columns, sidebar = true): Promise<void> => {
   await runStarted(backend, app, prompt);
   backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: `m${ordinal}`, text: 'Fixed it.' }));
   backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
   backend.finish(runView({ id: `run-${ordinal}`, ordinal }));
-  await untilFrame(app, (now) => now.includes('Fixed it.') && inputLineOf(now, columns) === EMPTY);
+  await untilFrame(app, (now) => now.includes('Fixed it.') && inputLineOf(now, columns, 'fullscreen', sidebar) === EMPTY);
 };
 
 const untilIdle = (app: Instance): Promise<string> => untilFrame(app, (now) => !now.includes(WORKING) && now.includes(READY));
 
-const printedRows = (app: Instance, text: string): number => app.frames.flatMap((shown) => stripVTControlCharacters(shown).split('\n')).filter((row) => row.trimEnd() === text).length;
+const printedRows = (app: Instance, text: string, sidebar = true): number => app.frames.flatMap((shown) => mainPaneOf(stripVTControlCharacters(shown), WIDE.columns, 'fullscreen', sidebar)).filter((row) => row.trim() === text).length;
 
 type AnswerShown = 'in the last frame' | 'printed to the history';
 
-const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, answer: AnswerShown = 'in the last frame'): Promise<void> => {
+const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, answer: AnswerShown = 'in the last frame', sidebar = true): Promise<void> => {
   await runStarted(backend, app, prompt);
   await untilFrame(app, WORKING);
   backend.emit(frame({ runId: `run-${ordinal}`, type: 'agent.message.delta', attempt: 0, itemId: `m${ordinal}`, text: 'Fixed it.' }));
@@ -113,22 +109,22 @@ const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix th
     await untilFrame(app, (now) => now.includes('Fixed it.') && !now.includes(WORKING));
     return;
   }
-  await untilFrame(app, (now) => printedRows(app, 'Fixed it.') >= 1 && !now.includes(WORKING));
-  expect(printedRows(app, 'Fixed it.')).toBe(1);
+  await untilFrame(app, (now) => printedRows(app, 'Fixed it.', sidebar) >= 1 && !now.includes(WORKING));
+  expect(printedRows(app, 'Fixed it.', sidebar)).toBe(1);
 };
 
-const settledAndSeen = async (app: Instance, reply: Reply, value: string | null, columns = WIDE.columns): Promise<string> => {
+const settledAndSeen = async (app: Instance, reply: Reply, value: string | null, columns = WIDE.columns, sidebar = true): Promise<string> => {
   reply.resolve(value);
   await reply.settled;
   app.stdin.write('x');
-  await untilLine(app, '> x', columns);
+  await untilLine(app, 'x', columns, sidebar);
   app.stdin.write(KEYS.backspace);
-  return untilFrame(app, (now) => inputLineOf(now, columns) !== '> x');
+  return untilFrame(app, (now) => inputLineOf(now, columns, 'fullscreen', sidebar) !== 'x');
 };
 
 const started = async (settings: Partial<TuiSettingsPort['initial']> = {}, screen: { columns: number; rows: number } = WIDE, options: Parameters<typeof start>[0] = {}) => {
   const run = await start(options, { tuiSettings: settingsPort(settings) }, screen);
-  await untilFrame(run.app, READY);
+  await untilFrame(run.app, settings.screenReader ? 'mode: manual' : READY);
   const replies = answering(run.backend);
   return { ...run, replies };
 };
@@ -138,7 +134,7 @@ const shown = async (settings: Partial<TuiSettingsPort['initial']> = {}) => {
   await endTurn(run.backend, run.app);
   const reply = await untilAsked(run.replies, 1);
   reply.resolve(SUGGESTION);
-  await untilLine(run.app, `> ${SUGGESTION}`);
+  await untilLine(run.app, SUGGESTION);
   return run;
 };
 
@@ -151,7 +147,7 @@ describe('a prompt suggestion after a run ends normally', () => {
     expect(line(app)).toBe(EMPTY);
     expect(app.lastFrame()).not.toContain(HINT);
     reply.resolve(SUGGESTION);
-    const now = await untilLine(app, `> ${SUGGESTION}`);
+    const now = await untilLine(app, SUGGESTION);
     expect(now).toContain(HINT);
     expect(backend.suggestions).toHaveLength(1);
     app.unmount();
@@ -170,7 +166,7 @@ describe('a prompt suggestion after a run ends normally', () => {
     const { app, backend, replies } = await started();
     await endTurn(backend, app);
     const now = await settledAndSeen(app, await untilAsked(replies, 1), SUGGESTION);
-    expect(inputLineOf(now, WIDE.columns)).toBe(`> ${SUGGESTION}`);
+    expect(inputLineOf(now, WIDE.columns)).toBe(SUGGESTION);
     expect(now).toContain(HINT);
     app.unmount();
   });
@@ -185,7 +181,7 @@ describe('a prompt suggestion after a run ends normally', () => {
   it('right puts the suggestion into the input, and enter sends it as an ordinary message', async () => {
     const { app, backend } = await shown();
     app.stdin.write(KEYS.right);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started.map((run) => run.text)).toEqual(['fix the test', SUGGESTION]);
@@ -195,9 +191,9 @@ describe('a prompt suggestion after a run ends normally', () => {
   it('tab puts the suggestion into the input', async () => {
     const { app, backend } = await shown();
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(' now');
-    await untilLine(app, `> ${SUGGESTION} now`);
+    await untilLine(app, `${SUGGESTION} now`);
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started[1]?.text).toBe(`${SUGGESTION} now`);
@@ -208,10 +204,10 @@ describe('a prompt suggestion after a run ends normally', () => {
     const { app, backend } = await shown();
     app.stdin.write(KEYS.enter);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     expect(backend.started).toHaveLength(1);
     app.stdin.write(KEYS.backspace);
-    await untilLine(app, `> ${SUGGESTION}`);
+    await untilLine(app, SUGGESTION);
     app.unmount();
   });
 });
@@ -223,10 +219,10 @@ describe('keys pressed before the suggestion was drawn', () => {
     const reply = await untilAsked(replies, 1);
     reply.resolve(SUGGESTION);
     app.stdin.write(KEYS.right);
-    await untilLine(app, `> ${SUGGESTION}`);
+    await untilLine(app, SUGGESTION);
     app.stdin.write(KEYS.enter);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     expect(backend.started).toHaveLength(1);
     app.unmount();
   });
@@ -237,9 +233,9 @@ describe('keys pressed before the suggestion was drawn', () => {
     const reply = await untilAsked(replies, 1);
     reply.resolve(SUGGESTION);
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.unmount();
   });
 
@@ -249,9 +245,9 @@ describe('keys pressed before the suggestion was drawn', () => {
     const reply = await untilAsked(replies, 1);
     reply.resolve(SUGGESTION);
     app.stdin.write(KEYS.escape);
-    await untilLine(app, `> ${SUGGESTION}`);
+    await untilLine(app, SUGGESTION);
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started[1]?.text).toBe(SUGGESTION);
@@ -263,7 +259,7 @@ describe('esc and the suggestion', () => {
   it('esc right after tab keeps the accepted text in the input', async () => {
     const { app, backend } = await shown();
     app.stdin.write(`${KEYS.tab}${KEYS.escape}`);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started[1]?.text).toBe(SUGGESTION);
@@ -275,7 +271,7 @@ describe('esc and the suggestion', () => {
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === EMPTY && !now.includes(HINT));
     app.stdin.write('r');
-    await untilLine(app, '> r');
+    await untilLine(app, 'r');
     app.stdin.write(KEYS.backspace);
     await untilLine(app, EMPTY);
     app.unmount();
@@ -291,9 +287,9 @@ describe('esc and the suggestion', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView({ id: 'run-1', ordinal: 1 }));
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === `> ${SUGGESTION}` && now.includes(invitation));
+    await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(invitation));
     plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === `> ${SUGGESTION}`);
+    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION);
     plan.app.stdin.write(KEYS.escape);
     await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === EMPTY);
     expect(plan.app.lastFrame()).not.toContain(NOT_NOW_LABEL);
@@ -305,13 +301,13 @@ describe('typing over the suggestion', () => {
   it('shows the rest while the typed text matches its start, hides it on a difference, and shows it again when the input is empty', async () => {
     const { app } = await shown();
     app.stdin.write('run');
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write('x');
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '> runx' && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === 'runx' && !now.includes(HINT));
     app.stdin.write(KEYS.backspace);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write(`${KEYS.ctrlA}${KEYS.ctrlK}`);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
@@ -320,7 +316,7 @@ describe('typing over the suggestion', () => {
     app.stdin.write('run');
     await untilFrame(app, (now) => now.includes(HINT));
     app.stdin.write(KEYS.right);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started[1]?.text).toBe(SUGGESTION);
@@ -330,12 +326,12 @@ describe('typing over the suggestion', () => {
   it('tab consumes the suggestion: deleting back to its start draws no rest and no hint, and tab inserts nothing', async () => {
     const { app } = await shown();
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(`${KEYS.backspace}${KEYS.backspace}${KEYS.backspace}`);
-    const now = await untilLine(app, '> run the te');
+    const now = await untilLine(app, 'run the te');
     expect(now).not.toContain(HINT);
     app.stdin.write(`${KEYS.tab}x`);
-    await untilLine(app, '> run the tex');
+    await untilLine(app, 'run the tex');
     app.unmount();
   });
 
@@ -344,9 +340,9 @@ describe('typing over the suggestion', () => {
     app.stdin.write('run');
     await untilFrame(app, (now) => now.includes(HINT));
     app.stdin.write(KEYS.right);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.backspace);
-    const now = await untilLine(app, '> run the test');
+    const now = await untilLine(app, 'run the test');
     expect(now).not.toContain(HINT);
     app.unmount();
   });
@@ -356,7 +352,7 @@ describe('typing over the suggestion', () => {
     app.stdin.write('run');
     await untilFrame(app, (now) => now.includes(HINT));
     app.stdin.write(KEYS.left);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '> run' && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === 'run' && !now.includes(HINT));
     app.stdin.write(KEYS.right);
     await untilFrame(app, (now) => now.includes(HINT));
     app.unmount();
@@ -375,7 +371,7 @@ describe('a late reply is dropped', () => {
     backend.finish(runView({ id: 'run-2', ordinal: 2 }));
     (await untilAsked(replies, 2)).resolve(null);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.stdin.write(KEYS.backspace);
     await untilLine(app, EMPTY);
     expect(app.lastFrame()).not.toContain(HINT);
@@ -387,13 +383,13 @@ describe('a late reply is dropped', () => {
     await endTurn(backend, app);
     const late = await untilAsked(replies, 1);
     app.stdin.write('/clear');
-    await untilLine(app, '> /clear');
+    await untilLine(app, '/clear');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (now) => !now.includes('Fixed it.') && inputLineOf(now, WIDE.columns) === EMPTY);
     expect(late.signal.aborted).toBe(true);
     late.resolve(SUGGESTION);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.stdin.write(KEYS.backspace);
     await untilLine(app, EMPTY);
     expect(app.lastFrame()).not.toContain(HINT);
@@ -405,7 +401,7 @@ describe('a late reply is dropped', () => {
     await endTurn(backend, app);
     const late = await untilAsked(replies, 1);
     app.stdin.write('/resume');
-    await untilLine(app, '> /resume');
+    await untilLine(app, '/resume');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, RESUME_PICKER_TITLE);
     app.stdin.write(KEYS.enter);
@@ -414,7 +410,7 @@ describe('a late reply is dropped', () => {
     expect(late.signal.aborted).toBe(true);
     late.resolve(SUGGESTION);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.stdin.write(KEYS.backspace);
     await untilLine(app, EMPTY);
     expect(app.lastFrame()).not.toContain(HINT);
@@ -431,7 +427,7 @@ describe('a late reply is dropped', () => {
     await endTurn(backend, app);
     const late = await untilAsked(replies, 1);
     app.stdin.write('/config');
-    await untilLine(app, '> /config');
+    await untilLine(app, '/config');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (now) => now.includes('Search settings…'));
     app.stdin.write('Prompt suggestions');
@@ -445,7 +441,7 @@ describe('a late reply is dropped', () => {
     expect(late.signal.aborted).toBe(true);
     late.resolve(SUGGESTION);
     app.stdin.write('x');
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.stdin.write(KEYS.backspace);
     await untilLine(app, EMPTY);
     expect(app.lastFrame()).not.toContain(HINT);
@@ -459,16 +455,16 @@ describe('screens that hide the suggestion', () => {
   it('the slash menu hides it, and closing the menu shows it again', async () => {
     const { app } = await shown();
     app.stdin.write('/');
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '> /' && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '/' && !now.includes(HINT));
     app.stdin.write(KEYS.backspace);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
   it('the @ list hides it', async () => {
     const { app } = await shown();
     app.stdin.write('@');
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '> @' && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '@' && !now.includes(HINT));
     app.unmount();
   });
 
@@ -477,7 +473,7 @@ describe('screens that hide the suggestion', () => {
     app.stdin.write('!');
     await untilFrame(app, (now) => !now.includes(SUGGESTION) && !now.includes(HINT));
     app.stdin.write(KEYS.backspace);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
@@ -486,12 +482,12 @@ describe('screens that hide the suggestion', () => {
     app.stdin.write('!ls');
     await untilFrame(app, (now) => promptLineOf(now) === '! ls' && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (now) => now.includes('✓ ! ls') && now.includes('out of ls') && promptLineOf(now) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => now.includes('✓ ! ls') && now.includes('out of ls') && promptLineOf(now) === SUGGESTION && now.includes(HINT));
     expect(backend.calls).toContain('shell:!:ls');
     expect(backend.suggestions).toHaveLength(1);
     expect(backend.suggestions[0]?.runId).toBe('run-1');
     app.stdin.write(KEYS.tab);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     expect(backend.suggestions).toHaveLength(1);
     app.unmount();
   });
@@ -503,7 +499,7 @@ describe('screens that hide the suggestion', () => {
     app.stdin.write(KEYS.enter);
     await untilFrame(app, (now) => now.includes('✓ ! ls') && now.includes('out of ls') && promptLineOf(now) === EMPTY);
     app.stdin.write('x');
-    await untilFrame(app, (now) => now.includes('✓ ! ls') && inputLineOf(now, WIDE.columns) === '> x');
+    await untilFrame(app, (now) => now.includes('✓ ! ls') && inputLineOf(now, WIDE.columns) === 'x');
     expect(backend.calls).toContain('shell:!:ls');
     expect(backend.suggestions).toHaveLength(0);
     expect(app.lastFrame()).not.toContain(HINT);
@@ -513,7 +509,7 @@ describe('screens that hide the suggestion', () => {
   it('the history search hides it', async () => {
     const { app } = await shown();
     app.stdin.write(KEYS.ctrlR);
-    await untilFrame(app, (now) => now.includes(HISTORY_SEARCH_TITLE) && !now.includes(HINT) && inputLineOf(now, WIDE.columns) !== `> ${SUGGESTION}`);
+    await untilFrame(app, (now) => now.includes(HISTORY_SEARCH_TITLE) && !now.includes(HINT) && inputLineOf(now, WIDE.columns) !== SUGGESTION);
     app.unmount();
   });
 
@@ -522,30 +518,30 @@ describe('screens that hide the suggestion', () => {
     const { app, backend, replies } = await started({}, WIDE, { settingsPlace: { home: place.home, projectDir: place.project } });
     await endTurn(backend, app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilLine(app, `> ${SUGGESTION}`);
+    await untilLine(app, SUGGESTION);
     app.stdin.write('/config');
-    await untilLine(app, '> /config');
+    await untilLine(app, '/config');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (now) => now.includes(SETTINGS_TITLE) && !now.includes(HINT) && !now.includes(`> ${SUGGESTION}`));
+    await untilFrame(app, (now) => now.includes(SETTINGS_SCREEN_HEADER) && !now.includes(HINT) && !now.includes(SUGGESTION));
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (now) => !now.includes(SETTINGS_TITLE) && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => !now.includes(SETTINGS_SCREEN_HEADER) && inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
   it('the plan mode hides it, tab and right insert nothing there, and leaving plan shows it again', async () => {
     const { app } = await shown();
     app.stdin.write(KEYS.shiftTab);
-    await untilFrame(app, (now) => infoRowShowsMode(now, 'acceptEdits') && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}`);
+    await untilFrame(app, (now) => infoRowShowsMode(now, 'acceptEdits') && inputLineOf(now, WIDE.columns) === SUGGESTION);
     app.stdin.write(KEYS.shiftTab);
     await untilFrame(app, (now) => now.includes('mode: plan') && inputLineOf(now, WIDE.columns) === EMPTY);
     app.stdin.write(`${KEYS.tab}${KEYS.right}x`);
-    await untilLine(app, '> x');
+    await untilLine(app, 'x');
     app.stdin.write(KEYS.backspace);
     await untilFrame(app, (now) => now.includes('mode: plan') && inputLineOf(now, WIDE.columns) === EMPTY && !now.includes(HINT));
     app.stdin.write(KEYS.shiftTab);
-    await untilFrame(app, (now) => infoRowShowsMode(now, 'auto') && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}`);
+    await untilFrame(app, (now) => infoRowShowsMode(now, 'auto') && inputLineOf(now, WIDE.columns) === SUGGESTION);
     app.stdin.write('r');
-    await untilFrame(app, (now) => infoRowShowsMode(now, 'auto') && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => infoRowShowsMode(now, 'auto') && inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
@@ -560,7 +556,7 @@ describe('screens that hide the suggestion', () => {
 describe('when no suggestion is asked for', () => {
   it('with the screen-reader display on', async () => {
     const { app, backend, replies } = await started({ screenReader: true });
-    await endTurnIdle(backend, app, 'fix the test', 1, 'printed to the history');
+    await endTurnIdle(backend, app, 'fix the test', 1, 'printed to the history', false);
     expect(replies).toEqual([]);
     app.unmount();
   });
@@ -586,7 +582,7 @@ describe('when no suggestion is asked for', () => {
   it('after a compaction run', async () => {
     const { app, backend, replies } = await started();
     app.stdin.write('/compact');
-    await untilLine(app, '> /compact');
+    await untilLine(app, '/compact');
     app.stdin.write(KEYS.enter);
     await backend.called('compact');
     await untilFrame(app, WORKING);
@@ -621,12 +617,12 @@ describe('attachments and the suggestion', () => {
     const { app, backend, replies } = await started({}, WIDE, { imageInput: true, clipboard: { kind: 'image', image: PNG } });
     await endTurn(backend, app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write(KEYS.ctrlV);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '> [Image #1]' && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === '[Image #1]' && !now.includes(HINT));
     app.stdin.write(KEYS.right);
     app.stdin.write('x');
-    const now = await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === '> [Image #1]x');
+    const now = await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === '[Image #1]x');
     expect(now).not.toContain(SUGGESTION);
     app.unmount();
   });
@@ -635,11 +631,11 @@ describe('attachments and the suggestion', () => {
     const { app, backend, replies } = await started({}, WIDE, { imageInput: true, images: { '/work/shot.png': PNG } });
     await endTurn(backend, app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write(`${KEYS.pasteStart}/work/shot.png${KEYS.pasteEnd}`);
-    await untilFrame(app, (now) => now.includes('attached shot.png') && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => now.includes('attached shot.png') && inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write(KEYS.right);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && !now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && !now.includes(HINT));
     app.stdin.write(KEYS.enter);
     await untilFrame(app, () => backend.started.length === 2);
     expect(backend.started[1]).toEqual({ text: SUGGESTION, options: { images: [PNG] } });
@@ -653,10 +649,10 @@ describe('the drawn suggestion', () => {
     const run = await started({}, { columns, rows: 30 });
     await endTurn(run.backend, run.app, 'fix the test', 1, columns);
     (await untilAsked(run.replies, 1)).resolve('テストを実行してからコミットしてプッシュしてください');
-    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, columns).startsWith('> テスト'));
+    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, columns).startsWith('テスト'));
     const drawn = inputLineOf(now, columns);
     expect(displayWidth(drawn)).toBeLessThanOrEqual(columns);
-    expect('> テストを実行してからコミットしてプッシュしてください'.startsWith(drawn)).toBe(true);
+    expect('テストを実行してからコミットしてプッシュしてください'.startsWith(drawn)).toBe(true);
     expect(drawn).not.toMatch(/[…→]$/);
     expect(now.split('\n').filter((row) => row.includes('テスト'))).toHaveLength(1);
     run.app.unmount();
@@ -675,25 +671,25 @@ describe('the drawn suggestion', () => {
     const replies = answering(run.backend);
     await endTurn(run.backend, run.app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    const now = await untilLine(run.app, `> ${SUGGESTION}`);
+    const now = await untilLine(run.app, SUGGESTION);
     expect(lastRowOf(now)).toBe('ctrl+f or right or tab accept suggestion');
     expect(rowsOf(now).filter((row) => row.includes('accept suggestion'))).toEqual(['ctrl+f or right or tab accept suggestion']);
     run.app.stdin.write('\u0006');
-    await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && !shown.includes('accept suggestion'));
+    await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === SUGGESTION && !shown.includes('accept suggestion'));
     run.app.unmount();
   });
 
   it('with no cell left on the caret row is not drawn, has no hint, and tab and right insert nothing', async () => {
     const columns = WIDE.columns;
-    const width = Math.min(columns, COLUMN_MAX_WIDTH);
-    const rowCells = Array.from({ length: width }, (_, index) => index + 1).findLast((count) => layoutInput('a'.repeat(count), count, width).rows.length === 1) ?? 0;
+    const width = hostPlace('conversation', { size: { columns, rows: 30 }, screen: 'fullscreen' }, true).width;
+    const rowCells = Array.from({ length: width }, (_, index) => index + 1).findLast((count) => layoutInput('a'.repeat(count), count, width, 0).rows.length === 1) ?? 0;
     const typed = 'a'.repeat(rowCells);
     const run = await started({}, { columns, rows: 30 });
     await endTurn(run.backend, run.app);
     (await untilAsked(run.replies, 1)).resolve(`${typed} and push`);
     await untilFrame(run.app, (now) => now.includes(HINT));
     run.app.stdin.write(typed);
-    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === `> ${typed}` && !shown.includes(HINT));
+    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === typed && !shown.includes(HINT));
     expect(now).not.toContain('and push');
     run.app.stdin.write(KEYS.tab);
     run.app.stdin.write(KEYS.right);
@@ -710,7 +706,7 @@ describe('runs that follow one another', () => {
     await runStarted(backend, app, 'fix the test');
     await untilFrame(app, WORKING);
     app.stdin.write('second task');
-    await untilLine(app, '> second task');
+    await untilLine(app, 'second task');
     app.stdin.write(KEYS.tab);
     await untilFrame(app, 'queued  second task');
     backend.deliverInbox('row-1');
@@ -731,7 +727,7 @@ describe('runs that follow one another', () => {
   it('asks after a skill run', async () => {
     const { app, backend, replies } = await started({}, WIDE, { skills: [{ name: 'pdf', description: 'Extract PDF text', scope: 'project', location: '/p/.agents/skills/pdf/SKILL.md' }] });
     app.stdin.write('/pdf summarize report.pdf');
-    await untilLine(app, '> /pdf summarize report.pdf');
+    await untilLine(app, '/pdf summarize report.pdf');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, WORKING);
     expect(backend.started).toEqual([{ text: 'summarize report.pdf', options: { skill: 'pdf' } }]);
@@ -753,7 +749,7 @@ describe('the settings screen row switches the suggestion off at once', () => {
 
   const switchOffThroughTheRow = async (app: Instance): Promise<void> => {
     app.stdin.write('/config');
-    await untilLine(app, '> /config');
+    await untilLine(app, '/config');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, 'Search settings…');
     app.stdin.write('Prompt suggestions');
@@ -763,14 +759,14 @@ describe('the settings screen row switches the suggestion off at once', () => {
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (now) => searchBoxOf(now).trim() === 'Search settings…');
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (now) => !now.includes(SETTINGS_TITLE) && now.includes(READY));
+    await untilFrame(app, (now) => !now.includes(SETTINGS_SCREEN_HEADER) && now.includes(READY));
   };
 
   it('a shown suggestion and its hint are gone when the screen closes, and the next turn asks for none', async () => {
     const { app, backend, replies } = await placed();
     await endTurn(backend, app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     await switchOffThroughTheRow(app);
     const closed = app.lastFrame() ?? '';
     expect(inputLineOf(closed, WIDE.columns)).toBe(EMPTY);
@@ -796,7 +792,7 @@ describe('the settings screen row switches the suggestion off at once', () => {
 describe('more screens that hide the suggestion', () => {
   it('the subagent view hides it, tab and right insert nothing there, and the main view shows it again', async () => {
     const columns = 100;
-    const run = await started({}, { columns, rows: 40 });
+    const run = await started({ sidebar: false }, { columns, rows: 40 });
     const { app, backend, replies, terminal } = run;
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'main says hello' }));
@@ -814,24 +810,24 @@ describe('more screens that hide the suggestion', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
     const reply = await untilAsked(replies, 1);
-    const hidden = await settledAndSeen(app, reply, SUGGESTION, columns);
+    const hidden = await settledAndSeen(app, reply, SUGGESTION, columns, false);
     expect(hidden).toContain('Subagent reviewer');
     expect(hidden).not.toContain(HINT);
     expect(hidden).not.toContain(SUGGESTION);
     app.stdin.write(`${KEYS.tab}${KEYS.right}`);
     terminal.emit(named('down'));
     terminal.emit(named('enter'));
-    await untilFrame(app, (now) => now.includes('main says hello') && !now.includes('Subagent reviewer') && inputLineOf(now, columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => now.includes('main says hello') && !now.includes('Subagent reviewer') && inputLineOf(now, columns, 'fullscreen', false) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
   it('the inspector hides it, tab and right insert nothing there, and closing it shows it again', async () => {
     const { app } = await shown();
     app.stdin.write(`${KEYS.ctrlX}i`);
-    await untilFrame(app, (now) => now.includes('AGENT INSPECTOR') && !now.includes(HINT) && !now.includes(`> ${SUGGESTION}`));
+    await untilFrame(app, (now) => now.includes('AGENT INSPECTOR') && !now.includes(HINT) && !now.includes(SUGGESTION));
     app.stdin.write(`${KEYS.tab}${KEYS.right}`);
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (now) => !now.includes('AGENT INSPECTOR') && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => !now.includes('AGENT INSPECTOR') && inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 
@@ -844,12 +840,12 @@ describe('more screens that hide the suggestion', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.stdin.write(KEYS.ctrlO);
-    await untilFrame(app, (now) => rowsOf(now)[0]?.startsWith('out 0') === true && !now.includes(HINT) && !now.includes(`> ${SUGGESTION}`));
+    await untilFrame(app, (now) => rowsOf(now)[0]?.startsWith('out 0') === true && !now.includes(HINT) && !now.includes(SUGGESTION));
     app.stdin.write(`${KEYS.tab}${KEYS.right}`);
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, (now) => rowsOf(now)[0]?.startsWith('out 0') !== true && inputLineOf(now, WIDE.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(app, (now) => rowsOf(now)[0]?.startsWith('out 0') !== true && inputLineOf(now, WIDE.columns) === SUGGESTION && now.includes(HINT));
     app.unmount();
   });
 });
@@ -865,7 +861,7 @@ describe('esc with a selection, the invitation line and the suggestion', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView({ id: 'run-1', ordinal: 1 }));
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    const ready = await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === `> ${SUGGESTION}` && now.includes(invitation));
+    const ready = await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(invitation));
     const rows = ready.split('\n');
     const row = rows.findIndex((candidate) => candidate.includes('Fixed it.'));
     const col = (rows[row] ?? '').indexOf('Fixed') + 1;
@@ -874,9 +870,9 @@ describe('esc with a selection, the invitation line and the suggestion', () => {
     plan.terminal.emit(mouse('release', col + 4, row + 1));
     await untilFrame(plan.app, (now) => now.includes('Copied 5 characters'));
     plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes('Copied 5 characters') && now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(plan.app, (now) => !now.includes('Copied 5 characters') && now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
     plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === `> ${SUGGESTION}` && now.includes(HINT));
+    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
     plan.app.stdin.write(KEYS.escape);
     await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === EMPTY && !now.includes(HINT));
     plan.app.unmount();
@@ -891,7 +887,7 @@ describe('the accept hint row (1C)', () => {
     await endTurn(run.backend, run.app);
     const before = await untilFrame(run.app, (shown) => !shown.includes(WORKING) && inputLineOf(shown, WIDE.columns) === EMPTY && FOOTER_ROW.test(lastRowOf(shown)) && infoRowShowsMode(shown, 'manual'));
     (await untilAsked(run.replies, 1)).resolve(SUGGESTION);
-    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && shown.includes(HINT));
+    const now = await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === SUGGESTION && shown.includes(HINT));
     return { ...run, before, now };
   };
 
@@ -921,9 +917,9 @@ describe('the accept hint row (1C)', () => {
   });
 
   it.each<[string, string, string]>([
-    ['tab', KEYS.tab, `> ${SUGGESTION}`],
-    ['right', KEYS.right, `> ${SUGGESTION}`],
-    ['a letter that does not match the suggestion', 'x', '> x'],
+    ['tab', KEYS.tab, SUGGESTION],
+    ['right', KEYS.right, SUGGESTION],
+    ['a letter that does not match the suggestion', 'x', 'x'],
     ['esc', KEYS.escape, EMPTY],
   ])('is gone after %s and the input box is back where it was', async (_case, keys, input) => {
     const { app, before, now } = await ghosted();
@@ -938,9 +934,9 @@ describe('the accept hint row (1C)', () => {
     const { app, before, now } = await ghosted();
     expectHintRow(before, now);
     app.stdin.write('x');
-    await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === '> x' && !shown.includes(HINT));
+    await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === 'x' && !shown.includes(HINT));
     app.stdin.write(KEYS.backspace);
-    const back = await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && shown.includes(HINT));
+    const back = await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === SUGGESTION && shown.includes(HINT));
     expectHintRow(before, back);
     app.unmount();
   });
@@ -957,7 +953,7 @@ describe('the accept hint row (1C)', () => {
     expect(infoRowShowsMode(plan, 'plan')).toBe(true);
     expect(boxTopOf(plan)).toBe(boxTopOf(before));
     app.stdin.write(KEYS.shiftTab);
-    const auto = await untilFrame(app, (shown) => infoRowShowsMode(shown, 'auto') && inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && hintRowShown(shown));
+    const auto = await untilFrame(app, (shown) => infoRowShowsMode(shown, 'auto') && inputLineOf(shown, WIDE.columns) === SUGGESTION && hintRowShown(shown));
     expect(boxTopOf(auto)).toBe(boxTopOf(before) - 1);
     app.unmount();
   });
@@ -978,15 +974,15 @@ describe('the accept hint row (1C)', () => {
     await endTurn(backend, app);
     const before = await untilFrame(app, (shown) => !shown.includes(WORKING) && inputLineOf(shown, WIDE.columns) === EMPTY && FOOTER_ROW.test(lastRowOf(shown)) && infoRowShowsMode(shown, 'manual'));
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    expectHintRow(before, await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && shown.includes(HINT)));
+    expectHintRow(before, await untilFrame(app, (shown) => inputLineOf(shown, WIDE.columns) === SUGGESTION && shown.includes(HINT)));
     app.stdin.write('/config');
-    await untilLine(app, '> /config');
+    await untilLine(app, '/config');
     app.stdin.write(KEYS.enter);
-    const overlay = await untilFrame(app, (shown) => shown.includes(SETTINGS_TITLE));
+    const overlay = await untilFrame(app, (shown) => shown.includes(SETTINGS_SCREEN_HEADER));
     expect(overlay).not.toContain('accept suggestion');
     expect(lastRowOf(overlay)).not.toBe(HINT);
     app.stdin.write(KEYS.escape);
-    expectHintRow(before, await untilFrame(app, (shown) => !shown.includes(SETTINGS_TITLE) && inputLineOf(shown, WIDE.columns) === `> ${SUGGESTION}` && hintRowShown(shown)));
+    expectHintRow(before, await untilFrame(app, (shown) => !shown.includes(SETTINGS_SCREEN_HEADER) && inputLineOf(shown, WIDE.columns) === SUGGESTION && hintRowShown(shown)));
     app.unmount();
   });
 });

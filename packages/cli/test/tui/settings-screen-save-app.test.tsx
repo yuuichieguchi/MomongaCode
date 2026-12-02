@@ -414,7 +414,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.pause(300);
     expect(settingsOpen(driver.frameNow())).toBe(true);
     saving.release();
-    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === '> a');
+    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd() === 'a');
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });
@@ -462,7 +462,7 @@ describe('input while a save runs (cases 12 to 19)', () => {
     await driver.step('mo', (frame) => searchBoxOf(frame).startsWith('mo'));
     driver.app.stdin.write(KEYS.ctrlC);
     const closed = await driver.untilShown(chatShown);
-    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 
@@ -606,7 +606,7 @@ describe('the chat is not drawn while the screen is open', () => {
     const open = await openSettings(driver);
     expect(open).not.toContain(CHAT_FOOTER);
     const closed = await driver.step(KEYS.escape, chatShown);
-    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
+    expect(inputLineOf(closed, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('Ask anything');
     expect(selectedLine(closed)).toBe('');
     driver.app.unmount();
   });
@@ -803,7 +803,7 @@ describe('every failure of a save leaves the screen open with the old value and 
     const after = driver.frameNow();
     expect(chatShown(after)).toBe(true);
     expect(after).not.toContain('timed out after');
-    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('>');
+    expect(inputLineOf(after, SETTINGS_TEST_COLUMNS).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 
@@ -851,7 +851,7 @@ describe('the rows are read again when a save made inside an opened screen ends,
     const place = freshPlace();
     const driver = await begin(place);
     await openSettings(driver);
-    await driver.step(KEYS.down.repeat(10), isSelected(PERMISSIONS_ROW));
+    await driver.step(KEYS.down.repeat(11), isSelected(PERMISSIONS_ROW));
     await toStartModeChooser(driver);
     writeSettings(place.userFile, { autoUpdates: false });
     await driver.step(KEYS.enter, 'Save to:');
@@ -872,7 +872,7 @@ describe('a save that has nothing to say clears the notice (R5.4)', () => {
     await driver.step(KEYS.down.repeat(6), isSelected('Mouse'));
     const noticed = await driver.step(KEYS.right, APPLIES_NEXT_SESSION_TEXT);
     expect(oneLineNoticeOf(noticed)).toBe(APPLIES_NEXT_SESSION_TEXT);
-    await driver.step(KEYS.down.repeat(4), isSelected(PERMISSIONS_ROW));
+    await driver.step(KEYS.down.repeat(5), isSelected(PERMISSIONS_ROW));
     await toStartModeChooser(driver);
     await driver.step(KEYS.enter, 'Save to:');
     await driver.step(KEYS.enter, (frame) => /› (1\. )?Start mode {2}/.test(frame) && frame.includes(`${START_MODE_SAVED}`) && !frame.includes('Save to:'));
@@ -909,7 +909,7 @@ describe('link screens keep their own behaviour during their saves (R4.10, R1.7)
 
     const linked = await begin(freshPlace());
     await openSettings(linked);
-    await linked.step(KEYS.down.repeat(10), isSelected(PERMISSIONS_ROW));
+    await linked.step(KEYS.down.repeat(11), isSelected(PERMISSIONS_ROW));
     await toStartModeChooser(linked);
     const fromConfig = await heldStartModeSave(linked);
     expect(fromConfig.during).toContain(SAVING_INDICATOR);
@@ -1094,7 +1094,7 @@ describe('an input pressed while an action is opening (R4.2 Opening row, section
     reading.release();
     await driver.untilShown(chatShown);
     await driver.settled();
-    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('> x');
+    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('x');
     expect(fs.readFileSync(place.userFile, 'utf8')).toBe('[]');
     driver.app.unmount();
   });
@@ -1143,9 +1143,9 @@ describe('order of inputs behind kept ones (R4.2, section 4.3 "Order")', () => {
     expect(settingsOpen(driver.frameNow())).toBe(true);
     saving.release();
     driver.app.stdin.write('c');
-    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd().length >= 5);
+    await driver.untilShown((frame) => chatShown(frame) && inputLineOf(frame, SETTINGS_TEST_COLUMNS).trimEnd().length >= 3);
     await driver.settled();
-    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('> abc');
+    expect(inputLineOf(driver.frameNow(), SETTINGS_TEST_COLUMNS).trimEnd()).toBe('abc');
     expect(stored(place.userFile)).toEqual({ autoUpdates: false });
     driver.app.unmount();
   });

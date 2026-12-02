@@ -117,7 +117,7 @@ describe('a run that ends on the usage limit while a screen is open: the usage-l
   it('(e) nothing open: the list shows, and once answered the prompt is back', async () => {
     const driver = await working();
     await limitAnswered(driver);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 
@@ -365,7 +365,7 @@ describe('a step left with esc whose answer arrives later changes nothing', () =
     await driver.pause(500);
     expect(shows(transition.next)(driver.frameNow())).toBe(false);
     expect(shows(transition.previous)(driver.frameNow())).toBe(false);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     driver.app.unmount();
   });
 });
@@ -379,7 +379,7 @@ const timesShown = (frame: string, line: string): number => frame.split(line).le
 
 const queuedBehind = async (driver: AtRealTiming): Promise<void> => {
   driver.app.stdin.write('second task');
-  await driver.untilShown('> second task');
+  await driver.untilShown((frame) => inputLineOf(frame) === 'second task');
   driver.app.stdin.write(KEYS.tab);
   await driver.until(() => driver.backend.calls.includes('inbox:queue:second task'), 'the prompt queued');
   driver.backend.deliverInbox('row-1');

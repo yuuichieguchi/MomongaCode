@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UserShellEnd } from '../../src/client/runtime-client.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
-import { KEYS, untilFrame } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from '../ink-helpers.ts';
 import { runStarted, start, type } from '../tui-harness.tsx';
-import { boxedTextLinesOf } from './screen-fakes.ts';
+import { boxedTextLinesOf, columnOf } from './screen-fakes.ts';
 
-const READY = 'mode: manual (shift+tab)';
+vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
+
+const READY = '◇ manual';
 const WIDE = { columns: 120, rows: 40 };
 const SHELL_HINT = '! shell: output goes to the model · !! keeps it out · enter runs · esc leaves';
 const TASK_RUNNING = 'A run is working. Esc stops it.';
@@ -37,7 +39,7 @@ describe('the shell mode of the prompt (design 5.9)', () => {
     await untilFrame(app, SHELL_HINT);
     app.stdin.write(KEYS.backspace);
     const shown = await untilFrame(app, (now) => !now.includes(SHELL_HINT));
-    expect(inputLines(shown)[0]).toBe('>');
+    expect(inputLines(shown)[0]).toBe('Ask anything');
     expect(shellCalls(backend.calls)).toEqual([]);
     app.unmount();
   });
@@ -47,7 +49,7 @@ describe('the shell mode of the prompt (design 5.9)', () => {
     await type(app, '!ls', '! ls');
     app.stdin.write(KEYS.escape);
     const shown = await untilFrame(app, (now) => !now.includes(SHELL_HINT));
-    expect(inputLines(shown)[0]).toBe('> ls');
+    expect(inputLines(shown)[0]).toBe('ls');
     expect(shellCalls(backend.calls)).toEqual([]);
     app.unmount();
   });
@@ -55,7 +57,7 @@ describe('the shell mode of the prompt (design 5.9)', () => {
   it('is not entered by a paste that starts with !: the pasted text is a message', async () => {
     const { app, backend } = await ready();
     app.stdin.write(`${KEYS.pasteStart}!important${KEYS.pasteEnd}`);
-    const shown = await untilFrame(app, '> !important');
+    const shown = await untilFrame(app, '!important');
     expect(shown).not.toContain(SHELL_HINT);
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
@@ -67,14 +69,14 @@ describe('the shell mode of the prompt (design 5.9)', () => {
   it('is not entered by a pasted image link', async () => {
     const { app } = await ready();
     app.stdin.write(`${KEYS.pasteStart}![alt](https://example.com/a.png)${KEYS.pasteEnd}`);
-    const shown = await untilFrame(app, '> ![alt](https://example.com/a.png)');
+    const shown = await untilFrame(app, '![alt](https://example.com/a.png)');
     expect(shown).not.toContain(SHELL_HINT);
     app.unmount();
   });
 
   it('is not entered by a ! later in a draft', async () => {
     const { app } = await ready();
-    await type(app, 'wow!', '> wow!');
+    await type(app, 'wow!', 'wow!');
     expect(app.lastFrame()).not.toContain(SHELL_HINT);
     app.unmount();
   });
@@ -89,7 +91,7 @@ describe('running a command the person typed', () => {
     expect(shellCalls(backend.calls)).toEqual(['shell:!:ls']);
     expect(backend.started).toEqual([]);
     expect(backend.recorded).toEqual(['!ls']);
-    expect(inputLines(shown)[0]).toBe('>');
+    expect(inputLines(shown)[0]).toBe('Ask anything');
     expect(shown).not.toContain(SHELL_HINT);
     app.unmount();
   });
@@ -170,7 +172,7 @@ describe('running a command the person typed', () => {
     const running = await untilFrame(app, (now) => now.includes('! sleep 600') && now.includes('started') && now.includes('running ! sleep 600'));
     expect(running).toContain('esc');
 
-    await type(app, 'hello', '> hello');
+    await type(app, 'hello', 'hello');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, TASK_RUNNING);
     expect(backend.started).toEqual([]);
@@ -188,7 +190,7 @@ describe('running a command the person typed', () => {
     app.stdin.write(KEYS.enter);
     await untilFrame(app, '✓ ! ls');
     app.stdin.write(KEYS.up);
-    const shown = await untilFrame(app, (now) => inputLines(now)[0] === '> !ls');
+    const shown = await untilFrame(app, (now) => inputLines(now)[0] === '!ls');
     expect(shown).not.toContain(SHELL_HINT);
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
@@ -207,7 +209,7 @@ describe('running a command the person typed', () => {
     });
     await type(app, '!ls', '! ls');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (now) => now.includes('✓ ! ls') && now.replace(/[│\s]+/g, ' ').includes('because bubblewrap is not installed: install bubblewrap (bwrap) to protect it.'));
+    await untilFrame(app, (now) => now.includes('✓ ! ls') && columnOf(now, WIDE.columns).join('\n').replace(/[│\s]+/g, ' ').includes('because bubblewrap is not installed: install bubblewrap (bwrap) to protect it.'));
     app.unmount();
   });
 });

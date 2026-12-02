@@ -18,7 +18,7 @@ const LOADING_ROW = 'loading the conversation';
 const OTHER_WAITS = /^(?:waiting for the model|responding|reconnecting to the daemon|running \S.*)$/;
 const APPROVALS = 3;
 
-const settingsOf = (screenReader: boolean): TuiSettingsPort => ({ initial: { theme: 'auto', notify: 'off', screenReader, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true }, save: async () => undefined });
+const settingsOf = (screenReader: boolean): TuiSettingsPort => ({ initial: { theme: 'auto', notify: 'off', screenReader, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true }, save: async () => undefined });
 
 const framesOf = (runId: string, events: readonly Record<string, unknown>[]): RunEventFrame[] =>
   events.map((event, index) => ({ id: index + 1, event: String(event['type']), data: { runId, sessionId: SESSION_ID, step: 1, createdAt: 1000, id: index + 1, seq: index + 1, ...event } as PublicRunEvent }));

@@ -147,7 +147,7 @@ const sampledRequests = (): RowRequests[] => {
       for (const menu of REQUEST_VALUES) {
         for (const subagents of REQUEST_VALUES) {
           for (const footerSecond of [0, 1, 2]) {
-            sampled.push({ header: subagents % 2, waiting: waiting === 0 ? 0 : 1, inputRows, invitation: menu % 2, menu, subagents, footerSecond, suggestionHint: menu % 2, lines: inputRows, panel: undefined, chips: (waiting + menu) % 2 });
+            sampled.push({ header: subagents % 2, waiting: waiting === 0 ? 0 : 1, inputRows, invitation: menu % 2, menu, subagents, footerSecond, suggestionHint: menu % 2, lines: inputRows, panel: undefined, chips: (waiting + menu) % 2, spacer: 0 });
           }
         }
       }
@@ -160,7 +160,7 @@ const sumOf = (allocation: RowAllocation): number => REGIONS.reduce((sum, region
 
 describe('the rows the scrollback view draws (scrollbackRows, S1, S4)', () => {
   it('the reviewer\'s case: 24 rows, waiting 1, lines 1, three subagents, two footer rows and the tool view in the input slot fit in 23 rows', () => {
-    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: 3, footerSecond: 2, suggestionHint: 0, lines: 1, panel: undefined, chips: 1 };
+    const requests: RowRequests = { header: 0, waiting: 1, inputRows: 1, invitation: 0, menu: 0, subagents: 3, footerSecond: 2, suggestionHint: 0, lines: 1, panel: undefined, chips: 1, spacer: 0 };
     const allocation = scrollbackRowsOf()(24, requests, panelRowsCap(23));
     expect(allocation.viewport).toBeGreaterThanOrEqual(1);
     expect(sumOf(allocation)).toBeLessThanOrEqual(23);

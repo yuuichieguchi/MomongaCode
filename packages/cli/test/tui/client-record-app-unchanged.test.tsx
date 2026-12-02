@@ -11,7 +11,7 @@ import { HANDOVER_FORMAT } from '../../src/handover/record.ts';
 import type { TuiRecord } from '../../src/handover/record.ts';
 
 const NOW = 10_000_000_000;
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 const BOUND = { boundMs: 5000 };
 
 const framesOf = (runId: string, sessionId: string, events: readonly Record<string, unknown>[]): RunEventFrame[] =>
@@ -26,7 +26,7 @@ const HERE: FakeConversation = {
 };
 
 const enter = async (app: Parameters<typeof type>[0], text: string): Promise<void> => {
-  await type(app, text, `> ${text}`);
+  await type(app, text, text);
   app.stdin.write(KEYS.enter);
 };
 
@@ -41,7 +41,7 @@ const prompted = async (started: ReturnType<typeof startRecorded>, text: string)
 describe('what the terminal UI shows and does at open, exit, /clear and /resume is unchanged (design §3.3)', () => {
   it('opens the session at the first prompt and names it at /exit', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     await enter(started.app, '/exit');
     expect(await started.exited).toEqual({ reopen: 'session-1' });
@@ -54,7 +54,7 @@ describe('what the terminal UI shows and does at open, exit, /clear and /resume 
     ['ctrl+c', KEYS.ctrlC, 'Press ctrl+c again to exit'],
   ])('exits at %s pressed twice at the prompt, naming the session', async (_name, key, hint) => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'go');
     started.app.stdin.write(key);
     await untilFrame(started.app, hint);
@@ -74,7 +74,7 @@ describe('what the terminal UI shows and does at open, exit, /clear and /resume 
 
   it('/clear opens a new session and /resume <id> of this folder shows that conversation', async () => {
     const started = startRecorded({ conversations: [HERE] }, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await prompted(started, 'first task');
     await enter(started.app, '/clear');
     await pollUntil(() => started.log.includes('opened:session-2'), { description: 'the new session', ...BOUND });
@@ -89,7 +89,7 @@ describe('what the terminal UI shows and does at open, exit, /clear and /resume 
 describe('exit without a session and an adopted terminal UI are unchanged (design §3.3)', () => {
   it('exits naming no session when nothing was sent', async () => {
     const started = startRecorded({}, { now: () => NOW });
-    await untilFrame(started.app, 'mode: manual');
+    await untilFrame(started.app, '◇ manual');
     await enter(started.app, '/exit');
     expect(await started.exited).toEqual({});
     expect(started.log).toEqual(['opened:session-1', 'attach:startup:session-1', 'detach:prompt_input_exit', 'exit:{}']);

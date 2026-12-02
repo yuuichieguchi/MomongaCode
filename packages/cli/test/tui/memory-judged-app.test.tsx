@@ -5,7 +5,7 @@ import { SESSION, runView } from '../fake-backend.ts';
 import type { FakeBackend, FakeBackendOptions } from '../fake-backend.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { FramePattern, Instance } from '../ink-helpers.ts';
-import { columnText } from './screen-fakes.ts';
+import { columnText, mainPaneOf } from './screen-fakes.ts';
 import { frame, runStarted, start, startStillStarting, type } from '../tui-harness.tsx';
 
 const WIDE = { columns: 220, rows: 70 };
@@ -18,7 +18,7 @@ const untilShown = async (app: Instance, pattern: FramePattern): Promise<string>
 const untilOutputShown = async (app: Instance, pattern: FramePattern): Promise<string> => flowed(await untilOutput(app, (now) => holds(flowed(now), pattern)));
 
 const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: \w+ \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 
 const CLASSIFIER = 'openai/gpt-5-mini';
 const FAILURE = 'the classifier stream ended without a terminal event';
@@ -56,9 +56,9 @@ const judgementCalls = (backend: FakeBackend): string[] => backend.calls.filter(
 
 const opened = async (options: FakeBackendOptions = {}): Promise<{ backend: FakeBackend; app: Instance }> => {
   const started = await start(options, {}, WIDE);
-  await untilShown(started.app, IDLE);
+  await untilFrame(started.app, (now) => IDLE.test(mainPaneOf(now, WIDE.columns).join('\n')));
   await runStarted(started.backend, started.app, 'one');
-  await untilShown(started.app, BUSY_HINT);
+  await untilFrame(started.app, (now) => mainPaneOf(now, WIDE.columns).join('\n').includes(BUSY_HINT));
   return started;
 };
 
@@ -66,7 +66,10 @@ const idle = async (options: FakeBackendOptions = {}): Promise<{ backend: FakeBa
   const started = await opened(options);
   started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
   started.backend.finish(runView());
-  await untilShown(started.app, (now) => !now.includes(BUSY_HINT) && IDLE.test(now));
+  await untilFrame(started.app, (now) => {
+    const pane = mainPaneOf(now, WIDE.columns).join('\n');
+    return !pane.includes(BUSY_HINT) && IDLE.test(pane);
+  });
   return started;
 };
 
@@ -143,7 +146,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
     backend.judgeMemory('mem-1');
     const shown = await untilShown(app, KEPT_LINE);
 
-    expect(shown).toContain(BUSY_HINT);
+    expect(mainPaneOf(app.lastFrame() ?? '', WIDE.columns).join('\n')).toContain(BUSY_HINT);
     expect(shown.indexOf('halfway there')).toBeLessThan(shown.indexOf(KEPT_LINE));
     app.unmount();
   });
@@ -152,7 +155,7 @@ describe('a memory auto review judged, in the terminal UI', () => {
 describe('the owed records when the session stream connects', () => {
   it('reads the owed records of the folder only after the stream connected, prints them in review order, then marks them shown', async () => {
     const { backend, app } = await opened({ memoryJudgements: [KEPT, UNSAFE], sessionStreamHeld: true });
-    await untilShown(app, BUSY_HINT);
+    await untilFrame(app, (now) => mainPaneOf(now, WIDE.columns).join('\n').includes(BUSY_HINT));
     expect(backend.calls.some((call) => call.startsWith('memory-judgements:'))).toBe(false);
 
     backend.connectSessionStream();
@@ -200,7 +203,7 @@ describe('the owed records when the session stream connects', () => {
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
     backend.judgements.set('mem-3', UNSAFE);
 
-    await type(app, '/clear', '> /clear');
+    await type(app, '/clear', '/clear');
     app.stdin.write(KEYS.enter);
     await pollUntil(() => backend.inboxFollowers.length === 2, { ...BOUND, description: 'the new session is followed' });
     await untilShown(app, UNSAFE_LINE);
@@ -273,7 +276,7 @@ describe('failures of the reads and of the mark', () => {
     await seen(backend, `memory-judgements:${SESSION.cwd}`);
     await untilShown(app, 'the owed read broke');
 
-    await type(app, 'still here', '> still here');
+    await type(app, 'still here', 'still here');
     expect(backend.calls.some((call) => call.startsWith('memory-judgements-shown:'))).toBe(false);
     app.unmount();
   });
@@ -293,7 +296,7 @@ describe('failures of the reads and of the mark', () => {
     await seen(backend, 'memory-judgements-shown:mem-3');
 
     expect(backend.calls.filter((call) => call === 'memory-judgements-shown:mem-1')).toHaveLength(1);
-    await type(app, 'still here', '> still here');
+    await type(app, 'still here', 'still here');
     app.unmount();
   });
 

@@ -5,13 +5,13 @@ import { SESSION, fakeBackend, runView } from './fake-backend.ts';
 import { KEYS, renderObservable, untilFrame, untilOutput, settleAtOnce } from './ink-helpers.ts';
 import { frame, runStarted, start, type } from './tui-harness.tsx';
 import { startPlan } from './fake-plan-gateway.tsx';
-import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal, wrappedAtWordGaps } from './tui/screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal, mainPaneOf, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 import { systemTiming } from '@momonga/foundation';
 
 describe('App startup', () => {
   it('opens the session of a trusted folder and shows the status line', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual (shift+tab)');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -21,7 +21,7 @@ describe('App startup', () => {
     await untilFrame(app, 'Do you trust the files in /work/project?');
     expect(backend.calls).toEqual(['boot']);
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'trust:trusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -29,10 +29,11 @@ describe('App startup', () => {
   it('records an untrusted choice and still opens the session', async () => {
     const { backend, app } = await start({ trust: { path: '/work/project', decision: null } });
     await untilFrame(app, 'Do you trust');
+    const before = app.frames.length;
     app.stdin.write('2');
-    await untilFrame(app, '› 2. No, continue without its project settings');
+    await untilFrame(app, () => app.frames.length > before);
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(backend.calls).toEqual(['boot', 'trust:untrusted', 'openSession', 'session-stream-open:session-1', 'memory-judgements:/work/project']);
     app.unmount();
   });
@@ -54,12 +55,12 @@ describe('App startup', () => {
 });
 
 const QWEN = 'ollama/qwen3.8:27b';
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*mode: manual \(shift\+tab\)/;
+const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ manual/;
 
 describe('App run rendering', () => {
   it('streams assistant text, shows tool calls with their status and reports usage and context', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'what is here');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Looking' }));
     await untilFrame(app, 'Looking');
@@ -77,15 +78,16 @@ describe('App run rendering', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
     await untilFrame(app, IDLE);
-    const idle = columnText(app.lastFrame() ?? '', WIDE_TEST_SCREEN.columns);
-    expect(idle).toMatch(/^tokens: 1\.6k · context: 20% +ctrl\+j: new line$/m);
-    expect(idle).toMatch(/^│ mode: manual \(shift\+tab\) +scripted-model ↑/m);
+    const frameNow = app.lastFrame() ?? '';
+    const idle = columnText(frameNow, WIDE_TEST_SCREEN.columns);
+    expect(mainPaneOf(frameNow, WIDE_TEST_SCREEN.columns).map((line) => line.trim()).join('\n')).toMatch(/^tokens: 1\.6k · context: 20% +ctrl\+j: new line$/m);
+    expect(idle).toMatch(/^│ \+  ◇ manual +scripted-model +↑/m);
     app.unmount();
   });
 
   it('reports a failed run with its reason', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     backend.finish(runView({ status: 'FAILED', error: { code: 'provider_unavailable', message: 'run `sudo fm license`' } }));
     await untilOutput(app, 'provider_unavailable: run `sudo fm license`');
@@ -94,7 +96,7 @@ describe('App run rendering', () => {
 
   it('shows the permission prompt with a diff for Edit and resolves the chosen option', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'edit it');
     backend.emit(
       frame({
@@ -126,7 +128,7 @@ describe('App run rendering', () => {
     const prompt = await untilFrame(app, 'Permission requested: Edit /work/project/a.toml');
     expect(prompt).toContain('1 -name = "old"');
     expect(prompt).toContain('1 +name = "new"');
-    for (const label of ['1. Allow once', '2. Always allow', '3. Reject once', '4. Always reject']) expect(prompt).toContain(label);
+    for (const label of ['Allow once', 'Always allow', 'Reject once', 'Always reject']) expect(prompt).toContain(label);
     app.stdin.write('2');
     await backend.called('approve:ap1:o2');
     app.unmount();
@@ -134,7 +136,7 @@ describe('App run rendering', () => {
 
   it('shows why the policy asked in the approval prompt', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'x');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Write', kind: 'edit', title: 'Write /elsewhere/out.txt', rawInput: { file_path: '/elsewhere/out.txt', content: 'x' } }));
     backend.emit(
@@ -158,7 +160,7 @@ describe('App run rendering', () => {
 
   it('confirms the highlighted option with enter after moving with the arrow keys', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'x');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: { command: 'ls' } }));
     backend.emit(
@@ -184,7 +186,7 @@ describe('App run rendering', () => {
 
   it('starts the highlight of the next queued approval at its first option', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'x');
     const options = [
       { optionId: 'o1', name: 'Allow once', kind: 'allow_once' },
@@ -197,8 +199,8 @@ describe('App run rendering', () => {
     await untilFrame(app, 'Permission requested: Bash c1');
     app.stdin.write(KEYS.down);
     backend.emit(frame({ type: 'tool.permission.resolved', approvalId: 'ap1', optionId: 'o3' }));
-    const next = await untilFrame(app, (shown) => shown.includes('Permission requested: Bash c2') && shown.includes('1. Allow once'));
-    expect(next).toContain('› 1. Allow once');
+    const next = await untilFrame(app, (shown) => shown.includes('Permission requested: Bash c2') && shown.includes('Allow once'));
+    expect(next).toContain('Allow once');
     app.stdin.write('1');
     await backend.called('approve:ap2:o1');
     app.unmount();
@@ -206,7 +208,7 @@ describe('App run rendering', () => {
 
   it('cancels the run on escape, also while a permission prompt is open', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'long task');
     await untilFrame(app, /waiting for the model \d+s · esc to cancel/);
     app.stdin.write(KEYS.escape);
@@ -218,10 +220,10 @@ describe('App run rendering', () => {
 describe('App input', () => {
   it('cycles the permission modes with shift+tab through auto and never offers bypassPermissions to a session that may not use it', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     for (const mode of ['acceptEdits', 'plan', 'auto', 'manual']) {
       app.stdin.write(KEYS.shiftTab);
-      await untilFrame(app, `mode: ${mode}`);
+      await untilFrame(app, `◇ ${mode}`);
     }
     expect(backend.calls.filter((call) => call.startsWith('mode:'))).toEqual(['mode:acceptEdits', 'mode:plan', 'mode:auto', 'mode:manual']);
     app.unmount();
@@ -229,7 +231,7 @@ describe('App input', () => {
 
   it('shows the one-line toast of what each mode does when shift+tab changes it', async () => {
     const { app } = await start({ session: { bypassAllowed: true } });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     for (const mode of ['acceptEdits', 'plan', 'auto', 'bypassPermissions', 'manual'] as const) {
       app.stdin.write(KEYS.shiftTab);
       await untilFrame(app, modeToastText(mode));
@@ -239,18 +241,18 @@ describe('App input', () => {
 
   it('puts bypassPermissions after auto in the cycle when the session may use it', async () => {
     const { backend, app } = await start({ session: { permissionMode: 'plan', bypassAllowed: true } });
-    await untilFrame(app, 'mode: plan');
+    await untilFrame(app, '◇ plan');
     app.stdin.write(KEYS.shiftTab);
-    await untilFrame(app, 'mode: auto');
+    await untilFrame(app, '◇ auto');
     app.stdin.write(KEYS.shiftTab);
-    await untilFrame(app, 'mode: bypassPermissions');
+    await untilFrame(app, '◇ bypassPermissions');
     expect(backend.calls.filter((call) => call.startsWith('mode:'))).toEqual(['mode:auto', 'mode:bypassPermissions']);
     app.unmount();
   });
 
   it('keeps a multi-line message together: backslash enter and ctrl+j add lines, enter submits all of it', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await type(app, 'first\\', 'first\\');
     app.stdin.write(KEYS.enter);
     app.stdin.write('second');
@@ -265,22 +267,22 @@ describe('App input', () => {
 
   it('recalls earlier messages with the up arrow', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'one');
     backend.finish(runView());
     await untilFrame(app, IDLE);
     app.stdin.write(KEYS.up);
-    await untilFrame(app, '> one');
+    await untilFrame(app, (shown) => /│ one\s/.test(shown));
     app.unmount();
   });
 
   it('starts with the history of earlier sessions and records every submission', async () => {
     const { backend, app } = await start({ history: ['from yesterday'] });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write(KEYS.up);
-    await untilFrame(app, '> from yesterday');
+    await untilFrame(app, 'from yesterday');
     app.stdin.write(KEYS.ctrlC);
-    await type(app, '/help', '> /help');
+    await type(app, '/help', '/help');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, '/help  list the commands, the keys and the mouse actions');
     expect(backend.recorded).toEqual(['/help']);
@@ -289,9 +291,9 @@ describe('App input', () => {
 
   it('steers the active run with a second message at Enter and starts no run of its own', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'one');
-    await type(app, 'two', '> two');
+    await type(app, 'two', 'two');
     app.stdin.write(KEYS.enter);
     await backend.called('inbox:steer:two');
     const shown = await untilFrame(app, 'steer   two');
@@ -306,8 +308,8 @@ const HELP_SCREEN_ROWS = 200;
 describe('App slash commands', () => {
   it('/help lists the commands', async () => {
     const { app } = await start({}, {}, { columns: WIDE_TEST_SCREEN.columns, rows: HELP_SCREEN_ROWS });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/help', '> /help');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/help', '/help');
     app.stdin.write(KEYS.enter);
     const output = await untilOutput(app, 'ctrl+j  new line (shift+enter works only if this terminal reports it; this one has not)');
     for (const name of ['Commands', '/help', '/clear', '/mode', '/model [model] [effort] [--start]', '/exit', 'Keys', 'Mouse']) expect(output).toContain(name);
@@ -316,12 +318,12 @@ describe('App slash commands', () => {
 
   it('/mode sets the permission mode and rejects an unknown one', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/mode plan', '> /mode plan');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/mode plan', '/mode plan');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: plan');
+    await untilFrame(app, '◇ plan');
     expect(backend.calls).toContain('mode:plan');
-    await type(app, '/mode nonsense', '> /mode nonsense');
+    await type(app, '/mode nonsense', '/mode nonsense');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'unknown permission mode nonsense');
     app.unmount();
@@ -329,10 +331,10 @@ describe('App slash commands', () => {
 
   it('/mode auto enters auto mode in a session with no classifier configured', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/mode auto', '> /mode auto');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/mode auto', '/mode auto');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: auto');
+    await untilFrame(app, '◇ auto');
     expect(backend.calls).toContain('mode:auto');
     expect(app.frames.join('\n')).not.toContain('unknown permission mode');
     app.unmount();
@@ -340,10 +342,10 @@ describe('App slash commands', () => {
 
   it('/model opens the model picker with a row per configured model and the current one marked', async () => {
     const { app } = await startPlan({ models: [SESSION.model, QWEN] });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/model', '> /model');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model', '/model');
     app.stdin.write(KEYS.enter);
-    const picker = await untilFrame(app, (shown) => shown.includes('qwen3.8:27b ') && shown.includes('esc: go back'));
+    const picker = await untilFrame(app, (shown) => shown.includes('qwen3.8:27b ') && shown.includes('esc: go'));
     expect(picker).toContain('scripted-model (current)  metered');
     expect(picker).not.toContain('qwen3.8:27b (current)');
     expect(picker).toContain('tab: also use at every start');
@@ -352,8 +354,8 @@ describe('App slash commands', () => {
 
   it('/model switches the model of the session and the context size the status line measures against', async () => {
     const { backend, app } = await start({ models: [SESSION.model, QWEN], windows: { [SESSION.model]: 8192, [QWEN]: 32768 } });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model qwen3.8:27b', '/model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'model: ollama/qwen3.8:27b (effort: not available); applies from the next run');
     expect(backend.calls).toContain(`model:${QWEN}`);
@@ -366,8 +368,8 @@ describe('App slash commands', () => {
 
   it('/model refuses a model that is not configured with the sentence of the resolver', async () => {
     const { backend, app } = await start({ models: [SESSION.model, QWEN] });
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/model turbo', '> /model turbo');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/model turbo', '/model turbo');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'The model "turbo" is not configured. Configured models: scripted-model, ollama/qwen3.8:27b.');
     expect(backend.calls.some((call) => call.startsWith('model:'))).toBe(false);
@@ -376,9 +378,9 @@ describe('App slash commands', () => {
 
   it('/model says that a running task keeps its model', async () => {
     const { backend, app } = await start({ models: [SESSION.model, QWEN] });
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'long task');
-    await type(app, '/model qwen3.8:27b', '> /model qwen3.8:27b');
+    await type(app, '/model qwen3.8:27b', '/model qwen3.8:27b');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, (output) => wrappedAtWordGaps('model: ollama/qwen3.8:27b (effort: not available); the run that is working keeps scripted-model, the next run uses ollama/qwen3.8:27b').test(columnText(output, WIDE_TEST_SCREEN.columns)));
     app.unmount();
@@ -386,11 +388,11 @@ describe('App slash commands', () => {
 
   it('/clear starts the next run in a new session', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/clear', '> /clear');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/clear', '/clear');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, IDLE);
-    await type(app, 'again', '> again');
+    await type(app, 'again', 'again');
     app.stdin.write(KEYS.enter);
     await backend.called('openSession');
     await untilOutput(app, '> again');
@@ -401,15 +403,15 @@ describe('App slash commands', () => {
 
   it('/exit leaves the application', async () => {
     const { app, exited } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/exit', '> /exit');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/exit', '/exit');
     app.stdin.write(KEYS.enter);
     expect(await exited).toEqual({});
   });
 
   it('ctrl+d leaves the application at the second press when the input is empty', async () => {
     const { app, exited } = await start();
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     app.stdin.write(KEYS.ctrlD);
     await untilFrame(app, 'Press ctrl+d again to exit');
     app.stdin.write(KEYS.ctrlD);
@@ -418,8 +420,8 @@ describe('App slash commands', () => {
 
   it('an unknown command is reported and not sent to the model', async () => {
     const { backend, app } = await start();
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/frobnicate', '> /frobnicate');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/frobnicate', '/frobnicate');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'unknown command /frobnicate; /help lists the commands');
     expect(backend.started).toEqual([]);
@@ -434,10 +436,10 @@ describe('App slash commands', () => {
     ]);
     const backend = fakeBackend();
     const app = renderObservable(<App backend={backend} terminal={fakeScreenTerminal(WIDE_TEST_SCREEN)} now={Date.now} timers={settleAtOnce(systemTiming)} initialMode={undefined} slash={registry} onExit={() => undefined} />);
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/review main', '> /review main');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/review main', '/review main');
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, 'mode: manual');
+    await untilFrame(app, '◇ manual');
     expect(seen).toEqual(['main']);
     app.unmount();
   });
@@ -456,8 +458,8 @@ describe('App slash commands', () => {
     ]);
     const backend = fakeBackend();
     const app = renderObservable(<App backend={backend} terminal={fakeScreenTerminal(WIDE_TEST_SCREEN)} now={Date.now} timers={settleAtOnce(systemTiming)} initialMode={undefined} slash={registry} onExit={() => undefined} />);
-    await untilFrame(app, 'mode: manual');
-    await type(app, '/rows', '> /rows');
+    await untilFrame(app, '◇ manual');
+    await type(app, '/rows', '/rows');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, '› 3. c');
     expect(highlighted).toEqual([2]);

@@ -85,7 +85,7 @@ describe('the repair flow', () => {
         open={async () => ({ kind: 'opened' })}
         reread={async () => {
           reads += 1;
-          return { kind: 'loaded', settings: defaultTuiSettings(), sources: { theme: 'default', notify: 'default', screenReader: 'default', reducedMotion: 'default', screen: 'default', mouse: 'default', copyOnSelect: 'default', attachFileMentions: 'default', promptSuggestions: 'default' } };
+          return { kind: 'loaded', settings: defaultTuiSettings(), sources: { theme: 'default', notify: 'default', screenReader: 'default', reducedMotion: 'default', screen: 'default', mouse: 'default', copyOnSelect: 'default', attachFileMentions: 'default', promptSuggestions: 'default', sidebar: 'default' } };
         }}
         done={(outcome) => ended.push(outcome.kind)}
         failed={(error) => ended.push(String(error))}

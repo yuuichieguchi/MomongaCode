@@ -10,9 +10,9 @@ const linesOf = (text: string): string[] => text.split('\n');
 describe('the screens at 40 columns (real-use-33)', () => {
   it('drops footer segments whole and keeps the start screen inside the width', async () => {
     const { app } = await start({}, { startup: { version: '1.2.3', home: '/home/someone' } }, NARROW);
-    const shown = linesOf(await untilFrame(app, 'mode: manual'));
-    expect(shown.at(-1)).toBe('tokens: 0 · context: unknown');
-    expect(shown.find((line) => line.includes('↑'))).toBe('│ mode: manual (shift+tab) scripted… ↑ │');
+    const shown = linesOf(await untilFrame(app, '◇ manual'));
+    expect(shown.at(-1)).toBe('  tokens: 0 · context: unknown');
+    expect(shown.find((line) => line.includes('↑'))).toBe('│ +  ◇ manual      scripted-model   ↑  │');
     expect(shown.every((line) => [...line].length <= NARROW.columns)).toBe(true);
     app.unmount();
   });
@@ -26,7 +26,7 @@ describe('the screens at 40 columns (real-use-33)', () => {
       .split(/\s+/);
     expect(words).toContain('/login');
     expect(linesOf(shown).filter((line) => !line.includes('↑'))).not.toContainEqual(expect.stringContaining('…'));
-    expect(linesOf(shown).find((line) => line.includes('↑'))).toBe('│ mode: manual (shift+tab) scripted… ↑ │');
+    expect(linesOf(shown).find((line) => line.includes('↑'))).toBe('│ +  ◇ manual      scripted-model   ↑  │');
     expect(linesOf(shown).every((line) => [...line].length <= NARROW.columns)).toBe(true);
     app.unmount();
   });

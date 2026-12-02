@@ -4,7 +4,7 @@ import type { Instance } from '../ink-helpers.ts';
 import { account, startPlan, submitLine } from '../fake-plan-gateway.tsx';
 
 const ready = async (app: Instance): Promise<void> => {
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
 };
 
 describe('the model list opens without an account catalog (cli-tui-C49, gateway-accounts-05)', () => {

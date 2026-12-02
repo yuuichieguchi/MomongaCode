@@ -20,17 +20,17 @@ const placed = () => {
 };
 
 describe('/hooks shows the hooks of ~/.momonga/hooks files with their source, read only (design 2.4, plan C4 row 1, D18)', () => {
-  it('names the absolute path of the file on the row of a hook from that file, at 140 columns as at 100', async () => {
+  it('names the absolute path of the file on the row of a hook from that file, at 140 columns as at 136', async () => {
     const listedAt = async (columns: number) => {
       const { place, file } = placed();
       const app = await startOnModedTerminal({ columns, rows: 60, screen: 'fullscreen' }, { settingsPlace: { home: place.home, projectDir: place.project } });
-      await app.type('/hooks', (lines) => lines.some((line) => line.includes('> /hooks')), 'the command is typed');
+      await app.type('/hooks', (lines) => lines.some((line) => line.includes('/hooks')), 'the command is typed');
       const list = (await app.type('\r', (lines) => lines.some((line) => line.includes(HOOKS_TITLE)), 'the hooks are listed')).join('\n');
       app.close();
       const rows = columnOf(list, columns).map((row) => row.trimEnd().replaceAll(place.home, '<home>'));
       return { list, file, rows: rows.slice(rows.findIndex((row) => row.includes(HOOKS_TITLE))) };
     };
-    const column = await listedAt(100);
+    const column = await listedAt(136);
     expect(column.list).toContain('SessionStart  startup  host start  timeout 5 s');
     const hookRow = column.list.split('\n').find((row) => row.includes('host start')) ?? '';
     const named = hookRow.slice(hookRow.indexOf('/')).replace(/[\s│]+$/, '');

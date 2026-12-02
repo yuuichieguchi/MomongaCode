@@ -8,12 +8,12 @@ import { frame, runStarted, start, type } from '../tui-harness.tsx';
 
 const WIDE = { columns: 140, rows: 60 };
 const TASK_RUNNING = taskRunningHint(DEFAULT_KEY_TABLE);
-const READY = 'mode: manual (shift+tab)';
+const READY = '◇ manual';
 
 const compacting = async (line: string, call: string) => {
   const started = await start({}, {}, WIDE);
   await untilFrame(started.app, READY);
-  await type(started.app, line, `> ${line}`);
+  await type(started.app, line, line);
   started.app.stdin.write(KEYS.enter);
   await started.backend.called(call);
   await untilOutput(started.app, `> ${line}`);
@@ -67,7 +67,7 @@ describe('/compact', () => {
     const { app, backend } = await start({}, {}, WIDE);
     await untilFrame(app, READY);
     await runStarted(backend, app, 'go');
-    await type(app, '/compact', '> /compact');
+    await type(app, '/compact', '/compact');
     app.stdin.write(KEYS.enter);
     await untilFrame(app, TASK_RUNNING);
     expect(backend.calls.filter((call) => call.startsWith('compact'))).toEqual([]);

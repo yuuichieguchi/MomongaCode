@@ -46,7 +46,7 @@ const watched = (base?: ScreenTimers): Watched => {
 };
 
 const settings = (given: Partial<ResolvedTuiSettings>): TuiSettingsPort => ({
-  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, ...given },
+  initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true, ...given },
   save: async () => undefined,
 });
 
@@ -101,7 +101,7 @@ describe('the figure wags its tail at a fresh launch', () => {
   ] as const)('stays at rest under %s and schedules no wag timer', async (_name, tui) => {
     const watch = watched(systemTiming);
     const { app } = await startStillStarting({}, { startup: STARTUP, timers: watch.timers, tuiSettings: settings(tui) }, { columns: 100, rows: 40 });
-    await untilOutput(app, (output) => output.includes('MomongaCode v1.2.3') && output.includes('mode: manual'));
+    await untilOutput(app, (output) => ('screenReader' in tui && tui.screenReader ? output.includes('MomongaCode v1.2.3') && output.includes('mode: manual') : output.includes(BODY_END) && output.includes('◇ manual')));
     expect(app.frames.filter((frame) => frame.includes(BODY_END) && !resting(frame))).toEqual([]);
     expect(watch.scheduled()).toBe(0);
     app.unmount();
@@ -109,8 +109,8 @@ describe('the figure wags its tail at a fresh launch', () => {
 
   it('schedules no wag timer when the width drops the figure', async () => {
     const watch = watched();
-    const { app } = await launch(watch, { columns: 30, rows: 40 });
-    const shown = await untilFrame(app, 'MomongaCode v1.2.3');
+    const { app } = await launch(watch, { columns: 16, rows: 40 });
+    const shown = await untilFrame(app, 'Ask anything');
     expect(shown).not.toContain(BODY_END);
     expect(watch.scheduled()).toBe(0);
     app.unmount();

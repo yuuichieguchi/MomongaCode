@@ -35,12 +35,12 @@ const longCheck = () => {
 const startWith = async (command: SlashCommand, tasks = createBackgroundTasks()) => {
   const backend = fakeBackend();
   const app = renderObservable(<App backend={backend} terminal={fakeScreenTerminal(WIDE_TEST_SCREEN)} now={Date.now} timers={systemTiming} initialMode={undefined} slash={createSlashRegistry([...BUILTIN_SLASH_COMMANDS, command])} {...({ tasks } as object)} onExit={() => undefined} />);
-  await untilFrame(app, 'mode: manual');
+  await untilFrame(app, '◇ manual');
   return { backend, app, tasks };
 };
 
 const startCheck = async (app: ReturnType<typeof renderObservable>, seen: { signal?: AbortSignal }) => {
-  await type(app, '/long', '> /long');
+  await type(app, '/long', '/long');
   app.stdin.write(KEYS.enter);
   await untilFrame(app, /running long check \d+s · esc to cancel/);
   expect(seen.signal?.aborted).toBe(false);
@@ -95,7 +95,7 @@ describe('leaving the TUI during a check (C2)', () => {
     const { command, seen } = longCheck();
     const { app, tasks } = await startWith(command);
     await startCheck(app, seen);
-    await type(app, '/exit', '> /exit');
+    await type(app, '/exit', '/exit');
     app.stdin.write(KEYS.enter);
     await tasks.settle();
     expect(seen.signal?.aborted).toBe(true);

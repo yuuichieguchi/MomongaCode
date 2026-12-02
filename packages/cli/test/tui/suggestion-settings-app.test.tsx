@@ -47,7 +47,7 @@ describe('the prompt suggestions setting in the terminal UI', () => {
     const frame = await command(started, '/config suggestions off', SEARCH_PLACEHOLDER);
     expect(rowValueOf(frame, 'Prompt suggestions')).toBe('on');
     expect(fs.existsSync(place.userFile)).toBe(false);
-    await press(started, KEYS.escape, 'mode: manual');
+    await press(started, KEYS.escape, '◇ manual');
     await untilFrame(started.app, (shown) => !shown.includes('suggestions: off'));
     started.app.unmount();
   });

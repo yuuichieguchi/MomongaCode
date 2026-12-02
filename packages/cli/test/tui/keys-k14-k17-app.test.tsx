@@ -42,7 +42,7 @@ describe('K14: Esc stops one foreground operation at a time', () => {
     await driver.pause(500);
     expect(shows(MODEL_LIST)(driver.frameNow())).toBe(false);
     expect(driver.frameNow()).not.toContain('checking the servers');
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('>');
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
     held.release();
     await driver.pause(300);
     expect(shows(MODEL_LIST)(driver.frameNow())).toBe(false);
@@ -98,7 +98,7 @@ describe('K14: Esc stops one foreground operation at a time', () => {
     const driver = await startAtRealTiming(SIGNED_IN);
     const starting = hold(driver.backend, 'startRun');
     driver.app.stdin.write('hello');
-    await driver.untilShown('> hello');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'hello');
     driver.oneBatch(KEYS.enter);
     await driver.until(() => starting.calls() === 1, 'startRun called');
     starting.release();
@@ -110,7 +110,7 @@ describe('K14: Esc stops one foreground operation at a time', () => {
   it('Enter+Esc on the prompt queueing a follow-up while another run works withdraws the queued message without stopping the working run', async () => {
     const driver = await working();
     driver.app.stdin.write('queued task');
-    await driver.untilShown('> queued task');
+    await driver.untilShown((frame) => inputLineOf(frame) === 'queued task');
     driver.oneBatch(KEYS.tab);
     await driver.pause(500);
     expect(driver.backend.calls.some((call) => call.startsWith('inbox:queue:queued task'))).toBe(true);
@@ -120,7 +120,10 @@ describe('K14: Esc stops one foreground operation at a time', () => {
   });
 
   it('Esc while the agents list has focus and a run is working leaves agents focus without stopping the run; a second Esc stops the run', async () => {
-    const driver = await working();
+    const driver = await working({
+      options: SIGNED_IN,
+      extra: { tuiSettings: { initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: false }, save: async () => undefined } },
+    });
     driver.backend.following().onChildStarted('reviewer', 'child-1', 0, QWEN, undefined);
     await driver.untilShown('reviewer');
     driver.app.stdin.write(KEYS.down);
@@ -180,7 +183,7 @@ describe('K15: /login account operations close the list on confirm and Esc stops
     expect(shows(PICKER)(driver.frameNow())).toBe(false);
     driver.app.stdin.write(PROBE);
     await driver.pause(30);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(`> ${PROBE}`);
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(PROBE);
     driver.app.stdin.write(KEYS.escape);
     await driver.pause(50);
     held.release();
@@ -209,7 +212,7 @@ describe('K15: /login account operations close the list on confirm and Esc stops
     expect(held.calls()).toBe(0);
     driver.app.stdin.write(PROBE);
     await driver.pause(30);
-    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(`> ${PROBE}`);
+    expect(inputLineOf(driver.frameNow()).trimEnd()).toBe(PROBE);
     driver.app.unmount();
   });
 

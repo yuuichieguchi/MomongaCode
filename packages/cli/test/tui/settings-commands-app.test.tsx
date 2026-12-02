@@ -9,6 +9,7 @@ import { DEFAULT_SLASH_COMMANDS } from '../../src/tui/commands/index.ts';
 import { HOOKS_TITLE, HOOK_COMMAND_TITLE, HOOK_EVENT_TITLE, HOOK_MATCHER_TITLE, HOOK_TIMEOUT_TITLE } from '../../src/tui/commands/hooks.ts';
 import { ADD_HTTP_ROW, ADD_STDIO_ROW, MCP_ADDRESS_TITLE, MCP_ARGUMENTS_TITLE, MCP_COMMAND_TITLE, MCP_ENVIRONMENT_TITLE, MCP_NAME_TITLE, MCP_SECRETS_TITLE, MCP_TITLE, sessionServerNote } from '../../src/tui/commands/mcp.ts';
 import { PERMISSIONS_TITLE, PROTECTED_HEADING, PROTECTED_LINES, TRUST_ROW, TRUST_TITLE } from '../../src/tui/commands/permissions.ts';
+import { columnOf } from './screen-fakes.ts';
 import { APPLIES_NEXT_SESSION, APPLIES_NOW, SAVE_TO_TITLE } from '../../src/tui/settings-screen.tsx';
 import { FAKE_INIT_INSTRUCTION, runView } from '../fake-backend.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
@@ -27,7 +28,7 @@ const toUser = async (started: Started, shown: string): Promise<string> => {
 };
 
 const openRun = async (started: Started): Promise<void> => {
-  await press(started, 'go', '> go');
+  await press(started, 'go', 'go');
   started.app.stdin.write(KEYS.enter);
   await started.backend.called('openSession');
   await untilOutput(started.app, '> go');
@@ -129,7 +130,7 @@ describe('/permissions', () => {
     const target = await press(started, KEYS.enter, SAVE_TO_TITLE);
     expect(target).toContain('› 1. user');
     expect(target).toContain('2. local');
-    expect(target).not.toContain('project');
+    expect(columnOf(target, 140).join('\n')).not.toContain('project');
     await press(started, KEYS.enter, `Start mode: plan  ${APPLIES_NEXT_SESSION}`);
     expect(stored(place.userFile)).toEqual({ permissions: { defaultMode: 'plan' } });
     started.app.unmount();
@@ -143,7 +144,7 @@ describe('/permissions', () => {
     await press(started, '2', '› 2. Allow rules');
     const list = await press(started, KEYS.enter, (frame) => frame.includes('1. Bash(npm run lint)  project') && frame.includes('delete: delete'));
     expect(list).toContain('2. Add');
-    expect(list).not.toContain('tab');
+    expect(columnOf(list, 140).filter((line) => !line.includes('mode: manual')).join('\n')).not.toContain('tab');
     await press(started, '2', '› 2. Add');
     const prompt = await press(started, KEYS.enter, 'Allowed: Bash(npm test:*)');
     expect(prompt).toContain('enter to confirm');
@@ -388,7 +389,7 @@ describe('/init', () => {
   it('starts a run whose first message is the built-in instruction', async () => {
     const started = await startAt(freshPlace());
     started.app.stdin.write('/init');
-    await untilFrame(started.app, '> /init');
+    await untilFrame(started.app, '/init');
     started.app.stdin.write(KEYS.enter);
     await started.backend.called('openSession');
     await untilOutput(started.app, FAKE_INIT_INSTRUCTION);

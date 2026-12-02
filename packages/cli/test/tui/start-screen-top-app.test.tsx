@@ -21,7 +21,7 @@ const rowIndexOf = (rows: readonly string[], text: string): number => {
   return index;
 };
 
-const bannerEndOf = (rows: readonly string[]): number => rows.findIndex((row) => row.trimStart().startsWith('╰') && row.trimEnd().endsWith('╯'));
+const bannerEndOf = (rows: readonly string[]): number => rows.findIndex((row, index) => index > rowIndexOf(rows, VERSION) && /╰─+╯ *$/.test(row));
 
 const expectListUnderStartScreen = (frame: string, firstListText: string): void => {
   const rows = rowsOf(frame);
@@ -29,7 +29,7 @@ const expectListUnderStartScreen = (frame: string, firstListText: string): void 
   const end = bannerEndOf(rows);
   expect(end).toBeGreaterThan(rowIndexOf(rows, VERSION));
   expect(rows.slice(end + 1).findIndex((row) => row.includes(firstListText))).toBeLessThanOrEqual(1);
-  expect(rows.slice(end + 1, rowIndexOf(rows, firstListText)).every((row) => !/[\w›]/.test(row.replace(/[│╭╮─]/g, '')))).toBe(true);
+  expect(rows.slice(end + 1, rowIndexOf(rows, firstListText)).every((row) => !/[\w›]/.test(row.slice(row.indexOf('│') + 1).replace(/[│╭╮─]/g, '')))).toBe(true);
 };
 
 const SCREENS = [
@@ -82,7 +82,7 @@ describe('the first screen shows the start screen at the top with the list direc
   });
 
   it('after esc the start screen is shown exactly once and points to /login', async () => {
-    const { app } = await startPlan({ models: [], accounts: [] }, STARTUP, { columns: 100, rows: 50 });
+    const { app } = await startPlan({ models: [], accounts: [] }, STARTUP, { columns: 100, rows: 50, screen: 'scrollback' });
     await untilRow(app, 'Continue with ChatGPT');
     app.stdin.write(KEYS.escape);
     const frame = await untilFrame(app, (shown) => !shown.includes(WELCOME_TITLE) && shown.includes('(use /login)'));

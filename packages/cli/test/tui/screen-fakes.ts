@@ -9,7 +9,7 @@ import type { ScreenRequest, TerminalState } from '../../src/tui/terminal/layer.
 import type { ScreenTimers } from '../../src/tui/screen/timers.ts';
 import { EventEmitter } from 'node:events';
 import type { ScreenMode } from '../../src/tui/terminal/modes.ts';
-import { COLUMN_MAX_WIDTH } from '../../src/tui/screen/surface.ts';
+import { hostPlace } from '../../src/tui/screen/host.ts';
 import type { NegotiationState } from '../../src/tui/terminal/negotiation.ts';
 import { foldChildEvent, foldEvent } from '../../src/tui/transcript.ts';
 import type { Entry } from '../../src/tui/transcript.ts';
@@ -263,23 +263,28 @@ export const throughTheLayer = (terminal: ArrivingTerminal, timers: ScreenTimers
   return (text) => void stdin.emit('data', Buffer.from(text, 'utf8'));
 };
 
-export const columnOf = (frame: string, columns: number, screen: ScreenMode = 'fullscreen'): string[] => {
-  const offset = screen === 'fullscreen' ? Math.floor((columns - Math.min(columns, COLUMN_MAX_WIDTH)) / 2) : 0;
+export const columnOf = (frame: string, columns: number, screen: ScreenMode = 'fullscreen', sidebar = true): string[] => {
+  const offset = screen === 'fullscreen' ? hostPlace('conversation', { size: { columns, rows: 24 }, screen }, sidebar).offset : 0;
+  return frame.split('\n').map((line) => line.slice(offset));
+};
+
+export const mainPaneOf = (frame: string, columns: number, screen: ScreenMode = 'fullscreen', sidebar = true): string[] => {
+  const offset = screen === 'fullscreen' ? hostPlace('conversation', { size: { columns, rows: 24 }, screen }, sidebar).mainOffset : 0;
   return frame.split('\n').map((line) => line.slice(offset));
 };
 
 const CARD_TOP = /^╭/;
 const CARD_BOTTOM = /^╰/;
-const FIRST_TEXT_ROW = /^[>!](?: |$)/;
 
 export const boxedTextLinesOf = (frame: string, columns: number): string[] => {
   const rows = columnOf(frame, columns);
   const bottom = rows.findLastIndex((line) => CARD_BOTTOM.test(line));
   const top = rows.findLastIndex((line, index) => index < bottom && CARD_TOP.test(line));
+  if (top < 0 || bottom <= top + 1) return [];
   const inside = rows.slice(top + 1, bottom).map((line) => line.replace(/^│ /, '').replace(/\s*│$/, ''));
-  const textRows = inside.slice(0, -1);
-  const first = textRows.findLastIndex((line) => FIRST_TEXT_ROW.test(line));
-  return first < 0 ? [] : textRows.slice(first);
+  const aboveInfo = inside.slice(0, -1);
+  if (aboveInfo.at(-1) === '') return aboveInfo.slice(0, -1);
+  return aboveInfo;
 };
 
 export const columnText = (frame: string, columns: number, screen: ScreenMode = 'fullscreen'): string => columnOf(frame, columns, screen).join('\n');
