@@ -180,6 +180,30 @@ describe('/resume (9.1, 4.3)', () => {
     app.unmount();
   });
 
+  it('does not list the open conversation among the ones to resume', async () => {
+    const { app } = await start({ conversations }, { now: () => NOW });
+    await untilFrame(app, '◇ manual');
+    await enter(app, '/resume aaaaaaaa');
+    await untilFrame(app, 'It is fixed.');
+    await untilFrame(app, IDLE);
+    await enter(app, '/resume');
+    const listed = await untilFrame(app, (frame) => frame.includes(RESUME_PICKER_TITLE) && frame.includes('type to filter'));
+    expect(listed).toContain('1. add tests · 3d ago · 2 runs');
+    expect(columnText(listed, 160)).not.toContain('fix the login bug · 2h ago');
+    app.unmount();
+  });
+
+  it('says there is no earlier conversation when the only one with runs is open', async () => {
+    const { app } = await start({ conversations: [LOGIN] }, { now: () => NOW });
+    await untilFrame(app, '◇ manual');
+    await enter(app, '/resume aaaaaaaa');
+    await untilFrame(app, 'It is fixed.');
+    await untilFrame(app, IDLE);
+    await enter(app, '/resume');
+    await untilFrame(app, 'No earlier conversation in /work/project.');
+    app.unmount();
+  });
+
   it('is refused while a task runs', async () => {
     const { app, backend } = await start({ conversations }, { now: () => NOW });
     await untilFrame(app, '◇ manual');

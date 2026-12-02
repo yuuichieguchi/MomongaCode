@@ -38,8 +38,8 @@ const listed = async (reads: SessionReads, stored: SessionView, signal: AbortSig
   return { id: stored.id, createdAt: stored.createdAt, runs: runs.length, firstPrompt: await titleOf(reads, runs, signal) };
 };
 
-export const listedSessions = async (reads: SessionReads, cwd: string, openId: string | undefined, signal: AbortSignal): Promise<SessionSummary[]> => {
-  const wanted = newestFirst((await reads.listSessions(cwd)).filter(hasRun)).filter((stored) => stored.id !== openId);
+export const listedSessions = async (reads: SessionReads, cwd: string, signal: AbortSignal): Promise<SessionSummary[]> => {
+  const wanted = newestFirst((await reads.listSessions(cwd)).filter(hasRun));
   const found: SessionSummary[] = [];
   for (let start = 0; start < wanted.length; start += SESSION_READS_AT_ONCE) found.push(...(await Promise.all(wanted.slice(start, start + SESSION_READS_AT_ONCE).map((stored) => listed(reads, stored, signal)))));
   return found;

@@ -502,7 +502,7 @@ export function App(props: AppProps) {
   const switchingRef = useRef(false);
   const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
-  const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
+  const openedSession = useRef<{ id: string; hasRun: boolean; createdAt: number } | undefined>(undefined);
   const initialPromptSent = useRef(false);
   const exitDecided = useRef<Promise<void> | undefined>(undefined);
   const runIdRef = useRef<string | undefined>(undefined);
@@ -972,7 +972,7 @@ export function App(props: AppProps) {
   };
 
   const showSession = async (session: SessionView): Promise<void> => {
-    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null };
+    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
@@ -1643,7 +1643,7 @@ export function App(props: AppProps) {
     readBranchWhenTrusted();
   };
 
-  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow };
+  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow, current: () => openedSession.current?.id };
 
   const restoreInput = (input: HandoverInput): void => {
     replaceEditor({ ...editorRef.current, text: input.text, cursor: input.cursor, historyIndex: input.historyIndex ?? undefined, draft: input.draft ?? '', draftPastes: input.draftPastes ?? [], pastes: input.pastes ?? [], pasteCount: input.pasteCount ?? 0, shell: input.shell ?? false, draftShell: input.draftShell ?? false });
@@ -3222,6 +3222,7 @@ export function App(props: AppProps) {
         rows,
         folder: homeFolder,
         currentSessionId: openedSession.current?.id,
+        currentCreatedAt: openedSession.current?.createdAt,
         currentTitle: sessionTitle,
         currentLive: busy,
         currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,

@@ -470,6 +470,63 @@ describe('desktop-look Sidebar', () => {
     expect(switchFrames.some((shown) => shown.includes('What shall we build in'))).toBe(false);
     app.unmount();
   });
+
+  it('keeps the order of the sessions in the sidebar when one of them is clicked, in every frame of each switch', async () => {
+    const place = freshPlace();
+    const stored = (id: string, createdAt: number, prompt: string, answer: string) => ({
+      session: { id, createdAt },
+      firstPrompt: prompt,
+      runs: [
+        {
+          id: `r-${id}`,
+          frames: [
+            frame({ type: 'user.message', text: prompt }),
+            frame({ type: 'agent.message.delta', step: 1, itemId: 'm1', text: answer }),
+            frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+          ],
+        },
+      ],
+    });
+    const { app, terminal } = await start(
+      {
+        settingsPlace: { home: place.home, projectDir: place.project },
+        conversations: [stored('sess-c', 3000, 'third task', 'answer c'), stored('sess-b', 2000, 'second task', 'answer b'), stored('sess-a', 1000, 'first task', 'answer a')],
+      },
+      { startup: STARTUP },
+      { columns: 140, rows: 35 },
+    );
+    const titles = ['third task', 'second task', 'first task'];
+    const sidebarRowsOfTitles = (shown: string): number[][] => {
+      const lines = stripVTControlCharacters(shown)
+        .split('\n')
+        .map((line) => line.slice(0, SIDEBAR_WIDTH));
+      return titles.map((title) => lines.flatMap((line, index) => (line.includes(title) ? [index] : [])));
+    };
+    const orderOf = (shown: string): number[] => {
+      const found = sidebarRowsOfTitles(shown);
+      for (const rows of found) expect(rows).toHaveLength(1);
+      const order = found.map((rows) => rows[0] ?? -1);
+      expect(order[0]).toBeLessThan(order[1] ?? -1);
+      expect(order[1]).toBeLessThan(order[2] ?? -1);
+      return order;
+    };
+    const listed = await untilFrame(app, (shown) => sidebarRowsOfTitles(shown).every((rows) => rows.length === 1));
+    const initialOrder = orderOf(listed);
+
+    const switchTo = async (title: string, answer: string): Promise<void> => {
+      const before = app.frames.length;
+      const hit = hitCoords(app, title, 2);
+      click(terminal, hit.row, hit.col);
+      await untilFrame(app, answer);
+      for (const shown of app.frames.slice(before)) {
+        if (sidebarRowsOfTitles(shown).some((rows) => rows.length > 0)) orderOf(shown);
+      }
+      expect(orderOf(app.lastFrame() ?? '')).toEqual(initialOrder);
+    };
+    await switchTo('first task', 'answer a');
+    await switchTo('second task', 'answer b');
+    app.unmount();
+  });
 });
 
 describe('desktop-look button panels and O3(b)', () => {

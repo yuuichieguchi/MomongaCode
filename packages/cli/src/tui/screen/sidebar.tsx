@@ -28,6 +28,7 @@ export type SidebarFacts = {
   readonly rows: number;
   readonly folder: string;
   readonly currentSessionId: string | undefined;
+  readonly currentCreatedAt: number | undefined;
   readonly currentTitle: string | undefined;
   readonly currentLive: boolean;
   readonly currentHasRuns: boolean;
@@ -48,7 +49,7 @@ const ACTIONS: readonly { readonly label: string; readonly action: SidebarAction
 ];
 
 export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
-  const { width, rows, folder, currentSessionId, currentTitle, currentLive, currentHasRuns, sessions, subagents, shownAgentId, modelLabel } = facts;
+  const { width, rows, folder, currentSessionId, currentCreatedAt, currentTitle, currentLive, currentHasRuns, sessions, subagents, shownAgentId, modelLabel } = facts;
   const blank: SidebarRow = { left: '' };
   const result: SidebarRow[] = Array.from({ length: rows }, () => blank);
   if (rows <= 0 || width < 6) return result;
@@ -77,13 +78,13 @@ export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
   const agentsHeight = 2 + agentEntries.length;
   const sessionsEnd = Math.max(sessionsStart, modelRow - 1 - agentsHeight);
 
-  const sessionItems: { readonly id: string; readonly title: string; readonly selected: boolean; readonly live: boolean }[] = [];
-  if (currentSessionId !== undefined && (currentHasRuns || currentTitle !== undefined)) {
-    sessionItems.push({ id: currentSessionId, title: currentTitle || 'Current session', selected: true, live: currentLive });
-  }
-  for (const session of sessions) {
-    if (session.id === currentSessionId) continue;
-    sessionItems.push({ id: session.id, title: session.firstPrompt || session.id.slice(0, 8), selected: false, live: false });
+  const openItem = (id: string) => ({ id, title: currentTitle || 'Current session', selected: true, live: currentLive });
+  const sessionItems: { readonly id: string; readonly title: string; readonly selected: boolean; readonly live: boolean }[] = sessions.map((session) =>
+    session.id === currentSessionId ? openItem(session.id) : { id: session.id, title: session.firstPrompt || session.id.slice(0, 8), selected: false, live: false },
+  );
+  if (currentSessionId !== undefined && !sessions.some((session) => session.id === currentSessionId) && (currentHasRuns || currentTitle !== undefined)) {
+    const before = currentCreatedAt === undefined ? -1 : sessions.findIndex((session) => session.createdAt < currentCreatedAt);
+    sessionItems.splice(before === -1 ? sessionItems.length : before, 0, openItem(currentSessionId));
   }
 
   let cursor = sessionsStart;

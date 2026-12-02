@@ -47,10 +47,12 @@ export type ResumePorts = {
   resume(id: string): Promise<void>;
   now(): number;
   columns(): number;
+  current(): string | undefined;
 };
 
 export const pickConversation = async (ports: ResumePorts): Promise<void> => {
-  const listed = await ports.backend.sessions();
+  const open = ports.current();
+  const listed = (await ports.backend.sessions()).filter((session) => session.id !== open);
   if (listed.length === 0) {
     ports.info(noEarlierConversation(ports.backend.cwd));
     return;
@@ -76,6 +78,6 @@ export const resumeCommand: SlashCommand = {
       await context.sessions.resume(args);
       return;
     }
-    await pickConversation({ backend: context.backend, pick: context.display.pick, info: context.info, resume: context.sessions.resume, now: context.sessions.now, columns: context.sessions.columns });
+    await pickConversation({ backend: context.backend, pick: context.display.pick, info: context.info, resume: context.sessions.resume, now: context.sessions.now, columns: context.sessions.columns, current: context.sessions.current });
   },
 };

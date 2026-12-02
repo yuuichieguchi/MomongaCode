@@ -563,7 +563,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     },
     sessions: async () =>
       conversations
-        .filter((conversation) => conversation.session.id !== session.id && conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
+        .filter((conversation) => conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
         .map((conversation) => ({ id: conversation.session.id, createdAt: viewOf(conversation).createdAt, runs: conversation.runs.length, firstPrompt: conversation.firstPrompt }))
         .sort((left, right) => right.createdAt - left.createdAt),
     runs: async () => [
