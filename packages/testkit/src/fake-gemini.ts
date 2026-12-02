@@ -33,7 +33,7 @@ export type RecordedGeminiRequest = {
 export type FakeGeminiOptions = {
   apiKey: string;
   models?: readonly FakeGeminiModel[];
-  modelsPerPage?: number;
+  maxModelsPerPage?: number;
   script?: FakeUpstreamReply[];
   respond?: (request: RecordedGeminiRequest) => FakeUpstreamReply | undefined;
 };
@@ -151,9 +151,13 @@ const validateStreamRequest = (body: unknown, issued: readonly IssuedStep[]): Fa
   return validateContents(contents, issued);
 };
 
+const DEFAULT_PAGE_SIZE = 50;
+
 const listingPage = (options: FakeGeminiOptions, url: URL): Record<string, unknown> => {
   const models = options.models ?? [];
-  const perPage = options.modelsPerPage ?? models.length;
+  const asked = url.searchParams.get('pageSize');
+  const requested = asked === null ? DEFAULT_PAGE_SIZE : Number(asked);
+  const perPage = options.maxModelsPerPage === undefined ? requested : Math.min(requested, options.maxModelsPerPage);
   const start = Number(url.searchParams.get('pageToken') ?? '0');
   const end = start + perPage;
   return { models: models.slice(start, end), ...(end < models.length ? { nextPageToken: String(end) } : {}) };

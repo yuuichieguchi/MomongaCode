@@ -14,8 +14,8 @@ const model = (id: string, methods: string[] = ['generateContent', 'countTokens'
   outputTokenLimit: limits[1],
 });
 
-const listing = async (models: readonly FakeGeminiModel[], options: { modelsPerPage?: number; key?: string } = {}) => {
-  const fake = await startFakeGemini({ apiKey: GEMINI_KEY, models, ...(options.modelsPerPage === undefined ? {} : { modelsPerPage: options.modelsPerPage }) });
+const listing = async (models: readonly FakeGeminiModel[], options: { maxModelsPerPage?: number; key?: string } = {}) => {
+  const fake = await startFakeGemini({ apiKey: GEMINI_KEY, models, ...(options.maxModelsPerPage === undefined ? {} : { maxModelsPerPage: options.maxModelsPerPage }) });
   registerCleanup(() => fake.close());
   const listed = await listGeminiModels({ baseUrl: fake.baseUrl, key: options.key ?? GEMINI_KEY, fetch: globalThis.fetch, signal: new AbortController().signal, clock: createFakeClock(START_MS) });
   return { listed, fake };
@@ -31,20 +31,27 @@ describe('the model list of a gemini service (design 3.8)', () => {
         { id: 'gemini-c', contextWindow: 2000, maxOutputTokens: 200 },
       ],
     });
-    expect(fake.requests.map((request) => request.path)).toEqual(['/v1beta/models']);
+    expect(fake.requests.map((request) => request.path)).toEqual(['/v1beta/models?pageSize=1000']);
     expect(fake.requests[0]?.headers['x-goog-api-key']).toBe(GEMINI_KEY);
   });
 
-  it('follows nextPageToken across pages', async () => {
-    const { listed, fake } = await listing([model('m1'), model('m2'), model('m3')], { modelsPerPage: 1 });
+  it('follows nextPageToken across pages when the server serves fewer than it was asked for', async () => {
+    const { listed, fake } = await listing([model('m1'), model('m2'), model('m3')], { maxModelsPerPage: 1 });
     expect(listed.kind === 'listed' ? listed.models.map((entry) => entry.id) : listed).toEqual(['m1', 'm2', 'm3']);
-    expect(fake.requests.map((request) => request.path)).toEqual(['/v1beta/models', '/v1beta/models?pageToken=1', '/v1beta/models?pageToken=2']);
+    expect(fake.requests.map((request) => request.path)).toEqual(['/v1beta/models?pageSize=1000', '/v1beta/models?pageSize=1000&pageToken=1', '/v1beta/models?pageSize=1000&pageToken=2']);
   });
 
-  it('reads pages of the default size that together exceed 64 KiB', async () => {
+  it('has the fake serve its documented default of 50 when no pageSize is asked for', async () => {
+    const fake = await startFakeGemini({ apiKey: GEMINI_KEY, models: Array.from({ length: 60 }, (_, index) => model(`m${index}`)) });
+    registerCleanup(() => fake.close());
+    const page = (await (await fetch(`${fake.baseUrl}/models`, { headers: { 'x-goog-api-key': GEMINI_KEY } })).json()) as { models: unknown[]; nextPageToken?: string };
+    expect([page.models.length, page.nextPageToken]).toEqual([50, '50']);
+  });
+
+  it('reads pages that together exceed 64 KiB', async () => {
     const description = 'A model description of about one kilobyte. '.repeat(24);
     const many = Array.from({ length: 150 }, (_, index) => ({ ...model(`gemini-${index}`), description, displayName: `Gemini ${index}` }));
-    const { listed, fake } = await listing(many, { modelsPerPage: 50 });
+    const { listed, fake } = await listing(many, { maxModelsPerPage: 50 });
     expect(fake.requests).toHaveLength(3);
     expect(listed.kind === 'listed' ? listed.models.map((entry) => entry.id) : listed).toEqual(many.map((entry) => entry.name.slice('models/'.length)));
     expect(JSON.stringify(many).length).toBeGreaterThan(64 * 1024);
@@ -52,7 +59,7 @@ describe('the model list of a gemini service (design 3.8)', () => {
 
   it(`reads at most ${GEMINI_LISTING_MAX_PAGES} pages`, async () => {
     const many = Array.from({ length: GEMINI_LISTING_MAX_PAGES + 3 }, (_, index) => model(`m${index}`));
-    const { listed, fake } = await listing(many, { modelsPerPage: 1 });
+    const { listed, fake } = await listing(many, { maxModelsPerPage: 1 });
     expect(fake.requests).toHaveLength(GEMINI_LISTING_MAX_PAGES);
     expect(listed.kind === 'listed' ? listed.models : []).toHaveLength(GEMINI_LISTING_MAX_PAGES);
   });

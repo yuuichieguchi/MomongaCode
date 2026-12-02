@@ -12,6 +12,7 @@ import { GEMINI_ERROR_VOCABULARY, geminiErrorDetail } from './errors.ts';
 
 export const GEMINI_LISTING_MAX_PAGES = 10;
 export const GEMINI_LISTING_PAGE_MAX_BYTES = PLAN_CATALOG_MAX_BYTES;
+export const GEMINI_LISTING_PAGE_SIZE = 1000;
 
 const MODEL_NAME_PREFIX = 'models/';
 const ANSWERING_METHOD = 'generateContent';
@@ -63,6 +64,7 @@ export const unreadableListingText = (baseUrl: string, reason: string): string =
 
 const pageUrlOf = (baseUrl: string, pageToken: string | undefined): string => {
   const url = new URL(`${baseUrl.replace(/\/+$/, '')}${GEMINI_MODELS_PATH}`);
+  url.searchParams.set('pageSize', String(GEMINI_LISTING_PAGE_SIZE));
   if (pageToken !== undefined) url.searchParams.set('pageToken', pageToken);
   return url.toString();
 };
