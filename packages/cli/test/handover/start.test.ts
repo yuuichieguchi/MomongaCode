@@ -3,7 +3,7 @@ import { HANDOVER_FORMAT, encodeRecord } from '../../src/handover/record.ts';
 import type { StreamRecord } from '../../src/handover/record.ts';
 import { HANDOVER_FLAG, adoptionOf, handoverTarget, refuseStart, takeHandoverStart } from '../../src/handover/start.ts';
 import { restoreRefusedText } from '../../src/handover/texts.ts';
-import { HANDOVER_TERMINAL_ENV } from '../../src/tui/terminal/constants.ts';
+import { HANDOVER_SCREEN_ENV, HANDOVER_TERMINAL_ENV } from '../../src/tui/terminal/constants.ts';
 import { handoverTerminalValue, startWithHandoverTerminal } from '../../src/tui/terminal/handover.ts';
 import { LEAVE_EVERY_MODE, leaveSequenceOf } from '../../src/tui/terminal/modes.ts';
 
@@ -23,6 +23,32 @@ const reading = (files: Readonly<Record<string, string>>) => (file: string): str
   if (text === undefined) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT' });
   return text;
 };
+
+describe('the start of a process relaunched by /resume to another folder takes the screen it was handed (warnings once, design 3.5)', () => {
+  it('takes the session the screen left out of the environment, so that no child or later relaunch sees it', () => {
+    const env: Record<string, string | undefined> = { PATH: '/usr/bin', [HANDOVER_SCREEN_ENV]: 'session-0' };
+    const taken = takeHandoverStart(['--resume', 'session-1'], env, reading({}));
+    expect(taken.screen).toEqual({ carry: 'session-0' });
+    expect(taken.args).toEqual(['--resume', 'session-1']);
+    expect(env).toEqual({ PATH: '/usr/bin' });
+    expect(HANDOVER_SCREEN_ENV in env).toBe(false);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['with whitespace', 'session 0'],
+    ['only whitespace', ' '],
+    ['with a newline', 'session-0\n'],
+  ])('names no screen for a value that is %s, and still removes it', (_name, value) => {
+    const env: Record<string, string | undefined> = { [HANDOVER_SCREEN_ENV]: value };
+    expect(takeHandoverStart(['--resume', 'session-1'], env, reading({})).screen).toBeUndefined();
+    expect(HANDOVER_SCREEN_ENV in env).toBe(false);
+  });
+
+  it('names no screen when none was handed', () => {
+    expect(takeHandoverStart(['--resume', 'session-1'], { PATH: '/usr/bin' }, reading({})).screen).toBeUndefined();
+  });
+});
 
 describe('the start of a process that was handed a session (16.6, red test 27)', () => {
   it('takes the flag and its record out of the arguments and the value out of the environment', () => {

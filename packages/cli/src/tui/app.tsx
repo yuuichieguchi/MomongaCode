@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSy
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import type { CarriedScreen, SessionScreen, OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
 import { resetLineOf } from './reset-line.ts';
@@ -138,7 +138,7 @@ import type { HistoryFeed } from './screen/history-feed.ts';
 import { FOLLOWING } from './screen/viewport.ts';
 import type { Position } from './screen/viewport.ts';
 
-export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string };
+export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen };
 
 export type AppProps = {
   backend: TuiBackend;
@@ -149,6 +149,7 @@ export type AppProps = {
   initialImages?: readonly string[];
   initialSkill?: string;
   reopen?: Reopen;
+  screen?: CarriedScreen;
   startup?: StartupConfig;
   slash?: SlashRegistry;
   tasks?: BackgroundTasks;
@@ -659,7 +660,12 @@ export function App(props: AppProps) {
 
   const finish = (outcome: TuiOutcome): void => void decideExit(outcome);
 
-  const relaunchResuming = (sessionId: string): Promise<void> => decideExit({ relaunchResuming: sessionId }, 'resume');
+  const leavingScreen = (): CarriedScreen | undefined => (openedSession.current === undefined ? undefined : { carry: openedSession.current.id });
+
+  const relaunchResuming = (sessionId: string): Promise<void> => {
+    const leaving = leavingScreen();
+    return decideExit({ relaunchResuming: sessionId, ...(leaving === undefined ? {} : { screen: leaving }) }, 'resume');
+  };
 
   const leaveFromPrompt = (): void => void decideExit({}, 'prompt_input_exit');
 
@@ -1588,7 +1594,7 @@ export function App(props: AppProps) {
       await relaunchResuming(located.value.session.id);
       return;
     }
-    const read = await overlayPorts.read(() => backend.resumeSession(id));
+    const read = await overlayPorts.read(() => backend.resumeSession(id, leavingScreen() ?? 'new'));
     if (read.kind === 'cancelled') return;
     await readConversation(read.value, async (session) => {
       clearScreen();
@@ -1639,7 +1645,7 @@ export function App(props: AppProps) {
       restoreAttachments(record.attachments).catch(reportError);
     };
     try {
-      await readConversation(await backend.resumeSession(record.session), enter, { notes: record.notes, caughtUp });
+      await readConversation(await backend.resumeSession(record.session, undefined), enter, { notes: record.notes, caughtUp });
     } finally {
       replayed.resolve();
     }
@@ -1656,7 +1662,8 @@ export function App(props: AppProps) {
       if (reopen !== undefined) runFlow(() => pickConversation(resumePorts));
       return;
     }
-    await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id) : await backend.continueSession(), async (session) => {
+    const screen: SessionScreen = props.screen ?? 'new';
+    await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id, screen) : await backend.continueSession(screen), async (session) => {
       await enterFirstSession(session);
       await attachClient('resume');
     });

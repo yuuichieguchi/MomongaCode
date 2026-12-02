@@ -6,7 +6,7 @@ import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, TrustItemsView } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, SessionScreen, TrustItemsView } from '@momonga/protocol';
 import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
@@ -98,9 +98,9 @@ export type TuiBackend = {
   writeProjectMandate(document: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<void>;
   writeProjectMcpServer(name: string, server: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<void>;
   openSession(model?: string, permissionMode?: PermissionMode, effort?: ReasoningEffort): Promise<SessionView>;
-  resumeSession(id: string): Promise<SessionView>;
+  resumeSession(id: string, screen?: SessionScreen): Promise<SessionView>;
   locateSession(id: string): Promise<LocatedSession>;
-  continueSession(): Promise<SessionView>;
+  continueSession(screen?: SessionScreen): Promise<SessionView>;
   sessions(): Promise<readonly SessionSummary[]>;
   session(): Promise<SessionView>;
   runs(): Promise<readonly RunView[]>;
@@ -353,12 +353,13 @@ export const createTuiBackend = (
         ...(options.sandboxNetwork === undefined ? {} : { sandboxNetwork: options.sandboxNetwork }),
         ...(chosen === undefined ? {} : { model: chosen }),
         ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
+        ...(session === undefined ? {} : { screen: { carry: session.id } }),
       });
       return adopt(created.session);
     },
-    resumeSession: async (id) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options)),
+    resumeSession: async (id, screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen)),
     locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
-    continueSession: async () => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options)),
+    continueSession: async (screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options, screen)),
     sessions: () => listedSessions(runtime(), ports.cwd, session?.id, closing.signal),
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),

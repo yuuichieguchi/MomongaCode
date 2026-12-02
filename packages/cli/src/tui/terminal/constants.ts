@@ -10,3 +10,4 @@ export const PASTE_TOO_LARGE_NOTICE = 'The paste was larger than 1 MiB and was n
 export const NO_FULLSCREEN_NOTICE = 'This terminal does not support the full screen; using its own history.';
 export const WINDOW_TOO_SMALL = 'Window too small';
 export const HANDOVER_TERMINAL_ENV = 'MOMONGA_HANDOVER_TERMINAL';
+export const HANDOVER_SCREEN_ENV = 'MOMONGA_HANDOVER_SCREEN';

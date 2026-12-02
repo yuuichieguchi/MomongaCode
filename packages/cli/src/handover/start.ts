@@ -1,9 +1,9 @@
 import { EXIT_FAILURE } from '@momonga/foundation';
-import type { KeptWork } from '@momonga/protocol';
+import type { CarriedScreen, KeptWork } from '@momonga/protocol';
 import type { SelfExecutable, Sink } from '../ports.ts';
 import { rootWordsOf } from '../root-dashdash.ts';
 import type { RootOptionShape } from '../root-dashdash.ts';
-import { HANDOVER_TERMINAL_ENV } from '../tui/terminal/constants.ts';
+import { HANDOVER_SCREEN_ENV, HANDOVER_TERMINAL_ENV } from '../tui/terminal/constants.ts';
 import { handoverTerminalValue, takeHandoverTerminal } from '../tui/terminal/handover.ts';
 import type { HandoverTerminal } from '../tui/terminal/layer.ts';
 import { LEAVE_EVERY_MODE, leaveSequenceOf } from '../tui/terminal/modes.ts';
@@ -16,7 +16,7 @@ export const HANDOVER_FLAG = '--handover';
 
 export type HandoverStart = { file: string; parsed: ParsedRecord; terminal: HandoverTerminal | undefined };
 
-export type TakenStart = { args: string[]; started: HandoverStart | undefined };
+export type TakenStart = { args: string[]; started: HandoverStart | undefined; screen: CarriedScreen | undefined };
 
 const readRecord = (file: string, read: (file: string) => string): ParsedRecord => {
   let text: string;
@@ -28,12 +28,23 @@ const readRecord = (file: string, read: (file: string) => string): ParsedRecord 
   return parseRecord(text);
 };
 
+const SESSION_ID_FORM = /^\S+$/;
+
+export const parseHandoverScreen = (value: string | undefined): CarriedScreen | undefined => (value !== undefined && SESSION_ID_FORM.test(value) ? { carry: value } : undefined);
+
+export const takeHandoverScreen = (env: Record<string, string | undefined>): CarriedScreen | undefined => {
+  const value = env[HANDOVER_SCREEN_ENV];
+  delete env[HANDOVER_SCREEN_ENV];
+  return parseHandoverScreen(value);
+};
+
 export const takeHandoverStart = (args: readonly string[], env: Record<string, string | undefined>, read: (file: string) => string): TakenStart => {
   const terminal = takeHandoverTerminal(env);
+  const screen = takeHandoverScreen(env);
   const at = args.indexOf(HANDOVER_FLAG);
   const file = at === -1 ? undefined : args[at + 1];
-  if (at === -1 || file === undefined) return { args: [...args], started: undefined };
-  return { args: [...args.slice(0, at), ...args.slice(at + 2)], started: { file, parsed: readRecord(file, read), terminal } };
+  if (at === -1 || file === undefined) return { args: [...args], started: undefined, screen };
+  return { args: [...args.slice(0, at), ...args.slice(at + 2)], started: { file, parsed: readRecord(file, read), terminal }, screen };
 };
 
 export type Refusal = { reason: string; kept: KeptWork; terminal: HandoverTerminal | undefined };
@@ -62,10 +73,10 @@ export const handoverTarget = ({ self, execArgv, args, env }: Invocation, record
 
 const LEFT_AT_RELAUNCH: ReadonlySet<string | undefined> = new Set(['--resume', '--continue']);
 
-export const resumeRelaunchTarget = ({ self, execArgv, args, env }: Invocation, sessionId: string, rootOptions: readonly RootOptionShape[]): ReplaceTarget => ({
+export const resumeRelaunchTarget = ({ self, execArgv, args, env }: Invocation, sessionId: string, rootOptions: readonly RootOptionShape[], screen?: CarriedScreen): ReplaceTarget => ({
   file: self.execPath,
   args: [...(self.kind === 'script' ? [...execArgv, self.script] : []), ...rootWordsOf(args, rootOptions).flatMap((word) => (word.kind === 'option' && !word.longs.some((long) => LEFT_AT_RELAUNCH.has(long)) ? word.words : [])), '--resume', sessionId],
-  env: { ...env },
+  env: { ...env, ...(screen === undefined ? {} : { [HANDOVER_SCREEN_ENV]: screen.carry }) },
 });
 
 export type RefusalIo = { stderr: Sink; terminal?: { output: { writeSync(text: string): void }; input: { setRawMode(on: boolean): unknown } } };

@@ -262,6 +262,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
           {...(options.skill === undefined ? {} : { initialSkill: options.skill })}
           {...(options.images === undefined ? {} : { initialImages: options.images })}
           {...(options.reopen === undefined ? {} : { reopen: options.reopen })}
+          {...(ports.handover.screen === undefined ? {} : { screen: ports.handover.screen })}
           tasks={tasks}
           timers={ports.timers}
           autoMode={autoMode}
@@ -286,7 +287,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   await backend.close();
   const outcome = decided ?? {};
   if (outcome.relaunchResuming !== undefined) {
-    await ports.handover.relaunchResuming(outcome.relaunchResuming, options.rootOptions);
+    await ports.handover.relaunchResuming(outcome.relaunchResuming, options.rootOptions, outcome.screen);
     return 0;
   }
   const exitCode = exitCodeOf(ports, refusalOf(outcome));

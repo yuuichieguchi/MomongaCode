@@ -549,7 +549,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (opened.length === 1) return model === undefined ? session : adopt({ ...session, model, ...(effort === undefined ? {} : { effort }) });
       return adopt({ ...session, id: `session-${opened.length}`, latestRunId: null, latestRunAt: null, activeRunId: null, activeRunAt: null, ...(model === undefined ? {} : { model }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(effort === undefined ? {} : { effort }) });
     },
-    resumeSession: async (id) => {
+    resumeSession: async (id: string, screen?: unknown) => {
+      record(`screen:resume:${id}:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record(`resume:${id}`);
       return adopt(await resolveSession(stored, session.cwd, id, process.platform, async () => true));
     },
@@ -557,7 +558,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record(`locate:${id}`);
       return locateSession(stored, session.cwd, id, async () => true);
     },
-    continueSession: async () => {
+    continueSession: async (screen?: unknown) => {
+      record(`screen:continue:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record('continue');
       return adopt(await continuedSession(stored, session.cwd));
     },
