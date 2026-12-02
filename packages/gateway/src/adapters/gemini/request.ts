@@ -1,5 +1,5 @@
-import { acceptedReasoningEfforts, clampReasoningEffort, compactionSummaryMessage, outputTokensFor } from '@momonga/protocol';
-import type { AdapterInputItem, AdapterRequest, ContentPart, FunctionTool, ReasoningCapability, ReasoningOrigin, ToolChoice } from '@momonga/protocol';
+import { GEMINI_THINKING_LEVELS, acceptedReasoningEfforts, clampReasoningEffort, compactionSummaryMessage, outputTokensFor } from '@momonga/protocol';
+import type { AdapterInputItem, AdapterRequest, ContentPart, FunctionTool, GeminiThinkingLevel, ReasoningCapability, ReasoningEffort, ReasoningOrigin, ToolChoice } from '@momonga/protocol';
 import type { RenderLedger } from '../../dialect/ledger.ts';
 import type { ResolvedDialect } from '../../dialect/render.ts';
 import { renderToolParameters } from '../../dialect/tool-render.ts';
@@ -26,8 +26,6 @@ export type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
 export type GeminiFunctionDeclaration = { name: string; description?: string; parametersJsonSchema?: unknown };
 
 export type GeminiFunctionCallingConfig = { mode: 'AUTO' | 'NONE' | 'ANY'; allowedFunctionNames?: string[] };
-
-export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 export type GeminiGenerationConfig = {
   maxOutputTokens: number;
@@ -56,11 +54,11 @@ export type GeminiBodyOptions = {
   jsonReply?: JsonReplyPlan | undefined;
 };
 
-export const UNSIGNED_FUNCTION_CALL = 'unsigned_function_call';
+export const FOREIGN_FUNCTION_CALL = 'foreign_function_call';
 
-const GEMINI_THINKING_LEVELS: ReadonlySet<string> = new Set<GeminiThinkingLevel>(['minimal', 'low', 'medium', 'high', 'xhigh']);
+const isGeminiThinkingLevel = (effort: ReasoningEffort): effort is GeminiThinkingLevel => GEMINI_THINKING_LEVELS.some((level) => level === effort);
 
-type Piece = { role: GeminiContent['role']; parts: GeminiPart[]; signature?: string; responses?: true };
+type Piece = { role: GeminiContent['role']; parts: GeminiPart[]; signature?: string; own?: true; responses?: true };
 
 const textParts = (text: string): GeminiPart[] => (text === '' ? [] : [{ text }]);
 
@@ -89,7 +87,8 @@ const pieceOf = (item: AdapterInputItem, origin: ReasoningOrigin, fence: string 
   switch (item.type) {
     case 'reasoning': {
       const own = ownReasoning(item, origin);
-      return own?.signature === undefined || own.signature === null ? undefined : { role: 'model', parts: [], signature: own.signature };
+      if (own === undefined) return undefined;
+      return { role: 'model', parts: [], own: true, ...(own.signature === undefined || own.signature === null ? {} : { signature: own.signature }) };
     }
     case 'compaction_summary':
       return { role: 'user', parts: textParts(textOfContent(compactionSummaryMessage(item.summary, 'model', fenceOf(fence)).content)) };
@@ -107,7 +106,7 @@ const pieceOf = (item: AdapterInputItem, origin: ReasoningOrigin, fence: string 
   }
 };
 
-type Building = { role: GeminiContent['role']; parts: GeminiPart[]; signatures: string[]; responsesOnly: boolean };
+type Building = { role: GeminiContent['role']; parts: GeminiPart[]; signatures: string[]; responsesOnly: boolean; ownSeen: boolean; foreignCalls: string[] };
 
 const isCall = (part: GeminiPart): part is Extract<GeminiPart, { functionCall: GeminiFunctionCall }> => 'functionCall' in part;
 
@@ -121,18 +120,24 @@ const signed = (content: Building): GeminiContent => {
 
 const lastUserTurnStart = (contents: readonly Building[]): number => contents.findLastIndex((content) => content.role === 'user' && !content.responsesOnly);
 
-const refuseUnsignedCalls = (contents: readonly Building[], built: readonly GeminiContent[]): void => {
-  for (let index = lastUserTurnStart(contents) + 1; index < built.length; index += 1) {
-    const content = built[index] as GeminiContent;
-    const firstCall = content.parts.find(isCall);
-    if (content.role === 'model' && firstCall !== undefined && firstCall.thoughtSignature === undefined) {
+const refuseForeignCalls = (contents: readonly Building[]): void => {
+  for (const content of contents.slice(lastUserTurnStart(contents) + 1)) {
+    const [foreign] = content.foreignCalls;
+    if (foreign !== undefined) {
       throw new UnsupportedInputError(
-        UNSIGNED_FUNCTION_CALL,
-        `the call ${firstCall.functionCall.name} of the current turn carries no thought signature this model gave, and the Gemini API refuses such a call`,
+        FOREIGN_FUNCTION_CALL,
+        `the call ${foreign} of the current turn was made by another model, and the Gemini API refuses a call of the current turn without the thought signature of this model`,
         'input',
       );
     }
   }
+};
+
+const foreignCallsOf = (piece: Piece, ownSeen: boolean): string[] => (ownSeen ? [] : piece.parts.filter(isCall).map((part) => part.functionCall.name));
+
+const buildingOf = (piece: Piece, responses: boolean): Building => {
+  const ownSeen = piece.own === true;
+  return { role: piece.role, parts: [...piece.parts], signatures: piece.signature === undefined ? [] : [piece.signature], responsesOnly: responses, ownSeen, foreignCalls: foreignCallsOf(piece, ownSeen) };
 };
 
 export const contentsOf = (input: readonly AdapterInputItem[], origin: ReasoningOrigin, fence: string | undefined): GeminiContent[] => {
@@ -147,17 +152,18 @@ export const contentsOf = (input: readonly AdapterInputItem[], origin: Reasoning
     const responses = piece.responses === true;
     const startsOwn = previous !== undefined && previous.role === 'user' && previous.responsesOnly && !responses && piece.role === 'user';
     if (previous !== undefined && previous.role === piece.role && !startsOwn) {
+      previous.ownSeen = previous.ownSeen || piece.own === true;
+      previous.foreignCalls.push(...foreignCallsOf(piece, previous.ownSeen));
       previous.parts.push(...piece.parts);
       if (piece.signature !== undefined) previous.signatures.push(piece.signature);
       previous.responsesOnly = previous.responsesOnly && responses;
       continue;
     }
-    contents.push({ role: piece.role, parts: [...piece.parts], signatures: piece.signature === undefined ? [] : [piece.signature], responsesOnly: responses });
+    contents.push(buildingOf(piece, responses));
   }
   const kept = contents.filter((content) => content.parts.length > 0);
-  const built = kept.map(signed);
-  refuseUnsignedCalls(kept, built);
-  return built;
+  refuseForeignCalls(kept);
+  return kept.map(signed);
 };
 
 const declarationOf = (tool: FunctionTool, dialect: ResolvedDialect, ledger: RenderLedger | undefined): GeminiFunctionDeclaration => {
@@ -181,8 +187,8 @@ const functionCallingConfigOf = (choice: ToolChoice | undefined): GeminiFunction
 const thinkingLevelOf = (effort: AdapterRequest['reasoning_effort'], reasoning: ReasoningCapability | undefined): GeminiThinkingLevel | undefined => {
   if (effort === undefined || reasoning?.control !== 'reasoning_effort') return undefined;
   const level = clampReasoningEffort(effort, acceptedReasoningEfforts(reasoning));
-  if (!GEMINI_THINKING_LEVELS.has(level)) throw new Error(`the declared reasoning effort ${level} is not a Gemini thinking level`);
-  return level as GeminiThinkingLevel;
+  if (!isGeminiThinkingLevel(level)) throw new Error(`the declared reasoning effort ${level} is not a Gemini thinking level`);
+  return level;
 };
 
 const jsonReplyOf = (options: GeminiBodyOptions): Pick<GeminiGenerationConfig, 'responseMimeType' | 'responseJsonSchema'> => {

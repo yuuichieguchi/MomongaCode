@@ -5,7 +5,7 @@ import { RenderLedger } from '../src/dialect/ledger.ts';
 import { UnsupportedInputError } from '../src/adapters/shared/failures.ts';
 import { jsonReplyPlanOf } from '../src/adapters/shared/json-reply.ts';
 import { NO_REASONING_IS_OWN } from '../src/adapters/shared/reasoning-origin.ts';
-import { buildGeminiBody, UNSIGNED_FUNCTION_CALL } from '../src/adapters/gemini/request.ts';
+import { buildGeminiBody, FOREIGN_FUNCTION_CALL } from '../src/adapters/gemini/request.ts';
 import { EVERY_REASONING_IS_OWN } from './own-reasoning.ts';
 import { GEMINI_CAPABILITIES, GEMINI_TARGET, requestOf, startGeminiUpstream } from './gemini-support.ts';
 
@@ -21,7 +21,9 @@ const call = (id: string, name = 'read_file', args = '{"path":"a.ts"}'): Adapter
 const output = (id: string, text = 'contents'): AdapterInputItem => ({ type: 'function_call_output', call_id: id, output: text });
 const thought = (signature: string, text = 'thinking it over'): AdapterInputItem => ({ type: 'reasoning', id: `rs_${signature}`, summary: [{ type: 'summary_text', text }], signature });
 
-const readFile = { type: 'function' as const, name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } };
+const emptyThought: AdapterInputItem = { type: 'reasoning', id: 'rs_empty', summary: [] };
+
+const readFile ={ type: 'function' as const, name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } };
 const listDir = { type: 'function' as const, name: 'list_dir', parameters: { type: 'object', properties: {}, additionalProperties: false } };
 
 describe('the Gemini request body: roles, merges and responses', () => {
@@ -85,35 +87,41 @@ describe('the Gemini request body: thought signatures', () => {
   });
 
   it('sends no signature for reasoning another adapter or model produced', () => {
-    expect(() => render({ input: [user('go'), thought('sig-1'), call('c1'), output('c1')] }, undefined, NO_REASONING_IS_OWN)).toThrow(UnsupportedInputError);
     const body = render({ input: [user('go'), thought('sig-1'), call('c1'), output('c1'), user('later')] }, undefined, NO_REASONING_IS_OWN);
     expect(JSON.stringify(body)).not.toContain('sig-1');
   });
 
-  it('refuses an unsigned call of the current turn with unsigned_function_call', () => {
+  it('sends an own call that came without a signature as it came, with no signature and no refusal', () => {
+    const body = render({ input: [user('go'), emptyThought, call('c1'), output('c1')] });
+    expect(body.contents[1]).toEqual({ role: 'model', parts: [{ functionCall: { id: 'c1', name: 'read_file', args: { path: 'a.ts' } } }] });
+  });
+
+  it('refuses a call of the current turn that another model made with foreign_function_call', () => {
     let refusal: unknown;
     try {
-      render({ input: [user('go'), call('c1'), output('c1')] });
+      render({ input: [user('go'), thought('sig-1'), call('c1'), output('c1')] }, undefined, NO_REASONING_IS_OWN);
     } catch (error) {
       refusal = error;
     }
     expect(refusal).toBeInstanceOf(UnsupportedInputError);
-    expect((refusal as UnsupportedInputError).code).toBe(UNSIGNED_FUNCTION_CALL);
+    expect((refusal as UnsupportedInputError).code).toBe(FOREIGN_FUNCTION_CALL);
   });
 
-  it('refuses an unsigned second step of the current turn after a signed first step', () => {
-    expect(() => render({ input: [user('go'), thought('s1'), call('c1'), output('c1'), call('c2'), output('c2')] })).toThrow(/thought signature/);
+  it('refuses a call with no reasoning item before it in its model content', () => {
+    expect(() => render({ input: [user('go'), call('c1'), output('c1')] })).toThrow(UnsupportedInputError);
+    expect(() => render({ input: [user('go'), thought('s1'), call('c1'), output('c1'), call('c2'), output('c2')] })).toThrow(/another model/);
   });
 
-  it('sends an unsigned call of a past turn, which Google does not check', () => {
-    const body = render({ input: [user('go'), call('c1'), output('c1'), assistant('done'), user('next question')] });
+  it('sends a foreign call of a past turn, which Google does not check', () => {
+    const body = render({ input: [user('go'), call('c1'), output('c1'), assistant('done'), user('next question')] }, undefined, NO_REASONING_IS_OWN);
+    expect(body.contents[1]).toEqual({ role: 'model', parts: [{ functionCall: { id: 'c1', name: 'read_file', args: { path: 'a.ts' } } }] });
     expect(body.contents.at(-1)).toEqual({ role: 'user', parts: [{ text: 'next question' }] });
   });
 
   it('reports the refusal through carryRefusalOf, so a chain passes over this member', async () => {
     const { adapter } = await startGeminiUpstream({});
     const refusal = adapter.carryRefusalOf?.(requestOf({ input: [user('go'), call('c1'), output('c1')] }), GEMINI_TARGET, GEMINI_CAPABILITIES, EVERY_REASONING_IS_OWN);
-    expect(refusal).toMatchObject({ code: UNSIGNED_FUNCTION_CALL, param: 'input' });
+    expect(refusal).toMatchObject({ code: FOREIGN_FUNCTION_CALL, param: 'input' });
     expect(adapter.carryRefusalOf?.(requestOf({ input: [user('go'), thought('s'), call('c1'), output('c1')] }), GEMINI_TARGET, GEMINI_CAPABILITIES, EVERY_REASONING_IS_OWN)).toBeUndefined();
   });
 });

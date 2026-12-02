@@ -55,13 +55,30 @@ describe('a two-step tool loop through the gateway against the strict Gemini fak
     expect(sent.contents).toHaveLength(3);
   });
 
-  it('refuses before sending when the call of the current turn came without a signature', async () => {
-    const gateway = await startGeminiGateway({ script: [geminiCallReply([{ id: 'u1', name: 'read_file', args: { path: 'a.ts' } }])] });
+  it('continues an own call that came without a signature, marked by an empty reasoning item, and sends it as it came', async () => {
+    const gateway = await startGeminiGateway({ script: [geminiCallReply([{ id: 'u1', name: 'read_file', args: { path: 'a.ts' } }]), geminiTextReply(['read'])] });
     const first = await turn(gateway, userInput('read a.ts'));
-    const response = await postJson(gateway.client, '/v1/responses', { model: MODEL, input: [...userInput('read a.ts'), ...first.output, ...outputsFor(first.output)], tools: [readFileTool] });
+    expect(first.output.map((item: any) => item.type)).toEqual(['reasoning', 'function_call']);
+    expect(first.output[0]).toMatchObject({ summary: [] });
+    expect(first.output[0].content).toBeUndefined();
+    expect(typeof first.output[0].encrypted_content).toBe('string');
+    const second = await turn(gateway, [...userInput('read a.ts'), ...first.output, ...outputsFor(first.output)]);
+    expect(second.output).toMatchObject([{ type: 'message', content: [{ type: 'output_text', text: 'read' }] }]);
+    const sent = gateway.fake.streamRequests()[1]?.body as { contents: Array<{ role: string; parts: Record<string, unknown>[] }> };
+    expect(sent.contents[1]).toEqual({ role: 'model', parts: [{ functionCall: { id: first.output[1].call_id, name: 'read_file', args: { path: 'a.ts' } } }] });
+  });
+
+  it('refuses before sending when the call of the current turn was made by another model', async () => {
+    const gateway = await startGeminiGateway({ script: [] });
+    const foreignCall = { type: 'function_call', call_id: 'call_other', name: 'read_file', arguments: '{"path":"a.ts"}' };
+    const response = await postJson(gateway.client, '/v1/responses', {
+      model: MODEL,
+      input: [...userInput('read a.ts'), foreignCall, { type: 'function_call_output', call_id: 'call_other', output: 'x' }],
+      tools: [readFileTool],
+    });
     const body = await response.json();
     expect(response.status).toBe(400);
-    expect(body).toMatchObject({ error: { code: 'unsigned_function_call' } });
-    expect(gateway.fake.streamRequests()).toHaveLength(1);
+    expect(body).toMatchObject({ error: { code: 'foreign_function_call' } });
+    expect(gateway.fake.streamRequests()).toHaveLength(0);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GEMINI_INVALID_KEY_MESSAGE, geminiChunk, geminiErrorInfo, geminiErrorReply, geminiInvalidKeyReply, geminiRetryInfo, geminiStream } from '@momonga/testkit';
+import { GEMINI_INVALID_KEY_MESSAGE, geminiChunk, geminiErrorInfo, geminiErrorReply, geminiInvalidKeyReply, geminiCallReply, geminiRetryInfo, geminiStream, geminiTextReply } from '@momonga/testkit';
 import { GEMINI_KEY_REFUSED_MESSAGE } from '../src/adapters/gemini/errors.ts';
 import { GEMINI_KEY, eventsOf, failureOf, requestOf, startGeminiUpstream } from './gemini-support.ts';
 
@@ -60,6 +60,12 @@ describe('the Gemini errors (design 3.7)', () => {
     expect(classified.retryAfterMs).toBe(37_000);
   });
 
+  it('drops a RetryInfo wait out of range, as a bad retry-after header is dropped', async () => {
+    const classified = await classifiedOf([geminiErrorReply(429, 'RESOURCE_EXHAUSTED', 'quota', [geminiRetryInfo(`${'9'.repeat(400)}s`)])]);
+    expect(classified.error).toMatchObject({ type: 'too_many_requests' });
+    expect(classified.retryAfterMs).toBeUndefined();
+  });
+
   it('turns 500 into a retryable server error', async () => {
     const classified = await classifiedOf([geminiErrorReply(500, 'INTERNAL', 'An internal error has occurred')]);
     expect(classified.retryable).toBe(true);
@@ -87,15 +93,55 @@ describe('the Gemini errors (design 3.7)', () => {
 });
 
 describe('the strict fake Gemini server (design 6)', () => {
-  it('refuses a current-turn call without a signature with Google text, as the adapter refuses to render it', async () => {
-    const { fake } = await startGeminiUpstream({});
-    const response = await fetch(`${fake.baseUrl}/models/m:streamGenerateContent?alt=sse`, {
+  const post = (baseUrl: string, contents: unknown[]) =>
+    fetch(`${baseUrl}/models/m:streamGenerateContent?alt=sse`, {
       method: 'POST',
       headers: { 'x-goog-api-key': GEMINI_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'go' }] }, { role: 'model', parts: [{ functionCall: { name: 'f', args: {} } }] }, { role: 'user', parts: [{ functionResponse: { name: 'f', response: {} } }] }] }),
+      body: JSON.stringify({ contents }),
     });
+
+  const sentBack = (callPart: Record<string, unknown>) => [
+    { role: 'user', parts: [{ text: 'go' }] },
+    { role: 'model', parts: [callPart] },
+    { role: 'user', parts: [{ functionResponse: { name: 'f', response: {} } }] },
+  ];
+
+  it('refuses a current-turn call sent back without the signature it issued, with Google text', async () => {
+    const { fake } = await startGeminiUpstream({ script: [geminiCallReply([{ name: 'f', args: {}, thoughtSignature: 'issued-sig' }]), geminiTextReply(['ok'])] });
+    expect((await post(fake.baseUrl, [{ role: 'user', parts: [{ text: 'go' }] }])).status).toBe(200);
+    const response = await post(fake.baseUrl, sentBack({ functionCall: { name: 'f', args: {} } }));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { status: 'INVALID_ARGUMENT', message: 'Function call is missing a thought_signature in functionCall parts.' } });
+    expect((await post(fake.baseUrl, sentBack({ functionCall: { name: 'f', args: {} }, thoughtSignature: 'issued-sig' }))).status).toBe(200);
+  });
+
+  it('tells apart the same call issued twice in one turn with different signatures', async () => {
+    const { fake } = await startGeminiUpstream({
+      script: [geminiCallReply([{ name: 'f', args: {}, thoughtSignature: 'sig-first' }]), geminiCallReply([{ name: 'f', args: {}, thoughtSignature: 'sig-second' }]), geminiTextReply(['ok'])],
+    });
+    expect((await post(fake.baseUrl, [{ role: 'user', parts: [{ text: 'go' }] }])).status).toBe(200);
+    const twoSteps = (first: string, second: string) => [
+      ...sentBack({ functionCall: { name: 'f', args: {} }, thoughtSignature: first }),
+      { role: 'model', parts: [{ functionCall: { name: 'f', args: {} }, thoughtSignature: second }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'f', response: {} } }] },
+    ];
+    expect((await post(fake.baseUrl, sentBack({ functionCall: { name: 'f', args: {} }, thoughtSignature: 'sig-first' }))).status).toBe(200);
+    expect((await post(fake.baseUrl, twoSteps('sig-second', 'sig-first'))).status).toBe(400);
+    expect((await post(fake.baseUrl, twoSteps('sig-first', 'sig-second'))).status).toBe(200);
+  });
+
+  it('accepts a current-turn call it issued without a signature, sent back without one', async () => {
+    const { fake } = await startGeminiUpstream({ script: [geminiCallReply([{ name: 'f', args: {} }]), geminiTextReply(['ok'])] });
+    expect((await post(fake.baseUrl, [{ role: 'user', parts: [{ text: 'go' }] }])).status).toBe(200);
+    expect((await post(fake.baseUrl, sentBack({ functionCall: { name: 'f', args: {} } }))).status).toBe(200);
+  });
+
+  it('requires a signature on the first current-turn call it did not issue', async () => {
+    const { fake } = await startGeminiUpstream({ script: [geminiTextReply(['ok'])] });
+    const unsigned = await post(fake.baseUrl, sentBack({ functionCall: { name: 'g', args: { x: 1 } } }));
+    expect(unsigned.status).toBe(400);
+    expect(await unsigned.json()).toMatchObject({ error: { message: 'Function call is missing a thought_signature in functionCall parts.' } });
+    expect((await post(fake.baseUrl, sentBack({ functionCall: { name: 'g', args: { x: 1 } }, thoughtSignature: 'any' }))).status).toBe(200);
   });
 
   it('refuses the responses of one step split across contents', async () => {

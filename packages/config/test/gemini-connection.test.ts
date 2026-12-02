@@ -35,7 +35,7 @@ describe('the gemini adapter kind in the settings', () => {
       probe: 'none',
       measured: 'never',
       serverListable: false,
-      wire: { stopSequences: true, parallelToolCalls: true },
+      wire: { stopSequences: false, parallelToolCalls: true },
     });
     expect(takesKey('gemini')).toBe(true);
   });

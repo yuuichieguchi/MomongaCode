@@ -24,7 +24,7 @@ const DELTA_SECONDS = /^\d+$/;
 
 export const MAX_DATE_MS = 8.64e15;
 
-const safeDelay = (value: number): number | undefined => (Number.isInteger(value) && value <= MAX_DATE_MS ? value : undefined);
+export const safeDelay = (value: number): number | undefined => (Number.isInteger(value) && value <= MAX_DATE_MS ? value : undefined);
 
 export const parseRetryAfter = (value: string | null | undefined, nowMs: number): number | undefined => {
   if (value === undefined || value === null) return undefined;

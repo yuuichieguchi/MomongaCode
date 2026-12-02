@@ -19,6 +19,7 @@ export type FakeGeminiModel = {
   inputTokenLimit: number;
   outputTokenLimit: number;
   displayName?: string;
+  description?: string;
 };
 
 export type RecordedGeminiRequest = {
@@ -89,13 +90,49 @@ const callsOf = (content: Content): Record<string, unknown>[] => content.parts.f
 
 const responsesOf = (content: Content): Record<string, unknown>[] => content.parts.filter((part) => part['functionResponse'] !== undefined);
 
-const validateContents = (contents: readonly Content[]): FakeUpstreamReply | undefined => {
+const callKeyOf = (part: Record<string, unknown>): string | undefined => {
+  const call = part['functionCall'];
+  return isObject(call) ? JSON.stringify([call['name'], call['args'] ?? {}]) : undefined;
+};
+
+type IssuedStep = { calls: string[]; signatures: Map<number, string> };
+
+const recordIssuedStep = (reply: FakeUpstreamReply, issued: IssuedStep[]): void => {
+  if (reply.kind !== 'stream') return;
+  const step: IssuedStep = { calls: [], signatures: new Map() };
+  for (const frame of reply.frames) {
+    const candidates = isObject(frame.data) ? frame.data['candidates'] : undefined;
+    const content = Array.isArray(candidates) && isObject(candidates[0]) ? candidates[0]['content'] : undefined;
+    const parts = isObject(content) && Array.isArray(content['parts']) ? content['parts'].filter(isObject) : [];
+    for (const part of parts) {
+      const key = callKeyOf(part);
+      if (key === undefined) continue;
+      const signature = part['thoughtSignature'];
+      if (typeof signature === 'string') step.signatures.set(step.calls.length, signature);
+      step.calls.push(key);
+    }
+  }
+  if (step.calls.length > 0) issued.push(step);
+};
+
+const sameCalls = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((key, index) => key === right[index]);
+
+const validateContents = (contents: readonly Content[], issued: readonly IssuedStep[]): FakeUpstreamReply | undefined => {
   const turnStart = contents.findLastIndex((content) => content.role === 'user' && !isResponsesOnly(content)) + 1;
+  let nextStep = 0;
   for (let index = turnStart; index < contents.length; index += 1) {
     const content = contents[index] as Content;
-    const [firstCall] = callsOf(content);
-    if (content.role === 'model' && firstCall !== undefined && typeof firstCall['thoughtSignature'] !== 'string') {
-      return invalidArgument(GEMINI_MISSING_SIGNATURE_MESSAGE);
+    const calls = callsOf(content);
+    if (content.role !== 'model' || calls.length === 0) continue;
+    const keys = calls.map((call) => callKeyOf(call) as string);
+    const matched = issued.findIndex((step, at) => at >= nextStep && sameCalls(step.calls, keys));
+    if (matched === -1) {
+      if (typeof (calls[0] as Record<string, unknown>)['thoughtSignature'] !== 'string') return invalidArgument(GEMINI_MISSING_SIGNATURE_MESSAGE);
+      continue;
+    }
+    nextStep = matched + 1;
+    for (const [position, signature] of (issued[matched] as IssuedStep).signatures) {
+      if ((calls[position] as Record<string, unknown>)['thoughtSignature'] !== signature) return invalidArgument(GEMINI_MISSING_SIGNATURE_MESSAGE);
     }
   }
   for (const [index, content] of contents.entries()) {
@@ -107,11 +144,11 @@ const validateContents = (contents: readonly Content[]): FakeUpstreamReply | und
   return undefined;
 };
 
-const validateStreamRequest = (body: unknown): FakeUpstreamReply | undefined => {
+const validateStreamRequest = (body: unknown, issued: readonly IssuedStep[]): FakeUpstreamReply | undefined => {
   const contents = contentsOf(body);
   if (contents === undefined) return invalidArgument('Invalid JSON payload received. contents must be a list of contents with parts.');
   if (contents.length === 0) return invalidArgument('* GenerateContentRequest.contents: contents is not specified');
-  return validateContents(contents);
+  return validateContents(contents, issued);
 };
 
 const listingPage = (options: FakeGeminiOptions, url: URL): Record<string, unknown> => {
@@ -134,6 +171,7 @@ const parsedBody = (raw: string): unknown => {
 export const startFakeGemini = async (options: FakeGeminiOptions): Promise<FakeGeminiServer> => {
   const requests: RecordedGeminiRequest[] = [];
   const script = [...(options.script ?? [])];
+  const issued: IssuedStep[] = [];
   const server = await startLoopbackServer(async (request, response) => {
     const body = parsedBody(await readBody(request));
     const path = request.url ?? '/';
@@ -153,7 +191,7 @@ export const startFakeGemini = async (options: FakeGeminiOptions): Promise<FakeG
       await serveFakeUpstreamReply(geminiErrorReply(404, 'NOT_FOUND', `no route for ${recorded.method} ${path}`), response);
       return;
     }
-    const refused = validateStreamRequest(body);
+    const refused = validateStreamRequest(body, issued);
     if (refused !== undefined) {
       await serveFakeUpstreamReply(refused, response);
       return;
@@ -163,6 +201,7 @@ export const startFakeGemini = async (options: FakeGeminiOptions): Promise<FakeG
       await serveFakeUpstreamReply(geminiErrorReply(500, 'INTERNAL', 'the fake Gemini server has no scripted reply left'), response);
       return;
     }
+    recordIssuedStep(reply, issued);
     await serveFakeUpstreamReply(reply, response);
   });
   return {

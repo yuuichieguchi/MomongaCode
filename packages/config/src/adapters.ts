@@ -89,7 +89,7 @@ export const ADAPTERS = {
     probe: 'none',
     measured: 'never',
     serverListable: false,
-    wire: { stopSequences: true, parallelToolCalls: true },
+    wire: { stopSequences: false, parallelToolCalls: true },
   },
   ollama: {
     outputKind: 'text',

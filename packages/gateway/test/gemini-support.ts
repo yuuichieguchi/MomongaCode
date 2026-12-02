@@ -16,7 +16,7 @@ export const GEMINI_CAPABILITIES: Capabilities = {
   toolCalling: 'native',
   structuredOutput: 'json_schema',
   streaming: true,
-  stopSequences: true,
+  stopSequences: false,
   imageInput: false,
   parallelToolCalls: true,
   schemaDialect: 'json-schema-2020-12',

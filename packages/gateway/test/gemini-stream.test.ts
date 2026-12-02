@@ -40,6 +40,7 @@ describe('the Gemini stream: parts', () => {
   it('opens and closes one call per functionCall part, keeping its id', async () => {
     const { terminal } = await outputOf([geminiChunk([geminiCallPart({ id: 'call-up-1', name: 'read_file', args: { path: 'a.ts' } }), geminiCallPart({ id: 'call-up-2', name: 'list_dir', args: {} })], STOP)]);
     expect(terminal.response.output).toMatchObject([
+      { type: 'reasoning', summary: [] },
       { type: 'function_call', call_id: 'call-up-1', name: 'read_file', arguments: '{"path":"a.ts"}', status: 'completed' },
       { type: 'function_call', call_id: 'call-up-2', name: 'list_dir', arguments: '{}', status: 'completed' },
     ]);
@@ -47,7 +48,8 @@ describe('the Gemini stream: parts', () => {
 
   it('generates a call id when the call carries none', async () => {
     const { terminal } = await outputOf([geminiChunk([geminiCallPart({ name: 'read_file', args: { path: 'b.ts' } })], STOP)]);
-    const [item] = terminal.response.output;
+    const [reasoning, item] = terminal.response.output;
+    expect(reasoning).toEqual({ type: 'reasoning', id: reasoning.id, summary: [] });
     expect(item).toMatchObject({ type: 'function_call', name: 'read_file', arguments: '{"path":"b.ts"}' });
     expect(typeof item.call_id).toBe('string');
     expect(item.call_id.length).toBeGreaterThan(0);

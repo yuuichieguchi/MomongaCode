@@ -30,7 +30,7 @@ export class GeminiStreamDriver {
   private readonly clock: Clock;
   private started = false;
   private reasoningKey: number | undefined;
-  private callSigned = false;
+  private callsSettled = false;
   private usage: GeminiUsageFields | undefined;
   private finishReason: string | undefined;
   private blockReason: string | undefined;
@@ -95,11 +95,14 @@ export class GeminiStreamDriver {
   }
 
   private noteSignature(part: GeminiStreamPart): void {
-    if (part.signature === undefined || this.callSigned) return;
+    if (this.callsSettled) return;
+    if (part.kind !== 'call') {
+      if (part.signature !== undefined) this.emitter.annotateReasoning(this.openReasoning(), { signature: part.signature });
+      return;
+    }
     const key = this.openReasoning();
-    this.emitter.annotateReasoning(key, { signature: part.signature });
-    if (part.kind !== 'call') return;
-    this.callSigned = true;
+    if (part.signature !== undefined) this.emitter.annotateReasoning(key, { signature: part.signature });
+    this.callsSettled = true;
     this.reasoningKey = undefined;
     this.emitter.completeReasoning(key);
   }

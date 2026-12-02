@@ -1,4 +1,4 @@
-import { isRecord } from '@momonga/foundation';
+import { isRecord, safeDelay } from '@momonga/foundation';
 import { UpstreamHttpError } from '../shared/failures.ts';
 import type { ErrorDetailReader } from '../shared/http-error.ts';
 import type { ErrorVocabulary } from '../shared/vocabulary.ts';
@@ -20,7 +20,7 @@ const retryDelayMsOf = (details: unknown): number | undefined => {
   const info = details.find((detail) => isRecord(detail) && detail['@type'] === RETRY_INFO_TYPE);
   const delay = isRecord(info) ? info['retryDelay'] : undefined;
   const seconds = typeof delay === 'string' ? SECONDS_DELAY.exec(delay) : null;
-  return seconds === null ? undefined : Math.ceil(Number(seconds[1]) * MS_PER_SECOND);
+  return seconds === null ? undefined : safeDelay(Math.ceil(Number(seconds[1]) * MS_PER_SECOND));
 };
 
 type Classified = { code?: string; message?: string };
