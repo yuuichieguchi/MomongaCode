@@ -1,5 +1,9 @@
 import { Box, Text } from 'ink';
 import { escapeTerminalLine } from '@momonga/protocol';
+import type { MomongaModelEntry } from '@momonga/protocol';
+import { entryNotListed } from '../../commands/models.ts';
+import type { ServerModelAvailability } from '../../commands/models.ts';
+import { NOT_ON_SERVER_WORD } from '../models/model-list.ts';
 import { spanAt } from '../select.tsx';
 import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
 import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
@@ -7,7 +11,40 @@ import { cutToWidth, displayWidth } from './wrap.ts';
 
 export type DropUpKind = 'model' | 'effort';
 
-export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean };
+export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly disabled?: boolean };
+
+export const firstEnabledDropUpIndex = (items: readonly DropUpItem[], preferred?: number): number | undefined => {
+  if (preferred !== undefined && preferred >= 0 && preferred < items.length && items[preferred]?.disabled !== true) return preferred;
+  const found = items.findIndex((item) => item.disabled !== true);
+  return found >= 0 ? found : undefined;
+};
+
+export const nextEnabledDropUpIndex = (items: readonly DropUpItem[], current: number, direction: 'up' | 'down'): number => {
+  const count = items.length;
+  if (count === 0) return current;
+  const step = direction === 'up' ? -1 : 1;
+  for (let offset = 1; offset <= count; offset += 1) {
+    const candidate = (current + step * offset + count) % count;
+    if (items[candidate]?.disabled !== true) return candidate;
+  }
+  return current;
+};
+
+/** Filter and label model drop-up entries according to live server availability. */
+export const modelDropUpItems = (
+  entries: readonly MomongaModelEntry[],
+  current: string | undefined,
+  shownModel: (id: string) => string,
+  availability: ServerModelAvailability,
+): DropUpItem[] => {
+  if (entries.length === 0) return current === undefined ? [] : [{ id: current, label: shownModel(current), active: true }];
+  return entries.flatMap((entry): DropUpItem[] => {
+    if (entryNotListed(entry, availability)) {
+      return entry.id === current ? [{ id: entry.id, label: `${shownModel(entry.id)} (${NOT_ON_SERVER_WORD})`, active: true, disabled: true }] : [];
+    }
+    return [{ id: entry.id, label: shownModel(entry.id), active: entry.id === current }];
+  });
+};
 
 export type DropUpPlacement = {
   readonly rowFrom: number;
@@ -101,13 +138,14 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled 
       {span.start > 0 ? renderMore('up', span.start) : null}
       {items.slice(span.start, span.end).map((item, offset) => {
         const at = span.start + offset;
-        const selected = at === index;
+        const selected = at === index && item.disabled !== true;
+        const textStyle = item.disabled === true ? { dimColor: true, ...bodyStyle } : selected ? selectedStyle : bodyStyle;
         const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth)}`;
         const line = paddedText(body, contentWidth);
         return (
           <Text key={item.id} wrap="truncate">
             <Text {...frameStyle}>│</Text>
-            <Text {...(selected ? selectedStyle : bodyStyle)}>{` ${line} `}</Text>
+            <Text {...textStyle}>{` ${line} `}</Text>
             <Text {...frameStyle}>│</Text>
           </Text>
         );

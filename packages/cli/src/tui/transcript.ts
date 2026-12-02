@@ -584,7 +584,10 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
     case 'run.status':
       if (isTerminalStatus(event.to)) withTools([]);
       else if (event.to === 'RUNNING') {
-        if (state.runningTools.length > 0 || state.phase?.kind !== 'queued') withTools(state.runningTools);
+        if (state.runningTools.length > 0) withTools(state.runningTools);
+        else if (event.from === 'QUEUED') {
+          if (state.phase?.kind !== 'queued') begin('queued', WAITING_FOR_MODEL);
+        } else if (state.phase?.kind !== 'queued') withTools([]);
       } else if (event.to === 'QUEUED' && state.lastFailure !== undefined) store.update({ lastFailure: undefined, phase: { kind: 'retry', text: describeRetryWait(state.lastFailure), startedAt } });
       else if (event.to === 'QUEUED' && state.runningTools.length === 0) begin('queued', WAITING_FOR_MODEL);
       return;
@@ -654,8 +657,14 @@ export const foldReplayedEvent = (store: TranscriptStore, event: PublicRunEvent,
   });
 };
 
+export const runStarting = (store: TranscriptStore, startedAt: number): void => {
+  store.update({ runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt }, awaitingPrompt: true });
+};
+
 export const runCreated = (store: TranscriptStore, runId: string, startedAt: number): void => {
-  store.update({ runId, runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt }, awaitingPrompt: true });
+  const state = store.state();
+  const phase = state.phase?.kind === 'queued' && state.awaitingPrompt ? state.phase : { kind: 'queued' as const, text: WAITING_FOR_MODEL, startedAt };
+  store.update({ runId, runStatus: 'QUEUED', phase, awaitingPrompt: true });
 };
 
 export const handOverLineOf = (from: string, to: string): string => `── conversation handed over: ${from} → ${to} ──`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkModels, listModels } from '../src/commands/models.ts';
-import { LMSTUDIO_ADDRESS, OLLAMA_ADDRESS, S2, homeWith, ollamaFound, shellOf } from './models-shell-harness.ts';
+import { boundedServerModelAvailabilityOf, checkModels, listModels, modelsEditOf } from '../src/commands/models.ts';
+import { LMSTUDIO_ADDRESS, OLLAMA_ADDRESS, S2, S3, homeWith, ollamaFound, shellOf } from './models-shell-harness.ts';
 import type { ShellFakes } from './models-shell-harness.ts';
 
 const NOT_LISTED_MESSAGE = 'The server of ollama/gemma-3-4b does not list "gemma-3-4b:latest". Remove the model, or check that the server serves it.';
@@ -22,8 +22,8 @@ describe('momonga models check', () => {
 
     expect(code).toBe(0);
     expect(text.detections).toEqual([
-      { candidates: [], typed: [OLLAMA_ADDRESS], signal: interrupt },
-      { candidates: [], typed: [LMSTUDIO_ADDRESS], signal: interrupt },
+      { candidates: [], typed: [OLLAMA_ADDRESS], signal: interrupt, includeWithoutModels: true },
+      { candidates: [], typed: [LMSTUDIO_ADDRESS], signal: interrupt, includeWithoutModels: true },
     ]);
     expect(text.out().split('\n')).toEqual([
       'model                window  billing  server                    state',
@@ -54,5 +54,59 @@ describe('momonga models check', () => {
 
     expect(harness.detections).toEqual([]);
     expect(harness.out()).not.toContain('not listed by the server');
+  });
+
+  it('marks every configured model on a server that answers with an empty list', async (context) => {
+    const harness = shellOf(homeWith(context, S2), {
+      found: (request) =>
+        request.typed[0] === OLLAMA_ADDRESS
+          ? [ollamaFound(OLLAMA_ADDRESS, [])]
+          : [{ kind: 'lmstudio', provider: 'lmstudio', address: LMSTUDIO_ADDRESS, models: [{ id: 'gemma-3-4b', tools: 'unknown' }] }],
+    });
+
+    await checkModels(harness.shell, { json: true });
+
+    const document = JSON.parse(harness.out()) as { models: Record<string, unknown>[] };
+    expect(document.models[0]).toMatchObject({ model: 'ollama/gemma-3-4b:latest', state: 'unavailable', code: 'model_not_listed', message: NOT_LISTED_MESSAGE });
+    expect(document.models[1]).toMatchObject({ model: 'lmstudio/gemma-3-4b', state: 'ready' });
+  });
+
+  it('marks unkeyed listable models as unreachable when the bounded availability check times out', async (context) => {
+    const checkTimeoutFor = async (settings: unknown) => {
+      const base = shellOf(homeWith(context, settings));
+      const edit = await modelsEditOf(base.shell);
+      let cancelled = false;
+      return boundedServerModelAvailabilityOf(
+        (signal) => ({
+          ...base.shell,
+          interrupt: signal,
+          detect: async (request) =>
+            new Promise((_, reject) => {
+              request.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+            }),
+        }),
+        edit.resolved,
+        {
+          setTimeout: (callback) => {
+            queueMicrotask(() => {
+              if (!cancelled) callback();
+            });
+            return 1;
+          },
+          clearTimeout: () => {
+            cancelled = true;
+          },
+        },
+        2000,
+      );
+    };
+
+    const s2 = await checkTimeoutFor(S2);
+    expect([...s2.notListed]).toEqual([]);
+    expect([...s2.unreachable]).toEqual(['ollama/gemma-3-4b:latest', 'lmstudio/gemma-3-4b']);
+
+    const s3 = await checkTimeoutFor(S3);
+    expect([...s3.notListed]).toEqual([]);
+    expect([...s3.unreachable]).toEqual([]);
   });
 });

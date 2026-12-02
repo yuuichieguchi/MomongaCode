@@ -242,6 +242,7 @@
       {"name":"LONGEST_HOST_TIMER_MS","file":"packages/cli/src/node-ports.ts","lacks":["kind","row"]},
       {"name":"PASTED_CALLBACK_MAX_BYTES","file":"packages/cli/src/plan/sign-in.ts","lacks":["row"]},
       {"name":"SIGN_IN_WAIT_SECONDS","file":"packages/cli/src/plan/sign-in.ts","lacks":["kind","row"]},
+      {"name":"DROP_UP_AVAILABILITY_BOUND_MS","file":"packages/cli/src/tui/app.tsx","lacks":["kind","row"]},
       {"name":"EXIT_ARM_MS","file":"packages/cli/src/tui/app.tsx","lacks":["kind","row"]},
       {"name":"LIVE_REFRESH_DEBOUNCE_MS","file":"packages/cli/src/tui/inspector/use-inspector.tsx","lacks":["kind","row"]},
       {"name":"KEY_FILE_MAX_BYTES","file":"packages/cli/src/tui/keys/bindings.ts","lacks":["row"]},

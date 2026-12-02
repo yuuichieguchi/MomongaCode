@@ -7,7 +7,7 @@ import { createTranscriptStore } from '../../src/tui/screen/store.ts';
 import { agentListLines } from '../../src/tui/screen/subagents.tsx';
 import { waitingOf, waitingRowText as waitingRowTextWith } from '../../src/tui/screen/waiting-row.tsx';
 import type { WaitingFacts } from '../../src/tui/screen/waiting-row.tsx';
-import { modelChosen, runCreated, runLeft, setThoughtWindow, shownRunPhase, toggleNewestThought, toggleThought } from '../../src/tui/transcript.ts';
+import { modelChosen, runCreated, runLeft, runStarting, setThoughtWindow, shownRunPhase, toggleNewestThought, toggleThought } from '../../src/tui/transcript.ts';
 import { capabilitiesOf } from '../fake-backend.ts';
 import { manualClock } from './screen-clock.ts';
 import { fold, plainOf, storeOf, ROW_FACTS } from './screen-fakes.ts';
@@ -74,6 +74,7 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(waiting.phase).toEqual({ kind: 'retry', text: describeRetryWait({ code: 'provider_unavailable', attempt: 3, limit: 20, retryAt: 60_000 }), startedAt: 9000 });
     expect(waiting.phase?.text).toMatch(/^Waiting to reach the provider \(attempt 3 of 20\)\. Retrying at \d\d:\d\d:\d\d\.$/);
     expect(waiting.entries).toEqual([]);
+    expect(fold([failed, status('RUNNING', 'QUEUED'), status('QUEUED', 'RUNNING')]).phase).toMatchObject({ kind: 'queued', text: 'waiting for the model' });
     expect(fold([failed, status('RUNNING', 'QUEUED'), status('QUEUED', 'RUNNING'), status('RUNNING', 'QUEUED')]).phase?.text).toBe('waiting for the model');
   });
 
@@ -84,10 +85,12 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(shownRunPhase(store.state())?.text).toBe('running Bash ls');
   });
 
-  it('starts with the local wait of a created run and drops every phase when the run is left', () => {
+  it('starts with the local wait of a starting or created run, preserves startedAt across runCreated, and drops every phase when the run is left', () => {
     const store = createTranscriptStore();
+    runStarting(store, 3500);
+    expect(store.state()).toMatchObject({ runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 3500 }, awaitingPrompt: true });
     runCreated(store, 'run-1', 4000);
-    expect(store.state()).toMatchObject({ runId: 'run-1', runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 4000 } });
+    expect(store.state()).toMatchObject({ runId: 'run-1', runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 3500 }, awaitingPrompt: true });
     storeOf([call('c1', 'Bash ls')], store);
     runLeft(store);
     expect(store.state().phase).toBeUndefined();
