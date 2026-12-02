@@ -210,6 +210,7 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
       expect(stored.picks()[1]?.rows).toEqual(APIS.slice(1));
       expect(stored.phases).toContain('reading the models');
       expect(stored.picks()[3]?.rows).toEqual(['gemini-a', 'gemini-c', 'Back']);
+      expect(stored.picks()[3]?.title).toBe('Models');
       expect(stored.prompts().map((prompt) => prompt.title)).toEqual([`Address (Enter: ${DEFAULT_GEMINI_BASE_URL}):`, 'Key:', 'Name of the service, used for prices (for example openai; Enter to skip):']);
       expect(fake.requests.map((request) => request.headers['x-goog-api-key'])).toEqual([GEMINI_KEY]);
       expect([...stored.secrets]).toEqual([['google-api-key', GEMINI_KEY]]);
@@ -306,6 +307,7 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
       const gemini = flowOf(context, undefined, [{ pick: TYPE_ADDRESS }, { type: fake.baseUrl }, { pick: 'Gemini API' }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { pick: 'gemini-a' }, YES]);
       await runAddFlow(gemini.context);
       expect(gemini.picks()[2]?.title).toBe('Key');
+      expect(gemini.picks()[3]).toMatchObject({ title: 'Models', rows: ['gemini-a', 'gemini-c', 'Back'] });
       expect([...gemini.secrets.values()]).toEqual([GEMINI_KEY]);
       expect(writtenOf(gemini).models.connections).toMatchObject([{ adapter: 'gemini', baseUrl: fake.baseUrl, apiKeySecret: [...gemini.secrets.keys()][0], models: [{ id: 'gemini-a', capabilities: { contextWindow: 1000, maxOutputTokens: 100 } }] }]);
 

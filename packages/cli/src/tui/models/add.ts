@@ -24,6 +24,7 @@ import {
   KEY_PROMPT,
   KEY_SECRET_ROW,
   KEY_TITLE,
+  MODELS_TITLE,
   MODEL_NAME_PROBLEM,
   MODEL_NAME_PROMPT,
   NAME_PROBLEM,
@@ -249,7 +250,7 @@ const addListed = async (context: ModelsFlowContext, opened: Opened, connection:
   const read = await refusedSentence(context, () => cancellable(context, READING_MODELS_PHASE, (signal) => serviceModelsOf(hostOf(context, signal), connection.adapter, connection.baseUrl, key, signal)));
   if (read?.value === undefined) return NOT_ADDED;
   const models = read.value.value;
-  const added = await chosenThen(context, { rows: [...models.map((model) => ({ label: model.id })), { label: BACK_ROW }] }, async (index) => {
+  const added = await chosenThen(context, { title: MODELS_TITLE, rows: [...models.map((model) => ({ label: model.id })), { label: BACK_ROW }] }, async (index) => {
     const model = models[index];
     if (model === undefined) return NOT_ADDED;
     const written = await confirmAndWrite(opened, context, addProposalOf(opened.edit, connection, listedEntryOf(model)), before);
