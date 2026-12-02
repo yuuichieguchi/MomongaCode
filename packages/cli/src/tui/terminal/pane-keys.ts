@@ -137,11 +137,15 @@ export const encodeKey = (event: KeyEvent, modes: Pick<EmulatorModes, 'applicati
 const PASTE_NEWLINE = /\r?\n/g;
 const PASTE_START = `${ESC}[200~`;
 const PASTE_END = `${ESC}[201~`;
+const PASTED_ESC = /\x1b/g;
+const SHOWN_ESC = '\u241b';
 
 export const encodePaste = (text: string, modes: Pick<EmulatorModes, 'bracketedPaste'>): Uint8Array => {
   const prepared = text.replace(PASTE_NEWLINE, '\r');
-  return utf8.encode(modes.bracketedPaste ? `${PASTE_START}${prepared}${PASTE_END}` : prepared);
+  return utf8.encode(modes.bracketedPaste ? `${PASTE_START}${prepared.replace(PASTED_ESC, SHOWN_ESC)}${PASTE_END}` : prepared);
 };
+
+export const SEND_PREFIX: KeyEvent = { type: 'key', text: 'x', ctrl: true, alt: false, shift: false, super: false, hyper: false, meta: false };
 
 const FOCUS_REPORTS = { in: `${ESC}[I`, out: `${ESC}[O` } as const;
 

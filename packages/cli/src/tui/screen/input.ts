@@ -5,7 +5,7 @@ export type EventClaim = (event: TerminalEvent) => boolean;
 
 export type EventObserver = (event: TerminalEvent) => void;
 
-export const CLAIM_PRIORITY = ['chord', 'sidebar-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'terminal-pointer', 'transcript', 'typing', 'early'] as const;
+export const CLAIM_PRIORITY = ['chord', 'terminal-keys', 'terminal-pointer', 'sidebar-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'transcript', 'typing', 'early'] as const;
 
 export type ClaimPriority = (typeof CLAIM_PRIORITY)[number];
 
@@ -19,7 +19,7 @@ export type ScreenInput = {
   observeArrivals(listener: () => void): () => void;
 };
 
-export type ScreenTerminal = Pick<TerminalLayer, 'state' | 'subscribe' | 'subscribeScreen' | 'setScreen' | 'setTitle' | 'bell' | 'desktopNotification' | 'enable' | 'disable'> & { input: Pick<ScreenInput, 'claim' | 'observe' | 'observeFrames'> & Partial<Pick<ScreenInput, 'observeArrivals'>> };
+export type ScreenTerminal = Pick<TerminalLayer, 'state' | 'subscribe' | 'subscribeScreen' | 'setScreen' | 'setTitle' | 'bell' | 'desktopNotification' | 'enable' | 'disable' | 'setKeysToChild'> & { input: Pick<ScreenInput, 'claim' | 'observe' | 'observeFrames'> & Partial<Pick<ScreenInput, 'observeArrivals'>> };
 
 export type ClaimTable = { claim(priority: ClaimPriority, handler: EventClaim): () => void; offer(event: TerminalEvent): boolean };
 

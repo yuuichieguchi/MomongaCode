@@ -4,6 +4,7 @@ import type { AttachmentMessage, AttachmentOwner, Emulator, TerminalAttachment }
 import { TERMINAL_START_FAILED_CODE, TERMINAL_UNSUPPORTED_PLATFORM_CODE } from '@momonga/protocol';
 import type { TerminalPaneLocation, TuiBackend } from '../backend.ts';
 import { PASTE_MAX_BYTES } from '../terminal/constants.ts';
+import { encodeFocus } from '../terminal/pane-keys.ts';
 import { PANE_BORDER_ROWS, paneFits, paneRowsOf } from './layout.ts';
 import { borderRowOf, paneRunsOf } from './pane-rows.ts';
 import type { PaneRun } from './pane-rows.ts';
@@ -26,6 +27,8 @@ export type TerminalPaneHost = {
   note(text: string): void;
   unprotectedWarning(reason: string): void;
   reportError(error: unknown): void;
+  indicator: string | undefined;
+  focusInput(): void;
 };
 
 export type TerminalPaneView = {
@@ -44,6 +47,8 @@ export type TerminalPaneView = {
   live(): boolean;
   emulator(): Emulator | undefined;
   send(bytes: Uint8Array): void;
+  userInput(): void;
+  view(): PaneView;
   scrollTo(view: PaneView): void;
   selection(): PaneSelection | undefined;
   select(selection: PaneSelection | undefined): void;
@@ -81,7 +86,7 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
   const sessionRef = useRef<string | undefined>(undefined);
   const locationRef = useRef<TerminalPaneLocation | undefined>(undefined);
   const attachmentRef = useRef<TerminalAttachment | undefined>(undefined);
-  const emulatorRef = useRef<{ emulator: Emulator; stop(): void } | undefined>(undefined);
+  const emulatorRef = useRef<{ emulator: Emulator; stop(): void; afterSnapshot: PaneEffect[] } | undefined>(undefined);
   const viewRef = useRef<PaneView>(toBottom());
   const selectionRef = useRef<PaneSelection | undefined>(undefined);
   const [, setDrawn] = useState(0);
@@ -112,6 +117,7 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
     });
     emulatorRef.current = {
       emulator,
+      afterSnapshot: [],
       stop: () => {
         stopChange();
         stopTrim();
@@ -136,6 +142,11 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
       dispatch({ type: 'closed', error });
     },
   });
+
+  const reportFocus = (direction: 'in' | 'out'): void => {
+    const shown = emulatorRef.current;
+    if (shown !== undefined && shown.emulator.modes().sendFocus) send(encodeFocus(direction));
+  };
 
   const run = (effect: PaneEffect, bytes: Uint8Array | undefined): void => {
     const own = generation.current;
@@ -216,7 +227,12 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
         const shown = emulatorRef.current;
         if (shown === undefined || bytes === undefined) return;
         shown.emulator.write(bytes).then(
-          () => undefined,
+          () => {
+            if (emulatorRef.current !== shown) return;
+            const due = shown.afterSnapshot;
+            shown.afterSnapshot = [];
+            for (const effect of due) run(effect, undefined);
+          },
           (error: unknown) => hostRef.current.reportError(error),
         );
         return;
@@ -230,11 +246,29 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
       case 'clear-selection':
         selectionRef.current = undefined;
         return;
+      case 'focus-report': {
+        const shown = emulatorRef.current;
+        if (shown === undefined) return;
+        if (effect.once === 'snapshot-applied') {
+          shown.afterSnapshot.push({ kind: 'focus-report', direction: effect.direction });
+          return;
+        }
+        shown.afterSnapshot = shown.afterSnapshot.filter((waiting) => waiting.kind !== 'focus-report');
+        reportFocus(effect.direction);
+        return;
+      }
       case 'focus-input':
-      case 'focus-report':
+        hostRef.current.focusInput();
         return;
     }
   };
+
+  function send(bytes: Uint8Array): void {
+    const attachment = attachmentRef.current;
+    if (attachment === undefined) return;
+    const unsent = attachment.unsentBytes();
+    if (unsent === 0 || unsent + bytes.length <= PASTE_MAX_BYTES) attachment.input(bytes);
+  }
 
   function dispatch(input: PaneInput, bytes?: Uint8Array): void {
     const before = stateRef.current;
@@ -283,7 +317,7 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
       const selection = selectionRef.current;
       return Array.from({ length: childRows }, (_, offset) => paneRunsOf(shown.line(top + offset), host.columns, appearance, selection === undefined ? undefined : paneSelectedRange(selection, top + offset, host.columns)));
     },
-    border: borderRowOf(attached?.title ?? '', undefined, host.columns),
+    border: borderRowOf(attached?.title ?? '', state.kind === 'shown-focused' ? host.indicator : undefined, host.columns),
     cursorAt: (paneTop, columnLeft) => {
       const shown = emulatorRef.current?.emulator;
       if (!drawn || !focused() || shown === undefined) return undefined;
@@ -310,12 +344,9 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
     focused,
     live: () => paneAttached(stateRef.current) !== undefined,
     emulator: () => emulatorRef.current?.emulator,
-    send: (bytes) => {
-      const attachment = attachmentRef.current;
-      if (attachment === undefined) return;
-      const unsent = attachment.unsentBytes();
-      if (unsent === 0 || unsent + bytes.length <= PASTE_MAX_BYTES) attachment.input(bytes);
-    },
+    send,
+    userInput: () => dispatch({ type: 'user-input' }),
+    view: () => viewRef.current,
     scrollTo: (view) => {
       viewRef.current = view;
       redraw();

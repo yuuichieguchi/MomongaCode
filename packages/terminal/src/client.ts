@@ -249,7 +249,13 @@ export const connectTerminalHost = async (ports: ClientPorts, target: TerminalHo
     owner = given;
     enqueue(encodeMessage({ op: 'attach', ...attachRequest }));
     return {
-      input: (bytes) => carry(encodeMessage({ op: 'input' }, bytes)),
+      input: (bytes) => {
+        let from = 0;
+        do {
+          carry(encodeMessage({ op: 'input' }, bytes.subarray(from, from + RELAY_MAX_FRAME_BYTES)));
+          from += RELAY_MAX_FRAME_BYTES;
+        } while (from < bytes.length);
+      },
       resize: (cols, rows) => carry(encodeMessage({ op: 'resize', cols, rows })),
       take: (cols, rows) => carry(encodeMessage({ op: 'take', cols, rows })),
       unsentBytes: () => dialed.unsentBytes() + outbox.reduce((total, frame) => total + frame.length, 0),

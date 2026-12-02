@@ -58,13 +58,13 @@ function Harness({ host, given, exposed }: { host: Omit<TerminalPaneHost, 'rows'
   );
 }
 
-const harness = async () => {
+const harness = async (indicator: string | undefined = undefined) => {
   const terminal: FakeTerminalPane = fakeTerminalPane(() => Promise.resolve());
   terminal.answerLookup('s1', { kind: 'live', location: terminalLocation('t1') });
   const notes: string[] = [];
   const errors: unknown[] = [];
   const exposed: RefObject<TerminalPaneView | undefined> = { current: undefined };
-  const host = { backend: { terminal }, sessionId: () => 's1', fullscreen: true, screenReader: false, columns: COLUMNS, note: (text: string) => void notes.push(text), unprotectedWarning: (reason: string) => void notes.push(reason), reportError: (error: unknown) => void errors.push(error) };
+  const host = { backend: { terminal }, sessionId: () => 's1', fullscreen: true, screenReader: false, columns: COLUMNS, note: (text: string) => void notes.push(text), unprotectedWarning: (reason: string) => void notes.push(reason), reportError: (error: unknown) => void errors.push(error), indicator, focusInput: () => undefined };
   const app = render(<Harness host={host} given={{ rows: ROWS, tooSmall: false }} exposed={exposed} />);
   const view = (): TerminalPaneView => {
     if (exposed.current === undefined) throw new Error('the harness has not rendered');
@@ -194,3 +194,47 @@ describe('the terminal pane hook: history trim and the one send rule', () => {
     app.unmount();
   });
 });
+
+describe('the terminal pane hook: focus reports and the approval indicator (D18, D7)', () => {
+  const ESC = '\u001b';
+  const inputsOf = (attachment: FakeTerminalAttachment): string[] => attachment.sent.flatMap((each) => (each.op === 'input' ? [new TextDecoder().decode(each.bytes)] : []));
+
+  it('a child that asked for focus reports gets ESC [ I when the pane gains focus and ESC [ O when it loses it, after the take', async () => {
+    const { view, attachment, write, app } = await harness();
+    await write(`${ESC}[?1004hFOCUS-ASKED`);
+    view().focus();
+    expect(attachment.sent[0]).toMatchObject({ op: 'take' });
+    expect(inputsOf(attachment)).toEqual([`${ESC}[I`]);
+    view().unfocus();
+    expect(inputsOf(attachment)).toEqual([`${ESC}[I`, `${ESC}[O`]);
+    app.unmount();
+  });
+
+  it('a child that did not ask gets no focus report', async () => {
+    const { view, attachment, write, app } = await harness();
+    await write('NOT-ASKED');
+    view().focus();
+    view().unfocus();
+    expect(inputsOf(attachment)).toEqual([]);
+    app.unmount();
+  });
+
+  it('a child that turned the reports off again gets none', async () => {
+    const { view, attachment, write, app } = await harness();
+    await write(`${ESC}[?1004h${ESC}[?1004lOFF-AGAIN`);
+    view().focus();
+    expect(inputsOf(attachment)).toEqual([]);
+    app.unmount();
+  });
+
+  it('the indicator the host gives is on the border only while the pane is focused', async () => {
+    const { view, app, until } = await harness('Approval waiting · ctrl+x t');
+    expect(view().border.right).not.toContain('Approval waiting');
+    view().focus();
+    await until(() => view().border.right.includes('Approval waiting · ctrl+x t'), 'the indicator on the border');
+    view().unfocus();
+    await until(() => !view().border.right.includes('Approval waiting'), 'the indicator gone');
+    app.unmount();
+  });
+});
+

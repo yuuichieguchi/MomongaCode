@@ -138,17 +138,29 @@ describe('the terminal route', () => {
 });
 
 describe('the claim of the terminal pane pointer', () => {
-  it('stands between the tool output view and the transcript', () => {
-    expect(CLAIM_PRIORITY).toEqual(['chord', 'sidebar-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'terminal-pointer', 'transcript', 'typing', 'early']);
+  it('the pane keys stand directly below the chord; the pane pointer above every screen claim', () => {
+    expect(CLAIM_PRIORITY).toEqual(['chord', 'terminal-keys', 'terminal-pointer', 'sidebar-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'transcript', 'typing', 'early']);
   });
 
-  it('is offered an event before the transcript, which never sees an event it took', () => {
+  it('a key taken by the pane keys claim is seen by no claim below it', () => {
+    const table = createClaimTable();
+    const seen: string[] = [];
+    table.claim('typing', () => (seen.push('typing'), true));
+    table.claim('transcript', () => (seen.push('transcript'), true));
+    table.claim('terminal-keys', () => (seen.push('terminal-keys'), true));
+    table.claim('chord', () => (seen.push('chord'), false));
+    expect(table.offer({ type: 'key', name: 'pageup', ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false })).toBe(true);
+    expect(seen).toEqual(['chord', 'terminal-keys']);
+  });
+
+  it('is offered an event before the settings, tool-view and transcript claims, which never see an event it took', () => {
     const table = createClaimTable();
     const seen: string[] = [];
     table.claim('transcript', () => (seen.push('transcript'), true));
     table.claim('terminal-pointer', () => (seen.push('terminal-pointer'), true));
-    table.claim('tool-view', () => (seen.push('tool-view'), false));
+    table.claim('tool-view', () => (seen.push('tool-view'), true));
+    table.claim('settings', () => (seen.push('settings'), true));
     expect(table.offer(wheel)).toBe(true);
-    expect(seen).toEqual(['tool-view', 'terminal-pointer']);
+    expect(seen).toEqual(['terminal-pointer']);
   });
 });

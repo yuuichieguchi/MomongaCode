@@ -409,6 +409,48 @@ describe('connectTerminalHost: attached', () => {
   });
 });
 
+describe('connectTerminalHost: input longer than one frame', () => {
+  it('owner sends input of RELAY_MAX_FRAME_BYTES + 12 bytes: two ordered input messages whose bytes concatenate to it, no frame refused', async () => {
+    const host = fakeHost();
+    const client = await greeted(host);
+    const owner = ownerOf();
+    const attachment = client.attach(ATTACH, owner);
+    const bytes = Uint8Array.from({ length: RELAY_MAX_FRAME_BYTES + 12 }, (_, index) => index % 251);
+    attachment.input(bytes);
+    const inputs = host.sent().flatMap((message, index) => (message.op === 'input' ? [host.sentBytes()[index]] : []));
+    expect(inputs.map((carried) => carried?.length)).toEqual([RELAY_MAX_FRAME_BYTES, 12]);
+    const joined = new Uint8Array(bytes.length);
+    let at = 0;
+    for (const carried of inputs) {
+      if (carried === undefined) throw new Error('an input message carried no bytes');
+      joined.set(carried, at);
+      at += carried.length;
+    }
+    expect(joined).toEqual(bytes);
+    expect(host.socketClosed()).toBe(false);
+    expect(owner.closes).toEqual([]);
+  });
+
+  it('owner sends input of three frames and one byte: four ordered input messages, each at most one frame', async () => {
+    const host = fakeHost();
+    const client = await greeted(host);
+    const attachment = client.attach(ATTACH, ownerOf());
+    attachment.input(new Uint8Array(RELAY_MAX_FRAME_BYTES * 3 + 1).fill(7));
+    const sizes = host.sent().flatMap((message, index) => (message.op === 'input' ? [host.sentBytes()[index]?.length] : []));
+    expect(sizes).toEqual([RELAY_MAX_FRAME_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_MAX_FRAME_BYTES, 1]);
+  });
+
+  it('owner sends input of exactly RELAY_MAX_FRAME_BYTES, or none: one input message', async () => {
+    const host = fakeHost();
+    const client = await greeted(host);
+    const attachment = client.attach(ATTACH, ownerOf());
+    attachment.input(new Uint8Array(RELAY_MAX_FRAME_BYTES));
+    attachment.input(new Uint8Array(0));
+    const sizes = host.sent().flatMap((message, index) => (message.op === 'input' ? [host.sentBytes()[index]?.length] : []));
+    expect(sizes).toEqual([RELAY_MAX_FRAME_BYTES, 0]);
+  });
+});
+
 describe('connectTerminalHost: attach and ended', () => {
   it('attach while ready: sent in its turn behind every earlier request, its input, resize and take follow it', async () => {
     const host = fakeHost();

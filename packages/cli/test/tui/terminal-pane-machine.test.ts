@@ -143,11 +143,11 @@ describe('paneStep: attached (D13, design 7.5)', () => {
     expect(paneStep(opening(), message(ATTACHED))).toEqual({ state: live('shown-unfocused', { attached: { controller: true, title: 'sh', ptySize: SIZE } }), effects: [{ kind: 'reset-emulator', message: ATTACHED }] });
   });
   it('opening with focus: shown-focused with a focus report', () => {
-    expect(paneStep(opening({ intent: 'focus', take: 'always' }), message(ATTACHED))).toEqual({ state: live('shown-focused', { attached: { controller: true, title: 'sh', ptySize: SIZE } }), effects: [{ kind: 'reset-emulator', message: ATTACHED }, { kind: 'focus-report', direction: 'in' }] });
+    expect(paneStep(opening({ intent: 'focus', take: 'always' }), message(ATTACHED))).toEqual({ state: live('shown-focused', { attached: { controller: true, title: 'sh', ptySize: SIZE } }), effects: [{ kind: 'reset-emulator', message: ATTACHED }, { kind: 'focus-report', direction: 'in', once: 'snapshot-applied' }] });
   });
   it('opening with focus but attached if-free as a viewer: take', () => {
     const viewer = { ...ATTACHED, controller: false, cols: 40, rows: 5 };
-    expect(paneStep(opening({ intent: 'focus' }), message(viewer)).effects).toEqual([{ kind: 'reset-emulator', message: viewer }, { kind: 'take', size: SIZE }, { kind: 'focus-report', direction: 'in' }]);
+    expect(paneStep(opening({ intent: 'focus' }), message(viewer)).effects).toEqual([{ kind: 'reset-emulator', message: viewer }, { kind: 'take', size: SIZE }, { kind: 'focus-report', direction: 'in', once: 'snapshot-applied' }]);
   });
   it('a controller whose PTY size differs resizes to the pane', () => {
     const other = { ...ATTACHED, cols: 40, rows: 5 };
@@ -389,3 +389,23 @@ describe('paneStep: an attach is never sent while the pane does not fit (U4)', (
     expect(paneStep(UNFOCUSED, { type: 'window', fits: false, size: SIZE }).effects).not.toContainEqual(DETACH);
   });
 });
+
+describe('paneStep: a focus-in report is due only when a pane becomes focused (review finding 1)', () => {
+  const reportsOf = (effects: readonly PaneEffect[]): PaneEffect[] => effects.filter((effect) => effect.kind === 'focus-report');
+
+  it('a pane opened focused at attached emits the report to run once the snapshot is applied', () => {
+    expect(reportsOf(paneStep(opening({ intent: 'focus', take: 'always' }), message(ATTACHED)).effects)).toEqual([{ kind: 'focus-report', direction: 'in', once: 'snapshot-applied' }]);
+  });
+
+  it('a pane focused while shown emits the report to run now', () => {
+    expect(reportsOf(paneStep(UNFOCUSED, { type: 'request', how: 'chord', session: true }).effects)).toEqual([{ kind: 'focus-report', direction: 'in' }]);
+  });
+
+  it.each([
+    ['too-slow', { cause: 'too-slow', step: 'attach', error: undefined }],
+    ['a silent close', { cause: 'closed', step: 'attach', error: new Error('closed') }],
+  ] as const)('a focused pane re-attached after %s emits no focus report', (_name, recovery) => {
+    expect(reportsOf(paneStep({ ...FOCUSED, reattached: true, recovery }, message(ATTACHED)).effects)).toEqual([]);
+  });
+});
+

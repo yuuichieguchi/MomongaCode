@@ -85,6 +85,8 @@ export type FakeScreenTerminal = ScreenTerminal & {
   bells: string[];
   notifications: { text: string; tmux: boolean }[];
   written: Written[];
+  kills: string[];
+  keysToChild(): boolean;
 };
 
 export type Written = { kind: 'title'; text: string } | { kind: 'bell' } | { kind: 'notification'; text: string; tmux: boolean };
@@ -105,6 +107,9 @@ export const fakeScreenTerminal = (given: FakeScreenSize): FakeScreenTerminal =>
   const bells: string[] = [];
   const notifications: { text: string; tmux: boolean }[] = [];
   const written: Written[] = [];
+  const kills: string[] = [];
+  const noKeysToChild = (): boolean => false;
+  let keysToChild = noKeysToChild;
   let state: TerminalState = {
     screen: given.screen ?? 'fullscreen',
     negotiation: 'unknown',
@@ -124,6 +129,14 @@ export const fakeScreenTerminal = (given: FakeScreenSize): FakeScreenTerminal =>
     bells,
     notifications,
     written,
+    kills,
+    keysToChild: () => keysToChild(),
+    setKeysToChild: (predicate) => {
+      keysToChild = predicate;
+      return () => {
+        if (keysToChild === predicate) keysToChild = noKeysToChild;
+      };
+    },
     setTitle: (title) => {
       titles.push(title);
       written.push({ kind: 'title', text: title });
@@ -241,7 +254,7 @@ export const manualSchedule = (): ManualSchedule => {
 
 export const ROW_SCHEDULE = manualSchedule().schedule;
 
-export type ArrivingTerminal = Pick<FakeScreenTerminal, 'push' | 'arrived'>;
+export type ArrivingTerminal = Pick<FakeScreenTerminal, 'push' | 'arrived' | 'keysToChild' | 'kills'>;
 
 export const throughTheLayer = (terminal: ArrivingTerminal, timers: ScreenTimers): ((text: string) => void) => {
   const stdin = new EventEmitter();
@@ -249,10 +262,11 @@ export const throughTheLayer = (terminal: ArrivingTerminal, timers: ScreenTimers
     timers,
     input: { setRawMode: () => undefined, resume: () => undefined, pause: () => undefined, on: (event, listener) => stdin.on(event, listener), off: (event, listener) => stdin.off(event, listener) },
     output: { writeSync: () => undefined, size: () => ({ columns: 160, rows: 100 }), onResize: () => () => undefined },
-    process: { on: () => undefined, off: () => undefined, kill: () => undefined, deliverable: () => true },
+    process: { on: () => undefined, off: () => undefined, kill: (signal) => void terminal.kills.push(signal), deliverable: () => true },
     screen: 'fullscreen',
     screenSetByUser: false,
     mouse: false,
+    keysToChild: () => terminal.keysToChild(),
     onFailure: (error) => {
       throw error;
     },

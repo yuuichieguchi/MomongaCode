@@ -260,15 +260,19 @@ describe('encodeKey: text keys', () => {
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
-describe('encodePaste: xterm.js 5.5.0 Clipboard.ts paste()', () => {
+describe('encodePaste: xterm.js 5.5.0 Clipboard.ts paste(), with the ESC replacement of its main branch inside a bracketed paste', () => {
   it.each<[string, string, boolean, string]>([
     ['CRLF to CR', 'a\r\nb', false, 'a\rb'],
     ['LF to CR', 'a\nb\n', false, 'a\rb\r'],
     ['a lone CR kept', 'a\rb', false, 'a\rb'],
     ['CR CR LF', 'a\r\r\nb', false, 'a\r\rb'],
     ['bracketed, with the conversion inside', 'a\nb\r\nc', true, `${ESC}[200~a\rb\rc${ESC}[201~`],
-    ['bracketed, nothing removed inside', `x${ESC}[201~y\x03`, true, `${ESC}[200~x${ESC}[201~y\x03${ESC}[201~`],
-    ['unbracketed, nothing removed', `x${ESC}[201~y`, false, `x${ESC}[201~y`],
+    ['bracketed, a text holding ESC[201~ cannot end the paste', `x${ESC}[201~y\x03`, true, `${ESC}[200~x\u241b[201~y\x03${ESC}[201~`],
+    ['bracketed, a lone ESC', `a${ESC}b`, true, `${ESC}[200~a\u241bb${ESC}[201~`],
+    ['bracketed, every ESC', `${ESC}${ESC}`, true, `${ESC}[200~\u241b\u241b${ESC}[201~`],
+    ['bracketed, no ESC', 'plain text', true, `${ESC}[200~plain text${ESC}[201~`],
+    ['unbracketed, unchanged', `x${ESC}[201~y`, false, `x${ESC}[201~y`],
+    ['unbracketed, a lone ESC unchanged', `a${ESC}b`, false, `a${ESC}b`],
     ['empty bracketed', '', true, `${ESC}[200~${ESC}[201~`],
     ['UTF-8', 'é中', false, 'é中'],
   ])('%s', (_name, pasted, bracketedPaste, bytes) => {

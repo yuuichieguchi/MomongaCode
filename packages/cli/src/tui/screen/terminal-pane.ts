@@ -63,7 +63,7 @@ export type PaneEffect =
   | { kind: 'unprotected'; reason: string }
   | { kind: 'error-entry'; error: unknown }
   | { kind: 'focus-input' }
-  | { kind: 'focus-report'; direction: 'in' | 'out' }
+  | { kind: 'focus-report'; direction: 'in' | 'out'; once?: 'snapshot-applied' }
   | { kind: 'scroll-to-bottom' }
   | { kind: 'clear-selection' }
   | { kind: 'reset-emulator'; message: Extract<AttachmentMessage, { op: 'attached' }> }
@@ -174,7 +174,7 @@ const onAttached = (state: PaneOpening | PaneLive, message: Extract<AttachmentMe
   const resized = resizedIfController(live);
   const opened = state.kind === 'opening' && kind === 'shown-focused';
   const taken: readonly PaneEffect[] = opened && !message.controller ? [{ kind: 'take', size: state.env.size }] : NO_EFFECTS;
-  const reported: readonly PaneEffect[] = opened ? [{ kind: 'focus-report', direction: 'in' }] : NO_EFFECTS;
+  const reported: readonly PaneEffect[] = opened ? [{ kind: 'focus-report', direction: 'in', once: 'snapshot-applied' }] : NO_EFFECTS;
   const next = taken.length > 0 ? { ...live, attached: { ...live.attached, ptySize: state.env.size } } : withPtySize(live, resized);
   return { state: next, effects: [reset, ...resized, ...taken, ...reported] };
 };

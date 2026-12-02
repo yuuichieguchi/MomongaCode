@@ -83,6 +83,11 @@ import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
 import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { useTerminalPane } from './screen/use-terminal-pane.ts';
+import { useTerminalPointer } from './screen/use-terminal-pointer.ts';
+import type { Emulator } from '@momonga/terminal';
+import { scrolledBy } from './screen/pane-scroll.ts';
+import { SEND_PREFIX, encodeKey, encodePaste } from './terminal/pane-keys.ts';
+import { approvalWaitingIndicator } from './terminal-pane-texts.ts';
 import { PaneCursor, TerminalPaneRegion } from './screen/terminal-pane.tsx';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
@@ -217,6 +222,8 @@ const USAGE_LIMIT_SCREEN = 'usage-limit';
 const PLAN_BLOCK_SCREEN = 'plan-block';
 const TOOL_VIEW_SCREEN = 'tool-view';
 const SETTINGS_SCREEN = 'settings';
+const TERMINAL_SCREEN = 'terminal';
+const TERMINAL_CONTEXTS = ['terminal'] as const;
 const SWAPPING_SCREEN = 'swapping';
 const EMPTY_SCREEN = '\u001b[H\u001b[J';
 
@@ -1843,8 +1850,15 @@ export function App(props: AppProps) {
     note: (text) => note(text),
     unprotectedWarning: (reason) => showUnprotected(reason),
     reportError: (error) => reportError(error),
+    focusInput: () => {
+      focusSidebar(undefined);
+      chooseRow(undefined);
+    },
+    indicator: waitingNotice() !== undefined || transcript.subagents.some((subagent) => subagent.awaitingApproval) ? approvalWaitingIndicator(keys) : undefined,
   });
   const paneRows = pane.region;
+  const paneHasKeys = useEffectEvent((): boolean => pane.focused());
+  useEffect(() => terminal.setKeysToChild(() => paneHasKeys()), [terminal]);
   const layoutRows = rows - paneRows;
   const inspector = useInspector({
     backend,
@@ -2470,6 +2484,11 @@ export function App(props: AppProps) {
       toggleSidebar();
       return;
     }
+    if (action === 'terminal.toggle') {
+      if (sessionModel === undefined) note(NEEDS_SESSION_NOTE);
+      else pane.open('chord');
+      return;
+    }
     if (action === 'sidebar.focus') {
       if (sidebarShownRef.current) {
         const targets = sidebarTargetRows(sidebarLinesRef.current);
@@ -2538,6 +2557,7 @@ export function App(props: AppProps) {
   };
 
   const baseRouteFacts = (): Omit<KeyRouteFacts, 'suggestionShown'> => ({
+    terminalFocused: pane.focused(),
     trust: phase.kind === 'trust',
     toolView: toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching),
     overlay: prompts.overlayKind(),
@@ -2630,10 +2650,40 @@ export function App(props: AppProps) {
     onEditorAction(action, typed);
   };
 
+  const focusedEmulator = (): Emulator => {
+    const emulator = pane.emulator();
+    if (emulator === undefined) throw new Error('a focused terminal pane has an emulator');
+    return emulator;
+  };
+
+  const onTerminalKey = (event: KeyEvent, pressed: KeyTable): void => {
+    const action = pressed.actionOf(TERMINAL_CONTEXTS, event);
+    if (action === 'terminal.toggle') {
+      pane.unfocus();
+      return;
+    }
+    if (action === 'terminal.copy') {
+      panePointer.copySelection();
+      return;
+    }
+    const emulator = focusedEmulator();
+    const encoded = encodeKey(action === 'terminal.sendPrefix' ? SEND_PREFIX : event, emulator.modes());
+    if (encoded.kind === 'send') {
+      pane.send(encoded.bytes);
+      pane.userInput();
+    } else if (encoded.kind === 'scroll') {
+      const page = emulator.size().rows - 1;
+      pane.scrollTo(scrolledBy(pane.view(), emulator, encoded.direction === 'up' ? -page : page));
+    }
+  };
+
   const routeKey = (route: KeyRoute, event: KeyEvent, pressed: KeyTable): void => {
     const action = pressed.actionOf(EDITOR_CONTEXTS, event);
     const typed = pressed.typedOf(event);
     switch (route) {
+      case 'terminal':
+        onTerminalKey(event, pressed);
+        return;
       case 'trust':
         if (phase.kind === 'trust') prompts.trustKey(phase.path, event, pressed);
         return;
@@ -2674,6 +2724,7 @@ export function App(props: AppProps) {
   };
 
   const screenNow = (): string => {
+    if (pane.focused()) return TERMINAL_SCREEN;
     if (toolView.shown) return TOOL_VIEW_SCREEN;
     if (settings.shown() && prompts.overlayKind() === undefined) return SETTINGS_SCREEN;
     const base = prompts.screenId(phase.kind === 'trust');
@@ -2738,6 +2789,7 @@ export function App(props: AppProps) {
 
   const deliverEsc = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
+      if (screenNow() === TERMINAL_SCREEN && screenNow() !== judgedScreen()) return;
       if (screenNow() !== judgedScreen() && (isLaunchScreen() || prompts.isProductPanel(phase.kind === 'trust'))) {
         prompts.undrawnKey(event, pressed);
         return;
@@ -2749,6 +2801,7 @@ export function App(props: AppProps) {
   const onImmediateKey = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
       if (screenNow() !== judgedScreen()) {
+        if (screenNow() === TERMINAL_SCREEN) return;
         if (isPlainKey(event, 'escape') && !isLaunchScreen() && !prompts.isProductPanel(phase.kind === 'trust')) {
           actOnKey(event, pressed);
           markAnswer(event, pressed, arrival);
@@ -2855,6 +2908,12 @@ export function App(props: AppProps) {
 
   const deliverPaste = (text: string): void => {
     const activeScreen = screenNow();
+    if (activeScreen === TERMINAL_SCREEN) {
+      if (activeScreen !== drawnScreen.current) return;
+      pane.send(encodePaste(text, focusedEmulator().modes()));
+      pane.userInput();
+      return;
+    }
     if (activeScreen !== drawnScreen.current && !returningToPrompt()) {
       prompts.undrawnPaste(text);
       return;
@@ -2962,6 +3021,11 @@ export function App(props: AppProps) {
     typedRef.current = true;
     replaceEditor(applyEarlyInput(editorRef.current, extra));
   });
+  const onPaneKeys = useEffectEvent((event: TerminalEvent): boolean => {
+    if (!pane.focused() || (event.type !== 'key' && event.type !== 'paste')) return false;
+    return onTyped(event);
+  });
+  useEffect(() => terminal.input.claim('terminal-keys', (event) => onPaneKeys(event)), [terminal]);
   useEffect(() => {
     const stopTyping = terminal.input.claim('typing', (event) => onTyped(event));
     stopEarly();
@@ -3120,6 +3184,21 @@ export function App(props: AppProps) {
     reprintGeneration: historyGeneration,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
+  const paneTop = settingsShown ? settingsAllocation.viewport : allocation.header + (panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport));
+  const panePointer = useTerminalPointer({
+    terminal: columnTerminal,
+    pane,
+    paneTop,
+    columns: hostWidth('conversation', terminalState, sidebarOn && !a11y.screenReader),
+    fullscreen,
+    copyOnSelect,
+    dropUpOpen: () => dropUpRef.current !== undefined,
+    now,
+    copy: (text) => backend.copyToClipboard(text),
+    openLink: (url) => backend.openUrl(url, untilNextKey(terminal.input), (message) => reportError(new Error(message))),
+    showToast: (text) => view.showToast(text),
+    reportError,
+  });
   shownSourceRef.current = view.source;
   const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
   const reprintBlank = reprintWanted && !settingsShown;
@@ -3590,7 +3669,7 @@ export function App(props: AppProps) {
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = swappingScreens ? SWAPPING_SCREEN : screenNow();
-  const paneCursor = pane.cursorAt(settingsShown ? settingsAllocation.viewport : allocation.header + (panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport)), place.offset);
+  const paneCursor = pane.cursorAt(paneTop, place.offset);
   renderedReprint.current = reprintBlank;
   return (
     <TailPoseContext value={tailPose}>
