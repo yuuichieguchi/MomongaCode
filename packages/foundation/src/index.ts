@@ -267,6 +267,7 @@ export {
   SANDBOX_KILL_GRACE_MS,
   mcpPoolCloseBoundMs,
   runtimeTeardownBudgetMs,
+  RUNTIME_STOP_SWEPT_MARKER_KINDS,
   runtimeAbortStopBudgetMs,
   STARTUP_TIMEOUT_MS,
   startDeadlineSignal,
@@ -354,7 +355,7 @@ export { watchLifeline } from './lifeline.ts';
 export { LOG_KEEP, LOG_MAX_BYTES, createRotatingLogFile } from './rotating-log.ts';
 export type { RotatingLogFile } from './rotating-log.ts';
 export { rotatedLogsPurge } from './log-retention.ts';
-export { StartupCancelled, exitCodeForStartError, nodeEntryIo, runDaemonEntry } from './daemon-entry.ts';
+export { StartupCancelled, exitCodeForStartError, hostUsername, nodeEntryIo, runDaemonEntry } from './daemon-entry.ts';
 export { guardStandardStreams } from './standard-streams.ts';
 export type { GuardedStandardStreams } from './standard-streams.ts';
 export type { DaemonCloseResult, DaemonDefinition, DaemonHandle, DaemonStartContext, EntryIo, EntrySignal } from './daemon-entry.ts';
@@ -390,7 +391,7 @@ export { createJobGroupPort, createPosixGroupPort, createProcessGroupPort, group
 export { GroupContainmentError, createKeptGroupControl } from './platform/windows-kept-groups.ts';
 export { launchApart, launchGroupLeader } from './platform/group-launch.ts';
 export type { GroupLaunchHost } from './platform/group-launch.ts';
-export type { GroupLaunch, GroupLaunchMarker, LaunchSlot } from './platform/group-launch.ts';
+export type { GroupLaunch, GroupLaunchMarker, LaunchSlot, LeaderExit } from './platform/group-launch.ts';
 export { canStillRun } from './platform/run-state.ts';
 export type { ProcessGroupPort } from './platform/group-port.ts';
 export { operationSignal } from './platform/probe-timing.ts';
@@ -428,6 +429,9 @@ export type { ProductSchema, ProductValidator } from './product-schema.ts';
 export { SHORT_TEMP_BASE, shortTempBase } from './short-temp-base.ts';
 export { readStopRecord, writeStopRecord } from './stop-record.ts';
 export { CREDENTIAL_CAPABILITY_ENV, CREDENTIAL_CAPABILITY_HEADER, EXTERNAL_CLI_PATH_ENV } from './process-contract.ts';
+export { externalCliEnv, takeExternalCliEnv } from './external-cli-env.ts';
+export { launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup } from './marked-group.ts';
+export type { MarkedGroupLaunch, MarkedGroupTerminate } from './marked-group.ts';
 export { SETTINGS_APPLIED_ENV, SETTINGS_APPLIED_FILE } from './momonga-paths.ts';
 export { replaceExecutable } from './platform/replace-executable.ts';
 export type { BundledExecutableManifest } from './platform/bundled-executable.ts';

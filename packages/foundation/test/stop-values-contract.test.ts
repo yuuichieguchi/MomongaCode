@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ABANDON_KILL_GRACE_MS,
+  RUNTIME_STOP_SWEPT_MARKER_KINDS,
+  RUNTIME_TEARDOWN_BUDGET_MS,
   DEFAULT_STOP_VALUES,
   MAXIMUM_STOP_VALUES,
   SHUTDOWN_SETTING_LIMITS,
@@ -57,64 +60,71 @@ describe('the four stop values and their limits', () => {
   });
 });
 
+describe('the stop sweep of the runtime marker kinds is counted in the teardown budget', () => {
+  it('adds the start reap bound of every kind swept at stop to the teardown budget', () => {
+    expect(RUNTIME_STOP_SWEPT_MARKER_KINDS).toEqual(['agents']);
+    for (const grace of [0, 1000, 30_000]) expect(runtimeTeardownBudgetMs(grace)).toBe(RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolCloseBoundMs(grace) + RUNTIME_STOP_SWEPT_MARKER_KINDS.length * markerReapClockBoundMs(ABANDON_KILL_GRACE_MS));
+  });
+});
+
 describe('the derived MCP and runtime bounds (K = KILL_CONFIRM_MS = 5000, RUNTIME_ABORT_BUDGET_MS = 8050)', () => {
   it.each([
-    [0, 10_125, 20_125],
-    [1, 10_131, 20_131],
-    [1000, 16_125, 26_125],
-    [30_000, 190_125, 200_125],
+    [0, 10_125, 31_200],
+    [1, 10_131, 31_206],
+    [1000, 16_125, 37_200],
+    [30_000, 190_125, 211_200],
   ])('one pool close at grace %d is 6g + 125 + 2K = %d, and the teardown budget is 10000 plus it = %d', (grace, poolClose, teardown) => {
     expect(mcpPoolCloseBoundMs(grace)).toBe(poolClose);
     expect(runtimeTeardownBudgetMs(grace)).toBe(teardown);
   });
 
-  it('gives 64175 and 69175 at the defaults', () => {
-    expect(runtimeMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(64_175);
-    expect(runtimeStopBudgetMs(DEFAULT_STOP_VALUES)).toBe(69_175);
+  it('gives 75250 and 80250 at the defaults', () => {
+    expect(runtimeMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(75_250);
+    expect(runtimeStopBudgetMs(DEFAULT_STOP_VALUES)).toBe(80_250);
   });
 
-  it('gives 508175 at the maxima', () => {
-    expect(runtimeMaxCloseMs(MAXIMA)).toBe(508_175);
+  it('gives 519250 at the maxima', () => {
+    expect(runtimeMaxCloseMs(MAXIMA)).toBe(519_250);
   });
 
   it('takes the drain and the MCP grace from the values, and neither gateway value', () => {
     const runtime = { drainTimeoutMs: 7, mcpCloseGraceMs: 3 };
-    expect(runtimeMaxCloseMs({ closeGraceMs: 0, managedServerStopGraceMs: 0, ...runtime })).toBe(7 + 8050 + 10_000 + 18 + 10_125);
-    expect(runtimeMaxCloseMs({ closeGraceMs: 300_000, managedServerStopGraceMs: 60_000, ...runtime })).toBe(7 + 8050 + 10_000 + 18 + 10_125);
+    expect(runtimeMaxCloseMs({ closeGraceMs: 0, managedServerStopGraceMs: 0, ...runtime })).toBe(7 + 8050 + 10_000 + 18 + 10_125 + 11_075);
+    expect(runtimeMaxCloseMs({ closeGraceMs: 300_000, managedServerStopGraceMs: 60_000, ...runtime })).toBe(7 + 8050 + 10_000 + 18 + 10_125 + 11_075);
   });
 
-  it('gives 20125 teardown, 28175 runtime close and 33175 runtime stop at drain 0 and grace 0', () => {
-    expect(runtimeTeardownBudgetMs(0)).toBe(20_125);
-    expect(runtimeMaxCloseMs(ZERO_RUNTIME)).toBe(28_175);
-    expect(runtimeStopBudgetMs(ZERO_RUNTIME)).toBe(33_175);
+  it('gives 31200 teardown, 39250 runtime close and 44250 runtime stop at drain 0 and grace 0', () => {
+    expect(runtimeTeardownBudgetMs(0)).toBe(31_200);
+    expect(runtimeMaxCloseMs(ZERO_RUNTIME)).toBe(39_250);
+    expect(runtimeStopBudgetMs(ZERO_RUNTIME)).toBe(44_250);
   });
 });
 
 describe('one formula over the values of a stop', () => {
-  it('gives 32075, 37075, 143325 and 146325 at the defaults', () => {
+  it('gives 32075, 37075, 154400 and 157400 at the defaults', () => {
     expect(gatewayMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(32_075);
     expect(gatewayStopBudgetMs(DEFAULT_STOP_VALUES)).toBe(37_075);
-    expect(supervisorMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(143_325);
-    expect(daemonStopBoundMs(DEFAULT_STOP_VALUES)).toBe(146_325);
+    expect(supervisorMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(154_400);
+    expect(daemonStopBoundMs(DEFAULT_STOP_VALUES)).toBe(157_400);
   });
 
-  it('gives 107325 and 110325 at drain 0 and MCP grace 0 with the default gateway values', () => {
-    expect(supervisorMaxCloseMs(ZERO_RUNTIME)).toBe(107_325);
-    expect(daemonStopBoundMs(ZERO_RUNTIME)).toBe(110_325);
+  it('gives 118400 and 121400 at drain 0 and MCP grace 0 with the default gateway values', () => {
+    expect(supervisorMaxCloseMs(ZERO_RUNTIME)).toBe(118_400);
+    expect(daemonStopBoundMs(ZERO_RUNTIME)).toBe(121_400);
   });
 
-  it('gives 1276325 and 1279325 at the allowed maxima, and the unknown-values stop wait is the latter', () => {
+  it('gives 1287400 and 1290400 at the allowed maxima, and the unknown-values stop wait is the latter', () => {
     expect(gatewayMaxCloseMs(MAXIMA)).toBe(550_075);
-    expect(supervisorMaxCloseMs(MAXIMA)).toBe(1_276_325);
-    expect(daemonStopBoundMs(MAXIMA)).toBe(1_279_325);
-    expect(STOP_WAIT_WHEN_UNKNOWN_MS).toBe(1_279_325);
+    expect(supervisorMaxCloseMs(MAXIMA)).toBe(1_287_400);
+    expect(daemonStopBoundMs(MAXIMA)).toBe(1_290_400);
+    expect(STOP_WAIT_WHEN_UNKNOWN_MS).toBe(1_290_400);
   });
 
-  it('gives 76325 and 79325 at all-zero values', () => {
+  it('gives 87400 and 90400 at all-zero values', () => {
     expect(gatewayMaxCloseMs(ZERO)).toBe(10_075);
     expect(gatewayStopBudgetMs(ZERO)).toBe(15_075);
-    expect(supervisorMaxCloseMs(ZERO)).toBe(76_325);
-    expect(daemonStopBoundMs(ZERO)).toBe(79_325);
+    expect(supervisorMaxCloseMs(ZERO)).toBe(87_400);
+    expect(daemonStopBoundMs(ZERO)).toBe(90_400);
   });
 
   it('bounds the managed-server reap by the bound of the marker reaper it calls: three windows of the grace plus K', () => {
@@ -134,19 +144,19 @@ describe('one formula over the values of a stop', () => {
   });
 
   it.each([
-    [{ closeGraceMs: 1, managedServerStopGraceMs: 0, drainTimeoutMs: 0, mcpCloseGraceMs: 0 }, 76_326],
-    [{ closeGraceMs: 0, managedServerStopGraceMs: 1, drainTimeoutMs: 0, mcpCloseGraceMs: 0 }, 76_332],
-    [{ closeGraceMs: 0, managedServerStopGraceMs: 0, drainTimeoutMs: 1, mcpCloseGraceMs: 0 }, 76_326],
-    [{ closeGraceMs: 0, managedServerStopGraceMs: 0, drainTimeoutMs: 0, mcpCloseGraceMs: 1 }, 76_331],
-    [{ closeGraceMs: 2000, managedServerStopGraceMs: 500, drainTimeoutMs: 30_000, mcpCloseGraceMs: 250 }, 113_325],
-  ])('supervisor close with %o is %d (drain + close grace + 7 x stop grace + 6 x MCP grace + 76325)', (values, expected) => {
+    [{ closeGraceMs: 1, managedServerStopGraceMs: 0, drainTimeoutMs: 0, mcpCloseGraceMs: 0 }, 87_401],
+    [{ closeGraceMs: 0, managedServerStopGraceMs: 1, drainTimeoutMs: 0, mcpCloseGraceMs: 0 }, 87_407],
+    [{ closeGraceMs: 0, managedServerStopGraceMs: 0, drainTimeoutMs: 1, mcpCloseGraceMs: 0 }, 87_401],
+    [{ closeGraceMs: 0, managedServerStopGraceMs: 0, drainTimeoutMs: 0, mcpCloseGraceMs: 1 }, 87_406],
+    [{ closeGraceMs: 2000, managedServerStopGraceMs: 500, drainTimeoutMs: 30_000, mcpCloseGraceMs: 250 }, 124_400],
+  ])('supervisor close with %o is %d (drain + close grace + 7 x stop grace + 6 x MCP grace + 87400)', (values, expected) => {
     expect(supervisorMaxCloseMs(values)).toBe(expected);
   });
 
   it('the daemon stop bound is the supervisor close of the same values plus the hard-exit margin', () => {
     const values = { closeGraceMs: 2000, managedServerStopGraceMs: 500, drainTimeoutMs: 1234, mcpCloseGraceMs: 7 };
     expect(daemonStopBoundMs(values)).toBe(supervisorMaxCloseMs(values) + 3000);
-    expect(daemonStopBoundMs(values)).toBe(1234 + 2000 + 3500 + 42 + 76_325 + 3000);
+    expect(daemonStopBoundMs(values)).toBe(1234 + 2000 + 3500 + 42 + 87_400 + 3000);
   });
 });
 

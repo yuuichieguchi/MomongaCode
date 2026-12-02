@@ -12,8 +12,8 @@ const control = vi.hoisted(() => ({
   reapCalls: 0,
 }));
 
-vi.mock('@momonga/foundation', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@momonga/foundation')>();
+vi.mock('../../foundation/src/platform/marker-record.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../foundation/src/platform/marker-record.ts')>();
   return {
     ...original,
     recordMarkerGroup: async (...args: Parameters<typeof original.recordMarkerGroup>) => {
@@ -22,6 +22,13 @@ vi.mock('@momonga/foundation', async (importOriginal) => {
       }
       return original.recordMarkerGroup(...args);
     },
+  };
+});
+
+vi.mock('../../foundation/src/process-markers.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../foundation/src/process-markers.ts')>();
+  return {
+    ...original,
     reapMarkedProcesses: async (...args: Parameters<typeof original.reapMarkedProcesses>) => {
       control.reapCalls += 1;
       if (control.reapFailure !== undefined) throw control.reapFailure;

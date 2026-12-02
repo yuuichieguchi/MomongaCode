@@ -41,7 +41,6 @@ const PRESENT_BYPASSES: Readonly<Record<string, Counts>> = {
   'packages/gateway/src/probe/endpoint-record.ts': { 'node:fs': 1 },
   'packages/gateway/src/probe/record.ts': { 'node:fs': 4 },
   'packages/mcp/src/connection.ts': { 'Math.random': 1 },
-  'packages/mcp/src/stdio-transport.ts': { 'randomUUID': 1 },
   'packages/mcp/src/timers.ts': { 'setTimeout': 1 },
   'packages/policy/src/glob-expansion.ts': { 'performance.now': 1 },
   'packages/policy/src/host-filesystem.ts': { 'node:child_process': 1, 'setTimeout': 1 },

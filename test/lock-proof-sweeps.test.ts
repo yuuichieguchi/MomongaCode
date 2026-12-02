@@ -65,7 +65,7 @@ const sweepEverything = async (paths: MomongaPaths, kill: (target: number, signa
   const onWarning = (message: string): void => void warnings.push(message);
   await reapToolMarkers({ inspector: testProcessInspector(), event: 'startup', owners: createMarkerOwners(), dir: paths.markers.tools, store: { idempotency: { get: () => undefined }, getRun: () => undefined } as never, killGraceMs: 100, onWarning });
   await reapToolMarkers({ inspector: testProcessInspector(), event: 'sweep', owners: createMarkerOwners(), dir: paths.markers.tools, store: { idempotency: { get: () => undefined }, getRun: () => undefined } as never, killGraceMs: 100, onWarning });
-  for (const dir of [paths.markers.mcp, paths.markers.targets, paths.markers.daemons]) {
+  for (const dir of [paths.markers.mcp, paths.markers.agents, paths.markers.targets, paths.markers.daemons]) {
     await reapMarkerDirectory({ inspector: testProcessInspector(), dir, signal: new AbortController().signal, killGraceMs: 100, label: 'sweep', onWarning, kill: kill as never });
   }
   const timers = { setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms), clearTimeout: (handle: unknown) => clearTimeout(handle as NodeJS.Timeout) };

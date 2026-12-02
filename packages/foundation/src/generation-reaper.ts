@@ -39,9 +39,9 @@ export const GENERATION_REAPER_STEPS: readonly GenerationReaperStep[] = ['claim-
 
 export const GENERATION_REAPER_OCCASION: RetryKind = 'sweep';
 
-export const GENERATION_MARKER_REAP_ORDER: readonly MarkerKind[] = ['daemons', 'mcp', 'tools', 'targets'];
+export const GENERATION_MARKER_REAP_ORDER: readonly MarkerKind[] = ['daemons', 'mcp', 'agents', 'tools', 'targets'];
 
-export const GENERATION_MARKER_LABELS: Readonly<Record<MarkerKind, string>> = { daemons: 'daemon', mcp: 'mcp', tools: 'tool', targets: 'managed server' };
+export const GENERATION_MARKER_LABELS: Readonly<Record<MarkerKind, string>> = { daemons: 'daemon', mcp: 'mcp', agents: 'acp agent', tools: 'tool', targets: 'managed server' };
 
 export type GenerationReaperFiles = Pick<FileSystem, 'readdir'> & {
   markerFiles(directory: string): Promise<string[]>;

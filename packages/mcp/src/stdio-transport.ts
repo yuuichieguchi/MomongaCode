@@ -1,11 +1,10 @@
 import type { ChildProcessByStdio } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Readable, Stream, Writable } from 'node:stream';
 import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/client/stdio';
 import type { McpStdioServerConfig } from '@momonga/config';
-import { Deadline, SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, claimRetry, groupTerminationBoundMs, hostProcessGroupPort, launchGroupLeader, operationSignal, reapMarkedProcesses, recordMarkerGroup, systemTiming, terminateGroup, type GroupLaunch, type GroupLaunchHost, type ProcessGroupPort, type RetryKind, type TerminateOutcome, type Timing } from '@momonga/foundation';
+import { SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming, type GroupLaunchHost, type MarkedGroupLaunch, type MarkedGroupTerminate, type ProcessGroupPort, type Timing } from '@momonga/foundation';
 import type { ChildProtection, FileSystem, ProcessInspector } from '@momonga/foundation';
 
 export type StdioLaunch = { protection: ChildProtection; commandOf(argv: readonly string[]): { file: string; args: string[] } };
@@ -13,7 +12,7 @@ export type StdioLaunch = { protection: ChildProtection; commandOf(argv: readonl
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 const STDERR_TAIL_BYTES = 64 * 1024;
 const NEWLINE = 0x0a;
-const CLOSE_REAP_OCCASION: RetryKind = 'shutdown';
+const MCP_GROUP_NAMES = { marker: 'MCP marker', group: 'MCP server group' };
 
 export type CloseGrace = number | (() => number);
 
@@ -30,7 +29,7 @@ export interface StdioTransportOptions extends GroupLaunchHost {
   launch: StdioLaunch;
   closeGraceMs?: CloseGrace;
   markers?: McpMarkerOptions;
-  terminate?: (pgid: number, options: { graceMs: number; signal?: AbortSignal; timing?: Timing }) => Promise<TerminateOutcome>;
+  terminate?: MarkedGroupTerminate;
   timing?: Timing;
 }
 
@@ -51,9 +50,6 @@ export interface StdioTransport extends Transport {
 }
 
 type ServerProcess = ChildProcessByStdio<Writable, Readable, Readable>;
-
-const MARKER_SLOT = 3;
-const MARKER_FILE_MODE = 0o600;
 
 export function inheritedEnvOf(baseEnv: Readonly<Record<string, string>>): Record<string, string> {
   const env: Record<string, string> = {};
@@ -145,32 +141,13 @@ class StdioTransportImpl implements StdioTransport {
     const { config, projectDir, baseEnv } = this.options;
     const cwd = path.resolve(projectDir, config.cwd ?? '.');
     const env = composeEnv(baseEnv, config.env);
-    const markerPath = this.options.markers === undefined ? undefined : path.join(this.options.markers.dir, randomUUID());
-    let launched: GroupLaunch;
-    try {
-      launched = await this.spawnServer(config, cwd, env, markerPath);
-    } catch (error) {
-      if (markerPath !== undefined) await this.options.files.rm(markerPath);
-      throw error;
-    }
-    const child = launched.child as ServerProcess;
+    const launch = await this.spawnServer(config, cwd, env);
+    const child = launch.launched.child as ServerProcess;
     this.child = child;
-    this.group = launched.pgid;
-    this.markerPath = markerPath;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        child.once('error', reject);
-        child.once('spawn', () => {
-          child.off('error', reject);
-          resolve();
-        });
-      });
-    } catch (error) {
-      this.markerPath = undefined;
-      if (markerPath !== undefined) await this.options.files.rm(markerPath);
-      throw error;
-    }
-    if (markerPath !== undefined && launched.pgid !== undefined) await recordMarkerGroup(markerPath, launched.pgid, { names: this.groupPort.names });
+    this.group = launch.pgid;
+    this.markerPath = launch.marker;
+    await recordLaunchedGroup(launch, this.groupPort);
+    const { launched } = launch;
     this.exited = new Promise<void>((resolve) => {
       const ended = (exit: StdioTransportExit): void => {
         this.exit = exit;
@@ -191,14 +168,22 @@ class StdioTransportImpl implements StdioTransport {
     child.stderr.on('data', (chunk: Buffer) => this.onStderr(chunk));
   }
 
-  private async spawnServer(config: McpStdioServerConfig, cwd: string, env: Record<string, string>, markerPath: string | undefined): Promise<GroupLaunch> {
+  private async spawnServer(config: McpStdioServerConfig, cwd: string, env: Record<string, string>): Promise<MarkedGroupLaunch> {
     const resolved = await resolveCommand(this.options.files, config.command, cwd, env['PATH'] ?? '');
     const { protection } = this.options.launch;
     const { file, args } = this.options.launch.commandOf([resolved, ...(config.args ?? [])]);
-    const host = { port: this.groupPort, ...(this.options.spawnProcess === undefined ? {} : { spawnProcess: this.options.spawnProcess }) };
-    if (markerPath === undefined) return launchGroupLeader({ file, args, cwd, env, stdio: ['pipe', 'pipe', 'pipe'], protection, ...host });
-    await (await this.options.files.open(markerPath, 'wx', MARKER_FILE_MODE)).close();
-    return launchGroupLeader({ file, args, cwd, env, stdio: ['pipe', 'pipe', 'pipe'], protection, marker: { slot: MARKER_SLOT, file: markerPath }, ...host });
+    return launchMarkedGroup({
+      file,
+      args,
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      protection,
+      port: this.groupPort,
+      markerDir: this.options.markers?.dir,
+      files: this.options.files,
+      ...(this.options.spawnProcess === undefined ? {} : { spawnProcess: this.options.spawnProcess }),
+    });
   }
 
   send(message: JSONRPCMessage): Promise<void> {
@@ -227,7 +212,7 @@ class StdioTransportImpl implements StdioTransport {
 
   private async drainThenClose(): Promise<void> {
     if (this.closing !== undefined) return;
-    await this.raceTimeout(this.stdoutEnded, closeGraceOf(this.options.closeGraceMs));
+    await settledWithin(this.stdoutEnded, closeGraceOf(this.options.closeGraceMs), this.timing);
     this.closeReportingErrors();
   }
 
@@ -241,48 +226,19 @@ class StdioTransportImpl implements StdioTransport {
       const group = this.group;
       if (child !== undefined && group !== undefined) {
         child.stdin.end();
-        await this.raceTimeout(this.exited, graceMs);
-        const stopBound = Deadline.after(groupTerminationBoundMs(graceMs), this.timing);
-        let terminateFailure: { error: unknown } | undefined;
-        try {
-          const outcome = await (this.options.terminate ?? ((pgid, options) => terminateGroup(pgid, { ...options, port: this.groupPort })))(group, { graceMs, signal: stopBound.signal, timing: this.timing });
-          if (outcome !== 'unconfirmed') await this.exited;
-        } catch (error) {
-          terminateFailure = { error };
-        } finally {
-          stopBound.dispose();
-        }
-        await this.raceTimeout(this.stdoutEnded, graceMs);
-        let sweepFailure: { error: unknown } | undefined;
-        if (this.markerPath !== undefined && this.options.markers !== undefined) {
-          const sweep = operationSignal(undefined);
-          try {
-            const claim = await claimRetry(this.markerPath, CLOSE_REAP_OCCASION, { signal: sweep.signal });
-            if (claim === 'failed') throw new Error(`the ${CLOSE_REAP_OCCASION} retry of the MCP marker ${this.markerPath} could not be recorded, so its processes were not reaped`);
-            if (claim === 'claimed') {
-              await reapMarkedProcesses({
-                marker: this.markerPath,
-                pgid: group,
-                killGraceMs: graceMs,
-                label: 'mcp',
-                groupPort: this.groupPort,
-                inspector: this.options.markers.inspector,
-                onWarning: this.options.markers.onWarning,
-                timing: this.timing,
-                signal: sweep.signal,
-              });
-            }
-          } catch (error) {
-            sweepFailure = { error };
-          } finally {
-            sweep.end();
-          }
-        }
-        if (terminateFailure !== undefined && sweepFailure !== undefined) {
-          throw new AggregateError([terminateFailure.error, sweepFailure.error], 'terminating the MCP server group and sweeping its marker both failed');
-        }
-        if (terminateFailure !== undefined) throw terminateFailure.error;
-        if (sweepFailure !== undefined) throw sweepFailure.error;
+        const { markerPath } = this;
+        const { markers, terminate } = this.options;
+        await stopMarkedGroup({
+          group,
+          exited: this.exited,
+          graceMs,
+          port: this.groupPort,
+          timing: this.timing,
+          names: MCP_GROUP_NAMES,
+          sweep: markerPath === undefined || markers === undefined ? undefined : { marker: markerPath, label: 'mcp', inspector: markers.inspector, onWarning: markers.onWarning },
+          settle: () => settledWithin(this.stdoutEnded, graceMs, this.timing),
+          ...(terminate === undefined ? {} : { terminate }),
+        });
       }
     } finally {
       const child = this.child;
@@ -297,18 +253,6 @@ class StdioTransportImpl implements StdioTransport {
       this.pendingBytes = 0;
       this.closed = true;
       this.onclose?.();
-    }
-  }
-
-  private async raceTimeout(promise: Promise<void>, graceMs: number): Promise<void> {
-    let timer: unknown;
-    const timeout = new Promise<void>((resolve) => {
-      timer = this.timing.setTimeout(resolve, graceMs);
-    });
-    try {
-      await Promise.race([promise, timeout]);
-    } finally {
-      this.timing.clearTimeout(timer);
     }
   }
 

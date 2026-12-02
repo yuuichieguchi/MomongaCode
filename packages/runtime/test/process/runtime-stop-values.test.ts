@@ -54,7 +54,7 @@ vi.mock('../../src/process/mcp-admin.ts', async (importOriginal) => {
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 const CLEAN = { clean: true, abandoned: [], stragglers: [] };
 const VALUES: StopValues = { ...DEFAULT_STOP_VALUES, closeGraceMs: 300_000, managedServerStopGraceMs: 60_000, drainTimeoutMs: 4321, mcpCloseGraceMs: 50 };
-const DERIVED_TEARDOWN_MS = 10_000 + 6 * 50 + 10_125;
+const DERIVED_TEARDOWN_MS = 10_000 + 6 * 50 + 10_125 + 3 * (2000 + 25) + 5000;
 
 beforeEach(() => {
   control.closeAllGraces = [];

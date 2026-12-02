@@ -227,6 +227,7 @@ describe('T-L2-4 (14.5, 15.8, 18.9a, 20.64): the steps for a dead generation, in
       `release ${s.paths.generationLock}`,
       `reap daemons ${markers.daemons}`,
       `reap mcp ${markers.mcp}`,
+      `reap agents ${markers.agents}`,
       `reap tools ${markers.tools}`,
       `reap targets ${markers.targets}`,
       `claim ${layout.locks.runtime}`,
@@ -838,7 +839,7 @@ describe('T-L2-17 (14.7): no interleaving removes something live', () => {
 });
 
 describe('20.61: only a marker kind of momonga-paths.ts is ever handed to the marker reap', () => {
-  it('asks for each of the four kinds of the dead generation once, daemons first', async () => {
+  it('asks for each of the five kinds of the dead generation once, daemons first', async () => {
     const s = setup();
     s.prepare(4);
     const asked: Array<{ generation: number; kind: MarkerKind; directory: string }> = [];
@@ -849,6 +850,6 @@ describe('20.61: only a marker kind of momonga-paths.ts is ever handed to the ma
       },
     });
     const markers = generationMarkerDirectories(s.paths, 4);
-    expect(asked).toEqual((['daemons', 'mcp', 'tools', 'targets'] as const).map((kind) => ({ generation: 4, kind, directory: markers[kind] })));
+    expect(asked).toEqual((['daemons', 'mcp', 'agents', 'tools', 'targets'] as const).map((kind) => ({ generation: 4, kind, directory: markers[kind] })));
   });
 });

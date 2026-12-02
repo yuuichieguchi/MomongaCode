@@ -36,6 +36,7 @@ describe('the scoped paths of a generation (17.6, 20.4)', () => {
       root: '/home/user/.momonga/run/markers/g3',
       tools: '/home/user/.momonga/run/markers/g3/tools',
       mcp: '/home/user/.momonga/run/markers/g3/mcp',
+      agents: '/home/user/.momonga/run/markers/g3/agents',
       targets: '/home/user/.momonga/run/markers/g3/targets',
       daemons: '/home/user/.momonga/run/markers/g3/daemons',
     });

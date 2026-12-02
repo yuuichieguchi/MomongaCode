@@ -32,7 +32,7 @@ export interface MomongaPaths {
   callLocks: string;
   grepArguments: string;
   lockProof: string;
-  markers: { root: string; tools: string; mcp: string; targets: string; daemons: string };
+  markers: { root: string } & Record<MarkerKind, string>;
   state: string;
   databases: { runtime: string; gateway: string };
   traces: { dir: string; gateway: string; runtime: string };
@@ -105,9 +105,17 @@ export const STARTING_LOCK_FILE = 'starting.lock';
 
 export const GENERATION_JOBS_DIRECTORY = 'jobs';
 
-export const MARKER_KINDS = ['tools', 'mcp', 'targets', 'daemons'] as const;
+export const MARKER_KINDS = ['tools', 'mcp', 'agents', 'targets', 'daemons'] as const;
 
 export type MarkerKind = (typeof MARKER_KINDS)[number];
+
+const markerDirectoriesUnder = (root: string, join: (...parts: string[]) => string): Record<MarkerKind, string> => ({
+  tools: join(root, 'tools'),
+  mcp: join(root, 'mcp'),
+  agents: join(root, 'agents'),
+  targets: join(root, 'targets'),
+  daemons: join(root, 'daemons'),
+});
 
 const GENERATION_DIRECTORY_NAME = /^g[1-9][0-9]*$/;
 
@@ -181,13 +189,7 @@ export const homeLayout = (home: string, platform: NodeJS.Platform = process.pla
     callLocks: join(run, 'call-locks'),
     grepArguments: join(run, 'grep-arguments'),
     lockProof: join(run, 'lock-proof'),
-    markers: {
-      root: markers,
-      tools: join(markers, 'tools'),
-      mcp: join(markers, 'mcp'),
-      targets: join(markers, 'targets'),
-      daemons: join(markers, 'daemons'),
-    },
+    markers: { root: markers, ...markerDirectoriesUnder(markers, join) },
     state,
     databases: { runtime: join(state, 'runtime.db'), gateway: join(state, 'gateway.db') },
     traces: { dir: traces, gateway: join(traces, 'gateway.db'), runtime: join(traces, 'runtime.db') },
@@ -419,8 +421,7 @@ export const refuseUnfitGenerationSocketsBeforeCreation = async (paths: MomongaP
 };
 
 export const generationMarkerDirectories = (paths: MomongaPaths, generation: number): Record<MarkerKind, string> => {
-  const root = path.join(paths.markers.root, generationDirectoryName(generation));
-  return { tools: path.join(root, 'tools'), mcp: path.join(root, 'mcp'), targets: path.join(root, 'targets'), daemons: path.join(root, 'daemons') };
+  return markerDirectoriesUnder(path.join(paths.markers.root, generationDirectoryName(generation)), path.join);
 };
 
 export const scopeToGeneration = (paths: MomongaPaths, generation: number): MomongaPaths => {

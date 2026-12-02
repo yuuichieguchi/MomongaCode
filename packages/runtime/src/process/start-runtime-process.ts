@@ -35,6 +35,10 @@ import {
   SWEEP_INTERVAL_MS,
   ProcessLockHeldError,
   markerReapClockBoundMs,
+  GENERATION_MARKER_LABELS,
+  RUNTIME_STOP_SWEPT_MARKER_KINDS,
+  takeExternalCliEnv,
+  hostUsername,
   reapMarkerDirectory,
   hostPaths,
   startDeadlineSignal,
@@ -44,7 +48,7 @@ import {
   systemRandom,
   runtimeTeardownBudgetMs,
 } from '@momonga/foundation';
-import type { Clock, BoundedCommandRunner, CredentialSecretStore, FileSystem, GenerationRole, HelperSelf, JsonLogger, MomongaPaths, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
+import type { Clock, BoundedCommandRunner, CredentialSecretStore, FileSystem, GenerationRole, HelperSelf, JsonLogger, MarkerKind, MomongaPaths, RetryKind, OutboundNetwork, ProcessLock, ReadyFields, RolePort, StopValues, TextStream, LayoutLocks } from '@momonga/foundation';
 import { createTelemetry, exportersFor, openTraceStore, pageRunBodies } from '@momonga/observability';
 import type { Telemetry, TraceStore } from '@momonga/observability';
 import { createPlaceholderJournal, createUnsandboxed, recoverPlaceholders } from '@momonga/sandbox';
@@ -150,6 +154,10 @@ import { createToolRuntime, observerStoreRoot } from './tool-runtime.ts';
 const USER_COMMANDS_STRAGGLER = 'user-commands';
 const SUGGESTIONS_STRAGGLER = 'suggestions';
 import type { ToolRuntime, ToolRuntimeOptions } from './tool-runtime.ts';
+
+const RUNTIME_CHILD_MARKER_KINDS = ['mcp', 'agents'] as const satisfies readonly MarkerKind[];
+
+type RuntimeChildMarkerKind = (typeof RUNTIME_CHILD_MARKER_KINDS)[number];
 
 export type StartRuntimeProcessOptions = {
   home: string;
@@ -418,6 +426,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
   const inspector = layoutProcessInspector(lockCapability);
 
   try {
+    const agentProgramEnv = takeExternalCliEnv(process.env, hostUsername);
     const sharedPaths = momongaPaths(canonicalHome, platform, process.env);
     const paths = await step('dirs', async () => {
       await requireGenerationDirs(sharedPaths, options.generation);
@@ -523,16 +532,19 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       (await sandboxes.admit(startDeadlineSignal(signal))).release();
     });
 
-    await step('mcp-markers', async () => {
+    const reapChildMarkers = async (kind: RuntimeChildMarkerKind, occasion: RetryKind, boundMs: number, given: AbortSignal | undefined): Promise<void> => {
       const reapStop = new AbortController();
-      const bound = timers.setTimeout(() => reapStop.abort(), markerReapClockBoundMs(ABANDON_KILL_GRACE_MS));
-      const reapSignal = signal === undefined ? reapStop.signal : AbortSignal.any([signal, reapStop.signal]);
+      const bound = timers.setTimeout(() => reapStop.abort(), boundMs);
+      const reapSignal = given === undefined ? reapStop.signal : AbortSignal.any([given, reapStop.signal]);
       try {
-        await reapMarkerDirectory({ dir: paths.markers.mcp, killGraceMs: ABANDON_KILL_GRACE_MS, label: 'mcp', onWarning, timing: reapTiming, signal: reapSignal, inspector, occasion: 'startup' });
+        await reapMarkerDirectory({ dir: paths.markers[kind], killGraceMs: ABANDON_KILL_GRACE_MS, label: GENERATION_MARKER_LABELS[kind], onWarning, timing: reapTiming, signal: reapSignal, inspector, occasion });
       } finally {
         timers.clearTimeout(bound);
       }
-    });
+    };
+    for (const kind of RUNTIME_CHILD_MARKER_KINDS) {
+      await step(`${kind}-markers`, () => reapChildMarkers(kind, 'startup', markerReapClockBoundMs(ABANDON_KILL_GRACE_MS), signal));
+    }
 
     const credentialSecretStore =
       options.credentialSecretStore ??
@@ -760,6 +772,9 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       },
     });
     cleanups.push({ name: 'background-jobs', run: () => toolRuntime.jobs.stopAll() });
+    for (const kind of [...RUNTIME_STOP_SWEPT_MARKER_KINDS].reverse()) {
+      cleanups.push({ name: `${kind}-markers`, run: () => reapChildMarkers(kind, 'shutdown', markerReapClockBoundMs(ABANDON_KILL_GRACE_MS), undefined) });
+    }
     cleanups.push({
       name: 'mcp-pools',
       run: async () => {

@@ -683,6 +683,7 @@ describe('the generation directories and the role source (20.2, 20.4, 20.7)', ()
       root: path.join(paths.markers.root, 'g7'),
       tools: path.join(paths.markers.root, 'g7', 'tools'),
       mcp: path.join(paths.markers.root, 'g7', 'mcp'),
+      agents: path.join(paths.markers.root, 'g7', 'agents'),
       targets: path.join(paths.markers.root, 'g7', 'targets'),
       daemons: path.join(paths.markers.root, 'g7', 'daemons'),
     });

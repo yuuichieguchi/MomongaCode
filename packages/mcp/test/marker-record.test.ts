@@ -9,12 +9,13 @@ vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
 const control = vi.hoisted(() => ({ recordsAtReap: [] as AttemptRecord[] }));
 
-vi.mock('@momonga/foundation', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@momonga/foundation')>();
+vi.mock('../../foundation/src/process-markers.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../foundation/src/process-markers.ts')>();
+  const records = await vi.importActual<typeof import('../../foundation/src/platform/marker-record.ts')>('../../foundation/src/platform/marker-record.ts');
   return {
     ...original,
     reapMarkedProcesses: async (...args: Parameters<typeof original.reapMarkedProcesses>) => {
-      control.recordsAtReap.push(await original.readAttemptRecord(args[0].marker));
+      control.recordsAtReap.push(await records.readAttemptRecord(args[0].marker));
       return original.reapMarkedProcesses(...args);
     },
   };

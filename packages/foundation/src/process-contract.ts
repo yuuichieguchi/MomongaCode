@@ -1,6 +1,7 @@
 import type { Clock } from './clock.ts';
 import { POLL_INTERVAL_MS } from './wait-until.ts';
 import { parseOutsideJson } from './json-depth.ts';
+import type { MarkerKind } from './momonga-paths.ts';
 
 export const EXIT_CODES = {
   ok: { code: 0, meaning: 'success' },
@@ -162,7 +163,11 @@ export const mcpPoolCloseBoundMs = (mcpCloseGraceMs: number): number =>
 
 export const mcpPoolsStepBoundMs = (mcpCloseGraceMs: number): number => mcpPoolCloseBoundMs(mcpCloseGraceMs);
 
-export const runtimeTeardownBudgetMs = (mcpCloseGraceMs: number): number => RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolsStepBoundMs(mcpCloseGraceMs);
+export const RUNTIME_STOP_SWEPT_MARKER_KINDS = ['agents'] as const satisfies readonly MarkerKind[];
+
+export const runtimeMarkerSweepsBoundMs = (): number => RUNTIME_STOP_SWEPT_MARKER_KINDS.length * markerReapClockBoundMs(ABANDON_KILL_GRACE_MS);
+
+export const runtimeTeardownBudgetMs = (mcpCloseGraceMs: number): number => RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolsStepBoundMs(mcpCloseGraceMs) + runtimeMarkerSweepsBoundMs();
 
 export const runtimeMaxCloseMs = (values: StopValues): number => values.drainTimeoutMs + RUNTIME_ABORT_BUDGET_MS + runtimeTeardownBudgetMs(values.mcpCloseGraceMs);
 

@@ -409,7 +409,7 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
     });
     if (role === 'gateway') reportSkippedNames(skippedNames);
     const spawnCapability = role === 'gateway' ? randomBytes(CAPABILITY_BYTES).toString('hex') : undefined;
-    const externalCliPath = role === 'gateway' && typeof options.env['PATH'] === 'string' && options.env['PATH'] !== '' ? options.env['PATH'] : undefined;
+    const externalCliPath = typeof options.env['PATH'] === 'string' && options.env['PATH'] !== '' ? options.env['PATH'] : undefined;
     const marker = openDaemonMarker(options.paths.markers.daemons, role, options.markerPorts?.files);
     try {
       const handle = await options.spawn(resolved.command, resolved.args, {

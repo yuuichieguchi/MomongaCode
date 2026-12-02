@@ -31,6 +31,7 @@ type GenericMarkerKind = Exclude<MarkerKind, 'daemons'>;
 
 const GENERIC_KILL_GRACE_MS: Readonly<Record<GenericMarkerKind, (options: ReaperPassOptions) => number>> = {
   mcp: () => ABANDON_KILL_GRACE_MS,
+  agents: () => ABANDON_KILL_GRACE_MS,
   tools: () => ABANDON_KILL_GRACE_MS,
   targets: (options) => options.managedServerStopGraceMs(),
 };

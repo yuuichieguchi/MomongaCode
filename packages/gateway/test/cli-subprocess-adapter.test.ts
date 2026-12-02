@@ -2,14 +2,13 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { planProfileOf } from '@momonga/config';
-import { CREDENTIAL_CAPABILITY_ENV, EXTERNAL_CLI_PATH_ENV } from '@momonga/foundation';
+import { CREDENTIAL_CAPABILITY_ENV, EXTERNAL_CLI_PATH_ENV, externalCliEnv, hostUsername } from '@momonga/foundation';
 import { TEST_FENCE, createFakeClock, createFakeTimers } from '@momonga/testkit';
 import type { AdapterContext, AdapterRequest, StreamEvent } from '@momonga/protocol';
 import { buildCliArgs, classifyCliError, createCliSubprocessAdapter } from '../src/adapters/cli-subprocess/adapter.ts';
 import type { CliChildProcess } from '../src/adapters/cli-subprocess/adapter.ts';
 import { parseExternalCliStatus } from '../src/adapters/cli-subprocess/status.ts';
 import { createRequestValidator } from '../src/core/validation.ts';
-import { externalCliEnv } from '../src/process-ports.ts';
 
 const CLAUDE_PROFILE = planProfileOf('claude-code');
 const CLAUDE_CLI = CLAUDE_PROFILE.externalCli!;
@@ -228,7 +227,7 @@ describe('CLI subprocess adapter', () => {
       [EXTERNAL_CLI_PATH_ENV]: '/Users/alice/.local/bin:/opt/homebrew/bin:/usr/bin:/bin',
       [CREDENTIAL_CAPABILITY_ENV]: 'secret-cap',
       ANTHROPIC_API_KEY: 'sk-ant-should-not-leak',
-    });
+    }, hostUsername);
     expect(built['PATH']).toBe('/Users/alice/.local/bin:/opt/homebrew/bin:/usr/bin:/bin');
     expect(built['HOME']).toBe('/Users/alice');
     expect(built['HTTPS_PROXY']).toBe('http://proxy:3128');
@@ -243,7 +242,7 @@ describe('CLI subprocess adapter', () => {
       HOME: '/home/alice',
       USER: 'alice',
       DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
-    });
+    }, hostUsername);
     expect(withDbus['USER']).toBe('alice');
     expect(withDbus['LOGNAME']).toBe('alice');
     expect(withDbus['DBUS_SESSION_BUS_ADDRESS']).toBe('unix:path=/run/user/1000/bus');

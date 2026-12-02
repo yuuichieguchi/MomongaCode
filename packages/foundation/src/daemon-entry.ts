@@ -22,6 +22,15 @@ import { hostPaths } from './path-compare.ts';
 import type { PathResolver } from './path-compare.ts';
 import { unresolvableReasonOf } from './path-resolution.ts';
 
+export const hostUsername = (): string | undefined => {
+  try {
+    const name = os.userInfo().username;
+    return name === '' ? undefined : name;
+  } catch {
+    return undefined;
+  }
+};
+
 export type EntrySignal = 'SIGTERM' | 'SIGINT';
 
 export type LogTarget = 'file' | 'stderr' | 'both';

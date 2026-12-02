@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import util from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { FIRST_GENERATION, MomongaDirectoryError, SocketPathUnsupportedError, ensureMomongaDirs, generationLayout, listenUnix, momongaPaths, refuseUnfitGenerationSocketsBeforeCreation, rotatedLogPath, setSocketBind } from '@momonga/foundation';
+import { FIRST_GENERATION, MARKER_KINDS, MomongaDirectoryError, generationMarkerDirectories, SocketPathUnsupportedError, ensureMomongaDirs, generationLayout, listenUnix, momongaPaths, refuseUnfitGenerationSocketsBeforeCreation, rotatedLogPath, setSocketBind } from '@momonga/foundation';
 import { realProcessTestSignal, testKernelLock, createTempDir } from '@momonga/testkit';
 
 const UNIX_ENDPOINTS = { form: 'unix' } as const;
@@ -32,6 +32,7 @@ const expectedLayout = (home: string, cacheBase: string, keychains: string = pat
       root: path.join(run, 'markers'),
       tools: path.join(run, 'markers', 'tools'),
       mcp: path.join(run, 'markers', 'mcp'),
+      agents: path.join(run, 'markers', 'agents'),
       targets: path.join(run, 'markers', 'targets'),
       daemons: path.join(run, 'markers', 'daemons'),
     },
@@ -216,5 +217,13 @@ describe('rotatedLogPath', () => {
     });
     expect(generationLayout(HOME, FIRST_GENERATION, 'darwin').locks.supervisor).toBe('/Users/alice/.momonga/run/g1/supervisor.lock');
     expect(paths.markers.daemons).toBe('/Users/alice/.momonga/run/markers/daemons');
+  });
+
+  it('has a marker directory of kind agents beside the other kinds, in the shared tree and in every generation', () => {
+    const paths = momongaPaths(HOME, 'darwin', {});
+    expect(MARKER_KINDS).toContain('agents');
+    expect(paths.markers.agents).toBe('/Users/alice/.momonga/run/markers/agents');
+    expect(generationMarkerDirectories(paths, 3).agents).toBe('/Users/alice/.momonga/run/markers/g3/agents');
+    expect(Object.keys(generationMarkerDirectories(paths, 3)).sort()).toEqual([...MARKER_KINDS].sort());
   });
 });

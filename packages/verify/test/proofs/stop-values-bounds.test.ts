@@ -28,7 +28,9 @@ const DRAIN_MAX_MS = 300_000;
 const MCP_CLOSE_GRACE_MAX_MS = 30_000;
 const CANCEL_UPSTREAM_SETTLE_MS = 1_000;
 const TEARDOWN_OTHER_STEPS_MIN_MS = 9_000;
-const SUPERVISOR_FIXED_MS = 76_325;
+const SUPERVISOR_FIXED_MS = 87_400;
+const AGENTS_SWEEP_KINDS = 1;
+const ABANDON_KILL_GRACE_MS = 2_000;
 
 const constant = (arith: ProofArith, value: number): ProofInt => arith.ctx.Int.val(BigInt(value));
 
@@ -61,7 +63,9 @@ const mcpPoolCloseOf = (arith: ProofArith, mcpGrace: ProofInt): ProofInt =>
 
 const mcpPoolsStepOf = (arith: ProofArith, mcpGrace: ProofInt): ProofInt => mcpPoolCloseOf(arith, mcpGrace);
 
-const teardownOf = (arith: ProofArith, mcpGrace: ProofInt): ProofInt => constant(arith, RUNTIME_TEARDOWN_MS).add(mcpPoolsStepOf(arith, mcpGrace));
+const agentsSweepOf = (arith: ProofArith): ProofInt => constant(arith, AGENTS_SWEEP_KINDS).mul(markerReapOf(arith, constant(arith, ABANDON_KILL_GRACE_MS)));
+
+const teardownOf = (arith: ProofArith, mcpGrace: ProofInt): ProofInt => constant(arith, RUNTIME_TEARDOWN_MS).add(mcpPoolsStepOf(arith, mcpGrace)).add(agentsSweepOf(arith));
 
 const runtimeMaxOf = (arith: ProofArith, v: Values): ProofInt => v.drain.add(constant(arith, RUNTIME_ABORT_MS)).add(teardownOf(arith, v.mcpGrace));
 
@@ -108,8 +112,8 @@ describe('stop values: the derived bounds of the runtime and of the supervisor (
   it('MS1 proves the teardown budget and the runtime close are the closed forms of the formulas, for every drain and MCP grace in range', async () => {
     const arith = proofArith(z3.engine().api, 'MS1');
     const v = valuesOf(arith, 'v');
-    expect(await prove(arith, teardownOf(arith, v.mcpGrace).eq(v.mcpGrace.mul(constant(arith, 6)).add(constant(arith, RUNTIME_TEARDOWN_MS + 10_125))))).toEqual({ status: 'proved' });
-    expect(await prove(arith, runtimeMaxOf(arith, v).eq(v.drain.add(v.mcpGrace.mul(constant(arith, 6))).add(constant(arith, 28_175))))).toEqual({ status: 'proved' });
+    expect(await prove(arith, teardownOf(arith, v.mcpGrace).eq(v.mcpGrace.mul(constant(arith, 6)).add(constant(arith, RUNTIME_TEARDOWN_MS + 10_125 + 11_075))))).toEqual({ status: 'proved' });
+    expect(await prove(arith, runtimeMaxOf(arith, v).eq(v.drain.add(v.mcpGrace.mul(constant(arith, 6))).add(constant(arith, 39_250))))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
   it('MS2 refutes that today\'s fixed 10 000 ms teardown budget contains the mcp-pools step for every MCP grace in range (a counter-model exists; at grace 0 the step is 10 125 ms and at grace 30 000 it is 190 125 ms)', async () => {
@@ -137,7 +141,7 @@ describe('stop values: the derived bounds of the runtime and of the supervisor (
     expect(await prove(arith, ctx.And(daemonStopOf(arith, v).ge(supervisorCloseOf(arith, v)), supervisorCloseOf(arith, v).ge(runtimeStopOf(arith, v)), supervisorCloseOf(arith, v).ge(gatewayStopOf(arith, v))))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
-  it('MS4 proves every bound is monotone in every value, and the daemon stop bound is finite at the maxima (1 279 245 ms)', async () => {
+  it('MS4 proves every bound is monotone in every value, and the daemon stop bound is finite at the maxima (1 290 400 ms)', async () => {
     const arith = proofArith(z3.engine().api, 'MS4');
     const v = valuesOf(arith, 'v');
     const w = valuesOf(arith, 'w');
@@ -145,25 +149,27 @@ describe('stop values: the derived bounds of the runtime and of the supervisor (
     const bigger = { drain: w.drain, closeGrace: w.closeGrace, stopGrace: w.stopGrace, mcpGrace: w.mcpGrace };
     expect(await prove(arith, ctx.Implies(ctx.And(v.drain.le(w.drain), v.closeGrace.le(w.closeGrace), v.stopGrace.le(w.stopGrace), v.mcpGrace.le(w.mcpGrace)), daemonStopOf(arith, v).le(daemonStopOf(arith, bigger))))).toEqual({ status: 'proved' });
     const top = pinned(arith, { drain: DRAIN_MAX_MS, closeGrace: CLOSE_GRACE_MAX_MS, stopGrace: STOP_GRACE_MAX_MS, mcpGrace: MCP_CLOSE_GRACE_MAX_MS });
-    expect(await prove(arith, daemonStopOf(arith, top).eq(constant(arith, 1_279_325)))).toEqual({ status: 'proved' });
+    expect(await prove(arith, daemonStopOf(arith, top).eq(constant(arith, 1_290_400)))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
-  it('MS5 proves the zero values give the stated numbers: runtime maximum 28 095 and supervisor close 107 245 with the default gateway values', async () => {
+  it('MS5 proves the zero values give the stated numbers: runtime maximum 39 250 and supervisor close 118 400 with the default gateway values', async () => {
     const arith = proofArith(z3.engine().api, 'MS5');
     const zero = pinned(arith, { drain: 0, closeGrace: 0, stopGrace: 0, mcpGrace: 0 });
-    expect(await prove(arith, runtimeMaxOf(arith, zero).eq(constant(arith, 28_175)))).toEqual({ status: 'proved' });
+    expect(await prove(arith, runtimeMaxOf(arith, zero).eq(constant(arith, 39_250)))).toEqual({ status: 'proved' });
     const withDefaults = { ...zero, closeGrace: constant(arith, 10_000), stopGrace: constant(arith, 3_000) };
-    expect(await prove(arith, supervisorCloseOf(arith, withDefaults).eq(constant(arith, 107_325)))).toEqual({ status: 'proved' });
+    expect(await prove(arith, supervisorCloseOf(arith, withDefaults).eq(constant(arith, 118_400)))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
-  it('MS6 proves the teardown order: the derived budget leaves mcp-pools at least its share after cancel-upstream, and the other steps at least 9 000 ms after it, for every MCP grace in range', async () => {
+  it('MS6 proves the teardown order: the derived budget leaves mcp-pools at least its share after cancel-upstream, the agents-markers sweep at least its share after mcp-pools, and the other steps at least 9 000 ms after both, for every MCP grace in range', async () => {
     const arith = proofArith(z3.engine().api, 'MS6');
     const v = valuesOf(arith, 'v');
     const budget = teardownOf(arith, v.mcpGrace);
     const mcpShare = mcpPoolsStepOf(arith, v.mcpGrace);
+    const agentsShare = agentsSweepOf(arith);
     const afterCancel = budget.sub(constant(arith, CANCEL_UPSTREAM_SETTLE_MS));
     expect(await prove(arith, afterCancel.ge(mcpShare))).toEqual({ status: 'proved' });
-    expect(await prove(arith, afterCancel.sub(mcpShare).ge(constant(arith, TEARDOWN_OTHER_STEPS_MIN_MS)))).toEqual({ status: 'proved' });
+    expect(await prove(arith, afterCancel.sub(mcpShare).ge(agentsShare))).toEqual({ status: 'proved' });
+    expect(await prove(arith, afterCancel.sub(mcpShare).sub(agentsShare).ge(constant(arith, TEARDOWN_OTHER_STEPS_MIN_MS)))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
   const readyRequirementOf = (arith: ProofArith, v: Values): ProofInt => runtimeMaxOf(arith, v).add(orphanGraceOf(arith, v));

@@ -61,7 +61,7 @@ describe('the reaper pass of the serving supervisor (20.61, 20.62)', () => {
     prepareGenerationForTest(s.home, 1, '1.2.3');
     fs.writeFileSync(path.join(generationMarkerDirectories(s.paths, 1).daemons, 'runtime-old'), '', { mode: 0o600 });
     await createReaperPass(s.options)({ signal: new AbortController().signal });
-    expect(reaps).toHaveLength(4);
+    expect(reaps).toHaveLength(5);
     expect(reaps.every((request) => request.groupPort === groupPort)).toBe(true);
   });
 
@@ -90,6 +90,7 @@ describe('the reaper pass of the serving supervisor (20.61, 20.62)', () => {
     const expected: Array<{ kind: MarkerKind; label: string; killGraceMs: number }> = [
       { kind: 'daemons', label: 'daemon', killGraceMs: DAEMON_MARKER_KILL_GRACE_MS },
       { kind: 'mcp', label: 'mcp', killGraceMs: ABANDON_KILL_GRACE_MS },
+      { kind: 'agents', label: 'acp agent', killGraceMs: ABANDON_KILL_GRACE_MS },
       { kind: 'tools', label: 'tool', killGraceMs: ABANDON_KILL_GRACE_MS },
       { kind: 'targets', label: 'managed server', killGraceMs: MANAGED_STOP_GRACE_MS },
     ];
@@ -164,6 +165,7 @@ describe('the reaper pass of the serving supervisor (20.61, 20.62)', () => {
     expect(s.reaps.map(({ label, killGraceMs }) => ({ label, killGraceMs }))).toEqual([
       { label: 'daemon', killGraceMs: DAEMON_MARKER_KILL_GRACE_MS },
       { label: 'mcp', killGraceMs: ABANDON_KILL_GRACE_MS },
+      { label: 'acp agent', killGraceMs: ABANDON_KILL_GRACE_MS },
       { label: 'tool', killGraceMs: ABANDON_KILL_GRACE_MS },
       { label: 'managed server', killGraceMs: MANAGED_STOP_GRACE_MS },
     ]);
@@ -200,21 +202,21 @@ describe('the wait of the reaper pass for a dead generation takes the values of 
 
   it('waits the runtime close bound of the values the dead generation recorded when its stop began', async (context) => {
     const reapedAt = await daemonReapTime(context, (stopRecord) => writeStopRecord(stopRecord, 1, PREDECESSOR, testKernelLock()));
-    expect(runtimeMaxCloseMs(PREDECESSOR)).toBe(7000 + 6 * 40 + 28_175);
+    expect(runtimeMaxCloseMs(PREDECESSOR)).toBe(7000 + 6 * 40 + 39_250);
     expect(reapedAt).toBeGreaterThanOrEqual(runtimeMaxCloseMs(PREDECESSOR));
     expect(reapedAt).toBeLessThanOrEqual(runtimeMaxCloseMs(PREDECESSOR) + ORPHAN_POLL_MS);
   });
 
   it('waits the runtime close bound of the allowed maxima when the dead generation left no record', async (context) => {
     const reapedAt = await daemonReapTime(context, async () => undefined);
-    expect(runtimeMaxCloseMs(MAXIMUM_STOP_VALUES)).toBe(508_175);
-    expect(reapedAt).toBeGreaterThanOrEqual(508_175);
-    expect(reapedAt).toBeLessThanOrEqual(508_175 + ORPHAN_POLL_MS);
+    expect(runtimeMaxCloseMs(MAXIMUM_STOP_VALUES)).toBe(519_250);
+    expect(reapedAt).toBeGreaterThanOrEqual(519_250);
+    expect(reapedAt).toBeLessThanOrEqual(519_250 + ORPHAN_POLL_MS);
   });
 
   it('waits the bound of the allowed maxima when the record is invalid or names another generation', async (context) => {
     const reapedAt = await daemonReapTime(context, async (stopRecord) => fs.writeFileSync(stopRecord, `${JSON.stringify({ generation: 2, values: PREDECESSOR })}\n`, { mode: 0o600 }));
-    expect(reapedAt).toBeGreaterThanOrEqual(508_175);
+    expect(reapedAt).toBeGreaterThanOrEqual(519_250);
   });
 
   it('the entry builds the wait from the reaper\'s own options: the bound of the allowed maxima by default, and the reaper option where one is given', async (context) => {
