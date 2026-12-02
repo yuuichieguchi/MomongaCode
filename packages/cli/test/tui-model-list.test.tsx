@@ -10,7 +10,7 @@ import { modelListRows } from '../src/tui/models/model-list.ts';
 import { createPlanFlows } from '../src/tui/plan-flows.ts';
 import { switchModel } from '../src/tui/slash.ts';
 import type { SlashContext } from '../src/tui/slash.ts';
-import { OLLAMA_ADDRESS, S3, listingOf, ollamaFound, threeModels } from './models-shell-harness.ts';
+import { LMSTUDIO_ADDRESS, OLLAMA_ADDRESS, S3, listingOf, ollamaFound, threeModels } from './models-shell-harness.ts';
 import { flowOf } from './tui-models-harness.ts';
 import type { FlowHarness, Step } from './tui-models-harness.ts';
 
@@ -90,14 +90,14 @@ describe('the /model list (6.2)', () => {
   it('shows the found models that are not configured below a separator, only after a search the user started; a chosen one is added and, with its numbers unknown, not switched to', async (context) => {
     const before = flowOf(context, threeModels(), []);
     await pickerOf(before).modelPicker(undefined);
-    expect(before.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b    local', 'ollama/qwen3.8:27b   local', 'lmstudio/gemma-3-4b  local', MODEL_SETTINGS_ROW]);
+    expect(before.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b    local  unreachable', 'ollama/qwen3.8:27b   local  unreachable', 'lmstudio/gemma-3-4b  local  unreachable', MODEL_SETTINGS_ROW]);
 
     const steps: Step[] = [{ pick: /^ollama\/devstral-small-2/ }, { pick: 'Yes' }];
     const after = flowOf(context, threeModels(), steps);
     after.context.found.remember(offeredServers([ollamaFound(OLLAMA_ADDRESS, ['qwen3.8:27b', 'devstral-small-2:latest'])]));
     const connected: string[] = [];
     await pickerOf(after, connected).modelPicker(undefined);
-    expect(after.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b        local', 'ollama/qwen3.8:27b       local', 'lmstudio/gemma-3-4b      local', 'Found on this computer', 'ollama/devstral-small-2  local', MODEL_SETTINGS_ROW]);
+    expect(after.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b        local  unreachable', 'ollama/qwen3.8:27b       local  unreachable', 'lmstudio/gemma-3-4b      local  unreachable', 'Found on this computer', 'ollama/devstral-small-2  local  -', MODEL_SETTINGS_ROW]);
     expect(after.infos).toEqual(['Added ollama/devstral-small-2. It is used from the next request.', 'the numbers of this model are not known\nChoose a model with /model, or set one up through its Model settings… row.']);
     expect(connected).toEqual([]);
     expect((after.written() as { models: { connections: { models: { id: string }[] }[] } }).models.connections[0]?.models.map((model) => model.id)).toContain('devstral-small-2:latest');
@@ -114,11 +114,19 @@ describe('the /model list (6.2)', () => {
     expect(harness.picks()[2]?.rows).toEqual([MODEL_SETTINGS_ROW]);
   });
 
-  it('opens without asking any server', async (context) => {
+  it('asks only configured unkeyed listable servers on open without scanning candidates or asking keyed/plan servers', async (context) => {
     const harness = flowOf(context, threeModels(), []);
     await pickerOf(harness).modelPicker('ollama/qwen3.8:27b');
-    expect(harness.detections).toEqual([]);
+    expect(harness.detections.map((d) => ({ candidates: d.candidates, typed: d.typed, includeWithoutModels: d.includeWithoutModels }))).toEqual([
+      { candidates: [], typed: [OLLAMA_ADDRESS], includeWithoutModels: true },
+      { candidates: [], typed: [LMSTUDIO_ADDRESS], includeWithoutModels: true },
+    ]);
     expect(harness.phases).toEqual([]);
+
+    const keyed = flowOf(context, S3, []);
+    await pickerOf(keyed).modelPicker('chatgpt/gpt-5.5');
+    expect(keyed.detections).toEqual([]);
+    expect(keyed.phases).toEqual([]);
   });
 
   it('answers /model <text> that names two models with the sentence of the resolver, by display names', async (context) => {

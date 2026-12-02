@@ -1,8 +1,8 @@
 import { nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import { ConfigError, INHERITED_CLASSIFIER, ModelsEditRefused, resolvedBillingOf, durationText, editModelsSettings, emptyUserModels, fieldLabel, fieldValueText, isServerListable, loadUserModels, loadUserSettings, planModelsEdit, providerNameOf, registeredServer, serverKindOf, modelNamingOf, serverNameFromCommand, serverRegistryOf, settableFieldPath } from '@momonga/config';
-import type { ConnectionDraft, ModelEntry, ModelsEditPlan, ModelsEditPorts, ModelsOperation, ModelsOperations, ModelsReference, ProviderNameInput, ResolvedModels } from '@momonga/config';
+import type { ConnectionDraft, ModelEntry, ModelsEditPlan, ModelsEditPorts, ModelsOperation, ModelsOperations, ModelsReference, ProviderNameInput, ResolvedConnection, ResolvedModels } from '@momonga/config';
 import { EXIT_FAILURE, EXIT_USAGE, currentSocketResolver, isRecord, parseOutsideJson, resolveLayoutLocks, layoutProcessInspector } from '@momonga/foundation';
-import type { MomongaPaths, OutboundFetch, KernelLockMechanism } from '@momonga/foundation';
+import type { KernelLockMechanism, MomongaPaths, OutboundFetch, Timing } from '@momonga/foundation';
 import {
   REASONING_EFFORTS,
   isReasoningEffort,
@@ -200,21 +200,112 @@ export const isLocalServer = (server: LocalServerDetection): server is DetectedL
 
 export const offeredServers = (found: readonly LocalServerDetection[]): DetectedLocalServer[] => found.filter(isLocalServer).filter((server) => server.models.length > 0);
 
-export const notListedOf = async (shell: ModelsHost, resolved: ResolvedModels): Promise<ReadonlySet<string>> => {
-  const configured = [...resolved.models.values()];
-  const listableProviders = new Set(resolved.connections.filter((connection) => isServerListable(connection.adapter)).map((connection) => connection.provider));
-  const asked = await Promise.all(
-    [...addressesOf(resolved)]
-      .filter(([provider]) => listableProviders.has(provider))
-      .map(async ([provider, address]) => {
-      const answered = (await shell.detect({ candidates: [], typed: [address], signal: shell.interrupt })).filter(isLocalServer);
-      if (answered.length === 0) return [];
-      const listed = new Set(answered.flatMap((server) => server.models.map((model) => model.id)));
-      return configured.filter((model) => model.provider === provider && !listed.has(model.ownName)).map((model) => model.canon);
-    }),
-  );
-  return new Set(asked.flat());
+export type ServerModelAvailability = {
+  readonly notListed: ReadonlySet<string>;
+  readonly unreachable: ReadonlySet<string>;
 };
+
+export const EMPTY_SERVER_MODEL_AVAILABILITY: ServerModelAvailability = {
+  notListed: new Set(),
+  unreachable: new Set(),
+};
+
+const isUnkeyedServerListable = (connection: ResolvedConnection): boolean =>
+  connection.plan === undefined &&
+  connection.apiKeyEnv === undefined &&
+  connection.apiKeySecret === undefined &&
+  connection.baseUrl !== undefined &&
+  isServerListable(connection.adapter) &&
+  SERVER_KINDS.some((kind) => kind.adapter === connection.adapter && kind.read !== undefined);
+
+/** Check live model availability against unkeyed listable servers. */
+export const serverModelAvailabilityOf = async (shell: ModelsHost, resolved: ResolvedModels): Promise<ServerModelAvailability> => {
+  const configured = [...resolved.models.values()];
+  const connections = new Map(resolved.connections.map((connection) => [connection.provider, connection]));
+  const notListed = new Set<string>();
+  const unreachable = new Set<string>();
+  await Promise.all(
+    [...addressesOf(resolved)]
+      .filter(([provider]) => {
+        const connection = connections.get(provider);
+        return connection !== undefined && isUnkeyedServerListable(connection) && configured.some((model) => model.provider === provider);
+      })
+      .map(async ([provider, address]) => {
+        const connection = connections.get(provider)!;
+        let detected: readonly LocalServerDetection[];
+        try {
+          detected = await shell.detect({ candidates: [], typed: [address], signal: shell.interrupt, includeWithoutModels: true });
+        } catch (error) {
+          if (shell.interrupt.aborted) throw error;
+          detected = [];
+        }
+        const answered = detected.filter(isLocalServer);
+        const providerModels = configured.filter((model) => model.provider === provider);
+        if (answered.length === 0) {
+          for (const model of providerModels) unreachable.add(model.canon);
+          return;
+        }
+        const listed = new Set(answered.flatMap((server) => server.models.map((model) => withDefaultTag(model.id, connection.defaultTag))));
+        for (const model of providerModels) {
+          if (!listed.has(model.ownName)) notListed.add(model.canon);
+        }
+      }),
+  );
+  return { notListed, unreachable };
+};
+
+export const notListedOf = async (shell: ModelsHost, resolved: ResolvedModels): Promise<ReadonlySet<string>> =>
+  (await serverModelAvailabilityOf(shell, resolved)).notListed;
+
+export type AvailabilityTimers = Pick<Timing, 'setTimeout' | 'clearTimeout'>;
+
+const unkeyedListableCanonsOf = (resolved: ResolvedModels): ReadonlySet<string> => {
+  const connections = new Map(resolved.connections.map((connection) => [connection.provider, connection]));
+  return new Set(
+    [...resolved.models.values()]
+      .filter((model) => {
+        const connection = connections.get(model.provider);
+        return connection !== undefined && isUnkeyedServerListable(connection);
+      })
+      .map((model) => model.canon),
+  );
+};
+
+/** Check live server availability with a timeout bound while preserving parent-signal aborts. */
+export const boundedServerModelAvailabilityOf = async (
+  hostFor: (signal: AbortSignal) => ModelsHost,
+  resolved: ResolvedModels,
+  timers: AvailabilityTimers,
+  boundMs: number,
+  parentSignal?: AbortSignal,
+): Promise<ServerModelAvailability> => {
+  const controller = new AbortController();
+  const onParentAbort = (): void => controller.abort(parentSignal?.reason);
+  if (parentSignal?.aborted) onParentAbort();
+  else parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+  let timedOut = false;
+  const bound = timers.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, boundMs);
+  try {
+    return await serverModelAvailabilityOf(hostFor(controller.signal), resolved);
+  } catch (error) {
+    if (parentSignal?.aborted && !timedOut) throw error;
+    if (timedOut) return { notListed: new Set(), unreachable: unkeyedListableCanonsOf(resolved) };
+    return EMPTY_SERVER_MODEL_AVAILABILITY;
+  } finally {
+    timers.clearTimeout(bound);
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  }
+};
+
+export const entryNotListed = (entry: MomongaModelEntry, availability: ServerModelAvailability): boolean =>
+  (entry.chain.length > 0 && entry.chain.every((member) => availability.notListed.has(member.model))) ||
+  (entry.capabilities.toolCalling !== undefined && isUnavailableCapabilities(entry.capabilities) && entry.capabilities.toolCalling.code === MODEL_NOT_LISTED_CODE);
+
+export const entryUnreachable = (entry: MomongaModelEntry, availability: ServerModelAvailability): boolean =>
+  entry.chain.length > 0 && entry.chain.every((member) => availability.unreachable.has(member.model));
 
 export const checkModels = async (shell: ModelsShell, options: { json: boolean }): Promise<number> => {
   const listing = await shell.listing();

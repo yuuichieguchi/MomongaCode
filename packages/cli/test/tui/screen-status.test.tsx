@@ -87,6 +87,31 @@ describe('the waiting row in the screen (6.1)', () => {
     expect(ticked).toContain('running sleep 15 3s · esc to cancel');
     app.unmount();
   });
+
+  it('shows waiting for the model while startRun is pending and keeps it across retry QUEUED -> RUNNING without a second model.requested', async () => {
+    const clock = manualClock(10_000);
+    const started = await start({}, { now: clock.now, timers: clock.timers }, { columns: 90, rows: 20 });
+    const startGate = Promise.withResolvers<void>();
+    const origStartRun = started.backend.startRun.bind(started.backend);
+    started.backend.startRun = async (...args) => {
+      await startGate.promise;
+      return origStartRun(...args);
+    };
+    await untilFrame(started.app, '◇ manual');
+    await type(started.app, 'hi', 'hi');
+    started.app.stdin.write(KEYS.enter);
+    await untilFrame(started.app, 'waiting for the model 0s · esc to cancel');
+    startGate.resolve();
+    await pollUntil(() => started.backend.followed.length === 1, { description: 'run is followed after startRun resolves', boundMs: FRAME_BOUND_MS });
+
+    started.backend.emit(frame({ type: 'attempt.failed', attempt: 1, code: 'provider_unavailable', retryAt: 20_000, limit: 20, createdAt: 11_000 }));
+    started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'QUEUED', createdAt: 11_000 }));
+    await untilFrame(started.app, 'Waiting to reach the provider (attempt 1 of 20)');
+
+    started.backend.emit(frame({ type: 'run.status', from: 'QUEUED', to: 'RUNNING', createdAt: 20_000 }));
+    await untilFrame(started.app, 'waiting for the model');
+    started.app.unmount();
+  });
 });
 
 describe('a daemon stop under an open run (real-use-30)', () => {

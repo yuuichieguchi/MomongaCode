@@ -4,8 +4,10 @@ import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { acceptedReasoningEfforts } from '@momonga/protocol';
 import { modelSettings } from '@momonga/testkit';
-import { dropUpHitAt, dropUpPlacement } from '../../src/tui/screen/drop-up.tsx';
+import { dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, modelDropUpItems, nextEnabledDropUpIndex } from '../../src/tui/screen/drop-up.tsx';
 import type { DropUpItem } from '../../src/tui/screen/drop-up.tsx';
+import { capabilitiesOf, listedEntryOf } from '../fake-backend.ts';
+import { ollamaFound } from '../models-shell-harness.ts';
 import { infoControlAt, infoLayout } from '../../src/tui/screen/input-box.tsx';
 import type { FooterFacts } from '../../src/tui/screen/footer.tsx';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
@@ -269,6 +271,164 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       await untilFrame(app, (shown) => shown.includes('beta') && !shown.includes(`beta  ${nextLevel}`));
       await untilOutput(app, 'model: beta (effort: not available); applies from the next run');
       expect(readStoredSettings(place.userFile).models.start).toBe(MODEL_B);
+    } finally {
+      app.unmount();
+    }
+  });
+});
+
+describe('live server availability in model drop-up', () => {
+  const OLLAMA_ADDR = 'http://127.0.0.1:11434';
+  const OLLAMA_A = 'ollama/a:latest';
+  const OLLAMA_B = 'ollama/b:latest';
+  const OLLAMA_C = 'ollama/c:latest';
+
+  const prepareOllamaPlace = (ids: readonly string[], startId: string) => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: `ollama/${startId}`,
+          models: ids.map((id) => ({ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id })),
+        }),
+        null,
+        2,
+      ),
+    );
+    return place;
+  };
+
+  it('computes enabled indices and filters modelDropUpItems across all availability cases', () => {
+    const entries = [listedEntryOf(OLLAMA_A, capabilitiesOf()), listedEntryOf(OLLAMA_B, capabilitiesOf()), listedEntryOf(OLLAMA_C, capabilitiesOf())];
+    const shown = (id: string) => id.replace(/:latest$/, '');
+
+    expect(modelDropUpItems(entries, OLLAMA_A, shown, { notListed: new Set([OLLAMA_B]), unreachable: new Set() })).toEqual([
+      { id: OLLAMA_A, label: 'ollama/a', active: true },
+      { id: OLLAMA_C, label: 'ollama/c', active: false },
+    ]);
+
+    const currentMissing = modelDropUpItems(entries, OLLAMA_A, shown, { notListed: new Set([OLLAMA_A, OLLAMA_C]), unreachable: new Set() });
+    expect(currentMissing).toEqual([
+      { id: OLLAMA_A, label: 'ollama/a (not on server)', active: true, disabled: true },
+      { id: OLLAMA_B, label: 'ollama/b', active: false },
+    ]);
+    expect(firstEnabledDropUpIndex(currentMissing, 0)).toBe(1);
+    expect(nextEnabledDropUpIndex(currentMissing, 1, 'down')).toBe(1);
+    expect(nextEnabledDropUpIndex(currentMissing, 1, 'up')).toBe(1);
+
+    expect(modelDropUpItems(entries, OLLAMA_A, shown, { notListed: new Set(), unreachable: new Set([OLLAMA_A, OLLAMA_B, OLLAMA_C]) })).toEqual([
+      { id: OLLAMA_A, label: 'ollama/a', active: true },
+      { id: OLLAMA_B, label: 'ollama/b', active: false },
+      { id: OLLAMA_C, label: 'ollama/c', active: false },
+    ]);
+
+    const allMissing = modelDropUpItems(entries, OLLAMA_A, shown, { notListed: new Set([OLLAMA_A, OLLAMA_B, OLLAMA_C]), unreachable: new Set() });
+    expect(allMissing).toEqual([{ id: OLLAMA_A, label: 'ollama/a (not on server)', active: true, disabled: true }]);
+    expect(firstEnabledDropUpIndex(allMissing, 0)).toBeUndefined();
+  });
+
+  it('hides missing non-current models and keeps present models selectable (Case 2)', async () => {
+    const place = prepareOllamaPlace(['a:latest', 'b:latest', 'c:latest'], 'a:latest');
+    const { app, terminal } = await start(
+      {
+        models: [OLLAMA_A, OLLAMA_B, OLLAMA_C],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: OLLAMA_A },
+        detected: [ollamaFound(OLLAMA_ADDR, ['a:latest', 'c:latest'])],
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a'));
+      const plain = stripVTControlCharacters(opened);
+      expect(plain).toContain('ollama/c');
+      expect(plain).not.toContain('ollama/b');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('shows current missing model disabled, highlights next available model, and ignores click/hover/enter on disabled row (Case 3)', async () => {
+    const place = prepareOllamaPlace(['a:latest', 'b:latest'], 'a:latest');
+    const { app, backend, terminal } = await start(
+      {
+        models: [OLLAMA_A, OLLAMA_B],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: OLLAMA_A },
+        detected: [ollamaFound(OLLAMA_ADDR, ['b:latest'])],
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a (not on server)'));
+
+      const disabledHit = hitCoords(app, 'ollama/a (not on server)', 2);
+      terminal.emit(mouse('move', disabledHit.row, disabledHit.col, 'none'));
+      click(terminal, disabledHit.row, disabledHit.col);
+      expect(backend.calls.filter((call) => call.startsWith('model:'))).toEqual([]);
+      expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('ollama/a (not on server)');
+
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('ollama/b') && !stripVTControlCharacters(shown).includes('(not on server)'));
+      await untilOutput(app, 'model: ollama/b (effort: not available); applies from the next run');
+      expect(readStoredSettings(place.userFile).models.start).toBe(OLLAMA_B);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('keeps models selectable in drop-up when the server is unreachable (Case 4)', async () => {
+    const place = prepareOllamaPlace(['a:latest', 'b:latest'], 'a:latest');
+    const { app, terminal } = await start(
+      {
+        models: [OLLAMA_A, OLLAMA_B],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: OLLAMA_A },
+        detected: [],
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a'));
+      expect(stripVTControlCharacters(opened)).toContain('ollama/b');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('shows a footer hint instead of opening drop-up when every configured model is absent from its server (Case 6)', async () => {
+    const place = prepareOllamaPlace(['a:latest', 'b:latest'], 'a:latest');
+    const { app, terminal } = await start(
+      {
+        models: [OLLAMA_A, OLLAMA_B],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: OLLAMA_A },
+        detected: [ollamaFound(OLLAMA_ADDR, [])],
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      const hinted = await untilFrame(app, 'No configured model is on its server · /model');
+      expect(stripVTControlCharacters(hinted)).not.toContain('✓ ollama/a');
     } finally {
       app.unmount();
     }

@@ -62,8 +62,10 @@ import type { FooterModel } from './screen/footer.tsx';
 import { formatTokens } from '../format-tokens.ts';
 import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
-import { DropUpView, dropUpHitAt, dropUpPlacement } from './screen/drop-up.tsx';
+import { DropUpView, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, modelDropUpItems, nextEnabledDropUpIndex } from './screen/drop-up.tsx';
 import type { DropUpItem, DropUpKind } from './screen/drop-up.tsx';
+import { EMPTY_SERVER_MODEL_AVAILABILITY, boundedServerModelAvailabilityOf, modelsEditOf } from '../commands/models.ts';
+import type { ServerModelAvailability } from '../commands/models.ts';
 import { CardText, ChipsRow, InfoRow, PLAIN_MARK, ghostCells, infoControlAt, infoLayout, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, prefixWidthOf, textColumns } from './screen/input-box.tsx';
 import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
@@ -125,7 +127,7 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, applyAppearance, applyTheme, surfacedAppearanceOf, surfacesShown } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, runStarting, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf, WAITING_FOR_MODEL } from './transcript.ts';
 import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
@@ -272,6 +274,7 @@ type Hovered = Pointed & { readonly screen: string; readonly at: MouseEvent };
 type DropUpState = { readonly kind: DropUpKind; readonly items: readonly DropUpItem[]; readonly index: number; readonly top: number };
 
 const SIDEBAR_CONTEXTS: readonly KeyContext[] = ['sidebar'];
+const DROP_UP_AVAILABILITY_BOUND_MS = 2000;
 
 export function App(props: AppProps) {
   const { backend, terminal, onExit } = props;
@@ -376,7 +379,16 @@ export function App(props: AppProps) {
   const [sidebarHoveredRow, setSidebarHoveredRow] = useState<number | undefined>(undefined);
   const [dropUp, setDropUpState] = useState<DropUpState | undefined>(undefined);
   const dropUpRef = useRef<DropUpState | undefined>(undefined);
+  const dropUpCheckRef = useRef<AbortController | undefined>(undefined);
+  const dropUpOpenSeq = useRef(0);
+  const dropUpAllowedRef = useRef(false);
+  const cancelDropUpCheck = (): void => {
+    dropUpOpenSeq.current += 1;
+    dropUpCheckRef.current?.abort();
+    dropUpCheckRef.current = undefined;
+  };
   const setDropUp = (next: DropUpState | undefined): void => {
+    if (next === undefined) cancelDropUpCheck();
     dropUpRef.current = next;
     setDropUpState(next);
   };
@@ -1121,20 +1133,45 @@ export function App(props: AppProps) {
     return Math.max(1, cap >= 3 ? cap - 2 : cap);
   };
 
+  const readDropUpAvailability = async (signal: AbortSignal): Promise<ServerModelAvailability> => {
+    try {
+      const edit = await modelsEditOf(backend.modelsHost(signal, note));
+      return await boundedServerModelAvailabilityOf((boundedSignal) => backend.modelsHost(boundedSignal, note), edit.resolved, timers, DROP_UP_AVAILABILITY_BOUND_MS, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return EMPTY_SERVER_MODEL_AVAILABILITY;
+    }
+  };
+
   const openModelDropUp = (): void => {
     if (dropUpRef.current?.kind === 'model') {
       setDropUp(undefined);
       return;
     }
-    const current = sessionModelRef.current;
-    const rawItems: DropUpItem[] = entriesRef.current.map((entry) => ({ id: entry.id, label: shownModel(entry.id), active: entry.id === current }));
-    const items = rawItems.length > 0 ? rawItems : current === undefined ? [] : [{ id: current, label: shownModel(current), active: true }];
-    if (items.length === 0) return;
-    const index = Math.max(0, items.findIndex((item) => item.active));
-    setDropUp({ kind: 'model', items, index, top: topFor(index, 0, items.length, dropUpVisibleCap()) });
+    cancelDropUpCheck();
+    const seq = dropUpOpenSeq.current;
+    const controller = new AbortController();
+    dropUpCheckRef.current = controller;
+    void (async () => {
+      const [availability] = await Promise.all([readDropUpAvailability(controller.signal), displaysSettled.current]);
+      if (seq !== dropUpOpenSeq.current || controller.signal.aborted || unmounted.current || !dropUpAllowedRef.current) return;
+      dropUpCheckRef.current = undefined;
+      const current = sessionModelRef.current;
+      const items = modelDropUpItems(entriesRef.current, current, shownModel, availability);
+      if (items.length === 0) return;
+      const activeIndex = items.findIndex((item) => item.active);
+      const initial = firstEnabledDropUpIndex(items, activeIndex >= 0 ? activeIndex : undefined);
+      if (initial === undefined) {
+        setDropUp(undefined);
+        setHint('No configured model is on its server · /model');
+        return;
+      }
+      setDropUp({ kind: 'model', items, index: initial, top: topFor(initial, 0, items.length, dropUpVisibleCap()) });
+    })().catch(() => undefined);
   };
 
   const openEffortDropUp = (): void => {
+    cancelDropUpCheck();
     if (dropUpRef.current?.kind === 'effort') {
       setDropUp(undefined);
       return;
@@ -1542,7 +1579,7 @@ export function App(props: AppProps) {
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
-          store.update({ runId: run.id });
+          store.update({ runId: run.id, ...(run.status === 'QUEUED' ? { runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt: now() } } : {}) });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
           askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run))), false);
@@ -1786,6 +1823,7 @@ export function App(props: AppProps) {
   const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }, compaction = false): Promise<void> => {
     dropSuggestion();
     setBusyState(true);
+    waits.around(() => runStarting(store, now()));
     opSeq.current += 1;
     runSeq.current = opSeq.current;
     cancelPendingRun.current = false;
@@ -2584,15 +2622,15 @@ export function App(props: AppProps) {
         if (menuAction === 'menu.up' || menuAction === 'menu.down') {
           const count = activeDropUp.items.length;
           if (count > 0) {
-            const index = (activeDropUp.index + (menuAction === 'menu.up' ? count - 1 : 1)) % count;
+            const index = nextEnabledDropUpIndex(activeDropUp.items, activeDropUp.index, menuAction === 'menu.up' ? 'up' : 'down');
             setDropUp({ ...activeDropUp, index, top: topFor(index, activeDropUp.top, count, dropUpVisibleCap()) });
           }
           return;
         }
         if (menuAction === 'menu.run' || menuAction === 'menu.complete') {
           const item = activeDropUp.items[activeDropUp.index];
-          if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
-          else setDropUp(undefined);
+          if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
+          else if (item === undefined) setDropUp(undefined);
           return;
         }
         setDropUp(undefined);
@@ -3010,6 +3048,7 @@ export function App(props: AppProps) {
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
   const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const toolViewWillShow = toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching);
+  dropUpAllowedRef.current = fullscreen && inputShown && !a11y.screenReader && !slashMenu.open && !atMenu.open && !settingsShown && !inspector.shown && !toolViewWillShow;
   const emptyConversation = visible.count() === 0 || onlyEntry?.kind === 'banner';
   const emptyHome = fullscreen && !a11y.screenReader && (phase.kind === 'ready' || (phase.kind === 'starting' && props.reopen === undefined && props.adoption === undefined)) && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
   const homeShown = emptyHome && panel === undefined && !inspector.shown && !toolViewWillShow;
@@ -3290,7 +3329,7 @@ export function App(props: AppProps) {
             if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
           } else if (dropHit !== 'frame') {
             const item = activeDropUp.items[dropHit.index];
-            if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
+            if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
           }
           return true;
         }
@@ -3416,7 +3455,7 @@ export function App(props: AppProps) {
     if (dropUpShown !== undefined && dropUpRenderedPlacement !== undefined) {
       const dropHit = dropUpHitAt(dropUpShown.items, dropUpShown.top, dropUpRenderedPlacement, event.row, event.col);
       if (dropHit !== 'outside') {
-        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index) {
+        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index && dropUpShown.items[dropHit.index]?.disabled !== true) {
           setDropUp({ ...dropUpShown, index: dropHit.index });
         }
         return { place: 'menu', row: event.row, range: undefined };
@@ -3490,6 +3529,7 @@ export function App(props: AppProps) {
   useEffect(
     () => () => {
       unmounted.current = true;
+      cancelDropUpCheck();
       frameWatch.current?.stop();
       frameWatch.current = undefined;
       followingKeys.current = [];
