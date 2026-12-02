@@ -6,6 +6,7 @@ import type { Timing } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import { writeTuiSetting } from '@momonga/config';
 import { TARGET_NOT_READY, reopenSessionCommand } from '@momonga/protocol';
+import { TERMINAL_STILL_RUNNING } from './terminal-pane-texts.ts';
 import { RunApiError } from '../client/runtime-client.ts';
 import { describeFailure } from '../failure.ts';
 import { createHistoryStore } from '../history-store.ts';
@@ -340,4 +341,5 @@ export const exitCodeOf = (ports: Pick<CliPorts, 'stderr'>, outcome: TuiOutcome)
 
 export const writeReopenLine = (ports: Pick<CliPorts, 'stdout'>, outcome: TuiOutcome): void => {
   if (outcome.reopen !== undefined) ports.stdout.write(`${reopenSessionCommand(outcome.reopen)}\n`);
+  if (outcome.terminalLive === true) ports.stdout.write(`${TERMINAL_STILL_RUNNING}\n`);
 };

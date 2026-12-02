@@ -44,6 +44,7 @@ export type TerminalPaneView = {
   sessionShown(id: string, focused: boolean): void;
   sessionLeft(): void;
   focused(): boolean;
+  attached(): boolean;
   live(): boolean;
   emulator(): Emulator | undefined;
   send(bytes: Uint8Array): void;
@@ -342,7 +343,8 @@ export const useTerminalPane = (host: TerminalPaneHost): TerminalPaneView => {
     },
     sessionLeft: () => dispatch({ type: 'session-left' }),
     focused,
-    live: () => paneAttached(stateRef.current) !== undefined,
+    attached: () => paneAttached(stateRef.current) !== undefined,
+    live: () => paneAttached(stateRef.current) !== undefined || stateRef.current.kind === 'deferred',
     emulator: () => emulatorRef.current?.emulator,
     send,
     userInput: () => dispatch({ type: 'user-input' }),

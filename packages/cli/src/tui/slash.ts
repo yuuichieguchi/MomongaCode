@@ -76,6 +76,7 @@ export type SlashContext = ModeAvailability & {
   readonly sessions: SessionsPort;
   openInspector?(tab?: string): void;
   openSettings?(live: readonly LiveSetting[]): Promise<void>;
+  readonly pane: { open(): void; close(): void };
 };
 
 export type SlashSubcommand = {

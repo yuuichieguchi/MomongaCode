@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { GENERAL_PURPOSE_AGENT } from '../packages/agents/src/builtin.ts';
 import { DEFAULT_SLASH_COMMANDS, sessionSlashCommands } from '../packages/cli/src/tui/commands/index.ts';
 import { referenceNames, renderReference } from '../scripts/reference.ts';
+import { DEFAULT_KEY_TABLE } from '../packages/cli/src/tui/keys/table.ts';
+import { approvalWaitingIndicator, terminalEndedExit, terminalEndedSignal, terminalEndedUnexpectedly, TERMINAL_ENDED_HOST_STOPPED, TERMINAL_NEEDS_FULLSCREEN, TERMINAL_NOT_IN_SCREEN_READER, TERMINAL_NOT_ON_WINDOWS, TERMINAL_RULES_NOTICE, TERMINAL_STILL_RUNNING, TERMINAL_WINDOW_TOO_SMALL } from '../packages/cli/src/tui/terminal-pane-texts.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file: string): string => fs.readFileSync(path.join(root, file), 'utf8');
@@ -172,5 +174,37 @@ describe('the built-in agents of the reference', () => {
     expect(reference).toContain("| `terminal.toggle` | chat | `ctrl+x t` | Focus the terminal pane or return to the input |");
     expect(reference).toContain("| `terminal.toggle` | terminal | `ctrl+x t` | Focus the terminal pane or return to the input |");
     expect(reference.split('\n').filter((line) => line.startsWith('| `prompt.submit` |'))).toHaveLength(1);
+  });
+});
+
+describe('the terminal pane in the reference and the documents (terminal-pane.md 8)', () => {
+  it('the reference lists /terminal, /terminal close and the three keys of the pane', async () => {
+    const reference = await renderReference();
+    const section = reference.slice(reference.indexOf('## Slash commands'), reference.indexOf('## Root options'));
+    expect(section).toContain('| `/terminal [close]` | Open or focus the terminal pane |');
+    expect(section).toContain("| `/terminal close` | End this session's terminal |");
+    expect(reference).toContain('| `terminal.toggle` | chat | `ctrl+x t` | Focus the terminal pane or return to the input |');
+    expect(reference).toContain('| `terminal.toggle` | terminal | `ctrl+x t` | Focus the terminal pane or return to the input |');
+    expect(reference).toContain('| `terminal.sendPrefix` | terminal | `ctrl+x ctrl+x` | Send ctrl+x to the terminal |');
+    expect(reference).toContain("| `terminal.copy` | terminal | `ctrl+x c` | Copy the terminal pane's selection |");
+  });
+
+  it('README.md and the guide name /terminal first, with /terminal close and the keys of the pane', () => {
+    for (const file of ['README.md', 'site/docs/guide.md']) {
+      const content = read(file);
+      expect(content, file).toContain('`/terminal`');
+      expect(content, file).toContain('`/terminal close`');
+      expect(content, file).toContain('`ctrl+x t`');
+      expect(content.indexOf('`/terminal`'), file).toBeLessThan(content.indexOf('`ctrl+x t`'));
+    }
+    const guide = read('site/docs/guide.md');
+    expect(guide).toContain('`ctrl+x ctrl+x`');
+    expect(guide).toContain('`ctrl+x c`');
+  });
+
+  it('the guide quotes the texts of the pane exactly as the product shows them', () => {
+    const guide = read('site/docs/guide.md');
+    expect(read('README.md')).toContain(TERMINAL_RULES_NOTICE);
+    for (const text of [approvalWaitingIndicator(DEFAULT_KEY_TABLE), terminalEndedExit(0).replace('0', 'N'), terminalEndedSignal('SIGNAME'), terminalEndedSignal('N'), terminalEndedUnexpectedly('<cause>'), TERMINAL_RULES_NOTICE, TERMINAL_STILL_RUNNING, TERMINAL_ENDED_HOST_STOPPED, TERMINAL_NEEDS_FULLSCREEN, TERMINAL_NOT_IN_SCREEN_READER, TERMINAL_NOT_ON_WINDOWS, TERMINAL_WINDOW_TOO_SMALL]) expect(guide).toContain(text);
   });
 });

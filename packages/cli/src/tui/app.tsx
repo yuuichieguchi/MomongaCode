@@ -83,6 +83,7 @@ import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
 import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { useTerminalPane } from './screen/use-terminal-pane.ts';
+import type { TerminalPaneView } from './screen/use-terminal-pane.ts';
 import { useTerminalPointer } from './screen/use-terminal-pointer.ts';
 import type { Emulator } from '@momonga/terminal';
 import { scrolledBy } from './screen/pane-scroll.ts';
@@ -145,7 +146,7 @@ import type { HistoryFeed } from './screen/history-feed.ts';
 import { FOLLOWING } from './screen/viewport.ts';
 import type { Position } from './screen/viewport.ts';
 
-export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string };
+export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; terminalLive?: true };
 
 export type AppProps = {
   backend: TuiBackend;
@@ -268,7 +269,7 @@ const errorOf = (error: unknown): Error => (error instanceof Error ? error : new
 
 type Replay = { queue: ReplayQueue; before: number; notes: NoteReplay | undefined };
 
-type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void> };
+type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void>; terminalPane: Pick<TerminalPaneView, 'attached' | 'focused'> };
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 
@@ -517,7 +518,7 @@ export function App(props: AppProps) {
   const busyRef = useRef(false);
   const promptNotes = useRef<readonly string[]>([]);
   const sentMessages = useRef(new Map<string, { message: HeldMessage; attachments: readonly Attachment[] }>());
-  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush });
+  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: { attached: () => false, focused: () => false } });
   const [handover] = useState(() => {
     let suspended = false;
     let undrawn: LocalNote[] = [];
@@ -558,6 +559,7 @@ export function App(props: AppProps) {
         input: { text: current.text, cursor: current.cursor, historyIndex: current.historyIndex ?? null, draft: current.draft, draftPastes: current.draftPastes.map((paste) => ({ ...paste })), pastes: current.pastes.map((paste) => ({ ...paste })), pasteCount: current.pasteCount, shell: current.shell, draftShell: current.draftShell },
         attachments: heldAttachments(attachmentsRef.current, current.pastes).map((attachment) => ({ file: attachment.file, sha256: attachmentDigest(attachment.image) })),
         notes: origins.notes(),
+        ...(facts.current.terminalPane.attached() ? { terminal: { focused: facts.current.terminalPane.focused() } } : {}),
       };
     };
     const quiet = (own: OwnGeneration): boolean => {
@@ -658,8 +660,9 @@ export function App(props: AppProps) {
     exitDecided.current ??= (async () => {
       const decided = detach === undefined ? outcome : await backend.detachClient(detach).then(() => outcome, (error: unknown): TuiOutcome => ({ error: errorOf(error) }));
       const opened = openedSession.current;
+      const terminalLive = pane.live();
       pane.sessionLeft();
-      onExit(decided.relaunchResuming === undefined && opened?.hasRun === true ? { ...decided, reopen: opened.id } : decided);
+      onExit(decided.relaunchResuming === undefined && opened !== undefined && (opened.hasRun || terminalLive) ? { ...decided, reopen: opened.id, ...(terminalLive ? { terminalLive: true } : {}) } : decided);
       exit();
     })();
     return exitDecided.current;
@@ -968,10 +971,10 @@ export function App(props: AppProps) {
     );
   };
 
-  const showSession = async (session: SessionView): Promise<void> => {
+  const showSession = async (session: SessionView, paneFocused: boolean): Promise<void> => {
     pane.sessionLeft();
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null };
-    pane.sessionShown(session.id, false);
+    pane.sessionShown(session.id, paneFocused);
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
@@ -1006,8 +1009,8 @@ export function App(props: AppProps) {
     beginModelRead(announce);
   };
 
-  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<void> => {
-    await showSession(session);
+  const enterFirstSession = async (session: SessionView, paneFocused: boolean, afterReplay?: Promise<void>): Promise<void> => {
+    await showSession(session, paneFocused);
     const announce = !startsFromRecord.current;
     startsFromRecord.current = false;
     const history = await backend.loadHistory();
@@ -1042,7 +1045,7 @@ export function App(props: AppProps) {
   };
 
   const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => {
-    await enterFirstSession(await backend.openSession(chosen, undefined, effort));
+    await enterFirstSession(await backend.openSession(chosen, undefined, effort), false);
     await attachClient('startup');
   };
 
@@ -1586,7 +1589,7 @@ export function App(props: AppProps) {
     const session = await backend.openSession(sessionModelRef.current, mode);
     const shown = async (): Promise<void> => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
     };
     await Promise.all([attachClient('clear'), shown()]);
     readBranchWhenTrusted();
@@ -1604,7 +1607,7 @@ export function App(props: AppProps) {
     if (read.kind === 'cancelled') return;
     await readConversation(read.value, async (session) => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
       await attachClient('resume');
     });
     readBranchWhenTrusted();
@@ -1638,7 +1641,7 @@ export function App(props: AppProps) {
   const adoptSession = async ({ record, attached }: TuiAdoption): Promise<void> => {
     const replayed = Promise.withResolvers<void>();
     const enter = async (session: SessionView): Promise<void> => {
-      await enterFirstSession(session, replayed.promise);
+      await enterFirstSession(session, record.terminal?.focused === true, replayed.promise);
       restoreInput(record.input);
       if (record.clientId === undefined) await attachClient('resume');
       else await adoptClient(record.clientId);
@@ -1669,7 +1672,7 @@ export function App(props: AppProps) {
       return;
     }
     await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id) : await backend.continueSession(), async (session) => {
-      await enterFirstSession(session);
+      await enterFirstSession(session, false);
       await attachClient('resume');
     });
   };
@@ -1967,6 +1970,7 @@ export function App(props: AppProps) {
         if (phaseRef.current !== 'starting') inspector.open(tab);
       },
       openSettings: (live) => settings.open(context, live),
+      pane: { open: () => pane.open('command'), close: () => pane.close() },
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));
@@ -3664,7 +3668,7 @@ export function App(props: AppProps) {
   };
   const inspectorCloseHint = keys.keyHint('inspector.close');
   const inspectorInputHint = inspector.shown ? (inspectorCloseHint === '' ? 'inspector open' : `${inspectorCloseHint} to return`) : undefined;
-  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush };
+  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: pane };
   feedRef.current = feed;
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
