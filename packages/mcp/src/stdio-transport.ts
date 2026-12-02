@@ -4,13 +4,11 @@ import type { Readable, Stream, Writable } from 'node:stream';
 import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/client/stdio';
 import type { McpStdioServerConfig } from '@momonga/config';
-import { SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming, type GroupLaunchHost, type MarkedGroupLaunch, type MarkedGroupTerminate, type ProcessGroupPort, type Timing } from '@momonga/foundation';
+import { SHUTDOWN_SETTING_LIMITS, TOOL_ENVIRONMENT_MARKER_ENV, UNTRUSTED_MESSAGE_MAX_BYTES, keptStderrTail, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming, type GroupLaunchHost, type MarkedGroupLaunch, type MarkedGroupTerminate, type ProcessGroupPort, type Timing } from '@momonga/foundation';
 import type { ChildProtection, FileSystem, ProcessInspector } from '@momonga/foundation';
 
 export type StdioLaunch = { protection: ChildProtection; commandOf(argv: readonly string[]): { file: string; args: string[] } };
 
-const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
-const STDERR_TAIL_BYTES = 64 * 1024;
 const NEWLINE = 0x0a;
 const MCP_GROUP_NAMES = { marker: 'MCP marker', group: 'MCP server group' };
 
@@ -254,8 +252,7 @@ class StdioTransportImpl implements StdioTransport {
   }
 
   private onStderr(chunk: Buffer): void {
-    const combined = Buffer.concat([this.stderrTail, chunk]);
-    this.stderrTail = combined.length > STDERR_TAIL_BYTES ? Buffer.from(combined.subarray(combined.length - STDERR_TAIL_BYTES)) : combined;
+    this.stderrTail = keptStderrTail(this.stderrTail, chunk);
   }
 
   private onStdout(chunk: Buffer): void {
@@ -264,8 +261,8 @@ class StdioTransportImpl implements StdioTransport {
     for (;;) {
       const index = rest.indexOf(NEWLINE);
       const lineBytes = this.pendingBytes + (index === -1 ? rest.length : index);
-      if (lineBytes > MAX_MESSAGE_BYTES) {
-        this.reportError(new Error(`MCP server "${this.options.name}" sent a message over ${MAX_MESSAGE_BYTES} bytes`));
+      if (lineBytes > UNTRUSTED_MESSAGE_MAX_BYTES) {
+        this.reportError(new Error(`MCP server "${this.options.name}" sent a message over ${UNTRUSTED_MESSAGE_MAX_BYTES} bytes`));
         this.deliveryStopped = true;
         this.pendingChunks = [];
         this.pendingBytes = 0;

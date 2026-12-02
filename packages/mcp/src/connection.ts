@@ -2,7 +2,7 @@ import { Client, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, TRACEPAREN
 import type { CallToolResult, Implementation, JSONRPCMessage, ProtocolEra, Tool, Transport } from '@modelcontextprotocol/client';
 import { projectMcpServersFile, stripCredentialEnv } from '@momonga/config';
 import type { CredentialRules, McpServerConfig, McpServerScope } from '@momonga/config';
-import { CircuitBreaker, CredentialStoreError, MCP_CONNECT_TIMEOUT_LIMITS, JsonDepthError, OperationLimitError, checkJsonDepth, createRedactor, computeBackoff, limitEndOf, limitEndText, operationLimit, routeOf, settledOrAborted, systemTiming } from '@momonga/foundation';
+import { CircuitBreaker, CredentialStoreError, MCP_CONNECT_TIMEOUT_LIMITS, OperationLimitError, tooDeepReason, tooDeepRefusal, createRedactor, computeBackoff, limitEndOf, limitEndText, operationLimit, routeOf, settledOrAborted, systemTiming } from '@momonga/foundation';
 import type { Clock, FileSystem, OperationLimit, OutboundNetwork, Timing } from '@momonga/foundation';
 import { authorizeMcpServer } from './authorize.ts';
 import { credentialNoticesOf } from './credential-strength.ts';
@@ -229,24 +229,22 @@ const configuredCredentialsOf = (config: McpServerConfig, names: readonly string
 
 export const boundedMessages = (transport: ConnectionTransport, server: string, onNotice: ((message: string) => void) | undefined): ConnectionTransport => {
   const bounded = (handler: NonNullable<Transport['onmessage']>): NonNullable<Transport['onmessage']> => (message, extra) => {
-    try {
-      checkJsonDepth(message);
-    } catch (error) {
-      if (!(error instanceof JsonDepthError)) throw error;
-      const id = idOf(message);
-      if (id === undefined) {
-        onNotice?.(`MCP server "${server}" sent a notification that was dropped as too deep: ${error.message}`);
-        return;
-      }
-      const refusal = { jsonrpc: '2.0' as const, id, error: { code: -32603, message: `MCP server "${server}" sent a message that is too deep: ${error.message}` } };
-      if ('method' in message) {
-        transport.send(refusal).catch((failure: unknown) => onNotice?.(`MCP server "${server}": the depth refusal could not be sent: ${errorMessage(failure)}`));
-        return;
-      }
-      handler(refusal, extra);
+    const reason = tooDeepReason(message);
+    if (reason === undefined) {
+      handler(message, extra);
       return;
     }
-    handler(message, extra);
+    const id = idOf(message);
+    if (id === undefined) {
+      onNotice?.(`MCP server "${server}" sent a notification that was dropped as too deep: ${reason}`);
+      return;
+    }
+    const refusal = tooDeepRefusal(id, `MCP server "${server}"`, reason);
+    if ('method' in message) {
+      transport.send(refusal).catch((failure: unknown) => onNotice?.(`MCP server "${server}": the depth refusal could not be sent: ${errorMessage(failure)}`));
+      return;
+    }
+    handler(refusal, extra);
   };
   return new Proxy(transport, {
     get: (target, property) => {

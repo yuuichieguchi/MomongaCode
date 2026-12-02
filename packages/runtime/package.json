@@ -9,6 +9,7 @@
     "./bin": "./src/bin.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.2.0",
     "@hono/node-server": "2.1.6",
     "@momonga/agents": "*",
     "@momonga/config": "*",
