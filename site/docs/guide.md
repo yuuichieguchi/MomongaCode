@@ -252,7 +252,7 @@ The commands you will use most:
 | `/login [provider]` | Connect a model: sign in to a subscription or add an API key. |
 | `/model [model] [effort] [--start]` | Choose the model from a list, or switch to another; `--start` also makes new sessions start with it. Clicking the model name at the bottom right of the input card opens a drop-up menu that switches the session and saves `models.start`. Models no longer listed by a responding server are omitted from the drop-up and marked `not on server` (unavailable) in `/model`. |
 | `/effort` | Choose the reasoning effort of the model. Clicking the effort label at the bottom right of the input card opens a drop-up menu that applies it to the session and saves the model default. |
-| `/mode [mode] [--start]` | Choose the permission mode (`manual`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`). |
+| `/mode [mode] [--start]` | Choose the permission mode (`manual`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`). Clicking the mode label at the bottom left of the input card opens a drop-up menu for the current session; `--start` also makes new sessions start in that mode. |
 | `/style` | Choose the output style: `standard`, `concise` or `explanatory`. |
 | `/polish [<file>] [--audience <reader>]` | Revise the last answer or a file for a reader, checked against the code. |
 

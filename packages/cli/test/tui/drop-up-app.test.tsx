@@ -68,8 +68,8 @@ const prepareModelsPlace = (models: readonly string[], startModel: string) => {
   return place;
 };
 
-const readStoredSettings = (settingsFile: string): { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> } } =>
-  JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> } };
+const readStoredSettings = (settingsFile: string): { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> }; permissions?: { defaultMode?: string } } =>
+  JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as { models: { start?: string; connections: Array<{ provider: string; models: Array<{ id: string; effort?: string }> }> }; permissions?: { defaultMode?: string } };
 
 const sampleFacts = (effort?: string): FooterFacts => ({
   mode: 'manual',
@@ -126,6 +126,26 @@ describe('infoLayout model/effort spans and drop-up placement', () => {
     expect(dropUpHitAt(items, 0, placement, 28, placement.colFrom + 2)).toBe('more-down');
     expect(dropUpHitAt(items, 2, placement, 25, placement.colFrom + 2)).toBe('more-up');
     expect(dropUpHitAt(items, 2, placement, 26, placement.colFrom + 2)).toEqual({ kind: 'item', index: 2 });
+  });
+
+  it('left-aligns the drop-up box to anchor when align is left and clamps inside the card when narrow', () => {
+    const items: DropUpItem[] = [
+      { id: 'manual', label: 'manual', active: true },
+      { id: 'acceptEdits', label: 'acceptEdits', active: false },
+      { id: 'plan', label: 'plan', active: false },
+      { id: 'auto', label: 'auto', active: false },
+    ];
+    const modeLayout = infoLayout(sampleFacts('effort: medium'), 80, false);
+    const leftPlacement = dropUpPlacement(items, 80, modeLayout.mode!.from, 30, 8, 'left');
+    expect(leftPlacement.colFrom).toBe(modeLayout.mode!.from);
+    expect(leftPlacement.framed).toBe(true);
+    expect(leftPlacement.totalRows).toBe(6);
+    expect(leftPlacement.rowTo).toBe(29);
+    expect(dropUpHitAt(items, 0, leftPlacement, 25, leftPlacement.colFrom + 2)).toEqual({ kind: 'item', index: 0 });
+
+    const narrow = dropUpPlacement(items, 20, 12, 20, 8, 'left');
+    expect(narrow.colFrom).toBeLessThanOrEqual(12);
+    expect(narrow.colTo).toBeLessThanOrEqual(20);
   });
 });
 
@@ -431,6 +451,126 @@ describe('live server availability in model drop-up', () => {
       expect(stripVTControlCharacters(hinted)).not.toContain('✓ ollama/a');
     } finally {
       app.unmount();
+    }
+  });
+});
+
+describe('clicking mode pill in InfoRow opens a drop-up for the current session', () => {
+  it('opens a left-aligned mode drop-up, selects by click and keyboard without saving permissions.defaultMode, toggles, switches, and closes on Shift+Tab', async () => {
+    const place = prepareModelsPlace([MODEL_A, MODEL_B], MODEL_A);
+    const { app, terminal } = await start(
+      {
+        models: [MODEL_A, MODEL_B],
+        reasoning: { [MODEL_A]: REASONING, [MODEL_B]: REASONING },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        classifierViews: {
+          [MODEL_A]: { model: MODEL_A, key: { classifier: MODEL_A, codeDigest: 'c1', datasetDigest: 'd1' }, measurement: 'not_measured' },
+        },
+        session: {
+          ...SESSION,
+          model: MODEL_A,
+          effort: 'medium',
+        },
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
+      const modeHit = hitCoords(app, '◇ manual', 2);
+      click(terminal, modeHit.row, modeHit.col);
+      const opened = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('✓ manual') && plain.includes('acceptEdits') && plain.includes('plan') && plain.includes('auto');
+      });
+      const openedPlain = stripVTControlCharacters(opened);
+      expect(openedPlain).not.toContain('bypassPermissions');
+
+      const openedLines = columnOf(openedPlain, 120);
+      const boxTopLine = openedLines.find((line) => line.includes('╭') && line.includes('─'));
+      const infoLine = openedLines.find((line) => line.includes('◇ manual'));
+      expect(boxTopLine).toBeDefined();
+      expect(infoLine).toBeDefined();
+      expect(boxTopLine!.indexOf('╭')).toBe(infoLine!.indexOf('◇ manual'));
+      expect(openedLines[openedLines.indexOf(infoLine!) - 1]).toContain('╰');
+
+      click(terminal, modeHit.row, modeHit.col);
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ manual'));
+
+      click(terminal, modeHit.row, modeHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual'));
+      const modelHit = hitCoords(app, 'alpha  medium', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha') && !stripVTControlCharacters(shown).includes('✓ manual'));
+      click(terminal, modeHit.row, modeHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual') && !stripVTControlCharacters(shown).includes('✓ alpha'));
+
+      const planHit = hitCoords(app, '  plan', 2);
+      click(terminal, planHit.row, planHit.col);
+      await untilFrame(app, (shown) => shown.includes('◇ plan') && !stripVTControlCharacters(shown).includes('✓ manual'));
+      expect(readStoredSettings(place.userFile).permissions?.defaultMode).toBeUndefined();
+
+      const planModeHit = hitCoords(app, '◇ plan', 2);
+      click(terminal, planModeHit.row, planModeHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ plan'));
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('◇ auto') && !stripVTControlCharacters(shown).includes('✓ plan'));
+      await untilFrame(app, 'has not been measured for this version');
+      expect(readStoredSettings(place.userFile).permissions?.defaultMode).toBeUndefined();
+
+      const autoHit = hitCoords(app, '◇ auto', 2);
+      click(terminal, autoHit.row, autoHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ auto'));
+      app.stdin.write(KEYS.shiftTab);
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && !stripVTControlCharacters(shown).includes('✓ auto'));
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('includes bypassPermissions when bypassAllowed is true, allows switching while busy, and ignores unconnected clicks', async () => {
+    const place = prepareModelsPlace([MODEL_A], MODEL_A);
+    const { app, backend, terminal } = await start(
+      {
+        models: [MODEL_A],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: MODEL_A, bypassAllowed: true },
+      },
+      {},
+      { columns: 120, rows: 35 },
+    );
+    try {
+      await untilFrame(app, '◇ manual');
+      await runStarted(backend, app, 'working');
+      await untilFrame(app, 'esc to cancel');
+
+      const modeHit = hitCoords(app, '◇ manual', 2);
+      click(terminal, modeHit.row, modeHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('bypassPermissions'));
+      expect(stripVTControlCharacters(opened)).toContain('✓ manual');
+
+      const bypassHit = hitCoords(app, '  bypassPermissions', 2);
+      click(terminal, bypassHit.row, bypassHit.col);
+      await untilFrame(app, (shown) => shown.includes('◇ bypassPermissions') && !stripVTControlCharacters(shown).includes('✓ manual'));
+    } finally {
+      app.unmount();
+    }
+
+    const unconnected = await start({ models: [] }, {}, { columns: 120, rows: 35 });
+    try {
+      await untilFrame(unconnected.app, 'Connect a model to start');
+      unconnected.app.stdin.write(KEYS.escape);
+      const askFrame = await untilFrame(unconnected.app, 'Ask anything');
+      expect(stripVTControlCharacters(askFrame)).not.toContain('◇ manual');
+      const askHit = hitCoords(unconnected.app, 'Ask anything');
+      click(unconnected.terminal, askHit.row + 2, askHit.col + 3);
+      unconnected.app.stdin.write('/help');
+      await untilFrame(unconnected.app, '/help');
+      expect(stripVTControlCharacters(unconnected.app.lastFrame() ?? '')).not.toContain('✓ manual');
+      expect(stripVTControlCharacters(unconnected.app.lastFrame() ?? '')).not.toContain('acceptEdits');
+    } finally {
+      unconnected.app.unmount();
     }
   });
 });

@@ -128,6 +128,7 @@ import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, applyAppearance, applyTheme, surfacedAppearanceOf, surfacesShown } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
 import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, runStarting, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf, WAITING_FOR_MODEL } from './transcript.ts';
+import { selectableModes } from '../modes.ts';
 import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
@@ -1223,8 +1224,29 @@ export function App(props: AppProps) {
     setDropUp({ kind: 'effort', items, index, top: topFor(index, 0, items.length, dropUpVisibleCap()) });
   };
 
+  const openModeDropUp = (): void => {
+    cancelDropUpCheck();
+    if (dropUpRef.current?.kind === 'mode') {
+      setDropUp(undefined);
+      return;
+    }
+    if (sessionModelRef.current === undefined) {
+      setDropUp(undefined);
+      return;
+    }
+    const available = selectableModes({ bypassAllowed });
+    const items: DropUpItem[] = available.map((candidate) => ({ id: candidate, label: candidate, active: candidate === mode }));
+    const index = Math.max(0, available.indexOf(mode));
+    setDropUp({ kind: 'mode', items, index, top: topFor(index, 0, items.length, dropUpVisibleCap()) });
+  };
+
   const chooseDropUpItem = (kind: DropUpKind, item: DropUpItem): void => {
     setDropUp(undefined);
+    if (kind === 'mode') {
+      const chosen = item.id as PermissionMode;
+      if (chosen !== mode) applyMode(chosen);
+      return;
+    }
     if (kind === 'model') {
       if (item.id === sessionModelRef.current) {
         void writeStart({ backend, info: note, wait: waitFor }, item.id).catch(reportFlowError);
@@ -2103,14 +2125,18 @@ export function App(props: AppProps) {
     return undefined;
   };
 
-  const cycleMode = (): void => {
+  const applyMode = (chosen: PermissionMode): void => {
     backend
-      .setMode(nextMode({ current: mode, bypassAllowed }))
+      .setMode(chosen)
       .then((session) => {
         setModeState(session.permissionMode);
         view.showToast(modeToastText(session.permissionMode));
         showAutoNotice(session);
       }, reportError);
+  };
+
+  const cycleMode = (): void => {
+    applyMode(nextMode({ current: mode, bypassAllowed }));
   };
 
 
@@ -2788,6 +2814,7 @@ export function App(props: AppProps) {
           prompts.dismissInvitation();
         }
         if (action === 'mode.cycle') {
+          if (dropUpRef.current !== undefined) setDropUp(undefined);
           if (sessionModel !== undefined) cycleMode();
         } else if (route === 'prompt') prompts.runPromptKey(event, pressed);
         else onDraftKey(route, event, pressed, action, typed);
@@ -3346,10 +3373,18 @@ export function App(props: AppProps) {
   });
   const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
   const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
-  const dropUpAnchor = dropUpShown === undefined || infoAnchorLayout === undefined ? undefined : dropUpShown.kind === 'effort' ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to) : infoAnchorLayout.model?.to;
+  const dropUpAnchor =
+    dropUpShown === undefined || infoAnchorLayout === undefined
+      ? undefined
+      : dropUpShown.kind === 'mode'
+        ? infoAnchorLayout.mode?.from
+        : dropUpShown.kind === 'effort'
+          ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to)
+          : infoAnchorLayout.model?.to;
+  const dropUpAlign = dropUpShown?.kind === 'mode' ? 'left' : 'right';
   const dropUpAnchorRow = infoRowOf(regionAllocation);
   const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(rows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
-  const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows);
+  const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows, dropUpAlign);
   usePromptPointer({
     terminal: columnTerminal,
     active: fullscreen && !switching,
@@ -3411,7 +3446,7 @@ export function App(props: AppProps) {
       if (event.row === pressedInfo.row && event.col === pressedInfo.col && infoAt(event) === pressedInfo.control) {
         if (pressedInfo.control === 'send') onKey(SEND_MARK_KEY, chordPressOf(keys, 'prompt.submit'));
         else if (pressedInfo.control === 'mode') {
-          if (sessionModel !== undefined) cycleMode();
+          if (sessionModel !== undefined) openModeDropUp();
         } else if (pressedInfo.control === 'model' && phase.kind === 'ready') {
           openModelDropUp();
         } else if (pressedInfo.control === 'effort' && phase.kind === 'ready') {
@@ -3447,7 +3482,7 @@ export function App(props: AppProps) {
       }
       if (hit?.region === 'info') {
         const control = infoAt(event);
-        if (control === 'model' || control === 'effort') {
+        if (control === 'mode' || control === 'model' || control === 'effort') {
           infoPress.current = { control, row: event.row, col: event.col };
           return true;
         }

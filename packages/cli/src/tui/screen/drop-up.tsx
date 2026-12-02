@@ -9,7 +9,9 @@ import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
 import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
 import { cutToWidth, displayWidth } from './wrap.ts';
 
-export type DropUpKind = 'model' | 'effort';
+export type DropUpKind = 'mode' | 'model' | 'effort';
+
+export type DropUpAlign = 'left' | 'right';
 
 export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly disabled?: boolean };
 
@@ -66,12 +68,14 @@ const INACTIVE_MARK = '  ';
 const SIDE_CHROME_WIDTH = 4;
 const MARK_WIDTH = 2;
 
-export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, anchorEnd: number, anchorRow: number, maxRows: number): DropUpPlacement => {
+export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, anchor: number, anchorRow: number, maxRows: number, align: DropUpAlign = 'right'): DropUpPlacement => {
   const inner = cardInnerWidth(columns);
   const maxLabel = Math.max(0, ...items.map((item) => displayWidth(escapeTerminalLine(item.label))));
   const boxWidth = Math.min(inner, Math.max(MIN_DROP_UP_WIDTH, maxLabel + SIDE_CHROME_WIDTH + MARK_WIDTH));
-  const anchorRight = Math.min(inner, Math.max(boxWidth, anchorEnd - (1 + CARD_TEXT_LEFT)));
-  const leftOffset = Math.max(0, anchorRight - boxWidth);
+  const leftOffset =
+    align === 'left'
+      ? Math.min(Math.max(0, inner - boxWidth), Math.max(0, anchor - (1 + CARD_TEXT_LEFT)))
+      : Math.max(0, Math.min(inner, Math.max(boxWidth, anchor - (1 + CARD_TEXT_LEFT))) - boxWidth);
   const colFrom = 1 + CARD_TEXT_LEFT + leftOffset;
   const colTo = colFrom + boxWidth;
   const availableRows = Math.max(0, Math.min(maxRows, anchorRow - 1));
