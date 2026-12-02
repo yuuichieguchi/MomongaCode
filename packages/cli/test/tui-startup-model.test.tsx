@@ -13,7 +13,7 @@ const QWEN = 'ollama/qwen3.8:27b';
 
 describe('the model on the start screen', () => {
   it('shows the model by its display name, and no fallback line', async () => {
-    const { app } = await start({ session: { model: DEVSTRAL }, models: [DEVSTRAL, QWEN], chain: [DEVSTRAL, QWEN] }, { startup: config }, { columns: 80, rows: 16, screen: 'scrollback' });
+    const { app } = await start({ session: { model: DEVSTRAL }, models: [DEVSTRAL, QWEN], chain: [DEVSTRAL, QWEN] }, { startup: config }, { columns: 80, rows: 20, screen: 'scrollback' });
     const screen = await untilFrame(app, 'model: ollama/devstral-small-2');
     expect(screen).not.toContain(`model: ${DEVSTRAL}`);
     expect(screen).not.toContain('fallback:');

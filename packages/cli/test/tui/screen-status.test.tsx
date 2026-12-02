@@ -49,7 +49,7 @@ describe('the waiting row in the screen (6.1)', () => {
     app.unmount();
   });
 
-  it('keeps one blank row between waiting for the model and the chips row while busy and leaves no extra blank row when idle', async () => {
+  it('keeps one blank row above the chips row while busy and while idle', async () => {
     const { app, backend } = await working({ columns: 80, rows: 20 });
     const busyLines = linesOf(app.lastFrame());
     const waitingIdx = busyLines.findIndex((line) => line.startsWith('⠋ waiting for the model'));
@@ -60,7 +60,8 @@ describe('the waiting row in the screen (6.1)', () => {
     backend.finish(runView());
     const idleLines = linesOf(await untilFrame(app, (shown) => !shown.includes('to cancel')));
     const chipIdx = idleLines.findIndex((line) => /^ ▭ /.test(line));
-    expect(chipIdx).toBeGreaterThanOrEqual(0);
+    expect(chipIdx).toBeGreaterThan(0);
+    expect(idleLines[chipIdx - 1]?.trim()).toBe('');
     expect(idleLines[chipIdx + 1]).toMatch(/^╭─+╮$/);
     app.unmount();
   });
