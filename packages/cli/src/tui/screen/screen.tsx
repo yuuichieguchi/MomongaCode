@@ -100,7 +100,6 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
         <Limited rows={allocation.header}>{regions.header}</Limited>
         {regions.transcript}
         <Limited rows={allocation.waiting}>{regions.waiting}</Limited>
-        <Limited rows={allocation.invitation}>{regions.invitation}</Limited>
         <Limited rows={allocation.chips}>{regions.chips}</Limited>
         {panel === undefined ? (
           <Limited rows={cardRowsOf(allocation)}>{regions.card}</Limited>
@@ -110,6 +109,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
             <Limited rows={allocation.input}>{panel}</Limited>
           </>
         )}
+        <Limited rows={allocation.invitation}>{regions.invitation}</Limited>
         <Limited rows={allocation.footer}>{regions.footer}</Limited>
         <Limited rows={allocation.subagents}>{regions.subagents}</Limited>
         <Limited rows={allocation.suggestionHint}>{regions.suggestionHint}</Limited>
@@ -137,7 +137,6 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
         <Box flexDirection="column" marginLeft={columnLeft} width={place.width} flexGrow={panel === undefined ? 0 : 1} flexShrink={1} overflow="hidden">
           {panel === undefined ? <Region rows={allocation.viewport}>{regions.transcript}</Region> : panelFollows === undefined ? <NewestRows>{regions.transcript}</NewestRows> : <Region rows={panelFollows}>{regions.transcript}</Region>}
           <Region rows={allocation.waiting}>{regions.waiting}</Region>
-          <Region rows={allocation.invitation}>{regions.invitation}</Region>
           <Region rows={allocation.chips}>{regions.chips}</Region>
           {panel === undefined ? (
             <Region rows={cardRowsOf(allocation)}>{regions.card}</Region>
@@ -149,6 +148,7 @@ export function Screen({ view, columns, rows, host, sidebar = false, fullWidthHe
               </PanelRows>
             </>
           )}
+          <Region rows={allocation.invitation}>{regions.invitation}</Region>
           {panelFollows === undefined ? null : <Box flexGrow={1} flexShrink={1} />}
         </Box>
         {allocation.footer === 0 ? null : fullWidthFooter ? (

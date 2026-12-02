@@ -81,7 +81,7 @@ describe('row allocation', () => {
     }
   });
 
-  it('gives the line of an open invitation its own row before the other rows above the card, at 15 rows and at the smallest height', () => {
+  it('gives the line of an open invitation its own row between the card and the footer, at 15 rows and at the smallest height', () => {
     const crowded: RowRequests = { header: 0, waiting: 1, inputRows: 9, invitation: 1, menu: 0, subagents: 9, footerSecond: 1, suggestionHint: 0, lines: 9, panel: undefined, chips: 0, spacer: 0 };
     expect(allocate(15, crowded).invitation).toBe(1);
     expect(allocate(RESERVED_ROWS, crowded)).toEqual({ header: 0, viewport: 1, waiting: 0, invitation: 0, chips: 0, top: 1, menu: 0, lines: 0, input: 1, spacer: 0, info: 1, bottom: 1, footer: 1, subagents: 0, suggestionHint: 0 });
@@ -94,8 +94,8 @@ describe('row allocation', () => {
     const rows = allocate(24, { ...none, waiting: 1, menu: 2, lines: 1 });
     expect(inputTopOf(rows)).toBe(rows.viewport + 5);
     expect(regionAt(rows, inputTopOf(rows) + 1)).toEqual({ region: 'input', row: 0 });
-    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, invitation: 1, menu: 0, lines: 2, chips: 0 }, 1))).toBe(12);
-    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, invitation: 0, menu: 30, lines: 0, chips: 0 }, 1))).toBe(31);
+    expect(inputTopOf(naturalRows(7, { header: 0, waiting: 1, menu: 0, lines: 2, chips: 0 }, 1))).toBe(11);
+    expect(inputTopOf(naturalRows(0, { header: 0, waiting: 0, menu: 30, lines: 0, chips: 0 }, 1))).toBe(31);
   });
 
   it('pins the header row above the transcript, from the rows above the input, and moves the transcript and the input top down by it', () => {
@@ -105,7 +105,7 @@ describe('row allocation', () => {
     expect(regionAt(rows, 2)).toEqual({ region: 'viewport', row: 0 });
     expect(inputTopOf(rows)).toBe(20);
     expect(allocate(24, { ...none, header: 1 }).input).toBe(allocate(24, none).input);
-    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, invitation: 0, menu: 0, lines: 0, chips: 0 }, 1))).toBe(9);
+    expect(inputTopOf(naturalRows(7, { header: 1, waiting: 0, menu: 0, lines: 0, chips: 0 }, 1))).toBe(9);
   });
 
   it('gives the accept hint of a shown suggestion its row first from the rows left, so the viewport is one row shorter and the input keeps its rows', () => {

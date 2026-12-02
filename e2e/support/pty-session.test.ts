@@ -170,4 +170,12 @@ describe('the pty session of the e2e tests', () => {
     expect(parsed.region('input')).toEqual(['Ask anything', '+  ◇ acceptEdits']);
     expect(parsed.region('footer')).toEqual([toast]);
   });
+
+  it('extracts input when an invitation line sits between the card bottom and tokens', async () => {
+    const { session, draw } = harness();
+    draw(HOME_AND_CLEAR + ['header', `╭${'─'.repeat(COLUMNS - 2)}╮`, `│ ${'Ask anything'.padEnd(COLUMNS - 4)} │`, `│ ${'+  ◇ manual'.padEnd(COLUMNS - 4)} │`, `╰${'─'.repeat(COLUMNS - 2)}╯`, 'Use your ChatGPT plan', FOOTER].join('\r\n'));
+    const parsed = await session.waitFor({ shows: '◇ manual', in: 'input' });
+    expect(parsed.region('input')).toEqual(['Ask anything', '+  ◇ manual']);
+    expect(parsed.region('footer')).toEqual([FOOTER]);
+  });
 });

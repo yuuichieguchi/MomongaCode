@@ -6,7 +6,7 @@ import type { ViewTarget } from './subagents.tsx';
 import { fillOf, selectionOver, styleOf } from './theme.ts';
 import { cutToWidth, displayWidth } from './wrap.ts';
 
-export type SidebarAction = 'new' | 'resume' | 'commands' | 'settings';
+export type SidebarAction = 'new' | 'resume' | 'settings';
 
 export type SidebarTarget =
   | { readonly kind: 'action'; readonly action: SidebarAction }
@@ -44,8 +44,6 @@ const LIVE_DOT = '●';
 
 const ACTIONS: readonly { readonly label: string; readonly action: SidebarAction }[] = [
   { label: '+  New conversation', action: 'new' },
-  { label: '↺  Resume', action: 'resume' },
-  { label: '≡  Commands', action: 'commands' },
   { label: '◇  Settings', action: 'settings' },
 ];
 
@@ -65,7 +63,7 @@ export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
   });
 
   const safeFolder = escapeTerminalLine(folder);
-  const sessionsStart = 8;
+  const sessionsStart = 6;
   const agentEntries: { readonly label: string; readonly active: boolean; readonly target: ViewTarget }[] = [
     { label: `${shownAgentId === undefined ? '◆' : '◇'}  main`, active: shownAgentId === undefined, target: { kind: 'main' } },
     ...subagents.map((subagent) => {

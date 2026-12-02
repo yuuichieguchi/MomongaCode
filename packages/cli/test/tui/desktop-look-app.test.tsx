@@ -10,11 +10,12 @@ import type { TuiSettingsPort } from '../../src/tui/screen/notify.ts';
 import { SIDEBAR_MIN_COLUMNS, SIDEBAR_WIDTH } from '../../src/tui/screen/surface.ts';
 import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
-import { SESSION } from '../fake-backend.ts';
+import { SESSION, runView } from '../fake-backend.ts';
 import { freshHome } from '../fresh-home.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
+import { startPlan } from '../fake-plan-gateway.tsx';
 import { columnOf, mainPaneOf } from './screen-fakes.ts';
 import { freshPlace } from './settings-harness.tsx';
 import { DARK_REPLY, LIGHT_REPLY, SURFACE_PAINT, startSurfaces } from './surface-harness.tsx';
@@ -250,6 +251,12 @@ describe('desktop-look HomeView and Chat transition', () => {
     const plain = stripVTControlCharacters(shown);
 
     expect(shown).toContain('\u001b[4mmy-app\u001b[24m');
+    const lines = plain.split('\n');
+    const earLine = lines.find((line) => line.includes('∩   ∩')) ?? '';
+    const faceLine = lines.find((line) => line.includes('•ᴥ•')) ?? '';
+    const tailLine = lines.findLast((line) => line.includes('╰─╮')) ?? '';
+    expect(displayWidth(earLine.slice(0, earLine.indexOf('∩   ∩'))) - displayWidth(faceLine.slice(0, faceLine.indexOf('╭────')))).toBe(5);
+    expect(displayWidth(tailLine.slice(0, tailLine.indexOf('╰─╮'))) - displayWidth(faceLine.slice(0, faceLine.indexOf('╭────')))).toBe(7);
     for (const item of HOME_SUGGESTIONS) {
       expect(plain).toContain(item.icon);
       expect(plain).toContain(item.label.split(' ')[0] ?? '');
@@ -311,6 +318,21 @@ describe('desktop-look HomeView and Chat transition', () => {
     expect(plain).toContain(`! ${notice}`);
     app.unmount();
   });
+
+  it('places the ChatGPT invitation below the input card bottom edge and above tokens, leaving chips alone above the card', async () => {
+    const { app } = await startPlan({ accounts: [] });
+    const shown = await untilFrame(app, 'Use your ChatGPT plan in this app.');
+    const lines = mainPaneOf(stripVTControlCharacters(shown), 100);
+    const chipsRow = lines.findIndex((line) => line.includes('▭'));
+    const cardBottomRow = lines.findLastIndex((line) => line.trimStart().startsWith('╰') || line.trimStart().startsWith('▝'));
+    const invitationRow = lines.findIndex((line) => line.includes('Use your ChatGPT plan in this app.'));
+    const footerRow = lines.findLastIndex((line) => line.trimStart().startsWith('tokens:'));
+    expect(chipsRow).toBeGreaterThanOrEqual(0);
+    expect(chipsRow).toBeLessThan(cardBottomRow);
+    expect(invitationRow).toBeGreaterThan(cardBottomRow);
+    expect(invitationRow).toBeLessThan(footerRow);
+    app.unmount();
+  });
 });
 
 describe('desktop-look Sidebar', () => {
@@ -348,31 +370,43 @@ describe('desktop-look Sidebar', () => {
     app.unmount();
   });
 
-  it('supports ctrl+x s focus navigation, mouse clicks on actions and agents, live ● indicator, and AgentList suppression', async () => {
+  it('supports ctrl+x s focus navigation, mouse clicks on actions, sessions, and agents without Resume/Commands or Home flicker, live ● indicator, and AgentList suppression', async () => {
     const place = freshPlace();
     const { app, backend, terminal } = await start(
       {
         settingsPlace: { home: place.home, projectDir: place.project },
-        conversations: [{ session: { id: 'sess-prev', createdAt: 1000 }, firstPrompt: 'earlier task', runs: [{ id: 'r-prev', frames: [] }] }],
+        conversations: [
+          {
+            session: { id: 'sess-prev', createdAt: 1000 },
+            firstPrompt: 'earlier task',
+            runs: [
+              {
+                id: 'r-prev',
+                frames: [
+                  frame({ type: 'user.message', text: 'earlier task' }),
+                  frame({ type: 'agent.message.delta', step: 1, itemId: 'm1', text: 'prev answer' }),
+                  frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+                ],
+              },
+            ],
+          },
+        ],
       },
-      {},
+      { startup: STARTUP },
       { columns: 140, rows: 35 },
     );
-    await untilFrame(app, 'earlier task');
+    const initial = await untilFrame(app, 'earlier task');
+    const initialPlain = stripVTControlCharacters(initial);
+    expect(initialPlain).not.toContain('↺  Resume');
+    expect(initialPlain).not.toContain('≡  Commands');
+    expect(initialPlain).toContain('+  New conversation');
+    expect(initialPlain).toContain('◇  Settings');
 
-    // Focus sidebar via ctrl+x s, move down to Commands (index 0=search, 1=New, 2=Resume, 3=Commands), activate with Enter.
+    // Focus sidebar via ctrl+x s, move down to ◇ Settings (index 0=search, 1=New, 2=Settings), activate with Enter.
     app.stdin.write(CTRL_X_S);
     app.stdin.write(KEYS.down);
     app.stdin.write(KEYS.down);
-    app.stdin.write(KEYS.down);
     app.stdin.write(KEYS.enter);
-    await untilFrame(app, (shown) => cardContentLines(shown, 140).includes('/'));
-    app.stdin.write(KEYS.backspace);
-    await untilFrame(app, ASK_ANYTHING_PLACEHOLDER);
-
-    // Click Settings in sidebar to open Settings screen, then close with Esc.
-    const settingsHit = hitCoords(app, '◇  Settings', 2);
-    click(terminal, settingsHit.row, settingsHit.col);
     await untilFrame(app, 'Search settings…');
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('Search settings…'));
@@ -394,6 +428,46 @@ describe('desktop-look Sidebar', () => {
     const subHit = hitCoords(app, 'explore:', 2);
     click(terminal, subHit.row, subHit.col);
     await untilFrame(app, 'Subagent explore');
+    app.unmount();
+  });
+
+  it('switches sessions from the sidebar without flashing HomeView while loading', async () => {
+    const place = freshPlace();
+    const { app, backend, terminal } = await start(
+      {
+        settingsPlace: { home: place.home, projectDir: place.project },
+        conversations: [
+          {
+            session: { id: 'sess-prev', createdAt: 1000 },
+            firstPrompt: 'earlier task',
+            runs: [
+              {
+                id: 'r-prev',
+                frames: [
+                  frame({ type: 'user.message', text: 'earlier task' }),
+                  frame({ type: 'agent.message.delta', step: 1, itemId: 'm1', text: 'prev answer' }),
+                  frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { startup: STARTUP },
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'earlier task');
+    await runStarted(backend, app, 'work');
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView());
+    await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('●'));
+
+    const beforeSwitch = app.frames.length;
+    const prevHit = hitCoords(app, 'earlier task', 2);
+    click(terminal, prevHit.row, prevHit.col);
+    await untilFrame(app, 'prev answer');
+    const switchFrames = app.frames.slice(beforeSwitch).map((shown) => stripVTControlCharacters(shown));
+    expect(switchFrames.some((shown) => shown.includes('What shall we build in'))).toBe(false);
     app.unmount();
   });
 });

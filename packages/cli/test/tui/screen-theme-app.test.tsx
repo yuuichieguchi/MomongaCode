@@ -3,6 +3,7 @@ import { systemTiming } from '@momonga/foundation';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/tui/app.tsx';
 import type { ColourHost } from '../../src/tui/screen/theme.ts';
+import { SIDEBAR_WIDTH } from '../../src/tui/screen/surface.ts';
 import type { TerminalState } from '../../src/tui/terminal/layer.ts';
 import { fakeBackend } from '../fake-backend.ts';
 import { renderObservable, untilFrame } from '../ink-helpers.ts';
@@ -48,7 +49,7 @@ const startOn = async (backgroundColor: string | undefined, colour: ColourHost |
   await untilFrame(app, 'hello there');
   app.stdin.write('\r');
   await backend.called('openSession');
-  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.includes('hello there')) && sentRowsOf(frame).some((row) => row.includes('Ask anything')));
+  await untilFrame(app, (frame) => sentRowsOf(frame).some((row) => row.slice(SIDEBAR_WIDTH).includes('hello there')) && sentRowsOf(frame).some((row) => row.includes('Ask anything')));
   return {
     app,
     report: (next: string): void => {
@@ -62,7 +63,7 @@ const sentRowsOf = (frame: string): string[] => stripVTControlCharacters(frame).
 
 const everythingWritten = (app: Instance): string => app.frames.join('\n');
 
-const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => line.includes('hello there') && !stripVTControlCharacters(line).includes('mode:')) ?? '';
+const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => stripVTControlCharacters(line).slice(SIDEBAR_WIDTH).includes('hello there') && !stripVTControlCharacters(line).includes('mode:')) ?? '';
 
 describe('colour on the screen', () => {
   it('writes no colour sequence anywhere when NO_COLOR is asked, and keeps the attributes', async () => {

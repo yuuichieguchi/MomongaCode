@@ -2,7 +2,7 @@ import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, SUBAGENT_ROWS_MAX } from '.
 
 export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined; chips: number; spacer: number };
 
-export const REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
+export const REGIONS = ['header', 'viewport', 'waiting', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'invitation', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Region = (typeof REGIONS)[number];
 
@@ -41,9 +41,9 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const subagents = take(Math.min(requests.subagents, subagentRowsCap(height)));
   const footerSecond = take(requests.footerSecond);
   const spacer = carded ? take(requests.spacer) : 0;
+  const invitation = carded ? take(requests.invitation) : 0;
   const header = take(requests.header);
   const chips = carded ? take(requests.chips) : 0;
-  const invitation = carded ? take(requests.invitation) : 0;
   const waiting = take(requests.waiting);
   const menu = carded ? take(Math.min(requests.menu, menuRowsCap(height))) : 0;
   const lines = take(requests.lines);
@@ -62,20 +62,19 @@ export const scrollbackRows = (rows: number, requests: RowRequests, panelRows: n
 
 export const drawnTranscriptRows = (viewport: number, held: number): number => Math.max(VIEWPORT_ROWS, Math.min(viewport, held));
 
-export type RowsAboveInput = Pick<RowAllocation, 'header' | 'viewport' | 'waiting' | 'invitation' | 'top' | 'menu' | 'lines' | 'chips'>;
+export type RowsAboveInput = Pick<RowAllocation, 'header' | 'viewport' | 'waiting' | 'top' | 'menu' | 'lines' | 'chips'>;
 
-export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'header' | 'waiting' | 'invitation' | 'menu' | 'lines' | 'chips'>, top: number): RowsAboveInput => ({
+export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'header' | 'waiting' | 'menu' | 'lines' | 'chips'>, top: number): RowsAboveInput => ({
   header: requests.header,
   viewport: transcript,
   waiting: requests.waiting,
-  invitation: requests.invitation,
   top,
   menu: requests.menu,
   lines: requests.lines,
   chips: requests.chips,
 });
 
-export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.invitation + rows.chips + rows.top + rows.menu + rows.lines;
+export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
 
 export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
   let top = 1;

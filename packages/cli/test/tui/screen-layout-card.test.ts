@@ -30,18 +30,18 @@ describe('row allocation of the input card', () => {
     expect(allocate(RESERVED_ROWS, withChips)).toEqual(rowsOf({ ...CARD, viewport: 1 }));
   });
 
-  it('serves input rows, subagents, the second footer row and the view header before the chips row', () => {
+  it('serves input rows, subagents, the second footer row, the invitation and the view header before the chips row', () => {
     expect(allocate(7, { ...withChips, inputRows: 2 })).toMatchObject({ chips: 0, input: 2, info: 1, viewport: 1 });
     expect(allocate(7, { ...withChips, subagents: 1 })).toMatchObject({ chips: 0, subagents: 1, viewport: 1 });
     expect(allocate(7, { ...withChips, footerSecond: 1 })).toMatchObject({ chips: 0, footer: 2, viewport: 1 });
+    expect(allocate(7, { ...withChips, invitation: 1 })).toMatchObject({ chips: 0, invitation: 1, viewport: 1 });
     expect(allocate(7, { ...withChips, header: 1 })).toMatchObject({ chips: 0, header: 1, viewport: 1 });
   });
 
-  it('serves the chips row before the invitation, the waiting row, the menu and the lines', () => {
+  it('serves the chips row before the waiting row, the menu and the lines', () => {
     expect(allocate(7, { ...withChips, waiting: 1 })).toMatchObject({ chips: 1, waiting: 0, viewport: 1 });
     expect(allocate(7, { ...withChips, menu: 3 })).toMatchObject({ chips: 1, menu: 0, viewport: 1 });
     expect(allocate(7, { ...withChips, lines: 2 })).toMatchObject({ chips: 1, lines: 0, viewport: 1 });
-    expect(allocate(7, { ...withChips, invitation: 1 })).toMatchObject({ chips: 1, invitation: 0, viewport: 1 });
   });
 
   it('sums to the height and keeps the chips row within its request, for any height and requests', () => {
@@ -74,8 +74,8 @@ describe('row allocation of the input card', () => {
 });
 
 describe('regionAt with the chips row', () => {
-  it('places the chips row above the card, between the invitation and the top border', () => {
-    expect(REGIONS).toEqual(['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint']);
+  it('places the chips row above the card and the invitation below the bottom border', () => {
+    expect(REGIONS).toEqual(['header', 'viewport', 'waiting', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'invitation', 'footer', 'subagents', 'suggestionHint']);
   });
 
   it('finds the chips row, card top, the text and info rows and the card bottom in that order', () => {
@@ -114,14 +114,14 @@ describe('the card in the vertical order (P1)', () => {
     expect(rows['menu']).toBe(2);
   });
 
-  it('stands the waiting row, the invitation and the chips above the card, and the menu and the lines inside it between its top and the text rows', () => {
+  it('stands the waiting row and the chips above the card, the menu and lines inside it, and the invitation below its bottom border', () => {
     const order = regionsTopDown(allocate(30, everything), 30);
-    expect(order).toEqual(['viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'info', 'bottom', 'footer']);
+    expect(order).toEqual(['viewport', 'waiting', 'chips', 'top', 'menu', 'lines', 'input', 'info', 'bottom', 'invitation', 'footer']);
   });
 
-  it('keeps the text rows where they are when only the waiting row, the invitation, the menu, the lines or the chips change', () => {
+  it('keeps the text rows where they are when only the waiting row, the menu, the lines or the chips change', () => {
     const base = firstRowOf(allocate(30, none), 30, 'input');
-    for (const change of [{ waiting: 1 }, { invitation: 1 }, { menu: 4 }, { lines: 2 }, { chips: 1 }, { waiting: 1, invitation: 1, menu: 3, lines: 2, chips: 1 }]) {
+    for (const change of [{ waiting: 1 }, { menu: 4 }, { lines: 2 }, { chips: 1 }, { waiting: 1, menu: 3, lines: 2, chips: 1 }]) {
       const rows = allocate(30, { ...none, ...change } as RowRequests);
       expect(firstRowOf(rows, 30, 'input')).toBe(base);
       expect(firstRowOf(rows, 30, 'top')).toBeGreaterThan(0);

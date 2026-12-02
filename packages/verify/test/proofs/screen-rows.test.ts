@@ -80,12 +80,12 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
         const height = heightOf(arith);
         const requests = requestsOf(arith, '');
         const changed = requestsOf(arith, 'changed-');
-        for (const name of ['inputRows', 'spacer', 'subagents', 'footerSecond', 'suggestionHint'] as const) arith.given(changed[name].eq(requests[name]));
+        for (const name of ['inputRows', 'spacer', 'invitation', 'subagents', 'footerSecond', 'suggestionHint'] as const) arith.given(changed[name].eq(requests[name]));
         const panel = withPanel ? arith.int('panel') : undefined;
         if (panel !== undefined) arith.given(panel.ge(0));
         const before = allocateWith(ops, height, requests, panel);
         const after = allocateWith(ops, height, changed, panel);
-        const goal = ctx.And(before.top.eq(after.top), before.input.eq(after.input), before.spacer.eq(after.spacer), before.info.eq(after.info), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
+        const goal = ctx.And(before.top.eq(after.top), before.input.eq(after.input), before.spacer.eq(after.spacer), before.invitation.eq(after.invitation), before.info.eq(after.info), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
         expect(await prove(arith, goal)).toEqual({ status: 'proved' });
       },
       SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS,
@@ -93,7 +93,7 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
   }
   for (const withPanel of [false, true]) {
     it(
-      `keeps the text rows of the card and every row below them where they are when only the waiting row, the invitation, the menu, the lines or the chips change, ${withPanel ? 'with' : 'without'} a prompt panel`,
+      `keeps the text rows of the card and every row below them where they are when only the waiting row, the menu, the lines or the chips change, ${withPanel ? 'with' : 'without'} a prompt panel`,
       async () => {
         const arith = proofArith(z3.engine().api, `screen-rows-chips-still-${withPanel ? 'panel' : 'input'}`);
         const { ctx } = arith;
@@ -101,13 +101,13 @@ describe('screen rows (design/cli-tui.md sections 3.1 and 15.4): the allocation 
         const height = heightOf(arith);
         const requests = requestsOf(arith, '');
         const changed = requestsOf(arith, 'changed-');
-        for (const name of ['inputRows', 'spacer', 'subagents', 'footerSecond', 'suggestionHint', 'header'] as const) arith.given(changed[name].eq(requests[name]));
+        for (const name of ['inputRows', 'spacer', 'invitation', 'subagents', 'footerSecond', 'suggestionHint', 'header'] as const) arith.given(changed[name].eq(requests[name]));
         const panel = withPanel ? arith.int('panel') : undefined;
         if (panel !== undefined) arith.given(panel.ge(0));
         const before = allocateWith(ops, height, requests, panel);
         const after = allocateWith(ops, height, changed, panel);
-        const textTop = (rows: Allocation<ProofInt>): ProofInt => rows.header.add(rows.viewport).add(rows.waiting).add(rows.invitation).add(rows.chips).add(rows.top).add(rows.menu).add(rows.lines);
-        const goal = ctx.And(textTop(before).eq(textTop(after)), before.header.eq(after.header), before.top.eq(after.top), before.input.eq(after.input), before.spacer.eq(after.spacer), before.info.eq(after.info), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
+        const textTop = (rows: Allocation<ProofInt>): ProofInt => rows.header.add(rows.viewport).add(rows.waiting).add(rows.chips).add(rows.top).add(rows.menu).add(rows.lines);
+        const goal = ctx.And(textTop(before).eq(textTop(after)), before.header.eq(after.header), before.top.eq(after.top), before.input.eq(after.input), before.spacer.eq(after.spacer), before.invitation.eq(after.invitation), before.info.eq(after.info), before.bottom.eq(after.bottom), before.footer.eq(after.footer), before.subagents.eq(after.subagents), before.suggestionHint.eq(after.suggestionHint));
         expect(await prove(arith, goal)).toEqual({ status: 'proved' });
       },
       SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS,

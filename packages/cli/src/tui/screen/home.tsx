@@ -74,23 +74,25 @@ export const homeCardAt = (width: number, height: number, folder: string, notice
   return undefined;
 };
 
-function FigureView() {
+function FigureView({ width }: { width: number }) {
   const pose = useContext(TailPoseContext);
   const swung = useSyncExternalStore(pose.subscribe, pose.swung);
   return (
-    <Box flexDirection="column" alignItems="center">
-      {FIGURE.map((row, index) => {
-        const parts: readonly ArtPart[] = swung && row.swing !== undefined ? row.swing : row.rest;
-        return (
-          <Text key={index} wrap="truncate">
-            {parts.map((part, partIndex) => (
-              <Text key={partIndex} {...(part.token === undefined ? {} : styleOf([part.token]))}>
-                {part.text}
-              </Text>
-            ))}
-          </Text>
-        );
-      })}
+    <Box justifyContent="center" width={width}>
+      <Box flexDirection="column" width={ART_WIDTH}>
+        {FIGURE.map((row, index) => {
+          const parts: readonly ArtPart[] = swung && row.swing !== undefined ? row.swing : row.rest;
+          return (
+            <Text key={index} wrap="truncate">
+              {parts.map((part, partIndex) => (
+                <Text key={partIndex} {...(part.token === undefined ? {} : styleOf([part.token]))}>
+                  {part.text}
+                </Text>
+              ))}
+            </Text>
+          );
+        })}
+      </Box>
     </Box>
   );
 }
@@ -155,7 +157,7 @@ export function HomeView({ width, height, folder, notices, filled, highlighted }
       ))}
       {layout.showFigure ? (
         <>
-          <FigureView />
+          <FigureView width={width} />
           <Text> </Text>
         </>
       ) : null}

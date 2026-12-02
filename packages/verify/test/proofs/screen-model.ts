@@ -40,7 +40,7 @@ export const NUMBER_OPS: Ops<number> = {
 
 export type Requests<T> = { header: T; waiting: T; inputRows: T; invitation: T; menu: T; subagents: T; footerSecond: T; suggestionHint: T; lines: T; chips: T; spacer: T };
 
-export const ALLOCATION_REGIONS = ['header', 'viewport', 'waiting', 'invitation', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'footer', 'subagents', 'suggestionHint'] as const;
+export const ALLOCATION_REGIONS = ['header', 'viewport', 'waiting', 'chips', 'top', 'menu', 'lines', 'input', 'spacer', 'info', 'bottom', 'invitation', 'footer', 'subagents', 'suggestionHint'] as const;
 
 export type Allocation<T> = Record<(typeof ALLOCATION_REGIONS)[number], T>;
 
@@ -72,9 +72,9 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
   const subagents = take(ops.min(requests.subagents, subagentRowsCapOf(ops, height)));
   const footerSecond = take(requests.footerSecond);
   const spacer = carded ? take(requests.spacer) : zero;
+  const invitation = carded ? take(requests.invitation) : zero;
   const header = take(requests.header);
   const chips = carded ? take(requests.chips) : zero;
-  const invitation = carded ? take(requests.invitation) : zero;
   const waiting = take(requests.waiting);
   const menu = carded ? take(ops.min(requests.menu, menuRowsCapOf(ops, height))) : zero;
   const lines = take(requests.lines);

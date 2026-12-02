@@ -94,20 +94,20 @@ const trimTrailingBlank = (rows: readonly string[]): string[] => rows.slice(0, r
 const hasSidebarIn = (rows: readonly string[]): boolean =>
   rows.length > 0 && rows.some((row) => row.length >= SIDEBAR_WIDTH) && rows.filter((row) => row[SIDEBAR_WIDTH - 1] === '│').length >= Math.ceil(rows.length / 2);
 
+const isCardBottom = (row: string): boolean => {
+  const trimmed = row.trimStart();
+  return trimmed.startsWith(BOX_BOTTOM) || trimmed.startsWith(FILLED_BOTTOM);
+};
+
 const regionsOf = (rows: readonly string[]): Record<Exclude<Region, 'screen'>, string[]> => {
   const mainRows = hasSidebarIn(rows) ? rows.map((row) => row.slice(SIDEBAR_WIDTH)) : [...rows];
   const tokenFooterAt = mainRows.findLastIndex((row) => FOOTER_ROW.test(row));
-  const fallbackBottomAt =
-    tokenFooterAt !== -1
-      ? -1
-      : lastIndexWhere(mainRows, mainRows.length, (row) => {
-          const trimmed = row.trimStart();
-          return trimmed.startsWith(BOX_BOTTOM) || trimmed.startsWith(FILLED_BOTTOM);
-        });
-  const footerAt = tokenFooterAt !== -1 ? tokenFooterAt : fallbackBottomAt !== -1 ? fallbackBottomAt + 1 : -1;
+  const searchLimit = tokenFooterAt !== -1 ? tokenFooterAt : mainRows.length;
+  const cardBottomAt = lastIndexWhere(mainRows, searchLimit, isCardBottom);
+  const footerAt = tokenFooterAt !== -1 ? tokenFooterAt : cardBottomAt !== -1 ? cardBottomAt + 1 : -1;
   const above = footerAt === -1 ? mainRows.length : footerAt;
   const footer = footerAt === -1 ? [] : trimTrailingBlank(mainRows.slice(footerAt).map((row) => row.trimStart()));
-  const bottomAt = fallbackBottomAt !== -1 ? fallbackBottomAt : lastIndexWhere(mainRows, above, (row) => row.trim() !== '');
+  const bottomAt = cardBottomAt !== -1 ? cardBottomAt : lastIndexWhere(mainRows, above, (row) => row.trim() !== '');
   const bottomTrimmed = mainRows[bottomAt]?.trimStart() ?? '';
   const isOutlined = bottomTrimmed.startsWith(BOX_BOTTOM);
   const isFilled = bottomTrimmed.startsWith(FILLED_BOTTOM);

@@ -2298,9 +2298,6 @@ export function App(props: AppProps) {
         case 'resume':
           runFlow(() => pickConversation(resumePorts));
           break;
-        case 'commands':
-          replaceEditor(placeText(editorRef.current, '/'));
-          break;
         case 'settings':
           void runSlash('/config').catch(reportError);
           break;
@@ -2895,7 +2892,7 @@ export function App(props: AppProps) {
   const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const toolViewWillShow = toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching);
   const emptyConversation = visible.count() === 0 || onlyEntry?.kind === 'banner';
-  const emptyHome = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && onlyEntry?.kind === 'banner';
+  const emptyHome = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
   const homeShown = emptyHome && panel === undefined && !inspector.shown && !toolViewWillShow;
   const homeFolder = path.basename(backend.cwd);
   const homeNotices = onlyEntry?.kind === 'banner' ? onlyEntry.banner.notices : [];
@@ -2914,7 +2911,7 @@ export function App(props: AppProps) {
     const currentId = openedSession.current?.id;
     return currentId === undefined ? undefined : sidebarSessions.find((session) => session.id === currentId)?.firstPrompt;
   })();
-  const chatHeaderShown = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && !emptyConversation && !inspector.shown && !toolViewWillShow && headerText === undefined;
+  const chatHeaderShown = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && (!emptyConversation || loading !== undefined || readingRef.current) && !inspector.shown && !toolViewWillShow && headerText === undefined;
   const cardForm: CardForm = a11y.screenReader ? 'bare' : filled ? 'filled' : 'outlined';
   const cardMark = shellDraft ? SHELL_MARK : PLAIN_MARK;
   const cardPrefixWidth = prefixWidthOf(cardMark);
