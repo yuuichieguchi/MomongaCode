@@ -141,6 +141,10 @@ When a subscription account reaches its usage limit, the run stops and the sessi
 
 ### An API key
 
+In a session, run `/login` and choose `Add an API key` (or `/model` → `Model settings…` → `Add a model` → `Use a service with an API key`), then choose the API: `OpenAI-compatible API`, `Anthropic API`, `Gemini API`, or `OpenAI Responses API`. MomongaCode asks for the address (for `Anthropic API` and `Gemini API` the prompt names the known address, and Enter takes it), the key (an environment variable or the system secret store) and a service name. For `Gemini API` it then reads the models the service lists with that key and shows them; the model you choose is written with the context window and the largest reply, in tokens, that the service lists. A key you type is saved in the secret store only when a model is added.
+
+From the command line:
+
 1. Store your API key in the OS secret store under a name of your choice. The key is read interactively from the terminal and never written to settings files:
 
    ```sh
@@ -153,7 +157,9 @@ When a subscription account reaches its usage limit, the run stops and the sessi
    momonga models add --address <url> --api <api> --model <own name> --api-key-secret <name> --yes
    ```
 
-   Use `--api` (`ollama`, `openai`, `anthropic`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
+   Use `--api` (`ollama`, `openai`, `anthropic`, `gemini`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. With `--api gemini` and no `--window`, the context window and the largest reply are read from the model list of the service with the given key. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
+
+When a service you reach with an API key answers HTTP 429 and states a wait longer than MomongaCode waits on its own in total (84 seconds), the run stops instead of failing. The session shows the service's message and, when the wait is known, the time it ends in your time zone (`Resets at 22:01 (Asia/Tokyo).`). Choose `Continue with another model` to pick a model from the `/model` list, which works as described for a subscription account above, or `Dismiss`; there is no `Manage usage` row, because an API-key service names no usage page. A shorter stated wait is waited out and the request is sent again, and a service reached without a key (a local server, for example) keeps its earlier behaviour. With `momonga -p` the run ends `STOPPED` with a non-zero exit status, and stderr carries the message, `cause: provider_rate_limited` and the reset line.
 
 > **Note on metered models:** Pay-per-use models are never probed without your consent. The first probe request stops and tells you the maximum requests, input tokens, and output tokens it may send, along with the command to approve it. That consent is saved for that model and bound.
 
@@ -181,7 +187,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 ### Interface, models & tools
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
-- **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
+- **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
 - **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 
@@ -244,7 +250,7 @@ The commands you will use most:
 | Command | What it does |
 | --- | --- |
 | `/login [provider]` | Connect a model: sign in to a subscription or add an API key. |
-| `/model [model] [effort] [--start]` | Choose the model from a list, or switch to another; `--start` also makes new sessions start with it. Clicking the model name at the bottom right of the input card opens a drop-up menu that switches the session and saves `models.start`. |
+| `/model [model] [effort] [--start]` | Choose the model from a list, or switch to another; `--start` also makes new sessions start with it. Clicking the model name at the bottom right of the input card opens a drop-up menu that switches the session and saves `models.start`. Models no longer listed by a responding server are omitted from the drop-up and marked `not on server` (unavailable) in `/model`. |
 | `/effort` | Choose the reasoning effort of the model. Clicking the effort label at the bottom right of the input card opens a drop-up menu that applies it to the session and saves the model default. |
 | `/mode [mode] [--start]` | Choose the permission mode (`manual`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`). |
 | `/style` | Choose the output style: `standard`, `concise` or `explanatory`. |
@@ -385,7 +391,7 @@ VIGIL skill contracts and SkillGuard dynamic confinement are enabled by default 
 
 They also cannot set `tools.ripgrep`, `tui.screen`, `tui.mouse`, `tui.copyOnSelect`, or `tui.sidebar`, and cannot set `permissions.defaultMode` to `bypassPermissions` or `auto`. In `env`, only a small allowlist of variable names is kept. Unknown keys are ignored with a warning.
 
-A warning about what a file says (a settings file, a hooks or MCP file, `.mcp.json`, a skill, an agent, a project MCP server waiting for approval) and the warning that an Anthropic model has no declared thinking form (`capabilities.reasoning`) are shown once per screen while they hold. A screen is one running terminal UI with the conversations of its `/clear` and `/resume`, one `momonga -p`, or one ACP session. The terminal UI shows the file warnings when it starts, except the line of a server it asked about at launch; `-p` and ACP show them at the first prompt; a file warning that starts to hold while the screen is open is shown at the next prompt. A model warning is shown the first time the screen uses that model (to answer, as a fallback, to compact, to classify, in a subagent), or below the conversation when work after a run uses it (reflection, the next-prompt suggestion, memory review); `/context improve` shows the warning of its analysis model in its output. A warning that stopped holding and holds again is shown once more.
+A warning about what a file says (a settings file, a hooks or MCP file, `.mcp.json`, a skill, an agent, a project MCP server waiting for approval) and the warning that an Anthropic or Gemini model has no declared thinking form or level (`capabilities.reasoning`) are shown once per screen while they hold. A screen is one running terminal UI with the conversations of its `/clear` and `/resume`, one `momonga -p`, or one ACP session. The terminal UI shows the file warnings when it starts, except the line of a server it asked about at launch; `-p` and ACP show them at the first prompt; a file warning that starts to hold while the screen is open is shown at the next prompt. A model warning is shown the first time the screen uses that model (to answer, as a fallback, to compact, to classify, in a subagent), or below the conversation when work after a run uses it (reflection, the next-prompt suggestion, memory review); `/context improve` shows the warning of its analysis model in its output. A warning that stopped holding and holds again is shown once more.
 
 ### Integration files
 
@@ -586,13 +592,13 @@ With no hooks file, no MCP file and none of the new keys or events in any settin
 
 **Naming models.** Every model uses the exact name its server reports. Its full name is `server/own-name` (for example, `ollama/devstral-small-2:latest`). If the model name is unique across your configured servers, you can pass just the short name (`--model devstral-small-2`); if two servers expose the same name, use the full name.
 
-**Connections.** Each server or account is an entry in `models.connections` specifying an `adapter` (`ollama`, `chat-completions`, `open-responses`, `anthropic`, `managed`, or `system-one`), its address, and its `models` list (each with an `id` and `capabilities`). `system-one` connections serve choice-only judging models (such as TypeSafe Jev on OpenRouter) for `autoMode.classifier` and `memory.autoReviewModel`; they require `baseUrl` and `capabilities.contextWindow` and cannot be used as session, fallback, or other role models (see [Judging models](judging-models.md)). The server prefix of the full name comes from `provider`; if omitted, it defaults to `ollama` or `anthropic` for those adapters, the account name for subscriptions, the server program for `managed` connections, or a name derived from the address (such as `srv-127.0.0.1-1234`).
+**Connections.** Each server or account is an entry in `models.connections` specifying an `adapter` (`ollama`, `chat-completions`, `open-responses`, `anthropic`, `gemini`, `managed`, or `system-one`), its address, and its `models` list (each with an `id` and `capabilities`). `system-one` connections serve choice-only judging models (such as TypeSafe Jev on OpenRouter) for `autoMode.classifier` and `memory.autoReviewModel`; they require `baseUrl` and `capabilities.contextWindow` and cannot be used as session, fallback, or other role models (see [Judging models](judging-models.md)). The server prefix of the full name comes from `provider`; if omitted, it defaults to `ollama`, `anthropic` or `gemini` for those adapters, the account name for subscriptions, the server program for `managed` connections, or a name derived from the address (such as `srv-127.0.0.1-1234`).
 
 **Credentials.** Keys are always referenced, never stored directly in `settings.json`:
 
 - `apiKeyEnv` — name of an environment variable holding the key.
 - `apiKeySecret` — name of an entry in the OS secret store created with `momonga secret set <name>`.
-- `anthropic` connections require exactly one of the two; `chat-completions`, `open-responses`, and `system-one` accept at most one; `ollama` and `managed` take none.
+- `anthropic` and `gemini` connections require exactly one of the two; `chat-completions`, `open-responses`, and `system-one` accept at most one; `ollama` and `managed` take none.
 
 Example configuration:
 
@@ -747,7 +753,7 @@ MomongaCode is organized as an npm workspace under `packages/`. The `momonga` CL
 | Client | `packages/cli` | CLI, terminal UI, and ACP editor server; starts and talks to the daemon. |
 | Supervisor | `packages/supervisor` | Manages gateway and runtime lifecycles across versioned daemon generations so updates hand over without interrupting active work. Settings are read per operation with no child restart. |
 | Runtime | `packages/runtime` | Drives sessions, runs, and the model/tool loop—combining context, policy, tools, sandbox, and persistence. |
-| Gateway | `packages/gateway` | Centralizes model traffic across Ollama, chat-completions, Open Responses, and Anthropic adapters (plus routing, retries, admission, probing, and managed servers like Apple's `fm`). |
+| Gateway | `packages/gateway` | Centralizes model traffic across Ollama, chat-completions, Open Responses, Anthropic, and Gemini adapters (plus routing, retries, admission, probing, and managed servers like Apple's `fm`). |
 | Store | `packages/store` | Persists runs, events, approvals, memories, rules, and jobs in databases under `~/.momonga/state`. |
 | Context | `packages/context` | Builds budgeted prompts, compacts session history, and formats tool outputs. |
 | Memory | `packages/memory` | Handles memory validity checks, recall ranking, deduplication, forgetting, and adaptive budget sizing. |

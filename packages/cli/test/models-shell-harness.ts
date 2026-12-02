@@ -144,6 +144,7 @@ export type ShellFakes = {
   programModel?: string;
   interrupt?: AbortSignal;
   describe?: ModelsShell['describe'];
+  serviceModels?: ModelsShell['serviceModels'];
 };
 
 export const shellOf = ({ home, settingsFile }: ShellHome, fakes: ShellFakes = {}): ShellHarness => {
@@ -178,6 +179,11 @@ export const shellOf = ({ home, settingsFile }: ShellHome, fakes: ShellFakes = {
       if (fakes.programModel === undefined) throw new Error('the program was started, but this case gives no model for it');
       return fakes.programModel;
     },
+    serviceModels:
+      fakes.serviceModels ??
+      (async () => {
+        throw new Error('the models of a service were read, but this case gives no service');
+      }),
   };
   return { shell, stdout, stderr, detections, listings, programsAsked, out: () => stdout.join(''), err: () => stderr.join('') };
 };

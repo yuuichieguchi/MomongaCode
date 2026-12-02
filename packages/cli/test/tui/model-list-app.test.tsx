@@ -13,6 +13,7 @@ import type { Instance } from '../ink-helpers.ts';
 import { systemTiming } from '@momonga/foundation';
 import { afterMicrotasks, pollUntil } from '@momonga/testkit';
 import { columnOf, columnText, fakeScreenTerminal, wrappedAtWordGaps } from './screen-fakes.ts';
+import { ollamaFound } from '../models-shell-harness.ts';
 import { freshPlace, stored, writeSettings } from './settings-harness.tsx';
 import type { Place } from './settings-harness.tsx';
 
@@ -957,4 +958,94 @@ describe('a server model whose reasoning control comes from the listing and whos
       app.unmount();
     });
   }
+});
+
+describe('live server availability in /model', () => {
+  const OLLAMA_ADDR = 'http://127.0.0.1:18478';
+  const GONE = 'ollama/gone:latest';
+  const PRESENT = 'ollama/present:latest';
+
+  const ollamaPlace = (ids: readonly string[]): Place => {
+    const place = freshPlace();
+    writeSettings(place.userFile, { models: { connections: [{ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, models: ids.map((id) => ({ id })) }] } });
+    return place;
+  };
+
+  it('marks a missing model not on server (unavailable), disables choosing it, and highlights the next selectable model when current is missing', async () => {
+    const place = ollamaPlace(['gone:latest', 'present:latest']);
+    const { app, backend } = await startPlan({
+      session: { model: GONE },
+      models: [GONE, PRESENT],
+      billing: { [GONE]: 'local', [PRESENT]: 'local' },
+      detected: [ollamaFound(OLLAMA_ADDR, ['present:latest'])],
+      settingsPlace: { home: place.home, projectDir: place.project },
+    });
+    const block = await openList(app);
+    expect(block).toBe(
+      [
+        'Models',
+        'a change applies from the next run',
+        '  1. ollama/gone (current)  local  not on server (unavailable)',
+        '› 2. ollama/present         local  -',
+        '  3. Model settings…',
+        '1-9 or enter to choose · up/down to move · tab: also use at every start · esc: go back',
+      ].join('\n'),
+    );
+    app.stdin.write('1');
+    await settled();
+    expect(switches(backend)).toEqual([]);
+    app.stdin.write(KEYS.down);
+    app.stdin.write(KEYS.enter);
+    await untilOutput(app, 'model: ollama/present (effort: not available); applies from the next run');
+    expect(switches(backend)).toEqual([`model:${PRESENT}`]);
+    app.unmount();
+  });
+
+  it('marks an unreachable listable server as unreachable while keeping it selectable', async () => {
+    const place = ollamaPlace(['gone:latest', 'present:latest']);
+    const { app, backend } = await startPlan({
+      session: { model: GONE },
+      models: [GONE, PRESENT],
+      billing: { [GONE]: 'local', [PRESENT]: 'local' },
+      detected: [],
+      settingsPlace: { home: place.home, projectDir: place.project },
+    });
+    const block = await openList(app);
+    expect(block).toBe(
+      [
+        'Models',
+        'a change applies from the next run',
+        '› 1. ollama/gone (current)  local  unreachable',
+        '  2. ollama/present         local  unreachable',
+        '  3. Model settings…',
+        '1-9 or enter to choose · up/down to move · tab: also use at every start · esc: go back',
+      ].join('\n'),
+    );
+    app.stdin.write(`${KEYS.down}${KEYS.enter}`);
+    await untilOutput(app, 'model: ollama/present (effort: not available); applies from the next run');
+    expect(switches(backend)).toEqual([`model:${PRESENT}`]);
+    app.unmount();
+  });
+
+  it('highlights Model settings… when every configured model is absent from its server', async () => {
+    const place = ollamaPlace(['gone:latest']);
+    const { app } = await startPlan({
+      session: { model: GONE },
+      models: [GONE],
+      billing: { [GONE]: 'local' },
+      detected: [ollamaFound(OLLAMA_ADDR, [])],
+      settingsPlace: { home: place.home, projectDir: place.project },
+    });
+    const block = await openList(app);
+    expect(block).toBe(
+      [
+        'Models',
+        'a change applies from the next run',
+        '  1. ollama/gone (current)  local  not on server (unavailable)',
+        '› 2. Model settings…',
+        '1-9 or enter to choose · up/down to move · tab: also use at every start · esc: go back',
+      ].join('\n'),
+    );
+    app.unmount();
+  });
 });

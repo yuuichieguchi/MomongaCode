@@ -49,6 +49,22 @@ describe('the waiting row in the screen (6.1)', () => {
     app.unmount();
   });
 
+  it('keeps one blank row between waiting for the model and the chips row while busy and leaves no extra blank row when idle', async () => {
+    const { app, backend } = await working({ columns: 80, rows: 20 });
+    const busyLines = linesOf(app.lastFrame());
+    const waitingIdx = busyLines.findIndex((line) => line.startsWith('⠋ waiting for the model'));
+    expect(waitingIdx).toBeGreaterThanOrEqual(0);
+    expect(busyLines[waitingIdx + 1]?.trim()).toBe('');
+    expect(busyLines[waitingIdx + 2]).toMatch(/^ ▭ /);
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView());
+    const idleLines = linesOf(await untilFrame(app, (shown) => !shown.includes('to cancel')));
+    const chipIdx = idleLines.findIndex((line) => /^ ▭ /.test(line));
+    expect(chipIdx).toBeGreaterThanOrEqual(0);
+    expect(idleLines[chipIdx + 1]).toMatch(/^╭─+╮$/);
+    app.unmount();
+  });
+
   it('is hidden while an approval is open and names the reconnect as a phase', async () => {
     const { app, backend, clock } = await working({ columns: 80, rows: 20 });
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: { command: 'ls' } }));
@@ -87,6 +103,46 @@ describe('the waiting row in the screen (6.1)', () => {
     expect(ticked).toContain('running sleep 15 3s · esc to cancel');
     app.unmount();
   });
+
+  it('shows waiting for the model while startRun is pending and keeps it across retry QUEUED -> RUNNING without a second model.requested', async () => {
+    const clock = manualClock(10_000);
+    const started = await start({}, { now: clock.now, timers: clock.timers }, { columns: 90, rows: 20 });
+    const startGate = Promise.withResolvers<void>();
+    const origStartRun = started.backend.startRun.bind(started.backend);
+    started.backend.startRun = async (...args) => {
+      await startGate.promise;
+      return origStartRun(...args);
+    };
+    await untilFrame(started.app, '◇ manual');
+    await type(started.app, 'hi', 'hi');
+    started.app.stdin.write(KEYS.enter);
+    await untilFrame(started.app, 'waiting for the model 0s · esc to cancel');
+    startGate.resolve();
+    await pollUntil(() => started.backend.followed.length === 1, { description: 'run is followed after startRun resolves', boundMs: FRAME_BOUND_MS });
+
+    started.backend.emit(frame({ type: 'attempt.failed', attempt: 1, code: 'provider_unavailable', retryAt: 20_000, limit: 20, createdAt: 11_000 }));
+    started.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'QUEUED', createdAt: 11_000 }));
+    await untilFrame(started.app, 'Waiting to reach the provider (attempt 1 of 20)');
+
+    started.backend.emit(frame({ type: 'run.status', from: 'QUEUED', to: 'RUNNING', createdAt: 20_000 }));
+    await untilFrame(started.app, 'waiting for the model');
+    started.app.unmount();
+  });
+
+  it('keeps waiting for the model visible after MCP failure notices and async hook completion until thinking arrives', async () => {
+    const { app, backend, clock } = await working({ columns: 100, rows: 20 });
+    backend.emit(frame({ type: 'run.status', from: 'QUEUED', to: 'RUNNING', createdAt: 10_100 }));
+    backend.emit(frame({ type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-ipc" failed to list tools: headersHelper of MCP server "calyx-ipc" exited with code 1.', createdAt: 10_120 }));
+    backend.emit(frame({ type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-mcp" failed to list tools: headersHelper of MCP server "calyx-mcp" exited with code 1.', createdAt: 10_140 }));
+    backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 10_200 }));
+    backend.emit(frame({ type: 'hook.completed', hookEvent: 'UserPromptSubmit', command: 'async-hook', mode: 'async', outcome: 'success', exitCode: 0, durationMs: 5, createdAt: 10_300 }));
+    clock.advance(2200);
+    const waiting = await untilFrame(app, (shown) => shown.includes('mcp__calyx-mcp') && shown.includes('waiting for the model 2s · esc to cancel'));
+    expect(waiting).toContain('mcp__calyx-ipc');
+    backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'hmm', createdAt: 12_200 }));
+    await untilFrame(app, 'thinking 0s · esc to cancel');
+    app.unmount();
+  });
 });
 
 describe('a daemon stop under an open run (real-use-30)', () => {
@@ -112,7 +168,9 @@ describe('the measuring row ends with its cause (6.2)', () => {
     const { app, backend } = await start({ toolCalling }, { now: clock.now, timers: clock.timers }, { columns: 90, rows: 14 });
     const measuring = linesOf(await untilFrame(app, 'measuring toolCalling'));
     await pollUntil(() => clock.pending() === 2, { description: 'measuring and spinner timers are scheduled', boundMs: FRAME_BOUND_MS });
-    expect(measuring[6]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
+    expect(measuring[5]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
+    expect(measuring[6]?.trim()).toBe('');
+    expect(measuring[7]).toMatch(/^ ▭ /);
     expect(measuring.join('\n')).not.toContain('target primary is being measured');
     clock.advance(5000);
     await untilFrame(app, 'starting 5s');

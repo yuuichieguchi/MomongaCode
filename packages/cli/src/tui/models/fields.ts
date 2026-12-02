@@ -341,7 +341,7 @@ const inTableOrder = (field: string, values: readonly unknown[]): readonly unkno
   return order === undefined ? values : [...order.filter((value) => values.includes(value)), ...values.filter((value) => !order.includes(value))];
 };
 
-const ADAPTERS = ['ollama', 'chat-completions', 'anthropic', 'open-responses'] as const;
+const ADAPTERS = ['ollama', 'chat-completions', 'anthropic', 'gemini', 'open-responses'] as const;
 
 const shownOf = (row: FieldRow, connection: Readonly<Record<string, unknown>>, holder: unknown): string => {
   if (row.editor === 'key') {

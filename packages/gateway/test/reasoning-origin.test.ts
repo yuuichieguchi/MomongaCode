@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ADAPTER_KINDS,
+  SENDS_REASONING_TEXT,
   OTHER_GATEWAY_KEY,
   ask,
   occurrences,
@@ -19,9 +20,12 @@ const MODEL_OF: Record<AdapterKind, string> = {
   anthropic: 'claude-model-x',
   ollama: 'qwen-model-x',
   'open-responses': 'relay-model-x',
+  gemini: 'gemini-model-x',
 };
 
-const CARRIES_UPSTREAM_OPAQUE: readonly AdapterKind[] = ['anthropic', 'open-responses'];
+const CARRIES_UPSTREAM_OPAQUE: readonly AdapterKind[] = ['anthropic', 'open-responses', 'gemini'];
+
+const sentTextCount = (kind: AdapterKind): number => (SENDS_REASONING_TEXT.includes(kind) ? 1 : 0);
 
 const ownPlan = (kind: AdapterKind, extraReplies = 1): TargetPlan => ({
   name: kind,
@@ -49,7 +53,7 @@ describe('each target is sent only the reasoning it produced, judged by the sign
 
       const wire = world.upstreams[own]!.wire();
       expect(ADAPTER_KINDS.map((kind) => [kind, occurrences(wire, thoughtOf(kind, MODEL_OF[kind]).text)])).toEqual(
-        ADAPTER_KINDS.map((kind) => [kind, kind === own ? 1 : 0]),
+        ADAPTER_KINDS.map((kind) => [kind, kind === own ? sentTextCount(kind) : 0]),
       );
       expect(CARRIES_UPSTREAM_OPAQUE.map((kind) => [kind, occurrences(wire, thoughtOf(kind, MODEL_OF[kind]).opaque)])).toEqual(
         CARRIES_UPSTREAM_OPAQUE.map((kind) => [kind, kind === own ? 1 : 0]),
@@ -73,7 +77,8 @@ describe('two targets of the same adapter with different model ids are told apar
       await world.turn('y', history);
 
       const wire = world.upstreams['y']!.wire();
-      expect([occurrences(wire, x.text), occurrences(wire, y.text), occurrences(wire, x.opaque)]).toEqual([0, 1, 0]);
+      expect([occurrences(wire, x.text), occurrences(wire, y.text), occurrences(wire, x.opaque)]).toEqual([0, sentTextCount(kind), 0]);
+      if (CARRIES_UPSTREAM_OPAQUE.includes(kind)) expect(occurrences(wire, y.opaque)).toBe(1);
     });
   }
 });
@@ -89,7 +94,14 @@ describe('the gateway signs the origin into the encrypted_content of a produced 
 
       await world.turn(kind, [...ask('think'), ...output, ...ask('again')]);
       const wire = world.upstreams[kind]!.wire();
-      expect(occurrences(wire, thought.text)).toBe(1);
+      expect(occurrences(wire, thought.text)).toBe(sentTextCount(kind));
+      if (kind === 'gemini') {
+        expect(JSON.parse(wire)).toEqual([
+          { role: 'user', parts: [{ text: 'think' }] },
+          { role: 'model', parts: [{ text: 'answer', thoughtSignature: thought.opaque }] },
+          { role: 'user', parts: [{ text: 'again' }] },
+        ]);
+      }
       if (kind === 'anthropic') {
         const blocks = JSON.parse(wire).flatMap((message: any) => (Array.isArray(message.content) ? message.content : [])).filter((block: any) => block.type === 'thinking');
         expect(blocks).toEqual([{ type: 'thinking', thinking: thought.text, signature: thought.opaque }]);
@@ -111,7 +123,8 @@ describe('a reasoning item whose origin cannot be established is foreign and lef
         return rest;
       });
       await world.turn(kind, [...ask('think'), ...bare, ...ask('again')]);
-      expect(occurrences(world.upstreams[kind]!.wire(), thought.text)).toBe(0);
+      const wire = world.upstreams[kind]!.wire();
+      expect([occurrences(wire, thought.text), occurrences(wire, thought.opaque)]).toEqual([0, 0]);
     });
 
     it(`${kind}: an item whose signed encrypted_content was tampered with is dropped`, async () => {
@@ -144,7 +157,7 @@ describe('a strict client keeping only the ReasoningItemParam fields round-trips
       expect(Object.keys(strict).every((field) => ['id', 'type', 'summary', 'content', 'encrypted_content'].includes(field))).toBe(true);
       await world.turn(kind, [...ask('think'), ...strictHistory(output), ...ask('again')]);
       const wire = world.upstreams[kind]!.wire();
-      expect(occurrences(wire, thought.text)).toBe(1);
+      expect(occurrences(wire, thought.text)).toBe(sentTextCount(kind));
       if (CARRIES_UPSTREAM_OPAQUE.includes(kind)) expect(occurrences(wire, thought.opaque)).toBe(1);
     });
   }

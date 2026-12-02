@@ -65,6 +65,8 @@ export const TARGET_PROBE_FAILED = 'target_probe_failed';
 
 export const SERVICE_UNAVAILABLE_STATUS = 503;
 
+export const PROVIDER_RATE_LIMITED_CODE = 'provider_rate_limited';
+
 export const isTargetProbing = (answer: { status: number; code: string | null }): boolean => answer.status === SERVICE_UNAVAILABLE_STATUS && answer.code === TARGET_PROBING;
 
 export const isTargetProbeFailed = (answer: { status: number; code: string | null }): boolean => answer.status === SERVICE_UNAVAILABLE_STATUS && answer.code === TARGET_PROBE_FAILED;

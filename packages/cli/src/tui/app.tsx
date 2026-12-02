@@ -4,7 +4,7 @@ import { askProjectCheck } from './project-check.ts';
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isNotListedCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import type { CarriedScreen, SessionScreen, OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
@@ -62,13 +62,15 @@ import type { FooterModel } from './screen/footer.tsx';
 import { formatTokens } from '../format-tokens.ts';
 import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
-import { DropUpView, dropUpHitAt, dropUpPlacement } from './screen/drop-up.tsx';
+import { DropUpView, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, modelDropUpItems, nextEnabledDropUpIndex } from './screen/drop-up.tsx';
 import type { DropUpItem, DropUpKind } from './screen/drop-up.tsx';
+import { EMPTY_SERVER_MODEL_AVAILABILITY, boundedServerModelAvailabilityOf, modelsEditOf } from '../commands/models.ts';
+import type { ServerModelAvailability } from '../commands/models.ts';
 import { CardText, ChipsRow, InfoRow, PLAIN_MARK, ghostCells, infoControlAt, infoLayout, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, prefixWidthOf, textColumns } from './screen/input-box.tsx';
 import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
-import { SidebarView, sidebarHitAt, sidebarRowsOf, sidebarTargetRows } from './screen/sidebar.tsx';
-import type { SidebarRow, SidebarTarget } from './screen/sidebar.tsx';
+import { SidebarView, openSessionIndexOf, resolvedSidebarFocus, sameSidebarTarget, sidebarHitAt, sidebarRowsOf, sidebarSectionAt, sidebarSectionsOf, sidebarShownItemsOf, sidebarTargetsOf, sidebarTopShowing, sidebarWheelTopOf } from './screen/sidebar.tsx';
+import type { SidebarFacts, SidebarRow, SidebarScroll, SidebarSectionName, SidebarTarget, SidebarTargetEntry } from './screen/sidebar.tsx';
 import type { SessionSummary } from './session-list.ts';
 import { cutToWidth, displayWidth } from './screen/wrap.ts';
 import { Card, cardInnerWidth } from './screen/card.tsx';
@@ -125,7 +127,7 @@ import { approvalHeading, approvalWording, elicitationHeading, trustHeading } fr
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
 import { UNREPORTED_COLOUR_HOST, applyAppearance, applyTheme, surfacedAppearanceOf, surfacesShown } from './screen/theme.ts';
 import type { ColourHost, ThemeId } from './screen/theme.ts';
-import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf } from './transcript.ts';
+import { appendEntry, BANNER_KEY, toolOf, foldChildEvent, foldLiveEvent, foldReplayedEvent, foldSessionRecord, nextMode, promptTakesFocus, retireWaits, runCreated, runLeft, runStarting, sessionTokens, setThoughtWindow, subagentEnded, subagentStarted, thoughtWindowOf, WAITING_FOR_MODEL } from './transcript.ts';
 import type { Entry, FoldStep, Folding } from './transcript.ts';
 import type { OwnGeneration } from '../handover/mover.ts';
 import { attachmentDigest } from '../handover/record.ts';
@@ -273,6 +275,7 @@ type Hovered = Pointed & { readonly screen: string; readonly at: MouseEvent };
 type DropUpState = { readonly kind: DropUpKind; readonly items: readonly DropUpItem[]; readonly index: number; readonly top: number };
 
 const SIDEBAR_CONTEXTS: readonly KeyContext[] = ['sidebar'];
+const DROP_UP_AVAILABILITY_BOUND_MS = 2000;
 
 export function App(props: AppProps) {
   const { backend, terminal, onExit } = props;
@@ -372,12 +375,24 @@ export function App(props: AppProps) {
   const infoPress = useRef<{ control: InfoControl; row: number; col: number } | undefined>(undefined);
   const homePress = useRef<{ card: number; row: number; col: number } | undefined>(undefined);
   const sidebarPress = useRef<{ row: number; col: number } | undefined>(undefined);
-  const [sidebarFocusRow, setSidebarFocusRow] = useState<number | undefined>(undefined);
-  const sidebarFocusRef = useRef<number | undefined>(undefined);
+  const [sidebarFocus, setSidebarFocus] = useState<SidebarTargetEntry | undefined>(undefined);
+  const sidebarFocusRef = useRef<SidebarTargetEntry | undefined>(undefined);
+  const [sidebarScroll, setSidebarScrollState] = useState<SidebarScroll>({ sessions: 0, agents: 0 });
+  const sidebarScrollRef = useRef<SidebarScroll>({ sessions: 0, agents: 0 });
+  const sidebarRevealRef = useRef<{ readonly afterSeq: number } | undefined>(undefined);
   const [sidebarHoveredRow, setSidebarHoveredRow] = useState<number | undefined>(undefined);
   const [dropUp, setDropUpState] = useState<DropUpState | undefined>(undefined);
   const dropUpRef = useRef<DropUpState | undefined>(undefined);
+  const dropUpCheckRef = useRef<AbortController | undefined>(undefined);
+  const dropUpOpenSeq = useRef(0);
+  const dropUpAllowedRef = useRef(false);
+  const cancelDropUpCheck = (): void => {
+    dropUpOpenSeq.current += 1;
+    dropUpCheckRef.current?.abort();
+    dropUpCheckRef.current = undefined;
+  };
   const setDropUp = (next: DropUpState | undefined): void => {
+    if (next === undefined) cancelDropUpCheck();
     dropUpRef.current = next;
     setDropUpState(next);
   };
@@ -418,6 +433,7 @@ export function App(props: AppProps) {
     catalogPicker: (profile, account) => flows.catalogPicker(profile, account),
     welcome: (listed) => flows.welcome(listed),
     usageLimit: (profile) => flows.usageLimit(profile),
+    providerUsageLimit: () => flows.providerUsageLimit(),
     planUseNotEnabled: (profile, account) => flows.planUseNotEnabled(profile, account),
     notEligible: (profile) => flows.notEligible(profile),
   };
@@ -491,7 +507,7 @@ export function App(props: AppProps) {
   const switchingRef = useRef(false);
   const toolViewOpening = useToolViewOpening();
   const startsFromRecord = useRef(adoption !== undefined);
-  const openedSession = useRef<{ id: string; hasRun: boolean } | undefined>(undefined);
+  const openedSession = useRef<{ id: string; hasRun: boolean; createdAt: number } | undefined>(undefined);
   const initialPromptSent = useRef(false);
   const exitDecided = useRef<Promise<void> | undefined>(undefined);
   const runIdRef = useRef<string | undefined>(undefined);
@@ -962,17 +978,20 @@ export function App(props: AppProps) {
     const seq = sessionsReadSeq.current;
     void backend.sessions().then(
       (listed) => {
-        if (seq === sessionsReadSeq.current && !unmounted.current) setSidebarSessions(listed);
+        if (seq !== sessionsReadSeq.current || unmounted.current) return;
+        setSidebarSessions(listed);
+        revealOpenSession(listed, seq);
       },
       () => undefined,
     );
   };
 
   const showSession = async (session: SessionView): Promise<void> => {
-    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null };
+    openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
+    sidebarRevealRef.current = { afterSeq: sessionsReadSeq.current };
     setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId, cwd: session.cwd }));
     setModeState(session.permissionMode);
     sessionModelRef.current = session.model;
@@ -1151,20 +1170,45 @@ export function App(props: AppProps) {
     return Math.max(1, cap >= 3 ? cap - 2 : cap);
   };
 
+  const readDropUpAvailability = async (signal: AbortSignal): Promise<ServerModelAvailability> => {
+    try {
+      const edit = await modelsEditOf(backend.modelsHost(signal, note));
+      return await boundedServerModelAvailabilityOf((boundedSignal) => backend.modelsHost(boundedSignal, note), edit.resolved, timers, DROP_UP_AVAILABILITY_BOUND_MS, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return EMPTY_SERVER_MODEL_AVAILABILITY;
+    }
+  };
+
   const openModelDropUp = (): void => {
     if (dropUpRef.current?.kind === 'model') {
       setDropUp(undefined);
       return;
     }
-    const current = sessionModelRef.current;
-    const rawItems: DropUpItem[] = entriesRef.current.map((entry) => ({ id: entry.id, label: shownModel(entry.id), active: entry.id === current }));
-    const items = rawItems.length > 0 ? rawItems : current === undefined ? [] : [{ id: current, label: shownModel(current), active: true }];
-    if (items.length === 0) return;
-    const index = Math.max(0, items.findIndex((item) => item.active));
-    setDropUp({ kind: 'model', items, index, top: topFor(index, 0, items.length, dropUpVisibleCap()) });
+    cancelDropUpCheck();
+    const seq = dropUpOpenSeq.current;
+    const controller = new AbortController();
+    dropUpCheckRef.current = controller;
+    void (async () => {
+      const [availability] = await Promise.all([readDropUpAvailability(controller.signal), displaysSettled.current]);
+      if (seq !== dropUpOpenSeq.current || controller.signal.aborted || unmounted.current || !dropUpAllowedRef.current) return;
+      dropUpCheckRef.current = undefined;
+      const current = sessionModelRef.current;
+      const items = modelDropUpItems(entriesRef.current, current, shownModel, availability);
+      if (items.length === 0) return;
+      const activeIndex = items.findIndex((item) => item.active);
+      const initial = firstEnabledDropUpIndex(items, activeIndex >= 0 ? activeIndex : undefined);
+      if (initial === undefined) {
+        setDropUp(undefined);
+        setHint('No configured model is on its server · /model');
+        return;
+      }
+      setDropUp({ kind: 'model', items, index: initial, top: topFor(initial, 0, items.length, dropUpVisibleCap()) });
+    })().catch(() => undefined);
   };
 
   const openEffortDropUp = (): void => {
+    cancelDropUpCheck();
     if (dropUpRef.current?.kind === 'effort') {
       setDropUp(undefined);
       return;
@@ -1308,6 +1352,12 @@ export function App(props: AppProps) {
     const resetLine = stopped.resetsAt === undefined ? undefined : resetLineOf(stopped.resetsAt, now(), props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
     append({ kind: 'notice', level: 'warning', text: [profile.messages.identityLabel, profile.messages.usageLimitMessage, ...(resetLine === undefined ? [] : [resetLine])].join('\n') });
     if (stopped.code !== USAGE_PAUSED_CODE) await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.usageLimit(profile));
+  };
+
+  const showProviderUsageLimit = async (stopped: RunErrorView): Promise<void> => {
+    const resetLine = stopped.resetsAt === undefined ? undefined : resetLineOf(stopped.resetsAt, now(), props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+    append({ kind: 'notice', level: 'warning', text: [stopped.message, ...(resetLine === undefined ? [] : [resetLine])].join('\n') });
+    await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.providerUsageLimit());
   };
 
   const showPlanBlock = async (error: { code: string; message: string }, plan: PlanAccountRef): Promise<void> => {
@@ -1493,6 +1543,7 @@ export function App(props: AppProps) {
     const plan = stopped?.plan;
     if (stopped !== undefined && plan !== undefined && isUsageLimitCode(stopped.code)) runFlow(() => showUsageLimit(stopped, plan));
     else if (stopped !== undefined && plan !== undefined && PLAN_BLOCK_CODES.has(stopped.code)) runFlow(() => showPlanBlock(stopped, plan));
+    else if (stopped !== undefined && plan === undefined && stopped.code === PROVIDER_RATE_LIMITED_CODE) runFlow(() => showProviderUsageLimit(stopped));
     else showRunEnd(run);
     return run;
   };
@@ -1565,7 +1616,7 @@ export function App(props: AppProps) {
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
-          store.update({ runId: run.id });
+          store.update({ runId: run.id, ...(run.status === 'QUEUED' ? { runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt: now() } } : {}) });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
           askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run))), false);
@@ -1629,7 +1680,7 @@ export function App(props: AppProps) {
     readBranchWhenTrusted();
   };
 
-  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow };
+  const resumePorts = { backend, pick: overlayPorts.pick, info: note, resume: resumeSession, now, columns: hostColumnsNow, current: () => openedSession.current?.id };
 
   const restoreInput = (input: HandoverInput): void => {
     replaceEditor({ ...editorRef.current, text: input.text, cursor: input.cursor, historyIndex: input.historyIndex ?? undefined, draft: input.draft ?? '', draftPastes: input.draftPastes ?? [], pastes: input.pastes ?? [], pasteCount: input.pasteCount ?? 0, shell: input.shell ?? false, draftShell: input.draftShell ?? false });
@@ -1812,6 +1863,7 @@ export function App(props: AppProps) {
   const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }, compaction = false): Promise<void> => {
     dropSuggestion();
     setBusyState(true);
+    waits.around(() => runStarting(store, now()));
     opSeq.current += 1;
     runSeq.current = opSeq.current;
     cancelPendingRun.current = false;
@@ -2380,9 +2432,32 @@ export function App(props: AppProps) {
     setListFocus(target);
   };
 
-  const focusSidebar = (row: number | undefined): void => {
-    sidebarFocusRef.current = row;
-    setSidebarFocusRow(row);
+  const focusSidebar = (entry: SidebarTargetEntry | undefined): void => {
+    sidebarFocusRef.current = entry;
+    setSidebarFocus(entry);
+  };
+
+  const sidebarFactsNow = (): SidebarFacts => ({ ...sidebarFactsRef.current, scroll: sidebarScrollRef.current });
+
+  const scrollSidebar = (section: SidebarSectionName, top: number): void => {
+    if (section === 'sessions') sidebarRevealRef.current = undefined;
+    if (sidebarScrollRef.current[section] === top) return;
+    const next = { ...sidebarScrollRef.current, [section]: top };
+    sidebarScrollRef.current = next;
+    setSidebarScrollState(next);
+  };
+
+  const revealOpenSession = (listed: readonly SessionSummary[], seq: number): void => {
+    const reveal = sidebarRevealRef.current;
+    const opened = openedSession.current;
+    if (reveal === undefined || seq < reveal.afterSeq || opened === undefined) return;
+    sidebarRevealRef.current = undefined;
+    const facts: SidebarFacts = { ...sidebarFactsNow(), sessions: listed, currentSessionId: opened.id, currentCreatedAt: opened.createdAt };
+    const top = sidebarTopShowing(facts, 'sessions', openSessionIndexOf(listed, opened.id, opened.createdAt));
+    if (top === sidebarScrollRef.current.sessions) return;
+    const next = { ...sidebarScrollRef.current, sessions: top };
+    sidebarScrollRef.current = next;
+    setSidebarScrollState(next);
   };
 
   const focusHomeCard = (index: number | undefined): void => {
@@ -2391,6 +2466,22 @@ export function App(props: AppProps) {
   };
 
   const sidebarLinesRef = useRef<readonly SidebarRow[]>([]);
+  const sidebarFactsRef = useRef<SidebarFacts>({
+    width: 0,
+    rows: 0,
+    folder: '',
+    currentSessionId: undefined,
+    currentCreatedAt: undefined,
+    currentTitle: undefined,
+    currentLive: false,
+    currentHasRuns: false,
+    sessions: [],
+    subagents: [],
+    shownAgentId: undefined,
+    modelLabel: '',
+    filled: false,
+    scroll: { sessions: 0, agents: 0 },
+  });
   const sidebarShownRef = useRef(false);
   const homeShownRef = useRef(false);
   const homeFolderRef = useRef(path.basename(backend.cwd));
@@ -2406,6 +2497,13 @@ export function App(props: AppProps) {
 
   const activateSidebarTarget = (target: SidebarTarget): void => {
     focusSidebar(undefined);
+    if (target.kind === 'more') {
+      const facts = sidebarFactsNow();
+      const shown = sidebarShownItemsOf(facts, target.section);
+      const page = shown.end - shown.start;
+      scrollSidebar(target.section, sidebarWheelTopOf(facts, target.section, target.direction === 'up' ? -page : page));
+      return;
+    }
     if (target.kind === 'action') {
       switch (target.action) {
         case 'new':
@@ -2435,15 +2533,23 @@ export function App(props: AppProps) {
   };
 
   const onSidebarKey = (event: KeyEvent, pressed: KeyTable): void => {
-    const rowsNow = sidebarLinesRef.current;
-    const targets = sidebarTargetRows(rowsNow);
-    const currentRow = sidebarFocusRef.current;
-    const pos = currentRow === undefined ? -1 : targets.indexOf(currentRow);
+    const facts = sidebarFactsNow();
+    const targets = sidebarTargetsOf(facts);
+    const current = resolvedSidebarFocus(targets, sidebarFocusRef.current);
+    if (current !== undefined) focusSidebar(current);
+    const pos = current === undefined ? -1 : targets.indexOf(current);
     const sidebarAction = pressed.actionOf(SIDEBAR_CONTEXTS, event);
-    const rowTarget = currentRow === undefined ? undefined : rowsNow[currentRow]?.target;
-    if (sidebarAction === 'sidebar.up' && targets.length > 0) focusSidebar(targets[pos <= 0 ? 0 : pos - 1]);
-    else if (sidebarAction === 'sidebar.down' && targets.length > 0) focusSidebar(targets[pos < 0 ? 0 : Math.min(pos + 1, targets.length - 1)]);
-    else if (sidebarAction === 'sidebar.open' && rowTarget !== undefined) activateSidebarTarget(rowTarget);
+    const focusEntry = (index: number): void => {
+      const entry = targets[index];
+      if (entry === undefined) return;
+      focusSidebar(entry);
+      if (entry.section === 'fixed') return;
+      const top = sidebarTopShowing(facts, entry.section, entry.index);
+      if (top !== sidebarSectionsOf(facts)[entry.section].top) scrollSidebar(entry.section, top);
+    };
+    if (sidebarAction === 'sidebar.up') focusEntry(pos <= 0 ? 0 : pos - 1);
+    else if (sidebarAction === 'sidebar.down') focusEntry(pos < 0 ? 0 : Math.min(pos + 1, targets.length - 1));
+    else if (sidebarAction === 'sidebar.open' && current !== undefined) activateSidebarTarget(current.target);
     else if (sidebarAction === 'sidebar.close') focusSidebar(undefined);
     else {
       const editorAction = pressed.actionOf(EDITOR_CONTEXTS, event);
@@ -2487,8 +2593,8 @@ export function App(props: AppProps) {
     }
     if (action === 'sidebar.focus') {
       if (sidebarShownRef.current) {
-        const targets = sidebarTargetRows(sidebarLinesRef.current);
-        if (targets.length > 0) focusSidebar(targets[0]);
+        const first = sidebarTargetsOf(sidebarFactsNow())[0];
+        if (first !== undefined) focusSidebar(first);
       }
       return;
     }
@@ -2610,15 +2716,15 @@ export function App(props: AppProps) {
         if (menuAction === 'menu.up' || menuAction === 'menu.down') {
           const count = activeDropUp.items.length;
           if (count > 0) {
-            const index = (activeDropUp.index + (menuAction === 'menu.up' ? count - 1 : 1)) % count;
+            const index = nextEnabledDropUpIndex(activeDropUp.items, activeDropUp.index, menuAction === 'menu.up' ? 'up' : 'down');
             setDropUp({ ...activeDropUp, index, top: topFor(index, activeDropUp.top, count, dropUpVisibleCap()) });
           }
           return;
         }
         if (menuAction === 'menu.run' || menuAction === 'menu.complete') {
           const item = activeDropUp.items[activeDropUp.index];
-          if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
-          else setDropUp(undefined);
+          if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
+          else if (item === undefined) setDropUp(undefined);
           return;
         }
         setDropUp(undefined);
@@ -3036,6 +3142,7 @@ export function App(props: AppProps) {
   const onlyEntry = visible.count() === 1 ? visible.at(0).entry : undefined;
   const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const toolViewWillShow = toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching);
+  dropUpAllowedRef.current = fullscreen && inputShown && !a11y.screenReader && !slashMenu.open && !atMenu.open && !settingsShown && !inspector.shown && !toolViewWillShow;
   const emptyConversation = visible.count() === 0 || onlyEntry?.kind === 'banner';
   const emptyHome = fullscreen && !a11y.screenReader && (phase.kind === 'ready' || (phase.kind === 'starting' && props.reopen === undefined && props.adoption === undefined)) && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
   const homeShown = emptyHome && panel === undefined && !inspector.shown && !toolViewWillShow;
@@ -3064,7 +3171,7 @@ export function App(props: AppProps) {
   const ghost = ghostNow(baseRouteFacts());
   const rowRequests: RowRequests = {
     header: headerText === undefined && !chatHeaderShown ? 0 : 1,
-    waiting: waiting === undefined || a11y.screenReader ? 0 : 1,
+    waiting: waiting === undefined || a11y.screenReader ? 0 : chipsShown ? 2 : 1,
     inputRows: inputRowsOf(editor, columns, cardPrefixWidth),
     invitation: invitationText.length,
     menu: !menuShown ? 0 : atMenu.open ? atMenu.rows : slashMenu.rows,
@@ -3203,23 +3310,40 @@ export function App(props: AppProps) {
     }
     return shown;
   })();
-  const sidebarLines = sidebarShown
-    ? sidebarRowsOf({
-        width: place.sidebarWidth,
-        rows,
-        folder: homeFolder,
-        currentSessionId: openedSession.current?.id,
-        currentTitle: sessionTitle,
-        currentLive: busy,
-        currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
-        sessions: sidebarSessions,
-        subagents: transcript.subagents,
-        shownAgentId: shownAgent?.runId,
-        modelLabel: sidebarModelLabel,
-        filled,
-      })
-    : [];
+  const sidebarFacts: SidebarFacts = {
+    width: place.sidebarWidth,
+    rows,
+    folder: homeFolder,
+    currentSessionId: openedSession.current?.id,
+    currentCreatedAt: openedSession.current?.createdAt,
+    currentTitle: sessionTitle,
+    currentLive: busy,
+    currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
+    sessions: sidebarSessions,
+    subagents: transcript.subagents,
+    shownAgentId: shownAgent?.runId,
+    modelLabel: sidebarModelLabel,
+    filled,
+    scroll: sidebarScroll,
+  };
+  sidebarFactsRef.current = sidebarFacts;
+  const sidebarLines = sidebarShown ? sidebarRowsOf(sidebarFacts) : [];
   sidebarLinesRef.current = sidebarLines;
+  const sidebarFocusedRow = (() => {
+    const focused = resolvedSidebarFocus(sidebarTargetsOf(sidebarFacts), sidebarFocus);
+    if (focused === undefined) return undefined;
+    const row = sidebarLines.findIndex((line) => line.target !== undefined && sameSidebarTarget(line.target, focused.target));
+    return row === -1 ? undefined : row;
+  })();
+  useEffect(() => {
+    const stored = sidebarFocusRef.current;
+    if (stored === undefined) return;
+    const found = resolvedSidebarFocus(sidebarTargetsOf(sidebarFactsRef.current), stored);
+    if (found === undefined) return;
+    if (sameSidebarTarget(found.target, stored.target) && found.section === stored.section && found.index === stored.index) return;
+    sidebarFocusRef.current = found;
+    setSidebarFocus(found);
+  });
   const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
   const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
   const dropUpAnchor = dropUpShown === undefined || infoAnchorLayout === undefined ? undefined : dropUpShown.kind === 'effort' ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to) : infoAnchorLayout.model?.to;
@@ -3316,7 +3440,7 @@ export function App(props: AppProps) {
             if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
           } else if (dropHit !== 'frame') {
             const item = activeDropUp.items[dropHit.index];
-            if (item !== undefined) chooseDropUpItem(activeDropUp.kind, item);
+            if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
           }
           return true;
         }
@@ -3357,6 +3481,14 @@ export function App(props: AppProps) {
   };
   const onSidebarPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (!fullscreen || switching || toolView.shown || inspector.shown || settingsShown) return false;
+    if (event.type === 'mouse' && (event.button === 'wheel-up' || event.button === 'wheel-down')) {
+      if (!sidebarShownRef.current || event.col > placeNow().sidebarWidth) return false;
+      const facts = sidebarFactsNow();
+      const section = sidebarSectionAt(facts, event.row - 1);
+      if (section === undefined) return false;
+      scrollSidebar(section, sidebarWheelTopOf(facts, section, event.button === 'wheel-up' ? -WHEEL_ROWS : WHEEL_ROWS));
+      return true;
+    }
     if (event.type !== 'mouse' || event.button !== 'left') return false;
     const pressed = sidebarPress.current;
     if (event.kind === 'press') {
@@ -3442,7 +3574,7 @@ export function App(props: AppProps) {
     if (dropUpShown !== undefined && dropUpRenderedPlacement !== undefined) {
       const dropHit = dropUpHitAt(dropUpShown.items, dropUpShown.top, dropUpRenderedPlacement, event.row, event.col);
       if (dropHit !== 'outside') {
-        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index) {
+        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index && dropUpShown.items[dropHit.index]?.disabled !== true) {
           setDropUp({ ...dropUpShown, index: dropHit.index });
         }
         return { place: 'menu', row: event.row, range: undefined };
@@ -3516,6 +3648,7 @@ export function App(props: AppProps) {
   useEffect(
     () => () => {
       unmounted.current = true;
+      cancelDropUpCheck();
       frameWatch.current?.stop();
       frameWatch.current = undefined;
       followingKeys.current = [];
@@ -3618,7 +3751,7 @@ export function App(props: AppProps) {
         panelFollows={followRows}
         settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
         regions={{
-          sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusRow} hoveredRow={sidebarHoveredRow} /> : undefined,
+          sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusedRow} hoveredRow={sidebarHoveredRow} /> : undefined,
           header:
             headerText !== undefined ? (
               <Text bold wrap="truncate">
@@ -3638,7 +3771,13 @@ export function App(props: AppProps) {
           ) : (
             <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
-          waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
+          waiting:
+            waiting === undefined || a11y.screenReader ? null : (
+              <>
+                <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />
+                {regionAllocation.waiting > 1 ? <Text> </Text> : null}
+              </>
+            ),
           invitation: invitationText.length === 0 ? null : <InvitationLine rows={invitationText.slice(0, regionAllocation.invitation)} />,
           chips: chipsShown ? <ChipsRow folder={homeFolder} branch={branch} columns={columns} filled={filled} /> : null,
           card: inputShown ? (

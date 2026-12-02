@@ -170,6 +170,7 @@ export type FakeBackendOptions = {
   sessionModelFailures?: Readonly<Record<string, Error>>;
   models?: readonly string[];
   modelsHeld?: () => Promise<void> | undefined;
+  sessionsHeld?: () => Promise<void> | undefined;
   windows?: Readonly<Record<string, number>>;
   toolCalling?: Readonly<Record<string, ToolCallingState>>;
   reasoning?: Readonly<Record<string, ReasoningCapability>>;
@@ -571,11 +572,13 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record('continue');
       return adopt(await continuedSession(stored, session.cwd));
     },
-    sessions: async () =>
-      conversations
-        .filter((conversation) => conversation.session.id !== session.id && conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
+    sessions: async () => {
+      await options.sessionsHeld?.();
+      return conversations
+        .filter((conversation) => conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
         .map((conversation) => ({ id: conversation.session.id, createdAt: viewOf(conversation).createdAt, runs: conversation.runs.length, firstPrompt: conversation.firstPrompt }))
-        .sort((left, right) => right.createdAt - left.createdAt),
+        .sort((left, right) => right.createdAt - left.createdAt);
+    },
     runs: async () => [
       ...(conversations.find((conversation) => conversation.session.id === session.id)?.runs ?? []).flatMap((run) => conversationRun(run.id)?.view ?? []),
       ...externalRuns,
@@ -616,6 +619,9 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       programModel: async () => {
         if (options.programModel === undefined) throw new Error('the fake backend starts no server program');
         return options.programModel;
+      },
+      serviceModels: async () => {
+        throw new Error('the fake backend reads the models of no service');
       },
     }),
     storeSecret: async (name, value) => {

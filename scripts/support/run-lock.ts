@@ -3,9 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bsdFileLock, createLockCapability, lockPathNameOf, sqliteFileLock } from '@momonga/foundation';
-import { REAP_KILL_GRACE_MS } from '../../packages/foundation/src/process-contract.ts';
 import type { HeldKernelLock, KernelLockMechanism, LockCapabilityProbe } from '@momonga/foundation';
-import { treeCpuSeconds } from './cpu-budget.ts';
 
 export type RunClass = 'heavy' | 'light';
 
@@ -14,9 +12,8 @@ export const RUN_LOCK_WAIT_ENV = 'MOMONGA_RUN_LOCK_WAIT_SECONDS';
 export const RUN_LOCK_DEFAULT_WAIT_SECONDS = 3600;
 export const RUN_LOCK_POLL_MS = 1000;
 export const RUN_LOCK_EXIT = { usage: 64, refused: 71, waitedOut: 72, unusable: 73, interrupted: 130, terminated: 143, cpuBudget: 81, starterGone: 82 } as const;
-export const LIGHT_HOLDER_STALL_MS = 10 * 60 * 1000;
-export const LIGHT_STEPS = ['claimOwn', 'checkHeavy'] as const;
-export const HEAVY_STEPS = ['claimHeavy', 'scanOne', 'decide'] as const;
+export const LIGHT_STEPS = ['claimOwn'] as const;
+export const HEAVY_STEPS = ['claimHeavy'] as const;
 
 export const NESTED_HEAVY_MESSAGE = 'run-lock: a heavy run cannot start inside a light run';
 export const STOPPED_WHILE_WAITING_MESSAGE = 'run-lock: stopped while waiting; the command did not run';
@@ -136,11 +133,7 @@ export type RunLockRequest = {
   pollMs?: number;
   mechanism?: KernelLockMechanism;
   capability?: Pick<LockCapabilityProbe, 'of'>;
-  progressOf?: (pid: number) => Promise<number>;
-  endHolder?: (pid: number, signal: HolderSignal) => void | Promise<void>;
 };
-
-export type HolderSignal = 'SIGTERM' | 'SIGKILL';
 
 export type RunLockOutcome =
   | { kind: 'acquired'; token: string; mechanism: 'file-lock' | 'sqlite-lock'; release: () => Promise<void> }
@@ -152,13 +145,10 @@ export type RunLockOutcome =
 
 class LockUnusableError extends Error {}
 
-class SamplerFailure extends Error {}
-
 const lockWork = async <T>(work: () => Promise<T>): Promise<T> => {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof SamplerFailure) throw error;
     throw new LockUnusableError(causeOf(error));
   }
 };
@@ -192,8 +182,7 @@ type AttemptContext = {
 };
 
 type Holding = { readonly kind: 'holding'; readonly lock: HeldKernelLock; readonly lockPath: string; readonly hex: string };
-type LightHolder = { readonly pid: number; readonly clause: string };
-type Busy = { readonly kind: 'busy'; readonly clauses: readonly string[]; readonly lights: readonly LightHolder[] };
+type Busy = { readonly kind: 'busy'; readonly clauses: readonly string[] };
 type Attempt = Holding | Busy;
 
 const newTokenHex = (): string => randomBytes(8).toString('hex');
@@ -245,18 +234,21 @@ const claimOwn = async ({ request, mechanism, now }: AttemptContext): Promise<Cl
   const hex = newTokenHex();
   const lockPath = lightPathOf(request.dir, hex);
   const lock = await claimNamed(mechanism, lockPath, hex);
-  if (lock === undefined) return { kind: 'busy', clauses: [await clauseOfHeld(lockPath, 'light', mechanism)], lights: [] };
+  if (lock === undefined) return { kind: 'busy', clauses: [await clauseOfHeld(lockPath, 'light', mechanism)] };
   return { lock, lockPath, hex, startedAt: now().toISOString() };
 };
 
-const liveHolderClause = async (mechanism: KernelLockMechanism, lockPath: string, describe: () => Promise<string>): Promise<string | undefined> => {
-  if (await mechanism.isHeld(lockPath)) return describe();
+const removedIfDead = async (mechanism: KernelLockMechanism, lockPath: string): Promise<boolean> => {
+  if (await mechanism.isHeld(lockPath)) return false;
   const leftover = await mechanism.claim(lockPath);
-  if (leftover.kind === 'held') return describe();
+  if (leftover.kind === 'held') return false;
   leftover.lock.dispose();
   await fs.promises.rm(infoPathOf(lockPath), { force: true });
-  return undefined;
+  return true;
 };
+
+const liveHolderClause = async (mechanism: KernelLockMechanism, lockPath: string, describe: () => Promise<string>): Promise<string | undefined> =>
+  (await removedIfDead(mechanism, lockPath)) ? undefined : describe();
 
 
 const lockUnitsNamed = async ({ request, mechanism }: AttemptContext, pattern: RegExp): Promise<string[]> => {
@@ -278,71 +270,32 @@ const earlierWaiters = async (context: AttemptContext, classes: readonly RunClas
   return clauses;
 };
 
-const busyWith = (clauses: readonly string[]): Busy | undefined => (clauses.length === 0 ? undefined : { kind: 'busy', clauses, lights: [] });
-
-const checkHeavy = async (context: AttemptContext): Promise<Busy | undefined> => {
-  const { request, mechanism } = context;
-  const heavyPath = heavyPathOf(request.dir);
-  if (await mechanism.isHeld(heavyPath)) return { kind: 'busy', clauses: [await clauseOfHeld(heavyPath, 'heavy', mechanism)], lights: [] };
-  return busyWith(await earlierWaiters(context, ['heavy']));
-};
+const busyWith = (clauses: readonly string[]): Busy | undefined => (clauses.length === 0 ? undefined : { kind: 'busy', clauses });
 
 const lightAttempt = async (context: AttemptContext): Promise<Attempt> => {
-  const ahead = busyWith(await earlierWaiters(context, ['heavy']));
-  if (ahead !== undefined) return ahead;
   const own = await claimOwn(context);
   if ('kind' in own) return own;
-  return disposedOnFailure(own.lock, async () => {
-    const heavy = await checkHeavy(context);
-    if (heavy === undefined) return describedHolding(context, own);
-    own.lock.dispose();
-    return heavy;
-  });
+  return disposedOnFailure(own.lock, () => describedHolding(context, own));
 };
 
 const claimHeavy = async ({ request, mechanism, now }: AttemptContext): Promise<Claimed | Busy> => {
   const hex = newTokenHex();
   const lockPath = heavyPathOf(request.dir);
   const lock = await claimNamed(mechanism, lockPath, hex);
-  if (lock === undefined) return { kind: 'busy', clauses: [await clauseOfHeld(lockPath, 'heavy', mechanism)], lights: [] };
+  if (lock === undefined) return { kind: 'busy', clauses: [await clauseOfHeld(lockPath, 'heavy', mechanism)] };
   return { lock, lockPath, hex, startedAt: now().toISOString() };
 };
 
-type ScannedLight = { readonly clause: string; readonly pid: number | undefined };
-
-const scanOne = async ({ mechanism }: AttemptContext, lightPath: string): Promise<ScannedLight | undefined> => {
-  let pid: number | undefined;
-  const clause = await liveHolderClause(mechanism, lightPath, async () => {
-    const description = await descriptionOfHeld(lightPath, 'light', mechanism);
-    pid = description?.pid;
-    return clauseOf('light', description);
-  });
-  return clause === undefined ? undefined : { clause, pid };
-};
-
-const decide = async (context: AttemptContext, heavy: Claimed, lightHolders: readonly ScannedLight[]): Promise<Attempt> => {
-  if (lightHolders.length === 0) return describedHolding(context, heavy);
-  heavy.lock.dispose();
-  return {
-    kind: 'busy',
-    clauses: lightHolders.map((holder) => holder.clause),
-    lights: lightHolders.flatMap(({ clause, pid }) => (pid === undefined ? [] : [{ pid, clause }])),
-  };
-};
-
 const heavyAttempt = async (context: AttemptContext): Promise<Attempt> => {
-  const ahead = busyWith(await earlierWaiters(context, ['heavy', 'light']));
+  const ahead = busyWith(await earlierWaiters(context, ['heavy']));
   if (ahead !== undefined) return ahead;
   const heavy = await claimHeavy(context);
   if ('kind' in heavy) return heavy;
   return disposedOnFailure(heavy.lock, async () => {
-    const lightNames = await lockUnitsNamed(context, LIGHT_NAME);
-    const lightHolders: ScannedLight[] = [];
-    for (const name of lightNames) {
-      const holder = await scanOne(context, path.join(context.request.dir, name));
-      if (holder !== undefined) lightHolders.push(holder);
+    for (const name of await lockUnitsNamed(context, LIGHT_NAME)) {
+      await removedIfDead(context.mechanism, path.join(context.request.dir, name));
     }
-    return decide(context, heavy, lightHolders);
+    return describedHolding(context, heavy);
   });
 };
 
@@ -463,49 +416,6 @@ const acquireOrWait = async (request: RunLockRequest): Promise<RunLockOutcome> =
   }
 };
 
-const endBySignal = (pid: number, signal: HolderSignal): void => {
-  try {
-    process.kill(pid, signal);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-  }
-};
-
-type Progress = { readonly cpuSeconds: number; readonly sinceMs: number; readonly termAtMs: number | undefined };
-
-const sampled = async (progressOf: (pid: number) => Promise<number>, pid: number, clause: string): Promise<number> => {
-  try {
-    return await progressOf(pid);
-  } catch (error) {
-    throw new SamplerFailure(`run-lock: cannot read the CPU time of the processes of ${clause}: ${causeOf(error)}`);
-  }
-};
-
-const stalledLightWatch = (request: RunLockRequest, monotonic: () => number): ((lights: readonly LightHolder[]) => Promise<void>) => {
-  const progressOf = request.progressOf ?? treeCpuSeconds;
-  const endHolder = request.endHolder ?? endBySignal;
-  const seen = new Map<number, Progress>();
-  return async (lights) => {
-    for (const { pid, clause } of lights) {
-      const cpuSeconds = await sampled(progressOf, pid, clause);
-      const nowMs = monotonic();
-      const last = seen.get(pid);
-      if (last === undefined || cpuSeconds > last.cpuSeconds) {
-        seen.set(pid, { cpuSeconds, sinceMs: nowMs, termAtMs: undefined });
-      } else if (last.termAtMs !== undefined) {
-        if (nowMs - last.termAtMs < REAP_KILL_GRACE_MS) continue;
-        request.say(`run-lock: ${request.runClass} run kills ${clause}: it outlived SIGTERM by ${Math.floor((nowMs - last.termAtMs) / 1000)} s`);
-        seen.delete(pid);
-        await endHolder(pid, 'SIGKILL');
-      } else if (nowMs - last.sinceMs >= LIGHT_HOLDER_STALL_MS) {
-        request.say(`run-lock: ${request.runClass} run ends ${clause}: its processes used no CPU time for ${Math.floor((nowMs - last.sinceMs) / 1000)} s`);
-        seen.set(pid, { ...last, termAtMs: nowMs });
-        await endHolder(pid, 'SIGTERM');
-      }
-    }
-  };
-};
-
 const waitForLock = async (context: AttemptContext, first: Busy): Promise<RunLockOutcome> => {
   const { request } = context;
   const { runClass, waitSeconds, signal, say } = request;
@@ -514,9 +424,7 @@ const waitForLock = async (context: AttemptContext, first: Busy): Promise<RunLoc
   const pollMs = request.pollMs ?? RUN_LOCK_POLL_MS;
   const waitStart = monotonic();
   const limitMs = waitSeconds * 1000;
-  const watchLights = stalledLightWatch(request, monotonic);
   let holders = first.clauses;
-  await lockWork(() => watchLights(first.lights));
   for (;;) {
     const remainingMs = limitMs - (monotonic() - waitStart);
     if (remainingMs <= 0) return { kind: 'waited-out', message: `run-lock: ${runClass} run gave up after ${waitSeconds} s: still held by ${holders.join('; ')}` };
@@ -533,7 +441,6 @@ const waitForLock = async (context: AttemptContext, first: Busy): Promise<RunLoc
       return acquiredFrom(context, next);
     }
     holders = next.clauses;
-    await lockWork(() => watchLights(next.lights));
   }
 };
 
@@ -542,7 +449,6 @@ export const acquireRunLock = async (request: RunLockRequest): Promise<RunLockOu
     return await acquireOrWait(request);
   } catch (error) {
     if (error instanceof LockUnusableError) return { kind: 'unusable', message: unusableMessage(request.dir, error.message) };
-    if (error instanceof SamplerFailure) return { kind: 'unusable', message: error.message };
     throw error;
   }
 };

@@ -37,6 +37,7 @@ import { registeredIds, registeredServer, requireOfferedEndpointForm } from './s
 import type { ServerRegistry } from './server-registry.ts';
 import type {
   AnthropicTarget,
+  GeminiTarget,
   BillingChange,
   ChatCompletionsTarget,
   ManagedTarget,
@@ -50,6 +51,7 @@ import type {
   PlanOpenResponsesTarget,
   PlanReference,
   ResolvedAnthropicTarget,
+  ResolvedGeminiTarget,
   ResolvedChatCompletionsTarget,
   ResolvedManagedTarget,
   ResolvedModelTarget,
@@ -352,6 +354,15 @@ const resolveAnthropic = (target: AnthropicTarget, place: Where): ResolvedAnthro
   };
 };
 
+const resolveGemini = (target: GeminiTarget, place: Where): ResolvedGeminiTarget => {
+  return {
+    adapter: 'gemini',
+    model: target.model,
+    toolCalling: 'native',
+    ...resolveRemote(target, 'gemini', place),
+  };
+};
+
 const resolveOllama = (target: OllamaTarget, where: Where): ResolvedOllamaTarget => ({
   adapter: 'ollama',
   model: target.model,
@@ -405,6 +416,8 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { s
       return 'plan' in target ? resolvePlan(target, provider, where, profiles) : resolveOpenResponses(target, provider, where);
     case 'anthropic':
       return resolveAnthropic(target, where);
+    case 'gemini':
+      return resolveGemini(target, where);
     case 'ollama':
       return resolveOllama(target, where);
     case 'system-one':
@@ -412,7 +425,7 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { s
   }
 };
 
-const REQUEST_OWN_HEADERS: readonly string[] = ['accept', 'anthropic-version', 'authorization', 'connection', 'content-length', 'content-type', 'host', 'transfer-encoding', 'user-agent', 'x-api-key'];
+const REQUEST_OWN_HEADERS: readonly string[] = ['accept', 'anthropic-version', 'authorization', 'connection', 'content-length', 'content-type', 'host', 'transfer-encoding', 'user-agent', 'x-api-key', 'x-goog-api-key'];
 
 const idempotencyKeyHeaderOf = (target: ModelTarget, where: string): { idempotencyKeyHeader?: string } => {
   const idempotencyKeyHeader = 'idempotencyKeyHeader' in target ? target.idempotencyKeyHeader : undefined;

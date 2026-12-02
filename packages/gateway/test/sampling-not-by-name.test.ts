@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 const packagesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const adaptersDir = path.join(packagesDir, 'gateway', 'src', 'adapters');
 
-const ADAPTERS_THAT_RENDER_SAMPLING = ['anthropic', 'chat-completions', 'open-responses', 'ollama', 'shared'];
+const ADAPTERS_THAT_RENDER_SAMPLING = ['anthropic', 'chat-completions', 'gemini', 'open-responses', 'ollama', 'shared'];
 
 const sourcesUnder = (directory: string): string[] =>
   fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

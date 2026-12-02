@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defineProductSchema } from '@momonga/foundation';
-import { GENERIC_SERVER_KIND, SERVER_KINDS } from '../src/index.ts';
+import { GENERIC_SERVER_KIND, SERVER_ADAPTER_LABELS, SERVER_KINDS } from '../src/index.ts';
 
 const JSON_CHECK_SCHEMA = {
   oneOf: [
@@ -19,7 +19,7 @@ const JSON_CHECK_SCHEMA = {
   ],
 };
 
-const ADAPTERS = ['ollama', 'chat-completions', 'open-responses', 'anthropic'];
+const ADAPTERS = ['ollama', 'chat-completions', 'open-responses', 'anthropic', 'gemini'];
 
 const SERVER_KINDS_SCHEMA = {
   type: 'array',
@@ -100,8 +100,8 @@ const kindNamed = (kind: string) => {
 };
 
 describe('the registry of server kinds (design-model-names 2.8, 4.14)', () => {
-  it('lists ollama, lmstudio, anthropic and the generic kind, in that order', () => {
-    expect(SERVER_KINDS.map((entry) => entry.kind)).toEqual(['ollama', 'lmstudio', 'anthropic', GENERIC_SERVER_KIND]);
+  it('lists ollama, lmstudio, anthropic, gemini and the generic kind, in that order', () => {
+    expect(SERVER_KINDS.map((entry) => entry.kind)).toEqual(['ollama', 'lmstudio', 'anthropic', 'gemini', GENERIC_SERVER_KIND]);
   });
 
   it('gives only ollama a default tag, and it is latest', () => {
@@ -116,10 +116,18 @@ describe('the registry of server kinds (design-model-names 2.8, 4.14)', () => {
     expect(lmstudio.baseUrlSuffix).toBe('/v1');
   });
 
-  it('knows ollama and anthropic by their adapter alone, and no other kind', () => {
+  it('knows ollama, anthropic and gemini by their adapter alone, and no other kind', () => {
     expect(kindNamed('ollama').impliedByAdapter).toBe('ollama');
     expect(kindNamed('anthropic').impliedByAdapter).toBe('anthropic');
-    expect(SERVER_KINDS.filter((entry) => entry.impliedByAdapter !== undefined).map((entry) => entry.kind)).toEqual(['ollama', 'anthropic']);
+    expect(kindNamed('gemini').impliedByAdapter).toBe('gemini');
+    expect(SERVER_KINDS.filter((entry) => entry.impliedByAdapter !== undefined).map((entry) => entry.kind)).toEqual(['ollama', 'anthropic', 'gemini']);
+  });
+
+  it('labels the gemini kind Gemini API and gives it no unauthenticated read', () => {
+    expect(SERVER_ADAPTER_LABELS.gemini).toBe('Gemini API');
+    expect(kindNamed('gemini').read).toBeUndefined();
+    expect(kindNamed('gemini').recognise).toBeUndefined();
+    expect(kindNamed('gemini').address).toBeUndefined();
   });
 
   it('validates against its schema', () => {

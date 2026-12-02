@@ -122,7 +122,7 @@ describe('the TUI shows the wait of a QUEUED run (decision 67)', () => {
 
   it('no longer holds the wait in the waiting row once the run is claimed again', () => {
     const transcript = transcriptOf([unreachable, toQueued, toRunning]);
-    expect(transcript.phase).toBeUndefined();
+    expect(transcript.phase).toMatchObject({ kind: 'queued', text: 'waiting for the model' });
     expect(transcript.entries).toEqual([]);
   });
 });

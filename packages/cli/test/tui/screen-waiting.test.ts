@@ -7,7 +7,7 @@ import { createTranscriptStore } from '../../src/tui/screen/store.ts';
 import { agentListLines } from '../../src/tui/screen/subagents.tsx';
 import { waitingOf, waitingRowText as waitingRowTextWith } from '../../src/tui/screen/waiting-row.tsx';
 import type { WaitingFacts } from '../../src/tui/screen/waiting-row.tsx';
-import { modelChosen, runCreated, runLeft, setThoughtWindow, shownRunPhase, toggleNewestThought, toggleThought } from '../../src/tui/transcript.ts';
+import { modelChosen, runCreated, runLeft, runStarting, setThoughtWindow, shownRunPhase, toggleNewestThought, toggleThought } from '../../src/tui/transcript.ts';
 import { capabilitiesOf } from '../fake-backend.ts';
 import { manualClock } from './screen-clock.ts';
 import { fold, plainOf, storeOf, ROW_FACTS } from './screen-fakes.ts';
@@ -74,6 +74,7 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(waiting.phase).toEqual({ kind: 'retry', text: describeRetryWait({ code: 'provider_unavailable', attempt: 3, limit: 20, retryAt: 60_000 }), startedAt: 9000 });
     expect(waiting.phase?.text).toMatch(/^Waiting to reach the provider \(attempt 3 of 20\)\. Retrying at \d\d:\d\d:\d\d\.$/);
     expect(waiting.entries).toEqual([]);
+    expect(fold([failed, status('RUNNING', 'QUEUED'), status('QUEUED', 'RUNNING')]).phase).toMatchObject({ kind: 'queued', text: 'waiting for the model' });
     expect(fold([failed, status('RUNNING', 'QUEUED'), status('QUEUED', 'RUNNING'), status('RUNNING', 'QUEUED')]).phase?.text).toBe('waiting for the model');
   });
 
@@ -84,14 +85,42 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(shownRunPhase(store.state())?.text).toBe('running Bash ls');
   });
 
-  it('starts with the local wait of a created run and drops every phase when the run is left', () => {
+  it('starts with the local wait of a starting or created run, preserves startedAt across runCreated, and drops every phase when the run is left', () => {
     const store = createTranscriptStore();
+    runStarting(store, 3500);
+    expect(store.state()).toMatchObject({ runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 3500 }, awaitingPrompt: true });
     runCreated(store, 'run-1', 4000);
-    expect(store.state()).toMatchObject({ runId: 'run-1', runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 4000 } });
+    expect(store.state()).toMatchObject({ runId: 'run-1', runStatus: 'QUEUED', phase: { text: 'waiting for the model', startedAt: 3500 }, awaitingPrompt: true });
     storeOf([call('c1', 'Bash ls')], store);
     runLeft(store);
     expect(store.state().phase).toBeUndefined();
     expect(store.state().runningTools).toEqual([]);
+  });
+
+  it('keeps the active phase across async, rewake, or held SessionStart hook.completed events that did not start a hook phase', () => {
+    const asyncHook = { type: 'hook.completed', hookEvent: 'UserPromptSubmit', command: 'echo ok', mode: 'async', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const rewakeHook = { type: 'hook.completed', hookEvent: 'Stop', command: 'echo ok', mode: 'rewake', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const heldStart = { type: 'hook.completed', hookEvent: 'SessionStart', command: 'start.sh', mode: 'awaited', outcome: 'success', exitCode: 0, durationMs: 5 };
+    const mcpNotice = { type: 'notice', level: 'warning', message: 'Tool source "mcp__calyx-ipc" failed to list tools: headersHelper of MCP server "calyx-ipc" exited with code 1.' };
+
+    expect(phaseAfter([at(7000, requested), asyncHook])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([at(7000, requested), rewakeHook])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([at(7000, status('QUEUED', 'RUNNING')), mcpNotice, heldStart])).toEqual({ kind: 'queued', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([requested, at(2000, thought('a')), asyncHook])).toEqual({ kind: 'thinking', text: 'thinking', startedAt: 2000 });
+    expect(phaseAfter([requested, at(4000, message('x')), asyncHook])).toEqual({ kind: 'responding', text: 'responding', startedAt: 4000 });
+    expect(phaseAfter([failed, at(9000, status('RUNNING', 'QUEUED')), asyncHook])?.kind).toBe('retry');
+
+    const hookPhase = [at(1000, { type: 'hook.started', event: 'Stop', command: 'a' }), asyncHook];
+    expect(phaseAfter(hookPhase)).toEqual({ kind: 'hook', text: 'running hook Stop', startedAt: 1000 });
+    expect(phaseAfter([...hookPhase, { type: 'hook.completed', hookEvent: 'Stop', command: 'a', mode: 'awaited', outcome: 'success', durationMs: 5 }])).toBeUndefined();
+  });
+
+  it('does not clear an unrelated active phase when another completion event arrives', () => {
+    const waiting = at(7000, requested);
+    expect(phaseAfter([waiting, { type: 'tool.permission.classified', callId: 'c1', subjectDigest: 'd', outcome: 'allow' }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'verification.completed', command: 'npm test', outcome: 'passed', durationMs: 10 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'context.compacted', summary: 's', replacedThroughSeq: 1 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
+    expect(phaseAfter([waiting, { type: 'context.compaction_rejected', attempt: 0 }])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 7000 });
   });
 });
 

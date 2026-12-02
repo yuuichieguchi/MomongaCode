@@ -2,9 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT_CODES, bsdFileLock, sqliteFileLock } from '@momonga/foundation';
-import { REAP_KILL_GRACE_MS } from '../../packages/foundation/src/process-contract.ts';
 import type { KernelLockMechanism, LockCapability } from '@momonga/foundation';
-import { HEAVY_STEPS, LIGHT_HOLDER_STALL_MS, LIGHT_STEPS, RUN_LOCK_DEFAULT_WAIT_SECONDS, RUN_LOCK_EXIT, acquireRunLock, clauseOf, parseWaitSeconds, runLockDirsOf } from './run-lock.ts';
+import { HEAVY_STEPS, LIGHT_STEPS, RUN_LOCK_DEFAULT_WAIT_SECONDS, RUN_LOCK_EXIT, acquireRunLock, clauseOf, parseWaitSeconds, runLockDirsOf } from './run-lock.ts';
 import { createTempRoot, removeTempRoot } from './temp.ts';
 
 const STARTED = '2026-11-10T00:00:00.000Z';
@@ -41,7 +40,6 @@ const descriptionOf = (pid: number, command: string, token: string, runClass: 'h
   JSON.stringify({ format: 'momonga-run-lock/1', token, class: runClass, pid, startedAt: STARTED, cwd: '/w', command });
 
 describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
-  let progress = 0;
   const request = (over: Partial<Request> = {}): Request => ({
     runClass: 'heavy',
     dir,
@@ -58,11 +56,6 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     sleep: async () => undefined,
     pollMs: 1000,
     mechanism,
-    progressOf: async () => {
-      progress += 1;
-      return progress;
-    },
-    endHolder: () => undefined,
     ...over,
   });
 
@@ -97,29 +90,22 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     expect([first.kind, second.kind]).toEqual(['acquired', 'acquired']);
   });
 
-  it('TB5 refuses a heavy run while a light run holds, and a light run while a heavy run holds', async () => {
+  it('TB5 starts a heavy run at once while a light run holds, and a light run at once while a heavy run holds', async () => {
     const light = await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
+    const heavy = await hold({ pid: 333, command: 'cmd3' });
+    const secondLight = await hold({ runClass: 'light', pid: 444, command: 'cmd4' });
 
-    expect(await acquireRunLock(request())).toEqual({
-      kind: 'refused',
-      message: `run-lock: heavy run refused: held by light pid 222 started ${STARTED} in /w: cmd2${TO_WAIT}`,
-    });
-
-    await light.release();
-    await hold({ pid: 333, command: 'cmd3' });
-
-    expect(await acquireRunLock(request({ runClass: 'light' }))).toEqual({
-      kind: 'refused',
-      message: `run-lock: light run refused: held by heavy pid 333 started ${STARTED} in /w: cmd3${TO_WAIT}`,
-    });
+    expect([light.kind, heavy.kind, secondLight.kind]).toEqual(['acquired', 'acquired', 'acquired']);
+    expect(heavy.token).toMatch(/^heavy\.[0-9a-f]{16}$/);
+    expect(secondLight.token).toMatch(/^light\.[0-9a-f]{16}$/);
   });
 
-  it('TB6 leaves no heavy file after a refused heavy attempt, and a light run then acquires', async () => {
-    await hold({ runClass: 'light', pid: 222 });
+  it('TB6 leaves one heavy lock after a refused heavy attempt, and a light run then acquires', async () => {
+    const first = await hold({ pid: 222 });
 
-    expect((await acquireRunLock(request())).kind).toBe('refused');
+    expect((await acquireRunLock(request({ pid: 333 }))).kind).toBe('refused');
     expect((await acquireRunLock(request({ runClass: 'light', pid: 444 }))).kind).toBe('acquired');
-    expect(entries().filter((name) => name.startsWith('heavy'))).toEqual([]);
+    expect(await mechanism.readHolder(path.join(dir, 'heavy'))).toBe(first.token.slice('heavy.'.length));
   });
 
   it('TB7 removes every lock and description file on release, and a second release does nothing', async () => {
@@ -133,7 +119,7 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     expect(entries().filter((name) => name.startsWith('heavy') || name.startsWith('light.'))).toEqual([]);
   });
 
-  it('TB8 removes the files of a light holder that died before a heavy run acquires', async () => {
+  it('TB8 removes the files of a light holder that died when a heavy run acquires', async () => {
     const hex = 'aaaaaaaaaaaaaaaa';
     const lock = await claimRaw(`light.${hex}`, hex);
     fs.writeFileSync(path.join(dir, `light.${hex}.info`), descriptionOf(222, 'cmd2', hex, 'light'));
@@ -146,16 +132,19 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     expect(entries().filter((name) => name.startsWith('light.'))).toEqual([]);
   });
 
-  it('TB9 refuses a heavy run while a live light holder is described, and leaves its file', async () => {
+  it('TB9 acquires a heavy run while a live light holder is described, says nothing, and leaves its file', async () => {
     const hex = 'bbbbbbbbbbbbbbbb';
     await claimRaw(`light.${hex}`, hex);
     fs.writeFileSync(path.join(dir, `light.${hex}.info`), descriptionOf(333, 'cmd3', hex, 'light'));
+    const said: string[] = [];
 
-    expect(await acquireRunLock(request())).toEqual({
-      kind: 'refused',
-      message: `run-lock: heavy run refused: held by light pid 333 started ${STARTED} in /w: cmd3${TO_WAIT}`,
-    });
-    expect(entries().filter((name) => name.startsWith(`light.${hex}`) && !name.endsWith('.info')).length).toBeGreaterThan(0);
+    const outcome = await acquireRunLock(request({ waitSeconds: 60, say: (line) => said.push(line) }));
+    if (outcome.kind === 'acquired') releases.push(() => outcome.release());
+
+    expect(outcome.kind).toBe('acquired');
+    expect(said).toEqual([]);
+    expect(await mechanism.isHeld(path.join(dir, `light.${hex}`))).toBe(true);
+    expect(entries().filter((name) => name.startsWith('waiting.'))).toEqual([]);
   });
 
   it('TB10 waits for a heavy holder that releases during the third sleep and reports the wait', async () => {
@@ -184,39 +173,41 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     expect(said).toEqual([`run-lock: heavy run waits up to 3 s for heavy pid 111 started ${STARTED} in /w: cmd1`, 'run-lock: heavy run starts after waiting 3 s']);
   });
 
-  it('a light run whose caller named no limit waits for the heavy holder and is not refused at once', async () => {
-    const holder = await hold();
-    let clock = 0;
-    let sleeps = 0;
+  it.each([
+    ['refusing', 0],
+    ['waiting up to the default limit', RUN_LOCK_DEFAULT_WAIT_SECONDS],
+  ] as const)('starts a light run %s at once while a heavy run holds, says nothing, and records no waiter', async (_case, waitSeconds) => {
+    await hold({ pid: 111, command: 'cmd1' });
     const said: string[] = [];
+    let sleeps = 0;
 
     const outcome = await acquireRunLock(
       request({
         runClass: 'light',
         pid: 999,
         command: 'cmd9',
-        waitSeconds: parseWaitSeconds(undefined, 'env'),
+        waitSeconds,
         say: (line) => said.push(line),
-        monotonic: () => clock,
         sleep: async () => {
           sleeps += 1;
-          clock += 1000;
-          if (sleeps === 2) await holder.release();
         },
       }),
     );
     if (outcome.kind === 'acquired') releases.push(() => outcome.release());
 
     expect(outcome.kind).toBe('acquired');
-    expect(said).toEqual([`run-lock: light run waits up to ${RUN_LOCK_DEFAULT_WAIT_SECONDS} s for heavy pid 111 started ${STARTED} in /w: cmd1`, 'run-lock: light run starts after waiting 2 s']);
-    expect(RUN_LOCK_DEFAULT_WAIT_SECONDS).toBeGreaterThan(0);
+    expect(outcome.kind === 'acquired' ? outcome.token : '').toMatch(/^light\.[0-9a-f]{16}$/);
+    expect(said).toEqual([]);
+    expect(sleeps).toBe(0);
+    expect(entries().filter((name) => name.startsWith('waiting.') || name.startsWith('arrival.next'))).toEqual([]);
   });
 
-  it('a heavy run that waits for a light holder keeps a new light run out, and starts when the first light run releases', async () => {
-    const first = await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
+  it('starts a light run at once while a heavy run waits behind a heavy holder, and the heavy waiter keeps waiting', async () => {
+    const holder = await hold({ pid: 111, command: 'cmd1' });
     let clock = 0;
     let sleeps = 0;
     const lateLights: Outcome[] = [];
+    const heldDuringWait: boolean[] = [];
 
     const outcome = await acquireRunLock(
       request({
@@ -227,127 +218,57 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
         sleep: async () => {
           sleeps += 1;
           clock += 1000;
-          if (sleeps === 1) lateLights.push(await acquireRunLock(request({ runClass: 'light', pid: 333, command: 'cmd3' })));
-          if (sleeps === 2) await first.release();
+          if (sleeps === 1) {
+            const late = await acquireRunLock(request({ runClass: 'light', pid: 333, command: 'cmd3' }));
+            lateLights.push(late);
+            heldDuringWait.push(entries().some((name) => name.startsWith('waiting.')));
+            if (late.kind === 'acquired') releases.push(() => late.release());
+          }
+          if (sleeps === 2) await holder.release();
         },
       }),
     );
     if (outcome.kind === 'acquired') releases.push(() => outcome.release());
 
-    expect(lateLights).toEqual([
-      { kind: 'refused', message: `run-lock: light run refused: held by waiting heavy pid 999 started ${STARTED} in /w: cmd9${TO_WAIT}` },
-    ]);
+    expect(lateLights.map((late) => late.kind)).toEqual(['acquired']);
+    expect(heldDuringWait).toEqual([true]);
     expect(outcome.kind).toBe('acquired');
-    expect(entries().filter((name) => name.startsWith('waiting.'))).toEqual([]);
+    expect(sleeps).toBe(2);
   });
 
-  it('a heavy run that waits for a light holder whose processes gain no CPU time for LIGHT_HOLDER_STALL_MS ends that holder and starts', async () => {
-    const stalled = await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
-    const said: string[] = [];
-    const ended: Array<{ pid: number; at: number }> = [];
-    let clock = 0;
+  it('starts a light run at once beside a live heavy waiter unit, and leaves that unit in place', async () => {
+    const hex = '9999999999999999';
+    await claimRaw(`waiting.0000000000000001.heavy.${hex}`, hex);
+    fs.writeFileSync(path.join(dir, `waiting.0000000000000001.heavy.${hex}.info`), descriptionOf(222, 'cmd2', hex, 'heavy'));
 
-    const outcome = await acquireRunLock(
-      request({
-        pid: 999,
-        waitSeconds: (LIGHT_HOLDER_STALL_MS / 1000) * 4,
-        say: (line) => said.push(line),
-        monotonic: () => clock,
-        sleep: async (ms) => {
-          clock += ms;
-        },
-        pollMs: 60_000,
-        progressOf: async () => 7,
-        endHolder: async (pid, signal) => {
-          ended.push({ pid, at: clock });
-          expect(signal).toBe('SIGTERM');
-          await stalled.release();
-        },
-      }),
-    );
+    const outcome = await acquireRunLock(request({ runClass: 'light' }));
     if (outcome.kind === 'acquired') releases.push(() => outcome.release());
 
     expect(outcome.kind).toBe('acquired');
-    expect(ended).toEqual([{ pid: 222, at: LIGHT_HOLDER_STALL_MS }]);
-    expect(said).toContain(`run-lock: heavy run ends light pid 222 started ${STARTED} in /w: cmd2: its processes used no CPU time for ${LIGHT_HOLDER_STALL_MS / 1000} s`);
+    expect(await mechanism.isHeld(path.join(dir, `waiting.0000000000000001.heavy.${hex}`))).toBe(true);
   });
 
-  it('a heavy run never ends a light holder whose processes keep gaining CPU time, and gives up at its own limit', async () => {
-    await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
-    const ended: number[] = [];
-    let clock = 0;
-    let cpu = 0;
+  it('refuses a heavy run behind an earlier live heavy waiter, naming it', async () => {
+    const hex = '9999999999999999';
+    await claimRaw(`waiting.0000000000000001.heavy.${hex}`, hex);
+    fs.writeFileSync(path.join(dir, `waiting.0000000000000001.heavy.${hex}.info`), descriptionOf(222, 'cmd2', hex, 'heavy'));
 
-    const outcome = await acquireRunLock(
-      request({
-        pid: 999,
-        waitSeconds: (LIGHT_HOLDER_STALL_MS / 1000) * 3,
-        monotonic: () => clock,
-        sleep: async (ms) => {
-          clock += ms;
-        },
-        pollMs: 60_000,
-        progressOf: async () => {
-          cpu += 0.01;
-          return cpu;
-        },
-        endHolder: (pid) => {
-          ended.push(pid);
-        },
-      }),
-    );
-
-    expect(outcome.kind).toBe('waited-out');
-    expect(ended).toEqual([]);
+    expect(await acquireRunLock(request({ pid: 999 }))).toEqual({
+      kind: 'refused',
+      message: `run-lock: heavy run refused: held by waiting heavy pid 222 started ${STARTED} in /w: cmd2${TO_WAIT}`,
+    });
+    expect(await mechanism.isHeld(path.join(dir, 'heavy'))).toBe(false);
   });
 
-  it('a heavy run sends SIGKILL to a stalled light holder that outlives SIGTERM by REAP_KILL_GRACE_MS', async () => {
-    const stalled = await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
-    const signals: Array<{ signal: string; at: number }> = [];
-    const said: string[] = [];
-    let clock = 0;
+  it('starts a heavy run at once beside a live light waiter unit left by older code', async () => {
+    const hex = '8888888888888888';
+    await claimRaw(`waiting.0000000000000001.light.${hex}`, hex);
+    fs.writeFileSync(path.join(dir, `waiting.0000000000000001.light.${hex}.info`), descriptionOf(222, 'cmd2', hex, 'light'));
 
-    const outcome = await acquireRunLock(
-      request({
-        pid: 999,
-        waitSeconds: (LIGHT_HOLDER_STALL_MS / 1000) * 4,
-        say: (line) => said.push(line),
-        monotonic: () => clock,
-        sleep: async (ms) => {
-          clock += ms;
-        },
-        pollMs: 1000,
-        progressOf: async () => 7,
-        endHolder: async (_pid, signal) => {
-          signals.push({ signal, at: clock });
-          if (signal === 'SIGKILL') await stalled.release();
-        },
-      }),
-    );
+    const outcome = await acquireRunLock(request({ pid: 999 }));
     if (outcome.kind === 'acquired') releases.push(() => outcome.release());
 
     expect(outcome.kind).toBe('acquired');
-    expect(signals).toEqual([
-      { signal: 'SIGTERM', at: LIGHT_HOLDER_STALL_MS },
-      { signal: 'SIGKILL', at: LIGHT_HOLDER_STALL_MS + REAP_KILL_GRACE_MS },
-    ]);
-    expect(said).toContain(`run-lock: heavy run kills light pid 222 started ${STARTED} in /w: cmd2: it outlived SIGTERM by ${REAP_KILL_GRACE_MS / 1000} s`);
-  });
-
-  it('reports a failure of the CPU sampler by naming the sampler and the holder', async () => {
-    await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
-
-    const outcome = await acquireRunLock(
-      request({
-        pid: 999,
-        waitSeconds: 10,
-        progressOf: async () => {
-          throw new Error('ps exited 1');
-        },
-      }),
-    );
-
-    expect(outcome).toEqual({ kind: 'unusable', message: `run-lock: cannot read the CPU time of the processes of light pid 222 started ${STARTED} in /w: cmd2: ps exited 1` });
   });
 
   describe('the queue of waiting runs, in arrival order', () => {
@@ -411,33 +332,22 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
       queued.splice(0);
     });
 
-    it('starts lights that arrived before a heavy waiter together, while the heavy waiter waits, and keeps a light that arrived after it waiting', async () => {
+    it('starts every light run at its arrival while heavy runs hold and wait, and starts the heavy waiter when the heavy holder releases, beside running lights', async () => {
       const holder = await hold({ pid: 111, command: 'H0' });
-      const first = await arrive('L1', 'light');
-      const second = await arrive('L2', 'light');
+      await arrive('L1', 'light');
+      await arrive('L2', 'light');
       const heavy = await arrive('H3', 'heavy');
-      const late = await arrive('L4', 'light');
+      await arrive('L4', 'light');
+
+      expect(started()).toEqual(['L1', 'L2', 'L4']);
+      expect((await acquireRunLock(request({ runClass: 'light', pid: 600, command: 'L5' }))).kind).toBe('acquired');
       await holder.release();
       await tick();
-
-      expect(started()).toEqual(['L1', 'L2']);
-      expect(await acquireRunLock(request({ runClass: 'light', pid: 600, command: 'L5' }))).toEqual({
-        kind: 'refused',
-        message: `run-lock: light run refused: held by waiting heavy pid 502 started ${STARTED} in /w: H3${TO_WAIT}`,
-      });
-      await (await acquiredOf(first)).release();
-      await tick();
-      expect(started()).toEqual(['L1', 'L2']);
-      await (await acquiredOf(second)).release();
-      await tick();
-      expect(started()).toEqual(['L1', 'L2', 'H3']);
-      await (await acquiredOf(heavy)).release();
-      await tick();
       expect(started()).toEqual(['L1', 'L2', 'H3', 'L4']);
-      expect((await late.outcome).kind).toBe('acquired');
+      expect((await heavy.outcome).kind).toBe('acquired');
     });
 
-    it('starts three heavy runs and the light runs between them in the order they arrived', async () => {
+    it('starts three heavy runs in the order they arrived, and the light runs between them at their arrival', async () => {
       const holder = await hold({ pid: 111, command: 'H0' });
       const names: Array<[string, 'heavy' | 'light']> = [
         ['L1', 'light'],
@@ -448,11 +358,13 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
         ['H6', 'heavy'],
       ];
       for (const [name, runClass] of names) await arrive(name, runClass);
+
+      expect(started()).toEqual(['L1', 'L3', 'L5']);
       await holder.release();
       const order: string[] = [];
-      for (let round = 0; round < names.length; round += 1) {
+      for (let round = 0; round < 3; round += 1) {
         await tick();
-        const next = queued.filter((run) => run.ended && !order.includes(run.name));
+        const next = queued.filter((run) => run.ended && run.name.startsWith('H') && !order.includes(run.name));
         expect(next.map((run) => run.name)).toHaveLength(1);
         const [run] = next;
         if (run === undefined) throw new Error('no run started');
@@ -460,32 +372,34 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
         await (await acquiredOf(run)).release();
       }
 
-      expect(order).toEqual(['L1', 'H2', 'L3', 'H4', 'L5', 'H6']);
+      expect(order).toEqual(['H2', 'H4', 'H6']);
       expect(entries().filter((name) => name.startsWith('waiting.'))).toEqual([]);
     });
 
-    it('a waiter whose process died keeps no later run out, and whoever meets it removes it', async () => {
+    it('a waiter whose process died keeps no later heavy run out, and whoever meets it removes it', async () => {
       const holder = await hold({ pid: 111, command: 'H0' });
       const hex = 'eeeeeeeeeeeeeeee';
       const lock = await claimRaw(`waiting.0000000000000000.heavy.${hex}`, hex);
       fs.writeFileSync(path.join(dir, `waiting.0000000000000000.heavy.${hex}.info`), descriptionOf(222, 'dead', hex, 'heavy'));
       lock.release();
-      await arrive('L1', 'light');
+      await arrive('H1', 'heavy');
       await holder.release();
       await tick();
 
-      expect(started()).toEqual(['L1']);
+      expect(started()).toEqual(['H1']);
       expect(entries().filter((name) => name.includes(hex))).toEqual([]);
     });
   });
 
-  it('a heavy waiter whose process died does not keep a light run out, and its files are removed', async () => {
-    const hex = 'dddddddddddddddd';
-    const lock = await claimRaw(`waiting.0000000000000001.heavy.${hex}`, hex);
-    fs.writeFileSync(path.join(dir, `waiting.0000000000000001.heavy.${hex}.info`), descriptionOf(222, 'cmd2', hex, 'heavy'));
+  it.each([
+    ['heavy', 'dddddddddddddddd'],
+    ['light', '7777777777777777'],
+  ] as const)('a %s waiter whose process died does not keep a heavy run out, and its files are removed', async (waiterClass, hex) => {
+    const lock = await claimRaw(`waiting.0000000000000001.${waiterClass}.${hex}`, hex);
+    fs.writeFileSync(path.join(dir, `waiting.0000000000000001.${waiterClass}.${hex}.info`), descriptionOf(222, 'cmd2', hex, waiterClass));
     lock.release();
 
-    const outcome = await acquireRunLock(request({ runClass: 'light' }));
+    const outcome = await acquireRunLock(request());
     if (outcome.kind === 'acquired') releases.push(() => outcome.release());
 
     expect(outcome.kind).toBe('acquired');
@@ -513,8 +427,8 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     expect(sleeps).toBe(2);
   });
 
-  it('TB12 ends as aborted when the signal is aborted during a sleep, holding no heavy lock', async () => {
-    await hold({ runClass: 'light', pid: 222 });
+  it('TB12 ends as aborted when the signal is aborted during a sleep, holding no lock of its own', async () => {
+    await hold({ pid: 222 });
     const controller = new AbortController();
     let clock = 0;
 
@@ -533,38 +447,10 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     );
 
     expect(outcome).toEqual({ kind: 'aborted' });
-    expect(await mechanism.isHeld(path.join(dir, 'heavy'))).toBe(false);
+    expect(await mechanism.readHolder(path.join(dir, 'heavy'))).not.toBe(undefined);
+    expect(entries().filter((name) => name.startsWith('waiting.'))).toEqual([]);
   });
 
-  it('a heavy run that waits for two light holders keeps a third light run out, and starts when both release', async () => {
-    const first = await hold({ runClass: 'light', pid: 222, command: 'cmd2' });
-    const second = await hold({ runClass: 'light', pid: 333, command: 'cmd3' });
-    let clock = 0;
-    let sleeps = 0;
-    const lateLights: Outcome[] = [];
-
-    const outcome = await acquireRunLock(
-      request({
-        pid: 999,
-        command: 'cmd9',
-        waitSeconds: 10,
-        monotonic: () => clock,
-        sleep: async () => {
-          sleeps += 1;
-          clock += 1000;
-          if (sleeps === 1) lateLights.push(await acquireRunLock(request({ runClass: 'light', pid: 444, command: 'cmd4' })));
-          if (sleeps === 2) await first.release();
-          if (sleeps === 3) await second.release();
-        },
-      }),
-    );
-    if (outcome.kind === 'acquired') releases.push(() => outcome.release());
-
-    expect(lateLights).toEqual([
-      { kind: 'refused', message: `run-lock: light run refused: held by waiting heavy pid 999 started ${STARTED} in /w: cmd9${TO_WAIT}` },
-    ]);
-    expect(outcome.kind).toBe('acquired');
-  });
 
   const tokenRows: Array<[string, () => Promise<{ env: Record<string, string>; runClass: 'heavy' | 'light'; old?: string }>, string]> = [
     ['a live heavy token and a light request', async () => ({ env: { MOMONGA_RUN_LOCK: (await hold()).token }, runClass: 'light' }), 'inherited'],
@@ -674,24 +560,12 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
     await claimRaw('heavy', '1111111111111111');
     if (otherToken !== undefined) fs.writeFileSync(path.join(dir, 'heavy.info'), descriptionOf(111, 'cmd1', otherToken, 'heavy'));
 
-    expect(await acquireRunLock(request({ runClass: 'light' }))).toEqual({
+    expect(await acquireRunLock(request({ pid: 999 }))).toEqual({
       kind: 'refused',
-      message: `run-lock: light run refused: held by heavy (no description)${TO_WAIT}`,
+      message: `run-lock: heavy run refused: held by heavy (no description)${TO_WAIT}`,
     });
   });
 
-  it('TB17 names every light holder in one refusal, ordered by file name', async () => {
-    const first = await hold({ runClass: 'light', pid: 201, command: 'a' });
-    const second = await hold({ runClass: 'light', pid: 202, command: 'b' });
-    const clauses = [
-      { name: first.token, clause: `light pid 201 started ${STARTED} in /w: a` },
-      { name: second.token, clause: `light pid 202 started ${STARTED} in /w: b` },
-    ]
-      .sort((left, right) => (left.name < right.name ? -1 : 1))
-      .map((entry) => entry.clause);
-
-    expect(await acquireRunLock(request())).toEqual({ kind: 'refused', message: `run-lock: heavy run refused: held by ${clauses.join('; ')}${TO_WAIT}` });
-  });
 
   type LockOperation = { operation: 'claim' | 'isHeld'; name: string; describedBefore: boolean };
 
@@ -718,39 +592,37 @@ describe.each(MECHANISMS)('acquireRunLock with %s', (_name, mechanism) => {
 
   const LIGHT_LOCK_NAME = /^light\.[0-9a-f]{16}$/;
 
-  const withoutRepeats = (steps: readonly string[]): string[] => steps.filter((step, index) => step !== steps[index - 1]);
-
-  it('R3 claims the own name of a light run before it looks at the heavy lock, in the order of LIGHT_STEPS', async () => {
+  it('R3 a light run claims only its own name, and touches no heavy or waiter name, in the order of LIGHT_STEPS', async () => {
+    await hold({ pid: 222, command: 'cmd2' });
+    const hex = '9999999999999999';
+    await claimRaw(`waiting.0000000000000001.heavy.${hex}`, hex);
     const recorder = recording('heavy.info');
 
     const outcome = await hold({ runClass: 'light', mechanism: recorder.mechanism });
 
     const ownName = outcome.token;
-    const observed = recorder.operations.map(({ operation, name }) => {
-      if (operation === 'claim' && name === ownName) return 'claimOwn';
-      if (operation === 'isHeld' && name === 'heavy') return 'checkHeavy';
-      return `${operation} ${name}`;
-    });
+    const observed = recorder.operations.map(({ operation, name }) => (operation === 'claim' && name === ownName ? 'claimOwn' : `${operation} ${name}`));
     expect(LIGHT_LOCK_NAME.test(ownName)).toBe(true);
-    expect(observed).toEqual([...LIGHT_STEPS]);
+    expect(LIGHT_STEPS).toEqual(['claimOwn']);
+    expect(observed).toEqual(['claimOwn']);
   });
 
-  it('R3 claims the heavy lock before any operation on a light name and decides after the scan, in the order of HEAVY_STEPS', async () => {
-    const hex = 'cccccccccccccccc';
-    const leftover = await claimRaw(`light.${hex}`, hex);
+  it('R3 a heavy run claims the heavy lock first, removes a dead light leftover, and never claims a live light name, in the order of HEAVY_STEPS', async () => {
+    const dead = 'cccccccccccccccc';
+    const leftover = await claimRaw(`light.${dead}`, dead);
     leftover.release();
+    const live = await hold({ runClass: 'light', pid: 222 });
     const recorder = recording('heavy.info');
 
     await hold({ mechanism: recorder.mechanism });
 
-    const scanned = recorder.operations.map(({ operation, name }) => {
-      if (operation === 'claim' && name === 'heavy') return 'claimHeavy';
-      if (name === `light.${hex}`) return 'scanOne';
-      return `${operation} ${name}`;
-    });
-    const decidedAfterTheScan = recorder.operations.every((operation) => !operation.describedBefore) && fs.existsSync(path.join(dir, 'heavy.info'));
-    expect(recorder.operations.filter((operation) => operation.name === `light.${hex}`).map((operation) => operation.operation)).toEqual(['isHeld', 'claim']);
-    expect([...withoutRepeats(scanned), ...(decidedAfterTheScan ? ['decide'] : [])]).toEqual([...HEAVY_STEPS]);
+    const observed = recorder.operations.map(({ operation, name }) => (operation === 'claim' && name === 'heavy' ? 'claimHeavy' : `${operation} ${name}`));
+    expect(HEAVY_STEPS).toEqual(['claimHeavy']);
+    expect(observed[0]).toBe('claimHeavy');
+    expect(observed).not.toContain(`claim ${live.token}`);
+    expect(await mechanism.isHeld(path.join(dir, live.token))).toBe(true);
+    expect(entries().filter((name) => name.includes(dead))).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'heavy.info'))).toBe(true);
   });
 });
 
