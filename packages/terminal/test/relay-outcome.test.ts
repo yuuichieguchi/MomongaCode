@@ -108,3 +108,59 @@ describe('a signal is named from the host table, or by its number alone', () => 
     expect(signalNameIn(TABLE, 34)).toBe('34');
   });
 });
+
+describe('the relay gives the host a bounded end, its input backlog and its start', () => {
+  it('sends a kill to the relay through the port, and still ends through the close', async () => {
+    const { fake, relay } = started();
+    relay.kill();
+    expect(fake.kills()).toBe(1);
+    fake.events().closed(null, 'SIGKILL');
+    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'failed', cause: "the relay ended with SIGKILL before the program's exit" });
+  });
+
+  it('passes the data pipe backlog and its drain through', () => {
+    const { fake, relay } = started();
+    expect(relay.inputBacklogBytes()).toBe(0);
+    fake.setDataBacklog(2_000_000);
+    expect(relay.inputBacklogBytes()).toBe(2_000_000);
+    let drained = 0;
+    const remove = relay.onInputDrain(() => {
+      drained += 1;
+    });
+    fake.drainData();
+    expect(drained).toBe(1);
+    remove();
+    fake.drainData();
+    expect(drained).toBe(1);
+    expect(fake.drainListeners()).toBe(0);
+  });
+
+  it('ignores writes after input has ended', () => {
+    const { fake, relay } = started();
+    void relay.stop();
+    const before = fake.writes.length;
+    relay.write(Uint8Array.from([97]));
+    expect(fake.writes).toHaveLength(before);
+  });
+
+  it('reports started once the relay has spawned', async () => {
+    const { fake, relay } = started();
+    fake.events().spawned();
+    expect(await relay.started).toEqual({ kind: 'started' });
+  });
+
+  it('reports failed when the relay fails before it spawned, and still ends', async () => {
+    const { fake, relay } = started();
+    fake.events().failed(new Error('spawn /fake/relay ENOENT'));
+    fake.events().closed(-2, null);
+    expect(await relay.started).toEqual({ kind: 'failed', cause: 'spawn /fake/relay ENOENT' });
+    expect((await relay.ended).kind).toBe('failed');
+  });
+
+  it('keeps started when an error comes after the spawn', async () => {
+    const { fake, relay } = started();
+    fake.events().spawned();
+    fake.events().failed(new Error('later'));
+    expect(await relay.started).toEqual({ kind: 'started' });
+  });
+});

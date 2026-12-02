@@ -67,15 +67,22 @@ export const createEmulator = (options: EmulatorOptions): Emulator => {
   return {
     write: parsed,
     settled,
-    snapshot: async () => {
-      await settled();
-      return { cols: terminal.cols, rows: terminal.rows, bytes: serializer.serialize(), title, mouseEncoding: encoding };
+    snapshot: () => {
+      const { promise, resolve } = Promise.withResolvers<Snapshot>();
+      terminal.write('', () => {
+        resolve({ cols: terminal.cols, rows: terminal.rows, bytes: serializer.serialize(), title, mouseEncoding: encoding });
+      });
+      return promise;
     },
-    restore: async (snapshot) => {
+    restore: (snapshot) => {
       resize(snapshot.cols, snapshot.rows);
-      await parsed(snapshot.bytes);
-      title = snapshot.title;
-      encoding = snapshot.mouseEncoding;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      terminal.write(snapshot.bytes, () => {
+        title = snapshot.title;
+        encoding = snapshot.mouseEncoding;
+        resolve();
+      });
+      return promise;
     },
     resize,
     title: () => title,

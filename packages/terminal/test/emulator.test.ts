@@ -49,6 +49,28 @@ describe('the emulator wraps a headless terminal whose state survives a snapshot
     expect(snapshot.bytes).toContain('before-barrier bytes-too');
   });
 
+  it('takes a snapshot that holds no bytes written after it was asked for in the same tick', async () => {
+    const source = emulator();
+    void source.write('written-before');
+    const snapshot = source.snapshot();
+    void source.write(' written-after');
+    const taken = await snapshot;
+    expect(taken.bytes).toContain('written-before');
+    expect(taken.bytes).not.toContain('written-after');
+  });
+
+  it('lets a title written after a restore win over the restored title', async () => {
+    const source = emulator();
+    void source.write('\x1b]2;restored-title\x07');
+    const snapshot = await source.snapshot();
+    const target = emulator();
+    const restoring = target.restore(snapshot);
+    const later = target.write('\x1b]2;later-title\x07');
+    await restoring;
+    await later;
+    expect(target.title()).toBe('later-title');
+  });
+
   it('resolves a write only once xterm has parsed those bytes', async () => {
     const source = emulator();
     let resolved = false;

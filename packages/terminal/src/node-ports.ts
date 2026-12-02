@@ -7,9 +7,7 @@ import type { Writable } from 'node:stream';
 const streamOf = (writable: Writable, failed: (error: Error) => void): RelayStream => {
   writable.on('error', failed);
   return {
-    write: (bytes) => {
-      writable.write(bytes);
-    },
+    write: (bytes) => writable.write(bytes),
     end: () => {
       writable.end();
     },
@@ -25,6 +23,7 @@ export const nodeRelayPorts: RelayPorts = {
     if (data === null || output === null || diagnostics === null || control === undefined || control === null || !('write' in control)) throw new Error('the relay was started without its four pipes');
     output.on('data', (chunk: Buffer) => events.output(new Uint8Array(chunk)));
     diagnostics.on('data', (chunk: Buffer) => events.diagnostics(new Uint8Array(chunk)));
+    child.on('spawn', events.spawned);
     child.on('error', events.failed);
     child.on('close', (code, signal) => events.closed(code, signal));
     return {
@@ -35,6 +34,17 @@ export const nodeRelayPorts: RelayPorts = {
       },
       resumeOutput: () => {
         output.resume();
+      },
+      kill: () => {
+        child.kill('SIGKILL');
+      },
+      dataBacklogBytes: () => data.writableLength,
+      onDataDrain: (listener) => {
+        const own = (): void => listener();
+        data.on('drain', own);
+        return () => {
+          data.off('drain', own);
+        };
       },
     };
   },

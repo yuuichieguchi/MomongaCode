@@ -155,6 +155,47 @@ describe('startRelay runs a program on a terminal through the real relay', () =>
     expect(end.kind).toBe('failed');
   });
 
+  it('reports started once the real relay has spawned, and still ends', async () => {
+    const run = sh('exit 0');
+    expect(await run.relay.started).toEqual({ kind: 'started' });
+    expect(await endedWithin(run.relay, WAIT_MS, 'the relay end')).toEqual({ kind: 'exit', code: 0, signal: null });
+  });
+
+  it('reports failed with the spawn error when the relay path is missing, and still ends', async () => {
+    const missing = `${root}/no-such-relay`;
+    const relay = startRelay(nodeRelayPorts, { relayPath: missing, cols: 80, rows: 24, file: '/bin/sh', args: ['-c', 'exit 0'], cwd: root, env: { PATH: '/usr/bin:/bin', HOME: root } });
+    started.push(relay);
+    const start = await relay.started;
+    expect(start.kind).toBe('failed');
+    expect(start.kind === 'failed' ? start.cause : '').toContain('ENOENT');
+    expect((await endedWithin(relay, WAIT_MS, 'the failed start end')).kind).toBe('failed');
+  });
+
+  it('kills a stopped relay, ends as failed with its signal, and the shell is hung up by the kernel', async () => {
+    const run = sh('echo "relay=$PPID"; echo "pid=$$"; sleep 30');
+    const child = await childPidOf(run);
+    const relayPid = Number((await outputMatching(run, /relay=(\d+)/, 'the relay pid'))[1]);
+    process.kill(relayPid, 'SIGSTOP');
+    run.relay.kill();
+    const end = await endedWithin(run.relay, WAIT_MS, 'the relay end after a kill');
+    expect(end.kind).toBe('failed');
+    expect(end.kind === 'failed' ? end.cause : '').toContain('SIGKILL');
+    await pollUntil(() => !isAlive(child), { description: 'the shell is gone after the master closed', boundMs: MARGIN_MS });
+    expect(() => run.relay.kill()).not.toThrow();
+  });
+
+  it('shows the input backlog growing past the relay queue when the program never reads, and still ends after a stop', async () => {
+    const run = sh('echo "pid=$$"; sleep 30');
+    await childPidOf(run);
+    run.relay.write(new Uint8Array(4 * 1_048_576).fill(97));
+    await pollUntil(() => run.relay.inputBacklogBytes() > 1_048_576, { description: 'the backlog passed 1 MiB', boundMs: WAIT_MS });
+    let end: RelayEnd | undefined;
+    void run.relay.stop().then((value) => {
+      end = value;
+    });
+    await pollUntil(() => end !== undefined, { description: 'the relay ended after a stop', boundMs: 2 * SANDBOX_KILL_GRACE_MS + MARGIN_MS });
+  });
+
   it('stops delivering output to a listener once it is removed', async () => {
     const run = start('/bin/sh', []);
     const decoder = new TextDecoder();

@@ -1,7 +1,7 @@
 export { FRAME_HEADER_BYTES, FrameTooLargeError, createFrameReader, encodeFrame } from './frames.ts';
 export type { Frame, FrameReader } from './frames.ts';
 export { RELAY_DATA_CHUNK_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_STDERR_KEPT_BYTES, signalNameIn, startRelay } from './relay-process.ts';
-export type { RelayChild, RelayChildEvents, RelayEnd, RelayOptions, RelayPorts, RelayProcess, RelayStream } from './relay-process.ts';
+export type { RelayChild, RelayChildEvents, RelayEnd, RelayOptions, RelayPorts, RelayProcess, RelayStart, RelayStream } from './relay-process.ts';
 export { nodeRelayPorts } from './node-ports.ts';
 export { TERMINAL_SCROLLBACK_LINES, createEmulator } from './emulator.ts';
 export type { Emulator, EmulatorOptions, Snapshot } from './emulator.ts';

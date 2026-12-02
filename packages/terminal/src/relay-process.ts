@@ -24,9 +24,12 @@ export type RelayOptions = {
   env: Record<string, string>;
 };
 
-export type RelayStream = { write(bytes: Uint8Array): void; end(): void };
+export type RelayStream = { write(bytes: Uint8Array): boolean; end(): void };
+
+export type RelayStart = { kind: 'started' } | { kind: 'failed'; cause: string };
 
 export type RelayChildEvents = {
+  spawned(): void;
   output(bytes: Uint8Array): void;
   diagnostics(bytes: Uint8Array): void;
   failed(error: Error): void;
@@ -34,7 +37,15 @@ export type RelayChildEvents = {
   closed(code: number | null, signal: string | null): void;
 };
 
-export type RelayChild = { data: RelayStream; control: RelayStream; pauseOutput(): void; resumeOutput(): void };
+export type RelayChild = {
+  data: RelayStream;
+  control: RelayStream;
+  pauseOutput(): void;
+  resumeOutput(): void;
+  kill(): void;
+  dataBacklogBytes(): number;
+  onDataDrain(listener: () => void): () => void;
+};
 
 export type RelayPorts = {
   spawn(file: string, args: readonly string[], options: { cwd: string; env: Record<string, string> }, events: RelayChildEvents): RelayChild;
@@ -49,6 +60,10 @@ export type RelayProcess = {
   pauseOutput(): void;
   resumeOutput(): void;
   stop(): Promise<RelayEnd>;
+  kill(): void;
+  inputBacklogBytes(): number;
+  onInputDrain(listener: () => void): () => void;
+  readonly started: Promise<RelayStart>;
   readonly ended: Promise<RelayEnd>;
 };
 
@@ -82,6 +97,7 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
   const ended = new Promise<RelayEnd>((resolve) => {
     settle = resolve;
   });
+  const start = Promise.withResolvers<RelayStart>();
   const endInput = (): void => {
     if (!inputOpen) return;
     inputOpen = false;
@@ -123,7 +139,11 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
     diagnostics: (bytes) => {
       diagnostics = (diagnostics + decoder.decode(bytes, { stream: true })).slice(-RELAY_STDERR_KEPT_BYTES);
     },
+    spawned: () => {
+      start.resolve({ kind: 'started' });
+    },
     failed: (error) => {
+      start.resolve({ kind: 'failed', cause: error.message });
       failWith(error.message);
     },
     inputFailed: () => {
@@ -168,6 +188,12 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
       endInput();
       return ended;
     },
+    kill: () => {
+      child.kill();
+    },
+    inputBacklogBytes: () => child.dataBacklogBytes(),
+    onInputDrain: (listener) => child.onDataDrain(listener),
+    started: start.promise,
     ended,
   };
 };
