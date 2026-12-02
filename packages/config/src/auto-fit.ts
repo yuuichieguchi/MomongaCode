@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalJson, isRecord, nodeFileSystem, readProbeKeyComponents, sha256Hex, systemRandom, writeFileAtomically } from '@momonga/foundation';
 import type { BinaryHashCache, HeldHostReadings, HostExec, KernelLockMechanism } from '@momonga/foundation';
-import type { AutoClassifierView } from '@momonga/protocol';
+import type { AutoClassifierView, ModelOutputKind } from '@momonga/protocol';
 import { registeredServer } from './server-registry.ts';
 import { AUTO_MODE_DATASET_TEXT } from './auto-mode-dataset.ts';
 import { ConfigError, rethrowIfTransient } from './config-error.ts';
@@ -129,7 +129,7 @@ export const classifierChainIdentityOf = (models: ResolvedModels, classifier: st
   return { kind: 'known', identity: identities.join(' > ') };
 };
 
-export const classifierCodeDigestOf = (code: ClassifierCode, outputKind: 'text' | 'choice' = 'text'): string =>
+export const classifierCodeDigestOf = (code: ClassifierCode, outputKind: ModelOutputKind = 'text'): string =>
   outputKind === 'choice' && code.choiceQuestions !== undefined
     ? sha256Hex(canonicalJson({ choiceQuestions: code.choiceQuestions }))
     : sha256Hex(canonicalJson({ instructions: code.instructions, verdictSchema: code.verdictSchema }));

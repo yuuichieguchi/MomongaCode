@@ -470,7 +470,7 @@ const driveClaim = async (
   }
   const sessionView = listing.views.find((view) => view.canon === (pinned?.model ?? session.model));
   if (sessionView !== undefined && !canDoJob(sessionView, 'session')) {
-    await terminals.finish('FAILED', { error: { code: 'unsupported_request', message: modelJobRefusal(displayOf(sessionView, listing.views), 'session') } });
+    await terminals.finish('FAILED', { error: { code: 'unsupported_request', message: modelJobRefusal(displayOf(sessionView, listing.views), 'session', sessionView) } });
     return;
   }
   const newRoles = pinned === undefined ? rolesFor({ store: options.store, listed: listing.roles, run }) : undefined;

@@ -69,7 +69,7 @@ const agentOf = (models: UserModels, named: string | undefined): string => {
   if (named === undefined) return startModelOf(models);
   const canon = typedModelOf(models, named);
   const view = models.resolved.views.find((candidate) => candidate.canon === canon);
-  if (view !== undefined && !canDoJob(view, 'session')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'session'));
+  if (view !== undefined && !canDoJob(view, 'session')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'session', view));
   return canon;
 };
 

@@ -33,7 +33,7 @@ const agentModelOf = (agentName: string, text: string, views: ModelViews): strin
   const resolution = resolveTypedModelRef(typedModelText(text), views);
   const displays = displayMapOf(views);
   if (resolution.kind === 'found') {
-    if (!canDoJob(resolution.model, 'subagent')) throw new ChildRunError(modelJobRefusal(displays.get(resolution.model.canon) ?? resolution.model.canon, 'subagent'));
+    if (!canDoJob(resolution.model, 'subagent')) throw new ChildRunError(modelJobRefusal(displays.get(resolution.model.canon) ?? resolution.model.canon, 'subagent', resolution.model));
     return resolution.model.canon;
   }
   const listOf = (listed: ModelViews): string => listed.map((view) => displays.get(view.canon) ?? view.canon).join(', ');

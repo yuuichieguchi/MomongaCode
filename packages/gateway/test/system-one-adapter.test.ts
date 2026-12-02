@@ -197,6 +197,37 @@ describe('createSystemOneAdapter', () => {
   });
 });
 
+describe('a system-one request without choices', () => {
+  it('is refused with the choice refusal, whatever kind its capabilities name', async () => {
+    const target = { name: 'openrouter/typesafe/jev-1.14', display: 'typesafe/jev-1.14', model: 'typesafe/jev-1.14' };
+    const capabilities: Capabilities = {
+      contextWindow: 262_144,
+      maxOutputTokens: 256,
+      toolCalling: 'none',
+      structuredOutput: 'json_schema',
+      streaming: false,
+      stopSequences: false,
+      outputBoundField: 'none',
+      schemaDialect: 'openai-strict',
+      tokenCounting: 'estimated',
+      usageReported: true,
+      imageInput: false,
+      maxConcurrency: 4,
+      source: 'config',
+    };
+    const adapter = createSystemOneAdapter({
+      resolveEndpoint: async () => ({ kind: 'tcp', baseUrl: 'http://127.0.0.1:9', network: UNCONFIGURED_NETWORK }),
+      capabilities: async () => capabilities,
+      authSource: keyAuthSource(async () => 'sk-test'),
+      clock: { now: () => 1_700_000_000_000 },
+      liveness: { headersTimeoutMs: 5_000, idleTimeoutMs: 5_000, timers: { setTimeout, clearTimeout, timeoutSignal: (ms) => AbortSignal.timeout(ms) } },
+    });
+    const request: AdapterRequest = { model: 'typesafe/jev-1.14', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] }] };
+    const failure = await collect(adapter.create(request, { signal: new AbortController().signal, target, attempt: 1, reasoningOrigin: { own: () => undefined }, capabilities })).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: 'typesafe/jev-1.14 only judges approvals; it cannot be the model for a session.' });
+  });
+});
+
 describe('router handling for choice-only models (unary countTokens & start selection)', () => {
   const JEV = 'openrouter/typesafe/jev-1.14';
   const choiceCapabilities: Capabilities = {

@@ -274,7 +274,7 @@ export const switchModel = async (args: string, entries: readonly MomongaModelEn
   }
   const chosenEntry = entries.find((entry) => entry.id === chosen);
   if (chosenEntry !== undefined && !canDoJob(chosenEntry, 'session')) {
-    context.info(modelJobRefusal(displayMapOf(listingViewsOf(entries)).get(chosen) ?? chosen, 'session'));
+    context.info(modelJobRefusal(displayMapOf(listingViewsOf(entries)).get(chosen) ?? chosen, 'session', chosenEntry));
     return;
   }
   if (level !== undefined && !acceptedLevelOf(entries, chosen, level, context)) return;

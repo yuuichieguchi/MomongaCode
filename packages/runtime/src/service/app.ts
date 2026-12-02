@@ -255,7 +255,7 @@ const refuseOversizeImages = (images: readonly { data: string }[] | undefined): 
 const requestedModelOf = (text: string, views: ModelViews): string => {
   const resolution = resolveTypedModelRef(typedModelText(text), views);
   if (resolution.kind === 'found') {
-    if (!canDoJob(resolution.model, 'session')) throw invalidRequest(modelJobRefusal(displayIn(views, resolution.model.canon), 'session'), 'model');
+    if (!canDoJob(resolution.model, 'session')) throw invalidRequest(modelJobRefusal(displayIn(views, resolution.model.canon), 'session', resolution.model), 'model');
     return resolution.model.canon;
   }
   throw invalidRequest(modelRefErrorOf(text, resolution, views, 'gateway').message, 'model');
@@ -711,7 +711,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     const sessionModel = listing === undefined ? undefined : resolveStoredModelRef(storedModelRef(session.model), listing.views);
     if (listing !== undefined && sessionModel === undefined) throw modelNotConfigured(sessionModelNotConfiguredText(session.model));
     if (listing !== undefined && sessionModel !== undefined && !canDoJob(sessionModel, 'session')) {
-      throw invalidRequest(modelJobRefusal(displayIn(listing.views, sessionModel.canon), 'session'), 'model');
+      throw invalidRequest(modelJobRefusal(displayIn(listing.views, sessionModel.canon), 'session', sessionModel), 'model');
     }
     const { delegation } = deps;
     const terms = await runTermsOf({

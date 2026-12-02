@@ -2,6 +2,7 @@ import { GENERATION_RETIRED_CODE, JsonDepthError, createUdsClient, SSE_EVENT_MAX
 import type { SocketResolver, UdsClient, UdsResponse } from '@momonga/foundation';
 import {
   MODEL_NAMINGS,
+  MODEL_OUTPUT_KINDS,
   SAMPLING_FIELDS,
   isReasoningEffort,
   COMPACTION_RESULT_EVENT,
@@ -40,6 +41,7 @@ import type {
   GatewayHealth,
   HeaderRole,
   ModelNaming,
+  ModelOutputKind,
   ModelQuote,
   ModelView,
   ModelViews,
@@ -318,6 +320,8 @@ const listedMemberOf = (member: unknown): ListedChainMember => {
   };
 };
 
+const isOutputKind = (value: unknown): value is ModelOutputKind => MODEL_OUTPUT_KINDS.some((known) => known === value);
+
 const listedModelOf = (entry: unknown): ListedGatewayModel => {
   if (!isRecord(entry) || typeof entry['id'] !== 'string' || typeof entry['provider'] !== 'string' || typeof entry['ownName'] !== 'string') {
     throw invalidResponse('the model list holds a malformed entry');
@@ -335,8 +339,8 @@ const listedModelOf = (entry: unknown): ListedGatewayModel => {
   }
   const effort = entry['effort'];
   if (effort !== undefined && !isReasoningEffort(effort)) throw invalidResponse('the model list holds an entry with a malformed effort');
-  const rawKind = entry['outputKind'];
-  const outputKind = rawKind === 'choice' ? 'choice' : undefined;
+  const outputKind = entry['outputKind'];
+  if (outputKind !== undefined && !isOutputKind(outputKind)) throw invalidResponse('the model list holds a malformed entry');
   return {
     id: entry['id'],
     canon: entry['id'],

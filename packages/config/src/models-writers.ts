@@ -215,7 +215,7 @@ const requireConfigured = (state: State, canon: string): string => {
 const requireForJob = (state: State, canon: string, job: ModelJob): string => {
   requireConfigured(state, canon);
   const view = state.views.find((candidate) => candidate.canon === canon);
-  if (view !== undefined && !canDoJob(view, job)) refuse('invalid_value', modelJobRefusal(displayIn(state, canon), job));
+  if (view !== undefined && !canDoJob(view, job)) refuse('invalid_value', modelJobRefusal(displayIn(state, canon), job, view));
   return canon;
 };
 

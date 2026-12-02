@@ -3,6 +3,7 @@ import type { ChainMember } from '@momonga/config';
 import type { Clock } from '@momonga/foundation';
 import {
   CHAIN_ROOM_REFUSED_CODE,
+  answersRequest,
   MOMONGA_REQUEST_FIELDS,
   PRECONDITION_FAILED_CODE,
   agentReadiness,
@@ -10,10 +11,9 @@ import {
   imageCapability,
   largestSummaryCapFor,
   isUnavailableCapabilities,
-  modelJobRefusal,
   modelRefErrorOf,
+  modelRequestRefusal,
   modelsForJob,
-  outputKindOf,
   resolveStoredModelRef,
   resolveTypedModelRef,
   sizingRatioFor,
@@ -376,8 +376,8 @@ export const createRouter = (options: RouterOptions): Router => {
     const samples = sampling !== undefined && carriesSampling(sampling);
     const judge = (target: TargetRuntime, capabilities: Capabilities): Refusal | undefined => {
       if (isUnavailableCapabilities(capabilities)) throw new UnprobedTarget(unavailableError(capabilities.toolCalling));
-      if (outputKindOf(capabilities) === 'choice' && requirements.choices !== true) {
-        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, 'session'), 'model') };
+      if (!answersRequest(target, requirements)) {
+        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelRequestRefusal(target.display, target), 'model') };
       }
       if (requirements.tools === true) {
         const readiness = agentReadiness(capabilities);
@@ -472,7 +472,7 @@ export const createRouter = (options: RouterOptions): Router => {
       constrainsToolChoice(requirements.toolChoice?.tool_choice) ||
       requirements.summaryCap !== undefined ||
       (requirements.unknownFields?.keys.length ?? 0) > 0 ||
-      (requirements.choices !== true && all.some((target) => target.outputKind === 'choice'));
+      all.some((target) => !answersRequest(target, requirements));
     if (!judging) return { targets: [...all], refusals: [], billing, capabilitiesOf: capabilitiesForAttempt };
     const resolved = await Promise.all(all.map((target) => resolve(target).catch((error: unknown) => (error instanceof CandidateDropped ? error : undefined))));
     const refusals: Refusal[] = [];

@@ -102,7 +102,7 @@ export const pinnedModelOf = (user: UserModels, text: string, job: ModelJob = 's
   const resolution = resolveTypedModelRef(typedModelText(text), views);
   if (resolution.kind !== 'found') throw modelRefErrorOf(text, resolution, views, 'cli');
   if (!canDoJob(resolution.model, job)) {
-    throw new ContextHostError(modelJobRefusal(displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon, job));
+    throw new ContextHostError(modelJobRefusal(displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon, job, resolution.model));
   }
   return resolution.model.canon;
 };

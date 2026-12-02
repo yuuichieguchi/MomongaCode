@@ -1,4 +1,4 @@
-export const MODEL_OUTPUT_KINDS = ['text', 'choice'] as const;
+export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'conversation'] as const;
 
 export type ModelOutputKind = (typeof MODEL_OUTPUT_KINDS)[number];
 
@@ -17,29 +17,66 @@ export const MODEL_JOBS = [
 
 export type ModelJob = (typeof MODEL_JOBS)[number];
 
-const JOB_REQUIRES: Readonly<Record<ModelJob, { readonly kind: ModelOutputKind; readonly phrase: string }>> = {
-  start: { kind: 'text', phrase: 'new sessions' },
-  fallback: { kind: 'text', phrase: 'fallback' },
-  compaction: { kind: 'text', phrase: 'summaries' },
-  reflection: { kind: 'text', phrase: 'reflection' },
-  analysis: { kind: 'text', phrase: 'analysis' },
-  subagent: { kind: 'text', phrase: 'subagents' },
-  session: { kind: 'text', phrase: 'a session' },
-  billing: { kind: 'text', phrase: 'a billing rule' },
-  classifier: { kind: 'choice', phrase: 'approvals' },
-  memoryReview: { kind: 'choice', phrase: 'memory auto review' },
+const JOB_PHRASES: Readonly<Record<ModelJob, string>> = {
+  start: 'new sessions',
+  fallback: 'fallback',
+  compaction: 'summaries',
+  reflection: 'reflection',
+  analysis: 'analysis',
+  subagent: 'subagents',
+  session: 'a session',
+  billing: 'a billing rule',
+  classifier: 'approvals',
+  memoryReview: 'memory auto review',
 };
 
-export const outputKindOf = (model: { readonly outputKind?: ModelOutputKind | undefined }): ModelOutputKind => model.outputKind ?? 'text';
+const KIND_JOBS: Readonly<Record<ModelOutputKind, readonly ModelJob[]>> = {
+  text: MODEL_JOBS,
+  choice: ['classifier', 'memoryReview'],
+  conversation: ['start', 'session'],
+};
 
-export const canDoJob = (model: { readonly outputKind?: ModelOutputKind | undefined }, job: ModelJob): boolean =>
-  JOB_REQUIRES[job].kind === 'choice' || outputKindOf(model) === 'text';
+type LimitedOutputKind = Exclude<ModelOutputKind, 'text'>;
 
-export const modelsForJob = <T extends { readonly outputKind?: ModelOutputKind | undefined }>(models: readonly T[], job: ModelJob): T[] =>
-  models.filter((model) => canDoJob(model, job));
+const KIND_ROLES: Readonly<Record<LimitedOutputKind, string>> = {
+  choice: 'only judges approvals',
+  conversation: 'runs a whole session by itself',
+};
 
-export const modelJobRefusal = (display: string, job: ModelJob): string =>
-  `${display} only judges approvals; it cannot be the model for ${JOB_REQUIRES[job].phrase}.`;
+const KIND_ANSWERS: Readonly<Record<ModelOutputKind, 'every' | 'choices' | 'none'>> = {
+  text: 'every',
+  choice: 'choices',
+  conversation: 'none',
+};
+
+const KIND_REQUEST_REFUSALS: Readonly<Record<LimitedOutputKind, (display: string) => string>> = {
+  choice: (display) => modelJobRefusal(display, 'session', { outputKind: 'choice' }),
+  conversation: (display) => `${display} ${KIND_ROLES.conversation}; MomongaCode sends it no model request.`,
+};
+
+type Kinded = { readonly outputKind?: ModelOutputKind | undefined };
+
+export const outputKindOf = (model: Kinded): ModelOutputKind => model.outputKind ?? 'text';
+
+const limitedKindOf = (model: Kinded): LimitedOutputKind => {
+  const kind = outputKindOf(model);
+  if (kind === 'text') throw new Error('a text model is never refused');
+  return kind;
+};
+
+export const canDoJob = (model: Kinded, job: ModelJob): boolean => KIND_JOBS[outputKindOf(model)].includes(job);
+
+export const modelsForJob = <T extends Kinded>(models: readonly T[], job: ModelJob): T[] => models.filter((model) => canDoJob(model, job));
+
+export const modelJobRefusal = (display: string, job: ModelJob, model: Kinded): string =>
+  `${display} ${KIND_ROLES[limitedKindOf(model)]}; it cannot be the model for ${JOB_PHRASES[job]}.`;
+
+export const answersRequest = (model: Kinded, request: { readonly choices?: boolean | undefined }): boolean => {
+  const answers = KIND_ANSWERS[outputKindOf(model)];
+  return answers === 'every' || (answers === 'choices' && request.choices === true);
+};
+
+export const modelRequestRefusal = (display: string, model: Kinded): string => KIND_REQUEST_REFUSALS[limitedKindOf(model)](display);
 
 export type ChoiceQuestion = {
   readonly type: 'choice';

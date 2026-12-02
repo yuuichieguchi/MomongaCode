@@ -649,8 +649,10 @@ export { SKILL_CONTENT_CLOSE_TAG, skillContentOpenTag } from './skill-content.ts
 export {
   MODEL_JOBS,
   MODEL_OUTPUT_KINDS,
+  answersRequest,
   canDoJob,
   modelJobRefusal,
+  modelRequestRefusal,
   modelsForJob,
   outputKindOf,
 } from './model-jobs.ts';

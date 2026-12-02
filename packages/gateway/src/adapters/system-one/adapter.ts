@@ -110,7 +110,7 @@ export const createSystemOneAdapter = (options: SystemOneAdapterOptions): Provid
     const capabilities = ctx.capabilities;
     if (isUnavailableCapabilities(capabilities)) throw unavailableError(capabilities.toolCalling);
     if (request.choices === undefined) {
-      throw new UnsupportedInputError('unsupported_request', modelJobRefusal(ctx.target.display, 'session'), 'model');
+      throw new UnsupportedInputError('unsupported_request', modelJobRefusal(ctx.target.display, 'session', { outputKind: 'choice' }), 'model');
     }
     const upstream = new AbortController();
     const signal = AbortSignal.any([ctx.signal, upstream.signal]);

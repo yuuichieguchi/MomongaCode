@@ -63,7 +63,7 @@ export const selectableModelOf = (views: ModelViews, request: { configId: string
   }
   if (!canDoJob(resolution.model, 'session')) {
     const display = displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon;
-    throw RequestError.invalidParams({ configId: request.configId, value: request.value }, modelJobRefusal(display, 'session'));
+    throw RequestError.invalidParams({ configId: request.configId, value: request.value }, modelJobRefusal(display, 'session', resolution.model));
   }
   return resolution.model.canon;
 };

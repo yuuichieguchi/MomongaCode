@@ -38,14 +38,14 @@ describe('model-jobs', () => {
   });
 
   it('formats exact refusal messages for every non-judging job (J5-A, J8-1, J20-B)', () => {
-    expect(modelJobRefusal('typesafe/jev-1.14', 'start')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for new sessions.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'fallback')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for fallback.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'compaction')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for summaries.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'reflection')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for reflection.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'analysis')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for analysis.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'subagent')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for subagents.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'session')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for a session.');
-    expect(modelJobRefusal('typesafe/jev-1.14', 'billing')).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for a billing rule.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'start', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for new sessions.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'fallback', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for fallback.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'compaction', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for summaries.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'reflection', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for reflection.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'analysis', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for analysis.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'subagent', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for subagents.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'session', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for a session.');
+    expect(modelJobRefusal('typesafe/jev-1.14', 'billing', choiceModel)).toBe('typesafe/jev-1.14 only judges approvals; it cannot be the model for a billing rule.');
   });
 
   it('exposes CHOICE_VERDICT_SCHEMA without rationale and evaluates classifierAllows without rationale', () => {

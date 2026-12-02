@@ -602,7 +602,7 @@ const resolveReferences = (models: ModelsSettings | undefined, { classifier, mem
     if ('problem' in outcome) throw new ConfigError(`${source}: ${key}: ${outcome.problem}`);
     const view = byCanon.get(outcome.canon);
     if (view !== undefined && !canDoJob(view, job)) {
-      throw new ConfigError(`${source}: ${key}: ${modelJobRefusal(displays.get(view.canon) ?? view.canon, job)}`);
+      throw new ConfigError(`${source}: ${key}: ${modelJobRefusal(displays.get(view.canon) ?? view.canon, job, view)}`);
     }
     return outcome.canon;
   };
