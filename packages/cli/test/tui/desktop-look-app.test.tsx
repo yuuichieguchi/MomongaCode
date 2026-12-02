@@ -771,6 +771,39 @@ describe('desktop-look Sidebar sections scroll on their own', () => {
     app.unmount();
   });
 
+  it("keeps the person's wheel position when they scroll before the listing read after a /resume arrives", async () => {
+    let holding = false;
+    let heldReads = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sessionsHeld = (): Promise<void> | undefined => {
+      if (!holding) return undefined;
+      heldReads += 1;
+      return held;
+    };
+    const { app, terminal } = await startWithTasks({ sessionsHeld });
+    await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
+    holding = true;
+    await type(app, '/resume sess-13', '/resume sess-13');
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'answer 13');
+    expect(heldReads).toBeGreaterThan(0);
+    expect(sessionsBodyOf(app.lastFrame() ?? '')).toEqual([...tasksFrom(0, 9), '↓ 5 more below']);
+
+    const over = hitCoords(app, taskTitle(2), 1);
+    terminal.emit(wheel('wheel-down', over.row, over.col));
+    const wheeled = await untilFrame(app, (shown) => sessionsBodyOf(shown)[0] === '↑ 3 more above');
+    expect(sessionsBodyOf(wheeled)).toEqual(['↑ 3 more above', ...tasksFrom(3, 8), '↓ 3 more below']);
+
+    holding = false;
+    release();
+    await type(app, 'after the listing', 'after the listing');
+    expect(sessionsBodyOf(app.lastFrame() ?? '')).toEqual(['↑ 3 more above', ...tasksFrom(3, 8), '↓ 3 more below']);
+    app.unmount();
+  });
+
   it('scrolls to the top when a new conversation is started while the list is scrolled down', async () => {
     const { app, backend, terminal } = await startWithTasks();
     await untilFrame(app, (shown) => sessionsBodyOf(shown).includes('↓ 5 more below'));
