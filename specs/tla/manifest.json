@@ -2666,6 +2666,39 @@
       "header": [
         "Model of VIGIL trace-contract enforcement, SkillGuard dynamic reachability confinement on tainted runs, and monotonic narrowing over user deny rules."
       ]
+    },
+    {
+      "module": "AcpAgentTurn",
+      "abstractions": [
+        "one session: one agy acp process per session (antigravity-acp.md 8.1), so the model has one process slot whose generation rises at each start; the runs are the prompts of that one session",
+        "a run is one prompt: each run is prompted once (sent rises to 1 and never again; only the ResendAfterRestart fault lets it reach 2), and a turn takes at most one steer prompt (reqs goes first -> first+steer -> steer); a steer takes over the open turn and is not a second turn in flight (1.4c)",
+        "the order of prompts: run r is queued only after every run q < r has been queued, and a run's prompt is sent only while no turn is in flight (open is empty)",
+        "the prompt content, answer text, tool rows and usage are not modelled; a permission request is a pending approval with a generation and a resolution allow or deny; the approval id is the run index with at most one live approval per run, and each new request of the run resets what was delivered for it",
+        "elicitation (elicitation/create) is folded into permission: it follows the same held-approval path, routing and cancel answer",
+        "lease expiry of RunRecovery is folded into the startup pass: at boot a RUNNING run is requeued, and a WAITING_HUMAN run has its pending approval withdrawn and is requeued (8.6); the two parts have separate fault flags NoLeaseRequeue and NoWaitingRequeue",
+        "the reap of the old agy at a runtime crash (markers and the reap at start, 8.6, D9) is one step: RuntimeCrash leaves no process, no open turn and an empty registry",
+        "ABORT_SETTLE_LIMIT_MS and terminateGroup with RUNTIME_ABORT_BUDGET_MS / ABANDON_KILL_GRACE_MS are not timed: after session/cancel the sweeper may stop the process at any point (SweeperStopDeadline), and the stop ends with the process gone",
+        "the stop sequence session/close, stdin end, terminateGroup and the marker sweep is one step from stopping to none (StopDone)",
+        "Held(S) is a client record open/awaiting or a live run; it is re-checked only on a wake (client close, end_turn, cancelled, a run's end, the watch of an unclaimed run's end), never by a timer; client opens are bounded by MaxOpens",
+        "the watch of a run that ended while unclaimed: a run cancelled while its turn is open has session/cancel sent by CancelStep; a run whose turn was lost with the process (lost) is ended by WatchExit",
+        "a failed agy start (agy missing, or an exit before the prompt is sent) ends the run that started the process, in the same step as the exit (Exit), since no rule or property reads the state between them; no second process is started for it within one runtime life; another claimed run whose prompt was not yet sent is not the process's run and may start the next generation; the count of starts is reset by a runtime crash, since a run requeued by the startup pass before its prompt was sent has had no prompt sent",
+        "when MaxGen starts are used, a claimed run whose prompt was not sent ends (GenBoundReached): a bound of the model, not product behaviour",
+        "the person may answer a pending approval of a run whose cancel was requested; the store refuses that answer (packages/store/src/runtime-store.ts:1280, run_cancelled), so the model allows more than the code",
+        "Reclaim and StopDone add no distinct state at the check constants: an answer given before the yield reaches the same states as one given after Reclaim, and ProcessExit from ready reaches the same states as stopping then StopDone; both stay because Reclaim is the fair step behind AnswerReachesAgent for a yielded run and StopDone is the only fair way out of stopping",
+        "a request agy sends after session/cancel is not modelled: the client answers it cancelled at once and creates no approval record, so it changes no modelled state",
+        "the person's answer is a store record: POST /v1/approvals/:id resolves the approval by its id and refuses one that is not pending (packages/runtime/src/service/app.ts:942-949, store.resolveApproval); the driver reads the resolution when it sends, so the answer is not modelled as a message in flight",
+        "the wake flag is cleared whenever no process exists, and the start count of a run is cleared when its prompt is sent; neither is read in those states",
+        "the state space is bounded by the constants of its configurations; the base row AcpAgentTurn sets Runs = 2, MaxGen = 2, MaxCrashes = 1, MaxOpens = 1, NoGen = FALSE, HoldIgnoresWaiting = FALSE, NoWaitingRequeue = FALSE, NoLeaseRequeue = FALSE, CancelNoAnswer = FALSE, SteerSecondTurn = FALSE, ExitKeepsPending = FALSE, StopIgnoresStopping = FALSE, RetryStart = FALSE, ResendAfterRestart = FALSE, PromptWhileOpen = FALSE, WrongOption = FALSE, SecondDelivery = FALSE, CloseNoWake = FALSE, NoStopDeadline = FALSE, NoAnswerWake = FALSE"
+      ],
+      "notProved": [
+        "RunRecovery WithdrawRequeue (8.8): the store side of the withdrawal and requeue of WAITING_HUMAN runs is deferred to RunRecovery",
+        "agy's behaviour beyond the facts of antigravity-acp.md 1.4-1.4d: agy's actions (requests, end_turn, cancelled, exits) are free and unfair, any order the model allows",
+        "the run deadline and token-budget cancel path (Q11): only a person's cancel is modelled",
+        "the turn check of the routing apart from the generation check: within one generation an answer for an earlier turn cannot reach a later turn's request, because the registration is removed when its turn ends and approval ids are unique; the person's answer is read from the store, not carried as a message, so a late answer in flight is not modelled",
+        "that only the person answers an agy approval: 8.4 makes it humanOnly (no rule, hook or classifier answer), but the store has a second resolver, answerApprovalFromHook (packages/store/src/runtime-store.ts:2285-2296), and no humanOnly mark exists in the code yet; the model assumes humanOnly and does not model a hook answer",
+        "behaviour beyond the constants of its configurations",
+        "that the code follows the model: no conformance or drift test exists yet"
+      ]
     }
   ],
   "entries": [
@@ -12182,6 +12215,309 @@
       "measuredCpuSeconds": 0.75,
       "budgetCpuSeconds": 5,
       "identity": "db792a972f14dc9a50adbbcc50eaaf37079698c7cb60b9ad2393336298961b46"
+    },
+    {
+      "config": "AcpAgentTurn",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 206686,
+      "measuredSeconds": 43.44,
+      "measuredCpuSeconds": 207.72,
+      "budgetCpuSeconds": 419,
+      "identity": "1ec8e3035a9e8677a882bb9d80cd44df7bb344363faf3c58d4e18f681c9ed9a7",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.00 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noGen",
+      "role": "evidence",
+      "expect": {
+        "violates": "AnswerSameGenTurn",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 29000,
+      "measuredSeconds": 1.99,
+      "measuredCpuSeconds": 5.7,
+      "budgetCpuSeconds": 15,
+      "identity": "5c31c994a8173ee1b8d24fbd70e7ea698eda1885b007cf12b1cc3f1a32481ca4",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.61 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.holdIgnoresWaiting",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoStopWhileHeld",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 2764,
+      "measuredSeconds": 1.48,
+      "measuredCpuSeconds": 3.27,
+      "budgetCpuSeconds": 10,
+      "identity": "766541193e0fd608cf774aca802e6c149270f21b1c7bd2ad175e48856edbc4e1",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.80 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.cancelNoAnswer",
+      "role": "evidence",
+      "expect": {
+        "violates": "CancelAnswersPending",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 919,
+      "measuredSeconds": 1.41,
+      "measuredCpuSeconds": 2.76,
+      "budgetCpuSeconds": 9,
+      "identity": "3eab6ec47ca20f7fa223c6c5c17616c66aa0f3fb6ff2fcfffb918038dc22d4d0",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.80 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.steerSecondTurn",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneOpenTurn",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 469,
+      "measuredSeconds": 1.4,
+      "measuredCpuSeconds": 2.6,
+      "budgetCpuSeconds": 9,
+      "identity": "14ddaaaa99ba04f05ffe120db35c8cb1537c1e4df6e2e6f3bc6b2b7750034660",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.80 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.exitKeepsPending",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoPendingOfEndedRun",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 1077,
+      "measuredSeconds": 1.41,
+      "measuredCpuSeconds": 2.76,
+      "budgetCpuSeconds": 9,
+      "identity": "3cc6c59f74dd9dbc68f9e7b53510c52693a4e50da4ffb3322e91b5d35fc47813",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.50 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.stopIgnoresStopping",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoSendWhileStopping",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 2692,
+      "measuredSeconds": 1.44,
+      "measuredCpuSeconds": 3.25,
+      "budgetCpuSeconds": 10,
+      "identity": "a23fe8a429358194ef7df162d1bed206a97593ff60afc736cea0c945402f909f",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.50 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noWaitingRequeue",
+      "role": "evidence",
+      "expect": {
+        "violates": "WaitingRegistered",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 1633,
+      "measuredSeconds": 1.45,
+      "measuredCpuSeconds": 3.14,
+      "budgetCpuSeconds": 10,
+      "identity": "97da327fb252b7ca96d151a8c4b4d609bfbcf57a150692011ec0e13facbe961a",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.50 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noWaitingRequeueLive",
+      "role": "evidence",
+      "expect": {
+        "violates": "CrashRunsEnd",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 73194,
+      "measuredSeconds": 4.43,
+      "measuredCpuSeconds": 19.23,
+      "budgetCpuSeconds": 42,
+      "identity": "2718538a4d72e6087df1104908232db7c7404ac6319fca14f72c649b595040f4",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.06 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noLeaseRequeue",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoRunningUnclaimed",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 119,
+      "measuredSeconds": 1.32,
+      "measuredCpuSeconds": 2.3,
+      "budgetCpuSeconds": 8,
+      "identity": "10a885c9638d43722b017c84b1f8e959efde424b53dcd6421126628da4209a7e",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.49 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.retryStart",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneProcessBeforePrompt",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 138,
+      "measuredSeconds": 1.31,
+      "measuredCpuSeconds": 2.33,
+      "budgetCpuSeconds": 8,
+      "identity": "988c85a4fcaa56e30bd31ab4646f5b9315097cf07be9694fa898a608cb951bc5",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.49 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.resendAfterRestart",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoResend",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 1583,
+      "measuredSeconds": 1.43,
+      "measuredCpuSeconds": 3.12,
+      "budgetCpuSeconds": 10,
+      "identity": "b0aeda6721c4f2ab6181082ffd5248074bc7f754ef88e1d7c98d28f7cbf7d49a",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.49 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.promptWhileOpen",
+      "role": "evidence",
+      "expect": {
+        "violates": "OnePromptInFlight",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 868,
+      "measuredSeconds": 1.4,
+      "measuredCpuSeconds": 2.67,
+      "budgetCpuSeconds": 9,
+      "identity": "06ca42a6407a1754314f30da8bbda6554dbd8096ad2c69cb3b3518bdf2adc365",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.49 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.wrongOption",
+      "role": "evidence",
+      "expect": {
+        "violates": "AnswerMatchesResolution",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 975,
+      "measuredSeconds": 1.4,
+      "measuredCpuSeconds": 2.66,
+      "budgetCpuSeconds": 9,
+      "identity": "1820871d3e2af8ff7ba2b318423b558b2cd78599dfd43ae9f58e601fe7566792",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.29 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.secondDelivery",
+      "role": "evidence",
+      "expect": {
+        "violates": "AnswerOnce",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 1338,
+      "measuredSeconds": 1.4,
+      "measuredCpuSeconds": 2.96,
+      "budgetCpuSeconds": 9,
+      "identity": "c2852fb2c6a22704cadc61ccc3128803eee30f73fb27c55a6ae256fc31802544",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.29 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.closeNoWake",
+      "role": "evidence",
+      "expect": {
+        "violates": "UnheldStops",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 117164,
+      "measuredSeconds": 4.47,
+      "measuredCpuSeconds": 18.32,
+      "budgetCpuSeconds": 40,
+      "identity": "37dbe5d9cf2d350f88373d70fba0c1d5f71466c75806bfc77d85614d667aa582",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.29 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noStopDeadline",
+      "role": "evidence",
+      "expect": {
+        "violates": "CancelEndsTurn",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 67707,
+      "measuredSeconds": 4.55,
+      "measuredCpuSeconds": 19.01,
+      "budgetCpuSeconds": 42,
+      "identity": "9877f8f440cb021afa5493cdf85a691f358c4afcda05b1ff9254b9cbfcb3f8f7",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.63 at start)"
+    },
+    {
+      "config": "AcpAgentTurn.noAnswerWake",
+      "role": "evidence",
+      "expect": {
+        "violates": "AnswerReachesAgent",
+        "exitCode": 13
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 73074,
+      "measuredSeconds": 4.59,
+      "measuredCpuSeconds": 19.09,
+      "budgetCpuSeconds": 42,
+      "identity": "5e658c4bf6a9e5d1af6b56fe97062b22dbe9394be9dfc94dfc94f43f1b55763f",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.26 at start)"
     }
   ]
 }
