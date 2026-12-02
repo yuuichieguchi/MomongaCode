@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COPY_MAX_BYTES, INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, OSC52_MAX_RAW_BYTES, SUBAGENT_ROWS_MAX } from '../packages/cli/src/tui/screen/constants.ts';
 import { contextPercentOf } from '../packages/cli/src/tui/screen/footer.tsx';
-import { INPUT_CARD_ROWS, REGIONS, RESERVED_ROWS, VIEWPORT_ROWS, allocate, cutLive, panelRowsCap, scrollbackRows } from '../packages/cli/src/tui/screen/layout.ts';
+import { CHIPS_GAP_KEEPS_VIEWPORT, INPUT_CARD_ROWS, REGIONS, RESERVED_ROWS, VIEWPORT_ROWS, allocate, cutLive, panelRowsCap, scrollbackRows } from '../packages/cli/src/tui/screen/layout.ts';
 import { handOut } from '../packages/cli/src/tui/screen/history-feed.ts';
 import { osc52Of } from '../packages/cli/src/tui/screen/clipboard.ts';
 import { createRowCache, finalRowsOf } from '../packages/cli/src/tui/screen/row-cache.ts';
@@ -33,6 +33,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       SUBAGENT_ROWS_MAX,
       VIEWPORT_ROWS,
       PANEL_KEEPS_ROWS: 10 - panelRowsCap(10),
+      CHIPS_GAP_KEEPS_VIEWPORT,
       OSC52_MAX_RAW_BYTES,
       COPY_MAX_BYTES,
     }).toEqual({
@@ -45,6 +46,7 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
       SUBAGENT_ROWS_MAX: SCREEN_CONSTANTS.SUBAGENT_ROWS_MAX,
       VIEWPORT_ROWS: SCREEN_CONSTANTS.VIEWPORT_ROWS,
       PANEL_KEEPS_ROWS: SCREEN_CONSTANTS.PANEL_KEEPS_ROWS,
+      CHIPS_GAP_KEEPS_VIEWPORT: SCREEN_CONSTANTS.CHIPS_GAP_KEEPS_VIEWPORT,
       OSC52_MAX_RAW_BYTES: SCREEN_CONSTANTS.OSC52_MAX_RAW_BYTES,
       COPY_MAX_BYTES: SCREEN_CONSTANTS.COPY_MAX_BYTES,
     });

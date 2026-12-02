@@ -8,6 +8,7 @@ const LAYOUT_CONSTANTS = {
   FOOTER_ROWS: 1,
   VIEWPORT_ROWS: 1,
   PANEL_KEEPS_ROWS: 4,
+  CHIPS_GAP_KEEPS_VIEWPORT: 4,
   OSC52_MAX_RAW_BYTES: 100_000,
   COPY_MAX_BYTES: 1024 * 1024,
 } as const;
@@ -74,10 +75,14 @@ export const allocateWith = <T>(ops: Ops<T>, height: T, requests: Requests<T>, p
   const spacer = carded ? take(requests.spacer) : zero;
   const invitation = carded ? take(requests.invitation) : zero;
   const header = take(requests.header);
-  const chips = carded ? take(requests.chips) : zero;
+  const chipsBase = carded ? take(ops.min(requests.chips, ops.lit(1))) : zero;
   const waiting = take(requests.waiting);
   const menu = carded ? take(ops.min(requests.menu, menuRowsCapOf(ops, height))) : zero;
   const lines = take(requests.lines);
+  const chipsGap = carded
+    ? take(ops.min(ops.max(zero, ops.sub(requests.chips, ops.lit(1))), ops.max(zero, ops.sub(left, ops.lit(SCREEN_CONSTANTS.CHIPS_GAP_KEEPS_VIEWPORT - SCREEN_CONSTANTS.VIEWPORT_ROWS)))))
+    : zero;
+  const chips = ops.add(chipsBase, chipsGap);
   return {
     header,
     viewport: ops.add(ops.lit(SCREEN_CONSTANTS.VIEWPORT_ROWS), left),

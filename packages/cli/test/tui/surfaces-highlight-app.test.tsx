@@ -117,13 +117,13 @@ describe('the selection token on a filled screen', () => {
     app.close();
   });
 
-  it('draws the jump to bottom marker with the selection fill, never inverse', async () => {
+  it('draws the jump to bottom marker with one space padding on each side and the selection fill, never inverse', async () => {
     const app = await started(80, DARK_REPLY);
     await answered(app, Array.from({ length: 80 }, (_, index) => `line ${index}`).join('\n'));
     const mark = app.bytes().length;
-    await app.type(`${wheelUp}${wheelUp}${wheelUp}`, (lines) => lines.some((line) => line.includes('jump to bottom')), 'the marker is shown');
+    await app.type(`${wheelUp}${wheelUp}${wheelUp}`, (lines) => lines.some((line) => line.includes(' jump to bottom ')), 'the marker is shown');
     const written = await writtenSince(app, mark);
-    expect(written).toContain(SELECTION_ON_DARK);
+    expect(written).toContain(`${SELECTION_ON_DARK} jump to bottom `);
     expect(written).not.toContain(INVERSE);
     app.close();
   });
