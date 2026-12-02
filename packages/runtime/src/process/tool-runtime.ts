@@ -51,6 +51,7 @@ import type { SessionStates } from './session-states.ts';
 import type { SettingsComposition } from './settings-port.ts';
 import { createPolicyFor, createRecoveryContextFor } from './tool-policy.ts';
 import type { EnforcedPolicyFor } from './tool-policy.ts';
+import { fileFactsOf } from '../file-facts.ts';
 
 export const observerStoreRoot = (paths: { state: string }): string => path.join(paths.state, 'observer');
 
@@ -400,14 +401,9 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       for (const source of sources) registry.addSource(source);
       const set = await registry.snapshot({ signal, ...(runStart === undefined ? {} : { runStart }), ...(only === undefined ? {} : { only }) });
 
-      const notices = dedupe([
-        ...loaded.warnings,
-        ...mcp.warnings,
-        ...mcp.failed.map((failure) => `MCP server ${failure.name} was skipped: ${failure.reason}`),
-        ...mcp.pendingApproval.map((entry) => `MCP server ${entry.name} needs approval before it can run`),
-        ...set.notices,
-      ]);
-      return { ...set, notices: Object.freeze(notices) } satisfies ToolSet;
+      const notices = dedupe([...mcp.failed.map((failure) => `MCP server ${failure.name} was skipped: ${failure.reason}`), ...set.notices]);
+      const fileWarnings = fileFactsOf({ settings: loaded.warnings, mcp: mcp.warnings, pendingServers: mcp.pendingApproval, skills: [], agents: [] }).map((fact) => fact.message);
+      return { ...set, notices: Object.freeze(notices), fileWarnings: Object.freeze(fileWarnings) } satisfies ToolSet;
     } catch (error) {
       if (acquiredHere) mcpPools.release(runId);
       throw signal.aborted ? signal.reason : error;

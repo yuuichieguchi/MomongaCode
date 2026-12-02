@@ -53,3 +53,18 @@ describe('the relaunch that resumes a session of another folder from a running T
     expect(resumeRelaunchTarget(invoked([]), SESSION_ID, ROOT_OPTIONS)).not.toHaveProperty('cwd');
   });
 });
+
+describe('the relaunch hands the screen of the session the running TUI leaves to the started program (warnings once, design 3.5)', () => {
+  it('names the session the screen leaves to the started program, and only when one is given', () => {
+    const leaving = 'fedcba9876543210';
+    const plain = resumeRelaunchTarget(invoked(['--model', 'devstral-small-2']), SESSION_ID, ROOT_OPTIONS);
+    const carried = resumeRelaunchTarget(invoked(['--model', 'devstral-small-2']), SESSION_ID, ROOT_OPTIONS, { carry: leaving });
+
+    const named = [...carried.args, ...Object.values(carried.env)].filter((value) => typeof value === 'string' && value.includes(leaving));
+    expect(named).toHaveLength(1);
+    expect(carried.file).toBe(plain.file);
+    expect(carried.args.slice(0, plain.args.length - 2)).toEqual(plain.args.slice(0, plain.args.length - 2));
+    expect(carried.args).toContain(SESSION_ID);
+    expect([...plain.args, ...Object.values(plain.env)].some((value) => typeof value === 'string' && value.includes(leaving))).toBe(false);
+  });
+});

@@ -233,6 +233,7 @@ const SESSION_EVENT_TYPES: Record<SessionEventPayload['type'], true> = {
   'peer.message.resolved': true,
   'session.updated': true,
   'hook.completed': true,
+  'warnings.state': true,
   notice: true,
 };
 
@@ -368,6 +369,13 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
     const { memoryId } = payload;
     if (typeof memoryId !== 'string') throw corrupt('events', identity, 'payload_json memoryId must be a string');
     return { type: 'memory.judged', memoryId, ...envelope };
+  }
+  if (type === 'warnings.state') {
+    const { messages } = payload;
+    if (!Array.isArray(messages) || !messages.every((message: unknown): message is string => typeof message === 'string')) {
+      throw corrupt('events', identity, 'payload_json messages of warnings.state must be an array of strings');
+    }
+    return { type: 'warnings.state', messages, ...envelope };
   }
   if (type === 'peer.message.held') {
     const { messageId, fromSessionId, fromName, fromCwd, preview, reason } = payload;

@@ -81,6 +81,7 @@ import { MIGRATIONS } from './schema.ts';
 import { CANCEL_ORIGINS, CLAIM_STATUSES, DEAD_LETTER_TRANSITIONS, SERVICE_TRANSITIONS, SWEEP_TRANSITIONS, WORKER_TRANSITIONS } from './transitions.ts';
 import { createPermissionReviewsStore } from './permission-reviews.ts';
 import { createMemoryJudgementsStore } from './memory-judgements.ts';
+import { createWarningsStore } from './warnings.ts';
 import { createRunFactsStore } from './run-facts.ts';
 import { createSearchStore } from './search.ts';
 import { createTrustStore } from './trust.ts';
@@ -96,6 +97,7 @@ import type { TakingRun } from './session-facts.ts';
 import type {
   ActiveSessionRecord,
   AnnouncedRowInput,
+  AppendResult,
   Approval,
   ClientNamedRefusal,
   HostRowsWritten,
@@ -903,6 +905,18 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     writeRun({ ...appendPayloads(run, payloads), version: run.version + 1 });
   };
 
+  const appendToClaim = (claim: Claim, events: readonly RunEventPayload[], appendOptions: { announceStart?: boolean }): AppendResult => {
+    rejectContribution(events);
+    const run = fenced(claim);
+    if (run === undefined) return leaseLost;
+    if (appendOptions.announceStart === true) announceStart(run.sessionId);
+    if (events.length === 0) return { kind: 'ok', lastSeq: run.lastSeq };
+    const next = appendPayloads(run, events);
+    writeRun(next);
+    derived.repairPage(next.id, next.lastSeq);
+    return { kind: 'ok', lastSeq: next.lastSeq };
+  };
+
   const appendSessionEvent = (sessionId: string, payload: SessionEventPayload): void => {
     insertEvent({ runId: null, sessionId, seq: null, step: null, leaseToken: null, createdAt: clock.now(), payload });
   };
@@ -1693,6 +1707,12 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     },
   };
 
+  const { foldState: warningStateOf, ...warnings } = createWarningsStore(db, decodeContext, {
+    transaction,
+    liveRun: { sessionOf: (claim) => fenced(claim)?.sessionId, append: (claim, payloads) => appendToClaim(claim, payloads, {}) },
+    sessionEvent: { append: appendSessionEvent },
+  });
+
   const store: RuntimeStore = {
     createSession: (input) =>
       transaction(() => {
@@ -1714,6 +1734,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           createdAt: clock.now(),
           fenceNonce: random.hex(FENCE_NONCE_BYTE_LENGTH),
         });
+        if (input.carryWarningsFrom !== undefined) appendSessionEvent(id, { type: 'warnings.state', messages: warningStateOf(input.carryWarningsFrom) });
         const row = sql.selectSession.get({ id });
         if (row === undefined) throw new Error(`session ${id} vanished during create`);
         return decodeSession(row, decodeContext);
@@ -2033,20 +2054,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         };
       }),
 
-    append: (claim, events, appendOptions = {}) => {
-      const result = transaction(() => {
-        rejectContribution(events);
-        const run = fenced(claim);
-        if (run === undefined) return leaseLost;
-        if (appendOptions.announceStart === true) announceStart(run.sessionId);
-        if (events.length === 0) return { kind: 'ok', lastSeq: run.lastSeq } as const;
-        const next = appendPayloads(run, events);
-        writeRun(next);
-        derived.repairPage(next.id, next.lastSeq);
-        return { kind: 'ok', lastSeq: next.lastSeq } as const;
-      });
-      return result;
-    },
+    append: (claim, events, appendOptions = {}) => transaction(() => appendToClaim(claim, events, appendOptions)),
 
     transition: (claim, from, to, patch, preceding = []) =>
       operate(
@@ -2505,6 +2513,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       newest: (sessionId, limit) => derivedReads.read({ sessionId }, (view) => view.touchedNewest(sessionId, limit)),
     },
     reflection,
+    warnings,
     memoryJudgements: createMemoryJudgementsStore(db, clock, decodeContext, {
       transaction,
       memories: { get: memories.get, candidates: memories.candidates, keepByClassifier },

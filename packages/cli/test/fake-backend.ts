@@ -109,7 +109,11 @@ export type FakeBackend = TuiBackend & {
   connectSessionStream(): void;
   judgeMemory(memoryId: string): void;
   emitSessionRecord(event: SessionRecordEvent): void;
+  startWarnings(): Promise<readonly FakeStartWarning[]>;
+  markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
 };
+
+export type FakeStartWarning = { message: string; asked: boolean };
 
 export type PeerMessageHeldNotice = Extract<import('@momonga/protocol').SessionEventPayload, { type: 'peer.message.held' }>;
 
@@ -151,6 +155,10 @@ export type FakeBackendOptions = {
   detect?: (request: DetectRequest) => Promise<readonly LocalServerDetection[]>;
   programModel?: string;
   startupNotices?: readonly string[];
+  startWarnings?: readonly FakeStartWarning[];
+  startWarningsHeld?: Promise<void>;
+  startWarningsFailure?: Error;
+  warningsShown?: (messages: readonly string[]) => readonly string[];
   classifierViews?: Readonly<Record<string, AutoClassifierView | null>>;
   modelPending?: Promise<void>;
   modelFailure?: Error;
@@ -550,7 +558,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (opened.length === 1) return model === undefined ? session : adopt({ ...session, model, ...(effort === undefined ? {} : { effort }) });
       return adopt({ ...session, id: `session-${opened.length}`, latestRunId: null, latestRunAt: null, activeRunId: null, activeRunAt: null, ...(model === undefined ? {} : { model }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(effort === undefined ? {} : { effort }) });
     },
-    resumeSession: async (id) => {
+    resumeSession: async (id: string, screen?: unknown) => {
+      record(`screen:resume:${id}:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record(`resume:${id}`);
       return adopt(await resolveSession(stored, session.cwd, id, process.platform, async () => true));
     },
@@ -558,7 +567,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record(`locate:${id}`);
       return locateSession(stored, session.cwd, id, async () => true);
     },
-    continueSession: async () => {
+    continueSession: async (screen?: unknown) => {
+      record(`screen:continue:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record('continue');
       return adopt(await continuedSession(stored, session.cwd));
     },
@@ -1093,7 +1103,17 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (entry === undefined) throw new Error(`the fake gateway does not list the model ${model}`);
       return entry;
     },
-    startupNotices: async () => [...(options.startupNotices ?? []), ...(options.skillWarnings ?? [])],
+    startupNotices: async () => [...(options.startupNotices ?? [])],
+    startWarnings: async () => {
+      clientRecordCalls.push(`start-warnings:${session.id}`);
+      await options.startWarningsHeld;
+      if (options.startWarningsFailure !== undefined) throw options.startWarningsFailure;
+      return [...(options.startWarnings ?? [])];
+    },
+    markWarningsShown: async (messages: readonly string[]) => {
+      clientRecordCalls.push(`warnings-shown:${session.id}:${JSON.stringify(messages)}`);
+      return [...(options.warningsShown?.(messages) ?? messages)];
+    },
     readImage: async (file) => {
       const image = options.images?.[file];
       if (image === undefined) throw new Error(`no such image ${file}`);

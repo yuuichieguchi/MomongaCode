@@ -15,10 +15,6 @@ export type NoticeContext = { runtime: RuntimeClient; session: SessionView };
 
 export type NoticeSource = (context: NoticeContext) => Promise<readonly string[]>;
 
-export const settingsWarningSource =
-  (ports: Pick<CliPorts, 'env' | 'home' | 'interrupt'>): NoticeSource =>
-  async () => (await loadUserSettings({ env: ports.env, home: ports.home, signal: ports.interrupt })).warnings;
-
 export const memoryAutoReviewNoticeSource =
   (ports: Pick<CliPorts, 'env' | 'home' | 'interrupt'>, lock: ModelsHost['lock']): NoticeSource =>
   async ({ session }) => {
@@ -34,12 +30,6 @@ export const memoryAutoReviewNoticeSource =
     const { resolved } = await loadUserModels({ home: ports.home, signal: ports.interrupt });
     return [memoryAutoReviewText({ on: true, model }, displayMapOf(resolved.views))];
   };
-
-export const skillWarningSource: NoticeSource = async ({ runtime, session }) => (await runtime.skills(session.id)).warnings;
-
-export const agentWarningSource: NoticeSource = async ({ runtime, session }) => (await runtime.agents(session.id)).warnings;
-
-export const mcpWarningSource: NoticeSource = async ({ runtime, session }) => runtime.mcpWarnings(session.id);
 
 export const memoryReviewNoticeSource: NoticeSource = async ({ runtime, session }) => {
   const waiting = await runtime.memories({ state: 'candidate', project: session.cwd });
@@ -66,11 +56,7 @@ export const defaultNoticeSources = (
   options: NoticeSourcesOptions = {},
 ): readonly NoticeSource[] => [
   ...(options.resumedIn === undefined ? [] : [resumedInNoticeSource(options.resumedIn)]),
-  settingsWarningSource(ports),
   options.updateSource ?? updateNoticeSource(update),
-  skillWarningSource,
-  agentWarningSource,
-  mcpWarningSource,
   memoryReviewNoticeSource,
   memoryAutoReviewNoticeSource(ports, lock),
 ];

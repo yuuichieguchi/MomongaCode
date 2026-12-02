@@ -89,6 +89,7 @@ const UNMODELLED_EVENT_TYPES = [
   'usage.charged',
   'usage.updated',
   'user.compact',
+  'warnings.state',
 ];
 
 describe('RunRecovery.tla against the implementation', () => {

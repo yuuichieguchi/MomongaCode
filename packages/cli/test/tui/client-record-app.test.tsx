@@ -126,7 +126,7 @@ describe('/resume of a session of another folder detaches with resume before the
     await prompted(started, 'go');
     await enter(started.app, '/resume cccccccc');
     await pollUntil(() => started.outcomes.length > 0, { description: 'the TUI left', ...BOUND });
-    expect(ofClient(started.log)).toEqual(['attach:startup:session-1', 'detach:resume', 'exit:{"relaunchResuming":"cccccccc33333333"}']);
+    expect(ofClient(started.log)).toEqual(['attach:startup:session-1', 'detach:resume', 'exit:{"relaunchResuming":"cccccccc33333333","screen":{"carry":"session-1"}}']);
     started.app.unmount();
   });
 });

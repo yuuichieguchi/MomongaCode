@@ -593,7 +593,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   });
 
   const loadedSession = async (id: string, client: RuntimeClient, mcpServers: ReturnType<typeof mcpServersOf>): Promise<{ session: BridgeSession; listing: ModelListing; view: SessionView }> => {
-    const view = await viaRunApi(client.setMcpServers(id, mcpServers));
+    const view = await viaRunApi(client.setMcpServers(id, mcpServers, 'new'));
     const listing = await listModels();
     const session = register(view, client);
     try {

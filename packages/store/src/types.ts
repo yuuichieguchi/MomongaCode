@@ -8,6 +8,7 @@ import type { RetentionStore } from './retention.ts';
 import type { CANCEL_ORIGINS } from './transitions.ts';
 import type { PermissionReviewsStore } from './permission-reviews.ts';
 import type { MemoryJudgementsStore } from './memory-judgements.ts';
+import type { WarningsStore } from './warnings.ts';
 import type { InheritPlanReply, InheritPlanRequest, InheritedWindowReply, InheritedWindowRequest } from './inherit-reference.ts';
 import type { UnaskedCommands } from './inherit.ts';
 import type { ClientState, HostRowKind, HostRowStatus } from './client-decisions.ts';
@@ -117,6 +118,7 @@ export type CreateSessionInput = {
   sandboxNetwork?: SandboxNetworkSetting;
   additionalDirectories?: readonly string[];
   mcpServers?: SessionMcpServers;
+  carryWarningsFrom?: string;
 };
 
 export type ActiveSessionRecord = {
@@ -819,6 +821,7 @@ export type RuntimeStore = {
   warmProvenanceKeys(signal?: AbortSignal): Promise<ProvenanceKeyStatus>;
   sessionTouched: SessionTouchedStore;
   reflection: ReflectionStore;
+  warnings: WarningsStore;
   memoryJudgements: MemoryJudgementsStore;
   contextCharges: ContextChargeStore;
   guidelines: GuidelineStore;

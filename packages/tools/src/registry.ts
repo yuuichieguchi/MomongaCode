@@ -25,6 +25,7 @@ export type ToolSet = {
   readonly digest: string;
   readonly tools: readonly AnyTool[];
   readonly notices: readonly string[];
+  readonly fileWarnings: readonly string[];
   readonly authorizationRequired: readonly string[];
   readonly serverInstructions: readonly ServerInstructions[];
   get(name: string): AnyTool | undefined;
@@ -139,6 +140,7 @@ const buildToolSet = (tools: readonly AnyTool[], notices: readonly string[], aut
     digest: digestOf(frozenTools, serverInstructions),
     tools: frozenTools,
     notices: frozenNotices,
+    fileWarnings: Object.freeze([]),
     authorizationRequired: Object.freeze([...authorizationRequired]),
     serverInstructions,
     get: (name) => byName.get(name),
@@ -172,7 +174,7 @@ export const extendToolSet = (toolSet: ToolSet, tool: AnyTool): ToolSet => {
   if (toolSet.get(tool.name) !== undefined) throw new Error(`duplicate tool name ${JSON.stringify(tool.name)}`);
   assertRegistrable(tool);
   const rebuilt = buildToolSet([...toolSet.tools, tool], toolSet.notices, toolSet.authorizationRequired, () => toolSet.serverInstructions);
-  return { ...rebuilt, digest: toolSet.digest };
+  return { ...rebuilt, fileWarnings: toolSet.fileWarnings, digest: toolSet.digest };
 };
 
 export const createToolRegistry = (): ToolRegistry => {

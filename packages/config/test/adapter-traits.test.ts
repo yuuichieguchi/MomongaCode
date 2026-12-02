@@ -36,6 +36,20 @@ describe('the facts of every adapter are declared once', () => {
     expect(measuringProbeIn(ADAPTERS)({ ...remote, adapter: 'open-responses', toolCalling: 'native' })).toBeUndefined();
   });
 
+  it('states as data that only an anthropic or gemini model needs a declared thinking form or level', () => {
+    const undeclared = Object.fromEntries(Object.entries(ADAPTERS).map(([kind, traits]) => [kind, (traits as Record<string, unknown>)['undeclaredReasoning']]));
+    expect(undeclared).toEqual({
+      anthropic: 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it',
+      gemini: 'capabilities.reasoning is not declared, so no thinking level is known and the model is sent none; declare { control: "reasoning_effort", lowest, efforts } with the levels this model accepts to choose one',
+      'chat-completions': undefined,
+      'open-responses': undefined,
+      ollama: undefined,
+      managed: undefined,
+      'system-one': undefined,
+    });
+    for (const kind of ['chat-completions', 'open-responses', 'ollama', 'managed', 'system-one'] as const) expect(ADAPTERS[kind]).not.toHaveProperty('undeclaredReasoning');
+  });
+
   it('leaves no adapter name compared in the readers of the facts', () => {
     const readers = ['packages/config/src/probe-record-key.ts', 'packages/cli/src/commands/gateway.ts', 'packages/cli/src/eval/context-host.ts'];
     const compared = readers.flatMap((file) => [...fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/adapter [!=]== '[a-z-]+'/g)].map((match) => `${file}: ${match[0]}`));

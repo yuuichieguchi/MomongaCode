@@ -6,8 +6,9 @@ import { reapTimingOf } from '../process/reap-timing.ts';
 import { createTokenMeter, inheritanceWindowFor, readerNamesOf, withCalibration } from '@momonga/context';
 import type { TokenMeter } from '@momonga/context';
 import { computeBackoff, sha256Hex, sleep } from '@momonga/foundation';
-import { compactAtRatioOf, DEFAULT_OUTPUT_STYLE, isOutputStyle, isReasoningEffort, REFERENCE_KINDS, measuringLineOf, measuringSkipOf, measuringStepOf, sessionFenceOf, RUN_STATUSES, TARGET_NOT_READY, TERMINAL_STATUSES, agentReadiness, canDoJob, displayMapOf, displayOf, modelJobRefusal, readinessText } from '@momonga/protocol';
+import { compactAtRatioOf, DEFAULT_OUTPUT_STYLE, FILE_WARNING_CODE, isOutputStyle, isReasoningEffort, REFERENCE_KINDS, measuringLineOf, measuringSkipOf, measuringStepOf, sessionFenceOf, RUN_STATUSES, TARGET_NOT_READY, TERMINAL_STATUSES, agentReadiness, canDoJob, displayMapOf, displayOf, modelJobRefusal, readinessText } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, Capabilities, FunctionTool, Measuring } from '@momonga/protocol';
+import { fileFactsOf } from '../file-facts.ts';
 import { JournalThreadError, UnknownValueError, isFatalStoreError } from '@momonga/store';
 import type { Claim, Session } from '@momonga/store';
 import type { ClaimContext, Flow, RunMemory, Terminals } from './claim-context.ts';
@@ -555,7 +556,14 @@ const driveClaim = async (
   if (laterVerdict.length > 0) journal.append(laterVerdict);
   const modeWatch = watchMode(store, session.id, startedEvent.id);
   const knownNotes = new Set(journal.state.notes.map((note) => note.message));
-  const toolNotices = [...skills.warnings, ...(agentSet?.warnings ?? []), ...toolSet.notices].filter((message) => !knownNotes.has(message));
+  if (run.parentRunId === null && recorded === undefined) {
+    const candidates = fileFactsOf({ settings: toolSet.fileWarnings, mcp: [], pendingServers: [], skills: skills.warnings, agents: agentSet?.warnings ?? [] }).map((fact) => fact.message);
+    const modelNotices = await options.settings.modelReasoningNotices(control.signal);
+    const shown = store.warnings.show({ stateSession: store.rootSessionId(session.id), target: { kind: 'run', claim }, code: FILE_WARNING_CODE, candidates, prune: [...candidates, ...modelNotices.values()] });
+    if (shown.kind === 'lease_lost') control.lost();
+    journal.sync();
+  }
+  const toolNotices = toolSet.notices.filter((message) => !knownNotes.has(message));
   if (toolNotices.length > 0) journal.append([...new Set(toolNotices)].map((message) => ({ type: 'notice', level: 'warning', message })));
   for (const server of toolSet.authorizationRequired) {
     const message = `MCP server "${server}" requires authorization before its tools can be listed`;

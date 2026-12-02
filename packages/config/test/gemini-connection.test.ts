@@ -3,6 +3,8 @@ import { ADAPTERS, takesKey, upstreamEndpointOf } from '@momonga/config';
 import { DEFAULT_GEMINI_BASE_URL } from '@momonga/protocol';
 import { loadModelsSection } from './load-models.ts';
 
+const UNDECLARED_REASONING = 'capabilities.reasoning is not declared, so no thinking level is known and the model is sent none; declare { control: "reasoning_effort", lowest, efforts } with the levels this model accepts to choose one';
+
 const CAPABILITIES = { contextWindow: 1_048_576, maxOutputTokens: 65_536 };
 
 const geminiConnection = (connection: Record<string, unknown> = {}, capabilities: Record<string, unknown> = {}) => ({
@@ -19,7 +21,7 @@ const resolvedOf = async (connection: Record<string, unknown>) => {
   const loaded = await load(connection);
   const model = loaded.models.models.get('gemini-work/gemini-x');
   if (model === undefined) throw new Error('the gemini model is not resolved');
-  return { model, warnings: loaded.warnings };
+  return { model, warnings: loaded.warnings, file: loaded.file };
 };
 
 describe('the gemini adapter kind in the settings', () => {
@@ -36,6 +38,7 @@ describe('the gemini adapter kind in the settings', () => {
       measured: 'never',
       serverListable: false,
       wire: { stopSequences: false, parallelToolCalls: true },
+      undeclaredReasoning: UNDECLARED_REASONING,
     });
     expect(takesKey('gemini')).toBe(true);
   });
@@ -76,15 +79,17 @@ describe('the gemini adapter kind in the settings', () => {
 });
 
 describe('the reasoning of a gemini model is declared, never guessed', () => {
-  it('warns when reasoning is not declared and sends nothing then', async () => {
-    const { warnings } = await resolvedOf(geminiConnection());
-    expect(warnings.some((warning) => warning.includes('capabilities.reasoning is not declared, so no thinking level is known'))).toBe(true);
+  it('puts the notice on the model, not among the settings warnings, when reasoning is not declared', async () => {
+    const { model, warnings, file } = await resolvedOf(geminiConnection());
+    expect(model['reasoningNotice']).toBe(`${file}: models.connections[0].models[0]: ${UNDECLARED_REASONING}`);
+    expect(warnings.some((warning) => warning.includes('capabilities.reasoning is not declared'))).toBe(false);
   });
 
   it('accepts declared efforts among minimal, low, medium, high and xhigh, without a warning', async () => {
     const reasoning = { control: 'reasoning_effort', lowest: 'minimal', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] };
     const { model, warnings } = await resolvedOf(geminiConnection({}, { reasoning }));
     expect((model as { capabilities: Record<string, unknown> }).capabilities['reasoning']).toEqual(reasoning);
+    expect(model).not.toHaveProperty('reasoningNotice');
     expect(warnings.some((warning) => warning.includes('capabilities.reasoning is not declared'))).toBe(false);
   });
 

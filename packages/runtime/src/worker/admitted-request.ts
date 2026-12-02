@@ -1,6 +1,7 @@
 import { budgetSentence, tokenPriceOfQuote, usdOfNano } from '@momonga/protocol';
 import type { BudgetExhausted, CompactRequest, CompactResource, CreateResponseBody, ModelQuote, RequestBudget, StreamEvent } from '@momonga/protocol';
 import type { GatewayCallOptions, GatewayPort, KeylessCallOptions, KeylessStreamPort } from '../ports.ts';
+import type { ModelUse } from '../model-warnings.ts';
 import { admitStep, requestBudgetOf, unpaidText } from './budget.ts';
 import type { AdmittedStep, BudgetLedger, BudgetLimits, StepAdmission, StepSize } from './budget.ts';
 
@@ -82,17 +83,23 @@ const requireCeiling = (proof: AdmissionProof, ceiling: CostCeiling | undefined)
   if (ceiling?.max_cost_nano !== proof.reservedNano) throw new Error('a model request does not carry the cost ceiling of its admission');
 };
 
-export const streamAdmitted = (gateway: Pick<GatewayPort, 'stream'>, proof: AdmissionProof, body: CreateResponseBody, options: GatewayCallOptions): AsyncIterable<StreamEvent> => {
-  requireCeiling(proof, body.momonga);
-  return gateway.stream(body, options);
+const shownThenStreamed = async function* (shownAt: ModelUse, model: string, signal: AbortSignal, stream: () => AsyncIterable<StreamEvent>): AsyncIterable<StreamEvent> {
+  await shownAt(model, signal);
+  yield* stream();
 };
 
-export const streamAdmittedKeyless = (gateway: KeylessStreamPort, proof: AdmissionProof, body: CreateResponseBody, options: KeylessCallOptions): AsyncIterable<StreamEvent> => {
+export const streamAdmitted = (gateway: Pick<GatewayPort, 'stream'>, proof: AdmissionProof, body: CreateResponseBody, options: GatewayCallOptions, shownAt: ModelUse): AsyncIterable<StreamEvent> => {
   requireCeiling(proof, body.momonga);
-  return gateway.stream(body, options);
+  return shownThenStreamed(shownAt, body.model, options.signal, () => gateway.stream(body, options));
 };
 
-export const compactAdmitted = (gateway: Pick<GatewayPort, 'compact'>, proof: AdmissionProof, request: CompactRequest, options: GatewayCallOptions): Promise<CompactResource> => {
+export const streamAdmittedKeyless = (gateway: KeylessStreamPort, proof: AdmissionProof, body: CreateResponseBody, options: KeylessCallOptions, shownAt: ModelUse): AsyncIterable<StreamEvent> => {
+  requireCeiling(proof, body.momonga);
+  return shownThenStreamed(shownAt, body.model, options.signal, () => gateway.stream(body, options));
+};
+
+export const compactAdmitted = async (gateway: Pick<GatewayPort, 'compact'>, proof: AdmissionProof, request: CompactRequest, options: GatewayCallOptions, shownAt: ModelUse): Promise<CompactResource> => {
   requireCeiling(proof, request.momonga);
+  await shownAt(request.model, options.signal);
   return gateway.compact(request, options);
 };

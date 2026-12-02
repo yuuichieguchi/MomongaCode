@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMapperState, mapRunEvent } from '../src/acp/events.ts';
 import type { ClientFeatures } from '../src/acp/events.ts';
-import type { RuntimeClient } from '../src/client/runtime-client.ts';
-import type { SessionView } from '../src/client/views.ts';
-import { mcpWarningSource } from '../src/tui/notices.ts';
 import { foldLiveEvent, foldReplayedEvent } from '../src/tui/transcript.ts';
 import { createTranscriptStore } from '../src/tui/screen/store.ts';
 import type { PublicRunEvent } from '@momonga/protocol';
@@ -33,14 +30,6 @@ describe('the queue-full warning, a notice of level warning, is shown as any not
   it('ACP', () => {
     const effects = mapRunEvent(frameOf('run-1', 1, { type: 'notice', level: 'warning', message: DROPPED } as EventPayload).data, 'live', createMapperState(), ACP_NOTICES);
     expect(effects).toEqual([expect.objectContaining({ kind: 'update', update: expect.objectContaining({ sessionUpdate: 'notice', severity: 'warning', title: DROPPED }) })]);
-  });
-});
-
-describe('warnings of mcp files and name collisions travel in the MCP warnings of the runtime to the TUI start-up (design 2.4; main: notices.ts:42)', () => {
-  it('shows each warning the runtime gives, exactly', async () => {
-    const warnings = ['Ignored /home/u/.momonga/mcp/bad.json: Unexpected end of JSON input', 'MCP server "host" in /home/u/.momonga/mcp/b.json was skipped: the name is already defined in /home/u/.momonga/mcp/a.json.'];
-    const runtime = { mcpWarnings: async () => warnings } as unknown as RuntimeClient;
-    expect(await mcpWarningSource({ runtime, session: { id: 'session-1' } as SessionView })).toEqual(warnings);
   });
 });
 

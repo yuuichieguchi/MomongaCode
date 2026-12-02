@@ -1,4 +1,4 @@
-import type { OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
+import type { CarriedScreen, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -28,7 +28,8 @@ import {
   checkUserShellPending,
   checkMcpAuthorization,
   checkMcpServers,
-  checkMcpWarnings,
+  checkStartWarnings,
+  checkMarkWarningsShown,
   checkPeerMessages,
   checkMemories,
   checkMemory,
@@ -141,6 +142,7 @@ export type CreateSessionInput = {
   sandboxNetwork?: SandboxNetworkSetting;
   mcpServers?: Readonly<Record<string, McpServerConfig>>;
   terminalUi?: boolean;
+  screen?: CarriedScreen;
 };
 
 export type CreateRunOptions = {
@@ -191,7 +193,7 @@ export type RuntimeClient = {
   agents(sessionId: string): Promise<AgentsResponse>;
   jobs(sessionId: string): Promise<JobView[]>;
   childRuns(runId: string): Promise<RunView[]>;
-  setMcpServers(sessionId: string, servers: Readonly<Record<string, McpServerConfig>>): Promise<SessionView>;
+  setMcpServers(sessionId: string, servers: Readonly<Record<string, McpServerConfig>>, screen?: SessionScreen): Promise<SessionView>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<SessionView>;
   setModel(sessionId: string, model: string): Promise<SessionView>;
   setEffort(sessionId: string, effort: ReasoningEffort | null): Promise<SessionView>;
@@ -225,7 +227,8 @@ export type RuntimeClient = {
   getElicitation(id: string): Promise<ElicitationView>;
   resolveElicitation(id: string, responses: Readonly<Record<string, ElicitationAnswerRecord>>): Promise<ResolvedElicitation>;
   mcpServers(sessionId: string): Promise<McpServerView[]>;
-  mcpWarnings(sessionId: string): Promise<string[]>;
+  startWarnings(sessionId: string): Promise<{ message: string; asked: boolean }[]>;
+  markWarningsShown(sessionId: string, messages: readonly string[]): Promise<string[]>;
   startMcpAuthorization(sessionId: string, server: string): Promise<McpAuthorizationView>;
   mcpAuthorization(sessionId: string, server: string): Promise<McpAuthorizationView>;
   cancelMcpAuthorization(sessionId: string, server: string): Promise<void>;
@@ -364,7 +367,7 @@ const frameOf = (event: { id?: string; event?: string; data: string }, descripti
   return { id, event: event.event, data: checkRunEvent(parsed(event.data, description), description) };
 };
 
-export type SessionUpdate = { permissionMode?: PermissionMode; model?: string; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
+export type SessionUpdate = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type McpFolder = { cwd: string; env: Readonly<Record<string, string>> };
 
@@ -475,6 +478,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
         ...(input.sandboxNetwork === undefined ? {} : { sandboxNetwork: input.sandboxNetwork }),
         ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
         ...(input.terminalUi === undefined ? {} : { terminalUi: input.terminalUi }),
+        ...(input.screen === undefined ? {} : { screen: input.screen }),
       },
     });
     const stripped = listOf(body, 'strippedEnvKeys', description);
@@ -521,9 +525,9 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     return listOf(body, 'runs', `GET ${path}`).map((entry) => checkRun(entry, `GET ${path}`));
   };
 
-  const setMcpServers = async (sessionId: string, servers: Readonly<Record<string, McpServerConfig>>): Promise<SessionView> => {
+  const setMcpServers = async (sessionId: string, servers: Readonly<Record<string, McpServerConfig>>, screen?: SessionScreen): Promise<SessionView> => {
     const path = `/v1/sessions/${pathSegment(sessionId)}`;
-    const { body } = await send('PATCH', path, [200], { body: { mcpServers: servers } });
+    const { body } = await send('PATCH', path, [200], { body: { mcpServers: servers, ...(screen === undefined ? {} : { screen }) } });
     return sessionOf(body, `PATCH ${path}`);
   };
 
@@ -705,10 +709,16 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     return checkMcpServers(body, `GET ${path}`).servers;
   };
 
-  const mcpWarnings = async (sessionId: string): Promise<string[]> => {
-    const path = `/v1/sessions/${pathSegment(sessionId)}/mcp/warnings`;
-    const { body } = await send('GET', path, [200]);
-    return checkMcpWarnings(body, `GET ${path}`).warnings;
+  const startWarnings = async (sessionId: string): Promise<{ message: string; asked: boolean }[]> => {
+    const path = `/v1/sessions/${pathSegment(sessionId)}/warnings/start`;
+    const { body } = await send('POST', path, [200]);
+    return checkStartWarnings(body, `POST ${path}`).shown;
+  };
+
+  const markWarningsShown = async (sessionId: string, messages: readonly string[]): Promise<string[]> => {
+    const path = `/v1/sessions/${pathSegment(sessionId)}/warnings/shown`;
+    const { body } = await send('POST', path, [200], { body: { messages } });
+    return checkMarkWarningsShown(body, `POST ${path}`).shown;
   };
 
   const authorizationPath = (sessionId: string, server: string): string => `/v1/sessions/${pathSegment(sessionId)}/mcp/servers/${pathSegment(server)}/authorization`;
@@ -1164,7 +1174,8 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     getElicitation,
     resolveElicitation,
     mcpServers,
-    mcpWarnings,
+    startWarnings,
+    markWarningsShown,
     startMcpAuthorization,
     mcpAuthorization,
     cancelMcpAuthorization,

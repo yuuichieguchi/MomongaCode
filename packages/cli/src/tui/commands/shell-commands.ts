@@ -101,7 +101,7 @@ const argvOf = (entry: ShellSlash | undefined, name: string, words: readonly str
 
 export const runShellArgv = (name: string, argv: readonly string[], context: SlashContext): void => {
   const work = async (signal: AbortSignal): Promise<void> => {
-    const code = await context.shell.run(argv, { write: (text) => context.info(text.replace(/\n$/, '')), signal });
+    const code = await context.shell.run(argv, { write: (text) => context.info(text.replace(/\n$/, '')), signal, markWarningsShown: (messages) => context.backend.markWarningsShown(messages) });
     if (code !== 0) context.info(`/${name} exited with code ${code}`);
   };
   context.background(`/${name}`, work).then(

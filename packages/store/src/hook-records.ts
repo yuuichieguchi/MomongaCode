@@ -49,10 +49,16 @@ export const storedHookExecutionOf = (context: DecodeContext, table: string, ide
   };
 };
 
-export const storedNoticeOf = (context: DecodeContext, table: string, identity: string, value: Record<string, unknown>): { level: (typeof NOTICE_LEVELS)[number]; message: string } | typeof UNKNOWN_VALUE => {
-  const { level, message } = value;
+export const storedNoticeOf = (
+  context: DecodeContext,
+  table: string,
+  identity: string,
+  value: Record<string, unknown>,
+): { level: (typeof NOTICE_LEVELS)[number]; message: string; code?: string } | typeof UNKNOWN_VALUE => {
+  const { level, message, code } = value;
   if (typeof message !== 'string') throw corrupt(table, identity, 'a notice must hold its message');
   if (typeof level !== 'string') throw corrupt(table, identity, 'a notice must hold its level');
+  if (code !== undefined && typeof code !== 'string') throw corrupt(table, identity, 'the code of a notice must be a string or omitted');
   const storedLevel = storedOneOf(context, table, identity, 'level', NOTICE_LEVELS, level);
-  return storedLevel === UNKNOWN_VALUE ? UNKNOWN_VALUE : { level: storedLevel, message };
+  return storedLevel === UNKNOWN_VALUE ? UNKNOWN_VALUE : { level: storedLevel, message, ...(code === undefined ? {} : { code }) };
 };

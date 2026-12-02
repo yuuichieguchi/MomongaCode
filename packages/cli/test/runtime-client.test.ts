@@ -123,6 +123,64 @@ describe('createSession', () => {
   });
 });
 
+describe('the screen boundary on the requests that hand a session to a screen (warnings once, design 3.5)', () => {
+  it('posts the session the screen leaves with a create, and nothing about a screen when none is given', async (context) => {
+    const { client, seen } = await serve(context, () => json(201, { session: SESSION, strippedEnvKeys: [] }, { location: '/v1/sessions/session-1' }));
+
+    await client.createSession({ cwd: '/work', env: {}, terminalUi: true, screen: { carry: 'session-0' } });
+    await client.createSession({ cwd: '/work', env: {}, terminalUi: true });
+
+    expect(`${seen[0]?.method} ${seen[0]?.url}`).toBe('POST /v1/sessions');
+    expect(JSON.parse(seen[0]?.body ?? '')).toEqual({ cwd: '/work', env: {}, terminalUi: true, screen: { carry: 'session-0' } });
+    expect(JSON.parse(seen[1]?.body ?? '')).toEqual({ cwd: '/work', env: {}, terminalUi: true });
+  });
+
+  it('patches a session with a new screen or the screen it leaves, and asks the start warnings of that screen with an empty POST', async (context) => {
+    const shown = [
+      { message: '/work/.momonga/settings.json: unknown setting "x" ignored', asked: false },
+      { message: 'MCP server waiting needs approval before it can run', asked: true },
+    ];
+    const { client, seen } = await serve(context, (entry) => (entry.method === 'PATCH' ? json(200, { session: SESSION }) : json(200, { shown })));
+
+    await client.updateSession('session-1', { screen: 'new' });
+    await client.updateSession('session-1', { screen: { carry: 'session-0' }, model: 'fm-large' });
+    const answered = await client.startWarnings('session-1');
+
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual(['PATCH /v1/sessions/session-1', 'PATCH /v1/sessions/session-1', 'POST /v1/sessions/session-1/warnings/start']);
+    expect(JSON.parse(seen[0]?.body ?? '')).toEqual({ screen: 'new' });
+    expect(JSON.parse(seen[1]?.body ?? '')).toEqual({ screen: { carry: 'session-0' }, model: 'fm-large' });
+    expect(seen[2]?.body === '' ? {} : JSON.parse(seen[2]?.body ?? '')).toEqual({});
+    expect(answered).toEqual(shown);
+  });
+
+  it('refuses start warnings with an entry without asked, an entry that is a string, or no shown list', async (context) => {
+    for (const body of [{ shown: [{ message: 'm' }] }, { shown: ['m'] }, { warnings: [] }]) {
+      const { client } = await serve(context, () => json(200, body));
+
+      await expect(client.startWarnings('session-1')).rejects.toBeInstanceOf(ContractViolation);
+    }
+  });
+
+  it('posts the texts a screen is about to show and returns the ones not shown on it yet', async (context) => {
+    const { client, seen } = await serve(context, () => json(200, { shown: ['m2'] }));
+
+    const answered = await client.markWarningsShown('session-1', ['m1', 'm2']);
+
+    expect(`${seen[0]?.method} ${seen[0]?.url}`).toBe('POST /v1/sessions/session-1/warnings/shown');
+    expect(JSON.parse(seen[0]?.body ?? '')).toEqual({ messages: ['m1', 'm2'] });
+    expect(seen[0]?.headers['content-type']).toBe('application/json');
+    expect(answered).toEqual(['m2']);
+  });
+
+  it('refuses shown warnings with a text that is not a string or no shown list', async (context) => {
+    for (const body of [{ shown: [1] }, { messages: [] }]) {
+      const { client } = await serve(context, () => json(200, body));
+
+      await expect(client.markWarningsShown('session-1', ['m1'])).rejects.toBeInstanceOf(ContractViolation);
+    }
+  });
+});
+
 describe('errors', () => {
   it('keeps the status, the code and the message of an error body', async (context) => {
     const { client } = await serve(context, () => json(409, { error: { type: 'invalid_request_error', code: 'approval_not_pending', message: 'approval a1 is resolved, not pending' } }));

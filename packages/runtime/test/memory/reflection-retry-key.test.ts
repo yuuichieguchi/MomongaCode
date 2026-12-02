@@ -85,6 +85,7 @@ const setup = async () => {
   };
   const memory = { maxTokens: undefined as number | undefined };
   const settings = {
+    modelReasoningNotices: async () => new Map<string, string>(),
     trusted: () => true,
     verification: async () => ({ commands: [...CHECK_COMMANDS], conditions: [...CHECK_COMMANDS], manifests: [...DEFAULT_VERIFICATION_MANIFESTS] }),
     memory: async () => ({ reflection: { enabled: true, ...(memory.maxTokens === undefined ? {} : { maxTokens: memory.maxTokens }) }, forgetAfterDays: 90 }),
@@ -95,6 +96,7 @@ const setup = async () => {
     settings,
     clock,
     isIdle: () => true,
+    openSessionIds: () => [],
     evidenceRun: () => async () => ({ exitCode: null }),
     maxAttempts: 3,
     attemptTimeoutMs: 600_000,

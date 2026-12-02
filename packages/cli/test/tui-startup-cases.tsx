@@ -174,12 +174,12 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
 
   it('lists the notices below the text and shows nothing when there are none', async () => {
     const { app } = await start(
-      { startupNotices: ['unknown setting "colour" was ignored'], skills: [], skillWarnings: ['Project skills were skipped because the folder is not trusted'] },
+      { startupNotices: ['momonga: momonga 2.0.0 was installed in the background; you are running 1.2.3'], skills: [], startWarnings: [{ message: 'Project skills were skipped because the folder is not trusted', asked: false }] },
       { startup: config() },
       { screen: 'scrollback' },
     );
     const screen = await untilFrame(app, '! Project skills were skipped');
-    expect(screen).toContain('! unknown setting "colour" was ignored');
+    expect(screen).toContain('! momonga: momonga 2.0.0 was installed in the background; you are running 1.2.3');
     app.unmount();
   });
 

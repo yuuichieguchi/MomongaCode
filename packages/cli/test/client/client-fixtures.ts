@@ -173,8 +173,8 @@ export const withClientRecordMethods = (backend: FakeBackend, log: string[]): Cl
   };
   return Object.assign(backend, {
     openSession: async (...given: Parameters<TuiBackend['openSession']>) => opened(await open(...given)),
-    resumeSession: async (id: string) => opened(await resume(id)),
-    continueSession: async () => opened(await resumeNewest()),
+    resumeSession: async (...given: Parameters<TuiBackend['resumeSession']>) => opened(await resume(...given)),
+    continueSession: async (...given: Parameters<TuiBackend['continueSession']>) => opened(await resumeNewest(...given)),
     attachClient: async (source: 'startup' | 'resume' | 'clear') => void log.push(`attach:${source}:${current ?? 'none'}`),
     detachClient: async (reason: 'prompt_input_exit' | 'resume') => void log.push(`detach:${reason}`),
     announceClientMove: async () => void log.push('moving'),

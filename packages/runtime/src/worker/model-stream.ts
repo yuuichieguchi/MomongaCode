@@ -7,6 +7,7 @@ import type { ClaimContext } from './claim-context.ts';
 import { elapsedMsSince } from '../service/timers.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { streamAdmitted } from './admitted-request.ts';
+import { claimModelUse } from '../model-warnings.ts';
 import type { AdmissionProof } from './admitted-request.ts';
 import { GatewayRequestError } from '../gateway-client.ts';
 
@@ -159,7 +160,7 @@ export const streamModel = async (
           signal: ctx.control.signal,
           traceparent: ctx.agentSpan.traceparent,
           sessionId: ctx.run.sessionId,
-        });
+        }, claimModelUse(ctx));
         for await (const event of events) {
           if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(timers, startedAt);
           switch (event.type) {

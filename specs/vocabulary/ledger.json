@@ -66,6 +66,9 @@
       "packages/store/src/schema.ts": {
         "job": 1
       },
+      "packages/store/src/warnings.ts": {
+        "limit": 1
+      },
       "site/docs/guide.md": {
         "benchmark": 2,
         "ceiling": 1,

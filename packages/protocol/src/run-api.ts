@@ -847,6 +847,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   'inbox.changed': { properties: { pending: { type: 'array', items: inboxChangeRow, maxItems: INBOX_MAX_PENDING } }, required: ['pending'] },
   user_shell: { properties: { command: string, exitCode: nullable(integer), output: string, include: boolean }, required: ['command', 'exitCode', 'output', 'include'] },
   'memory.judged': { properties: { memoryId: string }, required: ['memoryId'] },
+  'warnings.state': { properties: { messages: { type: 'array', items: string } }, required: ['messages'] },
   'peer.message.held': {
     properties: { messageId: string, fromSessionId: string, fromName: nullable(string), fromCwd: string, preview: string, reason: string },
     required: ['messageId', 'fromSessionId', 'fromName', 'fromCwd', 'preview', 'reason'],
@@ -985,6 +986,7 @@ const SESSION_EVENT_FORMS: { [Type in SessionEventPayload['type']]: SessionEvent
   'peer.message.resolved': 'session',
   'session.updated': 'session',
   'hook.completed': 'run-or-session',
+  'warnings.state': 'session',
   notice: 'run-or-session',
 };
 
@@ -1710,6 +1712,18 @@ export type MoveClientRequest = { moving: true };
 
 const clientIdText: JsonSchema = { type: 'string', minLength: 1 };
 
+export type CarriedScreen = { carry: string };
+
+export type SessionScreen = 'new' | CarriedScreen;
+
+export type MarkWarningsShownRequest = { messages: string[] };
+
+export type MarkWarningsShownResponse = { shown: string[] };
+
+export type StartWarningsResponse = { shown: { message: string; asked: boolean }[] };
+
+const carriedScreen = closed({ carry: { type: 'string', minLength: 1 } }, ['carry']);
+
 export const RUN_API_SCHEMAS = {
   AttachClientRequest: root(
     closed(
@@ -1742,6 +1756,7 @@ export const RUN_API_SCHEMAS = {
         terminalUi: boolean,
         effort: enumOf(REASONING_EFFORTS),
         outputStyle: enumOf(OUTPUT_STYLES),
+        screen: carriedScreen,
       },
       ['cwd', 'env'],
     ),
@@ -1756,11 +1771,15 @@ export const RUN_API_SCHEMAS = {
         outputStyle: nullable(enumOf(OUTPUT_STYLES)),
         name: nullable({ type: 'string', minLength: 1, maxLength: SESSION_NAME_MAX_CHARS }),
         inbound: nullable(enumOf(SESSION_INBOUND_POLICIES)),
+        screen: { anyOf: [constant('new'), carriedScreen] },
       },
       [],
     ),
     minProperties: 1,
   }),
+  MarkWarningsShownRequest: root(closed({ messages: { type: 'array', items: string } }, ['messages'])),
+  MarkWarningsShownResponse: root(closed({ shown: { type: 'array', items: string } }, ['shown'])),
+  StartWarningsResponse: root(closed({ shown: { type: 'array', items: closed({ message: string, asked: boolean }, ['message', 'asked']) } }, ['shown'])),
   CreateRunRequest: root(
     closed(
       {
@@ -1835,7 +1854,6 @@ export const RUN_API_SCHEMAS = {
       ['servers'],
     ),
   ),
-  McpWarningsResponse: root(closed({ warnings: { type: 'array', items: string } }, ['warnings'])),
   ResolveElicitationRequest: root(closed({ responses: { type: 'object', additionalProperties: elicitationAnswer } }, ['responses'])),
   ElicitationView: root(
     closed(

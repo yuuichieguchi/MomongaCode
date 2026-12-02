@@ -241,7 +241,7 @@ describe('MCP pools through toolSet (real fixture processes; fake timers for the
     expect(new Set(sets.map((set) => set.digest)).size).toBe(1);
   });
 
-  it('a failed server and a server pending approval become run notices, in order', async () => {
+  it('a failed server becomes a run notice and a server pending approval a file warning', async () => {
     const f = await makeRuntimeFixture();
     await f.store.trust.setAsked(f.temp.project, 'trusted', NEVER_CANCELLED);
     writeJson(path.join(f.temp.project, '.mcp.json'), { mcpServers: { waiting: fixtureServer } });
@@ -250,13 +250,13 @@ describe('MCP pools through toolSet (real fixture processes; fake timers for the
     const set = await f.toolRuntime.port.toolSet(await newRun(f), { signal: signalNever(), env: toolEnv() });
 
     const skipped = set.notices.findIndex((notice) => notice.startsWith('MCP server broken was skipped: '));
-    const pending = set.notices.indexOf('MCP server waiting needs approval before it can run');
     expect(skipped).toBeGreaterThanOrEqual(0);
-    expect(pending).toBeGreaterThan(skipped);
+    expect(set.fileWarnings).toContain('MCP server waiting needs approval before it can run');
     expect(Object.isFrozen(set.notices)).toBe(true);
+    expect(Object.isFrozen(set.fileWarnings)).toBe(true);
   });
 
-  it('settings and MCP warnings are deduplicated in notices', async () => {
+  it('settings and MCP warnings are deduplicated in file warnings', async () => {
     const f = await makeRuntimeFixture();
     writeUserSettings(f.temp.home, {
       mcpServers: { fx: fixtureServer },
@@ -265,7 +265,7 @@ describe('MCP pools through toolSet (real fixture processes; fake timers for the
 
     const set = await f.toolRuntime.port.toolSet(await newRun(f), { signal: signalNever(), env: toolEnv() });
 
-    expect(new Set(set.notices).size).toBe(set.notices.length);
+    expect(new Set(set.fileWarnings).size).toBe(set.fileWarnings.length);
   });
 
   it('a throwing toolSet holds no new reference', async () => {
@@ -339,7 +339,7 @@ describe('MCP pools through toolSet (real fixture processes; fake timers for the
     expect(f.pools.pools).toHaveLength(1);
     expect(f.pools.pools[0]?.options?.servers.map((server) => server.name)).toEqual(['proj']);
     expect(f.pools.pools[0]?.options?.projectDir).toBe(sub);
-    expect(homeSet.notices.some((notice) => notice.includes(`project ${inHome} is not trusted`))).toBe(true);
+    expect(homeSet.fileWarnings.some((warning) => warning.includes(`project ${inHome} is not trusted`))).toBe(true);
   });
 
   it('a run with no enabled servers holds no reference, and the no-servers branch releases a reference left by an earlier claim', async () => {

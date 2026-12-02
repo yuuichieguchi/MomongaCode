@@ -54,6 +54,7 @@ const setup = async ({ enabled = false, facts = true, trusted = true, accepted =
   const session = newSession(store, project);
   const gateway = createFakeGateway(capabilitiesFor(100_000, { structuredOutput: 'json_schema' }));
   const settings = {
+    modelReasoningNotices: async () => new Map<string, string>(),
     trusted: async (target: { cwd: string }) => (await store.trust.decisionAsked(target.cwd, NEVER_CANCELLED)).decision === 'trusted',
     verification: async () => ({ commands: [...COMMANDS], conditions: [...accepted], manifests: [...MANIFESTS], required: false }),
     memory: async () => ({ reflection: { enabled }, forgetAfterDays: 90, repositoryFacts: facts }),
@@ -65,6 +66,7 @@ const setup = async ({ enabled = false, facts = true, trusted = true, accepted =
       settings,
       clock,
       isIdle: () => true,
+      openSessionIds: () => [],
       evidenceRun: () => async () => ({ exitCode: 0, stdout: `${HEAD}\n` }),
       maxAttempts: MAX_ATTEMPTS,
       attemptTimeoutMs: 600_000,

@@ -437,7 +437,10 @@ export const createShellPort = (given: ProgramDeps): ShellPort => ({
   run: async (argv, io) => {
     let code: number = EXIT_OK;
     const sink = { write: io.write };
-    const program = buildProgram({ ...given, ports: { ...given.ports, stdout: sink, stderr: sink, terminal: undefined }, interrupt: io.signal, complete: (exitCode) => void (code = exitCode) }, { embedded: true });
+    const program = buildProgram(
+      { ...given, ports: { ...given.ports, stdout: sink, stderr: sink, terminal: undefined }, interrupt: io.signal, complete: (exitCode) => void (code = exitCode), ...(io.markWarningsShown === undefined ? {} : { markWarningsShown: io.markWarningsShown }) },
+      { embedded: true },
+    );
     try {
       await parseRootProgram(program, argv);
     } catch (error) {

@@ -48,10 +48,12 @@ const reflectorFor = async (env: Env, gateway: ReturnType<typeof createFakeGatew
     settings: {
       trusted: () => true,
       verification: async () => VERIFICATION,
+      modelReasoningNotices: async () => new Map<string, string>(),
       memory: async () => ({ reflection: { enabled: true }, forgetAfterDays: 90, repositoryFacts: true, autoReview: false }),
     },
     clock: env.clock,
     isIdle: () => true,
+    openSessionIds: () => [],
     evidenceRun: () => async () => ({ exitCode: 0, stdout: `${HEAD}\n` }),
     maxAttempts: 3,
     attemptTimeoutMs: 600_000,

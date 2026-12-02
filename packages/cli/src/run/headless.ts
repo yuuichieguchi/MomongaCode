@@ -353,6 +353,7 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
       case 'model.changed':
       case 'inbox.changed':
       case 'memory.judged':
+      case 'warnings.state':
       case 'peer.message.held':
       case 'peer.message.resolved':
       case 'session.updated':

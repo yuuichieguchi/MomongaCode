@@ -2,7 +2,7 @@ import type { TrustItemsView } from '@momonga/protocol';
 import { defineProductSchema, productErrorsText } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { REPORT_SCHEMAS, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
-import type { ReportCostPage, ReviewPage, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
+import type { MarkWarningsShownResponse, ReportCostPage, ReviewPage, StartWarningsResponse, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
 import type { ActiveSessionsResponse, AgentsResponse, ContextChargeResponse, InboxAddResponse, InboxResponse, InboxWithdrawResponse, CostBreakdownView, CostReportView, GuidelineResponse, GuidelinesResponse, InspectorMemorySearchResponse, InspectorSnapshot, JobsResponse, JsonSchema, MemoriesResponse, MemoryJudgementResponse, MemoryJudgementsResponse, MemoryResponse, MemoryVerificationReport, McpAuthorizationView, McpServerView, PeerMessagesResponse, PolicyGovernanceResponse, PolicyVerifyResponse, PromoteMemoryResponse, PublicRunEvent, PublicStreamEvent, ReflectionResponse, ReportPage, ReportRecomputePage, ResolvePeerMessageResponse, RuleAddResponse, RuleResponse, RulesResponse, RunAnsweredByView, RunHealth, RunReflectionView, RunTraceView, SendSessionMessageResult, SkillsInspectResponse, SkillsResponse, ToolResultPage, TraceLedgerVerificationReport, UserShellFrame, UserShellPendingResponse } from '@momonga/protocol';
 import type { ApprovalView, ElicitationView, ErrorBody, RunView, SessionView, TrustView } from './views.ts';
 
@@ -38,7 +38,8 @@ export const checkAgents = guard<AgentsResponse>(RUN_API_SCHEMAS.AgentsResponse)
 export const checkJobs = guard<JobsResponse>(RUN_API_SCHEMAS.JobsResponse);
 export const checkElicitation = guard<ElicitationView>(RUN_API_SCHEMAS.ElicitationView);
 export const checkMcpServers = guard<{ servers: McpServerView[] }>(RUN_API_SCHEMAS.McpServersResponse);
-export const checkMcpWarnings = guard<{ warnings: string[] }>(RUN_API_SCHEMAS.McpWarningsResponse);
+export const checkStartWarnings = guard<StartWarningsResponse>(RUN_API_SCHEMAS.StartWarningsResponse);
+export const checkMarkWarningsShown = guard<MarkWarningsShownResponse>(RUN_API_SCHEMAS.MarkWarningsShownResponse);
 export const checkMcpAuthorization = guard<McpAuthorizationView>(RUN_API_SCHEMAS.McpAuthorizationView);
 export const checkMemories = guard<MemoriesResponse>(RUN_API_SCHEMAS.MemoriesResponse);
 export const checkMemory = guard<MemoryResponse>(RUN_API_SCHEMAS.MemoryResponse);

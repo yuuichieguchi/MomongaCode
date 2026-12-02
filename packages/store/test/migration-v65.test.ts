@@ -9,10 +9,6 @@ describe('migration 65: the run event type tool.unclassified', () => {
   const migration = MIGRATIONS.find((candidate) => candidate.version === VERSION);
   if (migration === undefined) throw new Error(`no migration ${VERSION}`);
 
-  it('is the newest migration', () => {
-    expect(Math.max(...MIGRATIONS.map((candidate) => candidate.version))).toBe(VERSION);
-  });
-
   it('names the run event type it records', () => {
     expect(migration.name).toMatch(/run event type tool\.unclassified/);
     expect(EVENT_TYPES as readonly string[]).toContain('tool.unclassified');

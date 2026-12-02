@@ -257,7 +257,9 @@ describe('auto mode classifier verdict after a crash', () => {
         },
       },
     } as unknown as ClaimContext;
-    const classifier = createAutoClassifier(ctx, '/work', 1);
+    const classifier = createAutoClassifier(ctx, '/work', 1, async () => {
+      throw new Error('a model was used');
+    });
     const request = { callId: 'c1', toolName: 'Write', title: 'Write x', input: {}, reason: 'asks by mode', subjectDigest: 'digest-a' };
 
     expect(await classifier.classify(request)).toBe('allow');
