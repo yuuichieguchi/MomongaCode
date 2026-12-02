@@ -23,6 +23,8 @@ export type HostConnection = {
 
 export type HostTimer = { after(ms: number, run: () => void): () => void };
 
+export type HostExitReason = 'empty' | 'stopped';
+
 export type HostPorts = {
   version: string;
   personCapability(): Promise<string>;
@@ -31,15 +33,20 @@ export type HostPorts = {
   createEmulator(options: EmulatorOptions): Emulator;
   newTerminalId(): string;
   timer: HostTimer;
+  stopping(): void;
+  exited(reason: HostExitReason): void;
 };
 
 export type HostSide = { received(chunk: Uint8Array): void; closed(): void };
 
 export type TerminalHost = {
   connect(connection: HostConnection): HostSide;
-  stop(): Promise<void>;
-  onEmpty(listener: () => void): () => void;
+  stop(): void;
 };
+
+type HostPhase = 'serving' | 'stopping' | 'exited';
+
+type TerminalState = 'starting' | 'live' | 'closing' | 'unheld' | 'ended' | 'gone';
 
 type Outgoing = { message: TerminalMessage; bytes?: Uint8Array };
 
@@ -82,12 +89,10 @@ type Terminal = {
   readonly snapshots: Set<Promise<Snapshot>>;
   readonly creators: Creator[];
   readonly closers: Connection[];
-  readonly finished: PromiseWithResolvers<void>;
   readonly disconnect: Array<() => void>;
   cols: number;
   rows: number;
-  live: boolean;
-  closing: boolean;
+  state: TerminalState;
   startFailure: string | undefined;
   successor: Successor | undefined;
   controller: Attachment | undefined;
@@ -118,18 +123,23 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
   const connections = new Set<Connection>();
   const bySession = new Map<string, Terminal>();
   const byId = new Map<string, Terminal>();
-  const retiring = new Set<RelayProcess>();
-  const emptyListeners = new Set<() => void>();
+  const notGone = new Set<Terminal>();
   const encoder = new TextEncoder();
-  let emptied = false;
-  let stopping: Promise<void> | undefined;
+  let phase: HostPhase = 'serving';
   const released = new Set<Connection>();
   let depth = 0;
 
+  const exit = (reason: HostExitReason): void => {
+    phase = 'exited';
+    ports.exited(reason);
+  };
+
   const checkEmpty = (): void => {
-    if (emptied || connections.size > 0 || bySession.size > 0 || retiring.size > 0) return;
-    emptied = true;
-    for (const listener of [...emptyListeners]) listener();
+    if (phase === 'serving' && connections.size === 0 && bySession.size === 0) exit('empty');
+  };
+
+  const checkStopped = (): void => {
+    if (phase === 'stopping' && notGone.size === 0) exit('stopped');
   };
 
   const pumpReleased = (): void => {
@@ -253,23 +263,20 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
     return cancelKill;
   };
 
-  const retire = (relay: RelayProcess): void => {
-    retiring.add(relay);
-    const cancelKill = stopWithinBound(relay);
-    void relay.ended.then(() => {
-      atomic(() => {
-        cancelKill();
-        retiring.delete(relay);
-        checkEmpty();
-      });
-    });
+  const goneWhenDelivered = (terminal: Terminal): void => {
+    if (terminal.state !== 'ended' || terminal.snapshots.size > 0) return;
+    terminal.state = 'gone';
+    for (const disconnect of terminal.disconnect.splice(0)) disconnect();
+    terminal.emulator.dispose();
+    notGone.delete(terminal);
+    checkStopped();
   };
 
   const finish = (terminal: Terminal, end: RelayEnd): void => {
     bySession.delete(terminal.sessionId);
     byId.delete(terminal.terminalId);
+    terminal.state = 'ended';
     terminal.cancelKill?.();
-    for (const disconnect of terminal.disconnect) disconnect();
     answerAll(
       terminal.creators.splice(0).map((creator) => creator.connection),
       { op: 'error', cause: terminal.startFailure ?? endCauseOf(end) },
@@ -278,43 +285,34 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
     for (const attachment of [...terminal.attachments]) endAttachment(attachment, message);
     for (const waiter of [...terminal.drainWaiters]) waiter();
     for (const closer of terminal.closers.splice(0)) answer(closer, { op: 'closed' });
-    const { emulator } = terminal;
-    void Promise.all([...terminal.snapshots]).then(() => {
-      emulator.dispose();
-    });
-    terminal.finished.resolve();
+    goneWhenDelivered(terminal);
     const { successor } = terminal;
     terminal.successor = undefined;
     if (successor !== undefined) startTerminal(successor.creators, successor.message);
     checkEmpty();
   };
 
-  const stopRelay = (terminal: Terminal): void => {
-    if (terminal.closing) return;
-    terminal.closing = true;
+  const hangUp = (terminal: Terminal, next: 'closing' | 'unheld'): void => {
+    terminal.state = next;
     terminal.cancelKill = stopWithinBound(terminal.relay);
   };
 
   const startTerminal = (creators: readonly Connection[], message: CreateMessage): void => {
-    if (stopping !== undefined) {
-      answerAll(creators, { op: 'error', cause: STOPPING_CAUSE });
-      return;
-    }
     const { file, args, cwd, env, cols, rows, sessionId } = message;
     let terminalId: string;
-    let relay: RelayProcess;
+    let emulator: Emulator;
     try {
       terminalId = ports.newTerminalId();
-      relay = ports.startRelay({ file, args, cwd, env, cols, rows });
+      emulator = ports.createEmulator({ cols, rows, scrollback: TERMINAL_SCROLLBACK_LINES });
     } catch (error) {
       answerAll(creators, { op: 'error', cause: causeOf(error) });
       return;
     }
-    let emulator: Emulator;
+    let relay: RelayProcess;
     try {
-      emulator = ports.createEmulator({ cols, rows, scrollback: TERMINAL_SCROLLBACK_LINES });
+      relay = ports.startRelay({ file, args, cwd, env, cols, rows });
     } catch (error) {
-      retire(relay);
+      emulator.dispose();
       answerAll(creators, { op: 'error', cause: causeOf(error) });
       return;
     }
@@ -330,18 +328,17 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       snapshots: new Set(),
       creators: creators.map((connection, index) => ({ connection, existing: index > 0 })),
       closers: [],
-      finished: Promise.withResolvers<void>(),
       disconnect: [],
       cols,
       rows,
-      live: false,
-      closing: false,
+      state: 'starting',
       startFailure: undefined,
       successor: undefined,
       controller: undefined,
       cancelKill: undefined,
     };
     bySession.set(sessionId, terminal);
+    notGone.add(terminal);
     terminal.disconnect.push(
       connectRelayToEmulator({ onOutput: relay.onOutput, pauseOutput: () => gate.hold('emulator'), resumeOutput: () => gate.release('emulator') }, emulator),
       relay.onOutput((bytes) => {
@@ -370,8 +367,9 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
         terminal.startFailure = outcome.cause;
         return;
       }
+      if (terminal.state !== 'starting') return;
       const waiting = terminal.creators.splice(0);
-      terminal.live = true;
+      terminal.state = 'live';
       byId.set(terminal.terminalId, terminal);
       for (const creator of waiting) answer(creator.connection, { op: 'created', terminalId: terminal.terminalId, existing: creator.existing });
     }));
@@ -383,7 +381,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
   };
 
   const create = (connection: Connection, message: CreateMessage): void => {
-    if (stopping !== undefined) {
+    if (phase !== 'serving') {
       answer(connection, { op: 'error', cause: STOPPING_CAUSE });
       return;
     }
@@ -392,12 +390,12 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       startTerminal([connection], message);
       return;
     }
-    if (existing.closing) {
+    if (existing.state === 'closing') {
       existing.successor ??= { message, creators: [] };
       existing.successor.creators.push(connection);
       return;
     }
-    if (existing.live) answer(connection, { op: 'created', terminalId: existing.terminalId, existing: true });
+    if (existing.state === 'live') answer(connection, { op: 'created', terminalId: existing.terminalId, existing: true });
     else existing.creators.push({ connection, existing: true });
   };
 
@@ -408,7 +406,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       return;
     }
     terminal.closers.push(connection);
-    stopRelay(terminal);
+    if (terminal.state === 'live') hangUp(terminal, 'closing');
   };
 
   const becomeController = (attachment: Attachment, cols: number, rows: number): Attachment | undefined => {
@@ -420,7 +418,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
   };
 
   const attach = (connection: Connection, message: Extract<TerminalMessage, { op: 'attach' }>): void => {
-    if (stopping !== undefined) {
+    if (phase !== 'serving') {
       answer(connection, { op: 'error', cause: STOPPING_CAUSE });
       return;
     }
@@ -429,7 +427,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       return;
     }
     const terminal = byId.get(message.terminalId);
-    if (terminal === undefined) {
+    if (terminal === undefined || terminal.state !== 'live') {
       answer(connection, { op: 'error', cause: `the terminal ${message.terminalId} is not held by this host` });
       return;
     }
@@ -453,6 +451,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       for (const chunk of snapshotChunks(bytes)) sendNow(connection, { message: { op: 'snapshot' }, bytes: chunk });
       attachment.waiting = undefined;
       for (const outgoing of waiting) if (!sendLive(attachment, outgoing)) break;
+      goneWhenDelivered(terminal);
     }));
   };
 
@@ -494,29 +493,24 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
     for (const each of [...terminal.attachments]) deliver(each, { message: { op: 'size', cols, rows } });
   };
 
-  const stopAll = (): Promise<void> => {
-    if (stopping !== undefined) return stopping;
-    const whole = Promise.withResolvers<void>();
-    stopping = whole.promise;
+  const beginStop = (): void => {
+    if (phase !== 'serving') return;
+    phase = 'stopping';
     cancelFirstConnection();
-    const terminals = [...bySession.values()];
-    atomic(() => {
-      for (const terminal of terminals) {
-        answerAll(
-          terminal.creators.splice(0).map((creator) => creator.connection),
-          { op: 'error', cause: STOPPING_CAUSE },
-        );
-        const { successor } = terminal;
-        terminal.successor = undefined;
-        if (successor !== undefined) answerAll(successor.creators, { op: 'error', cause: STOPPING_CAUSE });
-        for (const attachment of [...terminal.attachments]) endAttachment(attachment, { op: 'ended', reason: 'host-stopped' });
-        stopRelay(terminal);
-      }
-    });
-    void Promise.all([...terminals.map((terminal) => terminal.finished.promise), ...[...retiring].map((relay) => relay.ended)]).then(() => {
-      whole.resolve();
-    });
-    return stopping;
+    for (const terminal of [...bySession.values()]) {
+      answerAll(
+        terminal.creators.splice(0).map((creator) => creator.connection),
+        { op: 'error', cause: STOPPING_CAUSE },
+      );
+      const { successor } = terminal;
+      terminal.successor = undefined;
+      if (successor !== undefined) answerAll(successor.creators, { op: 'error', cause: STOPPING_CAUSE });
+      for (const attachment of [...terminal.attachments]) endAttachment(attachment, { op: 'ended', reason: 'host-stopped' });
+      if (terminal.state === 'starting') hangUp(terminal, 'unheld');
+      else if (terminal.state === 'live') hangUp(terminal, 'closing');
+    }
+    ports.stopping();
+    checkStopped();
   };
 
   const greet = (connection: Connection, message: TerminalMessage): void => {
@@ -559,7 +553,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
       case 'list':
         answer(connection, {
           op: 'terminals',
-          terminals: [...byId.values()].map((terminal) => ({ terminalId: terminal.terminalId, sessionId: terminal.sessionId, cols: terminal.cols, rows: terminal.rows, title: terminal.emulator.title() })),
+          terminals: [...byId.values()].filter((terminal) => terminal.state === 'live').map((terminal) => ({ terminalId: terminal.terminalId, sessionId: terminal.sessionId, cols: terminal.cols, rows: terminal.rows, title: terminal.emulator.title() })),
         });
         return;
       case 'close':
@@ -567,11 +561,7 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
         return;
       case 'stop':
         answer(connection, { op: 'stopping' });
-        void stopAll().then(() => {
-          atomic(() => {
-            closeConnection(connection);
-          });
-        });
+        beginStop();
         return;
       case 'attach':
         attach(connection, message);
@@ -665,13 +655,8 @@ export const createTerminalHost = (ports: HostPorts): TerminalHost => {
         },
       };
     },
-    stop: stopAll,
-    onEmpty: (listener) => {
-      const own = (): void => listener();
-      emptyListeners.add(own);
-      return () => {
-        emptyListeners.delete(own);
-      };
+    stop: () => {
+      atomic(beginStop);
     },
   };
 };

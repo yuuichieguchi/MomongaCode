@@ -50,6 +50,8 @@ type EmulatorRecord = { disposes: number; replyListeners: number; titleListeners
 
 type Harness = {
   host: TerminalHost;
+  events: string[];
+  atExit(run: () => void): void;
   relays: FakeRelayProcess[];
   emulators: Emulator[];
   heldEmulators: HeldEmulator[];
@@ -58,6 +60,8 @@ type Harness = {
   throwOnNextCreateEmulator(error: Error): void;
   throwOnNextTerminalId(error: Error): void;
   pendingTimers(): number;
+  calls: string[];
+  unendedAtStart: number[];
   sent: Array<[number, TerminalMessage['op']]>;
   emulatorOptions: EmulatorOptions[];
   capabilityReads(): number;
@@ -157,6 +161,9 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
   const emulatorOptions: EmulatorOptions[] = [];
   const secretComparisons: Array<[string, string]> = [];
   const emulatorRecords: EmulatorRecord[] = [];
+  const calls: string[] = [];
+  const unendedAtStart: number[] = [];
+  const endedRelays = new Set<FakeRelayProcess>();
   let startRelayError: Error | undefined;
   let createEmulatorError: Error | undefined;
   let terminalIdError: Error | undefined;
@@ -164,6 +171,8 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
   let peers = 0;
   let reads = 0;
   let ids = 0;
+  const events: string[] = [];
+  let atExit: () => void = () => undefined;
   const ports: HostPorts = {
     version: VERSION,
     personCapability: () => {
@@ -175,14 +184,20 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
       return (options.sameSecret ?? ((x: string, y: string) => x === y))(a, b);
     },
     startRelay: (relayOptions) => {
+      calls.push('startRelay');
       const failure = startRelayError;
       startRelayError = undefined;
       if (failure !== undefined) throw failure;
+      unendedAtStart.push(relays.filter((each) => !endedRelays.has(each)).length);
       const fake = createFakeRelayProcess(relayOptions);
       relays.push(fake);
+      void fake.relay.ended.then(() => {
+        endedRelays.add(fake);
+      });
       return fake.relay;
     },
     createEmulator: (emulatorOptionsGiven) => {
+      calls.push('createEmulator');
       const failure = createEmulatorError;
       createEmulatorError = undefined;
       if (failure !== undefined) throw failure;
@@ -207,6 +222,13 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
       return `terminal-${ids}`;
     },
     timer,
+    stopping: () => {
+      events.push('stopping');
+    },
+    exited: (reason) => {
+      atExit();
+      events.push(reason);
+    },
   };
   const host = createTerminalHost(ports);
   const connect = (): Peer => {
@@ -261,6 +283,10 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
   };
   const harness: Harness = {
     host,
+    events,
+    atExit: (run) => {
+      atExit = run;
+    },
     relays,
     emulators,
     heldEmulators,
@@ -275,6 +301,8 @@ const createHarness = (options: { held?: boolean; holdSnapshots?: boolean; sameS
       terminalIdError = error;
     },
     pendingTimers: () => timers.pending().length,
+    calls,
+    unendedAtStart,
     sent,
     emulatorOptions,
     capabilityReads: () => reads,
@@ -341,6 +369,11 @@ const attachedTo = async (peer: Peer, terminalId: string, cols: number, rows: nu
 };
 
 const latin = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+const lifecycle = (harness: Harness, atExit: () => void = () => undefined): string[] => {
+  harness.atExit(atExit);
+  return harness.events;
+};
 
 describe('the terminal host bounds', () => {
   it('takes its bounds from the relay, the sandbox grace and the start bound', () => {
@@ -986,7 +1019,7 @@ describe('stop', () => {
     return { harness, runtime, relays: [first, second], viewers: [one, two] };
   };
 
-  it('answers the stop op with stopping, stops every relay, ends every attachment as host-stopped, kills the late relay and closes the connection', async () => {
+  it('answers the stop op with stopping, stops every relay, ends every attachment as host-stopped, kills the late relay and never closes a connection', async () => {
     const { harness, runtime, relays, viewers } = await twoTerminals();
     const [first, second] = relays;
     if (first === undefined || second === undefined) throw new Error('no relays');
@@ -1002,64 +1035,63 @@ describe('stop', () => {
     expect(second.kills()).toBe(1);
     expect(first.kills()).toBe(0);
     second.end({ kind: 'failed', cause: 'killed' });
-    await until('the requesting connection to close', () => runtime.closed());
+    await quiet();
+    expect(runtime.closes()).toBe(0);
+    for (const viewer of viewers) expect(viewer.closes()).toBe(0);
   });
 
-  it('stops every relay on host.stop(), ends every attachment as host-stopped, kills the late relay and resolves once every relay ended', async () => {
+  it('stops every relay on host.stop(), ends every attachment as host-stopped, kills the late relay and fires exited(stopped) once every relay ended', async () => {
     const { harness, relays, viewers } = await twoTerminals();
     const [first, second] = relays;
     if (first === undefined || second === undefined) throw new Error('no relays');
-    let done = false;
-    const stopping = harness.host.stop().then(() => {
-      done = true;
-    });
+    const events = lifecycle(harness);
+    harness.host.stop();
     await until('every relay to be stopped', () => first.stops() === 1 && second.stops() === 1);
     for (const viewer of viewers) expect(await lastOf(viewer, 'ended')).toEqual({ op: 'ended', reason: 'host-stopped' });
     first.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
     await quiet();
-    expect(done).toBe(false);
+    expect(events).toEqual(['stopping']);
     await harness.advance(TERMINAL_CLOSE_BOUND_MS);
     expect(second.kills()).toBe(1);
     expect(first.kills()).toBe(0);
     await quiet();
-    expect(done).toBe(false);
+    expect(events).toEqual(['stopping']);
     second.end({ kind: 'failed', cause: 'killed' });
-    await stopping;
-    expect(done).toBe(true);
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
   });
 });
 
-describe('onEmpty, the exit rule', () => {
+describe('exited(empty), the exit rule', () => {
   it('fires when the last connection closes after the last terminal ended', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
+    const events = lifecycle(harness);
     const runtime = await greeted(harness);
     const relay = await created(harness, runtime);
     relay.end({ kind: 'exit', code: 0, signal: null });
     await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
     runtime.close();
-    await until('the host to be empty', () => empties.length === 1);
+    await quiet();
+    expect(events).toEqual(['empty']);
   });
 
   it('fires when the last terminal ends after the last connection closed', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
+    const events = lifecycle(harness);
     const runtime = await greeted(harness);
     const relay = await created(harness, runtime);
     runtime.close();
     await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
     relay.end({ kind: 'exit', code: 0, signal: null });
-    await until('the host to be empty', () => empties.length === 1);
+    await quiet();
+    expect(events).toEqual(['empty']);
   });
 
   it('counts a terminal that is still starting', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
+    const events = lifecycle(harness);
     const runtime = await greeted(harness);
     runtime.send(CREATE);
     await until('the relay to be started', () => harness.relays.length === 1);
@@ -1067,43 +1099,33 @@ describe('onEmpty, the exit rule', () => {
     await quiet();
     await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS);
     await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
     harness.relays[0]?.start({ kind: 'started' });
     await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
     harness.relays[0]?.end({ kind: 'exit', code: 0, signal: null });
-    await until('the host to be empty', () => empties.length === 1);
+    await quiet();
+    expect(events).toEqual(['empty']);
   });
 
   it('fires at the first-connection bound when nothing ever connected, and not before', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
+    const events = lifecycle(harness);
     await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS - 1);
     await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
     await harness.advance(1);
-    await until('the host to be empty', () => empties.length === 1);
+    await quiet();
+    expect(events).toEqual(['empty']);
   });
 
   it('does not fire at the first-connection bound while a connection is open', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
+    const events = lifecycle(harness);
     await greeted(harness);
     await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS);
     await quiet();
-    expect(empties).toHaveLength(0);
-  });
-
-  it('does not call a listener after it was removed', async () => {
-    const harness = createHarness();
-    const empties: number[] = [];
-    const remove = harness.host.onEmpty(() => empties.push(1));
-    remove();
-    await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS);
-    await quiet();
-    expect(empties).toHaveLength(0);
+    expect(events).toEqual([]);
   });
 });
 
@@ -1135,28 +1157,18 @@ describe('a create the port refuses', () => {
     await until('the output to arrive', () => Buffer.concat(bytesOf(viewer, 'output')).toString('latin1').includes('still served'));
   });
 
-  it('stops the relay, kills it at the bound and answers error when createEmulator throws', async () => {
+  it('answers error when createEmulator throws, starts no relay, and leaves nothing that keeps the host', async () => {
     const harness = createHarness();
-    const empties: number[] = [];
-    harness.host.onEmpty(() => empties.push(1));
     const peer = await greeted(harness);
     harness.throwOnNextCreateEmulator(new RangeError('the emulator could not be made'));
     peer.send(CREATE);
     expect(await waitFor(peer, 'error')).toEqual([{ op: 'error', cause: 'the emulator could not be made' }]);
-    const relay = harness.relays[0];
-    if (relay === undefined) throw new Error('no relay');
-    expect(relay.stops()).toBe(1);
-    await harness.advance(TERMINAL_CLOSE_BOUND_MS - 1);
-    expect(relay.kills()).toBe(0);
-    await harness.advance(1);
-    expect(relay.kills()).toBe(1);
+    expect(harness.relays).toHaveLength(0);
+    expect(harness.calls).toEqual(['createEmulator']);
+    const events = lifecycle(harness);
     peer.close();
     await quiet();
-    expect(empties).toHaveLength(0);
-    relay.end({ kind: 'failed', cause: 'killed' });
-    await until('the host to be empty', () => empties.length === 1);
-    expect(relay.outputListeners()).toBe(0);
-    expect(relay.drainListeners()).toBe(0);
+    expect(events).toEqual(['empty']);
   });
 });
 
@@ -1168,10 +1180,8 @@ describe('stop while a create is starting or a viewer attaches', () => {
     await until('the relay to be started', () => harness.relays.length === 1);
     const relay = harness.relays[0];
     if (relay === undefined) throw new Error('no relay');
-    let done = false;
-    const stopping = harness.host.stop().then(() => {
-      done = true;
-    });
+    const events = lifecycle(harness);
+    harness.host.stop();
     expect(await waitFor(peer, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
     expect(relay.stops()).toBe(1);
     relay.start({ kind: 'started' });
@@ -1180,10 +1190,10 @@ describe('stop while a create is starting or a viewer attaches', () => {
     await harness.advance(TERMINAL_CLOSE_BOUND_MS);
     expect(relay.kills()).toBe(1);
     await quiet();
-    expect(done).toBe(false);
+    expect(events).toEqual(['stopping']);
     relay.end({ kind: 'failed', cause: 'killed' });
-    await stopping;
-    expect(done).toBe(true);
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
   });
 
   it('answers attach and create during the close bound of a stop with error', async () => {
@@ -1191,7 +1201,7 @@ describe('stop while a create is starting or a viewer attaches', () => {
     const runtime = await greeted(harness);
     const relay = await created(harness, runtime);
     const viewer = await greeted(harness);
-    void harness.host.stop();
+    harness.host.stop();
     await until('the relay to be stopped', () => relay.stops() === 1);
     viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
     expect(await waitFor(viewer, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
@@ -1210,7 +1220,7 @@ describe('stop while a create is starting or a viewer attaches', () => {
     const viewer = await greeted(harness);
     viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
     await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
-    void harness.host.stop();
+    harness.host.stop();
     await until('the relay to be stopped', () => relay.stops() === 1);
     harness.heldEmulators[0]?.releaseSnapshots();
     await waitFor(viewer, 'ended');
@@ -1476,10 +1486,12 @@ describe('a create while the session terminal is closing', () => {
     await until('the relay to be stopped', () => relay.stops() === 1);
     runtime.send(CREATE);
     await quiet();
-    const stopping = harness.host.stop();
+    const events = lifecycle(harness);
+    harness.host.stop();
     expect(await waitFor(runtime, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
     relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
-    await stopping;
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
     expect(harness.relays).toHaveLength(1);
   });
 });
@@ -1547,14 +1559,15 @@ describe('requests queued behind the input hold', () => {
     const { harness, relay, controller } = await heldWith(
       Buffer.concat([encodeMessage({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' }), encodeMessage({ ...CREATE, sessionId: 'session-two' })]),
     );
-    const stopping = harness.host.stop();
+    harness.host.stop();
     expect(await lastOf(controller, 'ended')).toEqual({ op: 'ended', reason: 'host-stopped' });
     expect(await waitFor(controller, 'error', 2)).toHaveLength(2);
     await quiet();
     expect(messagesOf(controller, 'attached')).toHaveLength(1);
     expect(harness.relays).toHaveLength(1);
     relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
-    await stopping;
+    await quiet();
+    expect(controller.closes()).toBe(0);
   });
 
   it('gives a create released by the end of a closing terminal the one new terminal', async () => {
@@ -1606,22 +1619,26 @@ describe('re-entrancy and teardown order', () => {
     expect(await lastOf(viewer, 'ended')).toEqual({ op: 'ended', reason: 'exit', code: null, signal: 'SIGHUP' });
     expect(await waitFor(runtime, 'error')).toEqual([{ op: 'error', cause: 'no id could be made' }]);
     expect(await waitFor(other, 'error')).toEqual([{ op: 'error', cause: 'no id could be made' }]);
-    await harness.host.stop();
+    harness.host.stop();
+    await quiet();
     expect(harness.relays).toHaveLength(1);
   });
 
   it('runs one stop body when a stop queued behind the input hold is released by host.stop()', async () => {
     const { harness, relay, controller } = await heldController(encodeMessage({ op: 'stop' }));
-    const first = harness.host.stop();
-    expect(harness.host.stop()).toBe(first);
+    const events = lifecycle(harness);
+    harness.host.stop();
+    harness.host.stop();
     await waitFor(controller, 'stopping');
-    expect(harness.host.stop()).toBe(first);
+    harness.host.stop();
     expect(relay.stops()).toBe(1);
+    expect(events).toEqual(['stopping']);
     await harness.advance(TERMINAL_CLOSE_BOUND_MS);
     expect(relay.kills()).toBe(1);
     relay.end({ kind: 'failed', cause: 'killed' });
-    await first;
-    await until('the stopping connection to close', () => controller.closed());
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+    expect(controller.closes()).toBe(0);
   });
 
   it('answers the earlier closers before a close queued behind the input hold that finish released', async () => {
@@ -1647,7 +1664,766 @@ describe('the first-connection timer', () => {
 
   it('is cancelled by a stop', async () => {
     const harness = createHarness();
-    await harness.host.stop();
+    harness.host.stop();
+    await quiet();
     expect(harness.pendingTimers()).toBe(0);
+  });
+});
+
+describe('design 2.2.1, host process: stop and the core events', () => {
+  it('SIGTERM while serving: host.stop() fires stopping() in the same step, hangs up every relay and sends host-stopped', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    const events = lifecycle(harness);
+    harness.host.stop();
+    expect(events).toEqual(['stopping']);
+    expect(relay.stops()).toBe(1);
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'host-stopped' }]);
+  });
+
+  it('SIGTERM while stopping: a second host.stop() does nothing', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    const events = lifecycle(harness);
+    harness.host.stop();
+    harness.host.stop();
+    await quiet();
+    expect(events).toEqual(['stopping']);
+    expect(relay.stops()).toBe(1);
+    expect(messagesOf(viewer, 'ended')).toHaveLength(1);
+  });
+
+  it('stop op while serving: stopping() fires in the same step as the stopping answer, relays are hung up and attachments get host-stopped', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    const events = lifecycle(harness);
+    runtime.send({ op: 'stop' });
+    expect(events).toEqual(['stopping']);
+    expect(messagesOf(runtime, 'stopping')).toEqual([{ op: 'stopping' }]);
+    expect(relay.stops()).toBe(1);
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'host-stopped' }]);
+    runtime.send({ op: 'stop' });
+    await quiet();
+    expect(events).toEqual(['stopping']);
+  });
+
+  it('stop op while stopping: answered stopping again and nothing else happens', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    runtime.send({ op: 'stop' });
+    await waitFor(runtime, 'stopping');
+    const other = await greeted(harness);
+    other.send({ op: 'stop' });
+    await waitFor(other, 'stopping');
+    await quiet();
+    expect(other.ops()).toEqual(['hello', 'stopping']);
+    expect(relay.stops()).toBe(1);
+    expect(messagesOf(viewer, 'ended')).toHaveLength(1);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(other.closes()).toBe(0);
+    expect(runtime.closes()).toBe(0);
+    expect(other.ops()).toEqual(['hello', 'stopping']);
+  });
+
+  it('exited(stopped) fires once every terminal is gone after the stop began, after stopping(), once, and exited(empty) never follows', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const first = await created(harness, runtime);
+    const second = await created(harness, runtime, { ...CREATE, sessionId: 'session-two' });
+    const events = lifecycle(harness);
+    harness.host.stop();
+    first.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(events).toEqual(['stopping']);
+    second.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+    runtime.close();
+    await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS);
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+  });
+
+  it('exited(stopped) fires after a stop that found no terminal, and exited(empty) never fires once the stop began', async () => {
+    const harness = createHarness();
+    const peer = await greeted(harness);
+    const events = lifecycle(harness);
+    harness.host.stop();
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+    peer.close();
+    await harness.advance(TERMINAL_HOST_FIRST_CONNECTION_MS);
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+  });
+
+  it('exited(empty) is not fired while a stop runs and the last connection closes before the last terminal ends', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const events = lifecycle(harness);
+    harness.host.stop();
+    runtime.close();
+    await quiet();
+    expect(events).toEqual(['stopping']);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+  });
+});
+
+describe('design 2.2.1, connection on the host', () => {
+  it('greeted: a second valid hello is a refused frame and closes the connection', async () => {
+    const harness = createHarness();
+    const peer = await greeted(harness);
+    peer.send({ op: 'hello', protocol: 1, capability: CAPABILITY });
+    await quiet();
+    expect(peer.closes()).toBe(1);
+    expect(peer.ops()).toEqual(['hello']);
+  });
+
+  it('attached: a second valid hello closes the connection and its attachment ends without ended', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    viewer.send({ op: 'hello', protocol: 1, capability: CAPABILITY });
+    await quiet();
+    expect(viewer.closes()).toBe(1);
+    const seen = viewer.ops();
+    relay.emit('after the close');
+    await quiet();
+    expect(viewer.ops()).toEqual(seen);
+    expect(messagesOf(viewer, 'ended')).toEqual([]);
+  });
+
+  it('hello pending: a capability read that fails closes the connection with no answer', async () => {
+    const harness = createHarness({ personCapability: () => Promise.reject(new Error('EACCES: the capability file could not be read')) });
+    const peer = harness.connect();
+    peer.send({ op: 'hello', protocol: 1, capability: CAPABILITY });
+    await quiet();
+    expect(peer.closes()).toBe(1);
+    expect(peer.received).toEqual([]);
+  });
+
+  it('hello pending: a request sent behind the hello is queued until the hello is accepted', async () => {
+    const capability = Promise.withResolvers<string>();
+    const harness = createHarness({ personCapability: () => capability.promise });
+    const peer = harness.connect();
+    peer.sendRaw(Buffer.concat([encodeMessage({ op: 'hello', protocol: 1, capability: CAPABILITY }), encodeMessage({ op: 'list' })]));
+    await quiet();
+    expect(peer.received).toEqual([]);
+    capability.resolve(CAPABILITY);
+    await quiet();
+    expect(peer.received.map((item) => item.message)).toEqual([
+      { op: 'hello', protocol: 1, version: VERSION },
+      { op: 'terminals', terminals: [] },
+    ]);
+  });
+
+  it('attached: a frame the reader refuses closes the connection and its attachment ends without ended', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    viewer.sendRaw(encodeFrame(1, latin('not json')));
+    await quiet();
+    expect(viewer.closes()).toBe(1);
+    const seen = viewer.ops();
+    relay.emit('after the close');
+    await quiet();
+    expect(viewer.ops()).toEqual(seen);
+    expect(messagesOf(viewer, 'ended')).toEqual([]);
+  });
+
+  it('attached: after its ended the connection is greeted again and may attach once more, and stays open', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    viewer.setUnsent(TERMINAL_VIEWER_BACKLOG_BYTES + 1_048_576);
+    relay.emit('more');
+    expect(await lastOf(viewer, 'ended')).toEqual({ op: 'ended', reason: 'too-slow' });
+    expect(viewer.closes()).toBe(0);
+    viewer.setUnsent(0);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'if-free' });
+    await waitFor(viewer, 'attached', 2);
+    await quiet();
+    expect(viewer.closes()).toBe(0);
+    expect(messagesOf(viewer, 'attached')).toHaveLength(2);
+  });
+
+  it('greeted with no attachment: input, resize and take are ignored', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const controller = await greeted(harness);
+    await attachedTo(controller, 'terminal-1', 80, 24, 'always');
+    await waitFor(controller, 'snapshot');
+    const resizesBefore = relay.resizes.length;
+    const controllerSeen = controller.ops();
+    const stranger = await greeted(harness);
+    stranger.send({ op: 'input' }, latin('ignored'));
+    stranger.send({ op: 'resize', cols: 50, rows: 10 });
+    stranger.send({ op: 'take', cols: 60, rows: 12 });
+    await quiet();
+    expect(relay.written()).toBe('');
+    expect(relay.resizes).toHaveLength(resizesBefore);
+    expect(controller.ops()).toEqual(controllerSeen);
+    expect(stranger.ops()).toEqual(['hello']);
+    expect(stranger.closes()).toBe(0);
+  });
+
+  it('after its attachment ended: input, resize and take are ignored', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    const other = await greeted(harness);
+    await attachedTo(other, 'terminal-1', 80, 24, 'if-free');
+    await waitFor(other, 'snapshot');
+    viewer.setUnsent(TERMINAL_VIEWER_BACKLOG_BYTES + 1_048_576);
+    relay.emit('more');
+    await lastOf(viewer, 'ended');
+    const resizesBefore = relay.resizes.length;
+    const otherSeen = other.ops();
+    viewer.send({ op: 'input' }, latin('ignored'));
+    viewer.send({ op: 'resize', cols: 50, rows: 10 });
+    viewer.send({ op: 'take', cols: 60, rows: 12 });
+    await quiet();
+    expect(relay.written()).toBe('');
+    expect(relay.resizes).toHaveLength(resizesBefore);
+    expect(other.ops()).toEqual(otherSeen);
+  });
+
+  it('hello pending at host stop: the stop does not close it and its hello is still answered', async () => {
+    const harness = createHarness();
+    const peer = harness.connect();
+    harness.host.stop();
+    await quiet();
+    expect(peer.closes()).toBe(0);
+    peer.send({ op: 'hello', protocol: 1, capability: CAPABILITY });
+    await quiet();
+    expect(peer.ops()).toEqual(['hello']);
+    expect(peer.closes()).toBe(0);
+  });
+
+  it('greeted while stopping: list shows no terminal', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    await created(harness, runtime);
+    harness.host.stop();
+    runtime.send({ op: 'list' });
+    await quiet();
+    expect(messagesOf(runtime, 'terminals')).toEqual([{ op: 'terminals', terminals: [] }]);
+  });
+
+  it('greeted while stopping: close of a held terminal is answered closed once its relay has ended', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    harness.host.stop();
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await quiet();
+    expect(messagesOf(runtime, 'closed')).toEqual([]);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(messagesOf(runtime, 'closed')).toEqual([{ op: 'closed' }]);
+  });
+
+  it('greeted while stopping: close of an id that is not held is answered closed at once', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    harness.host.stop();
+    runtime.send({ op: 'close', terminalId: 'terminal-none' });
+    await quiet();
+    expect(messagesOf(runtime, 'closed')).toEqual([{ op: 'closed' }]);
+    expect(relay.stops()).toBe(1);
+  });
+
+  it('attached at host stop: host-stopped is not sent when its ended was already sent', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    viewer.setUnsent(TERMINAL_VIEWER_BACKLOG_BYTES + 1_048_576);
+    relay.emit('more');
+    await lastOf(viewer, 'ended');
+    harness.host.stop();
+    await quiet();
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'too-slow' }]);
+  });
+
+  it('attached at host stop: host-stopped is not sent when its ended is already queued behind the snapshot', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    relay.end({ kind: 'exit', code: 0, signal: null });
+    await quiet();
+    harness.host.stop();
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await quiet();
+    expect(viewer.ops()).toEqual(['hello', 'attached', 'snapshot', 'ended']);
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'exit', code: 0, signal: null }]);
+  });
+});
+
+describe('design 2.2.1, terminal in the host core', () => {
+  it('create: the emulator is created before the relay is asked to spawn', async () => {
+    const harness = createHarness();
+    const peer = await greeted(harness);
+    await created(harness, peer);
+    expect(harness.calls).toEqual(['createEmulator', 'startRelay']);
+  });
+
+  it('create: a relay that cannot be asked to spawn is answered error and the emulator made for it is disposed', async () => {
+    const harness = createHarness();
+    const peer = await greeted(harness);
+    harness.throwOnNextStartRelay(new TypeError('The argument file must be a string without null bytes'));
+    peer.send({ ...CREATE, file: '/bin/sh\u0000' });
+    expect(await waitFor(peer, 'error')).toEqual([{ op: 'error', cause: 'The argument file must be a string without null bytes' }]);
+    expect(harness.calls).toEqual(['createEmulator', 'startRelay']);
+    expect(harness.emulatorRecords).toEqual([{ disposes: 1, replyListeners: 0, titleListeners: 0 }]);
+  });
+
+  it('starting at host stop: unheld, a later started makes it neither live nor listed and a close of its id is answered at once', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    const relay = harness.relays[0];
+    if (relay === undefined) throw new Error('no relay');
+    harness.host.stop();
+    await waitFor(runtime, 'error');
+    relay.start({ kind: 'started' });
+    await quiet();
+    const other = await greeted(harness);
+    other.send({ op: 'close', terminalId: 'terminal-1' });
+    other.send({ op: 'list' });
+    await quiet();
+    expect(messagesOf(other, 'closed')).toEqual([{ op: 'closed' }]);
+    expect(messagesOf(other, 'terminals')).toEqual([{ op: 'terminals', terminals: [] }]);
+    expect(messagesOf(runtime, 'created')).toEqual([]);
+  });
+
+  it('starting at host stop: an attach to the unheld terminal is answered error', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    harness.host.stop();
+    harness.relays[0]?.start({ kind: 'started' });
+    await quiet();
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await quiet();
+    expect(messagesOf(viewer, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
+    expect(messagesOf(viewer, 'attached')).toEqual([]);
+  });
+
+  it('starting at host stop: the unheld relay is hung up and counts toward gone', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    const relay = harness.relays[0];
+    if (relay === undefined) throw new Error('no relay');
+    const events = lifecycle(harness);
+    harness.host.stop();
+    expect(relay.stops()).toBe(1);
+    relay.start({ kind: 'started' });
+    await quiet();
+    expect(events).toEqual(['stopping']);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+  });
+
+  it('closing at host stop: the kill timer of the close is kept, not restarted', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    await harness.advance(TERMINAL_CLOSE_BOUND_MS / 2);
+    harness.host.stop();
+    expect(relay.stops()).toBe(1);
+    await harness.advance(TERMINAL_CLOSE_BOUND_MS / 2 - 1);
+    expect(relay.kills()).toBe(0);
+    await harness.advance(1);
+    expect(relay.kills()).toBe(1);
+  });
+
+  it('starting: an attach is answered error', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await quiet();
+    expect(messagesOf(viewer, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
+    expect(messagesOf(viewer, 'attached')).toEqual([]);
+  });
+
+  it('closing: an attach is answered error', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await quiet();
+    expect(messagesOf(viewer, 'error')).toEqual([{ op: 'error', cause: expect.any(String) }]);
+    expect(messagesOf(viewer, 'attached')).toEqual([]);
+  });
+
+  it('starting: list does not show it', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    runtime.send({ op: 'list' });
+    await quiet();
+    expect(messagesOf(runtime, 'terminals')).toEqual([{ op: 'terminals', terminals: [] }]);
+  });
+
+  it('closing: list does not show it', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    runtime.send({ op: 'list' });
+    await quiet();
+    expect(messagesOf(runtime, 'terminals')).toEqual([{ op: 'terminals', terminals: [] }]);
+  });
+
+  it('closing: relay output still reaches every live attachment', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    relay.emit('late output');
+    await quiet();
+    expect(Buffer.concat(bytesOf(viewer, 'output')).toString('latin1')).toBe('late output');
+  });
+
+  it('closing: an emulator reply is still written to the relay', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    relay.emit('\x1b[c');
+    await harness.emulators[0]?.settled();
+    await quiet();
+    expect(relay.written()).toBe('\x1b[?1;2c');
+  });
+
+  it('closing: the input backlog still holds the controller connection and the drain releases it', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const controller = await greeted(harness);
+    await attachedTo(controller, 'terminal-1', 80, 24, 'always');
+    await waitFor(controller, 'snapshot');
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await until('the relay to be stopped', () => relay.stops() === 1);
+    relay.setInputBacklog(TERMINAL_INPUT_BACKLOG_BYTES);
+    controller.sendRaw(Buffer.concat([encodeMessage({ op: 'input' }, latin('x')), encodeMessage({ op: 'list' })]));
+    await quiet();
+    expect(controller.readingPauses()).toBe(1);
+    expect(relay.paused()).toBe(true);
+    expect(messagesOf(controller, 'terminals')).toEqual([]);
+    relay.drainInput();
+    await quiet();
+    expect(controller.readingResumes()).toBe(1);
+    expect(relay.paused()).toBe(false);
+    expect(messagesOf(controller, 'terminals')).toHaveLength(1);
+  });
+
+  it('ended while a snapshot is pending: closers are answered at the relay end, before the snapshot is delivered', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(messagesOf(runtime, 'closed')).toEqual([{ op: 'closed' }]);
+    expect(viewer.ops()).toEqual(['hello']);
+  });
+
+  it('ended while a snapshot is pending: the emulator is disposed and the listeners detached only when the terminal is gone', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    relay.end({ kind: 'exit', code: 0, signal: null });
+    await quiet();
+    expect(harness.emulatorRecords[0]).toEqual({ disposes: 0, replyListeners: 1, titleListeners: 1 });
+    expect([relay.outputListeners(), relay.drainListeners()]).toEqual([2, 1]);
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await quiet();
+    expect(harness.emulatorRecords[0]).toEqual({ disposes: 1, replyListeners: 0, titleListeners: 0 });
+    expect([relay.outputListeners(), relay.drainListeners()]).toEqual([0, 0]);
+  });
+});
+
+describe('design 2.2.1, attachment', () => {
+  it('snapshot pending: size and control wait behind the snapshot and follow it in order', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    await created(harness, runtime);
+    const controller = await greeted(harness);
+    controller.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the first snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await waitFor(controller, 'snapshot');
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'if-free' });
+    await until('the second snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    controller.send({ op: 'resize', cols: 100, rows: 30 });
+    controller.send({ op: 'take', cols: 90, rows: 20 });
+    await quiet();
+    expect(viewer.ops()).toEqual(['hello']);
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await quiet();
+    expect(viewer.received.map((item) => item.message).filter((message) => message.op !== 'snapshot')).toEqual([
+      { op: 'hello', protocol: 1, version: VERSION },
+      { op: 'attached', cols: 80, rows: 24, controller: false, title: '', mouseEncoding: 'x10' },
+      { op: 'size', cols: 100, rows: 30 },
+      { op: 'control', controller: false },
+      { op: 'size', cols: 90, rows: 20 },
+    ]);
+    expect(viewer.ops().slice(0, 3)).toEqual(['hello', 'attached', 'snapshot']);
+  });
+
+  it('snapshot pending: the backlog is checked when sending, so a too slow viewer gets the snapshot and then too-slow', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    relay.emit('queued');
+    viewer.setUnsent(TERMINAL_VIEWER_BACKLOG_BYTES + 1_048_576);
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await quiet();
+    expect(viewer.ops()).toEqual(['hello', 'attached', 'snapshot', 'ended']);
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'too-slow' }]);
+    expect(viewer.closes()).toBe(0);
+  });
+});
+
+describe('conformance with the wrong-design variants of TerminalHost.tla', () => {
+  it('helloOnly', async () => {
+    const harness = createHarness();
+    const events = lifecycle(harness);
+    const runtime = await greeted(harness);
+    const pending = harness.connect();
+    runtime.close();
+    await quiet();
+    expect(events).toEqual([]);
+    expect(pending.closes()).toBe(0);
+    pending.close();
+    await quiet();
+    expect(events).toEqual(['empty']);
+  });
+
+  it('noStopRefusal', async () => {
+    const harness = createHarness();
+    const events = lifecycle(harness);
+    const peer = await greeted(harness);
+    harness.host.stop();
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+    peer.send(CREATE);
+    peer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await quiet();
+    expect(peer.received.map((item) => item.message)).toEqual([
+      { op: 'hello', protocol: 1, version: VERSION },
+      { op: 'error', cause: expect.any(String) },
+      { op: 'error', cause: expect.any(String) },
+    ]);
+    expect(harness.relays).toHaveLength(0);
+    expect(harness.calls).toEqual([]);
+  });
+
+  it('endedFirst', async () => {
+    const harness = createHarness();
+    const events = lifecycle(harness);
+    const runtime = await greeted(harness);
+    runtime.send(CREATE);
+    await until('the relay to be started', () => harness.relays.length === 1);
+    const relay = harness.relays[0];
+    if (relay === undefined) throw new Error('no relay');
+    relay.end({ kind: 'failed', cause: 'the relay ended with status 1 before the program\'s exit' });
+    relay.start({ kind: 'started' });
+    await quiet();
+    expect(messagesOf(runtime, 'created')).toEqual([]);
+    runtime.send({ op: 'list' });
+    runtime.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    await quiet();
+    expect(runtime.received.map((item) => item.message)).toEqual([
+      { op: 'hello', protocol: 1, version: VERSION },
+      { op: 'error', cause: expect.stringContaining('status 1') },
+      { op: 'terminals', terminals: [] },
+      { op: 'error', cause: expect.any(String) },
+      { op: 'closed' },
+    ]);
+    harness.host.stop();
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+  });
+
+  it('exitDrops', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    runtime.send({ op: 'stop' });
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'host-stopped' }]);
+    expect(runtime.closes()).toBe(0);
+    expect(viewer.closes()).toBe(0);
+  });
+
+  it('noSnapshotWait', async () => {
+    const harness = createHarness({ held: true, holdSnapshots: true });
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    const viewer = await greeted(harness);
+    viewer.send({ op: 'attach', terminalId: 'terminal-1', cols: 80, rows: 24, take: 'always' });
+    await until('the snapshot to be asked', () => harness.heldEmulators[0]?.pendingSnapshots() === 1);
+    let atExit: string[] = [];
+    const events = lifecycle(harness, () => {
+      atExit = viewer.ops();
+    });
+    harness.host.stop();
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await quiet();
+    expect(events).toEqual(['stopping']);
+    expect(viewer.ops()).toEqual(['hello']);
+    harness.heldEmulators[0]?.releaseSnapshots();
+    await quiet();
+    expect(events).toEqual(['stopping', 'stopped']);
+    expect(atExit).toEqual(['hello', 'attached', 'snapshot', 'ended']);
+    expect(messagesOf(viewer, 'ended')).toEqual([{ op: 'ended', reason: 'host-stopped' }]);
+  });
+
+  it('relayFirst', async () => {
+    const harness = createHarness();
+    const peer = await greeted(harness);
+    harness.throwOnNextCreateEmulator(new RangeError('the emulator could not be made'));
+    peer.send(CREATE);
+    expect(await waitFor(peer, 'error')).toEqual([{ op: 'error', cause: 'the emulator could not be made' }]);
+    expect(harness.relays).toHaveLength(0);
+    peer.send(CREATE);
+    await until('a relay to be started', () => harness.relays.length > 0);
+    await quiet();
+    expect(harness.relays).toHaveLength(1);
+    expect(harness.unendedAtStart).toEqual([0]);
+    expect(harness.calls).toEqual(['createEmulator', 'createEmulator', 'startRelay']);
+    harness.relays[0]?.start({ kind: 'started' });
+    expect(await waitFor(peer, 'created')).toEqual([{ op: 'created', terminalId: expect.any(String), existing: false }]);
+  });
+
+  it('successorFirst', async () => {
+    const harness = createHarness();
+    const runtime = await greeted(harness);
+    const relay = await created(harness, runtime);
+    runtime.send({ op: 'close', terminalId: 'terminal-1' });
+    runtime.send(CREATE);
+    await quiet();
+    expect(harness.relays).toHaveLength(1);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await until('the successor relay to be started', () => harness.relays.length === 2);
+    runtime.send(CREATE);
+    await quiet();
+    expect(harness.relays).toHaveLength(2);
+    expect(harness.unendedAtStart).toEqual([0, 0]);
+    harness.relays[1]?.start({ kind: 'started' });
+    await quiet();
+    expect(messagesOf(runtime, 'created')).toEqual([
+      { op: 'created', terminalId: 'terminal-1', existing: false },
+      { op: 'created', terminalId: 'terminal-2', existing: false },
+      { op: 'created', terminalId: 'terminal-2', existing: true },
+    ]);
+    expect(messagesOf(runtime, 'closed')).toEqual([{ op: 'closed' }]);
+  });
+
+  it('inlinePumpScripted', async () => {
+    const harness = createHarness();
+    const opener = await greeted(harness);
+    const relay = await created(harness, opener);
+    const viewer = await greeted(harness);
+    await attachedTo(viewer, 'terminal-1', 80, 24, 'always');
+    await waitFor(viewer, 'snapshot');
+    relay.setInputBacklog(TERMINAL_INPUT_BACKLOG_BYTES);
+    viewer.sendRaw(Buffer.concat([encodeMessage({ op: 'input' }, latin('x')), encodeMessage(CREATE)]));
+    await until('the reading to pause', () => viewer.readingPauses() === 1);
+    opener.send({ op: 'close', terminalId: 'terminal-1' });
+    opener.send(CREATE);
+    await quiet();
+    expect(harness.relays).toHaveLength(1);
+    expect(messagesOf(viewer, 'created')).toEqual([]);
+    relay.end({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    await until('the successor relay to be started', () => harness.relays.length === 2);
+    await quiet();
+    expect(harness.relays).toHaveLength(2);
+    expect(harness.unendedAtStart).toEqual([0, 0]);
+    harness.relays[1]?.start({ kind: 'started' });
+    await quiet();
+    expect(messagesOf(opener, 'created')).toEqual([
+      { op: 'created', terminalId: 'terminal-1', existing: false },
+      { op: 'created', terminalId: 'terminal-2', existing: false },
+    ]);
+    expect(messagesOf(viewer, 'created')).toEqual([{ op: 'created', terminalId: 'terminal-2', existing: true }]);
   });
 });

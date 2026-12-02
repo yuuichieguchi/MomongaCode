@@ -10,4 +10,4 @@ export type { AttachTake, MessageReader, MouseEncoding, ReceivedMessage, Termina
 export { EMULATOR_HIGH_WATERMARK_BYTES, EMULATOR_LOW_WATERMARK_BYTES, OUTPUT_GATE_REASONS, connectRelayToEmulator, createOutputGate } from './flow.ts';
 export type { OutputGate, OutputGateReason } from './flow.ts';
 export { TERMINAL_CLOSE_BOUND_MS, TERMINAL_HOST_FIRST_CONNECTION_MS, TERMINAL_INPUT_BACKLOG_BYTES, TERMINAL_VIEWER_BACKLOG_BYTES, createTerminalHost } from './host.ts';
-export type { HostConnection, HostPorts, HostSide, HostTimer, TerminalHost } from './host.ts';
+export type { HostConnection, HostExitReason, HostPorts, HostSide, HostTimer, TerminalHost } from './host.ts';
