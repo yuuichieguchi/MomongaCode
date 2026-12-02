@@ -119,11 +119,8 @@ const modelLinesOf = (frame: string): string[] =>
   });
 
 describe('the first frame written at launch holds the start screen together with the input box', () => {
-  it.each([
-    ['fullscreen', { ...TALL, screen: 'fullscreen' }],
-    ['scrollback', { ...TALL, screen: 'scrollback' }],
-  ] as const)('in %s, with the daemon not yet answering, the first frame has the version, the folder, no model line and the input box', async (_name, screen) => {
-    const { app, boot, releaseAll } = launch({}, screen, { boot: true });
+  it('in scrollback, with the daemon not yet answering, the first frame has the version, the folder, no model line and the input box', async () => {
+    const { app, boot, releaseAll } = launch({}, { ...TALL, screen: 'scrollback' }, { boot: true });
     await boot.entered;
     const first = app.frames.find((frame) => frame.trim() !== '') ?? '';
     expect(first).toBe(app.frames[0]);
@@ -135,6 +132,27 @@ describe('the first frame written at launch holds the start screen together with
     expect(rowIndexOf(rowsOf(first), VERSION)).toBeLessThan(rowIndexOf(rowsOf(first), INPUT_ROW));
     expect(app.frames.every((frame) => frame.split(VERSION).length <= 2)).toBe(true);
     releaseAll();
+    app.unmount();
+  });
+
+  it('in fullscreen, with the daemon not yet answering, the first frame renders the centered Home screen directly without flashing the top version banner', async () => {
+    const { app, boot, releaseAll } = launch({}, { ...TALL, screen: 'fullscreen' }, { boot: true });
+    await boot.entered;
+    const first = app.frames.find((frame) => frame.trim() !== '') ?? '';
+    expect(first).toBe(app.frames[0]);
+    expect(first).toContain('What shall we build in project?');
+    expect(first).toContain(FIGURE);
+    expect(first).toContain(STARTING_TEXT);
+    expect(rowsOf(first).some((row) => INPUT_ROW.test(row))).toBe(true);
+    expect(first).not.toContain(VERSION);
+    expect(rowIndexOf(rowsOf(first), FIGURE)).toBeGreaterThanOrEqual(5);
+    releaseAll();
+    const ready = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('What shall we build'));
+    expect(ready).not.toContain(VERSION);
+    expect(app.frames.every((frame) => !frame.includes(VERSION))).toBe(true);
+    for (const frame of app.frames) {
+      if (frame.includes(FIGURE)) expect(rowIndexOf(rowsOf(frame), FIGURE)).toBeGreaterThanOrEqual(5);
+    }
     app.unmount();
   });
 
@@ -157,10 +175,11 @@ describe('the first frame written at launch holds the start screen together with
     app.unmount();
   });
 
-  it('switches to the Home screen in fullscreen once the session is ready', async () => {
+  it('keeps the centered Home screen in fullscreen once the session is ready without flashing the version banner', async () => {
     const { app } = launch({}, TALL);
     const ready = await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('What shall we build'));
     expect(ready).not.toContain(VERSION);
+    expect(app.frames.every((frame) => !frame.includes(VERSION))).toBe(true);
     app.unmount();
   });
 });
@@ -379,16 +398,29 @@ describe('what the approved change leaves as it is', () => {
     app.unmount();
   });
 
-  it('Enter while starting shows the start screen above the hint', async () => {
-    const { app, boot, releaseAll } = launch({}, TALL, { boot: true });
-    await boot.entered;
-    app.stdin.write('hello');
-    await untilFrame(app, 'hello');
-    app.stdin.write(KEYS.enter);
-    const frame = await untilFrame(app, STILL_STARTING_HINT);
-    expect(frame).toContain(VERSION);
-    releaseAll();
-    app.unmount();
+  it('Enter while starting keeps the centered Home heading in fullscreen and the start screen in scrollback above the hint', async () => {
+    const full = launch({}, TALL, { boot: true });
+    await full.boot.entered;
+    full.app.stdin.write('hello');
+    await untilFrame(full.app, 'hello');
+    full.app.stdin.write(KEYS.enter);
+    const fullFrame = await untilFrame(full.app, STILL_STARTING_HINT);
+    expect(fullFrame).toContain('What shall we build in project?');
+    expect(fullFrame).not.toContain(VERSION);
+    expect(rowIndexOf(rowsOf(fullFrame), 'What shall we build in project?')).toBeLessThan(rowIndexOf(rowsOf(fullFrame), STILL_STARTING_HINT));
+    full.releaseAll();
+    full.app.unmount();
+
+    const scrollback = launch({}, SCROLLBACK_TALL, { boot: true });
+    await scrollback.boot.entered;
+    scrollback.app.stdin.write('hello');
+    await untilFrame(scrollback.app, 'hello');
+    scrollback.app.stdin.write(KEYS.enter);
+    const scrollbackFrame = await untilFrame(scrollback.app, STILL_STARTING_HINT);
+    expect(scrollbackFrame).toContain(VERSION);
+    expect(rowIndexOf(rowsOf(scrollbackFrame), VERSION)).toBeLessThan(rowIndexOf(rowsOf(scrollbackFrame), STILL_STARTING_HINT));
+    scrollback.releaseAll();
+    scrollback.app.unmount();
   });
 
   it('/clear while unconnected keeps the start screen', async () => {

@@ -2909,7 +2909,7 @@ export function App(props: AppProps) {
   const transcriptWidth = fullscreen ? Math.max(1, columns - SCROLLBAR_COLUMNS) : columns;
   const toolViewWillShow = toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching);
   const emptyConversation = visible.count() === 0 || onlyEntry?.kind === 'banner';
-  const emptyHome = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
+  const emptyHome = fullscreen && !a11y.screenReader && (phase.kind === 'ready' || (phase.kind === 'starting' && props.reopen === undefined && props.adoption === undefined)) && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
   const homeShown = emptyHome && panel === undefined && !inspector.shown && !toolViewWillShow;
   const homeFolder = path.basename(backend.cwd);
   const homeNotices = onlyEntry?.kind === 'banner' ? onlyEntry.banner.notices : [];
@@ -2995,7 +2995,7 @@ export function App(props: AppProps) {
     a11y,
     bannerFigure: figureFits,
     filled,
-    hideEmptyBanner: fullscreen && !a11y.screenReader && (phase.kind === 'ready' || phase.kind === 'unconnected'),
+    hideEmptyBanner: fullscreen && !a11y.screenReader && (phase.kind === 'ready' || phase.kind === 'unconnected' || (phase.kind === 'starting' && panel === undefined && props.adoption === undefined)),
     timers,
     partlyHanded: () => shownFeed.partlyHanded(),
     reprintGeneration: historyGeneration,
