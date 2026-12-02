@@ -142,18 +142,24 @@ describe.skipIf(!HAS_POSIX_SHELL)('node scripts/run-lock.ts', () => {
     }
   });
 
-  it('TB23 refuses a heavy run beside a light one and a light run beside a heavy one', async () => {
+  it('TB23 starts a heavy run at once beside a light one and a light run at once beside a heavy one', async () => {
     const light = await holdLight();
-    const heavy = wrapper(['heavy', ...BUDGET, '--', ...quick(path.join(root, 'heavy-ran'))]);
-    expect(await heavy.exit).toBe(71);
-    expect(heavy.stderr()).toContain('light pid');
+    const heavyMarker = path.join(root, 'heavy-ran');
+    const heavy = wrapper(['heavy', ...BUDGET, '--', ...quick(heavyMarker)]);
+    expect(await heavy.exit).toBe(0);
+    expect(fs.existsSync(heavyMarker)).toBe(true);
+    expect(heavy.stderr()).not.toContain('light pid');
+    expect(eventLines()).not.toContain('L1 end');
     fs.writeFileSync(light.release, '');
     await light.run.exit;
 
     await holdHeavy();
-    const secondLight = wrapper(['light', ...BUDGET, '--', ...quick(path.join(root, 'light-ran'))]);
-    expect(await secondLight.exit).toBe(71);
-    expect(secondLight.stderr()).toContain('heavy pid');
+    const lightMarker = path.join(root, 'light-ran');
+    const secondLight = wrapper(['light', ...BUDGET, '--', ...quick(lightMarker)]);
+    expect(await secondLight.exit).toBe(0);
+    expect(fs.existsSync(lightMarker)).toBe(true);
+    expect(secondLight.stderr()).not.toContain('heavy pid');
+    expect(eventLines()).not.toContain('H1 end');
   });
 
   it('TB24 waits with --wait 60 and starts after the holder ends', async () => {
@@ -170,37 +176,22 @@ describe.skipIf(!HAS_POSIX_SHELL)('node scripts/run-lock.ts', () => {
     expect(lines.indexOf('H1 end')).toBeLessThan(lines.indexOf('H2 start'));
   });
 
-  it('starts the light runs that arrived before a heavy waiter together while it waits, and keeps a light run that arrived after it waiting until it ends', async () => {
+  it('starts light runs at once while a heavy run holds and another heavy waits, and starts the heavy waiter when the holder ends, beside running lights', async () => {
     const first = await holdHeavy('H1');
-    const waits = (run: Started): Promise<void> => until(() => run.stderr().includes(' run waits up to 60 s for '), run);
-    const lightA = releaseFileOf('LA');
-    const a = wrapper(['light', ...BUDGET, '--wait', '60', '--', ...holderCommand('LA', lightA)]);
-    await waits(a);
-    const lightB = releaseFileOf('LB');
-    const b = wrapper(['light', ...BUDGET, '--wait', '60', '--', ...holderCommand('LB', lightB)]);
-    await waits(b);
+    const a = await holdLight('LA');
     const heavyRelease = releaseFileOf('H2');
     const heavy = wrapper(['heavy', ...BUDGET, '--wait', '60', '--', ...holderCommand('H2', heavyRelease)]);
-    await waits(heavy);
-    const marker = path.join(root, 'late-light-ran');
-    const late = wrapper(['light', ...BUDGET, '--wait', '60', '--', ...quick(marker)]);
-    await waits(late);
+    await until(() => heavy.stderr().includes('run-lock: heavy run waits up to 60 s for heavy pid '), heavy);
+    const b = await holdLight('LB');
+    expect(eventLines()).not.toContain('H2 start');
 
     fs.writeFileSync(first.release, '');
-    await until(() => eventLines().includes('LA start') && eventLines().includes('LB start'), a);
-    expect(eventLines()).not.toContain('H2 start');
-    expect(fs.existsSync(marker)).toBe(false);
-
-    fs.writeFileSync(lightA, '');
-    fs.writeFileSync(lightB, '');
     await until(() => eventLines().includes('H2 start'), heavy);
-    expect(fs.existsSync(marker)).toBe(false);
-
-    fs.writeFileSync(heavyRelease, '');
-    expect(await late.exit).toBe(0);
-    expect(fs.existsSync(marker)).toBe(true);
     const lines = eventLines();
-    expect(lines.indexOf('LB end')).toBeLessThan(lines.indexOf('H2 start'));
+    expect(lines).not.toContain('LA end');
+    expect(lines).not.toContain('LB end');
+    expect(lines.indexOf('H1 end')).toBeLessThan(lines.indexOf('H2 start'));
+    for (const run of [a.run, b.run]) expect(run.stderr()).not.toContain('run waits');
   });
 
   it('TB25 gives up after --wait 1 with exit 72 when the holder stays', async () => {
@@ -228,8 +219,8 @@ describe.skipIf(!HAS_POSIX_SHELL)('node scripts/run-lock.ts', () => {
 
   it('waits up to the default limit when the caller names none, and runs once the holder releases', async () => {
     const first = await holdHeavy();
-    const unnamed = wrapper(['light', ...BUDGET, '--', ...quick(path.join(root, 'unnamed-ran'))], NO_WAIT_NAMED);
-    await until(() => unnamed.stderr().includes(`run-lock: light run waits up to ${RUN_LOCK_DEFAULT_WAIT_SECONDS} s for heavy pid ${first.run.child.pid} `), unnamed);
+    const unnamed = wrapper(['heavy', ...BUDGET, '--', ...quick(path.join(root, 'unnamed-ran'))], NO_WAIT_NAMED);
+    await until(() => unnamed.stderr().includes(`run-lock: heavy run waits up to ${RUN_LOCK_DEFAULT_WAIT_SECONDS} s for heavy pid ${first.run.child.pid} `), unnamed);
     expect(fs.existsSync(path.join(root, 'unnamed-ran'))).toBe(false);
     fs.writeFileSync(first.release, '');
 
