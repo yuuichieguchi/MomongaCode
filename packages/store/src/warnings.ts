@@ -23,8 +23,11 @@ export type ShowWarningsInput = {
 
 export type ShowWarningsResult = { kind: 'ok'; shown: string[]; lastSeq?: number } | LeaseLost;
 
+export type MarkWarningsInput = { sessionId: string; candidates: readonly string[] };
+
 export type WarningsStore = {
   stateOf(sessionId: string): string[];
+  mark(input: MarkWarningsInput): { shown: string[] };
   enterScreen(sessionId: string, screen: WarningScreen): void;
   show(input: ShowWarningsInput): ShowWarningsResult;
 };
@@ -93,6 +96,14 @@ export const createWarningsStore = (db: DatabaseSync, decodeContext: DecodeConte
     enterScreen: (sessionId, screen) =>
       writers.transaction(() => {
         writeState(sessionId, screen === 'new' ? [] : foldState(screen.carry));
+      }),
+
+    mark: ({ sessionId, candidates }) =>
+      writers.transaction(() => {
+        const state = foldState(sessionId);
+        const shown = [...new Set(candidates)].filter((message) => !state.includes(message));
+        if (shown.length > 0) writeState(sessionId, [...state, ...shown]);
+        return { shown };
       }),
 
     show: ({ stateSession, target, code, candidates, prune }) =>

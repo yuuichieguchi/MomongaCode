@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, DEFAULT_VERIFICATION_MANIFESTS, hookGroupApprovalDigestOf } from '@momonga/config';
+import { ConfigError, DEFAULT_VERIFICATION_MANIFESTS, hookGroupApprovalDigestOf, loadUserSettings } from '@momonga/config';
 import { sha256Hex } from '@momonga/foundation';
 import * as runtime from '@momonga/runtime';
 import type { Session } from '@momonga/store';
@@ -20,7 +20,7 @@ import {
   writeProjectSettings,
   writeUserSettings,
 } from './helpers.ts';
-import { NEVER_CANCELLED, testKernelLock } from '@momonga/testkit';
+import { NEVER_CANCELLED, modelSettings, testKernelLock } from '@momonga/testkit';
 
 const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> => {
   try {
@@ -371,5 +371,28 @@ describe('settings composition (fake timers, not used by the code under test)', 
 
     expect(error).toBeInstanceOf(TypeError);
     expect((error as Error).message).toContain('relative/home');
+  });
+});
+
+describe('the model reasoning notices of the settings composition', () => {
+  it('reports the notice of the anthropic model whose reasoning is undeclared, and none for the declared one', async () => {
+    const f = await makeRuntimeFixture();
+    const capabilities = { contextWindow: 8192, maxOutputTokens: 1024 };
+    writeUserSettings(
+      f.temp.home,
+      modelSettings({
+        models: [
+          { adapter: 'anthropic', provider: 'claude', id: 'undeclared', apiKeyEnv: DECLARED_CREDENTIAL, capabilities },
+          { adapter: 'anthropic', provider: 'claude', id: 'declared', apiKeyEnv: DECLARED_CREDENTIAL, capabilities: { ...capabilities, reasoning: { control: 'thinking', form: 'adaptive', efforts: ['low', 'medium', 'high'] } } },
+        ],
+      }),
+    );
+    const { settings: loaded } = await loadUserSettings({ env: { [DECLARED_CREDENTIAL]: 'value' }, home: f.temp.home, signal: signalNever() });
+    const resolved = [...loaded.models.models.values()];
+    const undeclared = resolved.find((model) => model.ownName === 'undeclared');
+    if (undeclared?.reasoningNotice === undefined) throw new Error('the config package gave the undeclared model no reasoning notice');
+    expect(resolved.find((model) => model.ownName === 'declared')?.reasoningNotice).toBeUndefined();
+
+    expect(await f.composition.settings.modelReasoningNotices(signalNever())).toEqual([undeclared.reasoningNotice]);
   });
 });

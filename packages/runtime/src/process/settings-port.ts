@@ -151,6 +151,7 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock }
       const written = takeUserSnapshot().settings.autoMode?.classifier;
       return written === INHERITED_CLASSIFIER ? undefined : written;
     },
+    modelReasoningNotices: async (signal) => [...(await userSnapshot(signal)).settings.models.models.values()].flatMap((model) => (model.reasoningNotice === undefined ? [] : [model.reasoningNotice])),
     appendRule: (session, { effect, rule }, signal) => appendPermissionRule({ lock, ports: systemFileLockPorts, home, projectDir: session.cwd, rule, effect, signal }),
     trusted: async (session, signal) => (await settledOrAborted(store.trust.decisionAsked(session.cwd, signal), signal)).decision === 'trusted',
     approvedProjectAgents: async (session, signal) => {

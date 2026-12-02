@@ -508,6 +508,7 @@ export type ServiceOverrides = {
   agents?: runtime.AgentCatalogPort;
   skillsTrusted?: () => boolean;
   mcp?: McpAdminPort;
+  fileFacts?: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly { message: string; asked: boolean }[]>;
   userInput?: runtime.UserInputPort;
   evidenceRun?: (project: string) => EvidenceRun;
   issues?: IssuePort;
@@ -652,6 +653,7 @@ export const serviceOptions = (
   issues: overrides.issues ?? unusedIssues,
   skillFiles: nodeFileSystem,
   mcp: overrides.mcp ?? unusedMcpAdmin,
+  fileFacts: overrides.fileFacts ?? (async () => []),
   userInput: overrides.userInput ?? unusedUserInput,
   defaults: { model: MODEL_ID, runTimeoutMs: DEFAULT_TIMEOUT_MS, limits: { ...DEFAULT_LIMITS } },
   notifier: base.notifier,

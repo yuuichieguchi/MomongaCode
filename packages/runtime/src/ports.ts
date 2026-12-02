@@ -78,6 +78,7 @@ export type SettingsPort = {
     tracePolicies: readonly VigilTraceCondition[];
   }>;
   autoModeClassifier(): string | undefined;
+  modelReasoningNotices(signal: AbortSignal): Promise<readonly string[]>;
   appendRule(session: Session, entry: AppendedRule, signal: AbortSignal): Promise<void>;
   trusted(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<boolean>;
   approvedProjectAgents(session: Pick<Session, 'cwd'>, signal: AbortSignal): Promise<Pick<ReadonlySet<string>, 'has'>>;

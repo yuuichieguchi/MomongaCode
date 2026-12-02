@@ -9,7 +9,7 @@ import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '
 import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
-import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
+import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
 import { mentionsOf } from '@momonga/context';
 import type { AttachedMentions } from '@momonga/context';
 import { SkillActivationError, UnknownSkillError, narrowingNotesOf } from '@momonga/skills';
@@ -18,6 +18,7 @@ import type { ContextCharge, ListedSession, Run, RuntimeStore, Session } from '@
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
 import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
 import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { FileFact } from '../file-facts.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
 import { registerInspectorRoutes } from './inspector-routes.ts';
@@ -169,6 +170,7 @@ export type RunAppDeps = {
   runTraceContent: ReportRouteDeps['runTraceContent'];
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   mcp: McpAdminPort;
+  fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
   markerOwners: MarkerOwners;
   ignorableMarkerDirectories: (signal: AbortSignal) => Promise<readonly string[]>;
   files: FileSystem;
@@ -441,8 +443,9 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     checkModeAllowed(permissionMode, bypassAllowed, settings.autoModeClassifier, views);
     const stripped = stripCredentialEnv(body.env, settings.credentialEnvNames, settings.credentials);
     const mcpServers = checkedMcpServers(body.mcpServers ?? {});
+    const carried = body.screen === undefined ? undefined : requireSession(body.screen.carry);
     refuseNewWork();
-    const session = store.createSession({ cwd, env: stripped.env, permissionMode, model, ...(body.effort === undefined ? {} : { effort: body.effort }), ...(body.outputStyle === undefined ? {} : { outputStyle: body.outputStyle }), bypassAllowed, ...(body.sandboxNetwork === undefined ? {} : { sandboxNetwork: body.sandboxNetwork }), additionalDirectories, mcpServers });
+    const session = store.createSession({ cwd, env: stripped.env, permissionMode, model, ...(body.effort === undefined ? {} : { effort: body.effort }), ...(body.outputStyle === undefined ? {} : { outputStyle: body.outputStyle }), bypassAllowed, ...(body.sandboxNetwork === undefined ? {} : { sandboxNetwork: body.sandboxNetwork }), additionalDirectories, mcpServers, ...(carried === undefined ? {} : { carryWarningsFrom: carried.id }) });
     const notice = body.terminalUi === false ? await undecidedFolderNotice(store.trust, cwd, context.req.raw.signal) : {};
     return json({ session: await sessionViewOf(session, context.req.raw.signal, settings), strippedEnvKeys: stripped.removed, ...notice }, 201, { location: `/v1/sessions/${session.id}` });
   };
@@ -487,7 +490,19 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     }
     const model = body.model === undefined ? undefined : requestedModelOf(body.model, (await gatewayListing(context.req.raw.signal)).views);
     const mcpServers = body.mcpServers === undefined ? undefined : checkedMcpServers(body.mcpServers);
+    const screen = body.screen === undefined || body.screen === 'new' ? body.screen : { carry: requireSession(body.screen.carry).id };
+    let nextName: string | null | undefined;
+    if (body.name !== undefined) {
+      if (body.name === null) nextName = null;
+      else {
+        const trimmed = body.name.trim();
+        if (trimmed === '') throw invalidRequest('session name must not be empty', 'name');
+        if (trimmed.length > SESSION_NAME_MAX_CHARS) throw invalidRequest(`session name must be at most ${SESSION_NAME_MAX_CHARS} characters`, 'name');
+        nextName = trimmed;
+      }
+    }
     let current = session;
+    if (screen !== undefined) store.warnings.enterScreen(session.id, screen);
     if (model !== undefined) {
       const switched = store.setModel(session.id, model);
       if (switched.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
@@ -513,16 +528,6 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       const result = store.setPermissionMode(session.id, body.permissionMode);
       if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
       current = result.session;
-    }
-    let nextName: string | null | undefined;
-    if (body.name !== undefined) {
-      if (body.name === null) nextName = null;
-      else {
-        const trimmed = body.name.trim();
-        if (trimmed === '') throw invalidRequest('session name must not be empty', 'name');
-        if (trimmed.length > SESSION_NAME_MAX_CHARS) throw invalidRequest(`session name must be at most ${SESSION_NAME_MAX_CHARS} characters`, 'name');
-        nextName = trimmed;
-      }
     }
     if (nextName !== undefined || body.inbound !== undefined) {
       const updated = store.setSessionMeta(session.id, {
@@ -599,6 +604,23 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       tracePolicies: [...securityConfig.tracePolicies],
       skills: filtered,
     };
+    return json(response);
+  };
+
+  const startWarnings: Handler = async (context) => {
+    const session = requireSession(context.req.param('id') ?? '');
+    requireRootSession(session);
+    const facts = await deps.fileFacts(session, context.req.raw.signal, clientIdOf(context, session));
+    const { shown } = store.warnings.mark({ sessionId: session.id, candidates: facts.map((fact) => fact.message) });
+    const response: StartWarningsResponse = { shown: shown.map((message) => ({ message, asked: facts.some((fact) => fact.message === message && fact.asked) })) };
+    return json(response);
+  };
+
+  const markWarningsShown: Handler = async (context) => {
+    const session = requireSession(context.req.param('id') ?? '');
+    requireRootSession(session);
+    const body = validateBody<MarkWarningsShownRequest>('MarkWarningsShownRequest', await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes));
+    const response: MarkWarningsShownResponse = store.warnings.mark({ sessionId: session.id, candidates: body.messages });
     return json(response);
   };
 
@@ -1089,6 +1111,8 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   route('/v1/sessions/:id/skills', { GET: listSkills });
   route('/v1/skills/inspect', { GET: inspectSkills });
   route('/v1/sessions/:id/agents', { GET: listAgents });
+  route('/v1/sessions/:id/warnings/start', { POST: startWarnings }, { person: ['POST'] });
+  route('/v1/sessions/:id/warnings/shown', { POST: markWarningsShown }, { person: ['POST'] });
   route('/v1/sessions/:id/jobs', { GET: listJobs });
   route('/v1/sessions/:id/events', { GET: sessionEvents });
   route('/v1/sessions/:id/inbox', { GET: listInbox, POST: addInbox });

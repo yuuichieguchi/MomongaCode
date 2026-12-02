@@ -2341,6 +2341,8 @@
         "      packages/runtime/src/process/skills-port.ts (trusted)",
         "      packages/runtime/src/process/user-input.ts (tools, trusted)",
         "      packages/runtime/src/process/issue-source.ts (userSnapshot)",
+        "      the start warnings packages/runtime/src/process/session-file-facts.ts (userSnapshot, envFor, loadSessionSettings),",
+        "      read through the path of the tool set so that the start shows the texts a Run shows",
         "      They are two actors here: Claim (a queued Run becomes running)",
         "      and Step (a running Run reads); the others read through the",
         "      same path as Step",

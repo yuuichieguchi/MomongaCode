@@ -32,6 +32,7 @@ export type FakeSettings = SettingsPort & {
   context: (session: Session) => Promise<ResolvedContextSettings>;
   toolsValue: ResolvedToolsSettings;
   classifierModel: string | undefined;
+  reasoningNoticesValue: string[];
 };
 
 export const createFakeSettings = (layout: { home: string; project: string }): FakeSettings => {
@@ -50,6 +51,7 @@ export const createFakeSettings = (layout: { home: string; project: string }): F
     contextValue: defaultContextSettings(),
     toolsValue: defaultToolsSettings(),
     classifierModel: undefined,
+    reasoningNoticesValue: [],
     hooks: async () => settings.hooksValue,
     verification: async () => settings.verificationValue,
     memory: async () => settings.memoryValue,
@@ -57,6 +59,7 @@ export const createFakeSettings = (layout: { home: string; project: string }): F
     tools: async () => settings.toolsValue,
     sandboxNetwork: async (session) => session.sandboxNetwork ?? DEFAULT_SANDBOX_NETWORK,
     autoModeClassifier: () => settings.classifierModel,
+    modelReasoningNotices: async () => settings.reasoningNoticesValue,
     rules: async (session) => {
       settings.ruleReads += 1;
       await settings.rulesHook?.(settings.ruleReads);
