@@ -44,6 +44,16 @@ describe('row allocation of the input card', () => {
     expect(allocate(7, { ...withChips, lines: 2 })).toMatchObject({ chips: 1, lines: 0, viewport: 1 });
   });
 
+  it('gives waiting a second gap row only when both waiting and chips are shown, dropping the gap before menu, lines, waiting, and chips', () => {
+    expect(allocate(24, { ...withChips, waiting: 2 })).toEqual(rowsOf({ ...CARD, viewport: 16, waiting: 2, chips: 1 }));
+    expect(allocate(24, { ...none, waiting: 2 })).toEqual(rowsOf({ ...CARD, viewport: 18, waiting: 1 }));
+    expect(allocate(24, { ...withChips, waiting: 2, panel: 5 }).waiting).toBe(1);
+    expect(allocate(11, { ...withChips, waiting: 2 })).toMatchObject({ chips: 1, waiting: 1, viewport: 4 });
+    expect(allocate(12, { ...withChips, waiting: 2 })).toMatchObject({ chips: 1, waiting: 2, viewport: 4 });
+    expect(allocate(12, { ...withChips, waiting: 2, menu: 1 })).toMatchObject({ chips: 1, waiting: 1, menu: 1, viewport: 4 });
+    expect(allocate(12, { ...withChips, waiting: 2, lines: 1 })).toMatchObject({ chips: 1, waiting: 1, lines: 1, viewport: 4 });
+  });
+
   it('sums to the height and keeps the chips row within its request, for any height and requests', () => {
     const random = seeded(41);
     for (let round = 0; round < 2000; round += 1) {

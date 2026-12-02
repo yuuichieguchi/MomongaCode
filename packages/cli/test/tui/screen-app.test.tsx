@@ -104,6 +104,29 @@ describe('the layout of the full screen', () => {
     app.unmount();
   });
 
+  it('adds one blank row between the waiting row and the chips row when tall enough, and drops only the blank row when resized down', async () => {
+    const clock = manualClock(5000);
+    const { app, backend, terminal } = await start({}, { now: clock.now, timers: clock.timers }, { columns: 60, rows: 18 });
+    await untilFrame(app, '◇ manual');
+    await runStarted(backend, app, 'go');
+    const tall = linesOf(await untilFrame(app, 'esc to cancel'));
+    const waitingIdx = tall.findIndex((line) => line.startsWith('⠋ waiting for the model'));
+    expect(waitingIdx).toBeGreaterThanOrEqual(0);
+    expect(tall[waitingIdx + 1]?.trim()).toBe('');
+    expect(tall[waitingIdx + 2]).toMatch(/^ ▭ project/);
+
+    terminal.resize(60, 12);
+    const tight = linesOf(
+      await untilFrame(app, (shown) => {
+        const rows = linesOf(shown);
+        const idx = rows.findIndex((line) => line.includes('waiting for the model'));
+        return rows.length === 12 && idx >= 0 && /^ ▭ project/.test(rows[idx + 1] ?? '');
+      }),
+    );
+    expect(tight.length).toBe(12);
+    app.unmount();
+  });
+
   it('shows a prompt panel in the place of the input box and gives it the rows it needs', async () => {
     const { app, backend } = await start({}, {}, { columns: 80, rows: 16 });
     await untilFrame(app, '◇ manual');

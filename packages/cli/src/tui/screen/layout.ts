@@ -11,6 +11,7 @@ export type RowAllocation = Readonly<Record<Region, number>>;
 const FOOTER_ROWS = 1;
 export const VIEWPORT_ROWS = 1;
 const PANEL_KEEPS_ROWS = 4;
+const WAITING_GAP_KEEPS_VIEWPORT = 4;
 const INPUT_TEXT_ROWS_RESERVED = 1;
 export const CARD_EDGE_ROWS = INPUT_BOX_FRAME_ROWS / 2;
 export const INPUT_CARD_ROWS = INPUT_BOX_FRAME_ROWS + INPUT_TEXT_ROWS_RESERVED + INPUT_CARD_INFO_ROWS;
@@ -44,9 +45,11 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const invitation = carded ? take(requests.invitation) : 0;
   const header = take(requests.header);
   const chips = carded ? take(requests.chips) : 0;
-  const waiting = take(requests.waiting);
+  const waitingBase = take(Math.min(requests.waiting, 1));
   const menu = carded ? take(Math.min(requests.menu, menuRowsCap(height))) : 0;
   const lines = take(requests.lines);
+  const waitingGap = waitingBase > 0 && chips > 0 && left >= WAITING_GAP_KEEPS_VIEWPORT ? take(Math.max(0, requests.waiting - 1)) : 0;
+  const waiting = waitingBase + waitingGap;
   return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, chips, top: edge, menu, lines, input: reservedInput + inputExtra, spacer, info, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 

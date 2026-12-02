@@ -49,6 +49,22 @@ describe('the waiting row in the screen (6.1)', () => {
     app.unmount();
   });
 
+  it('keeps one blank row between waiting for the model and the chips row while busy and leaves no extra blank row when idle', async () => {
+    const { app, backend } = await working({ columns: 80, rows: 20 });
+    const busyLines = linesOf(app.lastFrame());
+    const waitingIdx = busyLines.findIndex((line) => line.startsWith('⠋ waiting for the model'));
+    expect(waitingIdx).toBeGreaterThanOrEqual(0);
+    expect(busyLines[waitingIdx + 1]?.trim()).toBe('');
+    expect(busyLines[waitingIdx + 2]).toMatch(/^ ▭ /);
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView());
+    const idleLines = linesOf(await untilFrame(app, (shown) => !shown.includes('to cancel')));
+    const chipIdx = idleLines.findIndex((line) => /^ ▭ /.test(line));
+    expect(chipIdx).toBeGreaterThanOrEqual(0);
+    expect(idleLines[chipIdx + 1]).toMatch(/^╭─+╮$/);
+    app.unmount();
+  });
+
   it('is hidden while an approval is open and names the reconnect as a phase', async () => {
     const { app, backend, clock } = await working({ columns: 80, rows: 20 });
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: { command: 'ls' } }));
@@ -152,7 +168,9 @@ describe('the measuring row ends with its cause (6.2)', () => {
     const { app, backend } = await start({ toolCalling }, { now: clock.now, timers: clock.timers }, { columns: 90, rows: 14 });
     const measuring = linesOf(await untilFrame(app, 'measuring toolCalling'));
     await pollUntil(() => clock.pending() === 2, { description: 'measuring and spinner timers are scheduled', boundMs: FRAME_BOUND_MS });
-    expect(measuring[6]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
+    expect(measuring[5]).toMatch(/^⠋ measuring toolCalling of this model, starting 0s · to skip it, declare toolCalling/);
+    expect(measuring[6]?.trim()).toBe('');
+    expect(measuring[7]).toMatch(/^ ▭ /);
     expect(measuring.join('\n')).not.toContain('target primary is being measured');
     clock.advance(5000);
     await untilFrame(app, 'starting 5s');
