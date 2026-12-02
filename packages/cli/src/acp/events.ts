@@ -304,6 +304,7 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
       return phase === 'live' ? [{ kind: 'model', model: event.model }] : [];
     case 'inbox.changed':
     case 'memory.judged':
+    case 'warnings.state':
     case 'peer.message.held':
     case 'peer.message.resolved':
     case 'session.updated':

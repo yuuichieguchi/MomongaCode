@@ -522,6 +522,7 @@ export { assistantTextOf, jsonReplyOf } from './assistant-text.ts';
 export { SUGGESTION_INSTRUCTION, suggestionLineOf } from './suggestion.ts';
 export { jsonReplyPathFor } from './json-reply-path.ts';
 export { BUDGET_CAUSES, BUDGET_DIMENSIONS, BUDGET_EXCEEDED_CODE, QUOTE_ROUTE, fitsCostCeiling, tokenPriceOfQuote, worstCaseUnits, HELD_OUTCOMES, MAX_COST_USD, NANO_PER_USD, PRICE_UNITS_PER_NANO, admitRequest, composeBudget, nanoOfAmount, nanoOfCost, isLegacyPrecisionCost, unitsOfCost, nanoOfDecimal, nanoOfUnits, usdOfNano } from './budget.ts';
+export { FILE_WARNING_CODE, MODEL_REASONING_UNDECLARED_CODE } from './warnings.ts';
 export type { Admission, AdmissionAsk, CallFootprint, BudgetCause, BudgetDimension, BudgetExhausted, ComposedBudget, HeldCallView, HeldOutcome, ModelQuote, RequestBudget, RunUsage, TokenPrice, TreeSpend } from './budget.ts';
 export { ANATOMY_FLAT_LAYERS, ANATOMY_HISTORY_LAYERS, CACHE_READS_NOT_REPORTED, LEGACY_PRECISION_TEXT, PRICE_NOT_RECORDED, UNPRICED_CODES, UNPRICED_CODE_TEXT, anatomyLayerEntries, recordedCostOf } from './token-anatomy.ts';
 export type {

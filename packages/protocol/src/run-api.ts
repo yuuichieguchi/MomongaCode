@@ -847,6 +847,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   'inbox.changed': { properties: { pending: { type: 'array', items: inboxChangeRow, maxItems: INBOX_MAX_PENDING } }, required: ['pending'] },
   user_shell: { properties: { command: string, exitCode: nullable(integer), output: string, include: boolean }, required: ['command', 'exitCode', 'output', 'include'] },
   'memory.judged': { properties: { memoryId: string }, required: ['memoryId'] },
+  'warnings.state': { properties: { messages: { type: 'array', items: string } }, required: ['messages'] },
   'peer.message.held': {
     properties: { messageId: string, fromSessionId: string, fromName: nullable(string), fromCwd: string, preview: string, reason: string },
     required: ['messageId', 'fromSessionId', 'fromName', 'fromCwd', 'preview', 'reason'],
@@ -985,6 +986,7 @@ const SESSION_EVENT_FORMS: { [Type in SessionEventPayload['type']]: SessionEvent
   'peer.message.resolved': 'session',
   'session.updated': 'session',
   'hook.completed': 'run-or-session',
+  'warnings.state': 'session',
   notice: 'run-or-session',
 };
 
