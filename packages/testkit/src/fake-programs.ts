@@ -8,6 +8,7 @@ import { MINIMAL_CHILD_PATH, SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS
 import { FAKE_CALL_MODES, FAKE_READINESS_VALUES, READY_CONTROL } from './fake-secrets.ts';
 import type { FakeControl } from './fake-secrets.ts';
 import { openerRecordIn } from './opener-record.ts';
+import { PLAN_PROFILE_COMMANDS } from './plan-profile-commands.ts';
 import { fakeSecretProgramsBin } from './secret-store-env-check.ts';
 
 export { TEST_OPENER_RECORD_ENV, readOpenerRecord } from './opener-record.ts';
@@ -17,11 +18,15 @@ export { TEST_SECRET_PROGRAMS_ENV, fakeSecretProgramsBin } from './secret-store-
 const SOURCE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_SECRET_PROGRAM_MAIN = path.join(SOURCE_DIRECTORY, 'fake-secret-program-main.ts');
 const FAKE_OPENER_MAIN = path.join(SOURCE_DIRECTORY, 'fake-opener-main.ts');
+const PLAN_COMMAND_STAND_IN_MAIN = path.join(SOURCE_DIRECTORY, 'plan-command-stand-in-main.ts');
 const BROWSER_STAND_IN = 'browser';
 
-const STAND_INS: ReadonlyArray<{ program: string; main: string }> = [
-  ...SECRET_STORE_SEARCHED_PROGRAMS.map((program) => ({ program, main: FAKE_SECRET_PROGRAM_MAIN })),
-  ...[...URL_OPENER_PROGRAMS, BROWSER_STAND_IN].map((program) => ({ program, main: FAKE_OPENER_MAIN })),
+type StandIn = { program: string; main: string; passes: 'items' | 'invoked path' };
+
+const STAND_INS: readonly StandIn[] = [
+  ...SECRET_STORE_SEARCHED_PROGRAMS.map((program): StandIn => ({ program, main: FAKE_SECRET_PROGRAM_MAIN, passes: 'items' })),
+  ...[...URL_OPENER_PROGRAMS, BROWSER_STAND_IN].map((program): StandIn => ({ program, main: FAKE_OPENER_MAIN, passes: 'items' })),
+  ...PLAN_PROFILE_COMMANDS.map((program): StandIn => ({ program, main: PLAN_COMMAND_STAND_IN_MAIN, passes: 'invoked path' })),
 ];
 
 export const shellQuoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
@@ -33,13 +38,19 @@ const launcherTextOf = (platform: NodeJS.Platform, main: string, items: string, 
     ? `@"${process.execPath}" "${main}" "${items}" ${program} %*\r\n`
     : `#!/bin/sh\nexec ${shellQuoted(process.execPath)} ${shellQuoted(main)} ${shellQuoted(items)} ${program} "$@"\n`;
 
+const invokedPathLauncherTextOf = (platform: NodeJS.Platform, main: string, program: string): string =>
+  platform === 'win32'
+    ? `@"${process.execPath}" "${main}" ${program} "%~f0" %*\r\n`
+    : `#!/bin/sh\nexec ${shellQuoted(process.execPath)} ${shellQuoted(main)} ${program} "$0" "$@"\n`;
+
 export const installFakePrograms = (root: string, platform: NodeJS.Platform = process.platform): string => {
   const bin = path.join(root, 'bin');
   const items = path.join(root, 'items');
   fs.mkdirSync(bin, { recursive: true, mode: 0o700 });
   fs.mkdirSync(items, { recursive: true, mode: 0o700 });
-  for (const { program, main } of STAND_INS) {
-    fs.writeFileSync(path.join(bin, launcherNameOf(platform, program)), launcherTextOf(platform, main, items, program), { mode: 0o755 });
+  for (const { program, main, passes } of STAND_INS) {
+    const text = passes === 'items' ? launcherTextOf(platform, main, items, program) : invokedPathLauncherTextOf(platform, main, program);
+    fs.writeFileSync(path.join(bin, launcherNameOf(platform, program)), text, { mode: 0o755 });
   }
   return bin;
 };

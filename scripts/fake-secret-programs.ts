@@ -1,7 +1,7 @@
 import { createFakePrograms, posixEnvLine, removeFakePrograms } from '../packages/testkit/src/fake-programs.ts';
 
 const USAGE =
-  'usage: node scripts/fake-secret-programs.ts install | node scripts/fake-secret-programs.ts remove <directory> <token>; install puts the fake secret store programs and the stand-ins for the programs that open a URL in a fresh directory and prints the directory, one line for a POSIX shell that sets PATH and BROWSER, and the token that remove requires';
+  'usage: node scripts/fake-secret-programs.ts install | node scripts/fake-secret-programs.ts remove <directory> <token>; install puts the fake secret store programs, the stand-ins for the programs that open a URL and the stand-ins for the plan-profile commands, which refuse to run, in a fresh directory and prints the directory, one line for a POSIX shell that sets PATH and BROWSER, and the token that remove requires';
 
 type Output = { out(text: string): void; err(text: string): void };
 

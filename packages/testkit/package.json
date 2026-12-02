@@ -6,12 +6,14 @@
   "exports": {
     ".": "./src/index.ts",
     "./child-process": "./src/child-process.ts",
+    "./fake-acp-agent": "./src/fake-acp-agent.ts",
     "./file-system-fault": "./src/file-system-fault.ts",
     "./first-generation": "./src/first-generation.ts",
     "./terminal-screen": "./src/terminal-screen.ts",
     "./test-support": "./src/test-support.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.2.0",
     "@hono/node-server": "2.1.6",
     "@modelcontextprotocol/server": "2.4.0",
     "@momonga/foundation": "*",

@@ -329,6 +329,8 @@ export {
   testHostPath,
 } from './fake-programs.ts';
 export { assertFakeSecretStoreEnv } from './secret-store-env-check.ts';
+export { PLAN_PROFILE_COMMANDS } from './plan-profile-commands.ts';
+export type { PlanProfileCommand } from './plan-profile-commands.ts';
 export { productTestEnv, standInEnv } from './product-spawn.ts';
 export { SCRIPTED_MODEL, SCRIPTED_MODEL_ID, SCRIPTED_PROVIDER, modelSettings } from './model-settings.ts';
 export type { ModelSettings, ModelSettingsConnection, ModelSettingsSpec, ModelSpec } from './model-settings.ts';

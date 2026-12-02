@@ -7,6 +7,8 @@ import { nodeFileSystemSync } from '../../packages/foundation/src/node-file-syst
 import { SECRET_STORE_SEARCHED_PROGRAMS, credentialReadScript, credentialWriteScript } from '@momonga/foundation/secret-store';
 import { MOMONGA_LAUNCHES } from '../../packages/cli/src/daemon/launcher.ts';
 import { URL_OPENER_PROGRAMS } from '../../packages/foundation/src/open-browser.ts';
+import { EXTERNAL_CLI_PATH_ENV } from '../../packages/foundation/src/process-contract.ts';
+import { PLAN_PROFILE_COMMANDS, isPlanProfileCommandName } from '../../packages/testkit/src/plan-profile-commands.ts';
 import { chosenSecretProgramOutsideFakes, givenSecretProgramOutsideFakes, isInsideFakeSecretPrograms, realFileOf } from '../../packages/testkit/src/secret-store-env-check.ts';
 
 const LAUNCHERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const;
@@ -140,6 +142,15 @@ const startedFileOf = (file: string): string => {
   }
 };
 
+const existingFileOf = (file: string): string | undefined => {
+  try {
+    return realFileOf(file);
+  } catch (error) {
+    if (NOT_A_FILE_NAME.has(String((error as NodeJS.ErrnoException).code))) return undefined;
+    throw error;
+  }
+};
+
 const realFileStartedBy = (command: string | undefined, env: ProcessEnv, cwd: unknown): string | undefined => {
   if (command === undefined || command === '') return undefined;
   const found = resolvedCommand(command, env, cwd);
@@ -186,6 +197,37 @@ const realSecretProgramAmong = ({ command, later }: LaunchWords, env: ProcessEnv
   return undefined;
 };
 
+const realPlanCommand = (command: string, env: ProcessEnv, cwd: unknown): string | undefined => {
+  if (command === '') return undefined;
+  const found = resolvedCommand(command, env, cwd);
+  if (found === undefined) return undefined;
+  const real = existingFileOf(found);
+  if (real === undefined) return undefined;
+  const named = isPlanProfileCommandName(path.basename(found)) || isPlanProfileCommandName(path.basename(real));
+  return named && !isInsideFakeSecretPrograms(real) ? real : undefined;
+};
+
+const realPlanCommandAmong = ({ command, later }: LaunchWords, env: ProcessEnv, cwd: unknown): string | undefined => {
+  const started = command === undefined ? undefined : realPlanCommand(command, env, cwd);
+  if (started !== undefined) return started;
+  for (const word of new Set(later)) {
+    const program = isPathLike(word) || isPlanProfileCommandName(word) ? realPlanCommand(word, env, cwd) : undefined;
+    if (program !== undefined) return program;
+  }
+  return undefined;
+};
+
+const planCommandPathOutsideFakes = (env: ProcessEnv): string | undefined => {
+  const given = env[EXTERNAL_CLI_PATH_ENV];
+  if (given === undefined) return undefined;
+  for (const name of PLAN_PROFILE_COMMANDS) {
+    const found = findProgramOnPathSync(name, { ...env, PATH: given }, nodeFileSystemSync);
+    const real = found === undefined ? undefined : startedFileOf(found);
+    if (real !== undefined && !isInsideFakeSecretPrograms(real)) return `${EXTERNAL_CLI_PATH_ENV}=${given}, in which ${name} is ${real}`;
+  }
+  return undefined;
+};
+
 const CREDENTIAL_MANAGER_CALLS: readonly string[] = [credentialReadScript(''), credentialWriteScript('', '')].flatMap((script) => script.split('\n').filter((line) => line.includes('DllImport')));
 
 const carriesCredentialManagerScript = (text: string): boolean => CREDENTIAL_MANAGER_CALLS.some((call) => text.includes(call));
@@ -219,6 +261,10 @@ export const launchRefusal = (name: LauncherName, args: readonly unknown[]): str
     const chosen = chosenSecretProgramOutsideFakes(env);
     if (chosen !== undefined) return `refused to launch ${command}: (iii) it is the product launch of a MomongaCode binary with ${selfLaunch}, which would choose the secret store ${chosen} from its PATH, outside the fake directory`;
   }
+  const planCommand = realPlanCommandAmong(words, env, options.cwd);
+  if (planCommand !== undefined) return `refused to launch ${command}: (viii) it is the real plan-profile command ${planCommand}, outside the fake directory`;
+  const planPath = planCommandPathOutsideFakes(env);
+  if (planPath !== undefined) return `refused to launch ${command}: (ix) its environment gives ${planPath}, outside the fake directory`;
   const opener = realUrlOpener(words.command, env, options.cwd);
   if (opener !== undefined) return `refused to launch ${command}: (v) it is the real program that opens a URL ${opener}, outside the fake directory`;
   const browser = browserOutsideFakes(env, options.cwd);

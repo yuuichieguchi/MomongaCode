@@ -3,8 +3,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import { MINIMAL_CHILD_PATH, SECRET_PROGRAM_ENV, credentialReadScript, credentialWriteScript, minimalChildEnv, nodeBoundedCommandRunner } from '@momonga/foundation';
-import { createTempDir, fakeSecretProgramsBin, productTestEnv, spawnTracked, testHostPath, SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
+import { EXTERNAL_CLI_PATH_ENV, MINIMAL_CHILD_PATH, SECRET_PROGRAM_ENV, credentialReadScript, credentialWriteScript, minimalChildEnv, nodeBoundedCommandRunner } from '@momonga/foundation';
+import { PLAN_PROFILE_COMMANDS, createTempDir, fakeSecretProgramsBin, productTestEnv, spawnTracked, testHostPath, SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
+import { installFakeAcpAgent } from '@momonga/testkit/fake-acp-agent';
 import childProcessDefault, * as childProcessNamespace from '@momonga/testkit/child-process';
 import { exec, execFile, execFileSync, execSync, fork, spawn, spawnSync } from '@momonga/testkit/child-process';
 import { INTERNAL_COMMANDS, MOMONGA_LAUNCHES } from '../packages/cli/src/daemon/launcher.ts';
@@ -223,6 +224,84 @@ describe('the worker guard refuses a given MOMONGA_SECRET_PROGRAM outside the fa
   });
 });
 
+type PlanDecoy = { dir: string; bin: string; program: string; marker: string };
+
+const planDecoy = (name: string): PlanDecoy => {
+  const dir = tempDir();
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const marker = path.join(dir, 'ran');
+  const program = path.join(bin, name);
+  fs.writeFileSync(program, `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+  return { dir, bin, program, marker };
+};
+
+const expectPlanRefusedBeforeLaunch = async (name: string, pattern: RegExp, launch: (decoy: PlanDecoy) => unknown): Promise<void> => {
+  const decoy = planDecoy(name);
+  try {
+    let refusal: unknown;
+    try {
+      await launch(decoy);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(String(refusal)).toMatch(pattern);
+    expect(fs.existsSync(decoy.marker)).toBe(false);
+  } finally {
+    fs.rmSync(decoy.dir, { recursive: true, force: true });
+  }
+};
+
+const REAL_PLAN_COMMAND = (name: string): RegExp => new RegExp(`\\(viii\\) it is the real plan-profile command .*/${name}, outside the fake directory`);
+
+describe('the worker guard refuses a launch of a real plan-profile command (viii)', () => {
+  it.each(PLAN_PROFILE_COMMANDS.flatMap((name) => [
+    [name, 'by path', (d: PlanDecoy) => nodeChildProcess.spawnSync(d.program, ['acp'])],
+    [name, 'by name through PATH', (d: PlanDecoy) => nodeChildProcess.spawnSync(name, ['acp'], { env: { PATH: d.bin } })],
+    [name, 'behind sh -c', (d: PlanDecoy) => nodeChildProcess.spawnSync('/bin/sh', ['-c', `${d.program} -p hi`])],
+    [name, 'as execFile', (d: PlanDecoy) => execFile(d.program, ['acp'])],
+  ] as const))('refuses %s %s before exec', async (name, _route, launch) => {
+    await expectPlanRefusedBeforeLaunch(name, REAL_PLAN_COMMAND(name), launch);
+  });
+
+  it('lets the stand-in run, and a fake agent installed for the command, which links into the fake directory', (context) => {
+    for (const name of PLAN_PROFILE_COMMANDS) expect(launchRefusal('spawnSync', [name, ['acp'], {}])).toBeUndefined();
+    const installed = installFakeAcpAgent(context, 'agy', []);
+    expect(launchRefusal('spawn', [path.join(installed.bin, 'agy'), ['acp'], {}])).toBeUndefined();
+    expect(launchRefusal('spawn', ['agy', ['acp'], { env: { PATH: installed.bin } }])).toBeUndefined();
+  });
+
+  it('does not refuse a plan-profile command that no PATH entry holds or a path that names no file: that is the missing program a test sees as missing', () => {
+    const dir = tempDir();
+    try {
+      expect(launchRefusal('spawn', ['agy', ['acp'], { env: { PATH: dir } }])).toBeUndefined();
+      expect(launchRefusal('spawn', [path.join(dir, 'agy'), ['acp'], {}])).toBeUndefined();
+      expect(launchRefusal('spawn', ['/bin/echo', ['anthropic/claude', path.join(dir, 'claude')], {}])).toBeUndefined();
+      expect(nodeChildProcess.spawnSync('agy', ['acp'], { env: { PATH: dir } }).error).toMatchObject({ code: 'ENOENT' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the worker guard refuses an environment whose MOMONGA_EXTERNAL_CLI_PATH finds a real plan-profile command (ix)', () => {
+  it.each(PLAN_PROFILE_COMMANDS)('refuses before exec a launch whose MOMONGA_EXTERNAL_CLI_PATH holds a real %s', async (name) => {
+    await expectPlanRefusedBeforeLaunch(name, new RegExp(`\\(ix\\) its environment gives MOMONGA_EXTERNAL_CLI_PATH=.*, in which ${name} is .*/${name}, outside the fake directory`), (d) =>
+      nodeChildProcess.spawnSync(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(d.marker)}, '')`], { env: { [EXTERNAL_CLI_PATH_ENV]: d.bin } }),
+    );
+  });
+
+  it('allows a MOMONGA_EXTERNAL_CLI_PATH that finds the stand-ins, a fake agent, or no plan-profile command', (context) => {
+    const installed = installFakeAcpAgent(context, 'agy', []);
+    const empty = tempDir();
+    try {
+      for (const given of [fakeSecretProgramsBin(), installed.bin, empty, MINIMAL_CHILD_PATH]) expect(launchRefusal('spawn', [process.execPath, [], { env: { [EXTERNAL_CLI_PATH_ENV]: given } }])).toBeUndefined();
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
+  });
+});
+
 const LAUNCHES = Object.entries(MOMONGA_LAUNCHES) as ReadonlyArray<readonly [string, MomongaLaunch]>;
 const STORE_CHOOSING = LAUNCHES.filter(([, launch]) => launch.choosesSecretStoreFromPath);
 const GIVEN_OR_NO_STORE = LAUNCHES.filter(([, launch]) => !launch.choosesSecretStoreFromPath);
@@ -386,6 +465,7 @@ describe('the modules every worker loads before its test file', () => {
       'packages/foundation/src/system-timing.ts',
       'packages/foundation/src/timing.ts',
       'packages/foundation/src/wait-until.ts',
+      'packages/testkit/src/plan-profile-commands.ts',
       'packages/testkit/src/secret-store-env-check.ts',
       'test/support/child-process-guard.ts',
     ]);

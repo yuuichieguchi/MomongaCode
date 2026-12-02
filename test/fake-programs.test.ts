@@ -4,7 +4,10 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MINIMAL_CHILD_PATH, SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS, createBrowserOpener, findProgramOnPath, nodeFileSystem, openCommandFor, urlOpenerFileFor } from '@momonga/foundation';
+import { PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfile } from '@momonga/config';
 import {
+  PLAN_PROFILE_COMMANDS,
   REAL_PROCESS_TEST_TIMEOUT_MS,
   TEST_OPENER_RECORD_ENV,
   createFakePrograms,
@@ -65,7 +68,7 @@ describe('the stand-ins for the programs that open a URL', () => {
     expect(URL_OPENER_PROGRAMS).toEqual(['xdg-open', 'open', 'rundll32']);
     for (const program of [...URL_OPENER_PROGRAMS, ...SECRET_STORE_SEARCHED_PROGRAMS]) expect(await findProgramOnPath(program, process.env, nodeFileSystem)).toBe(path.join(bin, program));
     expect(process.env['BROWSER']).toBe(fakeBrowserOf(bin));
-    expect(fs.readdirSync(bin).sort()).toEqual([...STAND_INS, ...SECRET_STORE_SEARCHED_PROGRAMS].sort());
+    expect(fs.readdirSync(bin).sort()).toEqual([...STAND_INS, ...SECRET_STORE_SEARCHED_PROGRAMS, ...PLAN_PROFILE_COMMANDS].sort());
   });
 
   it('what the product chooses in the worker, with and without BROWSER, is a stand-in', async () => {
@@ -305,5 +308,14 @@ describe('the worker guard refuses a child that could reach a real program that 
     }
     expect(readOpenerRecord(record)).toEqual([{ program: 'browser', args: [URL_TO_OPEN.toString()] }]);
     expect(failures).toEqual([]);
+  });
+});
+
+describe('the plan-profile commands the stand-ins cover', () => {
+  it('include the command of every shipped plan profile, so a test can never start the real one', () => {
+    const profiles: readonly PlanProfile[] = Object.values(PLAN_PROFILES);
+    const shipped = profiles.flatMap((profile) => [profile.externalCli?.command, profile.acpAgent?.command].filter((command): command is string => command !== undefined));
+    expect(shipped.length).toBeGreaterThan(0);
+    expect(shipped.filter((command) => !(PLAN_PROFILE_COMMANDS as readonly string[]).includes(command))).toEqual([]);
   });
 });
