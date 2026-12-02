@@ -140,7 +140,7 @@ export type PromptPointerHost = {
   menuOpen: boolean;
   panelPress(row: number, col: number): void;
   panelWheel(rows: number): void;
-  menuPress(row: number): void;
+  menuPress(row: number, col: number): void;
   menuWheel(rows: number): void;
 };
 
@@ -153,7 +153,7 @@ export const usePromptPointer = (host: PromptPointerHost): void => {
     if (!panel && !(hit.region === 'menu' && host.menuOpen)) return false;
     if (event.kind === 'press' && event.button === 'left') {
       if (panel) host.panelPress(hit.row, event.col);
-      else host.menuPress(hit.row);
+      else host.menuPress(hit.row, event.col);
     } else if (event.button === 'wheel-up') (panel ? host.panelWheel : host.menuWheel)(-WHEEL_ROWS);
     else if (event.button === 'wheel-down') (panel ? host.panelWheel : host.menuWheel)(WHEEL_ROWS);
     return true;
