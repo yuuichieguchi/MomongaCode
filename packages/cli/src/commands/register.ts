@@ -539,6 +539,7 @@ const registerContext: CommandGroup = (program, deps) => {
           seed: options.seed ?? DEFAULT_DATASET_SEED,
           ...(options.outcome === undefined ? {} : { outcome: options.outcome }),
           ...(options.yes === true ? { yes: true } : {}),
+          ...(deps.markWarningsShown === undefined ? {} : { markWarningsShown: deps.markWarningsShown }),
           interrupt: deps.interrupt,
         }),
       );

@@ -387,7 +387,6 @@ export const fakeRuntime = (): FakeRuntime => {
     jobs: unexpected('jobs'),
     childRuns: unexpected('childRuns'),
     mcpServers: unexpected('mcpServers'),
-    mcpWarnings: unexpected('mcpWarnings'),
     startWarnings: unexpected('startWarnings'),
     markWarningsShown: unexpected('markWarningsShown'),
     startMcpAuthorization: unexpected('startMcpAuthorization'),

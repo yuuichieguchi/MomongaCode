@@ -86,6 +86,7 @@ export type TuiBackend = {
   detachClient(reason: 'prompt_input_exit' | 'resume'): Promise<void>;
   announceClientMove(): Promise<void>;
   adoptClient(clientId: string): Promise<void>;
+  clientId(): string | undefined;
   boot(): Promise<TrustView>;
   decideTrust(decision: 'trusted' | 'untrusted'): Promise<void>;
   trust(): Promise<TrustView>;
@@ -158,6 +159,8 @@ export type TuiBackend = {
   model(): Promise<MomongaModelEntry>;
   modelOf(model: string): Promise<MomongaModelEntry>;
   startupNotices(): Promise<readonly string[]>;
+  startWarnings(): Promise<readonly { message: string; asked: boolean }[]>;
+  markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
   readImage(file: string): Promise<ImageAttachment>;
   loadHistory(): Promise<readonly string[]>;
   recordHistory(text: string): Promise<void>;
@@ -195,7 +198,7 @@ export const createTuiBackend = (
   noticeSources: readonly NoticeSource[],
   clipboard: ClipboardPrograms = createClipboardPrograms(),
   onNewer: NewerListener | undefined = newerListenerOf(ports),
-): TuiBackend & { clientId(): string | undefined } => {
+): TuiBackend => {
   let client: RuntimeClient | undefined;
   let session: SessionView | undefined;
   let booting: Promise<TrustView> | undefined;
@@ -541,6 +544,8 @@ export const createTuiBackend = (
     model: () => withGateway((gateway) => gateway.modelOf(current().model)),
     modelOf: (model) => withGateway((gateway) => gateway.modelOf(model)),
     startupNotices: async () => [...stopNotices.splice(0), ...(await Promise.all(noticeSources.map((source) => source({ runtime: runtime(), session: current() })))).flat()],
+    startWarnings: () => runtime().startWarnings(current().id),
+    markWarningsShown: (messages) => runtime().markWarningsShown(current().id, messages),
     readImage: (file) => readImageAttachment(ports.files, ports.cwd, file),
     loadHistory: () => history.load(),
     recordHistory: (text) => history.append(text),

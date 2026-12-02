@@ -436,6 +436,7 @@ export function App(props: AppProps) {
   const [entriesVersion, setEntriesVersion] = useState(0);
   const [notices, setNotices] = useState<readonly string[]>([]);
   const noticesRef = useRef<readonly string[]>(notices);
+  const screenWarningsRef = useRef<readonly string[]>([]);
   const [displays, setDisplays] = useState<ReadonlyMap<string, string>>(new Map());
   const displaysRef = useRef<ReadonlyMap<string, string>>(new Map());
   const [found] = useState(createFoundServers);
@@ -824,6 +825,8 @@ export function App(props: AppProps) {
     else store.change(BANNER_KEY, () => ({ kind: 'banner', banner }));
   };
 
+  const bannerNotices = (): readonly string[] => [...noticesRef.current, ...screenWarningsRef.current];
+
   const bannerHanded = (): boolean => {
     const banner = store.byKey(BANNER_KEY);
     if (banner === undefined) return false;
@@ -840,7 +843,7 @@ export function App(props: AppProps) {
   const syncCurrentBanner = (): void => {
     const shown = store.byKey(BANNER_KEY)?.entry;
     if (shown?.kind !== 'banner') return;
-    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, shown.banner.figure);
+    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), bannerNotices(), shown.banner.figure);
   };
 
   const endMeasuring = (): void => {
@@ -902,7 +905,8 @@ export function App(props: AppProps) {
     focusHomeCard(undefined);
     waits.around(() => store.reset());
     renewHistory();
-    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), noticesRef.current, true);
+    screenWarningsRef.current = [];
+    showBanner(bannerModelIn(phaseRef.current, sessionModelRef.current, sessionEffortRef.current, modelReadingRef.current), bannerNotices(), true);
   };
 
   const switchScreen = async (next: ScreenMode): Promise<void> => {
@@ -985,7 +989,7 @@ export function App(props: AppProps) {
     const announce = !startsFromRecord.current;
     if (!configured) {
       cancelModelRead();
-      showBanner(connectedModel(session.model, session.effort, false), noticesRef.current, true);
+      showBanner(connectedModel(session.model, session.effort, false), bannerNotices(), true);
       if (announce) noteEffortChoice(session.model, session.effort);
       if (announce) showAutoNotice(session);
       enterPhase({ kind: 'ready' });
@@ -993,14 +997,14 @@ export function App(props: AppProps) {
       return;
     }
     setBannerReading(true);
-    showBanner(connectedModel(session.model, session.effort, modelReadingRef.current), noticesRef.current, true);
+    showBanner(connectedModel(session.model, session.effort, modelReadingRef.current), bannerNotices(), true);
     if (announce) noteEffortChoice(session.model, session.effort);
     if (announce) showAutoNotice(session);
     enterPhase({ kind: 'ready' });
     beginModelRead(announce);
   };
 
-  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<void> => {
+  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<boolean> => {
     await showSession(session);
     const announce = !startsFromRecord.current;
     startsFromRecord.current = false;
@@ -1033,11 +1037,32 @@ export function App(props: AppProps) {
         if (announce) append({ kind: 'notice', level: 'warning', text: `skills unavailable: ${errorOf(error).message}` });
       },
     );
+    return announce;
+  };
+
+  const drawStartWarnings = (announce: boolean, afterReplay?: Promise<void>): void => {
+    void backend.startWarnings().then(
+      async (given) => {
+        const found = given.filter((warning) => !warning.asked).map((warning) => warning.message);
+        if (found.length === 0) return;
+        if (bannerHanded()) {
+          if (afterReplay !== undefined) await afterReplay;
+          for (const text of found) append({ kind: 'notice', level: 'warning', text });
+          return;
+        }
+        screenWarningsRef.current = [...screenWarningsRef.current, ...found];
+        syncCurrentBanner();
+      },
+      (error: unknown) => {
+        if (announce) append({ kind: 'notice', level: 'warning', text: `startup notices unavailable: ${errorOf(error).message}` });
+      },
+    );
   };
 
   const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => {
-    await enterFirstSession(await backend.openSession(chosen, undefined, effort));
+    const announce = await enterFirstSession(await backend.openSession(chosen, undefined, effort));
     await attachClient('startup');
+    drawStartWarnings(announce);
   };
 
   const runFlow = (work: () => Promise<void>): void => {
@@ -1632,10 +1657,11 @@ export function App(props: AppProps) {
   const adoptSession = async ({ record, attached }: TuiAdoption): Promise<void> => {
     const replayed = Promise.withResolvers<void>();
     const enter = async (session: SessionView): Promise<void> => {
-      await enterFirstSession(session, replayed.promise);
+      const announce = await enterFirstSession(session, replayed.promise);
       restoreInput(record.input);
       if (record.clientId === undefined) await attachClient('resume');
       else await adoptClient(record.clientId);
+      drawStartWarnings(announce, replayed.promise);
     };
     const caughtUp = (): void => {
       replayed.resolve();
@@ -1664,8 +1690,9 @@ export function App(props: AppProps) {
     }
     const screen: SessionScreen = props.screen ?? 'new';
     await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id, screen) : await backend.continueSession(screen), async (session) => {
-      await enterFirstSession(session);
+      const announce = await enterFirstSession(session);
       await attachClient('resume');
+      drawStartWarnings(announce);
     });
   };
 
@@ -2040,7 +2067,7 @@ export function App(props: AppProps) {
   const modelsUnread = phase.kind === 'trust';
   const syncBanner = useEffectEvent((): void => {
     if (store.byKey(BANNER_KEY) !== undefined || (sessionModel === undefined && (unconnected || beforeConversation)))
-      showBanner(bannerModelIn(phaseRef.current, sessionModel, sessionEffort, modelReadingRef.current), noticesRef.current, true);
+      showBanner(bannerModelIn(phaseRef.current, sessionModel, sessionEffort, modelReadingRef.current), bannerNotices(), true);
   });
 
   const measured = useEffectEvent((entry: MomongaModelEntry, announce: boolean, seq: number): void => showModel(entry, announce, seq));

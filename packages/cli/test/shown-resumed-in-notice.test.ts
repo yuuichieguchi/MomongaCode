@@ -12,7 +12,6 @@ const FOLDER = '/work/other';
 const quietRuntime = {
   skills: async () => ({ skills: [], warnings: [] }),
   agents: async () => ({ agents: [], warnings: [] }),
-  mcpWarnings: async () => [],
   memories: async () => [],
 } as unknown as RuntimeClient;
 

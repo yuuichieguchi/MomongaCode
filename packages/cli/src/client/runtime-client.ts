@@ -28,7 +28,6 @@ import {
   checkUserShellPending,
   checkMcpAuthorization,
   checkMcpServers,
-  checkMcpWarnings,
   checkStartWarnings,
   checkMarkWarningsShown,
   checkPeerMessages,
@@ -228,7 +227,6 @@ export type RuntimeClient = {
   getElicitation(id: string): Promise<ElicitationView>;
   resolveElicitation(id: string, responses: Readonly<Record<string, ElicitationAnswerRecord>>): Promise<ResolvedElicitation>;
   mcpServers(sessionId: string): Promise<McpServerView[]>;
-  mcpWarnings(sessionId: string): Promise<string[]>;
   startWarnings(sessionId: string): Promise<{ message: string; asked: boolean }[]>;
   markWarningsShown(sessionId: string, messages: readonly string[]): Promise<string[]>;
   startMcpAuthorization(sessionId: string, server: string): Promise<McpAuthorizationView>;
@@ -711,12 +709,6 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     return checkMcpServers(body, `GET ${path}`).servers;
   };
 
-  const mcpWarnings = async (sessionId: string): Promise<string[]> => {
-    const path = `/v1/sessions/${pathSegment(sessionId)}/mcp/warnings`;
-    const { body } = await send('GET', path, [200]);
-    return checkMcpWarnings(body, `GET ${path}`).warnings;
-  };
-
   const startWarnings = async (sessionId: string): Promise<{ message: string; asked: boolean }[]> => {
     const path = `/v1/sessions/${pathSegment(sessionId)}/warnings/start`;
     const { body } = await send('POST', path, [200]);
@@ -1182,7 +1174,6 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     getElicitation,
     resolveElicitation,
     mcpServers,
-    mcpWarnings,
     startWarnings,
     markWarningsShown,
     startMcpAuthorization,

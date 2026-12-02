@@ -28,7 +28,7 @@ export type AutoModePort = {
 };
 
 export type ShellPort = {
-  run(argv: readonly string[], io: { write(text: string): void; signal: AbortSignal }): Promise<number>;
+  run(argv: readonly string[], io: { write(text: string): void; signal: AbortSignal; markWarningsShown?(messages: readonly string[]): Promise<readonly string[]> }): Promise<number>;
 };
 
 export type ScreenPort = { current(): ScreenMode; set(mode: ScreenMode): Promise<void> };
