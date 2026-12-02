@@ -165,7 +165,7 @@ describe('desktop-look InputCard', () => {
     app.unmount();
   });
 
-  it('supports clicking + to insert @, clicking the mode pill to cycle mode, and clicking ↑ to submit, as well as hover', async () => {
+  it('supports clicking + to insert @, clicking the mode pill to pick mode from a drop-up, and clicking ↑ to submit, as well as hover', async () => {
     const { app, backend, terminal } = await start({}, {}, { columns: 140, rows: 35 });
     await untilFrame(app, '◇ manual');
 
@@ -177,7 +177,10 @@ describe('desktop-look InputCard', () => {
     const modeHit = hitCoords(app, '◇ manual', 2);
     terminal.emit(mouse('move', modeHit.row, modeHit.col, 'none'));
     click(terminal, modeHit.row, modeHit.col);
-    await untilFrame(app, '◇ acceptEdits');
+    await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual') && stripVTControlCharacters(shown).includes('acceptEdits'));
+    const acceptHit = hitCoords(app, '  acceptEdits', 2);
+    click(terminal, acceptHit.row, acceptHit.col);
+    await untilFrame(app, (shown) => shown.includes('◇ acceptEdits') && !stripVTControlCharacters(shown).includes('✓ manual'));
 
     await type(app, 'fix it', '@fix it');
     const sendHit = hitCoords(app, ' ↑', 1);
