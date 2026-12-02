@@ -46,12 +46,24 @@ describe('demo-video planning and validation', () => {
     const commits = [
       'a1b2c3d feat(cli): add live prompt cache inspector',
       'd4e5f6a Merge pull request #12 from main',
+      'e1f2a3b feat(demo): internal demo polish',
       '7890abc fix(sandbox): verify seatbelt read rules',
     ];
     expect(extractHighlightsFromCommitLines(commits)).toEqual([
       'add live prompt cache inspector',
       'verify seatbelt read rules',
     ]);
+  });
+
+  it('falls back to curated defaultHighlights when no override, highlights, or notes are provided', async () => {
+    const root = createTempRoot();
+    try {
+      seedRepo(root, '0.5.0');
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      expect(plan.highlights).toEqual(['Desktop-app TUI', 'Z3 Policy Proofs', 'OS Sandbox', 'Live Inspector']);
+    } finally {
+      await removeTempRoot(root);
+    }
   });
 
   it('prefers scripts/demo/versions/<ver>.json when present and enforces slash-command-first', async () => {
@@ -128,7 +140,7 @@ describe('demo-video planning and validation', () => {
       seedRepo(root, '0.6.0');
       const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.6.0', '--highlights', 'Highlight One|Highlight Two']));
       const html = buildCompositorHtml(plan, {
-        cols: 112,
+        cols: 120,
         rows: 34,
         scenes: [
           {
@@ -141,15 +153,18 @@ describe('demo-video planning and validation', () => {
               {
                 tMs: 0,
                 cursor: { x: 2, y: 1 },
-                lines: [[{ text: 'MomongaCode v0.6.0', fg: '#5eead4', bg: '', bold: true, dim: false, italic: false, underline: false, inverse: false }]],
+                lines: [[{ text: 'MomongaCode v0.6.0', fg: '#7cc4fa', bg: '', bold: true, dim: false, italic: false, underline: false, inverse: false }]],
               },
             ],
           },
         ],
       });
       expect(html).toContain('v0.6.0');
-      expect(html).toContain('Highlight One');
+      expect(html).toContain('#06090f');
+      expect(html).toContain('Highlight One  ·  Highlight Two');
       expect(html).toContain('window.__renderFrame');
+      expect(html).toContain('copy-btn');
+      expect(html).toContain('https://momongacode.com');
       expect(html).toContain('MomongaCode v0.6.0');
       expect(html).toContain('curl -fsSL https://momongacode.com/install.sh | bash');
       expect(html).not.toContain('$ curl');

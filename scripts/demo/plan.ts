@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -181,6 +180,8 @@ export const extractHighlightsFromCommitLines = (lines: readonly string[]): stri
   const cleaned = lines
     .map((line) => line.replace(/^[0-9a-f]+\s+/, '').trim())
     .filter((line) => line !== '' && !/^merge\b/i.test(line))
+    .filter((line) => !/^(?:feat|fix|chore|test|ci|docs)\((?:scripts|test|release|ci|demo)\):/i.test(line))
+    .filter((line) => !/\b(?:colab|demo[- ]video)\b/i.test(line))
     .map((line) => line.replace(/^(feat|fix|chore|docs|refactor|test)(\([^)]+\))?:\s*/i, ''))
     .map(truncateHighlight);
   return [...new Set(cleaned)].slice(0, MAX_HIGHLIGHTS);
@@ -234,7 +235,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
     ? [
         {
           id: 'desktop-tui',
-          badge: '01 · TUI でデスクトップアプリの使用感',
+          badge: 'デスクトップ風 TUI',
           title: 'サイドバー・Home カード・フル画面設定をすべてターミナル内で',
           caption: 'サイドバー操作 (Ctrl+X s) から Settings を開き、タブ設定をそのまま操作',
           preHoldMs: 1400,
@@ -247,7 +248,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'policy-verify',
-          badge: '02 · Z3 SMT 権限検証',
+          badge: 'Z3 権限検証',
           title: 'Z3 SMT ソルバーで設定ルールを数学的に検証',
           caption: '/policy verify --file .claude/settings.json でルールを即検証',
           command: '/policy verify --file .claude/settings.json',
@@ -256,7 +257,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'sandbox-check',
-          badge: '03 · OS サンドボックス実地検証',
+          badge: 'OS サンドボックス',
           title: 'OS 隔離境界をライブプローブで実証',
           caption: '/sandbox check で書込・秘密ファイル・通信の遮断を実証',
           command: '/sandbox check',
@@ -265,7 +266,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'agent-inspect',
-          badge: '04 · 会話カード & ライブ検査 (/inspect)',
+          badge: 'ライブ検査 (/inspect)',
           title: 'デスクトップ風会話カードとトークン・キャッシュのリアルタイム検査',
           caption: '応答のあと /inspect でコンテキストとワイヤ単位の検査を表示',
           command: 'Summarize src/app.ts in one sentence.',
@@ -281,7 +282,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
     : [
         {
           id: 'desktop-tui',
-          badge: '01 · DESKTOP-APP FEEL IN A TUI',
+          badge: 'Desktop TUI',
           title: 'Sidebar, Home cards, and full-screen Settings — 100% terminal',
           caption: 'Focus the Sidebar (Ctrl+X s), pick Settings, and browse tabs in place',
           preHoldMs: 1400,
@@ -294,7 +295,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'policy-verify',
-          badge: '02 · Z3 SMT POLICY PROOF',
+          badge: 'Z3 Policy Proof',
           title: 'Mathematically verify permission rules before execution',
           caption: 'Run /policy verify --file .claude/settings.json inside MomongaCode',
           command: '/policy verify --file .claude/settings.json',
@@ -303,7 +304,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'sandbox-check',
-          badge: '03 · LIVE OS SANDBOX CHECK',
+          badge: 'OS Sandbox Check',
           title: 'Prove OS isolation boundaries on the live host',
           caption: 'Run /sandbox check to verify write, secret, and network isolation',
           command: '/sandbox check',
@@ -312,7 +313,7 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
         },
         {
           id: 'agent-inspect',
-          badge: '04 · CHAT CARDS & LIVE /inspect',
+          badge: 'Live Inspector',
           title: 'Desktop chat cards with live wire-level token inspection',
           caption: 'Send a prompt, then open /inspect for live context & wire metrics',
           command: 'Summarize src/app.ts in one sentence.',
@@ -328,24 +329,8 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
 
 const defaultHighlights = (lang: DemoLang): readonly string[] =>
   lang === 'ja'
-    ? ['TUI でデスクトップアプリの使用感 (Sidebar / /config)', 'Z3 SMT 権限検証 (/policy verify)', 'ライブ OS 隔離検証 & ワイヤ検査 (/inspect)']
-    : ['Desktop-app TUI (Sidebar, Home cards, /config)', 'Z3 SMT Policy Proofs (/policy verify)', 'Live OS Sandbox & Wire Inspector'];
-
-const readGitHighlights = (repoRoot: string): string[] => {
-  try {
-    let range = 'HEAD~8..HEAD';
-    try {
-      const prevTag = execFileSync('git', ['describe', '--tags', '--abbrev=0'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      if (prevTag !== '') range = `${prevTag}..HEAD`;
-    } catch {
-      // fall back to recent commits when no tag exists
-    }
-    const log = execFileSync('git', ['log', '--oneline', '-n', '20', range], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return extractHighlightsFromCommitLines(log.split(/\r?\n/));
-  } catch {
-    return [];
-  }
-};
+    ? ['デスクトップ風 TUI', 'Z3 権限検証', 'OS サンドボックス', 'ライブ検査 (/inspect)']
+    : ['Desktop-app TUI', 'Z3 Policy Proofs', 'OS Sandbox', 'Live Inspector'];
 
 export const readCliPackageVersion = (repoRoot: string): string => {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', 'cli', 'package.json'), 'utf8')) as { version?: string };
@@ -373,8 +358,6 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
       throw new DemoVideoInputError(`--notes file not found: ${args.notesPath}`);
     }
     highlights = extractHighlightsFromMarkdown(fs.readFileSync(args.notesPath, 'utf8'));
-  } else {
-    highlights = readGitHighlights(repoRoot);
   }
 
   if (highlights.length === 0) {
@@ -387,8 +370,8 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
   const subtitle =
     override?.subtitle ??
     (args.lang === 'ja'
-      ? 'TUI なのにデスクトップアプリの使用感 — サイドバー・フル画面設定・Z3 検証・OS 隔離をターミナルで'
-      : 'Desktop-app experience right inside your terminal — Sidebar, full-screen Settings, Z3 proofs & OS isolation');
+      ? 'TUI なのにデスクトップアプリの使用感。形式検証と OS 隔離を標準搭載。'
+      : 'Desktop-app experience in your terminal — formally verified.');
 
   const outDir = path.resolve(repoRoot, args.outDir ?? path.join('dist', 'demo'));
   const stem = `momongacode-v${version}`;
@@ -402,7 +385,7 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     scenes,
     installCommand: 'curl -fsSL https://momongacode.com/install.sh | bash',
     launchCommand: 'momonga',
-    websiteUrl: 'momongacode.com',
+    websiteUrl: 'https://momongacode.com',
     outDir,
     updateReadmeGif: args.updateReadmeGif,
     mp4Path: path.join(outDir, `${stem}.mp4`),

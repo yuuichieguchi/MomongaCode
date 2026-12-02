@@ -11,7 +11,7 @@ import type { FakeScriptedReply } from '../../packages/testkit/src/fake-chat-com
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
 import type { DemoPlan, DemoSceneSpec } from './plan.ts';
 
-export const TERMINAL_COLS = 112;
+export const TERMINAL_COLS = 120;
 export const TERMINAL_ROWS = 34;
 
 const STARTUP_BOUND_MS = 30_000;

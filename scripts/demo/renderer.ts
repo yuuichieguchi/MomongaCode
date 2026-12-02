@@ -17,9 +17,10 @@ export const GIF_WIDTH = 960;
 export const GIF_HEIGHT = 540;
 export const GIF_FPS = 15;
 
-const INTRO_FRAMES = 105; // 3.5s
-const SCENE_FRAMES = 195; // 6.5s per scene
+const FIRST_SCENE_FRAMES = 165; // 5.5s
+const OTHER_SCENE_FRAMES = 150; // 5.0s
 const OUTRO_FRAMES = 105; // 3.5s
+const XFADE_FRAMES = 8; // ~0.27s smooth ease-out blend
 const CHROME_READY_TIMEOUT_MS = 20_000;
 const FFMPEG_TIMEOUT_MS = 180_000;
 
@@ -77,7 +78,28 @@ export const assertRenderToolsAvailable = (env: Readonly<Record<string, string |
 const escapeHtml = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
+const fontFaceCss = (): string => {
+  const homeFonts = path.join(os.homedir(), 'Library', 'Fonts');
+  const faces: { file: string; weight: number }[] = [
+    { file: path.join(homeFonts, 'JetBrainsMonoNerdFont-Regular.ttf'), weight: 400 },
+    { file: path.join(homeFonts, 'JetBrainsMonoNerdFont-Medium.ttf'), weight: 500 },
+    { file: path.join(homeFonts, 'JetBrainsMonoNerdFont-Bold.ttf'), weight: 700 },
+  ];
+  return faces
+    .filter((entry) => fs.existsSync(entry.file))
+    .map(
+      (entry) => `@font-face {
+  font-family: "JetBrainsMono Nerd Font";
+  src: url("${pathToFileURL(entry.file).href}") format("truetype");
+  font-weight: ${entry.weight};
+  font-style: normal;
+}`,
+    )
+    .join('\n');
+};
+
 export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): string => {
+  const sceneDurations = recording.scenes.map((_, index) => (index === 0 ? FIRST_SCENE_FRAMES : OTHER_SCENE_FRAMES));
   const payloadJson = JSON.stringify({
     version: plan.version,
     lang: plan.lang,
@@ -90,52 +112,117 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     cols: recording.cols,
     rows: recording.rows,
     scenes: recording.scenes,
-    introFrames: INTRO_FRAMES,
-    sceneFrames: SCENE_FRAMES,
+    sceneDurations,
     outroFrames: OUTRO_FRAMES,
+    xfadeFrames: XFADE_FRAMES,
+    fps: VIDEO_FPS,
   }).replaceAll('</script>', '<\\/script>');
 
-  const highlightPills = plan.highlights
-    .map((item, idx) => `<div class="pill" data-pill="${idx}"><span class="pill-dot"></span><span>${escapeHtml(item)}</span></div>`)
-    .join('');
+  const featureLine = escapeHtml(plan.highlights.join('  ·  '));
 
   return `<!doctype html>
 <html lang="${plan.lang}">
 <head>
 <meta charset="utf-8" />
 <style>
+  ${fontFaceCss()}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: ${VIDEO_WIDTH}px;
     height: ${VIDEO_HEIGHT}px;
     overflow: hidden;
-    background: #070913;
-    color: #eef2ff;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", "Segoe UI", sans-serif;
+    background: #06090f;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   .stage {
     position: relative;
     width: 1920px;
     height: 1080px;
+    background: #06090f;
+  }
+  .app-window {
+    position: absolute;
+    left: 76px;
+    top: 46px;
+    width: 1768px;
+    height: 988px;
+    border-radius: 16px;
+    background: #0d1016;
+    border: 1px solid #1c222e;
+    box-shadow: 0 0 0 1px #12161f;
     overflow: hidden;
-    background:
-      radial-gradient(1200px 700px at 18% 15%, rgba(99, 102, 241, 0.24), transparent 65%),
-      radial-gradient(1000px 650px at 85% 82%, rgba(45, 212, 191, 0.16), transparent 65%),
-      linear-gradient(155deg, #070913 0%, #0d1226 52%, #090d1c 100%);
+    display: flex;
+    flex-direction: column;
   }
-  .grid-overlay {
+  .titlebar {
+    position: relative;
+    height: 50px;
+    flex-shrink: 0;
+    border-bottom: 1px solid #1c222e;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 23px;
+    background: #0d1016;
+  }
+  .traffic-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 1;
+  }
+  .traffic { width: 14px; height: 14px; border-radius: 50%; }
+  .traffic.red { background: #e06c75; }
+  .traffic.yellow { background: #e5c07b; }
+  .traffic.green { background: #98c379; }
+  .titlebar-center {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 18px;
+    font-weight: 500;
+    color: #b3becd;
+    letter-spacing: -0.01em;
+  }
+  .titlebar-pill {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 500;
+    color: #7cc4fa;
+    background: #141f2e;
+    border: 1px solid #253042;
+    border-radius: 8px;
+    padding: 5px 12px;
+    z-index: 1;
+  }
+  .window-content {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background: #0d1016;
+  }
+  .term-layer {
     position: absolute;
     inset: 0;
-    background-image:
-      linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
-    background-size: 48px 48px;
-    mask-image: radial-gradient(circle at center, black 45%, transparent 95%);
+    padding: 24px 54px;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 22.8px;
+    line-height: 26px;
+    color: #e6edf3;
+    white-space: pre;
+    overflow: hidden;
   }
-  .layer {
+  .term-row {
+    height: 26px;
+    white-space: pre;
+  }
+  .outro-layer {
     position: absolute;
     inset: 0;
+    background: #0d1016;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -143,305 +230,138 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     opacity: 0;
     pointer-events: none;
   }
-  /* Intro */
-  .intro-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    max-width: 1420px;
-    padding: 0 64px;
-  }
-  .brand-row {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    margin-bottom: 24px;
-  }
-  .mascot {
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 46px;
-    font-weight: 700;
-    color: #5eead4;
-    background: rgba(94, 234, 212, 0.09);
-    border: 1px solid rgba(94, 234, 212, 0.35);
-    border-radius: 20px;
-    padding: 14px 24px;
-    box-shadow: 0 0 40px rgba(45, 212, 191, 0.18);
-  }
-  .brand-title {
-    font-size: 92px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    background: linear-gradient(180deg, #ffffff 15%, #cbd5e1 100%);
-    -webkit-background-clip: text;
-    color: transparent;
-  }
-  .version-badge {
-    font-family: "SF Mono", Menlo, Monaco, monospace;
-    font-size: 30px;
-    font-weight: 700;
-    color: #c7d2fe;
-    background: rgba(99, 102, 241, 0.22);
-    border: 1px solid rgba(129, 140, 248, 0.5);
-    padding: 10px 22px;
-    border-radius: 999px;
-    box-shadow: 0 0 36px rgba(99, 102, 241, 0.28);
-  }
-  .subtitle {
-    font-size: 32px;
-    line-height: 1.45;
-    color: #94a3b8;
-    margin-bottom: 44px;
-    max-width: 1180px;
-  }
-  .pills {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 18px;
-  }
-  .pill {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 24px;
-    font-weight: 600;
-    color: #e2e8f0;
-    background: rgba(15, 23, 42, 0.78);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    border-radius: 14px;
-    padding: 14px 24px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  .pill-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: #5eead4;
-    box-shadow: 0 0 12px #5eead4;
-  }
-
-  /* Terminal Scene */
-  .scene-layer {
-    justify-content: flex-start;
-    padding: 46px 90px 44px;
-  }
-  .scene-header {
-    width: 100%;
-    max-width: 1680px;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    margin-bottom: 24px;
-  }
-  .scene-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .scene-badge {
-    display: inline-flex;
-    align-self: flex-start;
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: #5eead4;
-    background: rgba(45, 212, 191, 0.12);
-    border: 1px solid rgba(94, 234, 212, 0.32);
-    padding: 6px 14px;
-    border-radius: 999px;
-  }
-  .scene-title {
-    font-size: 40px;
-    font-weight: 750;
-    letter-spacing: -0.02em;
-    color: #f8fafc;
-  }
-  .scene-caption {
-    font-size: 22px;
-    color: #94a3b8;
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-  }
-  .version-chip-top {
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 20px;
-    font-weight: 700;
-    color: #a5b4fc;
-    background: rgba(99, 102, 241, 0.16);
-    border: 1px solid rgba(129, 140, 248, 0.35);
-    padding: 8px 16px;
-    border-radius: 10px;
-  }
-  .terminal-viewport {
-    width: 1680px;
-    height: 820px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: visible;
-  }
-  .terminal-window {
-    width: 1340px;
-    height: 816px;
-    background: #141622;
-    border: 1px solid rgba(148, 163, 184, 0.24);
+  .mascot-card {
+    width: 248px;
+    height: 210px;
     border-radius: 18px;
-    box-shadow:
-      0 30px 90px rgba(0, 0, 0, 0.65),
-      0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    transform-origin: center center;
-    will-change: transform;
-  }
-  .chrome-bar {
-    height: 44px;
-    background: rgba(24, 29, 46, 0.96);
-    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    background: #10151e;
+    border: 2px solid #2b3648;
     display: flex;
     align-items: center;
-    padding: 0 18px;
-    gap: 10px;
+    justify-content: center;
+    margin-bottom: 34px;
   }
-  .traffic { width: 13px; height: 13px; border-radius: 50%; }
-  .traffic.red { background: #ff5f56; }
-  .traffic.yellow { background: #ffbd2e; }
-  .traffic.green { background: #27c93f; }
-  .chrome-title {
-    margin-left: 12px;
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 16px;
-    color: #94a3b8;
-  }
-  .term-body {
-    flex: 1;
-    padding: 16px 26px;
-    font-family: "SF Mono", Menlo, Monaco, "JetBrains Mono", Consolas, monospace;
-    font-size: 18px;
-    line-height: 21.5px;
-    color: #e2e8f0;
+  .mascot-art {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 21px;
+    line-height: 23px;
     white-space: pre;
-    overflow: hidden;
+    color: #7cc4fa;
   }
-  .term-row {
-    height: 21.5px;
-    white-space: pre;
-  }
-
-  /* Outro */
-  .outro-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 26px;
-  }
+  .art-amber { color: #e8a868; }
+  .art-face { color: #f0f4f8; font-weight: 700; }
+  .art-cyan { color: #7cc4fa; }
   .outro-title {
-    font-size: 76px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    color: #f8fafc;
+    font-size: 66px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: #e6edf3;
+    margin-bottom: 14px;
+  }
+  .outro-sub {
+    font-size: 28px;
+    font-weight: 400;
+    color: #b3becd;
+    margin-bottom: 18px;
+  }
+  .outro-feat {
+    font-size: 22px;
+    font-weight: 500;
+    color: #7cc4fa;
+    margin-bottom: 42px;
   }
   .install-box {
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 28px;
-    color: #5eead4;
-    background: rgba(15, 23, 42, 0.92);
-    border: 1px solid rgba(94, 234, 212, 0.38);
-    border-radius: 16px;
-    padding: 22px 36px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    width: 780px;
+    height: 76px;
+    border-radius: 14px;
+    background: #10151e;
+    border: 2px solid #2e3b50;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px 0 32px;
+    margin-bottom: 30px;
   }
-  .install-sub {
-    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
-    font-size: 24px;
-    color: #cbd5e1;
+  .install-cmd {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 21px;
+    font-weight: 500;
+    color: #e6edf3;
+    white-space: pre;
+  }
+  .copy-btn {
+    width: 46px;
+    height: 46px;
+    border-radius: 8px;
+    background: #151c28;
+    border: 1px solid #3a465c;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .copy-btn.copied {
+    background: #142c1e;
+    border: 2px solid #7ee787;
   }
   .outro-url {
-    font-size: 26px;
-    font-weight: 600;
-    color: #a5b4fc;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 22px;
+    color: #7cc4fa;
   }
 </style>
 </head>
 <body>
   <div class="stage">
-    <div class="grid-overlay"></div>
-
-    <div class="layer" id="intro-layer">
-      <div class="intro-card">
-        <div class="brand-row">
-          <div class="mascot">(•ᴥ•)</div>
-          <div class="brand-title">${escapeHtml(plan.title)}</div>
-          <div class="version-badge">v${escapeHtml(plan.version)}</div>
+    <div class="app-window">
+      <div class="titlebar">
+        <div class="traffic-group">
+          <span class="traffic red"></span>
+          <span class="traffic yellow"></span>
+          <span class="traffic green"></span>
         </div>
-        <div class="subtitle">${escapeHtml(plan.subtitle)}</div>
-        <div class="pills">${highlightPills}</div>
+        <div class="titlebar-center">${escapeHtml(plan.title)}</div>
+        <div class="titlebar-pill" id="titlebar-pill"></div>
       </div>
-    </div>
 
-    <div class="layer scene-layer" id="scene-layer">
-      <div class="scene-header">
-        <div class="scene-meta">
-          <div class="scene-badge" id="scene-badge"></div>
-          <div class="scene-title" id="scene-title"></div>
-          <div class="scene-caption" id="scene-caption"></div>
-        </div>
-        <div class="version-chip-top">MomongaCode v${escapeHtml(plan.version)}</div>
-      </div>
-      <div class="terminal-viewport">
-        <div class="terminal-window" id="terminal-window">
-          <div class="chrome-bar">
-            <span class="traffic red"></span>
-            <span class="traffic yellow"></span>
-            <span class="traffic green"></span>
-            <span class="chrome-title">momonga — verified terminal session</span>
+      <div class="window-content">
+        <div class="term-layer" id="term-a"></div>
+        <div class="term-layer" id="term-b" style="opacity:0"></div>
+
+        <div class="outro-layer" id="outro-layer">
+          <div class="mascot-card">
+            <div class="mascot-art" id="mascot-art"></div>
           </div>
-          <div class="term-body" id="term-body"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="layer" id="outro-layer">
-      <div class="outro-card">
-        <div class="brand-row">
-          <div class="mascot">(•ᴥ•)</div>
           <div class="outro-title">MomongaCode v${escapeHtml(plan.version)}</div>
+          <div class="outro-sub">${escapeHtml(plan.subtitle)}</div>
+          <div class="outro-feat">${featureLine}</div>
+          <div class="install-box">
+            <span class="install-cmd">${escapeHtml(plan.installCommand)}</span>
+            <div class="copy-btn" id="copy-btn"></div>
+          </div>
+          <div class="outro-url">${escapeHtml(plan.websiteUrl)}</div>
         </div>
-        <div class="install-box">${escapeHtml(plan.installCommand)}</div>
-        <div class="install-sub">${escapeHtml(plan.launchCommand)}</div>
-        <div class="outro-url">${escapeHtml(plan.websiteUrl)}</div>
       </div>
     </div>
   </div>
 
 <script>
 const DATA = ${payloadJson};
-const introLayer = document.getElementById('intro-layer');
-const sceneLayer = document.getElementById('scene-layer');
+const termA = document.getElementById('term-a');
+const termB = document.getElementById('term-b');
 const outroLayer = document.getElementById('outro-layer');
-const sceneBadge = document.getElementById('scene-badge');
-const sceneTitle = document.getElementById('scene-title');
-const sceneCaption = document.getElementById('scene-caption');
-const terminalWindow = document.getElementById('terminal-window');
-const termBody = document.getElementById('term-body');
-const pills = Array.from(document.querySelectorAll('.pill'));
+const titlebarPill = document.getElementById('titlebar-pill');
+const mascotArt = document.getElementById('mascot-art');
+const copyBtn = document.getElementById('copy-btn');
+
+const COPY_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="9" y="5" width="10" height="10" rx="2" stroke="#b3becd" stroke-width="1.8"/><rect x="5" y="9" width="10" height="10" rx="2" fill="#151c28" stroke="#b3becd" stroke-width="1.8"/></svg>';
+const CHECK_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#7ee787" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
-const easeInOutCubic = (t) => {
-  const x = clamp01(t);
-  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-};
-
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const renderSnapshot = (snap) => {
+const renderSnapshotTo = (el, snap) => {
   const rows = [];
   for (let r = 0; r < DATA.rows; r += 1) {
     const spans = snap.lines[r] || [];
@@ -452,8 +372,8 @@ const renderSnapshot = (snap) => {
       let fg = sp.fg;
       let bg = sp.bg;
       if (sp.inverse) {
-        const tmp = fg || '#e2e8f0';
-        fg = bg || '#0e111c';
+        const tmp = fg || '#e6edf3';
+        fg = bg || '#0d1016';
         bg = tmp;
       }
       if (fg) styles.push('color:' + fg);
@@ -462,15 +382,12 @@ const renderSnapshot = (snap) => {
       if (sp.dim) styles.push('opacity:0.65');
       if (sp.italic) styles.push('font-style:italic');
       if (sp.underline) styles.push('text-decoration:underline');
-      if (styles.length === 0) {
-        html += esc(sp.text);
-      } else {
-        html += '<span style="' + styles.join(';') + '">' + esc(sp.text) + '</span>';
-      }
+      if (styles.length === 0) html += esc(sp.text);
+      else html += '<span style="' + styles.join(';') + '">' + esc(sp.text) + '</span>';
     }
     rows.push('<div class="term-row">' + (html || ' ') + '</div>');
   }
-  termBody.innerHTML = rows.join('');
+  el.innerHTML = rows.join('');
 };
 
 const snapshotForProgress = (scene, progress01) => {
@@ -485,64 +402,96 @@ const snapshotForProgress = (scene, progress01) => {
   return chosen;
 };
 
-window.__totalFrames = DATA.introFrames + DATA.scenes.length * DATA.sceneFrames + DATA.outroFrames;
+const renderMascot = (swing) => {
+  const tail = swing
+    ? '     <span class="art-amber">╭─╯</span>'
+    : '       <span class="art-amber">╰─╮</span>';
+  mascotArt.innerHTML = [
+    '     <span class="art-amber">∩   ∩</span>',
+    '<span class="art-cyan">╭────</span><span class="art-amber">(</span><span class="art-face">•ᴥ•</span><span class="art-amber">)</span><span class="art-cyan">────╮</span>',
+    '<span class="art-cyan">╰╮░░░░░░░░░░░╭╯</span>',
+    '<span class="art-cyan"> ╰─╮░░░░░░░╭─╯</span>',
+    '<span class="art-cyan">   ╰─╮░░░╭─╯</span>',
+    '<span class="art-cyan">     ╰─</span><span class="art-amber">┬</span><span class="art-cyan">─╯</span>',
+    tail,
+  ].join('\\n');
+};
+
+const sceneStarts = [];
+let cursorFrame = 0;
+for (let i = 0; i < DATA.sceneDurations.length; i += 1) {
+  sceneStarts.push(cursorFrame);
+  cursorFrame += DATA.sceneDurations[i];
+}
+const outroStart = cursorFrame;
+window.__totalFrames = cursorFrame + DATA.outroFrames;
 
 window.__renderFrame = (frameIndex) => {
-  const introEnd = DATA.introFrames;
-  const scenesEnd = introEnd + DATA.scenes.length * DATA.sceneFrames;
+  const half = DATA.xfadeFrames / 2;
 
-  introLayer.style.opacity = '0';
-  sceneLayer.style.opacity = '0';
-  outroLayer.style.opacity = '0';
+  // Check transitions between scenes or into Outro
+  for (let i = 0; i < DATA.sceneDurations.length; i += 1) {
+    const boundary = sceneStarts[i] + DATA.sceneDurations[i];
+    if (frameIndex >= boundary - half && frameIndex <= boundary + half) {
+      const alpha = easeOutCubic((frameIndex - (boundary - half)) / DATA.xfadeFrames);
+      const outScene = DATA.scenes[i];
+      const outSnap = snapshotForProgress(outScene, 1);
+      renderSnapshotTo(termA, outSnap);
+      termA.style.opacity = '1';
 
-  if (frameIndex < introEnd) {
-    const t = frameIndex / DATA.introFrames;
-    const fadeIn = easeOutCubic(frameIndex / 14);
-    const fadeOut = frameIndex > introEnd - 12 ? clamp01((introEnd - frameIndex) / 12) : 1;
-    introLayer.style.opacity = String(fadeIn * fadeOut);
-    pills.forEach((pill, idx) => {
-      const p = easeOutCubic((frameIndex - (18 + idx * 10)) / 18);
-      pill.style.opacity = String(p);
-      pill.style.transform = 'translateY(' + ((1 - p) * 20).toFixed(2) + 'px)';
-    });
-    return;
-  }
-
-  if (frameIndex < scenesEnd) {
-    const local = frameIndex - introEnd;
-    const sceneIdx = Math.min(DATA.scenes.length - 1, Math.floor(local / DATA.sceneFrames));
-    const sceneFrame = local - sceneIdx * DATA.sceneFrames;
-    const scene = DATA.scenes[sceneIdx];
-    const progress = sceneFrame / Math.max(1, DATA.sceneFrames - 1);
-
-    const fadeIn = easeOutCubic(sceneFrame / 10);
-    const fadeOut = sceneFrame > DATA.sceneFrames - 10 ? clamp01((DATA.sceneFrames - sceneFrame) / 10) : 1;
-    sceneLayer.style.opacity = String(fadeIn * fadeOut);
-
-    sceneBadge.textContent = scene.spec.badge;
-    sceneTitle.textContent = scene.spec.title;
-    sceneCaption.textContent = scene.spec.caption;
-
-    const snap = snapshotForProgress(scene, Math.min(1, progress / 0.9));
-    renderSnapshot(snap);
-
-    const zoomStart = 0.35;
-    const zoomEnd = 0.85;
-    let zoom = 0;
-    if (progress > zoomStart && progress < zoomEnd) {
-      zoom = easeInOutCubic((progress - zoomStart) / 0.16);
-    } else if (progress >= zoomEnd) {
-      zoom = 1 - easeInOutCubic((progress - zoomEnd) / 0.12);
+      if (i + 1 < DATA.scenes.length) {
+        const inScene = DATA.scenes[i + 1];
+        renderSnapshotTo(termB, snapshotForProgress(inScene, 0));
+        termB.style.opacity = String(alpha);
+        outroLayer.style.opacity = '0';
+        const activeScene = alpha < 0.5 ? outScene : inScene;
+        titlebarPill.style.opacity = '1';
+        titlebarPill.textContent = activeScene.spec.badge + '  ·  v' + DATA.version;
+      } else {
+        termB.style.opacity = '0';
+        outroLayer.style.opacity = String(alpha);
+        titlebarPill.style.opacity = String(1 - alpha);
+        renderMascot(false);
+        copyBtn.className = 'copy-btn';
+        copyBtn.innerHTML = COPY_SVG;
+      }
+      return;
     }
-    const scale = 1 + 0.035 * zoom;
-    const shiftY = 0;
-    terminalWindow.style.transform = 'scale(' + scale.toFixed(4) + ') translateY(' + shiftY.toFixed(2) + 'px)';
+  }
+
+  if (frameIndex < outroStart) {
+    let sceneIdx = DATA.scenes.length - 1;
+    for (let i = 0; i < DATA.scenes.length; i += 1) {
+      if (frameIndex < sceneStarts[i] + DATA.sceneDurations[i]) {
+        sceneIdx = i;
+        break;
+      }
+    }
+    const scene = DATA.scenes[sceneIdx];
+    const localFrame = frameIndex - sceneStarts[sceneIdx];
+    const progress = localFrame / Math.max(1, DATA.sceneDurations[sceneIdx] - 1);
+    renderSnapshotTo(termA, snapshotForProgress(scene, Math.min(1, progress / 0.88)));
+    termA.style.opacity = '1';
+    termB.style.opacity = '0';
+    outroLayer.style.opacity = '0';
+    titlebarPill.style.opacity = '1';
+    titlebarPill.textContent = scene.spec.badge + '  ·  v' + DATA.version;
     return;
   }
 
-  const outroFrame = frameIndex - scenesEnd;
-  const fadeIn = easeOutCubic(outroFrame / 14);
-  outroLayer.style.opacity = String(fadeIn);
+  const outroSec = (frameIndex - outroStart) / DATA.fps;
+  termA.style.opacity = '0';
+  termB.style.opacity = '0';
+  outroLayer.style.opacity = '1';
+  titlebarPill.style.opacity = '0';
+  renderMascot(Math.floor(outroSec / 0.35) % 2 === 1);
+  if (outroSec >= 1.5) {
+    copyBtn.className = 'copy-btn copied';
+    copyBtn.innerHTML = CHECK_SVG;
+  } else {
+    copyBtn.className = 'copy-btn';
+    copyBtn.innerHTML = COPY_SVG;
+  }
 };
 
 window.__renderFrame(0);
@@ -705,7 +654,7 @@ export const renderDemoArtifacts = async (
         '-pix_fmt',
         'yuv420p',
         '-crf',
-        '18',
+        '17',
         '-preset',
         'medium',
         '-movflags',
