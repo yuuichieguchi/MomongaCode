@@ -382,12 +382,22 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     );
     await sleep(300);
 
-    const navBytes: Record<'up' | 'down' | 'left' | 'right' | 'escape', string> = {
-      up: '\u001b[A',
-      down: '\u001b[B',
-      right: '\u001b[C',
-      left: '\u001b[D',
-      escape: '\u001b',
+    const sendNavKey = async (nav: 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'ctrlX_s'): Promise<void> => {
+      if (nav === 'ctrlX_s') {
+        ptyChild?.stdin?.write('\u0018');
+        await sleep(120);
+        ptyChild?.stdin?.write('s');
+        return;
+      }
+      const navBytes: Record<'up' | 'down' | 'left' | 'right' | 'enter' | 'escape', string> = {
+        up: '\u001b[A',
+        down: '\u001b[B',
+        right: '\u001b[C',
+        left: '\u001b[D',
+        enter: '\r',
+        escape: '\u001b',
+      };
+      ptyChild?.stdin?.write(navBytes[nav]);
     };
 
     const recordedScenes: RecordedScene[] = [];
@@ -402,9 +412,20 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
         await captureNow();
       }
 
-      await typeCommand(spec.command);
-      const commandTypedAtMs = Date.now() - sceneOriginMs;
-      ptyChild.stdin?.write('\r');
+      let commandTypedAtMs: number;
+      if (spec.keySequence !== undefined && spec.keySequence.length > 0) {
+        for (const nav of spec.keySequence) {
+          await sendNavKey(nav);
+          await sleep(350);
+          await captureNow();
+        }
+        commandTypedAtMs = Date.now() - sceneOriginMs;
+      } else {
+        await typeCommand(spec.command ?? '');
+        commandTypedAtMs = Date.now() - sceneOriginMs;
+        ptyChild.stdin?.write('\r');
+      }
+
       await waitForScreen((text) => text.includes(spec.waitFor), SCENE_BOUND_MS, `scene ${spec.id} output (${spec.waitFor})`);
       let outputSettledAtMs = Date.now() - sceneOriginMs;
       await sleep(DWELL_AFTER_OUTPUT_MS);
@@ -412,7 +433,7 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
 
       if (spec.pressKeysAfter !== undefined) {
         for (const nav of spec.pressKeysAfter) {
-          ptyChild.stdin?.write(navBytes[nav]);
+          await sendNavKey(nav);
           await sleep(280);
           await captureNow();
         }

@@ -413,8 +413,8 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
           <div class="mascot">(•ᴥ•)</div>
           <div class="outro-title">MomongaCode v${escapeHtml(plan.version)}</div>
         </div>
-        <div class="install-box">$ ${escapeHtml(plan.installCommand)}</div>
-        <div class="install-sub">$ ${escapeHtml(plan.launchCommand)}</div>
+        <div class="install-box">${escapeHtml(plan.installCommand)}</div>
+        <div class="install-sub">${escapeHtml(plan.launchCommand)}</div>
         <div class="outro-url">${escapeHtml(plan.websiteUrl)}</div>
       </div>
     </div>

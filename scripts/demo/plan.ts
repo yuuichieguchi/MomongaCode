@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type DemoLang = 'en' | 'ja';
 
-export type DemoNavKey = 'up' | 'down' | 'left' | 'right' | 'escape';
+export type DemoNavKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'ctrlX_s';
 
 export type DemoSceneSpec = {
   readonly id: string;
@@ -12,7 +12,8 @@ export type DemoSceneSpec = {
   readonly title: string;
   readonly caption: string;
   readonly preHoldMs?: number;
-  readonly command: string;
+  readonly command?: string;
+  readonly keySequence?: readonly DemoNavKey[];
   readonly waitFor: string;
   readonly pressKeysAfter?: readonly DemoNavKey[];
   readonly closeKey?: 'escape';
@@ -187,8 +188,11 @@ export const extractHighlightsFromCommitLines = (lines: readonly string[]): stri
 
 export const assertSlashCommandFirst = (scenes: readonly DemoSceneSpec[]): void => {
   for (const scene of scenes) {
-    const trimmed = scene.command.trim();
-    if (/^momonga\s+/i.test(trimmed)) {
+    const trimmed = (scene.command ?? '').trim();
+    if (trimmed === '' && (scene.keySequence === undefined || scene.keySequence.length === 0)) {
+      throw new DemoVideoInputError(`scene "${scene.id}" must specify command or keySequence`);
+    }
+    if (trimmed !== '' && /^momonga\s+/i.test(trimmed)) {
       throw new DemoVideoInputError(
         `scene "${scene.id}" runs ${JSON.stringify(trimmed)}; demos must lead with TUI slash commands (/...) inside a running momonga session`,
       );
@@ -229,18 +233,30 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
   lang === 'ja'
     ? [
         {
-          id: 'home-policy',
-          badge: '01 · 新デスクトップUI & Z3検証',
-          title: 'デスクトップ風 TUI と Z3 SMT 権限検証',
-          caption: 'momonga 起動後 /policy verify --file .claude/settings.json でルール検証',
+          id: 'desktop-tui',
+          badge: '01 · TUI でデスクトップアプリの使用感',
+          title: 'サイドバー・Home カード・フル画面設定をすべてターミナル内で',
+          caption: 'サイドバー操作 (Ctrl+X s) から Settings を開き、タブ設定をそのまま操作',
           preHoldMs: 1400,
+          command: '',
+          keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
+          waitFor: 'Settings   General   Advanced',
+          pressKeysAfter: ['down', 'down'],
+          closeKey: 'escape',
+          focusTarget: 'center',
+        },
+        {
+          id: 'policy-verify',
+          badge: '02 · Z3 SMT 権限検証',
+          title: 'Z3 SMT ソルバーで設定ルールを数学的に検証',
+          caption: '/policy verify --file .claude/settings.json でルールを即検証',
           command: '/policy verify --file .claude/settings.json',
           waitFor: 'No rule is refuted',
           focusTarget: 'middle',
         },
         {
           id: 'sandbox-check',
-          badge: '02 · OS サンドボックス実地検証',
+          badge: '03 · OS サンドボックス実地検証',
           title: 'OS 隔離境界をライブプローブで実証',
           caption: '/sandbox check で書込・秘密ファイル・通信の遮断を実証',
           command: '/sandbox check',
@@ -248,20 +264,9 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           focusTarget: 'middle',
         },
         {
-          id: 'config-screen',
-          badge: '03 · フル画面タブ設定 (/config)',
-          title: 'タブ切替・検索つきのフル画面設定 UI',
-          caption: '/config でテーマ・サイドバー・権限設定をその場で編集',
-          command: '/config',
-          waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down'],
-          closeKey: 'escape',
-          focusTarget: 'center',
-        },
-        {
           id: 'agent-inspect',
           badge: '04 · 会話カード & ライブ検査 (/inspect)',
-          title: '会話とトークン・キャッシュ内訳をリアルタイム検査',
+          title: 'デスクトップ風会話カードとトークン・キャッシュのリアルタイム検査',
           caption: '応答のあと /inspect でコンテキストとワイヤ単位の検査を表示',
           command: 'Summarize src/app.ts in one sentence.',
           waitFor: 'exports verifiedHandler',
@@ -275,18 +280,30 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
       ]
     : [
         {
-          id: 'home-policy',
-          badge: '01 · DESKTOP TUI & Z3 PROOF',
-          title: 'Desktop-style TUI with Z3 SMT policy verification',
-          caption: 'Launch momonga, then run /policy verify --file .claude/settings.json',
+          id: 'desktop-tui',
+          badge: '01 · DESKTOP-APP FEEL IN A TUI',
+          title: 'Sidebar, Home cards, and full-screen Settings — 100% terminal',
+          caption: 'Focus the Sidebar (Ctrl+X s), pick Settings, and browse tabs in place',
           preHoldMs: 1400,
+          command: '',
+          keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
+          waitFor: 'Settings   General   Advanced',
+          pressKeysAfter: ['down', 'down'],
+          closeKey: 'escape',
+          focusTarget: 'center',
+        },
+        {
+          id: 'policy-verify',
+          badge: '02 · Z3 SMT POLICY PROOF',
+          title: 'Mathematically verify permission rules before execution',
+          caption: 'Run /policy verify --file .claude/settings.json inside MomongaCode',
           command: '/policy verify --file .claude/settings.json',
           waitFor: 'No rule is refuted',
           focusTarget: 'middle',
         },
         {
           id: 'sandbox-check',
-          badge: '02 · LIVE OS SANDBOX CHECK',
+          badge: '03 · LIVE OS SANDBOX CHECK',
           title: 'Prove OS isolation boundaries on the live host',
           caption: 'Run /sandbox check to verify write, secret, and network isolation',
           command: '/sandbox check',
@@ -294,20 +311,9 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
           focusTarget: 'middle',
         },
         {
-          id: 'config-screen',
-          badge: '03 · INTERACTIVE /config SCREEN',
-          title: 'Full-height settings screen with tabs and live search',
-          caption: 'Run /config to inspect and edit every setting in place',
-          command: '/config',
-          waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down'],
-          closeKey: 'escape',
-          focusTarget: 'center',
-        },
-        {
           id: 'agent-inspect',
           badge: '04 · CHAT CARDS & LIVE /inspect',
-          title: 'Inspect every prompt token, cache prefix, and memory',
+          title: 'Desktop chat cards with live wire-level token inspection',
           caption: 'Send a prompt, then open /inspect for live context & wire metrics',
           command: 'Summarize src/app.ts in one sentence.',
           waitFor: 'exports verifiedHandler',
@@ -322,8 +328,8 @@ const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
 
 const defaultHighlights = (lang: DemoLang): readonly string[] =>
   lang === 'ja'
-    ? ['Z3 SMT 権限検証 (/policy verify)', 'ライブ OS サンドボックス検査 (/sandbox check)', 'ワイヤ単位トークン検査 (/inspect)']
-    : ['Z3 SMT Policy Proofs (/policy verify)', 'Live OS Sandbox Probe (/sandbox check)', 'Wire-Level Token Inspector (/inspect)'];
+    ? ['TUI でデスクトップアプリの使用感 (Sidebar / /config)', 'Z3 SMT 権限検証 (/policy verify)', 'ライブ OS 隔離検証 & ワイヤ検査 (/inspect)']
+    : ['Desktop-app TUI (Sidebar, Home cards, /config)', 'Z3 SMT Policy Proofs (/policy verify)', 'Live OS Sandbox & Wire Inspector'];
 
 const readGitHighlights = (repoRoot: string): string[] => {
   try {
@@ -381,8 +387,8 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
   const subtitle =
     override?.subtitle ??
     (args.lang === 'ja'
-      ? '形式検証・OS隔離・ライブトークン検査を備えたターミナルコーディングエージェント'
-      : 'Formally verified terminal coding agent with OS sandbox isolation & live wire inspection');
+      ? 'TUI なのにデスクトップアプリの使用感 — サイドバー・フル画面設定・Z3 検証・OS 隔離をターミナルで'
+      : 'Desktop-app experience right inside your terminal — Sidebar, full-screen Settings, Z3 proofs & OS isolation');
 
   const outDir = path.resolve(repoRoot, args.outDir ?? path.join('dist', 'demo'));
   const stem = `momongacode-v${version}`;

@@ -114,9 +114,9 @@ describe('demo-video planning and validation', () => {
       const plan = buildDemoPlan(root, parseDemoVideoArgs(['--lang', 'ja', '--notes', notes]));
       expect(plan.lang).toBe('ja');
       expect(plan.highlights).toEqual(['/policy verify で権限検証', '/sandbox check で隔離検証']);
-      expect(plan.scenes.map((s) => s.id)).toEqual(['home-policy', 'sandbox-check', 'config-screen', 'agent-inspect']);
-      expect(plan.scenes[0]?.command).toBe('/policy verify --file .claude/settings.json');
-      expect(plan.scenes[2]?.command).toBe('/config');
+      expect(plan.scenes.map((s) => s.id)).toEqual(['desktop-tui', 'policy-verify', 'sandbox-check', 'agent-inspect']);
+      expect(plan.scenes[0]?.keySequence).toEqual(['ctrlX_s', 'down', 'down', 'enter']);
+      expect(plan.scenes[1]?.command).toBe('/policy verify --file .claude/settings.json');
     } finally {
       await removeTempRoot(root);
     }
@@ -151,6 +151,9 @@ describe('demo-video planning and validation', () => {
       expect(html).toContain('Highlight One');
       expect(html).toContain('window.__renderFrame');
       expect(html).toContain('MomongaCode v0.6.0');
+      expect(html).toContain('curl -fsSL https://momongacode.com/install.sh | bash');
+      expect(html).not.toContain('$ curl');
+      expect(html).not.toContain('$ momonga');
     } finally {
       await removeTempRoot(root);
     }
