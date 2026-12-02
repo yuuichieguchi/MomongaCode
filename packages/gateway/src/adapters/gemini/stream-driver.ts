@@ -8,8 +8,6 @@ import type { ResponseEmitter } from '../shared/response-emitter.ts';
 import { streamErrorOf } from './errors.ts';
 import type { GeminiChunk, GeminiStreamPart, GeminiUsageFields } from './events.ts';
 
-const STEP_REASONING_KEY = 0;
-
 const FILTERED_REASONS: ReadonlySet<string> = new Set(['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII']);
 const FAILED_REASONS: ReadonlySet<string> = new Set(['MALFORMED_FUNCTION_CALL', 'UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS', 'MISSING_THOUGHT_SIGNATURE', 'MALFORMED_RESPONSE']);
 
@@ -31,7 +29,7 @@ export class GeminiStreamDriver {
   private readonly emitter: ResponseEmitter;
   private readonly clock: Clock;
   private started = false;
-  private reasoningOpen = false;
+  private reasoningKey: number | undefined;
   private callSigned = false;
   private usage: GeminiUsageFields | undefined;
   private finishReason: string | undefined;
@@ -88,25 +86,29 @@ export class GeminiStreamDriver {
     if (chunk.usage !== undefined) this.usage = chunk.usage;
   }
 
-  private openReasoning(): void {
-    if (this.reasoningOpen) return;
-    this.reasoningOpen = true;
-    this.emitter.beginReasoning(STEP_REASONING_KEY);
+  private openReasoning(): number {
+    if (this.reasoningKey !== undefined) return this.reasoningKey;
+    const key = this.emitter.reasoningCount;
+    this.reasoningKey = key;
+    this.emitter.beginReasoning(key);
+    return key;
   }
 
   private noteSignature(part: GeminiStreamPart): void {
     if (part.signature === undefined || this.callSigned) return;
-    if (part.kind === 'call') this.callSigned = true;
-    this.openReasoning();
-    this.emitter.annotateReasoning(STEP_REASONING_KEY, { signature: part.signature });
+    const key = this.openReasoning();
+    this.emitter.annotateReasoning(key, { signature: part.signature });
+    if (part.kind !== 'call') return;
+    this.callSigned = true;
+    this.reasoningKey = undefined;
+    this.emitter.completeReasoning(key);
   }
 
   private applyPart(part: GeminiStreamPart): void {
     this.noteSignature(part);
     switch (part.kind) {
       case 'thought':
-        this.openReasoning();
-        this.emitter.appendReasoning(STEP_REASONING_KEY, part.text);
+        this.emitter.appendReasoning(this.openReasoning(), part.text);
         return;
       case 'text':
         this.emitter.appendText(part.text);

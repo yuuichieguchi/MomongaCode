@@ -1,6 +1,6 @@
 import { keyAuthSource, unauthenticatedSource } from '@momonga/gateway';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { createAnthropicAdapter, createOpenResponsesAdapter } from '@momonga/gateway';
+import { createAnthropicAdapter, createGeminiAdapter, createOpenResponsesAdapter } from '@momonga/gateway';
 import type { ProviderAdapter } from '@momonga/protocol';
 import {
   anthropicBlockDelta,
@@ -12,6 +12,11 @@ import {
   anthropicTextBlock,
   anthropicTextReply,
   createFakeClock,
+  geminiChunk,
+  geminiStream,
+  geminiTextReply,
+  startFakeGemini,
+  UNCONFIGURED_NETWORK,
   openResponsesStream,
   openResponsesTextReply,
   openingEvents,
@@ -26,8 +31,10 @@ import { chunkLine, doneLine, makeOllamaAdapter, startFakeOllama } from './ollam
 import { FAKE_API_KEY, REMOTE_CAPABILITIES } from './upstream-gateway-support.ts';
 import { UNDICI_DEFAULT_LIVENESS } from '@momonga/testkit';
 
-export type AdapterKind = 'chat-completions' | 'anthropic' | 'ollama' | 'open-responses';
-export const ADAPTER_KINDS: readonly AdapterKind[] = ['chat-completions', 'anthropic', 'ollama', 'open-responses'];
+export type AdapterKind = 'chat-completions' | 'anthropic' | 'ollama' | 'open-responses' | 'gemini';
+export const ADAPTER_KINDS: readonly AdapterKind[] = ['chat-completions', 'anthropic', 'ollama', 'open-responses', 'gemini'];
+
+export const SENDS_REASONING_TEXT: readonly AdapterKind[] = ['chat-completions', 'anthropic', 'ollama', 'open-responses'];
 
 export const OTHER_GATEWAY_KEY = Buffer.from('momonga-test-hmac-key-other-gateway-padded', 'utf8');
 
@@ -70,6 +77,11 @@ const anthropicReply = (step: Script): FakeUpstreamReply =>
         ...anthropicMessageEnd('end_turn'),
       ])
     : anthropicTextReply([step.text]);
+
+const geminiReply = (step: Script): FakeUpstreamReply =>
+  'reasoning' in step
+    ? geminiStream([geminiChunk([{ text: step.reasoning.text, thought: true }]), geminiChunk([{ text: 'answer', thoughtSignature: step.reasoning.opaque }], { finishReason: 'STOP' })])
+    : geminiTextReply([step.text]);
 
 let relayIds = 0;
 
@@ -114,6 +126,19 @@ const startUpstream = async (kind: AdapterKind, script: readonly Script[]): Prom
     });
     registerCleanup(() => adapter.close());
     const bodies = () => fake.requests.filter((request) => request.path === '/v1/messages').map((request: any) => request.body.messages);
+    return { adapter, bodies, wire: () => JSON.stringify(bodies().at(-1)) };
+  }
+  if (kind === 'gemini') {
+    const fake = await startFakeGemini({ apiKey: FAKE_API_KEY, script: script.map(geminiReply) });
+    registerCleanup(() => fake.close());
+    const adapter = createGeminiAdapter({ liveness: UNDICI_DEFAULT_LIVENESS,
+      resolveEndpoint: async () => ({ kind: 'tcp', baseUrl: fake.baseUrl, network: UNCONFIGURED_NETWORK }),
+      authSource: keyAuthSource(async () => FAKE_API_KEY),
+      capabilities: async () => REMOTE_CAPABILITIES,
+      clock: createFakeClock(START_MS),
+    });
+    registerCleanup(() => adapter.close());
+    const bodies = () => fake.streamRequests().map((request: any) => request.body.contents);
     return { adapter, bodies, wire: () => JSON.stringify(bodies().at(-1)) };
   }
   const fake = await startFakeOpenResponses({ script: script.map(relayReply) });

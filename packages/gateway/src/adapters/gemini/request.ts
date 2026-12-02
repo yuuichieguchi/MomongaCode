@@ -13,7 +13,7 @@ import { ownReasoning } from '../shared/reasoning-origin.ts';
 import { SYSTEM_PART_SEPARATOR, systemTextOf } from '../shared/system-text.ts';
 
 export type GeminiFunctionCall = { id: string; name: string; args: Record<string, unknown> };
-export type GeminiFunctionResponse = { id: string; name: string; response: { output: string | GeminiPart[] } };
+export type GeminiFunctionResponse = { id: string; name: string; response: { output: string } };
 
 export type GeminiPart =
   | { text: string; thoughtSignature?: string }
@@ -77,9 +77,6 @@ const contentParts = (content: string | readonly ContentPart[]): GeminiPart[] =>
   return content.flatMap((part) => (part.type === 'input_image' ? [imagePartOf(part)] : textParts(textOfContent([part]))));
 };
 
-const outputOf = (output: string | readonly ContentPart[]): string | GeminiPart[] =>
-  typeof output === 'string' || output.every((part) => part.type !== 'input_image') ? textOfContent(output) : contentParts(output);
-
 const callNameOf = (callNames: ReadonlyMap<string, string>, callId: string): string => {
   const name = callNames.get(callId);
   if (name === undefined) {
@@ -102,7 +99,7 @@ const pieceOf = (item: AdapterInputItem, origin: ReasoningOrigin, fence: string 
       return {
         role: 'user',
         responses: true,
-        parts: [{ functionResponse: { id: item.call_id, name: callNameOf(callNames, item.call_id), response: { output: outputOf(item.output) } } }],
+        parts: [{ functionResponse: { id: item.call_id, name: callNameOf(callNames, item.call_id), response: { output: textOfContent(item.output) } } }],
       };
     case 'message':
       if (item.role === 'system' || item.role === 'developer') return undefined;

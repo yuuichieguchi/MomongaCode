@@ -10,6 +10,7 @@ import { upstreamSseEvents } from '../shared/body-reading.ts';
 import { createUpstreamClassifier } from '../shared/classify.ts';
 import { summaryOfTerminal, summaryRequestOf } from '../shared/compact.ts';
 import { gatewayOutputCeilingOf, watchContent, watchedPostOf } from '../shared/content-idle.ts';
+import type { ContentWatch } from '../shared/content-idle.ts';
 import { StreamFailure, UpstreamProtocolError } from '../shared/failures.ts';
 import { createEndpointPool, routeReportOf } from '../shared/http-client.ts';
 import { httpErrorOf, retryAfterHint } from '../shared/http-error.ts';
@@ -59,7 +60,7 @@ export const createGeminiAdapter = (options: GeminiAdapterOptions): GeminiAdapte
     const { ledger, jsonReply, body } = planOf(request, ctx.target, capabilities, ctx.reasoningOrigin);
     const upstream = new AbortController();
     const signal = AbortSignal.any([ctx.signal, upstream.signal]);
-    const watch = watchContent(options.liveness);
+    let watch: ContentWatch | undefined;
     try {
       const endpoint = await options.resolveEndpoint(ctx.target, signal);
       const response = await sendAuthorized(options.authSource(ctx.target), signal, (key) =>
@@ -73,6 +74,8 @@ export const createGeminiAdapter = (options: GeminiAdapterOptions): GeminiAdapte
         }),
       );
       if (response.status !== 200) throw await httpErrorOf(response, options.clock, geminiErrorDetail, GEMINI_ERROR_VOCABULARY);
+      const contentWatch = watchContent(options.liveness);
+      watch = contentWatch;
       const emitter = new ResponseEmitter({
         clock: options.clock,
         model: request.model,
@@ -82,13 +85,13 @@ export const createGeminiAdapter = (options: GeminiAdapterOptions): GeminiAdapte
         nonStrict: ledger.nonStrict,
         narrowings: ledger.narrowings,
         jsonReply: jsonReplyPathOf(jsonReply),
-        onOutput: () => watch.touch(),
+        onOutput: contentWatch.touch,
         outputCeiling: gatewayOutputCeilingOf(capabilities),
         ...retryAfterHint(response, options.clock),
       });
       const driver = new GeminiStreamDriver(emitter, options.clock);
       try {
-        for await (const message of upstreamSseEvents(watch.source(response.body))) {
+        for await (const message of upstreamSseEvents(contentWatch.source(response.body))) {
           ctx.signal.throwIfAborted();
           for (const event of await driver.accept(parseGeminiChunk(message.data))) {
             ctx.signal.throwIfAborted();
@@ -107,7 +110,7 @@ export const createGeminiAdapter = (options: GeminiAdapterOptions): GeminiAdapte
         }
       }
     } finally {
-      watch.dispose();
+      watch?.dispose();
       upstream.abort();
     }
   }
