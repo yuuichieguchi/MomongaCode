@@ -53,6 +53,7 @@ const setup = async ({ trusted = true, window = 100_000, limits = { maxSteps: 10
   const open = new Set<string>([auto.id]);
   const trustAsked: string[] = [];
   const settings = {
+    modelReasoningNotices: async () => new Map<string, string>(),
     trusted: async (session: { id: string; cwd: string }) => {
       trustAsked.push(session.id);
       return (await store.trust.decisionAsked(session.cwd, NEVER_CANCELLED)).decision === 'trusted';

@@ -559,7 +559,7 @@ const driveClaim = async (
   if (run.parentRunId === null && recorded === undefined) {
     const candidates = fileFactsOf({ settings: toolSet.fileWarnings, mcp: [], pendingServers: [], skills: skills.warnings, agents: agentSet?.warnings ?? [] }).map((fact) => fact.message);
     const modelNotices = await options.settings.modelReasoningNotices(control.signal);
-    const shown = store.warnings.show({ stateSession: store.rootSessionId(session.id), target: { kind: 'run', claim }, code: FILE_WARNING_CODE, candidates, prune: [...candidates, ...modelNotices] });
+    const shown = store.warnings.show({ stateSession: store.rootSessionId(session.id), target: { kind: 'run', claim }, code: FILE_WARNING_CODE, candidates, prune: [...candidates, ...modelNotices.values()] });
     if (shown.kind === 'lease_lost') control.lost();
     journal.sync();
   }

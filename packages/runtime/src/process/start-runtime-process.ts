@@ -915,6 +915,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           return pageRunBodies(traceStore, runId, after, limit);
         },
         mcp: toolRuntime.mcpAdmin,
+        modelReasoningNotices: (signal) => settingsComposition.settings.modelReasoningNotices(signal),
         fileFacts: createSessionFileFacts({ home: canonicalHome, settings: settingsComposition, skills: skillsPort, agents: agentsPort, valuesOf: clientValuesOf(store.clients) }),
         markerOwners: toolRuntime.owners,
         role: rolePort,
@@ -1029,6 +1030,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         clock,
         role: rolePort,
         isIdle,
+        openSessionIds: () => notifier.watchedSessionIds(),
         evidenceRun: evidenceRunFor,
         platform,
         maxAttempts: STORE_MAX_ATTEMPTS,

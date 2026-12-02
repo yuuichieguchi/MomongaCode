@@ -8,6 +8,7 @@ import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersed
 import type { AnnouncedRowInput, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
 import { createAutoClassifier } from './auto-classifier.ts';
+import { claimModelUse } from '../model-warnings.ts';
 import { haltRun, hookContextFactsFor, hookRunContextFor } from './hook-step.ts';
 import { announcementRowsOf, recordDropped } from './client-hooks.ts';
 import type { AnnouncedWait } from './client-hooks.ts';
@@ -363,7 +364,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
         hookRunContextFor(ctx, session, hookSettings, policy, held.sandbox, await held.shell(), bash.drainIdleMs, (execution) => journal.append([{ type: 'hook.completed', ...execution }]), await hookContextFactsFor(ctx, hookSettings)),
       )
     : undefined;
-  const classifier = session.permissionMode === 'auto' ? createAutoClassifier(ctx, options.tools.sessionState(session).cwd, step) : undefined;
+  const classifier = session.permissionMode === 'auto' ? createAutoClassifier(ctx, options.tools.sessionState(session).cwd, step, claimModelUse(ctx)) : undefined;
   const spans = new Map<string, TraceSpan>();
   const halt: { reason?: string; hookEvent?: string } = {};
   const formatOutput = batchFormatterOf(ctx);

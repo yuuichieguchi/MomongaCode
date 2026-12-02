@@ -157,6 +157,7 @@ describe('partial assistant text on an interrupted stream', () => {
         recordingRaised: <T>(pending: Promise<T>): Promise<T> => pending,
       },
       options: {
+        settings: { modelReasoningNotices: async () => new Map<string, string>() },
         clock: env.clock,
         timers: env.timers,
         gateway: {

@@ -100,6 +100,7 @@ export type RunServiceOptions = {
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   mcp: McpAdminPort;
   fileFacts: RunAppDeps['fileFacts'];
+  modelReasoningNotices: RunAppDeps['modelReasoningNotices'];
   role: RolePort;
   work: { runs(): readonly string[]; jobs(): readonly { id: string; command: string }[] };
   ignorableMarkerDirectories: (signal: AbortSignal) => Promise<readonly string[]>;
@@ -242,6 +243,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     recomputeFacts: options.recomputeFacts,
     mcp: options.mcp,
     fileFacts: options.fileFacts,
+    modelReasoningNotices: options.modelReasoningNotices,
     markerOwners: options.markerOwners ?? createMarkerOwners(),
     ignorableMarkerDirectories: options.ignorableMarkerDirectories,
     files: options.files,

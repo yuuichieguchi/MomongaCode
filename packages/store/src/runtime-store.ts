@@ -1710,7 +1710,6 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   const { foldState: warningStateOf, ...warnings } = createWarningsStore(db, decodeContext, {
     transaction,
     liveRun: { sessionOf: (claim) => fenced(claim)?.sessionId, append: (claim, payloads) => appendToClaim(claim, payloads, {}) },
-    endedRun: { sessionOf: (runId) => requireRun(runId).sessionId, append: appendToEndedRun },
     sessionEvent: { append: appendSessionEvent },
   });
 

@@ -509,6 +509,7 @@ export type ServiceOverrides = {
   skillsTrusted?: () => boolean;
   mcp?: McpAdminPort;
   fileFacts?: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly { message: string; asked: boolean }[]>;
+  modelReasoningNotices?: (signal: AbortSignal) => Promise<ReadonlyMap<string, string>>;
   userInput?: runtime.UserInputPort;
   evidenceRun?: (project: string) => EvidenceRun;
   issues?: IssuePort;
@@ -654,6 +655,7 @@ export const serviceOptions = (
   skillFiles: nodeFileSystem,
   mcp: overrides.mcp ?? unusedMcpAdmin,
   fileFacts: overrides.fileFacts ?? (async () => []),
+  modelReasoningNotices: overrides.modelReasoningNotices ?? (async () => new Map<string, string>()),
   userInput: overrides.userInput ?? unusedUserInput,
   defaults: { model: MODEL_ID, runTimeoutMs: DEFAULT_TIMEOUT_MS, limits: { ...DEFAULT_LIMITS } },
   notifier: base.notifier,

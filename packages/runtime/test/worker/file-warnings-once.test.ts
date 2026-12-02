@@ -192,7 +192,7 @@ describe('a model reasoning text in the root state at the start of a root run', 
   it('stays in the state while the settings still report it', async () => {
     const env = await makeEnv();
     seedReasoning(env);
-    env.settings.reasoningNoticesValue = [REASONING_NOTICE];
+    env.settings.reasoningNoticesValue = new Map([['fm', REASONING_NOTICE]]);
 
     await completedRun(env, noFacts(), 'First');
 
@@ -202,7 +202,7 @@ describe('a model reasoning text in the root state at the start of a root run', 
   it('is dropped from the state once the settings no longer report it', async () => {
     const env = await makeEnv();
     seedReasoning(env);
-    env.settings.reasoningNoticesValue = [];
+    env.settings.reasoningNoticesValue = new Map();
 
     await completedRun(env, noFacts(), 'First');
 

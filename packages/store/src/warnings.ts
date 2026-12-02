@@ -9,7 +9,7 @@ import type { Claim, LeaseLost } from './types.ts';
 
 export type WarningCode = typeof FILE_WARNING_CODE | typeof MODEL_REASONING_UNDECLARED_CODE;
 
-export type WarningTarget = { kind: 'run'; claim: Claim } | { kind: 'ended-run'; runId: string } | { kind: 'session'; sessionId: string };
+export type WarningTarget = { kind: 'run'; claim: Claim } | { kind: 'session'; sessionId: string };
 
 export type WarningScreen = 'new' | { carry: string };
 
@@ -38,7 +38,6 @@ export type WarningsWriters = {
     sessionOf(claim: Claim): string | undefined;
     append(claim: Claim, payloads: readonly RunEventPayload[]): { kind: 'ok'; lastSeq: number } | LeaseLost;
   };
-  endedRun: { sessionOf(runId: string): string; append(runId: string, payloads: readonly RunEventPayload[]): void };
   sessionEvent: { append(sessionId: string, payload: SessionEventPayload): void };
 };
 
@@ -75,7 +74,6 @@ export const createWarningsStore = (db: DatabaseSync, decodeContext: DecodeConte
 
   const targetSessionOf = (target: WarningTarget): string | undefined => {
     if (target.kind === 'run') return writers.liveRun.sessionOf(target.claim);
-    if (target.kind === 'ended-run') return writers.endedRun.sessionOf(target.runId);
     return target.sessionId;
   };
 
@@ -84,8 +82,7 @@ export const createWarningsStore = (db: DatabaseSync, decodeContext: DecodeConte
       const appended = writers.liveRun.append(target.claim, payloads);
       return appended.kind === 'ok' ? { kind: 'ok', shown: [], lastSeq: appended.lastSeq } : appended;
     }
-    if (target.kind === 'ended-run') writers.endedRun.append(target.runId, payloads);
-    else for (const payload of payloads) writers.sessionEvent.append(target.sessionId, payload);
+    for (const payload of payloads) writers.sessionEvent.append(target.sessionId, payload);
     return { kind: 'ok', shown: [] };
   };
 

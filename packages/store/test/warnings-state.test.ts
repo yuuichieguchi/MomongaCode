@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Claim, Run, RuntimeStore } from '@momonga/store';
-import { LEASE_MS, START_MS, cancelToEnd, enqueue, harness, mustClaim, mustRun, newSession, rawDb } from './helpers.ts';
+import { LEASE_MS, START_MS, enqueue, harness, mustClaim, mustRun, newSession, rawDb } from './helpers.ts';
 
-type Target = { kind: 'run'; claim: Claim } | { kind: 'ended-run'; runId: string } | { kind: 'session'; sessionId: string };
+type Target = { kind: 'run'; claim: Claim } | { kind: 'session'; sessionId: string };
 type ShowInput = { stateSession: string; target: Target; code: 'file_warning' | 'model_reasoning_undeclared'; candidates: readonly string[]; prune?: readonly string[] };
 type ShowResult = { kind: 'ok'; shown: string[]; lastSeq?: number } | { kind: 'lease_lost' };
 type Warnings = {
@@ -162,17 +162,6 @@ describe('store.warnings.show', () => {
     await warningsOf(store).show({ stateSession: session.id, target: { kind: 'run', claim }, code: 'file_warning', candidates: ['a'], prune: ['a', 'z'] });
     await warningsOf(store).show({ stateSession: session.id, target: { kind: 'run', claim }, code: 'file_warning', candidates: ['a'], prune: ['a'] });
     expect(stateEventsOf(store, session.id)).toEqual([]);
-  });
-
-  it('appends model notices to an ended run', async () => {
-    const { store } = harness();
-    const session = newSession(store);
-    const run = await enqueue(store, session.id);
-    await cancelToEnd(store, run.id);
-    const result = await warningsOf(store).show({ stateSession: session.id, target: { kind: 'ended-run', runId: run.id }, code: 'model_reasoning_undeclared', candidates: ['m'] });
-    expect(result).toMatchObject({ kind: 'ok', shown: ['m'] });
-    expect(noticesOfRun(store, run.id)).toContainEqual({ level: 'warning', code: 'model_reasoning_undeclared', message: 'm' });
-    expect(warningsOf(store).stateOf(session.id)).toEqual(['m']);
   });
 
   it('appends session-level notices to a session target', async () => {

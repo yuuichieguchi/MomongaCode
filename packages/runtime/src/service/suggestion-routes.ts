@@ -7,6 +7,8 @@ import type { Clock, GatewayPort, KeylessStreamPort } from '../ports.ts';
 import { spokenTurnsOf, suggestionBodyOf, suggestionInputOf, suggestionOutputTokensOf, suggestionSkipOf, suggestionTranscriptOf } from '../suggestion/request.ts';
 import { streamAdmittedKeyless, withAdmission } from '../worker/admitted-request.ts';
 import type { BudgetAccount } from '../worker/admitted-request.ts';
+import { openSessionsModelUse } from '../model-warnings.ts';
+import type { ModelNotices } from '../model-warnings.ts';
 import { readCompactPin } from '../worker/compact-pin.ts';
 import { EXACT_MODEL } from '../worker/exact-model.ts';
 import { readRunLimits } from '../worker/limits.ts';
@@ -25,10 +27,11 @@ export type SuggestionGateway = Pick<GatewayPort, 'countTokens' | 'model' | 'quo
 export type SuggestionRoutesDeps = {
   store: Pick<
     RuntimeStore,
-    'getSession' | 'getRun' | 'listRuns' | 'rootSessionId' | 'userShell' | 'inbox' | 'readLatestRunEventBefore' | 'readRunEventsOfTypes' | 'treeSpend' | 'admitModelRequest' | 'chargeEndedRun'
+    'getSession' | 'getRun' | 'listRuns' | 'rootSessionId' | 'userShell' | 'inbox' | 'readLatestRunEventBefore' | 'readRunEventsOfTypes' | 'treeSpend' | 'admitModelRequest' | 'chargeEndedRun' | 'warnings'
   >;
   gateway: SuggestionGateway;
-  notifier: Pick<RunNotifier, 'watchSession'>;
+  notifier: Pick<RunNotifier, 'subscribe' | 'watchedSessionIds'>;
+  modelReasoningNotices: ModelNotices;
   suggestions: SessionSlotRegistry;
   clock: Clock;
   timers: ServiceTimers;
@@ -114,7 +117,7 @@ export const registerSuggestionRoutes = (route: RouteRegistrar, deps: Suggestion
       async ({ admitted, proof }): Promise<Streamed | undefined> => {
         if (store.userShell.runActive(session.id)) return undefined;
         const runStarted = new AbortController();
-        const unwatch = notifier.watchSession(session.id, () => {
+        const unwatch = notifier.subscribe(() => {
           if (store.userShell.runActive(session.id)) runStarted.abort(new Error(`a run of session ${session.id} started, so the suggestion is no longer wanted`));
         });
         const callSignal = AbortSignal.any([signal, runStarted.signal]);
@@ -125,6 +128,7 @@ export const registerSuggestionRoutes = (route: RouteRegistrar, deps: Suggestion
           proof,
           body,
           { deadlineAt: deps.clock.now() + deps.defaults.runTimeoutMs, signal: callSignal, role: 'suggestion', runId: run.id, sessionId: session.id },
+          openSessionsModelUse({ store, notices: deps.modelReasoningNotices }, () => [store.rootSessionId(run.sessionId)], () => notifier.watchedSessionIds()),
         )[Symbol.asyncIterator]();
         let next = events.next();
         let terminal: ModelResult | undefined;

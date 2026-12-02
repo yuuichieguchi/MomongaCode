@@ -30,6 +30,7 @@ import { billedDetailOf } from './model-stream.ts';
 import type { Capabilities, CompactRequest, CompactResource, CompactionInputItem, ContentPart, FunctionTool, InputItem, MessageInputItem, NoticeReduction, RunEvent, RunEventPayload, RunState, SummaryFidelity } from '@momonga/protocol';
 import { foldRunState } from '@momonga/store';
 import { GatewayRequestError } from '../gateway-client.ts';
+import { claimModelUse } from '../model-warnings.ts';
 import { AdmissionRefusedError, ceilingOf, compactAdmitted, overCeiling, withAdmission } from './admitted-request.ts';
 import { stopIfRefused } from './budget-stop.ts';
 import { recallQueryOf } from '../memory/recall-query.ts';
@@ -451,7 +452,7 @@ export const compactThrough = async (ctx: ClaimContext, plan: CompactionSource):
             traceparent: ctx.agentSpan.traceparent,
             runId: ctx.run.id,
             sessionId: ctx.run.sessionId,
-          }),
+          }, claimModelUse(ctx)),
         );
         return { resource, startedAt };
       } catch (error) {

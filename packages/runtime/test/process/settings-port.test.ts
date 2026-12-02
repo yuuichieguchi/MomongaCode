@@ -375,7 +375,7 @@ describe('settings composition (fake timers, not used by the code under test)', 
 });
 
 describe('the model reasoning notices of the settings composition', () => {
-  it('reports the notice of the anthropic model whose reasoning is undeclared, and none for the declared one', async () => {
+  it('reports the notice of the anthropic model whose reasoning is undeclared under its canon key, and none for the declared one', async () => {
     const f = await makeRuntimeFixture();
     const capabilities = { contextWindow: 8192, maxOutputTokens: 1024 };
     writeUserSettings(
@@ -388,11 +388,11 @@ describe('the model reasoning notices of the settings composition', () => {
       }),
     );
     const { settings: loaded } = await loadUserSettings({ env: { [DECLARED_CREDENTIAL]: 'value' }, home: f.temp.home, signal: signalNever() });
-    const resolved = [...loaded.models.models.values()];
-    const undeclared = resolved.find((model) => model.ownName === 'undeclared');
-    if (undeclared?.reasoningNotice === undefined) throw new Error('the config package gave the undeclared model no reasoning notice');
-    expect(resolved.find((model) => model.ownName === 'declared')?.reasoningNotice).toBeUndefined();
+    const resolved = [...loaded.models.models.entries()];
+    const undeclared = resolved.find(([, model]) => model.ownName === 'undeclared');
+    if (undeclared?.[1].reasoningNotice === undefined) throw new Error('the config package gave the undeclared model no reasoning notice');
+    expect(resolved.find(([, model]) => model.ownName === 'declared')?.[1].reasoningNotice).toBeUndefined();
 
-    expect(await f.composition.settings.modelReasoningNotices(signalNever())).toEqual([undeclared.reasoningNotice]);
+    expect(await f.composition.settings.modelReasoningNotices(signalNever())).toEqual(new Map([[undeclared[0], undeclared[1].reasoningNotice]]));
   });
 });

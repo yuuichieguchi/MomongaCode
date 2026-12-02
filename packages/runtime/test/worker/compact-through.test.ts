@@ -64,6 +64,7 @@ const contextFor = (options: ContextOptions = {}) => {
   const capabilityRequests: string[] = [];
   const ctx = {
     options: {
+      settings: { modelReasoningNotices: async () => new Map<string, string>() },
       clock: {
         now: () => {
           clockReads.count += 1;

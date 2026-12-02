@@ -26,6 +26,7 @@ import { createSessionInspectorState } from './session-inspector-state.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { SessionSlotRegistry } from './session-slots.ts';
 import { registerSuggestionRoutes } from './suggestion-routes.ts';
+import type { ModelNotices } from '../model-warnings.ts';
 import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import {
@@ -171,6 +172,7 @@ export type RunAppDeps = {
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   mcp: McpAdminPort;
   fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
+  modelReasoningNotices: ModelNotices;
   markerOwners: MarkerOwners;
   ignorableMarkerDirectories: (signal: AbortSignal) => Promise<readonly string[]>;
   files: FileSystem;
@@ -1170,6 +1172,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     store,
     gateway: deps.gateway,
     notifier,
+    modelReasoningNotices: deps.modelReasoningNotices,
     suggestions: deps.suggestions,
     clock: deps.clock,
     timers: deps.timers,

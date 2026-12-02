@@ -10,6 +10,7 @@ import { elapsedMsSince } from '../service/timers.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { ceilingOf, streamAdmitted, unpaidMessage, withAdmission } from './admitted-request.ts';
 import type { BudgetAccount } from './admitted-request.ts';
+import type { ModelUse } from '../model-warnings.ts';
 import type { ClaimContext } from './claim-context.ts';
 import { GatewayFailureError } from './errors.ts';
 import { EXACT_MODEL } from './exact-model.ts';
@@ -80,6 +81,7 @@ export type ClassifierCallOptions<P extends UsageChargePurpose> = {
   streamOptions(): Pick<GatewayCallOptions, 'deadlineAt' | 'traceparent' | 'sessionId'>;
   onSending(): void;
   onLeaseLost(): never;
+  shownAt: ModelUse;
 };
 
 const hasRefusal = (response: ResponseResource): boolean =>
@@ -127,7 +129,7 @@ const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCall
       ...options.streamOptions(),
       signal,
       role: 'classifier',
-    });
+    }, options.shownAt);
     for await (const event of events) {
       if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(timers, startedAt);
       terminal = terminalResultOf(event) ?? terminal;
@@ -244,7 +246,7 @@ const designationOf = (ctx: ClaimContext): ClassifierDesignation => {
   return { name: rootModel, resolve: (views) => resolveStoredModelRef(storedModelRef(rootModel), views) };
 };
 
-export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number): AutoClassifier => ({
+export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number, shownAt: ModelUse): AutoClassifier => ({
     classify: async (request) => {
       const recorded = ctx.journal.state.pendingCalls[request.callId]?.classification;
       if (recorded?.subjectDigest === request.subjectDigest) return recorded.outcome;
@@ -268,6 +270,7 @@ export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: numbe
           ctx.journal.verifyLease();
           throw new Error(`the store refused the classifier request of run ${ctx.run.id} for a lost lease that the journal still holds`);
         },
+        shownAt,
       });
       if (call.kind === 'retired') throw call.error;
       const outcome = call.kind === 'answered' && classifierAllows(call.verdict) ? 'allow' : 'ask';
