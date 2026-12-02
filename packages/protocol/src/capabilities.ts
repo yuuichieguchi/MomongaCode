@@ -22,6 +22,7 @@ export type ToolCallingState = ToolCallingMode | NeedsProbe | Probing | Unavaila
 export type ProbingCapabilities = { toolCalling: Probing; source: 'unprobed' };
 export type UnavailableCapabilities = { toolCalling: Unavailable; source: 'unprobed' };
 export type NotListedCapabilities = ProbingCapabilities | UnavailableCapabilities;
+export type ConversationCapabilities = { outputKind: 'conversation' };
 export type ToolCallingSetting = 'native' | 'constrained' | 'auto';
 
 export const TARGET_BILLINGS = ['metered', 'local', 'plan'] as const;
@@ -293,7 +294,7 @@ export type Readiness =
   | Probing
   | { state: 'unavailable'; message: string };
 
-export type ReadinessInput = ({ toolCalling: ToolCallingState; unavailable?: undefined } & Partial<Omit<CapabilitiesCore, 'toolCalling'>>) | { unavailable: string };
+export type ReadinessInput = ({ toolCalling: ToolCallingState; unavailable?: undefined } & Partial<Omit<CapabilitiesCore, 'toolCalling'>>) | { unavailable: string } | ConversationCapabilities;
 
 const NO_TOOLS_MESSAGE = 'This model cannot call tools. MomongaCode will answer without reading or changing files.';
 
@@ -323,6 +324,7 @@ export const readinessRemedy = (state: 'no_tools' | 'unavailable', surface: Reme
 export function agentReadiness(input: { unavailable: string }): Extract<Readiness, { state: 'unavailable' }>;
 export function agentReadiness(input: ReadinessInput): Readiness;
 export function agentReadiness(input: ReadinessInput): Readiness {
+  if (isConversationCapabilities(input)) return { state: 'ready' };
   if (input.unavailable !== undefined) return { state: 'unavailable', message: input.unavailable };
   const { toolCalling } = input;
   if (typeof toolCalling !== 'string') {
@@ -333,13 +335,21 @@ export function agentReadiness(input: ReadinessInput): Readiness {
   return toolCalling === 'none' ? { state: 'no_tools', message: NO_TOOLS_MESSAGE } : { state: 'ready' };
 }
 
-export const isProbingCapabilities = (capabilities: { toolCalling: ToolCallingState }): capabilities is ProbingCapabilities => agentReadiness({ toolCalling: capabilities.toolCalling }).state === 'probing';
+type ListedMember = { toolCalling: ToolCallingState } | ConversationCapabilities;
 
-export const isUnavailableCapabilities = (capabilities: { toolCalling: ToolCallingState }): capabilities is UnavailableCapabilities =>
-  typeof capabilities.toolCalling === 'object' && capabilities.toolCalling.state === 'unavailable';
+export const isProbingCapabilities = (capabilities: ListedMember): capabilities is ProbingCapabilities =>
+  !isConversationCapabilities(capabilities) && agentReadiness({ toolCalling: capabilities.toolCalling }).state === 'probing';
 
-export const isNotListedCapabilities = (capabilities: { toolCalling: ToolCallingState }): capabilities is NotListedCapabilities =>
+export const isUnavailableCapabilities = (capabilities: ListedMember): capabilities is UnavailableCapabilities =>
+  !isConversationCapabilities(capabilities) && typeof capabilities.toolCalling === 'object' && capabilities.toolCalling.state === 'unavailable';
+
+export const isNotListedCapabilities = (capabilities: ListedMember): capabilities is NotListedCapabilities =>
   isUnavailableCapabilities(capabilities) || isProbingCapabilities(capabilities);
+
+export const CONVERSATION_CAPABILITIES: ConversationCapabilities = { outputKind: 'conversation' };
+
+export const isConversationCapabilities = (capabilities: object): capabilities is ConversationCapabilities =>
+  !('toolCalling' in capabilities) && !('unavailable' in capabilities) && 'outputKind' in capabilities && capabilities.outputKind === 'conversation';
 
 export const notListedMessage = (capabilities: NotListedCapabilities): string => capabilities.toolCalling.message;
 

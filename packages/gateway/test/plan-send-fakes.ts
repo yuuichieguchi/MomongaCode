@@ -1,5 +1,5 @@
 import { planProfileOf } from '@momonga/config';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { createFakeClock } from '@momonga/testkit';
 import type { PlanFetch, PlanSleep } from '../src/plan/refresh.ts';
 import { START_MS } from './plan-support.ts';
@@ -12,7 +12,7 @@ export const DISCOVERY_URL = `${ISSUER}/.well-known/openid-configuration`;
 export const REVOKE_URL = `${ISSUER}/oauth/revoke`;
 export const WAIT_POLICY = { totalWaitMs: 60_000, baseMs: 100, maxMs: 1000, random: () => 0.5 };
 
-export const sendProfile = (): PlanProfile => {
+export const sendProfile = (): RequestPlanProfile => {
   const shipped = planProfileOf('chatgpt');
   return { ...shipped, oauth: { ...shipped.oauth!, issuer: ISSUER, discoveryUrl: DISCOVERY_URL, tokenUrl: TOKEN_URL } };
 };

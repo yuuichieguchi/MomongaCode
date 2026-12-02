@@ -1,4 +1,4 @@
-import type { PlanProfile, PlanProfileExternalCli } from '@momonga/config';
+import type { RequestPlanProfile, PlanProfileExternalCli } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
 import type { Clock, Timing } from '@momonga/foundation';
 import {
@@ -63,7 +63,7 @@ export type CliChildProcess = {
 export type SpawnCliProcess = (command: string, args: readonly string[]) => CliChildProcess;
 
 export type CliSubprocessAdapterOptions = {
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   cli: PlanProfileExternalCli;
   capabilities: (target: AdapterTarget) => Promise<Capabilities>;
   clock: Clock;
@@ -121,17 +121,17 @@ const NO_SIGNALS: CliFailureSignals = {
   retryAfterMs: undefined,
 };
 
-const ruleForStatus = (profile: PlanProfile, status: number) =>
+const ruleForStatus = (profile: RequestPlanProfile, status: number) =>
   profile.errorRules.find((rule) => rule.match.kind === 'status' && rule.match.status === status);
 
-const cliFailureMessage = (profile: PlanProfile, status: Exclude<CliFailureStatus, 'missing'>, detail: string): string => {
+const cliFailureMessage = (profile: RequestPlanProfile, status: Exclude<CliFailureStatus, 'missing'>, detail: string): string => {
   if (status === 429) return profile.messages.usageLimitMessage;
   if (status === 401) return profile.messages.signInExpiredMessage;
   if (status === 403) return profile.messages.notEligibleMessage;
   return detail === '' ? `${profile.messages.identityLabel} CLI failed` : detail;
 };
 
-export const classifyCliError = (cli: PlanProfileExternalCli, profile: PlanProfile, detail: string, spawnCode?: string, signals: CliFailureSignals = NO_SIGNALS): StreamFailure => {
+export const classifyCliError = (cli: PlanProfileExternalCli, profile: RequestPlanProfile, detail: string, spawnCode?: string, signals: CliFailureSignals = NO_SIGNALS): StreamFailure => {
   const status = cliFailureStatusOf({
     assistantError: signals.assistantError,
     assistantApiError: signals.assistantApiError,

@@ -1,4 +1,4 @@
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import {
   PLAN_DISABLED_STATE,
   PLAN_STORE_UNREADABLE_STATE,
@@ -67,7 +67,7 @@ const INVALID_CLIENT_CAUSE = 'invalid_client';
 
 const SIGN_IN_STATES: ReadonlySet<PlanAccountState> = new Set<PlanAccountState>(['needs_sign_in', 'signing_out', 'registered']);
 
-export const signInRequiredMessage = (profile: PlanProfile, record: PlanRecord | undefined): string => {
+export const signInRequiredMessage = (profile: RequestPlanProfile, record: PlanRecord | undefined): string => {
   if (record?.state !== 'needs_sign_in') return profile.messages.signInRequiredMessage;
   return record.cause === INVALID_CLIENT_CAUSE ? REGISTRATION_INVALID_MESSAGE : profile.messages.signInExpiredMessage;
 };
@@ -78,7 +78,7 @@ export const activePause = (record: PlanRecord, nowMs: number): PlanPause | unde
   return paused.until === undefined || nowMs < paused.until ? paused : undefined;
 };
 
-export const blockingCondition = (profile: PlanProfile, view: AccountView, nowMs: number): Condition | undefined => {
+export const blockingCondition = (profile: RequestPlanProfile, view: AccountView, nowMs: number): Condition | undefined => {
   if (view.kind === 'unreadable') return { reason: PLAN_STORE_UNREADABLE_STATE, code: PLAN_STORE_UNREADABLE_CODE, detail: view.cause };
   if (view.kind === 'absent' || SIGN_IN_STATES.has(view.record.state)) {
     return { reason: SIGN_IN_REQUIRED_CODE, code: SIGN_IN_REQUIRED_CODE, detail: signInRequiredMessage(profile, view.kind === 'absent' ? undefined : view.record) };
@@ -100,7 +100,7 @@ export const unavailableFailure = (): PlanCredentialError =>
 export const hostIdentityFailure = (error: unknown): PlanCredentialError =>
   new PlanCredentialError(PLAN_HOST_IDENTITY_UNAVAILABLE_CODE, describeError(error), false);
 
-export const signInRequiredCondition = (profile: PlanProfile, record: PlanRecord | undefined): Condition => ({
+export const signInRequiredCondition = (profile: RequestPlanProfile, record: PlanRecord | undefined): Condition => ({
   reason: SIGN_IN_REQUIRED_CODE,
   code: SIGN_IN_REQUIRED_CODE,
   detail: signInRequiredMessage(profile, record),
@@ -111,7 +111,7 @@ export const conditionFailure = (condition: Condition): PlanCredentialError =>
     ? storeReadFailure(condition.detail, undefined)
     : new PlanCredentialError(condition.code, condition.detail, false, condition.retryAfterMs === undefined ? {} : { retryAfterMs: condition.retryAfterMs });
 
-const remediationOf = (reason: PlanHealthReason, profile: PlanProfile, label: string): string => {
+const remediationOf = (reason: PlanHealthReason, profile: RequestPlanProfile, label: string): string => {
   const login = `momonga auth login ${profile.id} --account ${label}`;
   switch (reason) {
     case SIGN_IN_REQUIRED_CODE:
@@ -126,7 +126,7 @@ const remediationOf = (reason: PlanHealthReason, profile: PlanProfile, label: st
   }
 };
 
-export const healthOf = (profile: PlanProfile, label: string | undefined, view: AccountView, nowMs: number): PlanHealth => {
+export const healthOf = (profile: RequestPlanProfile, label: string | undefined, view: AccountView, nowMs: number): PlanHealth => {
   const condition =
     blockingCondition(profile, view, nowMs) ??
     (view.kind === 'record' && view.unwritable !== undefined ? { reason: PLAN_STORE_UNWRITABLE_STATE, code: PLAN_STORE_UNWRITABLE_CODE, detail: view.unwritable } : undefined);

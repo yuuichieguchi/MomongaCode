@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { HOST_READ_BOUND_MS, claimPathOf, endedStoreCall, isAtomicWriteTemporary, isRecord, operationLimit, settledOrAborted, sweepLeftovers, systemFileLockPorts, systemRandom, withFileLock } from '@momonga/foundation';
 import type { Clock, CredentialEntry, FileSystem, KernelLockMechanism, LimitTiming, ListableCredentialStore, SecretBackend } from '@momonga/foundation';
 import { PLAN_ACCOUNT_STATES, PLAN_DISABLED_STATE, PLAN_LABEL_PATTERN, PLAN_REVOCATION_CONFIRMED, PLAN_REVOCATION_NONE, PLAN_REVOCATION_UNCONFIRMED, PLAN_SIGN_IN_FAILURE, PLAN_STORE_STATES, SIGNED_IN_OUTCOME, isPlanLabel } from '@momonga/protocol';
@@ -84,7 +84,7 @@ export type PlanRecord = {
 export type PlanPaths = { sessions: string; host: string; active: string };
 
 export type OpenPlanSessionsOptions = {
-  profiles: Readonly<Record<string, PlanProfile>>;
+  profiles: Readonly<Record<string, RequestPlanProfile>>;
   paths: PlanPaths;
   store: ListableCredentialStore;
   fileSystem: FileSystem;
@@ -151,7 +151,7 @@ type Fed = {
 
 type Account = {
   key: string;
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   label: string;
   loaded: Loaded | undefined;
   stored: { text: string | undefined } | undefined;
@@ -399,7 +399,7 @@ export const openPlanSessions = async (options: OpenPlanSessionsOptions): Promis
   const closing = new AbortController();
   let hostKnown = false;
 
-  const profileOf = (id: string): PlanProfile => planProfileNamed(options.profiles, id);
+  const profileOf = (id: string): RequestPlanProfile => planProfileNamed(options.profiles, id);
 
   const accountOf = (profileId: string, label: string): Account => {
     const key = recordKey(profileId, label);
@@ -1327,7 +1327,7 @@ export const openPlanSessions = async (options: OpenPlanSessionsOptions): Promis
 
   const unpinnedView = (): AccountView => (pointerProblem === undefined ? { kind: 'absent' } : { kind: 'unreadable', cause: pointerProblem });
 
-  const noActiveAccount = (profile: PlanProfile): PlanCredentialError =>
+  const noActiveAccount = (profile: RequestPlanProfile): PlanCredentialError =>
     conditionFailure(blockingCondition(profile, unpinnedView(), clock.now()) ?? signInRequiredCondition(profile, undefined));
 
   const signedOutSource = (profileId: string): AuthSource => {

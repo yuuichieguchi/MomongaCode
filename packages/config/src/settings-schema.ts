@@ -530,6 +530,18 @@ const OLLAMA_CONNECTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+const ACP_AGENT_CONNECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    adapter: { const: 'acp-agent' },
+    provider: PROVIDER_SCHEMA,
+    plan: { type: 'object', properties: { profile: PLAN_REFERENCE_SCHEMA.properties.profile }, required: ['profile'], additionalProperties: false },
+    models: { type: 'array', items: { type: 'object', properties: { id: MODEL_ID_SCHEMA }, required: ['id'], additionalProperties: false } },
+  },
+  required: ['adapter', 'plan'],
+  additionalProperties: false,
+} as const;
+
 const CHOICE_CAPABILITIES_SCHEMA = {
   type: 'object',
   properties: {
@@ -564,6 +576,7 @@ const MODEL_CONNECTION_SCHEMA = {
     GEMINI_CONNECTION_SCHEMA,
     OLLAMA_CONNECTION_SCHEMA,
     SYSTEM_ONE_CONNECTION_SCHEMA,
+    ACP_AGENT_CONNECTION_SCHEMA,
   ],
 } as const;
 

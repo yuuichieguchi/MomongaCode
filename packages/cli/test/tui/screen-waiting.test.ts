@@ -276,7 +276,7 @@ describe('the measuring poll (6.2)', () => {
     clock.advance(1000);
     await turn();
     expect(reads).toEqual([5000, 6000]);
-    expect(settled.map((entry) => entry.capabilities.toolCalling)).toEqual([unavailable]);
+    expect(settled.map((entry) => entry.capabilities)).toEqual([expect.objectContaining({ toolCalling: unavailable })]);
     expect(clock.pending()).toBe(0);
   });
 

@@ -12,7 +12,7 @@ export type ProbeKind = 'managed-process' | 'chat-completions-wire' | 'ollama-wi
 export type AdapterTraits = {
   readonly outputKind: ModelOutputKind;
   readonly credentials: 'none' | 'key';
-  readonly address: 'server' | 'written' | 'url';
+  readonly address: 'server' | 'written' | 'url' | 'none';
   readonly models: 'one' | 'many';
   readonly toolCallingSetting: boolean;
   readonly jsonOnlyForm: boolean;
@@ -120,6 +120,19 @@ export const ADAPTERS = {
     serverListable: false,
     wire: { outputKind: 'choice', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none' },
   },
+  'acp-agent': {
+    outputKind: 'conversation',
+    credentials: 'none',
+    address: 'none',
+    models: 'many',
+    toolCallingSetting: false,
+    jsonOnlyForm: false,
+    probeRecord: 'none',
+    probe: 'none',
+    measured: 'never',
+    serverListable: false,
+    wire: {},
+  },
 } as const satisfies Record<AdapterKind, AdapterTraits>;
 
 export type AdapterTable = Readonly<Record<string, AdapterTraits>>;
@@ -133,6 +146,11 @@ export type MeasuredBy<Target extends { adapter: AdapterKind }, Kind extends Pro
 export type ProbedBy<Target extends { adapter: AdapterKind }, Kind extends ProbeKind> = Extract<Target, { adapter: { [A in AdapterKind]: Adapters[A]['probe'] extends Kind ? A : never }[AdapterKind] }>;
 
 export type Probeable<Target extends { adapter: AdapterKind }> = ProbedBy<Target, Exclude<ProbeKind, 'none'>>;
+
+export type ConversationAdapter = { [A in AdapterKind]: Adapters[A]['outputKind'] extends 'conversation' ? A : never }[AdapterKind];
+
+export const isConversationTarget = <Target extends { adapter: AdapterKind }>(target: Target): target is Extract<Target, { adapter: ConversationAdapter }> =>
+  ADAPTERS[target.adapter].outputKind === 'conversation';
 
 export const isAdapterKind = (name: string): name is AdapterKind => Object.hasOwn(ADAPTERS, name);
 

@@ -15,6 +15,7 @@ import {
   agentReadiness,
   canonOf,
   displayMapOf,
+  isConversationCapabilities,
   isNotListedCapabilities,
   isUnavailableCapabilities,
   maxOutputTokensFor,
@@ -135,7 +136,7 @@ export const modelsDocumentOf = (listing: MomongaModelList, addresses: ReadonlyM
       provider: entry.provider,
       address: addresses.get(entry.provider) ?? null,
       billing: entry.billing,
-      contextWindow: isNotListedCapabilities(entry.capabilities) ? (configured.get(entry.id) ?? null) : entry.capabilities.contextWindow,
+      contextWindow: isConversationCapabilities(entry.capabilities) || isNotListedCapabilities(entry.capabilities) ? (configured.get(entry.id) ?? null) : entry.capabilities.contextWindow,
       health: entry.state,
       fallback: entry.chain.slice(1).map((member) => member.model),
       ...stateOf(entry, name, notListed.has(entry.id)),
@@ -302,7 +303,7 @@ export const boundedServerModelAvailabilityOf = async (
 
 export const entryNotListed = (entry: MomongaModelEntry, availability: ServerModelAvailability): boolean =>
   (entry.chain.length > 0 && entry.chain.every((member) => availability.notListed.has(member.model))) ||
-  (entry.capabilities.toolCalling !== undefined && isUnavailableCapabilities(entry.capabilities) && entry.capabilities.toolCalling.code === MODEL_NOT_LISTED_CODE);
+  (isUnavailableCapabilities(entry.capabilities) && entry.capabilities.toolCalling.code === MODEL_NOT_LISTED_CODE);
 
 export const entryUnreachable = (entry: MomongaModelEntry, availability: ServerModelAvailability): boolean =>
   entry.chain.length > 0 && entry.chain.every((member) => availability.unreachable.has(member.model));

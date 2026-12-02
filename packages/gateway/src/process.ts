@@ -1,6 +1,8 @@
 import path from 'node:path';
 import {
   PLAN_PROFILES,
+  isConversationTarget,
+  requestPlanProfilesOf,
   createPinnedDerivation,
   createStopValuesReader,
   createUserSettingsCache,
@@ -70,7 +72,7 @@ import {
   BUSY_WAIT_LIMIT_MS,
   nodeFileSystemSync,
 } from '@momonga/foundation';
-import type { EndpointProbeKey, PlanProfiles, ServerRegistry, StopValuesReader } from '@momonga/config';
+import type { ConversationAdapter, EndpointProbeKey, PlanProfiles, RequestPlanProfiles, ServerRegistry, StopValuesReader } from '@momonga/config';
 import type {
   BinaryHashCache,
   Clock,
@@ -134,6 +136,7 @@ import type { ExternalCliStatusExec } from './adapters/cli-subprocess/status.ts'
 import { createOllamaAdapter } from './adapters/ollama/adapter.ts';
 import { createOpenResponsesAdapter } from './adapters/open-responses/adapter.ts';
 import { createSystemOneAdapter } from './adapters/system-one/adapter.ts';
+import { createAcpAgentAdapter } from './adapters/acp-agent/adapter.ts';
 import { keyAuthSource, unauthenticatedSource } from './adapters/shared/auth.ts';
 import type { AdapterAuth } from './adapters/shared/auth.ts';
 import { openPlanSessions, planRecordKeyOfPlaintext } from './plan/session.ts';
@@ -253,8 +256,9 @@ const closeTogether = async (closing: readonly Promise<unknown>[]): Promise<void
 };
 
 type ResolvedTarget = ResolvedModel;
-type PlanTarget = Extract<ResolvedTarget, { plan: unknown }>;
-type ServedTarget = Exclude<ResolvedTarget, PlanTarget>;
+type AgentTarget = Extract<ResolvedTarget, { adapter: ConversationAdapter }>;
+type PlanTarget = Exclude<Extract<ResolvedTarget, { plan: unknown }>, AgentTarget>;
+type ServedTarget = Exclude<ResolvedTarget, PlanTarget | AgentTarget>;
 type RemoteTarget = Exclude<ServedTarget, { adapter: 'managed' }>;
 type KeyedTarget = Exclude<RemoteTarget, { adapter: 'ollama' }>;
 type OllamaDetectable = Extract<RemoteTarget, { adapter: 'chat-completions' | 'open-responses' }>;
@@ -852,7 +856,7 @@ const planHealthOf = (target: PlanTarget, auth: AuthSource, reported: PlanReport
   return { ok: false, reason: CAPABILITIES_UNKNOWN_CODE, detail: unknownCapabilitiesText(target) };
 };
 
-const createPlanAdapter = (target: PlanTarget, auth: AuthSource, profiles: PlanProfiles, reported: PlanReported, wiring: PlanAdapterWiring): ProviderAdapter => {
+const createPlanAdapter = (target: PlanTarget, auth: AuthSource, profiles: RequestPlanProfiles, reported: PlanReported, wiring: PlanAdapterWiring): ProviderAdapter => {
   const profile = profiles[target.plan.profile];
   if (profile === undefined) throw new Error(`the plan model ${target.canon} names the unknown plan profile ${JSON.stringify(target.plan.profile)}`);
   if (profile.externalCli !== undefined) {
@@ -879,7 +883,9 @@ const createPlanAdapter = (target: PlanTarget, auth: AuthSource, profiles: PlanP
   });
 };
 
-const planTargetsOf = (settings: ResolvedSettings): PlanTarget[] => [...settings.models.models.values()].flatMap((target): PlanTarget[] => ('plan' in target ? [target] : []));
+const isPlanTarget = (target: ResolvedTarget): target is PlanTarget => 'plan' in target && !isConversationTarget(target);
+
+const planTargetsOf = (settings: ResolvedSettings): PlanTarget[] => [...settings.models.models.values()].filter(isPlanTarget);
 
 const planTargetRefsOf = (settings: ResolvedSettings): PlanTargetRef[] =>
   planTargetsOf(settings).map((target) => ({ name: target.canon, profile: target.plan.profile, ...(target.plan.account === undefined ? {} : { account: target.plan.account }) }));
@@ -1075,6 +1081,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
   try {
     signal?.throwIfAborted();
     const planProfiles = options.planProfiles ?? PLAN_PROFILES;
+    const requestProfiles = requestPlanProfilesOf(planProfiles);
     const cache = createUserSettingsCache({ env: process.env,
       home: options.home,
       onWarning: (message) => logger.warn(message),
@@ -1210,7 +1217,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
       lock: kernelLock,
     });
     const sessions = await step('plan-sessions', () => openPlanSessions({
-      profiles: planProfiles,
+      profiles: requestProfiles,
       paths: { sessions: paths.planSessions, host: paths.planHost, active: paths.planActive },
       store: options.planStore === undefined ? planRecordStore : options.planStore(planRecordStore),
       ...(secretStore.backend === undefined ? {} : { storeBackend: secretStore.backend }),
@@ -1236,11 +1243,11 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
       home: options.home,
       settingsFile: paths.settingsFile,
       lock: kernelLock,
-      profiles: planProfiles,
+      profiles: requestProfiles,
       sessions,
       externalCliStatusExec,
       signIn: createPlanSignIn({
-        profiles: planProfiles,
+        profiles: requestProfiles,
         sessions,
         clock,
         outbound: withOutboundNetwork,
@@ -1469,7 +1476,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
     ): TargetPart => {
       const source = served.account === null ? sessions.signedOutSource(served.profile) : sessions.authSource({ profile: served.profile, account: served.account });
       const auth = authSourceWithinRequestLimit(source, keyReadLimitOf(current.models.headersTimeoutMs), timers);
-      const adapter = createPlanAdapter(target, auth, planProfiles, () => reported ?? undefined, {
+      const adapter = createPlanAdapter(target, auth, requestProfiles, () => reported ?? undefined, {
         clock,
         userDialects: current.models.dialects,
         liveness: { headersTimeoutMs: current.models.headersTimeoutMs, idleTimeoutMs: current.models.idleTimeoutMs, timers },
@@ -1495,7 +1502,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
         for (const [name, target] of current.models.models) {
           const display = displayNames.get(name) ?? name;
           const server = target.adapter === 'managed' ? requiredServer(current.models.servers, target.server) : null;
-          const plan = 'plan' in target ? planComponentsOf(name, target, inputs) : undefined;
+          const plan = isPlanTarget(target) ? planComponentsOf(name, target, inputs) : undefined;
           const keys = {
             part: settingsInputsDigest({
               target,
@@ -1518,7 +1525,9 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
           }
           const carriedCore = livePartsOf.find((part) => part.managed?.key === keys.core);
           const part =
-            'plan' in target && plan !== undefined
+            isConversationTarget(target)
+              ? unmanagedPart(keys.part, createAcpAgentAdapter(), targetCounterOf({ target, codeDigest }))
+              : isPlanTarget(target) && plan !== undefined
               ? buildPlanPart(target, current, outbound, keys.part, plan)
               : await buildPart(displayOfTarget(name), target as ServedTarget, current, outbound, keySignal, carriedCore ?? livePartsOf[0], keys, outputPolicy);
           built.push(...part.closables.filter((closable) => !holds.has(closable)));

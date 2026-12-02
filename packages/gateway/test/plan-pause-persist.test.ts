@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { FIRST_GENERATION, createEncryptedCredentialStore, momongaLayout, nodeFileSystem } from '@momonga/foundation';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, createFakeClock, createFakeSecretStore, planErrorHttpReply, startFakePlanResponses, startFakeSiwcAuth, testKernelLock } from '@momonga/testkit';
 import { createPlanCatalog } from '../src/plan/catalog.ts';
@@ -130,7 +130,7 @@ const usageLimitedGateway = async (planStore: (store: ListableCredentialStore) =
   const auth = await startFakeSiwcAuth({ resource: loopback });
   registerCleanup(() => auth.close());
   const shipped = profileFor(auth);
-  const profile: PlanProfile = { ...shipped, oauth: { ...shipped.oauth!, resource: loopback }, targetDefaults: { ...shipped.targetDefaults, baseUrl: loopback } };
+  const profile: RequestPlanProfile = { ...shipped, oauth: { ...shipped.oauth!, resource: loopback }, targetDefaults: { ...shipped.targetDefaults, baseUrl: loopback } };
   fs.mkdirSync(layout.planSessions, { recursive: true, mode: 0o700 });
   const store = createEncryptedCredentialStore({
     lock: testKernelLock(),

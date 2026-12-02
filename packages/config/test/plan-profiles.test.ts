@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 
-const profile = (): PlanProfile => planProfileOf('chatgpt');
+const profile = (): RequestPlanProfile => planProfileOf('chatgpt');
 
 const clone = (): Record<string, unknown> => structuredClone(profile()) as unknown as Record<string, unknown>;
 
@@ -248,7 +248,7 @@ describe('the profile schema', () => {
 });
 
 describe('the Grok profile', () => {
-  const grok = (): PlanProfile => planProfileOf('grok');
+  const grok = (): RequestPlanProfile => planProfileOf('grok');
 
   it('holds the public OAuth endpoints, scopes, fixed callback port and sendResource: false', () => {
     expect(grok().oauth).toEqual({
@@ -319,7 +319,7 @@ describe('the Grok profile', () => {
 });
 
 describe('the Claude Code external CLI profile', () => {
-  const claude = (): PlanProfile => planProfileOf('claude-code');
+  const claude = (): RequestPlanProfile => planProfileOf('claude-code');
 
   it('uses externalCli with haiku, sonnet, opus, fable and low..max reasoning efforts', () => {
     expect(claude().oauth).toBeUndefined();

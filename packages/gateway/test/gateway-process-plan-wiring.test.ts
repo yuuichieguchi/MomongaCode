@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { SESSION_ID_HEADER } from '@momonga/protocol';
 import { FIRST_GENERATION, createEncryptedCredentialStore, momongaLayout, nodeFileSystem } from '@momonga/foundation';
 import type { FakeUpstreamReply, RecordedUpstreamRequest } from '@momonga/testkit';
@@ -63,7 +63,7 @@ describe('plan tokens are redacted in every generation (M6, I-C1)', () => {
     const auth = await startFakeSiwcAuth({ resource: loopback });
     registerCleanup(() => auth.close());
     const shipped = profileFor(auth);
-    const profile: PlanProfile = { ...shipped, oauth: { ...shipped.oauth!, resource: loopback }, targetDefaults: { ...shipped.targetDefaults, baseUrl: loopback } };
+    const profile: RequestPlanProfile = { ...shipped, oauth: { ...shipped.oauth!, resource: loopback }, targetDefaults: { ...shipped.targetDefaults, baseUrl: loopback } };
     fs.mkdirSync(layout.planSessions, { recursive: true, mode: 0o700 });
     const store = createEncryptedCredentialStore({
       lock: testKernelLock(),

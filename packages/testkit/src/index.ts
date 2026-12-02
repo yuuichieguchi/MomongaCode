@@ -347,3 +347,4 @@ export { DOCUMENT_FOLDERS, DOCUMENT_VARIABLES, documentFolderDigestOf, documentF
 export type { DocumentFolder, DocumentVariable } from './document-folders.ts';
 export { itWithDocuments } from './document-tests.ts';
 export { HOST_SANDBOX_KIND } from './host-sandbox-kind.ts';
+export { TEST_AGENT_PROFILE_ID, testAgentProfileData } from './acp-agent-profile.ts';

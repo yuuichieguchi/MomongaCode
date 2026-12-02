@@ -20,7 +20,7 @@ import {
 import type { BenchmarkResult, ContextDataset, GuidelineCompletion, GuidelineCompletionRequest, ImproveInput, ImproveOutcome, Transcript } from '@momonga/eval';
 import { EXIT_USAGE, codeDigestOfRunningProcess, currentSocketResolver, resolveLayoutLocks } from '@momonga/foundation';
 import type { MomongaPaths, KernelLockMechanism } from '@momonga/foundation';
-import { ESTIMATED_CHARACTERS_PER_TOKEN, LOWEST_REASONING_EFFORT, displayMapOf, isNotListedCapabilities, jsonReplyOf, messageOf, notListedMessage, summaryTokenCapFor } from '@momonga/protocol';
+import { ESTIMATED_CHARACTERS_PER_TOKEN, LOWEST_REASONING_EFFORT, displayMapOf, isConversationCapabilities, isNotListedCapabilities, jsonReplyOf, messageOf, modelRequestRefusal, notListedMessage, summaryTokenCapFor } from '@momonga/protocol';
 import type { ChainCapabilities, CreateResponseBody, GuidelineView, GuidelinesResponse, ResponseResource, StreamEvent } from '@momonga/protocol';
 import type { RuntimeClient } from '../client/runtime-client.ts';
 import { createGatewayClient as createCliGatewayClient } from '../client/gateway-client.ts';
@@ -235,6 +235,7 @@ export const contextImprove = async (
     const codeDigest = await codeDigestOfRunningProcess();
     const analysis = await analysisModelFor({ roles: models.resolved.roles, model: pinned, capabilitiesOf: async (model) => {
         const capabilities = await gatewayInfo.capabilitiesOf(model);
+        if (isConversationCapabilities(capabilities)) throw new Error(modelRequestRefusal(displayMapOf(models.resolved.views).get(model) ?? model, capabilities));
         if (isNotListedCapabilities(capabilities)) throw new Error(notListedMessage(capabilities));
         return capabilities;
       },

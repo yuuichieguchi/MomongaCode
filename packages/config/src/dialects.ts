@@ -1,10 +1,16 @@
+import { isRecord } from '@momonga/foundation';
 import { BUILTIN_DIALECT_IDS, DIALECT_ID_PATTERN } from '@momonga/protocol';
 import type { DialectDefinition } from '@momonga/protocol';
 import { ConfigError } from './config-error.ts';
 import { invalidSettingsMessage } from './schema-errors.ts';
-import type { ModelConnection } from './settings.ts';
+import type { ModelConnection, ModelEntry } from './settings.ts';
 
 const ID_PATTERN = new RegExp(DIALECT_ID_PATTERN);
+
+const declaredDialectOf = (entry: ModelEntry): string | undefined => {
+  const capabilities: unknown = 'capabilities' in entry ? entry.capabilities : undefined;
+  return isRecord(capabilities) && typeof capabilities['schemaDialect'] === 'string' ? capabilities['schemaDialect'] : undefined;
+};
 
 const isBuiltin = (id: string): boolean => (BUILTIN_DIALECT_IDS as readonly string[]).includes(id);
 
@@ -25,7 +31,7 @@ export const resolveDialects = (declared: Record<string, DialectDefinition> | un
 export const checkModelDialects = (connections: readonly ModelConnection[], dialects: Record<string, DialectDefinition>, source: string): void => {
   connections.forEach((connection, index) => {
     (connection.models ?? []).forEach((entry, entryIndex) => {
-      const id = entry.capabilities !== undefined && 'schemaDialect' in entry.capabilities ? entry.capabilities.schemaDialect : undefined;
+      const id = declaredDialectOf(entry);
       if (id === undefined || isBuiltin(id) || Object.hasOwn(dialects, id)) return;
       throw new ConfigError(invalidSettingsMessage(source, `/models/connections/${index}/models/${entryIndex}/capabilities/schemaDialect`, `${JSON.stringify(id)} is neither a built-in dialect nor declared in models.dialects`));
     });

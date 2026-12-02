@@ -1,4 +1,4 @@
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { FIRST_GENERATION, createJsonLogger, generationLayout, momongaLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
 import type { JsonLogger, ListableCredentialStore } from '@momonga/foundation';
 import { PLAN_API_PREFIX, PLAN_ROUTES } from '@momonga/protocol';
@@ -16,7 +16,7 @@ export type PlanGateway = {
   home: string;
   auth: SiwcAuth;
   upstream: FakePlanResponses;
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   secretStore: FakeSecretStore;
   socketPath: string;
   post(route: string, body: unknown): Promise<{ status: number; headers: Record<string, string>; body: any }>;
@@ -98,7 +98,7 @@ export const startPlanGateway = async (options: PlanGatewayOptions = {}): Promis
   const auth = await startFakeSiwcAuth({ resource: loopback, ...(options.accessTokenForm === undefined ? {} : { accessTokenForm: options.accessTokenForm }), ...(options.earliestRefreshAtForm === undefined ? {} : { earliestRefreshAtForm: options.earliestRefreshAtForm }) });
   registerCleanup(() => auth.close());
   const shipped = profileFor(auth);
-  const profile: PlanProfile = {
+  const profile: RequestPlanProfile = {
     ...shipped,
     oauth: { ...shipped.oauth!, resource: loopback },
     targetDefaults: { ...shipped.targetDefaults, baseUrl: loopback },

@@ -353,7 +353,12 @@ export const createRouter = (options: RouterOptions): Router => {
     };
   };
 
-  const narrow = async (model: string, all: readonly TargetRuntime[], requirements: CandidateRequirements): Promise<Narrowed> => {
+  const kindRefusalOf = (target: TargetRuntime): Refusal => ({ stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelRequestRefusal(target.display, target), 'model') });
+
+  const narrow = async (model: string, members: readonly TargetRuntime[], requirements: CandidateRequirements): Promise<Narrowed> => {
+    const all = members.filter((target) => answersRequest(target, requirements));
+    const kindRefusals = members.filter((target) => !answersRequest(target, requirements)).map(kindRefusalOf);
+    if (all.length === 0) throw refusalErrorOf(kindRefusals);
     const named = JSON.stringify(displayOf(model));
     const firstOfChain = chains.get(model)?.[0];
     const isFallbackMember = (target: TargetRuntime): boolean => target !== firstOfChain;
@@ -376,9 +381,6 @@ export const createRouter = (options: RouterOptions): Router => {
     const samples = sampling !== undefined && carriesSampling(sampling);
     const judge = (target: TargetRuntime, capabilities: Capabilities): Refusal | undefined => {
       if (isUnavailableCapabilities(capabilities)) throw new UnprobedTarget(unavailableError(capabilities.toolCalling));
-      if (!answersRequest(target, requirements)) {
-        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelRequestRefusal(target.display, target), 'model') };
-      }
       if (requirements.tools === true) {
         const readiness = agentReadiness(capabilities);
         if (readiness.state === 'needs_probe') {
@@ -471,11 +473,10 @@ export const createRouter = (options: RouterOptions): Router => {
       samples ||
       constrainsToolChoice(requirements.toolChoice?.tool_choice) ||
       requirements.summaryCap !== undefined ||
-      (requirements.unknownFields?.keys.length ?? 0) > 0 ||
-      all.some((target) => !answersRequest(target, requirements));
-    if (!judging) return { targets: [...all], refusals: [], billing, capabilitiesOf: capabilitiesForAttempt };
+      (requirements.unknownFields?.keys.length ?? 0) > 0;
+    if (!judging) return { targets: [...all], refusals: kindRefusals, billing, capabilitiesOf: capabilitiesForAttempt };
     const resolved = await Promise.all(all.map((target) => resolve(target).catch((error: unknown) => (error instanceof CandidateDropped ? error : undefined))));
-    const refusals: Refusal[] = [];
+    const refusals: Refusal[] = [...kindRefusals];
     const kept: TargetRuntime[] = [];
     const dropped: GatewayError[] = [];
     all.forEach((target, index) => {

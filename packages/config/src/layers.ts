@@ -194,11 +194,12 @@ const buildLayer = (
   ruleRoot: string,
   restricted: boolean,
   warnings: string[],
+  planProfiles: PlanProfiles = PLAN_PROFILES,
 ): Layer | undefined => {
   if (!read.found) return undefined;
   assertRipgrepSetting(read.value, file);
   const value = restricted ? withoutModels(read.value, file, warnings) : read.value;
-  const settings = normalizeHooks(assertSettings(value, file), file, warnings);
+  const settings = normalizeHooks(assertSettings(value, file, planProfiles), file, warnings);
   for (const key of Object.keys(settings)) {
     if (!KNOWN_SETTINGS_KEYS.includes(key)) warnings.push(`${file}: unknown setting ${JSON.stringify(key)} ignored`);
   }
@@ -306,7 +307,7 @@ export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: Plan
     const mcpWarnings = integration.mcp.notices.map((notice) => notice.text);
     const file = userSettingsFile(home);
     const input = sections === undefined ? read : projectSettings(read, sections);
-    const written = buildLayer(input, file, 'user', home, path.dirname(file), false, warnings);
+    const written = buildLayer(input, file, 'user', home, path.dirname(file), false, warnings, planProfiles);
     const layer = withIntegrationFiles(written, home, integration, mcpWarnings);
     const includeModels = sections === undefined || sections.models !== undefined;
     const models = includeModels

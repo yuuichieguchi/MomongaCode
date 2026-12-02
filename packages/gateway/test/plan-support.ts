@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { planProfileOf } from '@momonga/config';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { CredentialStoreError, createEncryptedCredentialStore, endedStoreCall, momongaLayout, nodeFileSystem, sleep, systemTiming } from '@momonga/foundation';
 import type { CredentialEntry, FileSystem, KernelLockMechanism, LimitTiming, ListableCredentialStore, SecretBackend, SecretStore } from '@momonga/foundation';
 import { createFakeClock, createTempDir, SIWC_RESOURCE, siwcBrowse, startFakeSiwcAuth, testKernelLock } from '@momonga/testkit';
@@ -154,7 +154,7 @@ export type Harness = {
   paths: { sessions: string; host: string; active: string };
   clock: FakeClock;
   auth: SiwcAuth;
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   store: ListableCredentialStore;
   sessions: PlanSessions;
   sleeps: number[];
@@ -183,7 +183,7 @@ export type Harness = {
 
 export const recordKey = (account: string): string => `plan/${PROFILE_ID}/${account}`;
 
-export const profileFor = (auth: SiwcAuth): PlanProfile => {
+export const profileFor = (auth: SiwcAuth): RequestPlanProfile => {
   const shipped = planProfileOf(PROFILE_ID);
   return {
     ...shipped,
@@ -195,7 +195,7 @@ const isRefreshPost = (url: string, init: RequestInit, tokenUrl: string): boolea
   url === tokenUrl && typeof init.body !== 'undefined' && new URLSearchParams(String(init.body)).get('grant_type') === 'refresh_token';
 
 export const startHarness = async (
-  options: { profile?: (auth: SiwcAuth) => PlanProfile; wrapFileSystem?: (base: FileSystem) => FileSystem; pointerSerial?: Serial; secretStore?: SecretStore; wrapSleep?: (inner: PlanSleep) => PlanSleep; storeBackend?: SecretBackend } = {},
+  options: { profile?: (auth: SiwcAuth) => RequestPlanProfile; wrapFileSystem?: (base: FileSystem) => FileSystem; pointerSerial?: Serial; secretStore?: SecretStore; wrapSleep?: (inner: PlanSleep) => PlanSleep; storeBackend?: SecretBackend } = {},
 ): Promise<Harness> => {
   const home = createTempDir();
   const layout = momongaLayout(home, process.platform, process.env);

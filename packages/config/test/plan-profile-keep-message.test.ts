@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, assertRequestPlanProfile, planProfileOf } from '@momonga/config';
 
 describe('a plan error rule can keep the message its adapter composed (sign-in.md 13.9 Texts)', () => {
   it('sets keepMessage on every claude-code rule and on no rule of the other shipped profiles', () => {
@@ -19,8 +19,8 @@ describe('a plan error rule can keep the message its adapter composed (sign-in.m
     const shipped = structuredClone(planProfileOf('chatgpt'));
     const [first, ...rest] = shipped.errorRules;
     if (first === undefined) throw new Error('the chatgpt profile has no rule');
-    const kept = assertPlanProfile({ ...shipped, errorRules: [{ ...first, keepMessage: true }, ...rest] }, 'test profile');
+    const kept = assertRequestPlanProfile({ ...shipped, errorRules: [{ ...first, keepMessage: true }, ...rest] }, 'test profile');
     expect(kept.errorRules[0]?.keepMessage).toBe(true);
-    expect(() => assertPlanProfile({ ...shipped, errorRules: [{ ...first, keepMessage: 'yes' }, ...rest] }, 'test profile')).toThrow();
+    expect(() => assertRequestPlanProfile({ ...shipped, errorRules: [{ ...first, keepMessage: 'yes' }, ...rest] }, 'test profile')).toThrow();
   });
 });

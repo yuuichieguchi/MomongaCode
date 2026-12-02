@@ -1,5 +1,5 @@
 import { ModelsEditRefused, editModelsSettings } from '@momonga/config';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
 import type { Clock, KernelLockMechanism, LimitTiming } from '@momonga/foundation';
 import { PLAN_ACCOUNT_NOT_FOUND_CODE, PLAN_ACCOUNT_NOT_SELECTABLE_CODE, PLAN_LABEL_REFUSAL, isPlanLabel, RETRY_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
@@ -53,7 +53,7 @@ export type PlanApi = {
 };
 
 export type PlanApiOptions = {
-  profiles: Readonly<Record<string, PlanProfile>>;
+  profiles: Readonly<Record<string, RequestPlanProfile>>;
   sessions: PlanSessions;
   signIn: PlanSignIn;
   clock: Clock;
@@ -137,7 +137,7 @@ export const accountViewOf = (ref: NamedPlanAccountRef, view: AccountView, activ
 export const createPlanApi = (options: PlanApiOptions): PlanApi => {
   const { sessions } = options;
 
-  const profileOf = (id: string): PlanProfile => planProfileNamed(options.profiles, id);
+  const profileOf = (id: string): RequestPlanProfile => planProfileNamed(options.profiles, id);
 
   const accountNotFound = (ref: NamedPlanAccountRef): GatewayError => notFound(PLAN_ACCOUNT_NOT_FOUND_CODE, `no ${ref.profile} account is labelled ${JSON.stringify(ref.account)}`, 'account');
 
@@ -216,7 +216,7 @@ export const createPlanApi = (options: PlanApiOptions): PlanApi => {
     };
   };
 
-  const signedInRef = async (profile: string | undefined, label: string, signal: AbortSignal): Promise<{ profile: PlanProfile; account: string }> => {
+  const signedInRef = async (profile: string | undefined, label: string, signal: AbortSignal): Promise<{ profile: RequestPlanProfile; account: string }> => {
     const account = accountLabelOf(label);
     if (profile === undefined || profile === '') throw invalidRequest('invalid_query', 'the profile query parameter is required', 'profile');
     const chosen = profileOf(profile);
@@ -227,7 +227,7 @@ export const createPlanApi = (options: PlanApiOptions): PlanApi => {
   };
 
   const addedModelOf = async (profile: string, slug: string, signal: AbortSignal): Promise<string> => {
-    const connection = { adapter: 'open-responses' as const, plan: { profile } };
+    const connection = { adapter: profileOf(profile).adapter, plan: { profile } };
     const { model } = await editModelsSettings(options.home, options.settingsFile, [{ kind: 'addModel', choice: { connection, model: { id: slug } } }], { lock: options.lock, signal, planProfiles: options.profiles });
     if (model === undefined) throw new TypeError(`the settings writer added the plan model ${slug} without naming it`);
     return model;

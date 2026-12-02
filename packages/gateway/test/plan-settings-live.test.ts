@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { planProfileOf } from '@momonga/config';
-import type { PlanProfile, PlanProfileOAuth } from '@momonga/config';
+import type { RequestPlanProfile, PlanProfileOAuth } from '@momonga/config';
 import { DEFAULT_STOP_VALUES, FIRST_GENERATION, createFileCredentialStore, createUdsClient, credentialFileFor, fixedSocket, momongaLayout, nodeFileSystem } from '@momonga/foundation';
 import type { UdsClient } from '@momonga/foundation';
 import { saveEndpointRecord, startGatewayProcess } from '@momonga/gateway';
@@ -105,7 +105,7 @@ const remoteOAuth: Partial<PlanProfileOAuth> = {
   resource: REMOTE_RESOURCE,
 };
 
-const profileWith = (oauth: Partial<PlanProfileOAuth>): PlanProfile => {
+const profileWith = (oauth: Partial<PlanProfileOAuth>): RequestPlanProfile => {
   const shipped = planProfileOf(PROFILE_ID);
   return { ...shipped, oauth: { ...shipped.oauth!, ...oauth }, targetDefaults: { ...shipped.targetDefaults, baseUrl: REMOTE_RESOURCE } };
 };
@@ -140,7 +140,7 @@ type Stack = { home: string; client: UdsClient; settingsWith(network: Record<str
 
 const startRemoteStack = async (
   context: CleanupContext,
-  options: { profile: PlanProfile; accounts: readonly string[]; records?: (hostId: string) => readonly Record<string, unknown>[]; network: Record<string, unknown> },
+  options: { profile: RequestPlanProfile; accounts: readonly string[]; records?: (hostId: string) => readonly Record<string, unknown>[]; network: Record<string, unknown> },
 ): Promise<Stack> => {
   const home = withTempDir(context, { asHome: true });
   prepareHome(home);
@@ -180,7 +180,7 @@ const postJsonOf = async (client: UdsClient, route: string, body: unknown): Prom
 
 type Operation = (stack: Stack, account: string) => Promise<void>;
 
-const keepsAndSwitches = async (context: CleanupContext, options: { profile: PlanProfile; records: (account: string, hostId: string) => readonly Record<string, unknown>[]; host: string; start: Operation }) => {
+const keepsAndSwitches = async (context: CleanupContext, options: { profile: RequestPlanProfile; records: (account: string, hostId: string) => readonly Record<string, unknown>[]; host: string; start: Operation }) => {
   const before = await startProxy(context, 'silent');
   const after = await startProxy(context, 'refuse');
   const stack = await startRemoteStack(context, { profile: options.profile, accounts: [ACCOUNT, SPARE], records: (hostId) => [...options.records(ACCOUNT, hostId), ...options.records(SPARE, hostId)], network: proxied(before) });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { planProfileOf } from '@momonga/config';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { FIRST_GENERATION, generationLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
 import { PLAN_API_PREFIX, PLAN_ROUTES } from '@momonga/protocol';
 import {
@@ -111,7 +111,7 @@ const startGrokGateway = async (options: {
   registerCleanup(() => auth.close());
 
   const shipped = planProfileOf(GROK_PROFILE_ID);
-  const profile: PlanProfile = {
+  const profile: RequestPlanProfile = {
     ...shipped,
     oauth: {
       ...shipped.oauth!,

@@ -29,13 +29,14 @@ import { layoutOf } from './layout.ts';
 import { FIVE_MINUTES_MS } from './setting-defaults.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { ADAPTERS } from './adapters.ts';
-import type { AdapterKind, AdapterTraits, WireFacts } from './adapters.ts';
+import type { AdapterKind, AdapterTraits, ConversationAdapter, WireFacts } from './adapters.ts';
 import { addressProblem, withDefaultAddress } from './probe-record-key.ts';
 import type { PlanProfile } from './plan-profiles.ts';
 import { PROVIDER_NAME_RULE_TEXT, derivedNameProblem, isProviderName, providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
 import { registeredIds, registeredServer, requireOfferedEndpointForm } from './server-registry.ts';
 import type { ServerRegistry } from './server-registry.ts';
 import type {
+  AcpAgentTarget,
   AnthropicTarget,
   GeminiTarget,
   BillingChange,
@@ -50,6 +51,7 @@ import type {
   OpenResponsesTarget,
   PlanOpenResponsesTarget,
   PlanReference,
+  ResolvedAcpAgentTarget,
   ResolvedAnthropicTarget,
   ResolvedGeminiTarget,
   ResolvedChatCompletionsTarget,
@@ -199,6 +201,8 @@ type RemoteTargetInput<Declared extends PlanTargetCapabilities> = {
   admissionTimeoutMs?: number;
 };
 
+type ServedAdapter = Exclude<AdapterKind, 'managed' | ConversationAdapter>;
+
 const UNMEASURED_REMOTE_CAPABILITIES: Required<Pick<WireFacts, 'structuredOutput' | 'streaming' | 'stopSequences' | 'tokenCounting' | 'usageReported' | 'source'>> = {
   structuredOutput: 'none',
   streaming: true,
@@ -208,15 +212,15 @@ const UNMEASURED_REMOTE_CAPABILITIES: Required<Pick<WireFacts, 'structuredOutput
   source: 'config',
 };
 
-const capabilityBaseOf = (adapter: Exclude<AdapterKind, 'managed'>) => ({ ...UNMEASURED_REMOTE_CAPABILITIES, ...ADAPTERS[adapter].wire });
+const capabilityBaseOf = (adapter: ServedAdapter) => ({ ...UNMEASURED_REMOTE_CAPABILITIES, ...ADAPTERS[adapter].wire });
 
 const DEFAULT_REMOTE_MAX_CONCURRENCY = 4;
 const DEFAULT_REMOTE_BILLING: TargetBilling = 'metered';
 const REMOTE_SERVING = { billing: DEFAULT_REMOTE_BILLING, maxConcurrency: DEFAULT_REMOTE_MAX_CONCURRENCY };
 
-const servingDefaultsOf = (adapter: Exclude<AdapterKind, 'managed'>): { billing: TargetBilling; maxConcurrency: number } => (adapter === 'ollama' ? LOCAL_SERVER_DEFAULTS : REMOTE_SERVING);
+const servingDefaultsOf = (adapter: ServedAdapter): { billing: TargetBilling; maxConcurrency: number } => (adapter === 'ollama' ? LOCAL_SERVER_DEFAULTS : REMOTE_SERVING);
 
-export const resolvedBillingOf = (adapter: Exclude<AdapterKind, 'managed'>, billing: TargetBilling | undefined): TargetBilling => billing ?? servingDefaultsOf(adapter).billing;
+export const resolvedBillingOf = (adapter: ServedAdapter, billing: TargetBilling | undefined): TargetBilling => billing ?? servingDefaultsOf(adapter).billing;
 
 const checkSamplingRange = (capabilities: Pick<TargetCapabilitiesCore, 'sampling'>, where: string): void => {
   const { sampling } = capabilities;
@@ -229,7 +233,7 @@ const checkSamplingRange = (capabilities: Pick<TargetCapabilitiesCore, 'sampling
 
 const resolveRemote = <Declared extends PlanTargetCapabilities>(
   target: RemoteTargetInput<Declared>,
-  adapter: Exclude<AdapterKind, 'managed'>,
+  adapter: ServedAdapter,
   { connection, entry: where }: Where,
 ) => {
   const serving = servingDefaultsOf(adapter);
@@ -275,13 +279,20 @@ const resolveOpenResponses = (target: OpenResponsesTarget, provider: string, whe
   ...resolveRemote(target, 'open-responses', where),
 });
 
-const resolvePlan = (target: PlanOpenResponsesTarget, provider: string, { connection: where, entry }: Where, profiles: PlanProfiles): ResolvedPlanTarget => {
-  const { profile: profileId } = target.plan;
+const isProfileOf = <Adapter extends PlanProfile['adapter']>(profile: PlanProfile, adapter: Adapter): profile is Extract<PlanProfile, { adapter: Adapter }> => profile.adapter === adapter;
+
+const planProfileFor = <Adapter extends PlanProfile['adapter']>(adapter: Adapter, profileId: string, where: string, profiles: PlanProfiles): Extract<PlanProfile, { adapter: Adapter }> => {
   const profile = Object.hasOwn(profiles, profileId) ? profiles[profileId] : undefined;
   if (profile === undefined) {
     const known = Object.keys(profiles).map((id) => JSON.stringify(id)).join(', ');
     throw new ConfigError(`${where}: unknown plan profile ${JSON.stringify(profileId)}; the known profiles are ${known === '' ? 'none' : known}`);
   }
+  if (!isProfileOf(profile, adapter)) throw new Error(`${where}: the settings check passed a plan ${profileId} of adapter ${profile.adapter}`);
+  return profile;
+};
+
+const resolvePlan = (target: PlanOpenResponsesTarget, provider: string, { connection: where, entry }: Where, profiles: PlanProfiles): ResolvedPlanTarget => {
+  const profile = planProfileFor('open-responses', target.plan.profile, where, profiles);
   for (const key of ['apiKeyEnv', 'apiKeySecret'] as const) {
     if (target[key] !== undefined) throw new ConfigError(`${where}: plan cannot be combined with ${key}; a plan connection takes its credential from the signed-in account`);
   }
@@ -369,6 +380,22 @@ const resolveOllama = (target: OllamaTarget, where: Where): ResolvedOllamaTarget
   ...resolveRemote({ ...target, capabilities: target.capabilities ?? {} }, 'ollama', where),
 });
 
+const ACP_AGENT_MAX_CONCURRENCY = 1;
+
+const resolveAcpAgent = (target: AcpAgentTarget, provider: string, { connection: where }: Where, profiles: PlanProfiles): ResolvedAcpAgentTarget => {
+  const profile = planProfileFor('acp-agent', target.plan.profile, where, profiles);
+  const { billing } = profile.targetDefaults;
+  return {
+    adapter: 'acp-agent',
+    model: target.model,
+    provider,
+    plan: { profile: profile.id },
+    billing,
+    maxConcurrency: ACP_AGENT_MAX_CONCURRENCY,
+    admissionTimeoutMs: defaultAdmissionTimeoutMsOf(billing),
+  };
+};
+
 const resolveSystemOne = (target: SystemOneTarget, provider: string, { connection }: Where): ResolvedSystemOneTarget => {
   checkBaseUrl(target.baseUrl, connection, target.apiKeyEnv !== undefined || target.apiKeySecret !== undefined);
   const serving = servingDefaultsOf('system-one');
@@ -398,7 +425,7 @@ const resolveSystemOne = (target: SystemOneTarget, provider: string, { connectio
 };
 
 const checkJsonMode = (target: ModelTarget, where: string): void => {
-  const declared = target.capabilities;
+  const declared = 'capabilities' in target ? target.capabilities : undefined;
   const jsonMode = declared !== undefined && 'jsonMode' in declared ? declared.jsonMode : undefined;
   if (jsonMode !== 'json_object' || ADAPTERS[target.adapter].jsonOnlyForm) return;
   throw new ConfigError(`${where}: capabilities.jsonMode is json_object, but the adapter ${target.adapter} has no JSON-only request form; declare jsonMode none or remove it`);
@@ -422,6 +449,8 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { s
       return resolveOllama(target, where);
     case 'system-one':
       return resolveSystemOne(target, provider, where);
+    case 'acp-agent':
+      return resolveAcpAgent(target, provider, where, profiles);
   }
 };
 
@@ -453,7 +482,7 @@ const resolveTarget = (target: ModelTarget, provider: string, where: Where, cont
 const declaredCapabilitiesOf = (target: ResolvedModelTarget): { contextWindow?: number | undefined; maxOutputTokens?: number | undefined } | undefined => target.capabilities;
 
 export const outputBoundFieldOf = (target: ResolvedModelTarget): string | undefined =>
-  target.adapter === 'managed' ? target.outputBoundField : 'outputBoundField' in target.capabilities ? target.capabilities.outputBoundField : undefined;
+  target.adapter === 'managed' ? target.outputBoundField : target.capabilities !== undefined && 'outputBoundField' in target.capabilities ? target.capabilities.outputBoundField : undefined;
 
 const NO_MODELS_TEXT = 'models must list at least one model; run momonga models add to add one';
 const MANAGED_NO_MODEL_TEXT = 'a managed server needs its model listed; run momonga models add to read it from the server';

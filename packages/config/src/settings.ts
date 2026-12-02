@@ -7,6 +7,7 @@ import { ConfigError } from './config-error.ts';
 import { escapePointerSegment } from './json-file.ts';
 import { MCP_EXPANSION_PATTERN, mcpServerNameProblem, mcpServerUrlProblem } from './mcp-server-rules.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
+import type { PlanProfile } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
 import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES } from './settings-schema.ts';
@@ -200,11 +201,18 @@ export type SystemOneTarget = {
   admissionTimeoutMs?: number;
 };
 
-export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget;
+export type AcpAgentTarget = {
+  adapter: 'acp-agent';
+  model: string;
+  plan: { profile: string };
+  capabilities?: undefined;
+};
+
+export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget | AcpAgentTarget;
 
 type ConnectionKeys = 'adapter' | 'answers' | 'idempotencyKeyHeader' | 'billing' | 'baseUrl' | 'socketPath' | 'apiKeyEnv' | 'apiKeySecret' | 'plan' | 'apiVersion' | 'server' | 'binary' | 'readyTimeoutMs';
 
-type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget
+type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget | AcpAgentTarget
   ? { id: string } & Omit<Target, ConnectionKeys | 'model'>
   : Target extends ModelTarget
     ? { id: string; effort?: ReasoningEffort } & Omit<Target, ConnectionKeys | 'model'>
@@ -362,7 +370,19 @@ export type ResolvedSystemOneTarget = {
   admissionTimeoutMs: number;
 };
 
+export type ResolvedAcpAgentTarget = {
+  adapter: 'acp-agent';
+  model: string;
+  provider: string;
+  plan: { profile: string };
+  billing: TargetBilling;
+  capabilities?: undefined;
+  maxConcurrency: number;
+  admissionTimeoutMs: number;
+};
+
 export type ResolvedModelTarget =
+  | ResolvedAcpAgentTarget
   | ResolvedManagedTarget
   | ResolvedChatCompletionsTarget
   | ResolvedOpenResponsesTarget
@@ -639,17 +659,17 @@ const assertNoRetiredKeys = (value: unknown, source: string): void => {
   });
 };
 
-const assertPlanAdapters = (value: unknown, source: string): void => {
+const assertPlanAdapters = (value: unknown, source: string, profiles: Readonly<Record<string, PlanProfile>>): void => {
   const models = isRecord(value) ? value['models'] : undefined;
   const connections = isRecord(models) ? models['connections'] : undefined;
   if (!Array.isArray(connections)) return;
   connections.forEach((connection: unknown, index) => {
     const plan = isRecord(connection) ? connection['plan'] : undefined;
     const profileId = isRecord(plan) ? plan['profile'] : undefined;
-    if (typeof profileId !== 'string' || !Object.hasOwn(PLAN_PROFILES, profileId)) return;
-    const required = (PLAN_PROFILES[profileId] as NonNullable<(typeof PLAN_PROFILES)[string]>).adapter;
-    if ((connection as Record<string, unknown>)['adapter'] !== required) {
-      throw new ConfigError(invalidSettingsMessage(source, `/models/connections/${index}/adapter`, `the plan ${profileId} requires adapter ${required}`));
+    const profile = typeof profileId === 'string' && Object.hasOwn(profiles, profileId) ? profiles[profileId] : undefined;
+    if (profile === undefined) return;
+    if ((connection as Record<string, unknown>)['adapter'] !== profile.adapter) {
+      throw new ConfigError(invalidSettingsMessage(source, `/models/connections/${index}/adapter`, `the plan ${profile.id} requires adapter ${profile.adapter}`));
     }
   });
 };
@@ -691,12 +711,12 @@ const assertStopValues = (value: unknown, source: string): void => {
   }
 };
 
-export const assertSettings = (value: unknown, source: string): Settings => {
+export const assertSettings = (value: unknown, source: string, planProfiles: Readonly<Record<string, PlanProfile>> = PLAN_PROFILES): Settings => {
   if (isRecord(value) && isRecord(value['mcpServers'])) {
     for (const [name, server] of Object.entries(value['mcpServers'])) assertNotHttpSse(server, source, name);
   }
   assertNoRetiredKeys(value, source);
-  assertPlanAdapters(value, source);
+  assertPlanAdapters(value, source, planProfiles);
   assertApiKeyChoice(value, source);
   assertStopValues(value, source);
   assertMcpConnectTimeout(value, source);

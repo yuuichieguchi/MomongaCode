@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { CLIENT_NAME, isRecord, parseOutsideJson, systemRandom } from '@momonga/foundation';
 import type { Clock, FileSystem, KernelLockMechanism } from '@momonga/foundation';
 import { PLAN_REVOCATION_UNCONFIRMED, PLAN_SIGN_IN_FAILURES, PLAN_SIGN_IN_FAILURE_RULES, PLAN_SIGN_IN_PENDING_CODE, PLAN_SIGN_OUT_IN_PROGRESS_CODE, PLAN_DISABLED_STATE, PLAN_SIGN_IN_FAILURE, PLAN_SIGN_IN_OUTCOMES, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME, INVALID_GRANT_REASON } from '@momonga/protocol';
@@ -38,7 +38,7 @@ export type PlanSignIn = {
 };
 
 export type PlanSignInOptions = {
-  profiles: Readonly<Record<string, PlanProfile>>;
+  profiles: Readonly<Record<string, RequestPlanProfile>>;
   sessions: PlanSessions;
   clock: Clock;
   outbound: PlanOutbound;
@@ -53,7 +53,7 @@ export type PlanSignInOptions = {
 type Attempt = {
   id: string;
   key: string;
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   account: string;
   state: string;
   nonce: string;
@@ -98,7 +98,7 @@ const UNSPECIFIED = 'unspecified';
 const OVERSIZE_REASON = `the token response is larger than ${PLAN_SIGN_IN_DEFAULTS.authBodyBytes} bytes`;
 const NO_ID_TOKEN_REASON = 'the token response has no ID token';
 
-export const signInFailure = (code: PlanSignInFailure, profile: PlanProfile | undefined, values: FailureValues = {}): GatewayError => {
+export const signInFailure = (code: PlanSignInFailure, profile: RequestPlanProfile | undefined, values: FailureValues = {}): GatewayError => {
   const rule = PLAN_SIGN_IN_FAILURE_RULES[code];
   const filled: Readonly<Record<string, string>> = { ...(profile === undefined ? {} : { identityLabel: profile.messages.identityLabel }), ...values };
   const message = rule.template.replace(/\{(\w+)\}/g, (whole, name: string) => filled[name] ?? whole);
@@ -143,9 +143,9 @@ export const createPlanSignIn = (options: PlanSignInOptions): PlanSignIn => {
   const events = options.events ?? noPlanEvents;
   const hostGate = createSerial();
 
-  const profileOf = (id: string): PlanProfile => planProfileNamed(options.profiles, id);
+  const profileOf = (id: string): RequestPlanProfile => planProfileNamed(options.profiles, id);
 
-  const verifierOf = (profile: PlanProfile): IdTokenVerifier => {
+  const verifierOf = (profile: RequestPlanProfile): IdTokenVerifier => {
     const existing = verifiers.get(profile.id);
     if (existing !== undefined) return existing;
     const created = createIdTokenVerifier({ jwksUrl: requireOAuth(profile).jwksUrl, outbound: options.outbound, lifetime: options.lifetime, sleep: options.sleep, clock: options.clock });
@@ -207,7 +207,7 @@ export const createPlanSignIn = (options: PlanSignInOptions): PlanSignIn => {
     return completing > 0 || attempts.size > 0;
   };
 
-  const beginAttempt = async (profile: PlanProfile, request: PlanSignInBeginRequest, signal: AbortSignal): Promise<Attempt> => {
+  const beginAttempt = async (profile: RequestPlanProfile, request: PlanSignInBeginRequest, signal: AbortSignal): Promise<Attempt> => {
     await options.sessions.pointerReady();
     const saved = await options.sessions.registrationToReplace({ profile: profile.id, account: request.account }, signal);
     if (saved?.state === 'signing_out') throw invalidRequest(PLAN_SIGN_OUT_IN_PROGRESS_CODE, `${request.account} is still signing out. Try again in a moment.`, null, CONFLICT_STATUS);

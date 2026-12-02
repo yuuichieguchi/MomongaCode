@@ -1,4 +1,4 @@
-import { defineProductSchema, transportUrlMessage, transportUrlProblem } from '@momonga/foundation';
+import { defineProductSchema, isRecord, transportUrlMessage, transportUrlProblem } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import {
   BREAKER_VERDICTS,
@@ -74,20 +74,60 @@ export type PlanRequestEncoding = (typeof PLAN_REQUEST_ENCODINGS)[number];
 
 export type PlanProfileRequestWire = { encoding: PlanRequestEncoding; sessionHeaders: string[] };
 
-export type PlanProfile = {
+export type PlanProfileAcpAgent = {
+  command: string;
+  args: string[];
+  installText: string;
+  signInText: string;
+};
+
+export type AcpAgentProfileMessages = Pick<PlanProfileMessages, 'pickerLabel' | 'description' | 'planInUseLabel' | 'signInRequiredMessage'>;
+
+type PlanProfileCommon = {
   id: string;
-  adapter: 'open-responses';
   displayName: string;
-  usageUrl: string;
   loginLabel: string;
+};
+
+type RequestPlanProfileCommon = PlanProfileCommon & {
+  adapter: 'open-responses';
+  usageUrl: string;
   messages: PlanProfileMessages;
-  oauth?: PlanProfileOAuth;
-  externalCli?: PlanProfileExternalCli;
   targetDefaults: { baseUrl: string; billing: TargetBilling; capabilities: PlanProfileCapabilities };
   requestWire: PlanProfileRequestWire;
   errorRules: ErrorRules;
   catalog: PlanProfileCatalog;
 };
+
+export type RequestPlanProfile = RequestPlanProfileCommon & { oauth?: PlanProfileOAuth; externalCli?: PlanProfileExternalCli; acpAgent?: undefined };
+
+export type AcpAgentPlanProfile = PlanProfileCommon & {
+  adapter: 'acp-agent';
+  messages: AcpAgentProfileMessages;
+  targetDefaults: { billing: TargetBilling };
+  acpAgent: PlanProfileAcpAgent;
+  oauth?: undefined;
+  externalCli?: undefined;
+};
+
+export type PlanProfile = RequestPlanProfile | AcpAgentPlanProfile;
+
+const PLAN_PROFILE_KINDS = {
+  oauth: { adapter: 'open-responses' },
+  externalCli: { adapter: 'open-responses' },
+  acpAgent: { adapter: 'acp-agent' },
+} as const;
+
+export type PlanProfileKind = keyof typeof PLAN_PROFILE_KINDS;
+
+const PLAN_PROFILE_KIND_NAMES = Object.keys(PLAN_PROFILE_KINDS) as PlanProfileKind[];
+
+const isRequestPlanProfile = (profile: PlanProfile): profile is RequestPlanProfile => profile.acpAgent === undefined;
+
+export type RequestPlanProfiles = Readonly<Record<string, RequestPlanProfile>>;
+
+export const requestPlanProfilesOf = (profiles: Readonly<Record<string, PlanProfile>>): RequestPlanProfiles =>
+  Object.fromEntries(Object.entries(profiles).filter((entry): entry is [string, RequestPlanProfile] => isRequestPlanProfile(entry[1])));
 
 const NON_EMPTY_STRING = { type: 'string', minLength: 1 } as const;
 const HTTPS_URL = { type: 'string', pattern: '^https://[^\\s]+$' } as const;
@@ -132,151 +172,201 @@ const ERROR_RULE_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-const PLAN_PROFILE_SCHEMA = {
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
+const MESSAGES_SCHEMA = {
   type: 'object',
   properties: {
-    id: { type: 'string', pattern: '^[a-z][a-z0-9._-]*$' },
-    adapter: { const: 'open-responses' },
-    displayName: NON_EMPTY_STRING,
-    usageUrl: HTTPS_URL,
-    loginLabel: NON_EMPTY_STRING,
-    messages: {
-      type: 'object',
-      properties: {
-        identityLabel: NON_EMPTY_STRING,
-        pickerLabel: NON_EMPTY_STRING,
-        apiKeyLabel: NON_EMPTY_STRING,
-        inviteTitle: NON_EMPTY_STRING,
-        description: NON_EMPTY_STRING,
-        planInUseLabel: NON_EMPTY_STRING,
-        manageUsageLabel: NON_EMPTY_STRING,
-        usageLimitMessage: NON_EMPTY_STRING,
-        signInExpiredMessage: NON_EMPTY_STRING,
-        signInRequiredMessage: NON_EMPTY_STRING,
-        planNotEnabledMessage: NON_EMPTY_STRING,
-        notEligibleMessage: NON_EMPTY_STRING,
-        firstSignIn: object({ title: NON_EMPTY_STRING, body: NON_EMPTY_STRING, action: NON_EMPTY_STRING }),
-      },
-      required: [
-        'identityLabel',
-        'pickerLabel',
-        'apiKeyLabel',
-        'inviteTitle',
-        'description',
-        'planInUseLabel',
-        'manageUsageLabel',
-        'usageLimitMessage',
-        'signInExpiredMessage',
-        'signInRequiredMessage',
-        'planNotEnabledMessage',
-        'notEligibleMessage',
-        'firstSignIn',
-      ],
-      additionalProperties: false,
-    },
-    oauth: {
-      type: 'object',
-      properties: {
-        issuer: TRANSPORT_URL,
-        discoveryUrl: TRANSPORT_URL,
-        authorizeUrl: TRANSPORT_URL,
-        tokenUrl: TRANSPORT_URL,
-        jwksUrl: TRANSPORT_URL,
-        resource: TRANSPORT_URL,
-        sendResource: { type: 'boolean' },
-        identityScopes: NON_EMPTY_STRINGS,
-        useScopes: NON_EMPTY_STRINGS,
-        requiredScope: NON_EMPTY_STRING,
-        client: {
-          oneOf: [
-            object({
-              kind: { const: 'dynamic_registration' },
-              registrationClientId: NON_EMPTY_STRING,
-              registrationParameters: object({ agentNameHint: NON_EMPTY_STRING, hostId: NON_EMPTY_STRING }),
-            }),
-            object({ kind: { const: 'public' }, clientId: NON_EMPTY_STRING }),
-          ],
-        },
-        callbackPath: { type: 'string', pattern: '^/[^\\s]*$' },
-        callbackPort: { type: 'integer', minimum: 1, maximum: 65535 },
-        idTokenAlgorithms: { type: 'array', items: { enum: ['RS256', 'ES256'] }, minItems: 1, uniqueItems: true },
-      },
-      required: ['issuer', 'discoveryUrl', 'authorizeUrl', 'tokenUrl', 'jwksUrl', 'resource', 'sendResource', 'identityScopes', 'useScopes', 'requiredScope', 'client', 'callbackPath', 'idTokenAlgorithms'],
-      additionalProperties: false,
-    },
-    externalCli: object({
-      command: NON_EMPTY_STRING,
-      statusArgs: { type: 'array', items: NON_EMPTY_STRING },
-      loginCommand: NON_EMPTY_STRING,
-      installHint: NON_EMPTY_STRING,
-      defaultContextWindow: { type: 'integer', minimum: 1 },
-      defaultMaxOutputTokens: { type: 'integer', minimum: 1 },
-      reasoningEfforts: { type: 'array', items: { enum: [...REASONING_EFFORTS] }, minItems: 1, uniqueItems: true },
-      defaultReasoningEffort: { enum: [...REASONING_EFFORTS] },
-      models: { type: 'array', items: object({ slug: NON_EMPTY_STRING, displayName: NON_EMPTY_STRING }), minItems: 1 },
-    }),
-    targetDefaults: object({
-      baseUrl: TRANSPORT_URL,
-      billing: { const: 'plan' },
-      capabilities: {
-        type: 'object',
-        properties: {
-          contextWindow: { type: 'integer', minimum: 1 },
-          maxOutputTokens: { type: 'integer', minimum: 1 },
-          reasoning: {
-            type: 'object',
-            properties: {
-              control: { const: 'reasoning_effort' },
-              lowest: { enum: [...REASONING_EFFORTS] },
-              efforts: { type: 'array', items: { enum: [...REASONING_EFFORTS] }, minItems: 1, uniqueItems: true },
-              default: { enum: [...REASONING_EFFORTS] },
-            },
-            required: ['control', 'lowest'],
-            additionalProperties: false,
-          },
-          sampling: SAMPLING_NONE_SCHEMA,
-          outputBoundField: { enum: ['max_output_tokens', 'none'] },
-          systemRole: { enum: [...SYSTEM_ROLES] },
-          toolPlacement: { enum: [...TOOL_PLACEMENTS] },
-          inputKinds: INPUT_KINDS_SCHEMA,
-        },
-        additionalProperties: false,
-      },
-    }),
-    requestWire: object({
-      encoding: { enum: [...PLAN_REQUEST_ENCODINGS] },
-      sessionHeaders: { type: 'array', items: { type: 'string', pattern: '^[a-z0-9-]+$' }, uniqueItems: true },
-    }),
-    errorRules: { type: 'array', items: ERROR_RULE_SCHEMA, minItems: 1 },
-    catalog: object({
-      path: { type: 'string', pattern: '^/[^\\s]*$' },
-      listKey: NON_EMPTY_STRING,
-      filter: object({ field: NON_EMPTY_STRING, equals: NON_EMPTY_STRING }),
-      unusableWhen: {
-        oneOf: [
-          object({ field: NON_EMPTY_STRING, equals: { type: 'boolean' }, reason: NON_EMPTY_STRING }),
-          object({ field: NON_EMPTY_STRING, absent: { const: true }, reason: NON_EMPTY_STRING }),
-        ],
-      },
-      idKey: NON_EMPTY_STRING,
-      labelKey: NON_EMPTY_STRING,
-      reasoning: object({ effortsPath: NON_EMPTY_STRINGS, defaultPath: NON_EMPTY_STRINGS }),
-    }),
+    identityLabel: NON_EMPTY_STRING,
+    pickerLabel: NON_EMPTY_STRING,
+    apiKeyLabel: NON_EMPTY_STRING,
+    inviteTitle: NON_EMPTY_STRING,
+    description: NON_EMPTY_STRING,
+    planInUseLabel: NON_EMPTY_STRING,
+    manageUsageLabel: NON_EMPTY_STRING,
+    usageLimitMessage: NON_EMPTY_STRING,
+    signInExpiredMessage: NON_EMPTY_STRING,
+    signInRequiredMessage: NON_EMPTY_STRING,
+    planNotEnabledMessage: NON_EMPTY_STRING,
+    notEligibleMessage: NON_EMPTY_STRING,
+    firstSignIn: object({ title: NON_EMPTY_STRING, body: NON_EMPTY_STRING, action: NON_EMPTY_STRING }),
   },
-  required: ['id', 'adapter', 'displayName', 'usageUrl', 'loginLabel', 'messages', 'targetDefaults', 'requestWire', 'errorRules', 'catalog'],
+  required: [
+    'identityLabel',
+    'pickerLabel',
+    'apiKeyLabel',
+    'inviteTitle',
+    'description',
+    'planInUseLabel',
+    'manageUsageLabel',
+    'usageLimitMessage',
+    'signInExpiredMessage',
+    'signInRequiredMessage',
+    'planNotEnabledMessage',
+    'notEligibleMessage',
+    'firstSignIn',
+  ],
   additionalProperties: false,
 } as const;
 
-const validatePlanProfile: ProductValidator<PlanProfile> = defineProductSchema('config/plan-profile', PLAN_PROFILE_SCHEMA);
+const ACP_AGENT_MESSAGES_SCHEMA = object({
+  pickerLabel: NON_EMPTY_STRING,
+  description: NON_EMPTY_STRING,
+  planInUseLabel: NON_EMPTY_STRING,
+  signInRequiredMessage: NON_EMPTY_STRING,
+});
 
-export const assertPlanProfile = (value: unknown, source: string): PlanProfile => {
-  const verdict = validatePlanProfile(value);
-  if (!verdict.valid) throw new Error(`${source}: invalid plan profile at ${describeSchemaErrors(verdict.errors)}`);
-  const { oauth, externalCli, targetDefaults } = verdict.value;
-  if ((oauth === undefined) === (externalCli === undefined)) {
-    throw new Error(`${source}: invalid plan profile: must define exactly one of oauth or externalCli`);
-  }
+const OAUTH_SCHEMA = {
+  type: 'object',
+  properties: {
+    issuer: TRANSPORT_URL,
+    discoveryUrl: TRANSPORT_URL,
+    authorizeUrl: TRANSPORT_URL,
+    tokenUrl: TRANSPORT_URL,
+    jwksUrl: TRANSPORT_URL,
+    resource: TRANSPORT_URL,
+    sendResource: { type: 'boolean' },
+    identityScopes: NON_EMPTY_STRINGS,
+    useScopes: NON_EMPTY_STRINGS,
+    requiredScope: NON_EMPTY_STRING,
+    client: {
+      oneOf: [
+        object({
+          kind: { const: 'dynamic_registration' },
+          registrationClientId: NON_EMPTY_STRING,
+          registrationParameters: object({ agentNameHint: NON_EMPTY_STRING, hostId: NON_EMPTY_STRING }),
+        }),
+        object({ kind: { const: 'public' }, clientId: NON_EMPTY_STRING }),
+      ],
+    },
+    callbackPath: { type: 'string', pattern: '^/[^\\s]*$' },
+    callbackPort: { type: 'integer', minimum: 1, maximum: 65535 },
+    idTokenAlgorithms: { type: 'array', items: { enum: ['RS256', 'ES256'] }, minItems: 1, uniqueItems: true },
+  },
+  required: ['issuer', 'discoveryUrl', 'authorizeUrl', 'tokenUrl', 'jwksUrl', 'resource', 'sendResource', 'identityScopes', 'useScopes', 'requiredScope', 'client', 'callbackPath', 'idTokenAlgorithms'],
+  additionalProperties: false,
+} as const;
+
+const EXTERNAL_CLI_SCHEMA = object({
+  command: NON_EMPTY_STRING,
+  statusArgs: { type: 'array', items: NON_EMPTY_STRING },
+  loginCommand: NON_EMPTY_STRING,
+  installHint: NON_EMPTY_STRING,
+  defaultContextWindow: { type: 'integer', minimum: 1 },
+  defaultMaxOutputTokens: { type: 'integer', minimum: 1 },
+  reasoningEfforts: { type: 'array', items: { enum: [...REASONING_EFFORTS] }, minItems: 1, uniqueItems: true },
+  defaultReasoningEffort: { enum: [...REASONING_EFFORTS] },
+  models: { type: 'array', items: object({ slug: NON_EMPTY_STRING, displayName: NON_EMPTY_STRING }), minItems: 1 },
+});
+
+const ACP_AGENT_SCHEMA = object({
+  command: NON_EMPTY_STRING,
+  args: { type: 'array', items: NON_EMPTY_STRING },
+  installText: NON_EMPTY_STRING,
+  signInText: NON_EMPTY_STRING,
+});
+
+const PROFILE_ID_SCHEMA = { type: 'string', pattern: '^[a-z][a-z0-9._-]*$' } as const;
+
+const REQUEST_PROFILE_PROPERTIES = {
+  id: PROFILE_ID_SCHEMA,
+  displayName: NON_EMPTY_STRING,
+  usageUrl: HTTPS_URL,
+  loginLabel: NON_EMPTY_STRING,
+  messages: MESSAGES_SCHEMA,
+  targetDefaults: object({
+    baseUrl: TRANSPORT_URL,
+    billing: { const: 'plan' },
+    capabilities: {
+      type: 'object',
+      properties: {
+        contextWindow: { type: 'integer', minimum: 1 },
+        maxOutputTokens: { type: 'integer', minimum: 1 },
+        reasoning: {
+          type: 'object',
+          properties: {
+            control: { const: 'reasoning_effort' },
+            lowest: { enum: [...REASONING_EFFORTS] },
+            efforts: { type: 'array', items: { enum: [...REASONING_EFFORTS] }, minItems: 1, uniqueItems: true },
+            default: { enum: [...REASONING_EFFORTS] },
+          },
+          required: ['control', 'lowest'],
+          additionalProperties: false,
+        },
+        sampling: SAMPLING_NONE_SCHEMA,
+        outputBoundField: { enum: ['max_output_tokens', 'none'] },
+        systemRole: { enum: [...SYSTEM_ROLES] },
+        toolPlacement: { enum: [...TOOL_PLACEMENTS] },
+        inputKinds: INPUT_KINDS_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+  }),
+  requestWire: object({
+    encoding: { enum: [...PLAN_REQUEST_ENCODINGS] },
+    sessionHeaders: { type: 'array', items: { type: 'string', pattern: '^[a-z0-9-]+$' }, uniqueItems: true },
+  }),
+  errorRules: { type: 'array', items: ERROR_RULE_SCHEMA, minItems: 1 },
+  catalog: object({
+    path: { type: 'string', pattern: '^/[^\\s]*$' },
+    listKey: NON_EMPTY_STRING,
+    filter: object({ field: NON_EMPTY_STRING, equals: NON_EMPTY_STRING }),
+    unusableWhen: {
+      oneOf: [
+        object({ field: NON_EMPTY_STRING, equals: { type: 'boolean' }, reason: NON_EMPTY_STRING }),
+        object({ field: NON_EMPTY_STRING, absent: { const: true }, reason: NON_EMPTY_STRING }),
+      ],
+    },
+    idKey: NON_EMPTY_STRING,
+    labelKey: NON_EMPTY_STRING,
+    reasoning: object({ effortsPath: NON_EMPTY_STRINGS, defaultPath: NON_EMPTY_STRINGS }),
+  }),
+} as const;
+
+const KIND_SCHEMAS: Readonly<Record<PlanProfileKind, { properties: Record<string, unknown>; required: readonly string[] }>> = {
+  oauth: { properties: { ...REQUEST_PROFILE_PROPERTIES, oauth: OAUTH_SCHEMA }, required: [...Object.keys(REQUEST_PROFILE_PROPERTIES), 'oauth'] },
+  externalCli: { properties: { ...REQUEST_PROFILE_PROPERTIES, externalCli: EXTERNAL_CLI_SCHEMA }, required: [...Object.keys(REQUEST_PROFILE_PROPERTIES), 'externalCli'] },
+  acpAgent: {
+    properties: {
+      id: PROFILE_ID_SCHEMA,
+      displayName: NON_EMPTY_STRING,
+      loginLabel: NON_EMPTY_STRING,
+      messages: ACP_AGENT_MESSAGES_SCHEMA,
+      targetDefaults: object({ billing: { const: 'plan' } }),
+      acpAgent: ACP_AGENT_SCHEMA,
+    },
+    required: ['id', 'displayName', 'loginLabel', 'messages', 'targetDefaults', 'acpAgent'],
+  },
+};
+
+type KindProfiles = { oauth: RequestPlanProfile; externalCli: RequestPlanProfile; acpAgent: AcpAgentPlanProfile };
+
+const kindValidatorOf = <Kind extends PlanProfileKind>(kind: Kind): ProductValidator<KindProfiles[Kind]> => {
+  const { properties, required } = KIND_SCHEMAS[kind];
+  return defineProductSchema(`config/plan-profile/${kind}`, {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    properties: { ...properties, adapter: { const: PLAN_PROFILE_KINDS[kind].adapter } },
+    required: [...required, 'adapter'],
+    additionalProperties: false,
+  });
+};
+
+const KIND_VALIDATORS: { readonly [Kind in PlanProfileKind]: ProductValidator<KindProfiles[Kind]> } = {
+  oauth: kindValidatorOf('oauth'),
+  externalCli: kindValidatorOf('externalCli'),
+  acpAgent: kindValidatorOf('acpAgent'),
+};
+
+const REQUEST_PROFILE_KINDS = ['oauth', 'externalCli'] as const satisfies readonly PlanProfileKind[];
+
+const declaredKindOf = <Kind extends PlanProfileKind>(value: unknown, source: string, kinds: readonly Kind[]): Kind => {
+  const declared = isRecord(value) ? PLAN_PROFILE_KIND_NAMES.filter((kind) => Object.hasOwn(value, kind)) : [];
+  const kind = kinds.find((allowed) => allowed === declared[0]);
+  if (kind === undefined || declared.length > 1) throw new Error(`${source}: invalid plan profile: must define exactly one of ${kinds.slice(0, -1).join(', ')} or ${kinds.at(-1)}`);
+  return kind;
+};
+
+const checkTransports = (profile: RequestPlanProfile, source: string): void => {
+  const { oauth, targetDefaults } = profile;
   const transports: Array<[string, string]> = [
     ...(oauth === undefined
       ? []
@@ -294,7 +384,23 @@ export const assertPlanProfile = (value: unknown, source: string): PlanProfile =
     const problem = transportUrlProblem(url);
     if (problem !== undefined) throw new Error(`${source}: invalid plan profile: ${transportUrlMessage(field, url, problem)}`);
   }
+};
+
+const validatedProfile = <Kind extends PlanProfileKind>(kind: Kind, value: unknown, source: string): KindProfiles[Kind] => {
+  const verdict = KIND_VALIDATORS[kind](value);
+  if (!verdict.valid) throw new Error(`${source}: invalid plan profile at ${describeSchemaErrors(verdict.errors)}`);
   return verdict.value;
+};
+
+export const assertRequestPlanProfile = (value: unknown, source: string): RequestPlanProfile => {
+  const profile = validatedProfile(declaredKindOf(value, source, REQUEST_PROFILE_KINDS), value, source);
+  checkTransports(profile, source);
+  return profile;
+};
+
+export const assertPlanProfile = (value: unknown, source: string): PlanProfile => {
+  const kind = declaredKindOf(value, source, PLAN_PROFILE_KIND_NAMES);
+  return kind === 'acpAgent' ? validatedProfile(kind, value, source) : assertRequestPlanProfile(value, source);
 };
 
 const CHATGPT_PROFILE_DATA = {
@@ -716,15 +822,15 @@ const CLAUDE_CODE_PROFILE_DATA = {
   },
 } as const satisfies Record<string, unknown>;
 
-const SHIPPED_PROFILES: readonly PlanProfile[] = [
-  assertPlanProfile(structuredClone(CHATGPT_PROFILE_DATA), 'shipped plan profile chatgpt'),
-  assertPlanProfile(structuredClone(GROK_PROFILE_DATA), 'shipped plan profile grok'),
-  assertPlanProfile(structuredClone(CLAUDE_CODE_PROFILE_DATA), 'shipped plan profile claude-code'),
+const SHIPPED_PROFILES: readonly RequestPlanProfile[] = [
+  assertRequestPlanProfile(structuredClone(CHATGPT_PROFILE_DATA), 'shipped plan profile chatgpt'),
+  assertRequestPlanProfile(structuredClone(GROK_PROFILE_DATA), 'shipped plan profile grok'),
+  assertRequestPlanProfile(structuredClone(CLAUDE_CODE_PROFILE_DATA), 'shipped plan profile claude-code'),
 ];
 
-export const PLAN_PROFILES: Readonly<Record<string, PlanProfile>> = Object.fromEntries(SHIPPED_PROFILES.map((profile) => [profile.id, profile]));
+export const PLAN_PROFILES: RequestPlanProfiles = Object.fromEntries(SHIPPED_PROFILES.map((profile) => [profile.id, profile]));
 
-export const planProfileOf = (id: string): PlanProfile => {
+export const planProfileOf = (id: string): RequestPlanProfile => {
   const profile = Object.hasOwn(PLAN_PROFILES, id) ? PLAN_PROFILES[id] : undefined;
   if (profile === undefined) throw new Error(`unknown plan profile ${JSON.stringify(id)}; the shipped profiles are ${Object.keys(PLAN_PROFILES).map((known) => JSON.stringify(known)).join(', ')}`);
   return profile;

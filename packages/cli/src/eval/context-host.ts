@@ -6,16 +6,18 @@ import {
   canDoJob,
   displayMapOf,
   escapeTerminalLine,
+  isConversationCapabilities,
   isProbingCapabilities,
   isUnavailableCapabilities,
   modelJobRefusal,
   modelRefErrorOf,
+  modelRequestRefusal,
   notListedMessage,
   resolveTypedModelRef,
   typedModelText,
 } from '@momonga/protocol';
-import type { Capabilities, ModelJob, ProbingCapabilities, UnavailableCapabilities } from '@momonga/protocol';
-import { ADAPTERS, MODEL_ROLES, planModelsEdit, probeRecordKeyOf, registeredServer } from '@momonga/config';
+import type { Capabilities, ConversationCapabilities, ModelJob, ProbingCapabilities, UnavailableCapabilities } from '@momonga/protocol';
+import { ADAPTERS, MODEL_ROLES, isConversationTarget, planModelsEdit, probeRecordKeyOf, registeredServer } from '@momonga/config';
 import type { ModelRole, ConnectionDraft, EndpointProbeKey, ModelEntry, ModelsOperation, ModelsOperations, ModelsSettings, OpenResponsesTarget, ResolvedModel, ResolvedModels, ResolvedPlanTarget, SandboxSetting, UserModels } from '@momonga/config';
 import { caseSettingsFor, expandContextDataset, failedWithCleanup, liveBoundsFor, runContextDataset } from '@momonga/eval';
 import type { ContextCaseHost, ContextDataset, ExpandedCase, PolicyOverlay, Transcript, WorkspaceStep } from '@momonga/eval';
@@ -134,7 +136,7 @@ const GENERATED_KEY_PREFIX = 'MOMONGA_EVAL_KEY_';
 
 export type ManagedRecordSource = { model: string; server: string; binary: string; upstream: string };
 
-export type ListedTargetCapabilities = Capabilities | ProbingCapabilities | UnavailableCapabilities;
+export type ListedTargetCapabilities = Capabilities | ProbingCapabilities | UnavailableCapabilities | ConversationCapabilities;
 
 export type PlanRelay = { planRelaySocket: string; listed: Readonly<Record<string, ListedTargetCapabilities>> };
 
@@ -205,6 +207,7 @@ const putField = <Holder, Field extends keyof Holder>(holder: Holder, field: Fie
 const describedEntryOf = (display: string, canon: string, relay: PlanRelay): Capabilities => {
   const entry = Object.hasOwn(relay.listed, canon) ? relay.listed[canon] : undefined;
   if (entry === undefined) throw new ContextHostError(`the model ${display} is not in the model list of the running gateway`);
+  if (isConversationCapabilities(entry)) throw new ContextHostError(modelRequestRefusal(display, entry));
   if (isUnavailableCapabilities(entry)) throw new ContextHostError(notListedMessage(entry));
   if (isProbingCapabilities(entry)) throw new ContextHostError(TARGET_PROBING_MESSAGE);
   return entry;
@@ -278,6 +281,7 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
   const copyMember = (member: ResolvedModel): void => {
     if (copied.has(member.canon)) return;
     copied.add(member.canon);
+    if (isConversationTarget(member)) throw new ContextHostError(modelRequestRefusal(displayOf(member.canon), member));
     if ('plan' in member) {
       if (relay === undefined) throw new ContextHostError(`the model ${displayOf(member.canon)} uses a ${member.plan.profile} plan sign-in, which a case home can reach only through the gateway of this home; this command has no relay for it`);
       operations.push(addOperation({ adapter: 'open-responses', socketPath: relay.planRelaySocket, ...sharedOf(member) }, entryOf(member, relayedCapabilitiesOf(displayOf(member.canon), member, relay))));

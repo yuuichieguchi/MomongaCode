@@ -2,7 +2,7 @@ import { PLAN_REVOCATION_CONFIRMED, PLAN_REVOCATION_UNCONFIRMED } from '@momonga
 import { JsonDepthError, isRecord, isRetryableHttp, parseOutsideJson, parseRetryAfter } from '@momonga/foundation';
 import type { Clock } from '@momonga/foundation';
 import type { PlanRevocationAnswer } from '@momonga/protocol';
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { nextWait } from '../core/retry.ts';
 import type { WaitPolicy } from '../core/retry.ts';
 import { SUCCESS_STATUS } from './http-status.ts';
@@ -12,7 +12,7 @@ import type { BoundedSendPorts, SendOutcome } from './refresh.ts';
 export type RevokeRequest = {
   ports: BoundedSendPorts;
   clock: Clock;
-  profile: PlanProfile;
+  profile: RequestPlanProfile;
   clientId: string;
   refreshToken: string;
   attempts: number;
@@ -31,7 +31,7 @@ const parsed = (text: string): unknown => {
   }
 };
 
-const revocationEndpointOf = (profile: PlanProfile, outcome: SendOutcome): string | undefined => {
+const revocationEndpointOf = (profile: RequestPlanProfile, outcome: SendOutcome): string | undefined => {
   if (outcome.kind !== 'answered' || outcome.status !== SUCCESS_STATUS || outcome.truncated || profile.oauth === undefined) return undefined;
   const document = parsed(outcome.body);
   if (!isRecord(document) || document['issuer'] !== profile.oauth.issuer) return undefined;

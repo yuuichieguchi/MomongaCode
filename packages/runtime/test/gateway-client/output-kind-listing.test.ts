@@ -25,6 +25,16 @@ describe('the output kind of a listed model', () => {
     });
   }
 
+  it('keeps the capabilities of the conversation kind, which hold no request facts', async () => {
+    const conversation = { outputKind: 'conversation' };
+    const client = await clientListing([{ ...listedEntry('agent', conversation), outputKind: 'conversation' }]);
+
+    const [model] = await client.models();
+
+    expect(model).toMatchObject({ outputKind: 'conversation', capabilities: conversation });
+    expect(model?.chain[0]?.capabilities).toEqual(conversation);
+  });
+
   it('lists a model without a kind with none', async () => {
     const client = await clientListing([listedEntry('plain', READY)]);
 

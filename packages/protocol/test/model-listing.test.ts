@@ -7,6 +7,7 @@ import type {
   Capabilities,
   ChainCapabilities,
   ChainMemberEntry,
+  ConversationCapabilities,
   ErrorBody,
   MomongaModelEntry,
   MomongaModelList,
@@ -47,11 +48,11 @@ describe('the models listing of the gateway names every model by its canonical r
     expectTypeOf<MomongaModelEntry['ownName']>().toEqualTypeOf<string>();
     expectTypeOf<MomongaModelEntry['defaultTag']>().toEqualTypeOf<string | undefined>();
     expectTypeOf<MomongaModelEntry['billing']>().toEqualTypeOf<TargetBilling>();
-    expectTypeOf<MomongaModelEntry['capabilities']>().toEqualTypeOf<ChainCapabilities | ProbingCapabilities | UnavailableCapabilities>();
+    expectTypeOf<MomongaModelEntry['capabilities']>().toEqualTypeOf<ChainCapabilities | ProbingCapabilities | UnavailableCapabilities | ConversationCapabilities>();
     expectTypeOf<MomongaModelEntry['chain']>().toEqualTypeOf<ChainMemberEntry[]>();
     expectTypeOf<keyof ChainMemberEntry>().toEqualTypeOf<'model' | 'counter' | 'billing' | 'provider' | 'adapter' | 'answers' | 'upstream' | 'plan' | 'key' | 'capabilities' | 'sampling'>();
     expectTypeOf<ChainMemberEntry['answers']>().toEqualTypeOf<'model' | 'script'>();
-    expectTypeOf<ChainMemberEntry['capabilities']>().toEqualTypeOf<Capabilities | ProbingCapabilities | UnavailableCapabilities>();
+    expectTypeOf<ChainMemberEntry['capabilities']>().toEqualTypeOf<Capabilities | ProbingCapabilities | UnavailableCapabilities | ConversationCapabilities>();
     const entry: MomongaModelEntry = {
       id: 'ollama/gemma-3-4b:latest',
       object: 'model',

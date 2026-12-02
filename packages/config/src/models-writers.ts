@@ -126,7 +126,7 @@ const dropIfEmpty = (holder: Json, key: string): void => {
 const loadedOf = (document: Json, ports: ModelsEditPorts): Loaded => {
   let settings;
   try {
-    settings = assertSettings(document, SOURCE);
+    settings = assertSettings(document, SOURCE, ports.planProfiles);
     serverRegistryOf(settings.models?.servers, SOURCE);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;

@@ -1,4 +1,4 @@
-import type { PlanProfile } from '@momonga/config';
+import type { RequestPlanProfile } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
 import type { Clock, CredentialStore, EventPayload } from '@momonga/foundation';
 import { isReasoningEffort, maxOutputTokensFor } from '@momonga/protocol';
@@ -62,7 +62,7 @@ export const unusableReasonOf = (entry: { unreported: true; reason?: string }): 
 
 export type CatalogRecord = { readAt: string; models: Readonly<Record<string, RecordEntry>> };
 
-export type CatalogRead = { profile: PlanProfile; account: string; refresh: boolean; auth: AuthSource; signal: AbortSignal };
+export type CatalogRead = { profile: RequestPlanProfile; account: string; refresh: boolean; auth: AuthSource; signal: AbortSignal };
 
 export type PlanCatalog = {
   read(request: CatalogRead): Promise<PlanModelsResponse>;
@@ -121,10 +121,10 @@ const valueAtPath = (entry: Record<string, unknown>, segments: readonly string[]
   return current;
 };
 
-const isUnusable = (entry: Record<string, unknown>, rule: PlanProfile['catalog']['unusableWhen']): boolean =>
+const isUnusable = (entry: Record<string, unknown>, rule: RequestPlanProfile['catalog']['unusableWhen']): boolean =>
   'absent' in rule ? ownEntry(entry, rule.field) === undefined : ownEntry(entry, rule.field) === rule.equals;
 
-const listedOf = (profile: PlanProfile, body: unknown): Listed | undefined => {
+const listedOf = (profile: RequestPlanProfile, body: unknown): Listed | undefined => {
   const { listKey, filter, unusableWhen, idKey, labelKey, reasoning: reasoningPaths } = profile.catalog;
   const listed = isRecord(body) ? body[listKey] : undefined;
   if (!Array.isArray(listed)) return undefined;

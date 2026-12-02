@@ -1,5 +1,5 @@
 import type { ErrorShape } from './budget-constants.ts';
-import type { AdapterSampling, Capabilities, ChainCapabilities, HealthResult, ProbingCapabilities, ReasoningEffort, TargetAnswers, TargetBilling, UnavailableCapabilities } from './capabilities.ts';
+import type { AdapterSampling, Capabilities, ChainCapabilities, ConversationCapabilities, HealthResult, ProbingCapabilities, ReasoningEffort, TargetAnswers, TargetBilling, UnavailableCapabilities } from './capabilities.ts';
 import type { FunctionTool, InputItem, ToolChoice } from './open-responses.ts';
 import type { PlanAccountRef } from './plan-account.ts';
 import type { ModelOutputKind } from './model-jobs.ts';
@@ -84,7 +84,7 @@ export type ChainMemberEntry = {
   plan?: PlanAccountRef;
   key?: { group: string };
   sampling: AdapterSampling;
-  capabilities: Capabilities | ProbingCapabilities | UnavailableCapabilities;
+  capabilities: Capabilities | ProbingCapabilities | UnavailableCapabilities | ConversationCapabilities;
 };
 
 export type MomongaModelEntry = {
@@ -96,7 +96,7 @@ export type MomongaModelEntry = {
   naming: ModelNaming;
   outputKind?: ModelOutputKind;
   billing: TargetBilling;
-  capabilities: ChainCapabilities | ProbingCapabilities | UnavailableCapabilities;
+  capabilities: ChainCapabilities | ProbingCapabilities | UnavailableCapabilities | ConversationCapabilities;
   state: ModelEntryState;
   chain: ChainMemberEntry[];
   effort?: ReasoningEffort;

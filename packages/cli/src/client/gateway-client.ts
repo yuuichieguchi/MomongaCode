@@ -1,7 +1,7 @@
 import { GENERATION_RETIRED_CODE, HOST_READ_BOUND_MS, JsonDepthError, createUdsClient, isRecord, parseOutsideJson } from '@momonga/foundation';
 import type { SocketResolver, UdsClient } from '@momonga/foundation';
 import { checkTraceContent } from './contract.ts';
-import { MODEL_NAMINGS, MODEL_OUTPUT_KINDS, isReasoningEffort, JSON_MODES, MODEL_ENTRY_STATES, PLAN_ACCOUNT_STATES, PLAN_API_PREFIX, PLAN_REVOCATIONS, PLAN_ROUTES, TARGET_ANSWERS, TARGET_BILLINGS, TARGET_HEALTH_REASONS, displayMapOf, isNotListedCapabilities, isToolCallingState, notListedMessage, planAccountRefOf, INVALID_GRANT_REASON, PLAN_DISABLED_STATE, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
+import { MODEL_NAMINGS, MODEL_OUTPUT_KINDS, isReasoningEffort, JSON_MODES, MODEL_ENTRY_STATES, PLAN_ACCOUNT_STATES, PLAN_API_PREFIX, PLAN_REVOCATIONS, PLAN_ROUTES, TARGET_ANSWERS, TARGET_BILLINGS, TARGET_HEALTH_REASONS, displayMapOf, isConversationCapabilities, isNotListedCapabilities, isToolCallingState, modelRequestRefusal, notListedMessage, planAccountRefOf, INVALID_GRANT_REASON, PLAN_DISABLED_STATE, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
 import type {
   TraceContentPage,
   Capabilities,
@@ -140,7 +140,9 @@ const isOptional = (value: unknown, holds: (entry: unknown) => boolean): boolean
 
 const isTargetPlan = (value: unknown): boolean => isRecord(value) && isString(value['profile']) && isOptional(value['account'], isString);
 
-const isListedCapabilities = (value: unknown): boolean => isCapabilities(value) || isNotListedListing(value);
+const isConversationListing = (value: unknown): boolean => isRecord(value) && isConversationCapabilities(value) && Object.keys(value).length === 1;
+
+const isListedCapabilities = (value: unknown): boolean => isCapabilities(value) || isNotListedListing(value) || isConversationListing(value);
 
 const isBilling = (value: unknown): boolean => oneOf(value, TARGET_BILLINGS);
 
@@ -157,7 +159,7 @@ const isChainMember = (value: unknown): boolean =>
   isOptional(value['key'], (key) => isRecord(key) && isString(key['group'])) &&
   isListedCapabilities(value['capabilities']);
 
-const isEntryCapabilities = (value: unknown): boolean => isChainCapabilities(value) || isNotListedListing(value);
+const isEntryCapabilities = (value: unknown): boolean => isChainCapabilities(value) || isNotListedListing(value) || isConversationListing(value);
 
 const ENTRY_FIELDS: readonly (readonly [string, (value: unknown) => boolean])[] = [
   ['id', isString],
@@ -397,17 +399,20 @@ export const createGatewayClient = (options: { resolveSocket: SocketResolver }):
 
   const models = async (signal?: AbortSignal): Promise<readonly MomongaModelEntry[]> => (await modelList(signal)).data;
 
-  const modelOf = async (model: string): Promise<MomongaModelEntry> => {
-    const entries = await models();
+  const entryIn = (entries: readonly MomongaModelEntry[], model: string): MomongaModelEntry => {
     const entry = entries.find((candidate) => candidate.id === model);
     if (entry === undefined) throw new Error(`the gateway does not list the model ${displayMapOf(listingViewsOf(entries)).get(model) ?? model}`);
     return entry;
   };
 
+  const modelOf = async (model: string): Promise<MomongaModelEntry> => entryIn(await models(), model);
+
   const capabilitiesOf = async (model: string): Promise<MomongaModelEntry['capabilities']> => (await modelOf(model)).capabilities;
 
   const contextWindowOf = async (model: string): Promise<number> => {
-    const capabilities = await capabilitiesOf(model);
+    const entries = await models();
+    const { capabilities } = entryIn(entries, model);
+    if (isConversationCapabilities(capabilities)) throw new Error(modelRequestRefusal(displayMapOf(listingViewsOf(entries)).get(model) ?? model, capabilities));
     if (isNotListedCapabilities(capabilities)) throw new Error(notListedMessage(capabilities));
     return capabilities.contextWindow;
   };
