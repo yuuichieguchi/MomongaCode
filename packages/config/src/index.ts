@@ -56,7 +56,7 @@ export { defaultOutputSettings, mergeOutputSettings, writeOutputStyleSetting } f
 export type { OutputSettings, ResolvedOutputSettings } from './output-settings.ts';
 export { DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, SANDBOX_LAUNCHERS, SANDBOX_LAUNCHERS_LOOKED_FOR, SANDBOX_MECHANISM_OF_OS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
 export type { MechanismSandbox, SandboxLauncher } from './setting-defaults.ts';
-export { connectionAddressProblem, endpointKeyOf, probeRecordKeyOf, recordKeyOf, upstreamEndpointOf } from './probe-record-key.ts';
+export { connectionAddressProblem, defaultBaseUrlOf, endpointKeyOf, probeRecordKeyOf, recordKeyOf, upstreamEndpointOf } from './probe-record-key.ts';
 export { ADAPTERS, isAdapterKind, isMeasuredBy, isProbeable, isProbedBy, isServerListable, measuringProbeIn, measuringProbeOf, probeRecordKeyIn, takesKey, takesKeyIn } from './adapters.ts';
 export type { AdapterKind, AdapterTable, AdapterTraits, MeasuredBy, ProbeKind, Probeable, ProbedBy, WireFacts } from './adapters.ts';
 export { PROBE_KEY_DIGEST_CHARS, knownKeyOf, managedServerDigest, probeKeyOf } from './probe-key.ts';
@@ -80,7 +80,7 @@ export type { McpServerUrlProblem } from './mcp-server-rules.ts';
 export type { FlagApproval, LoadMcpServersOptions, LoadMcpServersResult, McpServerEntry, McpServerFailure, McpServerScope, PendingMcpServer, ServerKeyOfLabel } from './mcp-servers.ts';
 export { COMMAND_PREFIX_SUFFIX, EDIT_TOOLS, NETWORK_RULE_SUBJECT, OPERATION_RULE_TOOLS, checkRuleText, parseGovernanceRule, PATH_TOOLS, PATH_TOOL_RULES, hasBalancedParentheses, isPathTool, parseRule, RuleParseError } from './rule.ts';
 export type { GovernanceRuleEntry, ParseRuleOptions, PathToolName, PermissionRule, RuleEffect, RuleLayer, RuleOrigin } from './rule.ts';
-export { INHERITED_CLASSIFIER, SETTINGS_SCHEMA, SETTING_DEFAULTS_BY, SETTING_UNIT_OF } from './settings-schema.ts';
+export { INHERITED_CLASSIFIER, SETTINGS_SCHEMA, SETTING_DEFAULTS_BY, SETTING_UNIT_OF, requiresApiKey } from './settings-schema.ts';
 export type { SettingDefaultsBy, SettingUnit } from './settings-schema.ts';
 export { CORE_SETTING_KEYS } from './core-settings.ts';
 export { telemetryWithReferences } from './expansion.ts';

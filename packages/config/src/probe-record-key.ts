@@ -50,6 +50,8 @@ const DEFAULT_ADDRESS_OF_ADAPTER: Readonly<Record<string, WrittenAddress>> = {
   gemini: { baseUrl: DEFAULT_GEMINI_BASE_URL },
 };
 
+export const defaultBaseUrlOf = (adapter: string): string | undefined => (Object.hasOwn(DEFAULT_ADDRESS_OF_ADAPTER, adapter) ? DEFAULT_ADDRESS_OF_ADAPTER[adapter]?.baseUrl : undefined);
+
 export const withDefaultAddress = <T extends WrittenAddress & { adapter: string }>(connection: T): T => {
   if (connection.baseUrl !== undefined || connection.socketPath !== undefined || !Object.hasOwn(DEFAULT_ADDRESS_OF_ADAPTER, connection.adapter)) return connection;
   return { ...connection, ...DEFAULT_ADDRESS_OF_ADAPTER[connection.adapter] };
