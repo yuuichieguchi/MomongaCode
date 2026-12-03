@@ -1,4 +1,4 @@
-export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'permission'] as const;
+export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'permission', 'memory'] as const;
 
 export type ModelOutputKind = (typeof MODEL_OUTPUT_KINDS)[number];
 
@@ -27,7 +27,7 @@ const JOB_REQUIRES: Readonly<Record<ModelJob, { readonly kind: ModelOutputKind; 
   session: { kind: 'text', phrase: 'a session' },
   billing: { kind: 'text', phrase: 'a billing rule' },
   classifier: { kind: 'permission', phrase: 'approvals' },
-  memoryReview: { kind: 'choice', phrase: 'memory auto review' },
+  memoryReview: { kind: 'memory', phrase: 'memory auto review' },
 };
 
 export const outputKindOf = (model: { readonly outputKind?: ModelOutputKind | undefined }): ModelOutputKind => model.outputKind ?? 'text';
@@ -36,14 +36,22 @@ export const canDoJob = (model: { readonly outputKind?: ModelOutputKind | undefi
   const kind = outputKindOf(model);
   if (kind === 'text') return true;
   const required = JOB_REQUIRES[job].kind;
-  return kind === 'permission' ? required === 'permission' : required !== 'text';
+  if (kind === 'choice') return required !== 'text';
+  return kind === required;
 };
 
 export const modelsForJob = <T extends { readonly outputKind?: ModelOutputKind | undefined }>(models: readonly T[], job: ModelJob): T[] =>
   models.filter((model) => canDoJob(model, job));
 
-export const modelJobRefusal = (display: string, job: ModelJob): string =>
-  `${display} only judges approvals; it cannot be the model for ${JOB_REQUIRES[job].phrase}.`;
+const JUDGING_PHRASE: Readonly<Record<ModelOutputKind, string>> = {
+  text: 'approvals',
+  choice: 'approvals',
+  permission: 'approvals',
+  memory: 'memory auto review',
+};
+
+export const modelJobRefusal = (display: string, job: ModelJob, outputKind?: ModelOutputKind): string =>
+  `${display} only judges ${JUDGING_PHRASE[outputKind ?? 'permission']}; it cannot be the model for ${JOB_REQUIRES[job].phrase}.`;
 
 export type ChoiceQuestion = {
   readonly type: 'choice';

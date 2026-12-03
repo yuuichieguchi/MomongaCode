@@ -2,6 +2,7 @@ import { GENERATION_RETIRED_CODE, JsonDepthError, createUdsClient, SSE_EVENT_MAX
 import type { SocketResolver, UdsClient, UdsResponse } from '@momonga/foundation';
 import {
   MODEL_NAMINGS,
+  MODEL_OUTPUT_KINDS,
   SAMPLING_FIELDS,
   isReasoningEffort,
   COMPACTION_RESULT_EVENT,
@@ -40,6 +41,7 @@ import type {
   GatewayHealth,
   HeaderRole,
   ModelNaming,
+  ModelOutputKind,
   ModelQuote,
   ModelView,
   ModelViews,
@@ -336,7 +338,7 @@ const listedModelOf = (entry: unknown): ListedGatewayModel => {
   const effort = entry['effort'];
   if (effort !== undefined && !isReasoningEffort(effort)) throw invalidResponse('the model list holds an entry with a malformed effort');
   const rawKind = entry['outputKind'];
-  const outputKind = rawKind === 'choice' || rawKind === 'permission' ? rawKind : undefined;
+  const outputKind = MODEL_OUTPUT_KINDS.some((kind) => kind === rawKind) && rawKind !== 'text' ? (rawKind as ModelOutputKind) : undefined;
   return {
     id: entry['id'],
     canon: entry['id'],

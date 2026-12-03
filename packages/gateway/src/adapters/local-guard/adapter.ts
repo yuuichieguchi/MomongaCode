@@ -1,4 +1,4 @@
-import { EXACT_ERROR_SHAPE, cachedDetailOf, countReplyOf, isUnavailableCapabilities, modelJobRefusal } from '@momonga/protocol';
+import { EXACT_ERROR_SHAPE, cachedDetailOf, countReplyOf, isUnavailableCapabilities, modelJobRefusal, outputKindOf } from '@momonga/protocol';
 import type {
   AdapterContext,
   AdapterCountTokensResult,
@@ -88,7 +88,7 @@ export const createLocalGuardAdapter = (options: LocalGuardAdapterOptions): Prov
     const capabilities = ctx.capabilities;
     if (isUnavailableCapabilities(capabilities)) throw unavailableError(capabilities.toolCalling);
     if (request.choices === undefined) {
-      throw new UnsupportedInputError('unsupported_request', modelJobRefusal(ctx.target.display, 'session'), 'model');
+      throw new UnsupportedInputError('unsupported_request', modelJobRefusal(ctx.target.display, 'session', outputKindOf(capabilities)), 'model');
     }
     const prompt = stateTextOf(request.input);
     const verdict = await options.supervisor.classify(prompt, ctx.signal);

@@ -302,4 +302,67 @@ for await (const line of rl) {
     const ok = await router.candidates(GUARD, { choices: true, choicePurpose: 'permission_classifier' });
     expect(ok.targets).toHaveLength(1);
   });
+
+  it('refuses memory-only local-guard for sessions and permission classifier in router and adapter', async () => {
+    const MEM_GUARD = 'momonga-guard/momonga-memory-guard-small';
+    const MEM_CAPABILITIES: Capabilities = { ...PERM_CAPABILITIES, outputKind: 'memory' };
+    const clock = createFakeClock(START_MS);
+    const base = buildConfig({ targets: { [MEM_GUARD]: { kind: 'local-guard' } } });
+    const guardAdapter: ProviderAdapter = {
+      ...createScriptedAdapter({ calls: [{ events: textResponseEvents({ model: 'momonga-memory-guard-small', chunks: ['{}'] }) }] }),
+      kind: 'local-guard',
+      capabilities: async () => MEM_CAPABILITIES,
+    };
+    const router = createRouter({
+      config: {
+        ...base,
+        models: {
+          ...base.models,
+          targets: { [MEM_GUARD]: { ...base.models.targets[MEM_GUARD]!, outputKind: 'memory' as const } },
+        },
+      },
+      adapters: { [MEM_GUARD]: guardAdapter },
+      clock,
+      timers: createFakeTimers(clock),
+      redactor: createRedactor({ credentials: [] }),
+      reasoningOrigin: createReasoningOriginCodec(HMAC_KEY),
+    });
+
+    await expect(router.candidates(MEM_GUARD, { choices: false })).rejects.toThrow(
+      /only judges memory auto review; it cannot be the model for a session/,
+    );
+    await expect(router.candidates(MEM_GUARD, { choices: true, choicePurpose: 'permission_classifier' })).rejects.toThrow(
+      /only judges memory auto review; it cannot be the model for approvals/,
+    );
+    const memOk = await router.candidates(MEM_GUARD, { choices: true, choicePurpose: 'memory_classifier' });
+    expect(memOk.targets).toHaveLength(1);
+    const reviewOk = await router.candidates(MEM_GUARD, { choices: true, choicePurpose: 'memory_review' });
+    expect(reviewOk.targets).toHaveLength(1);
+
+    const directAdapter = createLocalGuardAdapter({
+      capabilities: async () => MEM_CAPABILITIES,
+      supervisor: {
+        countTokens: async () => 5,
+        classify: async () => ({ verdict: 'safe', confidence: 'high', pSafe: 0.99, inputTokens: 5, latencyMs: 1 }),
+        isRunning: () => false,
+        close: async () => {},
+      },
+      clock,
+    });
+    await expect(async () => {
+      for await (const _ev of directAdapter.create(
+        { model: 'momonga-memory-guard-small', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }] },
+        {
+          target: { name: MEM_GUARD, display: 'momonga-memory-guard-small', model: 'momonga-memory-guard-small' },
+          capabilities: MEM_CAPABILITIES,
+          attempt: 1,
+          reasoningOrigin: { own: () => undefined },
+          signal: new AbortController().signal,
+        },
+      )) {
+        // drain
+      }
+    }).rejects.toThrow(/only judges memory auto review; it cannot be the model for a session/);
+    await directAdapter.close?.();
+  });
 });

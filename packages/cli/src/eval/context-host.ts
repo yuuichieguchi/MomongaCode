@@ -103,7 +103,7 @@ export const pinnedModelOf = (user: UserModels, text: string, job: ModelJob = 's
   const resolution = resolveTypedModelRef(typedModelText(text), views);
   if (resolution.kind !== 'found') throw modelRefErrorOf(text, resolution, views, 'cli');
   if (!canDoJob(resolution.model, job)) {
-    throw new ContextHostError(modelJobRefusal(displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon, job));
+    throw new ContextHostError(modelJobRefusal(displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon, job, resolution.model.outputKind));
   }
   return resolution.model.canon;
 };
@@ -294,8 +294,9 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
       operations.push(addOperation({ adapter: 'managed', server: member.server, binary: member.binary, readyTimeoutMs: member.readyTimeoutMs, ...sharedOf(member) }, entryOf(member, declaredCapabilitiesOf(member))));
       return;
     }
-    if (member.outputKind === 'choice' || member.outputKind === 'permission') {
-      if (member.adapter === 'local-guard' && !guardModels.includes(member.model)) guardModels.push(member.model);
+    if (member.outputKind === 'choice' || member.outputKind === 'permission' || member.outputKind === 'memory') {
+      const traits = ADAPTERS[member.adapter];
+      if ('guardCache' in traits && traits.guardCache && !guardModels.includes(member.model)) guardModels.push(member.model);
       operations.push(
         addOperation(
           { adapter: member.adapter, ...('baseUrl' in member && member.baseUrl !== undefined ? { baseUrl: member.baseUrl } : {}), ...keyOf(member), ...sharedOf(member) },

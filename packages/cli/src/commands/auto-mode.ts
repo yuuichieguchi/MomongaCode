@@ -61,15 +61,18 @@ const startModelOf = (models: UserModels): string => {
 };
 
 const classifierOf = (models: UserModels, configured: string | undefined, named: string | undefined, sessionModel: () => string): string => {
-  if (named !== undefined) return typedModelOf(models, named);
-  return configured ?? sessionModel();
+  if (named === undefined) return configured ?? sessionModel();
+  const canon = typedModelOf(models, named);
+  const view = models.resolved.views.find((candidate) => candidate.canon === canon);
+  if (view !== undefined && !canDoJob(view, 'classifier')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'classifier', view.outputKind));
+  return canon;
 };
 
 const agentOf = (models: UserModels, named: string | undefined): string => {
   if (named === undefined) return startModelOf(models);
   const canon = typedModelOf(models, named);
   const view = models.resolved.views.find((candidate) => candidate.canon === canon);
-  if (view !== undefined && !canDoJob(view, 'session')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'session'));
+  if (view !== undefined && !canDoJob(view, 'session')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'session', view.outputKind));
   return canon;
 };
 

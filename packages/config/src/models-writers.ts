@@ -14,6 +14,7 @@ import {
   withDefaultTag,
 } from '@momonga/protocol';
 import { ADAPTERS, isAdapterKind } from './adapters.ts';
+import { localGuardOutputKindOf } from './local-guard.ts';
 import { modelNamingOf } from './model-naming.ts';
 import type { ModelJob, ModelView, ModelViews, ReasoningEffort, ServerKinds, TargetBilling } from '@momonga/protocol';
 import { askerOf } from './asker.ts';
@@ -184,9 +185,10 @@ const writtenViewsOf = (connection: unknown, provider: string | undefined, kinds
   if (provider === undefined || !isRecord(connection)) return [];
   const defaultTag = tagOf(connection, kinds);
   const adapter = typeof connection['adapter'] === 'string' ? connection['adapter'] : '';
-  const outputKind = isAdapterKind(adapter) ? ADAPTERS[adapter].outputKind : 'text';
+  const defaultOutputKind = isAdapterKind(adapter) ? ADAPTERS[adapter].outputKind : 'text';
   return writtenEntries(connection).map((entry) => {
     const ownName = withDefaultTag(String(isRecord(entry) ? entry['id'] : undefined), defaultTag);
+    const outputKind = adapter === 'local-guard' ? (localGuardOutputKindOf(ownName) ?? defaultOutputKind) : defaultOutputKind;
     return { canon: canonOf(provider, ownName), provider, ownName, ...(defaultTag === undefined ? {} : { defaultTag }), naming: modelNamingOf(connection), ...(outputKind === 'text' ? {} : { outputKind }) };
   });
 };
@@ -215,7 +217,7 @@ const requireConfigured = (state: State, canon: string): string => {
 const requireForJob = (state: State, canon: string, job: ModelJob): string => {
   requireConfigured(state, canon);
   const view = state.views.find((candidate) => candidate.canon === canon);
-  if (view !== undefined && !canDoJob(view, job)) refuse('invalid_value', modelJobRefusal(displayIn(state, canon), job));
+  if (view !== undefined && !canDoJob(view, job)) refuse('invalid_value', modelJobRefusal(displayIn(state, canon), job, view.outputKind));
   return canon;
 };
 

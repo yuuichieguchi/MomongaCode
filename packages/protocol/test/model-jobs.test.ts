@@ -14,6 +14,7 @@ describe('model-jobs', () => {
   const implicitTextModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'ollama/llama3' };
   const choiceModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'openrouter/typesafe/jev-1.14', outputKind: 'choice' };
   const permissionModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'momonga-guard/momonga-guard-small', outputKind: 'permission' };
+  const memoryModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'momonga-guard/momonga-memory-guard-small', outputKind: 'memory' };
 
   const textOnlyJobs: readonly ModelJob[] = ['start', 'fallback', 'compaction', 'reflection', 'analysis', 'subagent', 'session', 'billing'];
   const choiceJobs: readonly ModelJob[] = ['classifier', 'memoryReview'];
@@ -34,17 +35,29 @@ describe('model-jobs', () => {
     for (const job of MODEL_JOBS) {
       expect(canDoJob(permissionModel, job)).toBe(job === 'classifier');
     }
-    expect(modelJobRefusal('momonga-guard/momonga-guard-small', 'memoryReview')).toBe(
+    expect(modelJobRefusal('momonga-guard/momonga-guard-small', 'memoryReview', 'permission')).toBe(
       'momonga-guard/momonga-guard-small only judges approvals; it cannot be the model for memory auto review.',
     );
   });
 
+  it('allows memory models only for memoryReview', () => {
+    for (const job of MODEL_JOBS) {
+      expect(canDoJob(memoryModel, job)).toBe(job === 'memoryReview');
+    }
+    expect(modelJobRefusal('momonga-guard/momonga-memory-guard-small', 'classifier', 'memory')).toBe(
+      'momonga-guard/momonga-memory-guard-small only judges memory auto review; it cannot be the model for approvals.',
+    );
+    expect(modelJobRefusal('momonga-guard/momonga-memory-guard-small', 'session', 'memory')).toBe(
+      'momonga-guard/momonga-memory-guard-small only judges memory auto review; it cannot be the model for a session.',
+    );
+  });
+
   it('filters model lists by job eligibility', () => {
-    const all = [permissionModel, choiceModel, textModel, implicitTextModel];
+    const all = [permissionModel, memoryModel, choiceModel, textModel, implicitTextModel];
     expect(modelsForJob(all, 'session')).toEqual([textModel, implicitTextModel]);
     expect(modelsForJob(all, 'start')).toEqual([textModel, implicitTextModel]);
-    expect(modelsForJob(all, 'classifier')).toEqual(all);
-    expect(modelsForJob(all, 'memoryReview')).toEqual([choiceModel, textModel, implicitTextModel]);
+    expect(modelsForJob(all, 'classifier')).toEqual([permissionModel, choiceModel, textModel, implicitTextModel]);
+    expect(modelsForJob(all, 'memoryReview')).toEqual([memoryModel, choiceModel, textModel, implicitTextModel]);
   });
 
   it('formats exact refusal messages for every non-judging job (J5-A, J8-1, J20-B)', () => {

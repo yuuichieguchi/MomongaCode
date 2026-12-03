@@ -93,15 +93,16 @@ const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCall
   const { gateway, signal, timers } = options;
   const capabilities = await gateway.capabilities(classifier, { signal });
   const outputKind = outputKindOf(capabilities);
+  const isDedicatedGuard = outputKind === 'permission' || outputKind === 'memory';
   const isChoice = outputKind !== 'text' && options.choiceQuestions !== undefined;
   const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: options.prompt() }] }];
-  const countInstructions = outputKind === 'permission' ? undefined : isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
+  const countInstructions = isDedicatedGuard ? undefined : isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
   const counted = await gateway.countTokens(
     { model: classifier, input, ...(countInstructions === undefined ? {} : { instructions: countInstructions }), momonga: { ...EXACT_MODEL } },
     { signal },
   );
-  const inputLimit = outputKind === 'permission' ? capabilities.contextWindow : budgetFor(capabilities, counted.error_bound, 0).I;
-  if (counted.input_tokens + (outputKind === 'permission' ? counted.error_bound : 0) > inputLimit) {
+  const inputLimit = isDedicatedGuard ? capabilities.contextWindow : budgetFor(capabilities, counted.error_bound, 0).I;
+  if (counted.input_tokens + (isDedicatedGuard ? counted.error_bound : 0) > inputLimit) {
     return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
   }
   const size = { inputTokens: counted.input_tokens, marginTokens: counted.error_bound, maxOutputTokens: outputReserveFor(capabilities) };

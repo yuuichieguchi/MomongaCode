@@ -30,7 +30,7 @@ import { FIVE_MINUTES_MS } from './setting-defaults.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { ADAPTERS } from './adapters.ts';
 import type { AdapterKind, AdapterTraits, WireFacts } from './adapters.ts';
-import { LOCAL_GUARD_CATALOG, localGuardCatalogEntryOf } from './local-guard.ts';
+import { LOCAL_GUARD_CATALOG, localGuardCatalogEntryOf, localGuardOutputKindOf } from './local-guard.ts';
 import { addressProblem, withDefaultAddress } from './probe-record-key.ts';
 import type { PlanProfile } from './plan-profiles.ts';
 import { PROVIDER_NAME_RULE_TEXT, derivedNameProblem, isProviderName, providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
@@ -410,6 +410,7 @@ const resolveLocalGuard = (target: LocalGuardTarget, provider: string, { entry }
   const maxConcurrency = target.maxConcurrency ?? serving.maxConcurrency;
   const capabilities: TargetCapabilities & { maxConcurrency: number } = {
     ...capabilityBaseOf('local-guard'),
+    outputKind: catalog.outputKind,
     contextWindow: catalog.maxLength,
     maxOutputTokens: MIN_OUTPUT_RESERVE,
     imageInput: false,
@@ -595,7 +596,9 @@ const resolveConnections = (connections: readonly ModelConnection[], source: str
     const resolved = entries.map(({ flat, place }) => resolveTarget(flat, provider, place, context));
     configured.connections.push(resolvedConnectionOf(connections[index] as ModelConnection, provider, defaultTag, resolved[0] as ResolvedModelTarget));
     resolved.forEach((target, entryIndex) => {
-      const outputKind = ADAPTERS[target.adapter].outputKind;
+      const outputKind = target.adapter === 'local-guard'
+        ? (localGuardOutputKindOf(target.model) ?? ADAPTERS[target.adapter].outputKind)
+        : ADAPTERS[target.adapter].outputKind;
       const view: ModelView = {
         canon: canonOf(provider, target.model),
         provider,
@@ -637,7 +640,7 @@ const resolveReferences = (models: ModelsSettings | undefined, { classifier, mem
     if ('problem' in outcome) throw new ConfigError(`${source}: ${key}: ${outcome.problem}`);
     const view = byCanon.get(outcome.canon);
     if (view !== undefined && !canDoJob(view, job)) {
-      throw new ConfigError(`${source}: ${key}: ${modelJobRefusal(displays.get(view.canon) ?? view.canon, job)}`);
+      throw new ConfigError(`${source}: ${key}: ${modelJobRefusal(displays.get(view.canon) ?? view.canon, job, view.outputKind)}`);
     }
     return outcome.canon;
   };
