@@ -305,6 +305,7 @@ const identityOf = (connection: Json): string => {
   const plan = planIdentityOf(connection);
   if (plan !== undefined) return JSON.stringify(['plan', connection['adapter'], plan]);
   if (connection['adapter'] === 'managed') return JSON.stringify(['managed', connection['server'], connection['binary']]);
+  if (connection['adapter'] === 'local-guard') return JSON.stringify(['local-guard']);
   return JSON.stringify(['address', connection['adapter'], endpointIdentityOf(connection)]);
 };
 

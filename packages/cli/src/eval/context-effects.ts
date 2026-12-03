@@ -2,7 +2,7 @@ import path from 'node:path';
 import { applyWorkspaceStep } from '@momonga/eval';
 import { createBinaryHashCache, createHostExec, createOwnedDirectory, ensureMomongaDirs, isProcessAlive, refuseUnfitGenerationSocketsBeforeCreation, shortTempBase } from '@momonga/foundation';
 import type { KernelLockMechanism, OwnedDirectory, ProcessPort } from '@momonga/foundation';
-import { loadUserModels, registeredServer } from '@momonga/config';
+import { loadUserModels, localGuardModelDirOf, localGuardRuntimeDirOf, registeredServer } from '@momonga/config';
 import type { ServerRegistry } from '@momonga/config';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import { stopAllGenerations } from '../daemon/generations.ts';
@@ -54,6 +54,26 @@ export const copyEndpointProbeRecord = async (
   if (text === undefined) return false;
   await files.mkdir(to, PRIVATE_DIRECTORY_MODE);
   await files.writeText(path.join(to, name), text);
+  return true;
+};
+
+export const copyGuardCache = async (
+  files: Pick<CliPorts['files'], 'exists' | 'copyTreeVerbatim' | 'mkdir'>,
+  fromGuardRoot: string,
+  toGuardRoot: string,
+  modelId: string,
+): Promise<boolean> => {
+  const fromModel = localGuardModelDirOf(fromGuardRoot, modelId);
+  if (!(await files.exists(fromModel))) return false;
+  const toModel = localGuardModelDirOf(toGuardRoot, modelId);
+  await files.mkdir(path.dirname(toModel), PRIVATE_DIRECTORY_MODE);
+  const fromRuntime = localGuardRuntimeDirOf(fromGuardRoot);
+  const toRuntime = localGuardRuntimeDirOf(toGuardRoot);
+  if ((await files.exists(fromRuntime)) && !(await files.exists(toRuntime))) {
+    await files.mkdir(path.dirname(toRuntime), PRIVATE_DIRECTORY_MODE);
+    await files.copyTreeVerbatim(fromRuntime, toRuntime);
+  }
+  await files.copyTreeVerbatim(fromModel, toModel);
   return true;
 };
 
@@ -117,6 +137,9 @@ export const nodeContextEffects = (ports: CliPorts, lock: KernelLockMechanism): 
     readSecret: (name, signal) => ports.secretStore().read(name, signal),
     copyEndpointProbeRecord: async (probe, paths) => {
       await copyEndpointProbeRecord(ports.files, (await pathsOf(ports)).probe, paths.probe, probe);
+    },
+    copyGuardCache: async (modelId, paths) => {
+      await copyGuardCache(ports.files, (await pathsOf(ports)).guard, paths.guard, modelId);
     },
     copyProbeRecord: async (source, paths, command) => {
       const from = (await pathsOf(ports)).probe;

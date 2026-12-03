@@ -553,6 +553,17 @@ const SYSTEM_ONE_CONNECTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+const LOCAL_GUARD_CONNECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    adapter: { const: 'local-guard' },
+    ...BASE_CONNECTION_PROPERTIES,
+    models: baseEntriesOf({}, []),
+  },
+  required: ['adapter'],
+  additionalProperties: false,
+} as const;
+
 const MODEL_CONNECTION_SCHEMA = {
   type: 'object',
   oneOf: [
@@ -564,6 +575,7 @@ const MODEL_CONNECTION_SCHEMA = {
     GEMINI_CONNECTION_SCHEMA,
     OLLAMA_CONNECTION_SCHEMA,
     SYSTEM_ONE_CONNECTION_SCHEMA,
+    LOCAL_GUARD_CONNECTION_SCHEMA,
   ],
 } as const;
 

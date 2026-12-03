@@ -200,11 +200,19 @@ export type SystemOneTarget = {
   admissionTimeoutMs?: number;
 };
 
-export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget;
+export type LocalGuardTarget = {
+  adapter: 'local-guard';
+  model: string;
+  billing?: TargetBilling;
+  maxConcurrency?: number;
+  admissionTimeoutMs?: number;
+};
+
+export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget | LocalGuardTarget;
 
 type ConnectionKeys = 'adapter' | 'answers' | 'idempotencyKeyHeader' | 'billing' | 'baseUrl' | 'socketPath' | 'apiKeyEnv' | 'apiKeySecret' | 'plan' | 'apiVersion' | 'server' | 'binary' | 'readyTimeoutMs';
 
-type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget
+type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget | LocalGuardTarget
   ? { id: string } & Omit<Target, ConnectionKeys | 'model'>
   : Target extends ModelTarget
     ? { id: string; effort?: ReasoningEffort } & Omit<Target, ConnectionKeys | 'model'>
@@ -362,6 +370,18 @@ export type ResolvedSystemOneTarget = {
   admissionTimeoutMs: number;
 };
 
+export type ResolvedLocalGuardTarget = {
+  adapter: 'local-guard';
+  model: string;
+  provider: string;
+  toolCalling: 'none';
+  billing: TargetBilling;
+  capabilities: TargetCapabilities & { maxConcurrency: number };
+  writtenCapabilities: Record<string, never>;
+  maxConcurrency: number;
+  admissionTimeoutMs: number;
+};
+
 export type ResolvedModelTarget =
   | ResolvedManagedTarget
   | ResolvedChatCompletionsTarget
@@ -370,7 +390,8 @@ export type ResolvedModelTarget =
   | ResolvedAnthropicTarget
   | ResolvedGeminiTarget
   | ResolvedOllamaTarget
-  | ResolvedSystemOneTarget;
+  | ResolvedSystemOneTarget
+  | ResolvedLocalGuardTarget;
 
 export type ModelRole = (typeof MODEL_ROLES)[number];
 

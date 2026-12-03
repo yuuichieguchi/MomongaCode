@@ -103,7 +103,7 @@ export type Prompts = {
   dismissInvitation(): void;
   flow<T>(work: () => Promise<T>): Promise<T>;
   raise(kind: string, work: () => Promise<void>): Promise<void>;
-  waitWords(phase: string): (() => void) | undefined;
+  waitWords(phase: string): { update(phase: string): void; done(): void } | undefined;
   screenId(trust: boolean): string;
   isProductPanel(trust: boolean): boolean;
   undrawnKey(event: KeyEvent, keys: KeyTable): void;
@@ -412,14 +412,22 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     },
   };
 
-  const waitWords = (phase: string): (() => void) | undefined => {
+  const waitWords = (phase: string): { update(phase: string): void; done(): void } | undefined => {
     const scope = currentScope();
     const current = scope === undefined ? undefined : layerOf(scope);
     if (current?.overlay.kind !== 'kept' || lateStep() !== undefined) return undefined;
     change(current, { ...current.overlay, phase });
-    return () => {
-      const now = isShown(current);
-      if (now?.overlay.kind === 'kept') change(now, { kind: 'kept', shown: now.overlay.shown });
+    return {
+      update: (next) => {
+        const now = isShown(current);
+        if (now?.overlay.kind === 'kept' && now.overlay.phase !== undefined) {
+          change(now, { ...now.overlay, phase: next });
+        }
+      },
+      done: () => {
+        const now = isShown(current);
+        if (now?.overlay.kind === 'kept') change(now, { kind: 'kept', shown: now.overlay.shown });
+      },
     };
   };
 

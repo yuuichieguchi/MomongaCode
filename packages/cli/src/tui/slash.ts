@@ -48,7 +48,7 @@ export type SlashContext = ModeAvailability & {
   setEffort(effort: ReasoningEffort | null): Promise<void>;
   setOutputStyle?(style: OutputStyle | null): Promise<void>;
   readonly found: FoundServers;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
   toast(text: string): void;
   refreshConnection(): Promise<void>;
   readonly commands: readonly SlashCommand[];

@@ -1,4 +1,4 @@
-export const MODEL_OUTPUT_KINDS = ['text', 'choice'] as const;
+export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'permission'] as const;
 
 export type ModelOutputKind = (typeof MODEL_OUTPUT_KINDS)[number];
 
@@ -26,14 +26,18 @@ const JOB_REQUIRES: Readonly<Record<ModelJob, { readonly kind: ModelOutputKind; 
   subagent: { kind: 'text', phrase: 'subagents' },
   session: { kind: 'text', phrase: 'a session' },
   billing: { kind: 'text', phrase: 'a billing rule' },
-  classifier: { kind: 'choice', phrase: 'approvals' },
+  classifier: { kind: 'permission', phrase: 'approvals' },
   memoryReview: { kind: 'choice', phrase: 'memory auto review' },
 };
 
 export const outputKindOf = (model: { readonly outputKind?: ModelOutputKind | undefined }): ModelOutputKind => model.outputKind ?? 'text';
 
-export const canDoJob = (model: { readonly outputKind?: ModelOutputKind | undefined }, job: ModelJob): boolean =>
-  JOB_REQUIRES[job].kind === 'choice' || outputKindOf(model) === 'text';
+export const canDoJob = (model: { readonly outputKind?: ModelOutputKind | undefined }, job: ModelJob): boolean => {
+  const kind = outputKindOf(model);
+  if (kind === 'text') return true;
+  const required = JOB_REQUIRES[job].kind;
+  return kind === 'permission' ? required === 'permission' : required !== 'text';
+};
 
 export const modelsForJob = <T extends { readonly outputKind?: ModelOutputKind | undefined }>(models: readonly T[], job: ModelJob): T[] =>
   models.filter((model) => canDoJob(model, job));

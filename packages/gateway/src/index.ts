@@ -93,3 +93,41 @@ export { DETECTION_BODY_MAX_BYTES, describeModel, detectLocalServers } from './d
 export type { DescribeModelOptions, DetectFetch, DetectLocalServersOptions } from './detect-local-servers.ts';
 export { UPSTREAM_IDLE_CODE, upstreamIdleText } from './adapters/shared/content-idle.ts';
 export { reportedWindowOf } from './probe/sources.ts';
+export {
+  DEFAULT_LOCAL_GUARD_IDLE_MS,
+  DEFAULT_LOCAL_GUARD_REQUEST_TIMEOUT_MS,
+  DEFAULT_LOCAL_GUARD_START_TIMEOUT_MS,
+  LOCAL_GUARD_HELPER_NAME,
+  LocalGuardError,
+  createBpeTokenizer,
+  createLocalGuardAdapter,
+  createLocalGuardSupervisor,
+  ensureGuardModel,
+  inspectGuardModel,
+  loadOrtFromRuntime,
+  localGuardWorkerHelper,
+  removeGuardModel,
+  runLocalGuardWorkerWith,
+  scoreToVerdict,
+} from './adapters/local-guard/index.ts';
+export type {
+  BpeTokenizer,
+  EnsureGuardOptions,
+  GuardCalibration,
+  GuardClassifyResult,
+  GuardFetch,
+  GuardInspectResult,
+  GuardProgress,
+  GuardWorkerReply,
+  GuardWorkerRequest,
+  InspectGuardOptions,
+  LocalGuardAdapterOptions,
+  LocalGuardErrorCode,
+  LocalGuardSupervisor,
+  LocalGuardSupervisorOptions,
+  OrtModuleLike,
+  OrtSessionLike,
+  OrtTensorLike,
+  TokenizerAddedToken,
+  TokenizerJson,
+} from './adapters/local-guard/index.ts';

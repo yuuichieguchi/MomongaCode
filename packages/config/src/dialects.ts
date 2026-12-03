@@ -25,7 +25,9 @@ export const resolveDialects = (declared: Record<string, DialectDefinition> | un
 export const checkModelDialects = (connections: readonly ModelConnection[], dialects: Record<string, DialectDefinition>, source: string): void => {
   connections.forEach((connection, index) => {
     (connection.models ?? []).forEach((entry, entryIndex) => {
-      const id = entry.capabilities !== undefined && 'schemaDialect' in entry.capabilities ? entry.capabilities.schemaDialect : undefined;
+      const caps = 'capabilities' in entry ? entry.capabilities : undefined;
+      const rawDialect = typeof caps === 'object' && caps !== null && 'schemaDialect' in caps ? caps.schemaDialect : undefined;
+      const id = typeof rawDialect === 'string' ? rawDialect : undefined;
       if (id === undefined || isBuiltin(id) || Object.hasOwn(dialects, id)) return;
       throw new ConfigError(invalidSettingsMessage(source, `/models/connections/${index}/models/${entryIndex}/capabilities/schemaDialect`, `${JSON.stringify(id)} is neither a built-in dialect nor declared in models.dialects`));
     });

@@ -13,6 +13,7 @@ describe('model-jobs', () => {
   const textModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'openai/gpt-5', outputKind: 'text' };
   const implicitTextModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'ollama/llama3' };
   const choiceModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'openrouter/typesafe/jev-1.14', outputKind: 'choice' };
+  const permissionModel: { canon: string; outputKind?: ModelOutputKind } = { canon: 'momonga-guard/momonga-guard-small', outputKind: 'permission' };
 
   const textOnlyJobs: readonly ModelJob[] = ['start', 'fallback', 'compaction', 'reflection', 'analysis', 'subagent', 'session', 'billing'];
   const choiceJobs: readonly ModelJob[] = ['classifier', 'memoryReview'];
@@ -29,12 +30,21 @@ describe('model-jobs', () => {
     for (const job of choiceJobs) expect(canDoJob(choiceModel, job)).toBe(true);
   });
 
+  it('allows permission models only for classifier', () => {
+    for (const job of MODEL_JOBS) {
+      expect(canDoJob(permissionModel, job)).toBe(job === 'classifier');
+    }
+    expect(modelJobRefusal('momonga-guard/momonga-guard-small', 'memoryReview')).toBe(
+      'momonga-guard/momonga-guard-small only judges approvals; it cannot be the model for memory auto review.',
+    );
+  });
+
   it('filters model lists by job eligibility', () => {
-    const all = [choiceModel, textModel, implicitTextModel];
+    const all = [permissionModel, choiceModel, textModel, implicitTextModel];
     expect(modelsForJob(all, 'session')).toEqual([textModel, implicitTextModel]);
     expect(modelsForJob(all, 'start')).toEqual([textModel, implicitTextModel]);
     expect(modelsForJob(all, 'classifier')).toEqual(all);
-    expect(modelsForJob(all, 'memoryReview')).toEqual(all);
+    expect(modelsForJob(all, 'memoryReview')).toEqual([choiceModel, textModel, implicitTextModel]);
   });
 
   it('formats exact refusal messages for every non-judging job (J5-A, J8-1, J20-B)', () => {

@@ -28,7 +28,7 @@ export type ModelsFlowContext = {
   readonly model: string | undefined;
   info(text: string): void;
   refreshConnection?(): Promise<void>;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
 };
 
 export const CONFIRM_ROWS = ['No', 'Yes'] as const;
@@ -57,12 +57,16 @@ export const openEdit = async (context: ModelsFlowContext): Promise<Opened> => {
 
 export type Cancellable<T> = { readonly value: T } | undefined;
 
-export const cancellable = async <T>(context: ModelsFlowContext, phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<Cancellable<T>> => {
+export const cancellable = async <T>(
+  context: ModelsFlowContext,
+  phase: string,
+  work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>,
+): Promise<Cancellable<T>> => {
   let given: AbortSignal | undefined;
   try {
-    const value = await context.wait(phase, async (signal) => {
+    const value = await context.wait(phase, async (signal, updatePhase) => {
       given = signal;
-      return work(signal);
+      return work(signal, updatePhase);
     });
     return { value };
   } catch (error) {

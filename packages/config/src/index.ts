@@ -157,7 +157,9 @@ export type {
   ResolvedOpenResponsesTarget,
   ResolvedPlanTarget,
   ResolvedSystemOneTarget,
+  ResolvedLocalGuardTarget,
   SystemOneTarget,
+  LocalGuardTarget,
   SystemOneTargetCapabilities,
   DeclaredImage,
   TargetCapabilities,
@@ -208,4 +210,18 @@ export {
   mergeSkillPolicySpec,
   unionTraceConditions,
 } from './security-settings.ts';
+export {
+  LOCAL_GUARD_CATALOG,
+  LOCAL_GUARD_MAX_LENGTH,
+  LOCAL_GUARD_PROVIDER,
+  LOCAL_GUARD_RUNTIME,
+  LOCAL_GUARD_SUPPORTED_TARGETS,
+  localGuardCatalogEntryOf,
+  localGuardFileUrlOf,
+  localGuardModelDirOf,
+  localGuardModelsRootOf,
+  localGuardPlatformOf,
+  localGuardRuntimeDirOf,
+} from './local-guard.ts';
+export type { LocalGuardCatalogEntry, LocalGuardFileSpec, LocalGuardPlatformTarget, PinnedNpmPackage } from './local-guard.ts';
 export { SKILL_POLICY_SCHEMA, VIGIL_TRACE_CONDITION_SCHEMA } from './settings-schema.ts';

@@ -729,12 +729,16 @@ export function App(props: AppProps) {
     );
   };
 
-  const waitFor = <T,>(phase: string, work: (signal: AbortSignal) => Promise<T>, words: string = phase): Promise<T> => {
+  const waitFor = <T,>(
+    phase: string,
+    work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>,
+    words: string = phase,
+  ): Promise<T> => {
     const shown = prompts.waitWords(words);
     const waiting: WaitingPhase = { text: phase, startedAt: now() };
     if (shown === undefined) addCommand(waiting);
-    return runCancellable(work).finally(() => {
-      shown?.();
+    return runCancellable((signal) => work(signal, (next) => shown?.update(next))).finally(() => {
+      shown?.done();
       dropCommand(waiting);
     });
   };

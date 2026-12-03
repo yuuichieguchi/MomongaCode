@@ -8,7 +8,7 @@ import { createFakeKernelLock, waitFor } from '@momonga/testkit';
 import type { MomongaPaths } from '@momonga/foundation';
 import { FM_SERVER } from '@momonga/protocol';
 import type { OutputFormatterName, PublicRunEvent } from '@momonga/protocol';
-import { ContextHostError, ContextInterrupted, assertSocketsFit, caseEnvironment, liveSettingsFor, runContextLive, sweepStaleHomes, unownedHomesNotice } from '../src/eval/context-host.ts';
+import { ContextHostError, ContextInterrupted, assertSocketsFit, caseEnvironment, createHomes, liveSettingsFor, runContextLive, sweepStaleHomes, unownedHomesNotice } from '../src/eval/context-host.ts';
 import type { ContextHostEffects, ContextRuntime } from '../src/eval/context-host.ts';
 import { userModelsOf } from './user-models.ts';
 import { LISTED_CONTEXT_WINDOW, LISTED_MAX_OUTPUT_TOKENS, LISTED_PLAN, MODELS_LISTING_REQUEST, PLAN_TARGET, absentGatewaySocket, listingEntry, modelsFailureOn, productWrittenPlanModels, serveModelsListing } from './fake-models-listing.ts';
@@ -104,6 +104,7 @@ const harness = (behaviour: Behaviour = {}) => {
   const startEnvs: Record<string, string>[] = [];
   const probeCopies: string[] = [];
   const endpointProbeCopies: string[] = [];
+  const guardCacheCopies: string[] = [];
   const secretReads: string[] = [];
   const removedDirectories: string[] = [];
   const inputs: string[] = [];
@@ -182,6 +183,7 @@ const harness = (behaviour: Behaviour = {}) => {
     copyProbeRecord: async (source, paths) => void probeCopies.push(`${source.model} ${source.server} ${source.binary} -> ${paths.probe}`),
     copyEndpointProbeRecord: async (probe, paths) =>
       void endpointProbeCopies.push(`${probe.endpoint} ${probe.model} -> ${paths.probe}`),
+    copyGuardCache: async (modelId, paths) => void guardCacheCopies.push(`${modelId} -> ${paths.guard}`),
     listRoots: async () => [...roots.keys(), ...(behaviour.staleRoots ?? []).map((stale) => stale.root), ...(behaviour.unreadableRoots ?? []), ...(behaviour.legacyRoots ?? [])],
     readOwner: async (root) => {
       if (behaviour.unreadableRoots?.includes(root) === true) return 'unreadable';
@@ -241,7 +243,7 @@ const harness = (behaviour: Behaviour = {}) => {
     }
     if (stale.held === true) lock.holdExternally(claimPathOf(lock, stale.root, 'sidecar'), stale.owner);
   }
-  return { lock, effects, sessionRoots, roots, alive, terminated, measuredSockets, stopped, memories, trusted, files, startEnvs, probeCopies, endpointProbeCopies, secretReads, removedDirectories, inputs, addedRules, adopted, order };
+  return { lock, effects, sessionRoots, roots, alive, terminated, measuredSockets, stopped, memories, trusted, files, startEnvs, probeCopies, endpointProbeCopies, guardCacheCopies, secretReads, removedDirectories, inputs, addedRules, adopted, order };
 };
 
 const input = (extra: Partial<Parameters<typeof runContextLive>[1]> = {}): Parameters<typeof runContextLive>[1] => ({
@@ -568,6 +570,27 @@ describe('the models of a live run', () => {
 
   it('refuses a model that is not configured with the sentence that lists the configured models', () => {
     expect(() => liveSettingsFor(userModels(), ['p/missing'])).toThrow(new ContextHostError('The model "p/missing" is not configured. Configured models: m, other.'));
+  });
+
+  it('records local-guard models in guardModels and copies their guard cache into opened case homes', async () => {
+    const withGuard = userModelsOf({
+      connections: [upstream(), { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }] }],
+    });
+    const settings = liveSettingsFor(withGuard, [PINNED, 'momonga-guard/momonga-guard-small']);
+    expect(settings.guardModels).toEqual(['momonga-guard-small']);
+    const context = harness();
+    const homes = createHomes(context.effects, {
+      credentialValues: {},
+      reflection: { pendingBoundMs: 2000, attemptBoundMs: 9000, pollMs: 100 },
+      managedTargets: settings.managedTargets,
+      endpointProbes: settings.endpointProbes,
+      guardModels: settings.guardModels,
+      interrupt: new AbortController().signal,
+    });
+    const home = await homes.open({ label: 'guard-case', settings: { models: settings.models } });
+    await home.close();
+    await homes.dispose();
+    expect(context.guardCacheCopies).toEqual([`momonga-guard-small -> ${momongaLayout('/tmp/mc-xxxxxx0', 'darwin', {}).guard}`]);
   });
 });
 

@@ -51,6 +51,7 @@ export interface MomongaPaths {
   keychains: string;
   cacheBase: string;
   executables: string;
+  guard: string;
   tmp: { root: string; spawn: string; sessions: string };
 }
 
@@ -158,7 +159,7 @@ export const generationSockets = (home: string, generation: number, scope: Endpo
 
 export type LayoutEnvironment = Readonly<Record<string, string | undefined>>;
 
-export type HomePaths = Omit<MomongaPaths, 'keychains' | 'cacheBase' | 'executables' | 'tmp'>;
+export type HomePaths = Omit<MomongaPaths, 'keychains' | 'cacheBase' | 'executables' | 'guard' | 'tmp'>;
 
 export const homeLayout = (home: string, platform: NodeJS.Platform = process.platform): HomePaths => {
   const flavor = pathFor(platform);
@@ -219,6 +220,7 @@ export const momongaLayout = (home: string, platform: NodeJS.Platform, env: Layo
     keychains: keychainsOf(home, platform, env),
     cacheBase,
     executables: join(cacheBase, 'executables'),
+    guard: join(cacheBase, 'guard'),
     tmp: { root: tmp, spawn: join(tmp, 'spawn'), sessions: join(tmp, 'sessions') },
   };
 };

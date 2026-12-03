@@ -18,6 +18,7 @@ import { hostPaths, momongaLayout, nodeFileSystem, readRegularFileHead, systemTi
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from '../src/tui/screen/file-links.ts';
 import type { FileLinkPorts } from '../src/tui/screen/file-links.ts';
 import type { DetectRequest } from '../src/commands/models.ts';
+import type { LocalGuardPort } from '../src/commands/local-guard-port.ts';
 import { freshHome } from './fresh-home.ts';
 import { listingOf } from './models-shell-harness.ts';
 import { PROBING_PLAN } from './fake-models-listing.ts';
@@ -154,6 +155,7 @@ export type FakeBackendOptions = {
   detected?: readonly LocalServerDetection[];
   detect?: (request: DetectRequest) => Promise<readonly LocalServerDetection[]>;
   programModel?: string;
+  localGuard?: LocalGuardPort;
   startupNotices?: readonly string[];
   startWarnings?: readonly FakeStartWarning[];
   startWarningsHeld?: Promise<void>;
@@ -620,6 +622,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         if (options.programModel === undefined) throw new Error('the fake backend starts no server program');
         return options.programModel;
       },
+      ...(options.localGuard === undefined ? {} : { localGuard: options.localGuard }),
       serviceModels: async () => {
         throw new Error('the fake backend reads the models of no service');
       },

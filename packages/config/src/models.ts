@@ -30,6 +30,7 @@ import { FIVE_MINUTES_MS } from './setting-defaults.ts';
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { ADAPTERS } from './adapters.ts';
 import type { AdapterKind, AdapterTraits, WireFacts } from './adapters.ts';
+import { LOCAL_GUARD_CATALOG, localGuardCatalogEntryOf } from './local-guard.ts';
 import { addressProblem, withDefaultAddress } from './probe-record-key.ts';
 import type { PlanProfile } from './plan-profiles.ts';
 import { PROVIDER_NAME_RULE_TEXT, derivedNameProblem, isProviderName, providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
@@ -59,7 +60,9 @@ import type {
   ResolvedOpenResponsesTarget,
   ResolvedPlanTarget,
   ResolvedSystemOneTarget,
+  ResolvedLocalGuardTarget,
   SystemOneTarget,
+  LocalGuardTarget,
   DeclaredTargetCapabilities,
   PlanTargetCapabilities,
   TargetCapabilities,
@@ -214,7 +217,8 @@ const DEFAULT_REMOTE_MAX_CONCURRENCY = 4;
 const DEFAULT_REMOTE_BILLING: TargetBilling = 'metered';
 const REMOTE_SERVING = { billing: DEFAULT_REMOTE_BILLING, maxConcurrency: DEFAULT_REMOTE_MAX_CONCURRENCY };
 
-const servingDefaultsOf = (adapter: Exclude<AdapterKind, 'managed'>): { billing: TargetBilling; maxConcurrency: number } => (adapter === 'ollama' ? LOCAL_SERVER_DEFAULTS : REMOTE_SERVING);
+const servingDefaultsOf = (adapter: Exclude<AdapterKind, 'managed'>): { billing: TargetBilling; maxConcurrency: number } =>
+  adapter === 'ollama' || adapter === 'local-guard' ? LOCAL_SERVER_DEFAULTS : REMOTE_SERVING;
 
 export const resolvedBillingOf = (adapter: Exclude<AdapterKind, 'managed'>, billing: TargetBilling | undefined): TargetBilling => billing ?? servingDefaultsOf(adapter).billing;
 
@@ -397,8 +401,36 @@ const resolveSystemOne = (target: SystemOneTarget, provider: string, { connectio
   };
 };
 
+const resolveLocalGuard = (target: LocalGuardTarget, provider: string, { entry }: Where): ResolvedLocalGuardTarget => {
+  const catalog = localGuardCatalogEntryOf(target.model);
+  if (catalog === undefined) {
+    throw new ConfigError(`${entry}: unknown local-guard model ${JSON.stringify(target.model)}; supported: ${LOCAL_GUARD_CATALOG.map((item) => item.id).join(', ')}`);
+  }
+  const serving = servingDefaultsOf('local-guard');
+  const maxConcurrency = target.maxConcurrency ?? serving.maxConcurrency;
+  const capabilities: TargetCapabilities & { maxConcurrency: number } = {
+    ...capabilityBaseOf('local-guard'),
+    contextWindow: catalog.maxLength,
+    maxOutputTokens: MIN_OUTPUT_RESERVE,
+    imageInput: false,
+    maxConcurrency,
+  };
+  const billing = resolvedBillingOf('local-guard', target.billing);
+  return {
+    adapter: 'local-guard',
+    model: target.model,
+    provider,
+    toolCalling: 'none',
+    billing,
+    capabilities,
+    writtenCapabilities: {},
+    maxConcurrency,
+    admissionTimeoutMs: target.admissionTimeoutMs ?? defaultAdmissionTimeoutMsOf(billing),
+  };
+};
+
 const checkJsonMode = (target: ModelTarget, where: string): void => {
-  const declared = target.capabilities;
+  const declared = 'capabilities' in target ? target.capabilities : undefined;
   const jsonMode = declared !== undefined && 'jsonMode' in declared ? declared.jsonMode : undefined;
   if (jsonMode !== 'json_object' || ADAPTERS[target.adapter].jsonOnlyForm) return;
   throw new ConfigError(`${where}: capabilities.jsonMode is json_object, but the adapter ${target.adapter} has no JSON-only request form; declare jsonMode none or remove it`);
@@ -422,6 +454,8 @@ const resolveAdapter = (target: ModelTarget, provider: string, where: Where, { s
       return resolveOllama(target, where);
     case 'system-one':
       return resolveSystemOne(target, provider, where);
+    case 'local-guard':
+      return resolveLocalGuard(target, provider, where);
   }
 };
 
@@ -439,7 +473,8 @@ const idempotencyKeyHeaderOf = (target: ModelTarget, where: string): { idempoten
 const reasoningNoticeOf = (target: ModelTarget, { entry }: Where): { reasoningNotice?: string } => {
   const traits: AdapterTraits = ADAPTERS[target.adapter];
   const sentence = traits.undeclaredReasoning;
-  const declared = target.capabilities !== undefined && 'reasoning' in target.capabilities ? target.capabilities.reasoning : undefined;
+  const caps = 'capabilities' in target ? target.capabilities : undefined;
+  const declared = caps !== undefined && 'reasoning' in caps ? caps.reasoning : undefined;
   return sentence === undefined || declared !== undefined ? {} : { reasoningNotice: `${entry}: ${sentence}` };
 };
 

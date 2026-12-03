@@ -68,6 +68,7 @@ import {
   EXIT_RETIRED,
   SWEEP_INTERVAL_MS,
   BUSY_WAIT_LIMIT_MS,
+  helperCommandLine,
   nodeFileSystemSync,
 } from '@momonga/foundation';
 import type { EndpointProbeKey, PlanProfiles, ServerRegistry, StopValuesReader } from '@momonga/config';
@@ -88,7 +89,7 @@ import type {
   StopValues,
   TextStream, EndpointScope, FileSystemSync, Random } from '@momonga/foundation';
 import { createEncryptedCredentialStore, createFileCredentialStore, createOutboundDispatcher, givenCredentialSecretStore, installTrust, layoutProcessInspector, nodeFileSystem, outboundFetch, trustFailureText, proxyPasswordsOf } from '@momonga/foundation';
-import type { ChildLaunch, KernelLockMechanism, LayoutLocks, ProcessInspector } from '@momonga/foundation';
+import type { ChildLaunch, HelperSelf, KernelLockMechanism, LayoutLocks, ProcessInspector } from '@momonga/foundation';
 import {
   definePriceTable,
   createTelemetry,
@@ -134,6 +135,7 @@ import type { ExternalCliStatusExec } from './adapters/cli-subprocess/status.ts'
 import { createOllamaAdapter } from './adapters/ollama/adapter.ts';
 import { createOpenResponsesAdapter } from './adapters/open-responses/adapter.ts';
 import { createSystemOneAdapter } from './adapters/system-one/adapter.ts';
+import { LOCAL_GUARD_HELPER_NAME, createLocalGuardAdapter, createLocalGuardSupervisor } from './adapters/local-guard/index.ts';
 import { keyAuthSource, unauthenticatedSource } from './adapters/shared/auth.ts';
 import type { AdapterAuth } from './adapters/shared/auth.ts';
 import { openPlanSessions, planRecordKeyOfPlaintext } from './plan/session.ts';
@@ -212,6 +214,8 @@ export type StartGatewayProcessOptions = ProcessPorts & {
   role?: RolePort;
   requestShutdown?: () => void;
   runtimeHealth?: RuntimeHealthProbe;
+  helperSelf?: HelperSelf;
+  localGuardWorkerCommand?: (runtimeDir: string, modelDir: string) => readonly string[];
 };
 
 export type RuntimeStanding = 'gone' | 'idle' | 'busy';
@@ -256,17 +260,17 @@ type ResolvedTarget = ResolvedModel;
 type PlanTarget = Extract<ResolvedTarget, { plan: unknown }>;
 type ServedTarget = Exclude<ResolvedTarget, PlanTarget>;
 type RemoteTarget = Exclude<ServedTarget, { adapter: 'managed' }>;
-type KeyedTarget = Exclude<RemoteTarget, { adapter: 'ollama' }>;
+type KeyedTarget = Exclude<RemoteTarget, { adapter: 'ollama' | 'local-guard' }>;
 type OllamaDetectable = Extract<RemoteTarget, { adapter: 'chat-completions' | 'open-responses' }>;
 
-const declaredCapabilitiesOf = (target: KeyedTarget, mode: ToolCallingMode): DeclaredCapabilities => ({ ...target.capabilities, toolCalling: mode });
+const declaredCapabilitiesOf = (target: Exclude<RemoteTarget, { adapter: 'ollama' }>, mode: ToolCallingMode): DeclaredCapabilities => ({ ...target.capabilities, toolCalling: mode });
 
 const ollamaDeclaredOf = (target: Extract<RemoteTarget, { adapter: 'ollama' }>): OllamaDeclaredCapabilities => {
   const { contextWindow: _stated, maxOutputTokens: _statedOutput, ...declared } = target.capabilities;
   return { ...declared, toolCalling: 'native' };
 };
 
-const capabilitiesOf = (target: KeyedTarget, mode: ToolCallingMode): Capabilities => withImageDefault(declaredCapabilitiesOf(target, mode));
+const capabilitiesOf = (target: Exclude<RemoteTarget, { adapter: 'ollama' }>, mode: ToolCallingMode): Capabilities => withImageDefault(declaredCapabilitiesOf(target, mode));
 
 const READ_AGAIN_ON_THE_NEXT_REQUEST = 'the gateway reads the secret again on the next request';
 
@@ -1415,6 +1419,27 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
           managed: core,
           closables: [adapterClosable(adapter), core.closable],
         };
+      }
+      if (target.adapter === 'local-guard') {
+        const { helperSelf, localGuardWorkerCommand } = options;
+        const commandFor =
+          localGuardWorkerCommand ??
+          (helperSelf === undefined
+            ? undefined
+            : (runtimeDir: string, modelDir: string) => helperCommandLine(helperSelf, LOCAL_GUARD_HELPER_NAME, ['--runtime-dir', runtimeDir, '--model-dir', modelDir]));
+        const supervisor = createLocalGuardSupervisor({
+          guardRoot: paths.guard,
+          modelId: target.model,
+          platform,
+          timers,
+          ...(commandFor === undefined ? {} : { commandFor }),
+        });
+        const adapter = createLocalGuardAdapter({
+          capabilities: async () => capabilitiesOf(target, 'none'),
+          supervisor,
+          clock,
+        });
+        return unmanagedPart(keys.part, adapter, targetCounterOf({ target, codeDigest, outputPolicy }));
       }
       if (isMeasuredBy(target, 'ollama-wire')) {
         const probed = await createProbedOllamaAdapter(displayOf, target, paths.probe, clock, userDialects, liveness, outbound, probes);

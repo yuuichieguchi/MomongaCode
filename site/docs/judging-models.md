@@ -92,6 +92,15 @@ In an interactive session:
 - Run `/auto-mode` to inspect or change the `auto` mode classifier.
 - Run `/memory auto on` to enable memory auto review, `/memory auto model` to choose `memory.autoReviewModel`, and `/memory auto` to inspect the current state.
 
+## Built-in local classifiers (`local-guard`)
+
+MomongaCode also ships two built-in local classifiers—`momonga-guard-small` and `momonga-guard-base`—that run offline on the CPU with zero external API keys or servers:
+
+- Open `/auto-mode` (or `/model` → `Model settings…` → `Models for other roles` → `Auto-mode classifier`) to pick `momonga-guard-small` or `momonga-guard-base`. Uninstalled entries show their download size (`↓`) and download on demand with `Esc` cancel support and SHA-256 verification into your cache folder. Default stays `Use the session's model` until you choose one.
+- Built-in local classifiers are restricted to `autoMode.classifier` (1,024-token context window; inputs above 1,024 tokens, worker crashes, or timeouts fail closed to asking you for approval).
+- Inference runs in an isolated child worker (`local-guard-worker`) that stops automatically after 5 minutes without a request.
+- To delete cached model files (and the shared runtime cache when no other built-in classifier remains), remove the entry via `/model` → `Model settings…` → `Remove` (or `Remove server` on `momonga-guard`).
+
 ## Verifying the setup
 
 Check that the model is registered with its declared context window:

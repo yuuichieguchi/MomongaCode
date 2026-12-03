@@ -13,6 +13,7 @@ import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
 import { approveProjectItems, editProjectMandate, writeProjectMcpServer, recordProjectCheck, editSettings, loadSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { AcceptedCheck, ApprovedItem, CheckProposal, ProjectMandateState, SettingsLayer, SettingsOperation, SettingsSnapshot, TrustOracle } from '@momonga/config';
+import { createLocalGuardPort } from '../commands/local-guard-port.ts';
 import { modelDescriber, networkServiceModels, programModelOf, serversDetector } from '../commands/models.ts';
 import type { ModelsHost } from '../commands/models.ts';
 import { storeSecretValue } from '../commands/secret.ts';
@@ -303,6 +304,7 @@ export const createTuiBackend = (
         describe: (server, model, signal) => withIdentityReadFetch(ports, signal, (fetch) => modelDescriber(fetch)(server, model, signal)),
         programModel: (program, measuring) => programModelOf(ports, paths, program, measuring, onWarning),
         serviceModels: networkServiceModels(ports),
+        localGuard: createLocalGuardPort(paths.guard, ports.platform, process.arch, ports),
       };
     },
     storeSecret: (name, value, signal) => storeSecretValue(ports, name, value, AbortSignal.any([closing.signal, signal])),

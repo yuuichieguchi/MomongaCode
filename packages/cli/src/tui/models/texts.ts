@@ -90,6 +90,21 @@ export const FORBID_ROW = 'Forbid';
 
 export const ROLE_TITLE = 'Models for other roles';
 export const SESSION_MODEL_ROW = "Use the session's model";
+export const DOWNLOAD_PREFIX = '↓ ';
+
+export const formatGuardSize = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
+
+export const downloadingGuardPhase = (id: string): string => `Downloading ${id}`;
+
+export const guardProgressPhase = (
+  id: string,
+  progress: { readonly phase: 'runtime' | 'model'; readonly downloadedBytes: number; readonly totalBytes: number | undefined },
+): string => {
+  const downloadedMb = Math.round(progress.downloadedBytes / 1_000_000);
+  const ratio = progress.totalBytes === undefined ? `${downloadedMb} MB` : `${downloadedMb} / ${Math.round(progress.totalBytes / 1_000_000)} MB`;
+  const part = progress.phase === 'runtime' ? ' (runtime)' : '';
+  return `Downloading ${id}${part}: ${ratio}`;
+};
 
 export const ROLE_ROWS = [
   { label: 'Summaries (compaction)', job: 'compaction' },

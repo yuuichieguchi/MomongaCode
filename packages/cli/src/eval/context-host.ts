@@ -64,6 +64,7 @@ export type ContextHostEffects = {
   readSecret(name: string, signal: AbortSignal): Promise<string>;
   copyProbeRecord(source: ManagedRecordSource, paths: MomongaPaths, signal: AbortSignal): Promise<void>;
   copyEndpointProbeRecord(probe: EndpointProbe, paths: MomongaPaths): Promise<void>;
+  copyGuardCache?(modelId: string, paths: MomongaPaths): Promise<void>;
   listRoots(): Promise<string[]>;
   readOwner(root: string): Promise<EvalOwner | 'legacy' | 'unreadable' | undefined>;
 };
@@ -123,6 +124,7 @@ export type EndpointProbe = EndpointProbeKey;
 
 export type LiveSettings = {
   endpointProbes: EndpointProbe[];
+  guardModels: string[];
   operations: ModelsOperations;
   models: ModelsSettings;
   sandbox?: SandboxSetting;
@@ -264,6 +266,7 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
   const credentialEnv = new Map<string, string>();
   const managedTargets: ManagedRecordSource[] = [];
   const endpointProbes: EndpointProbe[] = [];
+  const guardModels: string[] = [];
   const declared = new Set<string>();
   const copied = new Set<string>();
   const keyOf = (member: ResolvedModel): Json => {
@@ -291,17 +294,24 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
       operations.push(addOperation({ adapter: 'managed', server: member.server, binary: member.binary, readyTimeoutMs: member.readyTimeoutMs, ...sharedOf(member) }, entryOf(member, declaredCapabilitiesOf(member))));
       return;
     }
-    if (member.outputKind === 'choice') {
+    if (member.outputKind === 'choice' || member.outputKind === 'permission') {
+      if (member.adapter === 'local-guard' && !guardModels.includes(member.model)) guardModels.push(member.model);
       operations.push(
         addOperation(
           { adapter: member.adapter, ...('baseUrl' in member && member.baseUrl !== undefined ? { baseUrl: member.baseUrl } : {}), ...keyOf(member), ...sharedOf(member) },
-          { id: member.ownName, maxConcurrency: member.maxConcurrency, admissionTimeoutMs: member.admissionTimeoutMs, capabilities: { contextWindow: member.capabilities.contextWindow } },
+          {
+            id: member.ownName,
+            maxConcurrency: member.maxConcurrency,
+            admissionTimeoutMs: member.admissionTimeoutMs,
+            ...(member.outputKind === 'choice' ? { capabilities: { contextWindow: member.capabilities.contextWindow } } : {}),
+          },
         ),
       );
       return;
     }
     const recordKey = probeRecordKeyOf(member.canon, member);
     if (recordKey?.kind === 'endpoint') endpointProbes.push(recordKey.key);
+    if (!('baseUrl' in member) && !('socketPath' in member)) return;
     const address = 'socketPath' in member && member.socketPath !== undefined ? { socketPath: member.socketPath } : { baseUrl: member.baseUrl };
     const apiVersion = 'apiVersion' in member ? { apiVersion: member.apiVersion } : {};
     operations.push(addOperation({ adapter: member.adapter, ...address, ...keyOf(member), ...apiVersion, ...sharedOf(member) }, entryOf(member, declaredCapabilitiesOf(member))));
@@ -330,6 +340,7 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
     credentials,
     managedTargets,
     endpointProbes,
+    guardModels,
   };
 };
 
@@ -454,6 +465,7 @@ export type HomesOptions = {
   reflection: ReflectionBounds;
   managedTargets: readonly ManagedRecordSource[];
   endpointProbes: readonly EndpointProbe[];
+  guardModels?: readonly string[];
   guideline?: string;
   interrupt: AbortSignal;
 };
@@ -493,6 +505,7 @@ export const createHomes = <Runtime extends ContextRuntime = ContextRuntime>(eff
     await effects.writeFile(paths.settingsFile, `${JSON.stringify(spec.settings, null, 2)}\n`);
     for (const source of options.managedTargets) await effects.copyProbeRecord(source, paths, options.interrupt);
     for (const probe of options.endpointProbes) await effects.copyEndpointProbeRecord(probe, paths);
+    for (const modelId of options.guardModels ?? []) await effects.copyGuardCache?.(modelId, paths);
     const workspace = path.join(root, WORKSPACE_DIRECTORY);
     await effects.makeDirectory(workspace);
     for (const [name, content] of Object.entries(spec.files ?? {})) await effects.writeFile(path.join(workspace, name), content);
@@ -580,13 +593,14 @@ export const createContextHosts = (
   effects: ContextHostEffects,
   options: { settings: LiveSettings; credentialValues: Readonly<Record<string, string>>; reflection: ReflectionBounds; policy?: PolicyOverlay; guideline?: string; interrupt: AbortSignal },
 ): ContextHosts => {
-  const { models, sandbox, managedTargets, endpointProbes } = options.settings;
+  const { models, sandbox, managedTargets, endpointProbes, guardModels } = options.settings;
   const base = { models, ...(sandbox === undefined ? {} : { sandbox }) };
   const homes = createHomes(effects, {
     credentialValues: options.credentialValues,
     reflection: options.reflection,
     managedTargets,
     endpointProbes,
+    guardModels,
     ...(options.guideline === undefined ? {} : { guideline: options.guideline }),
     interrupt: options.interrupt,
   });

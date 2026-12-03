@@ -11,7 +11,13 @@ import { terminalSink } from './terminal-writer.ts';
 import type { UpdateWiring } from './update/background.ts';
 import { nodeUpdateWiring } from './update/wiring.ts';
 
-const registeredHelpers = async (): Promise<ExecutableHelpers> => (await import('@momonga/tools/executable-helpers')).executableHelpers;
+const registeredHelpers = async (): Promise<ExecutableHelpers> => {
+  const [{ executableHelpers }, { LOCAL_GUARD_HELPER_NAME, localGuardWorkerHelper }] = await Promise.all([
+    import('@momonga/tools/executable-helpers'),
+    import('@momonga/gateway/local-guard-worker'),
+  ]);
+  return { ...executableHelpers, [LOCAL_GUARD_HELPER_NAME]: localGuardWorkerHelper };
+};
 
 export const runMain = async (version: string, overrides: Partial<CliPorts> = {}, helpers: () => Promise<ExecutableHelpers> = registeredHelpers): Promise<void> => {
   const interrupt = new AbortController();

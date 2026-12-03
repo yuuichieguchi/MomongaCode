@@ -9,6 +9,7 @@ describe('one set of inputs names a product directory in every process', () => {
     const paths = momongaLayout(HOME, 'linux', { XDG_CACHE_HOME: '/x' });
     expect(paths.cacheBase).toBe('/x/momonga');
     expect(paths.executables).toBe('/x/momonga/executables');
+    expect(paths.guard).toBe('/x/momonga/guard');
     expect(paths.tmp).toEqual({ root: '/x/momonga/tmp', spawn: '/x/momonga/tmp/spawn', sessions: '/x/momonga/tmp/sessions' });
   });
 
@@ -23,7 +24,7 @@ describe('one set of inputs names a product directory in every process', () => {
 
   it('the part of the layout under the home needs no environment and is the same part of the whole layout', () => {
     const whole = momongaLayout(HOME, 'linux', { XDG_CACHE_HOME: '/x', XDG_DATA_HOME: '/data' });
-    const { keychains: _keychains, cacheBase: _cacheBase, executables: _executables, tmp: _tmp, ...underHome } = whole;
+    const { keychains: _keychains, cacheBase: _cacheBase, executables: _executables, guard: _guard, tmp: _tmp, ...underHome } = whole;
     expect(homeLayout(HOME, 'linux')).toEqual(underHome);
     for (const value of Object.values(homeLayout(HOME, 'linux')).filter((entry) => typeof entry === 'string')) {
       expect(value === HOME || value.startsWith(`${HOME}${path.posix.sep}`)).toBe(true);

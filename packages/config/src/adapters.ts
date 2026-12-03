@@ -12,7 +12,7 @@ export type ProbeKind = 'managed-process' | 'chat-completions-wire' | 'ollama-wi
 export type AdapterTraits = {
   readonly outputKind: ModelOutputKind;
   readonly credentials: 'none' | 'key';
-  readonly address: 'server' | 'written' | 'url';
+  readonly address: 'server' | 'written' | 'url' | 'none';
   readonly models: 'one' | 'many';
   readonly toolCallingSetting: boolean;
   readonly jsonOnlyForm: boolean;
@@ -119,6 +119,19 @@ export const ADAPTERS = {
     measured: 'never',
     serverListable: false,
     wire: { outputKind: 'choice', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none' },
+  },
+  'local-guard': {
+    outputKind: 'permission',
+    credentials: 'none',
+    address: 'none',
+    models: 'many',
+    toolCallingSetting: false,
+    jsonOnlyForm: false,
+    probeRecord: 'none',
+    probe: 'none',
+    measured: 'never',
+    serverListable: false,
+    wire: { outputKind: 'permission', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none', tokenCounting: 'exact' },
   },
 } as const satisfies Record<AdapterKind, AdapterTraits>;
 
