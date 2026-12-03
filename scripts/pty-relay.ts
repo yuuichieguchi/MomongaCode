@@ -18,6 +18,19 @@ export const PTY_RELAY_TARGETS: Readonly<Partial<Record<ReleaseTargetName, { rea
   'linux-arm64': { zigTarget: 'aarch64-linux-musl' },
 };
 
+const ptyRelayTargetRefusal = (named: string): Error => new Error(`the terminal relay is built for ${Object.keys(PTY_RELAY_TARGETS).join(', ')}, not for ${named}`);
+
+const ptyRelayTargetNamed = (named: string): ReleaseTargetName => {
+  if (!Object.hasOwn(PTY_RELAY_TARGETS, named)) throw ptyRelayTargetRefusal(named);
+  return named as ReleaseTargetName;
+};
+
+export const ptyRelayTargetOf = (platform: NodeJS.Platform, arch: string): ReleaseTargetName => {
+  const target = releaseTargetOf(platform, arch);
+  if (target === undefined) throw ptyRelayTargetRefusal(`${platform}-${arch}`);
+  return ptyRelayTargetNamed(target);
+};
+
 const COMPILE_FLAGS = ['-Os', '-s', '-Wall', '-Wextra', '-Werror'] as const;
 
 const isLinuxZigTarget = (zigTarget: string): boolean => zigTarget.includes('-linux-');
@@ -61,15 +74,12 @@ if (import.meta.main) {
       compiler: { type: 'string', default: 'zig' },
     },
   });
-  const target = values.target ?? releaseTargetOf(process.platform, process.arch);
-  if (target === undefined || !Object.hasOwn(PTY_RELAY_TARGETS, target)) {
-    throw new Error(`the terminal relay is built for ${Object.keys(PTY_RELAY_TARGETS).join(', ')}, not for ${values.target ?? `${process.platform}-${process.arch}`}`);
-  }
+  const target = values.target === undefined ? ptyRelayTargetOf(process.platform, process.arch) : ptyRelayTargetNamed(values.target);
   if (values.compiler !== 'zig' && values.compiler !== 'host') throw new Error(`unknown --compiler ${values.compiler}; expected zig or host`);
-  const compiler: LinuxCompiler | undefined = values.compiler === 'host' ? { kind: 'host' } : ptyRelayCrossCompilerOf(target as ReleaseTargetName);
+  const compiler: LinuxCompiler | undefined = values.compiler === 'host' ? { kind: 'host' } : ptyRelayCrossCompilerOf(target);
   let assets: Record<string, string>;
   try {
-    assets = await buildPtyRelayAssets(values['work-dir'], target as ReleaseTargetName, compiler);
+    assets = await buildPtyRelayAssets(values['work-dir'], target, compiler);
   } catch (error) {
     if (!linuxCompilerMissing(error)) throw error;
     process.stderr.write(`${values.compiler === 'host' ? 'cc' : 'zig'} was not found on PATH, so the terminal relay cannot be compiled\n`);

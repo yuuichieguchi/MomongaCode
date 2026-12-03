@@ -5,7 +5,7 @@ import { PTY_RELAY_BINARY_ASSET, PTY_RELAY_BINARY_NAME, PTY_RELAY_MANIFEST_ASSET
 import type { ReleaseTargetName } from '@momonga/foundation';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
-import { PTY_RELAY_SOURCE, PTY_RELAY_TARGETS, buildPtyRelayAssets, ptyRelayCompileCommandOf } from './pty-relay.ts';
+import { PTY_RELAY_SOURCE, PTY_RELAY_TARGETS, buildPtyRelayAssets, ptyRelayCompileCommandOf, ptyRelayTargetOf } from './pty-relay.ts';
 import { SEA_ASSET_BUILDERS } from './sea.ts';
 
 const HOST_TARGET = releaseTargetOf(process.platform, process.arch) as ReleaseTargetName;
@@ -67,5 +67,13 @@ describe('the terminal relay asset of the single executable', () => {
 
   it('is one of the asset builders of the single executable', () => {
     expect(SEA_ASSET_BUILDERS).toContain(buildPtyRelayAssets);
+  });
+});
+
+describe('the host target of the terminal relay build', () => {
+  it('names the release target of a host it builds for, and refuses a host with no release target', () => {
+    expect(ptyRelayTargetOf('linux', 'x64')).toBe('linux-x64');
+    expect(() => ptyRelayTargetOf('freebsd', 'x64')).toThrow('the terminal relay is built for darwin-arm64, linux-x64, linux-arm64, not for freebsd-x64');
+    expect(() => ptyRelayTargetOf('win32', 'x64')).toThrow('not for win-x64');
   });
 });
