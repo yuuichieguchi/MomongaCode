@@ -12,7 +12,9 @@ import type { FlowFakes, FlowHarness, Step } from './tui-models-harness.ts';
 
 const QWEN = 'ollama/qwen3.8:27b';
 
-const ROWS = ['ollama/gemma-3-4b', QWEN, 'lmstudio/gemma-3-4b'];
+const MEMORY_GUARD_ROWS = ['momonga-memory-guard-small  ↓ 178 MB', 'momonga-memory-guard-base  ↓ 346 MB'];
+
+const ROWS = ['ollama/gemma-3-4b', QWEN, 'lmstudio/gemma-3-4b', ...MEMORY_GUARD_ROWS];
 
 const TITLE = 'Model for memory auto review';
 
@@ -113,6 +115,47 @@ describe('/memory auto on', () => {
     expect(harness.bytes()).toBe(before);
     expect(harness.infos).not.toContain(ON);
   });
+
+  it('downloads and configures a built-in memory guard when no review or session model is set and the user selects it', async (context) => {
+    const ensured: string[] = [];
+    const harness = withSettings(context, undefined, [{ pick: /^momonga-memory-guard-small/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
+    await run(harness, 'auto on');
+    expect(ensured).toEqual(['momonga-memory-guard-small']);
+    expect(memoryOf(harness)).toEqual({ autoReview: true, autoReviewModel: 'momonga-guard/momonga-memory-guard-small' });
+    expect(harness.written()['models']).toMatchObject({
+      connections: expect.arrayContaining([{ adapter: 'local-guard', models: [{ id: 'momonga-memory-guard-small' }] }]),
+    });
+    expect(harness.infos).toEqual([onWith('momonga-memory-guard-small')]);
+  });
+
+  it('adopts the session model without downloading any built-in memory guard even when cached missing (B1)', async (context) => {
+    const ensured: string[] = [];
+    const harness = withSettings(context, undefined, [], {
+      model: SESSION,
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
+    await run(harness, 'auto on');
+    expect(ensured).toEqual([]);
+    expect(harness.picks()).toEqual([]);
+    expect(memoryOf(harness)).toEqual({ autoReviewModel: SESSION, autoReview: true });
+    expect(harness.infos).toEqual([onWith(SESSION_SHOWN)]);
+  });
 });
 
 describe('/memory auto model', () => {
@@ -150,6 +193,82 @@ describe('/memory auto model', () => {
     await run(harness, 'auto model');
     expect(harness.picks().map((pick) => pick.title)).toEqual([TITLE]);
     expect(harness.bytes()).toBe(before);
+  });
+
+  it('downloads and configures momonga-memory-guard-small on /memory auto model, hides ↓ when ready, and omits built-ins on unsupported platforms', async (context) => {
+    const ensured: string[] = [];
+    const harness = withSettings(context, { autoReview: false }, [{ pick: /^momonga-memory-guard-small/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id, { onProgress }) => {
+          ensured.push(id);
+          onProgress?.({ phase: 'model', item: 'onnx/model_int8.onnx', downloadedBytes: 100_000_000, totalBytes: 177_542_568 });
+        },
+        remove: async () => undefined,
+      },
+    });
+    await run(harness, 'auto model');
+    expect(ensured).toEqual(['momonga-memory-guard-small']);
+    expect(harness.phases).toContain('Downloading momonga-memory-guard-small');
+    expect(harness.phases).toContain('Downloading momonga-memory-guard-small: 100 / 178 MB');
+    expect(memoryOf(harness)).toEqual({ autoReview: false, autoReviewModel: 'momonga-guard/momonga-memory-guard-small' });
+
+    const ready = withSettings(context, undefined, [{ leave: true }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'ready',
+        ensure: async () => undefined,
+        remove: async () => undefined,
+      },
+    });
+    await run(ready, 'auto model');
+    expect(ready.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b', QWEN, 'lmstudio/gemma-3-4b', 'momonga-memory-guard-small', 'momonga-memory-guard-base']);
+
+    const unsupported = withSettings(context, undefined, [{ leave: true }], {
+      localGuard: {
+        arch: 'ia32',
+        inspect: async () => 'missing',
+        ensure: async () => undefined,
+        remove: async () => undefined,
+      },
+    });
+    await run(unsupported, 'auto model');
+    expect(unsupported.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b', QWEN, 'lmstudio/gemma-3-4b']);
+  });
+
+  it('leaves settings untouched when built-in memory guard download is cancelled or fails', async (context) => {
+    const cancelled = withSettings(context, { autoReview: false }, [{ pick: /^momonga-memory-guard-small/ }], {
+      cancelPhase: 'Downloading momonga-memory-guard-small',
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: (_id, { signal }) =>
+          new Promise<never>((_resolve, reject) => {
+            if (signal.aborted) reject(signal.reason);
+            else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+        remove: async () => undefined,
+      },
+    });
+    const beforeCancel = cancelled.bytes();
+    await run(cancelled, 'auto model');
+    expect(cancelled.bytes()).toBe(beforeCancel);
+
+    const failed = withSettings(context, { autoReview: false }, [{ pick: /^momonga-memory-guard-small/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async () => {
+          throw new Error('hf unreachable');
+        },
+        remove: async () => undefined,
+      },
+    });
+    const beforeFail = failed.bytes();
+    await run(failed, 'auto model');
+    expect(failed.bytes()).toBe(beforeFail);
+    expect(failed.infos).toEqual(['hf unreachable']);
   });
 });
 

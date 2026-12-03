@@ -248,6 +248,17 @@ export const mergeCapabilities = (all: readonly [Capabilities, ...Capabilities[]
 const reportedHealthOf = (target: TargetRuntime): Promise<HealthResult> | undefined =>
   target.adapter.health?.(adapterTargetOf(target));
 
+const DEDICATED_PURPOSES: Readonly<Record<'permission' | 'memory', { readonly allowed: ReadonlySet<string>; readonly jobFor: (purpose: string) => ModelJob }>> = {
+  permission: {
+    allowed: new Set(['permission_classifier']),
+    jobFor: (purpose) => (purpose === 'memory_classifier' || purpose === 'memory_review' ? 'memoryReview' : 'session'),
+  },
+  memory: {
+    allowed: new Set(['memory_classifier', 'memory_review']),
+    jobFor: (purpose) => (purpose === 'permission_classifier' ? 'classifier' : 'session'),
+  },
+};
+
 export const createRouter = (options: RouterOptions): Router => {
   const { config, adapters, clock, timers } = options;
   const { targets: configured, chains: configuredChains, billingChanges = [] } = config.models;
@@ -380,11 +391,16 @@ export const createRouter = (options: RouterOptions): Router => {
       if (isUnavailableCapabilities(capabilities)) throw new UnprobedTarget(unavailableError(capabilities.toolCalling));
       const kind = outputKindOf(capabilities);
       if (kind !== 'text' && requirements.choices !== true) {
-        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, 'session'), 'model') };
+        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, 'session', kind), 'model') };
       }
-      if (kind === 'permission' && requirements.choicePurpose !== undefined && requirements.choicePurpose !== 'permission_classifier') {
-        const job: ModelJob = requirements.choicePurpose === 'memory_classifier' || requirements.choicePurpose === 'memory_review' ? 'memoryReview' : 'session';
-        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, job), 'model') };
+      if ((kind === 'permission' || kind === 'memory') && requirements.choicePurpose !== undefined) {
+        const rule = DEDICATED_PURPOSES[kind];
+        if (!rule.allowed.has(requirements.choicePurpose)) {
+          return {
+            stage: REFUSAL_STAGES.carry,
+            error: invalidRequest('unsupported_request', modelJobRefusal(target.display, rule.jobFor(requirements.choicePurpose), kind), 'model'),
+          };
+        }
       }
       if (requirements.tools === true) {
         const readiness = agentReadiness(capabilities);
@@ -480,7 +496,7 @@ export const createRouter = (options: RouterOptions): Router => {
       requirements.summaryCap !== undefined ||
       (requirements.unknownFields?.keys.length ?? 0) > 0 ||
       (requirements.choices !== true && all.some((target) => target.outputKind !== 'text')) ||
-      (requirements.choicePurpose !== undefined && all.some((target) => target.outputKind === 'permission'));
+      (requirements.choicePurpose !== undefined && all.some((target) => target.outputKind === 'permission' || target.outputKind === 'memory'));
     if (!judging) return { targets: [...all], refusals: [], billing, capabilitiesOf: capabilitiesForAttempt };
     const resolved = await Promise.all(all.map((target) => resolve(target).catch((error: unknown) => (error instanceof CandidateDropped ? error : undefined))));
     const refusals: Refusal[] = [];

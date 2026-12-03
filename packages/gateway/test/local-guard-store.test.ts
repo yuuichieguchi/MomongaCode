@@ -79,8 +79,19 @@ const buildFixtureBundle = () => {
   }));
   const entry: LocalGuardCatalogEntry = {
     id: 'momonga-guard-small',
+    outputKind: 'permission',
     repo: 'yuu1ch13/momonga-guard-small',
     revision: '00e06bbc174c1ad37a7c80f7557046088609ad56',
+    maxLength: 1024,
+    totalBytes: files.reduce((s, f) => s + f.size, 0),
+    onnxSha256: files[0]!.sha256,
+    files,
+  };
+  const memoryEntry: LocalGuardCatalogEntry = {
+    id: 'momonga-memory-guard-small',
+    outputKind: 'memory',
+    repo: 'yuu1ch13/momonga-memory-guard-small',
+    revision: '69ae934f365b3b4210d413577b557d2dca111938',
     maxLength: 1024,
     totalBytes: files.reduce((s, f) => s + f.size, 0),
     onnxSha256: files[0]!.sha256,
@@ -90,6 +101,7 @@ const buildFixtureBundle = () => {
     [runtimePackages.common.tarballUrl, commonTgz],
     [runtimePackages.node.tarballUrl, nodeTgz],
     ...files.map((f) => [`https://huggingface.co/${entry.repo}/resolve/${entry.revision}/${f.path}`, modelPayloads[f.path]!] as const),
+    ...files.map((f) => [`https://huggingface.co/${memoryEntry.repo}/resolve/${memoryEntry.revision}/${f.path}`, modelPayloads[f.path]!] as const),
   ]);
   const fetchFn: GuardFetch = async (url, init) => {
     init?.signal?.throwIfAborted();
@@ -97,7 +109,7 @@ const buildFixtureBundle = () => {
     if (bytes === undefined) return new Response(null, { status: 404 });
     return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-length': String(bytes.length) } });
   };
-  return { entry, runtimePackages, fetchFn };
+  return { entry, memoryEntry, runtimePackages, fetchFn };
 };
 
 describe('local-guard store', () => {
@@ -171,5 +183,43 @@ describe('local-guard store', () => {
     ]);
     expect(first.modelDir).toBe(second.modelDir);
     expect((await inspectGuardModel(guardRoot, 'momonga-guard-small', { platform: 'darwin', arch: 'arm64', verifyHashes: true, entry })).status).toBe('installed');
+  });
+
+  it('shares one runtime directory between permission and memory guard models and preserves it while another model remains', async () => {
+    const guardRoot = makeDir();
+    const { entry, memoryEntry, runtimePackages, fetchFn } = buildFixtureBundle();
+
+    const permInstalled = await ensureGuardModel({
+      guardRoot,
+      modelId: 'momonga-guard-small',
+      platform: 'darwin',
+      arch: 'arm64',
+      entry,
+      runtimePackages,
+      fetchFn,
+    });
+    const memProgress: GuardProgress[] = [];
+    const memInstalled = await ensureGuardModel({
+      guardRoot,
+      modelId: 'momonga-memory-guard-small',
+      platform: 'darwin',
+      arch: 'arm64',
+      entry: memoryEntry,
+      runtimePackages,
+      fetchFn,
+      onProgress: (p) => memProgress.push(p),
+    });
+
+    expect(memInstalled.runtimeDir).toBe(permInstalled.runtimeDir);
+    expect(memProgress.some((p) => p.phase === 'runtime')).toBe(false);
+
+    await removeGuardModel(guardRoot, 'momonga-guard-small');
+    expect(fs.existsSync(permInstalled.modelDir)).toBe(false);
+    expect(fs.existsSync(memInstalled.modelDir)).toBe(true);
+    expect(fs.existsSync(memInstalled.runtimeDir)).toBe(true);
+
+    await removeGuardModel(guardRoot, 'momonga-memory-guard-small');
+    expect(fs.existsSync(memInstalled.modelDir)).toBe(false);
+    expect(fs.existsSync(path.dirname(memInstalled.runtimeDir))).toBe(false);
   });
 });

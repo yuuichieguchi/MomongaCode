@@ -488,7 +488,12 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
     await runRoleFlow({ ...harness.context, overlays: { ...overlays, choose: (request) => (initials.push(request.initial), overlays.choose(request)) } });
     const session = "the session's model";
     expect(harness.picks()[0]?.rows).toEqual([`Summaries (compaction)  ·  ${session}`, `Reflection  ·  ${session}`, `Analysis  ·  ${session}`, `Subagents  ·  ${session}`, `Auto-mode classifier  ·  ${session}`, 'Memory auto review  ·  ollama/qwen3.8:27b']);
-    expect(harness.picks()[1]).toEqual({ kind: 'pick', title: 'Model for memory auto review', lines: [], rows: ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b'] });
+    expect(harness.picks()[1]).toEqual({
+      kind: 'pick',
+      title: 'Model for memory auto review',
+      lines: [],
+      rows: ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b', 'momonga-memory-guard-small  ↓ 178 MB', 'momonga-memory-guard-base  ↓ 346 MB'],
+    });
     expect(initials[1]).toBe(1);
     expect(harness.picks()[2]?.rows.at(-1)).toBe('Memory auto review  ·  lmstudio/gemma-3-4b');
     expect(harness.written()['memory']).toEqual({ autoReviewModel: 'lmstudio/gemma-3-4b' });
@@ -813,6 +818,51 @@ describe("the session's model row of the role lists (chooseRoleModel, shared by 
     expect(writtenOf(roleHarness).autoMode).toEqual({ classifier: 'momonga-guard/momonga-guard-base' });
   });
 
+  it('built-in MomongaMemoryGuard appears in Models for other roles -> Memory auto review and stays separated from classifier', async (context) => {
+    const ensured: string[] = [];
+    const roleHarness = flowOf(context, threeModels(), [{ pick: /^Memory auto review/ }, { pick: /^momonga-memory-guard-base/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
+    await runRoleFlow(roleHarness.context);
+    expect(roleHarness.picks()[1]?.rows).toEqual([
+      'ollama/gemma-3-4b',
+      'ollama/qwen3.8:27b',
+      'lmstudio/gemma-3-4b',
+      'momonga-memory-guard-small  ↓ 178 MB',
+      'momonga-memory-guard-base  ↓ 346 MB',
+    ]);
+    expect(ensured).toEqual(['momonga-memory-guard-base']);
+    expect(roleHarness.written()['memory']).toEqual({ autoReviewModel: 'momonga-guard/momonga-memory-guard-base' });
+    expect(roleHarness.picks()[2]?.rows.at(-1)).toBe('Memory auto review  ·  momonga-memory-guard-base');
+
+    const withMemoryGuard = {
+      ...threeModels(),
+      models: {
+        connections: [...threeModels().models.connections, { adapter: 'local-guard', models: [{ id: 'momonga-memory-guard-small' }] }],
+      },
+    };
+    const classifierCheck = flowOf(context, withMemoryGuard, [{ leave: true }]);
+    await runClassifierFlow(classifierCheck.context);
+    expect(classifierCheck.picks()[0]?.rows).not.toContain('momonga-memory-guard-small');
+
+    const withPermissionGuard = {
+      ...threeModels(),
+      models: {
+        connections: [...threeModels().models.connections, { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }] }],
+      },
+    };
+    const memoryCheck = flowOf(context, withPermissionGuard, [{ pick: /^Memory auto review/ }, { leave: true }]);
+    await runRoleFlow(memoryCheck.context);
+    expect(memoryCheck.picks()[1]?.rows).not.toContain('momonga-guard-small');
+  });
+
   it('Esc during built-in MomongaGuard download cancels without editing settings, and download failure reports without editing settings', async (context) => {
     const cancelled = flowOf(context, threeModels(), [{ pick: /^momonga-guard-small/ }], {
       cancelPhase: 'Downloading momonga-guard-small',
@@ -947,7 +997,33 @@ describe("the session's model row of the role lists (chooseRoleModel, shared by 
 
     const memoryFlow = flowOf(context, renamed, [{ pick: /^Memory auto review/ }, { leave: true }], guardOpts);
     await runRoleFlow(memoryFlow.context);
-    expect(memoryFlow.picks()[1]?.rows).toEqual(['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b']);
+    expect(memoryFlow.picks()[1]?.rows).toEqual([
+      'ollama/gemma-3-4b',
+      'ollama/qwen3.8:27b',
+      'lmstudio/gemma-3-4b',
+      'momonga-memory-guard-small',
+      'momonga-memory-guard-base',
+    ]);
+
+    const renamedMemory = {
+      ...threeModels(),
+      models: {
+        connections: [
+          ...threeModels().models.connections,
+          { adapter: 'local-guard', provider: 'my-guard', models: [{ id: 'momonga-memory-guard-small' }] },
+        ],
+      },
+    };
+    const pickBase = flowOf(context, renamedMemory, [{ pick: /^Memory auto review/ }, { pick: /^momonga-memory-guard-base/ }], guardOpts);
+    await runRoleFlow(pickBase.context);
+    expect(pickBase.picks()[1]?.rows).toEqual([
+      'ollama/gemma-3-4b',
+      'ollama/qwen3.8:27b',
+      'lmstudio/gemma-3-4b',
+      'momonga-memory-guard-small',
+      'momonga-memory-guard-base',
+    ]);
+    expect(pickBase.written()['memory']).toEqual({ autoReviewModel: 'my-guard/momonga-memory-guard-base' });
 
     const classifierFlow = flowOf(context, renamed, [{ pick: /^momonga-guard-base/ }], guardOpts);
     expect(await runClassifierFlow(classifierFlow.context)).toBe(true);
@@ -968,14 +1044,23 @@ describe('the row Auto review of the settings screen, section Memory', () => {
   const ROWS = ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b'];
   const SESSION = 'ollama/gemma-3-4b:latest';
 
-  type Seeds = { readonly project?: unknown; readonly local?: unknown; readonly model?: string };
+  type Seeds = {
+    readonly project?: unknown;
+    readonly local?: unknown;
+    readonly model?: string;
+    readonly localGuard?: NonNullable<Parameters<typeof begin>[1]>['options'] extends infer O
+      ? O extends { localGuard?: infer G }
+        ? G
+        : never
+      : never;
+  };
 
-  const onScreen = async (user: unknown, { project, local, model = SESSION }: Seeds = {}): Promise<{ place: Place; driver: AtRealTiming }> => {
+  const onScreen = async (user: unknown, { project, local, model = SESSION, localGuard }: Seeds = {}): Promise<{ place: Place; driver: AtRealTiming }> => {
     const place = freshPlace();
     writeSettings(place.userFile, user);
     if (project !== undefined) writeSettings(place.projectFile, project);
     if (local !== undefined) writeSettings(localFileOf(place), local);
-    const driver = await begin(place, { options: { session: { model } } });
+    const driver = await begin(place, { options: { session: { model }, ...(localGuard === undefined ? {} : { localGuard }) } });
     await openSettings(driver);
     return { place, driver };
   };
@@ -1062,17 +1147,52 @@ describe('the row Auto review of the settings screen, section Memory', () => {
     driver.app.unmount();
   });
 
-  it('turning it on with no model set while the session has no model opens the selection, and choosing a row writes the model and the switch', async () => {
-    const { place, driver } = await onScreen(threeModels(), { model: '' });
+  it('turning it on with no model set while the session has no model opens the selection including MomongaMemoryGuard, and choosing a row writes the model and the switch', async () => {
+    const ensured: string[] = [];
+    const { place, driver } = await onScreen(threeModels(), {
+      model: '',
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
     await selectRow(driver, 'Auto review');
     const selection = await driver.step(KEYS.enter, TITLE);
+    expect(selection).toContain('momonga-memory-guard-small');
+    expect(selection).toContain('↓ 178 MB');
+    expect(selection).toContain('momonga-memory-guard-base');
+    expect(selection).toContain('↓ 346 MB');
     const at = ROWS.map((row) => selection.split('\n').findIndex((line) => new RegExp(`\\d+\\. ${row.replaceAll('/', '\\/').replaceAll('.', '\\.')}\\b`).test(line)));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect(at).toEqual([...at].toSorted((left, right) => left - right));
     await toRow(driver, 'lmstudio/gemma-3-4b');
     await driver.step(KEYS.enter, (frame) => !frame.includes(TITLE) && rowValueOf(frame, 'Auto review') === 'on');
     expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: 'lmstudio/gemma-3-4b' });
+    expect(ensured).toEqual([]);
     driver.app.unmount();
+
+    const { place: guardPlace, driver: guardDriver } = await onScreen(threeModels(), {
+      model: '',
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
+    await selectRow(guardDriver, 'Auto review');
+    await guardDriver.step(KEYS.enter, TITLE);
+    await toRow(guardDriver, 'momonga-memory-guard-small');
+    await guardDriver.step(KEYS.enter, (frame) => !frame.includes(TITLE) && rowValueOf(frame, 'Auto review') === 'on');
+    expect(ensured).toEqual(['momonga-memory-guard-small']);
+    expect(userMemory(guardPlace)).toEqual({ autoReview: true, autoReviewModel: 'momonga-guard/momonga-memory-guard-small' });
+    guardDriver.app.unmount();
   });
 
   it('Escape on that selection changes nothing', async () => {

@@ -22,6 +22,7 @@ export type AdapterTraits = {
   readonly serverListable: boolean;
   readonly wire: WireFacts;
   readonly undeclaredReasoning?: string;
+  readonly guardCache?: true;
 };
 
 const ANTHROPIC_WIRE_CACHE_BREAKPOINTS = 4;
@@ -131,6 +132,7 @@ export const ADAPTERS = {
     probe: 'none',
     measured: 'never',
     serverListable: false,
+    guardCache: true,
     wire: { outputKind: 'permission', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none', tokenCounting: 'exact' },
   },
 } as const satisfies Record<AdapterKind, AdapterTraits>;

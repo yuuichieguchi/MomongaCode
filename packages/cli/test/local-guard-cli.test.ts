@@ -12,10 +12,11 @@ describe('local-guard CLI cleanup and port', () => {
       models: {
         connections: [
           { adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434', models: [{ id: 'qwen3.8:27b', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] },
-          { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }, { id: 'momonga-guard-base' }] },
+          { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }, { id: 'momonga-guard-base' }, { id: 'momonga-memory-guard-small' }] },
         ],
       },
       autoMode: { classifier: 'momonga-guard/momonga-guard-small' },
+      memory: { autoReviewModel: 'momonga-guard/momonga-memory-guard-small' },
     });
     const removed: string[] = [];
     const h = shellOf(home);
@@ -27,9 +28,9 @@ describe('local-guard CLI cleanup and port', () => {
         removed.push(modelId);
       },
     };
-    const codeSingle = await runModelsForm(h.shell, 'remove', { args: ['momonga-guard/momonga-guard-small'], options: { yes: true } });
+    const codeSingle = await runModelsForm(h.shell, 'remove', { args: ['momonga-guard/momonga-memory-guard-small'], options: { yes: true } });
     expect(codeSingle).toBe(0);
-    expect(removed).toEqual(['momonga-guard-small']);
+    expect(removed).toEqual(['momonga-memory-guard-small']);
     expect(h.err()).toBe('');
 
     const failing = shellOf(home);

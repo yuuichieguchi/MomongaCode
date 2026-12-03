@@ -1,5 +1,5 @@
-import { INHERITED_CLASSIFIER, LOCAL_GUARD_CATALOG, LOCAL_GUARD_PROVIDER, durationText, editModelsSettings, localGuardPlatformOf, writeMemoryAutoReview } from '@momonga/config';
-import type { LocalGuardCatalogEntry, ModelsEditResult } from '@momonga/config';
+import { INHERITED_CLASSIFIER, LOCAL_GUARD_PROVIDER, durationText, editModelsSettings, localGuardCatalogForJob, localGuardPlatformOf, writeMemoryAutoReview } from '@momonga/config';
+import type { LocalGuardCatalogEntry, ModelsEditResult, ModelsOperation, ModelsOperations } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
 import { canonOf, modelsForJob } from '@momonga/protocol';
 import type { ModelJob, TargetBilling } from '@momonga/protocol';
@@ -159,21 +159,29 @@ type Job = (typeof ROLE_ROWS)[number]['job'];
 const sessionModelChoice = (opened: Opened, context: ModelsFlowContext, job: Job, options?: WriteOptions): Promise<ModelsEditResult | undefined> =>
   job === 'classifier' ? proposeAndWrite(opened, context, 'role set', { args: [job, INHERITED_CLASSIFIER], options: {} }, options) : proposeAndWrite(opened, context, 'role clear', { args: [job], options: {} }, options);
 
-type ClassifierChoice =
+type GuardChoice =
   | { readonly kind: 'configured'; readonly canon: string }
   | { readonly kind: 'builtin'; readonly entry: LocalGuardCatalogEntry; readonly status: Exclude<LocalGuardStatus, 'unsupported'> }
   | { readonly kind: 'session' };
 
-const classifierChoicesOf = async (edit: ModelsEdit, host: ModelsHost): Promise<{ readonly items: ClassifierChoice[]; readonly rows: { readonly label: string; readonly value?: string }[] }> => {
-  const canons = canonsOf(edit, 'classifier');
+const localGuardProviderOf = (edit: ModelsEdit): string =>
+  edit.resolved.connections.find((candidate) => candidate.adapter === 'local-guard')?.provider ?? LOCAL_GUARD_PROVIDER;
+
+const guardChoicesOf = async (
+  edit: ModelsEdit,
+  host: ModelsHost,
+  job: 'classifier' | 'memoryReview',
+  options: { readonly includeSessionRow: boolean },
+): Promise<{ readonly items: GuardChoice[]; readonly rows: { readonly label: string; readonly value?: string }[] }> => {
+  const canons = canonsOf(edit, job);
   const configuredGuardIds = new Set(
     [...edit.resolved.models.values()].filter((target) => target.adapter === 'local-guard').map((target) => target.model),
   );
-  const items: ClassifierChoice[] = canons.map((canon) => ({ kind: 'configured', canon }));
+  const items: GuardChoice[] = canons.map((canon) => ({ kind: 'configured', canon }));
   const rows: { readonly label: string; readonly value?: string }[] = canons.map((canon) => ({ label: displayIn(edit, canon) }));
   const guardPort = host.localGuard;
   if (guardPort !== undefined && localGuardPlatformOf(host.platform, guardPort.arch) !== undefined) {
-    for (const entry of LOCAL_GUARD_CATALOG) {
+    for (const entry of localGuardCatalogForJob(job)) {
       if (configuredGuardIds.has(entry.id)) continue;
       const status = await guardPort.inspect(entry.id);
       if (status === 'unsupported') continue;
@@ -181,21 +189,22 @@ const classifierChoicesOf = async (edit: ModelsEdit, host: ModelsHost): Promise<
       rows.push(status === 'missing' ? { label: entry.id, value: `${DOWNLOAD_PREFIX}${formatGuardSize(entry.totalBytes)}` } : { label: entry.id });
     }
   }
-  items.push({ kind: 'session' });
-  rows.push({ label: SESSION_MODEL_ROW });
+  if (options.includeSessionRow) {
+    items.push({ kind: 'session' });
+    rows.push({ label: SESSION_MODEL_ROW });
+  }
   return { items, rows };
 };
 
-const chooseBuiltinGuard = async (
+const ensureBuiltinGuard = async (
   context: ModelsFlowContext,
   opened: Opened,
   entry: LocalGuardCatalogEntry,
   status: Exclude<LocalGuardStatus, 'unsupported'>,
-  options?: WriteOptions,
-): Promise<boolean> => {
+): Promise<string | undefined> => {
   if (status === 'missing') {
     const guardPort = opened.host.localGuard;
-    if (guardPort === undefined) return false;
+    if (guardPort === undefined) return undefined;
     let lastPhase = '';
     let downloaded: Cancellable<void>;
     try {
@@ -213,13 +222,24 @@ const chooseBuiltinGuard = async (
     } catch (error) {
       if (isAbandoned(error)) throw error;
       context.info(describeFailure(error));
-      return false;
+      return undefined;
     }
-    if (downloaded === undefined) return false;
+    if (downloaded === undefined) return undefined;
   }
+  return canonOf(localGuardProviderOf(opened.edit), entry.id);
+};
+
+const chooseBuiltinGuard = async (
+  context: ModelsFlowContext,
+  opened: Opened,
+  entry: LocalGuardCatalogEntry,
+  status: Exclude<LocalGuardStatus, 'unsupported'>,
+  options?: WriteOptions,
+): Promise<boolean> => {
+  const canon = await ensureBuiltinGuard(context, opened, entry, status);
+  if (canon === undefined) return false;
   if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
-  const provider = opened.edit.resolved.connections.find((candidate) => candidate.adapter === 'local-guard')?.provider ?? LOCAL_GUARD_PROVIDER;
-  const canon = canonOf(provider, entry.id);
+  const provider = localGuardProviderOf(opened.edit);
   const written = await writeConfirmed(opened, context, {
     operations: [
       { kind: 'addModel', choice: { connection: { adapter: 'local-guard', provider }, model: { id: entry.id } } },
@@ -241,11 +261,11 @@ export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened
     });
     return acted?.value === true;
   }
-  let current = await classifierChoicesOf(edit, host);
+  let current = await guardChoicesOf(edit, host, 'classifier', { includeSessionRow: true });
   const acted = await chooseThen(
     context.overlays.choose,
     async () => {
-      current = await classifierChoicesOf(edit, host);
+      current = await guardChoicesOf(edit, host, 'classifier', { includeSessionRow: true });
       return { decideOn: 'enter', escape: 'back', filter: false, title: label, rows: current.rows };
     },
     async (choice) => {
@@ -293,11 +313,30 @@ const memoryReviewRow = (edit: ModelsEdit): string => {
   return `${MEMORY_REVIEW_ROW}${SEPARATOR}${model === undefined ? NOT_SET : displayIn(edit, model)}`;
 };
 
-const chooseMemoryReviewModel = async (context: ModelsFlowContext, { edit }: Opened): Promise<string | undefined> => {
-  const canons = canonsOf(edit, 'memoryReview');
+type MemoryReviewChoice = { readonly model: string; readonly addBuiltin?: LocalGuardCatalogEntry };
+
+const chooseMemoryReviewModel = async (context: ModelsFlowContext, opened: Opened): Promise<MemoryReviewChoice | undefined> => {
+  const { edit, host } = opened;
   const { model } = memoryReviewStateOf(edit);
-  const index = await chosenOf(context, { title: MEMORY_REVIEW_MODEL_TITLE, rows: canons.map((canon) => ({ label: displayIn(edit, canon) })), initial: Math.max(0, canons.findIndex((canon) => canon === model)) });
-  return index === undefined ? undefined : canons[index];
+  let current = await guardChoicesOf(edit, host, 'memoryReview', { includeSessionRow: false });
+  const initial = Math.max(0, current.items.findIndex((item) => item.kind === 'configured' && item.canon === model));
+  let firstOpen = true;
+  const acted = await chooseThen(
+    context.overlays.choose,
+    async () => {
+      if (firstOpen) firstOpen = false;
+      else current = await guardChoicesOf(edit, host, 'memoryReview', { includeSessionRow: false });
+      return { decideOn: 'enter', escape: 'back', filter: false, title: MEMORY_REVIEW_MODEL_TITLE, rows: current.rows, initial };
+    },
+    async (choice): Promise<MemoryReviewChoice | undefined> => {
+      const item = current.items[choice.index];
+      if (item === undefined || item.kind === 'session') return undefined;
+      if (item.kind === 'configured') return { model: item.canon };
+      const canon = await ensureBuiltinGuard(context, opened, item.entry, item.status);
+      return canon === undefined ? undefined : { model: canon, addBuiltin: item.entry };
+    },
+  );
+  return acted?.value;
 };
 
 export type MemoryReviewSave = <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
@@ -307,15 +346,24 @@ export const savingIn =
   (work) =>
     context.wait(SAVING_PHASE, work);
 
-const writeMemoryReviewModel = ({ host }: Opened, model: string, signal: AbortSignal): Promise<ModelsEditResult> => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: host.lock(), signal });
+const writeMemoryReviewChoice = (opened: Opened, choice: MemoryReviewChoice, signal: AbortSignal): Promise<ModelsEditResult> => {
+  const { host, edit } = opened;
+  const provider = localGuardProviderOf(edit);
+  const setOp: ModelsOperation = { kind: 'setMemoryReviewModel', model: choice.model };
+  const operations: ModelsOperations =
+    choice.addBuiltin === undefined
+      ? [setOp]
+      : [{ kind: 'addModel', choice: { connection: { adapter: 'local-guard', provider }, model: { id: choice.addBuiltin.id } } }, setOp];
+  return editModelsSettings(host.home, host.settingsFile, operations, { lock: host.lock(), signal });
+};
 
 const writeMemoryReviewSwitch = ({ host }: Opened, value: boolean, signal: AbortSignal): Promise<void> => writeMemoryAutoReview(host.home, host.settingsFile, value, { lock: host.lock(), signal });
 
 export const runMemoryReviewModelFlow = async (context: ModelsFlowContext, opened: Opened, options?: WriteOptions): Promise<void> => {
-  const model = await chooseMemoryReviewModel(context, opened);
-  if (model === undefined) return;
+  const chosen = await chooseMemoryReviewModel(context, opened);
+  if (chosen === undefined) return;
   if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
-  const written = await refusedSentence(context, () => savingIn(context)((signal) => writeMemoryReviewModel(opened, model, signal)));
+  const written = await refusedSentence(context, () => savingIn(context)((signal) => writeMemoryReviewChoice(opened, chosen, signal)));
   if (written !== undefined) context.info(written.value.summaries.join('\n'));
 };
 
@@ -325,16 +373,17 @@ export const setMemoryAutoReview = async (context: ModelsFlowContext, save: Memo
     await save((signal) => writeMemoryReviewSwitch(opened, false, signal));
     return { on, model: current };
   }
-  const model = current ?? sessionModelOf(context.model) ?? (await chooseMemoryReviewModel(context, opened));
-  if (model === undefined) return undefined;
+  const existing = current ?? sessionModelOf(context.model);
+  const chosen: MemoryReviewChoice | undefined = existing !== undefined ? { model: existing } : await chooseMemoryReviewModel(context, opened);
+  if (chosen === undefined) return undefined;
   if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
   const written = await refusedSentence(context, () =>
     save(async (signal) => {
-      if (current === undefined) await writeMemoryReviewModel(opened, model, signal);
+      if (current === undefined) await writeMemoryReviewChoice(opened, chosen, signal);
       await writeMemoryReviewSwitch(opened, true, signal);
     }),
   );
-  return written === undefined ? undefined : { on, model };
+  return written === undefined ? undefined : { on, model: chosen.model };
 };
 
 const WHOLE_MINUTES = /^[1-9]\d*$/;

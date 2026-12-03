@@ -161,4 +161,145 @@ describe('/auto-mode built-in MomongaGuard picker & Esc cancel at real timing', 
     expect(JSON.parse(fs.readFileSync(place.userFile, 'utf8'))).toEqual(initial);
     driver.app.unmount();
   });
+
+  it('shows built-in MomongaMemoryGuard rows on /memory auto model with ↓ 178 MB and ↓ 346 MB and cancels download with Esc', async () => {
+    const place = freshPlace();
+    const initial = {
+      models: {
+        connections: [{ adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434', models: [{ id: 'qwen3.8:27b', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] }],
+      },
+    };
+    writeSettings(place.userFile, initial);
+
+    let aborted = false;
+    let downloadStarted!: () => void;
+    const downloadStartedPromise = new Promise<void>((resolve) => {
+      downloadStarted = resolve;
+    });
+
+    const options: FakePlanOptions = {
+      ...SIGNED_IN,
+      models: [QWEN],
+      billing: { [QWEN]: 'local' },
+      settingsPlace: { home: place.home, projectDir: place.project },
+      session: { model: QWEN, permissionMode: 'manual', autoClassifier: VIEW_QWEN },
+      classifierViews: { [QWEN]: VIEW_QWEN },
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: (_id, { signal, onProgress }) => {
+          onProgress?.({ phase: 'model', item: 'onnx/model_int8.onnx', downloadedBytes: 40_000_000, totalBytes: 177_542_568 });
+          downloadStarted();
+          return new Promise<void>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                aborted = true;
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          });
+        },
+        remove: async () => undefined,
+      },
+    };
+
+    const driver = await startAtRealTiming({ options, ready: '◇ manual' });
+    await driver.submit('/memory auto model');
+    await driver.untilShown('Model for memory auto review');
+    await driver.settled();
+
+    const frame = driver.frameNow();
+    expect(frame).toContain('momonga-memory-guard-small');
+    expect(frame).toContain('↓ 178 MB');
+    expect(frame).toContain('momonga-memory-guard-base');
+    expect(frame).toContain('↓ 346 MB');
+
+    await toRow(driver, 'momonga-memory-guard-small');
+    driver.app.stdin.write(KEYS.enter);
+    await downloadStartedPromise;
+    await driver.untilShown('40 / 178 MB');
+
+    driver.app.stdin.write(KEYS.escape);
+    await driver.until(() => aborted, 'memory guard download aborted by Esc');
+    await driver.untilShown('Model for memory auto review');
+    await driver.settled();
+    expect(JSON.parse(fs.readFileSync(place.userFile, 'utf8'))).toEqual(initial);
+    driver.app.unmount();
+  });
+
+  it('shows built-in MomongaMemoryGuard under Model settings -> Models for other roles -> Memory auto review and cancels download with Esc', async () => {
+    const place = freshPlace();
+    const initial = {
+      models: {
+        connections: [{ adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434', models: [{ id: 'qwen3.8:27b', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] }],
+      },
+    };
+    writeSettings(place.userFile, initial);
+
+    let aborted = false;
+    let downloadStarted!: () => void;
+    const downloadStartedPromise = new Promise<void>((resolve) => {
+      downloadStarted = resolve;
+    });
+
+    const options: FakePlanOptions = {
+      ...SIGNED_IN,
+      models: [QWEN],
+      billing: { [QWEN]: 'local' },
+      settingsPlace: { home: place.home, projectDir: place.project },
+      session: { model: QWEN, permissionMode: 'manual', autoClassifier: VIEW_QWEN },
+      classifierViews: { [QWEN]: VIEW_QWEN },
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: (_id, { signal, onProgress }) => {
+          onProgress?.({ phase: 'model', item: 'onnx/model_int8.onnx', downloadedBytes: 40_000_000, totalBytes: 177_542_568 });
+          downloadStarted();
+          return new Promise<void>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                aborted = true;
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          });
+        },
+        remove: async () => undefined,
+      },
+    };
+
+    const driver = await startAtRealTiming({ options, ready: '◇ manual' });
+    await driver.submit('/model');
+    await driver.untilShown('Model settings…');
+    await driver.settled();
+    await toRow(driver, 'Model settings…');
+    await driver.step(KEYS.enter, 'Models for other roles');
+    await toRow(driver, 'Models for other roles');
+    await driver.step(KEYS.enter, 'Models for other roles');
+    await toRow(driver, 'Memory auto review');
+    await driver.step(KEYS.enter, 'Model for memory auto review');
+    await driver.settled();
+
+    const frame = driver.frameNow();
+    expect(frame).toContain('momonga-memory-guard-small');
+    expect(frame).toContain('↓ 178 MB');
+    expect(frame).toContain('momonga-memory-guard-base');
+    expect(frame).toContain('↓ 346 MB');
+
+    await toRow(driver, 'momonga-memory-guard-small');
+    driver.app.stdin.write(KEYS.enter);
+    await downloadStartedPromise;
+    await driver.untilShown('40 / 178 MB');
+
+    driver.app.stdin.write(KEYS.escape);
+    await driver.until(() => aborted, 'role flow memory guard download aborted by Esc');
+    await driver.untilShown('Model for memory auto review');
+    await driver.settled();
+    expect(JSON.parse(fs.readFileSync(place.userFile, 'utf8'))).toEqual(initial);
+    driver.app.unmount();
+  });
 });

@@ -217,11 +217,13 @@ export {
   LOCAL_GUARD_RUNTIME,
   LOCAL_GUARD_SUPPORTED_TARGETS,
   localGuardCatalogEntryOf,
+  localGuardCatalogForJob,
   localGuardFileUrlOf,
   localGuardModelDirOf,
   localGuardModelsRootOf,
+  localGuardOutputKindOf,
   localGuardPlatformOf,
   localGuardRuntimeDirOf,
 } from './local-guard.ts';
-export type { LocalGuardCatalogEntry, LocalGuardFileSpec, LocalGuardPlatformTarget, PinnedNpmPackage } from './local-guard.ts';
+export type { LocalGuardCatalogEntry, LocalGuardFileSpec, LocalGuardOutputKind, LocalGuardPlatformTarget, PinnedNpmPackage } from './local-guard.ts';
 export { SKILL_POLICY_SCHEMA, VIGIL_TRACE_CONDITION_SCHEMA } from './settings-schema.ts';

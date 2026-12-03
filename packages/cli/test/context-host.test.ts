@@ -572,12 +572,12 @@ describe('the models of a live run', () => {
     expect(() => liveSettingsFor(userModels(), ['p/missing'])).toThrow(new ContextHostError('The model "p/missing" is not configured. Configured models: m, other.'));
   });
 
-  it('records local-guard models in guardModels and copies their guard cache into opened case homes', async () => {
+  it('records local-guard models (permission and memory) in guardModels and copies their guard cache into opened case homes', async () => {
     const withGuard = userModelsOf({
-      connections: [upstream(), { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }] }],
+      connections: [upstream(), { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }, { id: 'momonga-memory-guard-small' }] }],
     });
-    const settings = liveSettingsFor(withGuard, [PINNED, 'momonga-guard/momonga-guard-small']);
-    expect(settings.guardModels).toEqual(['momonga-guard-small']);
+    const settings = liveSettingsFor(withGuard, [PINNED, 'momonga-guard/momonga-guard-small', 'momonga-guard/momonga-memory-guard-small']);
+    expect(settings.guardModels).toEqual(['momonga-guard-small', 'momonga-memory-guard-small']);
     const context = harness();
     const homes = createHomes(context.effects, {
       credentialValues: {},
@@ -590,7 +590,10 @@ describe('the models of a live run', () => {
     const home = await homes.open({ label: 'guard-case', settings: { models: settings.models } });
     await home.close();
     await homes.dispose();
-    expect(context.guardCacheCopies).toEqual([`momonga-guard-small -> ${momongaLayout('/tmp/mc-xxxxxx0', 'darwin', {}).guard}`]);
+    expect(context.guardCacheCopies).toEqual([
+      `momonga-guard-small -> ${momongaLayout('/tmp/mc-xxxxxx0', 'darwin', {}).guard}`,
+      `momonga-memory-guard-small -> ${momongaLayout('/tmp/mc-xxxxxx0', 'darwin', {}).guard}`,
+    ]);
   });
 });
 

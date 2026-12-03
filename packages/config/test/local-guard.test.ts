@@ -7,6 +7,8 @@ import {
   autoFitKeyOf,
   classifierCodeDigestOf,
   classifierIdentityOf,
+  localGuardCatalogForJob,
+  localGuardOutputKindOf,
   localGuardPlatformOf,
   planModelsEdit,
   resolveModels,
@@ -50,8 +52,21 @@ describe('local-guard adapter traits, schema & catalog', () => {
     expect(traits.probe).toBe('none');
   });
 
-  it('lists small before base in catalog with pinned sha256 hashes', () => {
-    expect(LOCAL_GUARD_CATALOG.map((entry) => entry.id)).toEqual(['momonga-guard-small', 'momonga-guard-base']);
+  it('lists all four local-guard models in catalog with pinned sha256 hashes and output kinds', () => {
+    expect(LOCAL_GUARD_CATALOG.map((entry) => entry.id)).toEqual([
+      'momonga-guard-small',
+      'momonga-guard-base',
+      'momonga-memory-guard-small',
+      'momonga-memory-guard-base',
+    ]);
+    expect(localGuardCatalogForJob('classifier').map((entry) => entry.id)).toEqual(['momonga-guard-small', 'momonga-guard-base']);
+    expect(localGuardCatalogForJob('memoryReview').map((entry) => entry.id)).toEqual([
+      'momonga-memory-guard-small',
+      'momonga-memory-guard-base',
+    ]);
+    expect(localGuardOutputKindOf('momonga-guard-small')).toBe('permission');
+    expect(localGuardOutputKindOf('momonga-memory-guard-small')).toBe('memory');
+    expect(localGuardOutputKindOf('momonga-memory-guard-base')).toBe('memory');
     for (const entry of LOCAL_GUARD_CATALOG) {
       expect(entry.maxLength).toBe(1024);
       expect(entry.onnxSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -126,5 +141,48 @@ describe('resolveModels & auto-fit with permission-only local-guard models', () 
       { kinds: SERVER_KINDS },
     );
     expect('refused' in memRefused ? memRefused.refused.message : '').toContain('only judges approvals; it cannot be the model for memory auto review.');
+  });
+});
+
+describe('resolveModels & planModelsEdit with memory-only local-guard models', () => {
+  const canonMemorySmall = `${LOCAL_GUARD_PROVIDER}/momonga-memory-guard-small`;
+  const canonMemoryBase = `${LOCAL_GUARD_PROVIDER}/momonga-memory-guard-base`;
+
+  it('resolves outputKind memory, allows memoryReview, and refuses classifier or session jobs', () => {
+    const resolved = resolve(
+      { connections: [textConnection(), localGuardConnection(['momonga-guard-small', 'momonga-memory-guard-small', 'momonga-memory-guard-base'])] },
+      { memoryReviewModel: 'momonga-memory-guard-small' },
+    );
+    expect(resolved.memoryReviewModel).toBe(canonMemorySmall);
+    const guard = resolved.models.get(canonMemorySmall);
+    expect(guard?.outputKind).toBe('memory');
+    expect(guard?.capabilities && 'outputKind' in guard.capabilities ? guard.capabilities.outputKind : undefined).toBe('memory');
+    expect(resolved.models.get(canonMemoryBase)?.outputKind).toBe('memory');
+
+    expect(() =>
+      resolve({ connections: [textConnection(), localGuardConnection(['momonga-memory-guard-small'])] }, { classifier: 'momonga-memory-guard-small' }),
+    ).toThrow('momonga-memory-guard-small only judges memory auto review; it cannot be the model for approvals.');
+    expect(() =>
+      resolve({ connections: [textConnection(), localGuardConnection(['momonga-memory-guard-small'])], start: 'momonga-memory-guard-small' }),
+    ).toThrow('momonga-memory-guard-small only judges memory auto review; it cannot be the model for new sessions.');
+  });
+
+  it('plans setMemoryReviewModel for memory-only guard and refuses setClassifier', () => {
+    const baseSettings = { models: { connections: [textConnection(), localGuardConnection(['momonga-memory-guard-small'])] } };
+    const memAccepted = planModelsEdit(
+      baseSettings,
+      [{ kind: 'setMemoryReviewModel', model: canonMemorySmall }],
+      { kinds: SERVER_KINDS },
+    );
+    expect('refused' in memAccepted).toBe(false);
+
+    const classifierRefused = planModelsEdit(
+      baseSettings,
+      [{ kind: 'setClassifier', model: canonMemorySmall }],
+      { kinds: SERVER_KINDS },
+    );
+    expect('refused' in classifierRefused ? classifierRefused.refused.message : '').toContain(
+      'only judges memory auto review; it cannot be the model for approvals.',
+    );
   });
 });
