@@ -960,6 +960,7 @@ export {
   TOOL_NAMES,
   UPDATE_PLAN_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
+  WEB_SEARCH_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from './tool-names.ts';
 export {

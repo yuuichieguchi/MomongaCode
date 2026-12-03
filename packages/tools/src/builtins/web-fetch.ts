@@ -58,7 +58,7 @@ export type ParsedWebFetchUrl = {
   port: number;
 };
 
-const defaultResolver: WebFetchResolver = (hostname) => dns.promises.lookup(hostname, { all: true, verbatim: true });
+export const defaultResolver: WebFetchResolver = (hostname) => dns.promises.lookup(hostname, { all: true, verbatim: true });
 
 class WebFetchBlockedError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -111,13 +111,13 @@ const errorDetailOf = (error: unknown): string => {
   return 'code' in error && typeof error.code === 'string' ? error.code : error.message;
 };
 
-const findBlockedError = (error: unknown, depth = 0): WebFetchBlockedError | undefined => {
+export const findBlockedError = (error: unknown, depth = 0): WebFetchBlockedError | undefined => {
   if (error instanceof WebFetchBlockedError) return error;
   if (depth >= 8 || typeof error !== 'object' || error === null || !('cause' in error)) return undefined;
   return findBlockedError(error.cause, depth + 1);
 };
 
-const publicOnlyLookup = (resolver: WebFetchResolver): LookupFunction => {
+export const publicOnlyLookup = (resolver: WebFetchResolver): LookupFunction => {
   const lookup = (hostname: string, options: { all?: boolean }, callback: (...args: unknown[]) => void): void => {
     const host = unbracketed(hostname.replace(/\.$/, '').toLowerCase());
     if (claimsLoopback(host)) {

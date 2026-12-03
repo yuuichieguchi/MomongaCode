@@ -59,6 +59,8 @@ export const suggestAllowRule = async (
       return UNMATCHABLE_AGENT_CHARACTERS.test(subject.agent) ? undefined : `${subject.tool}(${subject.agent})`;
     case 'web':
       return suggestWebNetworkRule(subject);
+    case 'web_search':
+      return tool.name;
     case 'none':
       return tool.name;
   }

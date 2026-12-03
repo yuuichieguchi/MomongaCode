@@ -37,6 +37,8 @@ export const SETTING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'tools.bash.drainIdleMs': 'Stops reading a command\'s output once it has been silent this long after exit.',
   'tools.search.timeoutMs': 'Stops Grep and Glob searches after this long and returns partial results.',
   'tools.operations.timeoutMs': 'Stops a Git or forge operation after this long.',
+  'webSearch.provider': 'Selects the search provider for WebSearch (auto prefers configured providers and falls back to DuckDuckGo).',
+  'webSearch.searxngUrl': 'Base URL of a SearXNG instance used by WebSearch when provider is auto or searxng.',
   'memory.reflection.enabled': 'Drafts memory notes with a model call after a verified run in a trusted folder.',
   'memory.reflection.maxTokens': 'Sets the most tokens a reflection may write when it drafts notes.',
   'memory.forgetAfterDays': 'Archives an unused note after this many days if it cites no files or a cited file changed.',

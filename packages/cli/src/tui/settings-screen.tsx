@@ -121,6 +121,8 @@ export const SETTING_ROWS: Readonly<Record<string, SettingPresentation>> = {
   'tools.bash.drainIdleMs': { label: 'Time without output after a shell command ended before its output is read no further (ms)', section: 'Tools' },
   'tools.search.timeoutMs': { label: 'Time a file search may run (ms)', section: 'Tools' },
   'tools.operations.timeoutMs': { label: 'Time a Git or forge operation may run (ms)', section: 'Tools' },
+  'webSearch.provider': { label: 'Web search provider', section: 'Tools' },
+  'webSearch.searxngUrl': { label: 'SearXNG URL', section: 'Tools' },
   'memory.reflection.enabled': { label: 'Reflection', section: 'Memory' },
   'memory.reflection.maxTokens': { label: 'Reflection token limit', section: 'Memory' },
   'memory.forgetAfterDays': { label: 'Forget after (days)', section: 'Memory' },

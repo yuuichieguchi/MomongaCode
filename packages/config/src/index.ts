@@ -47,7 +47,7 @@ export type { AutoFitFailedBound, AutoFitKey, AutoFitKeyResult, AutoFitMeasureme
 export { credentialNamesOf, forgeCredentialNamesOf, isCredentialEnvName, stripCredentialEnv } from './credential-env.ts';
 export type { CredentialNaming, CredentialRules } from './credential-env.ts';
 export { loadSettings } from './load-settings.ts';
-export { MODEL_ROLES, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_THEMES } from './settings-schema.ts';
+export { DEFAULT_WEB_SEARCH_PROVIDER, MODEL_ROLES, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
 export { editSettings, honouredPartOf, readSettingsSnapshot } from './edit-settings.ts';
 export type { EditSettingsOptions, EditSettingsResult, SettingsShadow, SettingsLayer, SettingsLayerView, SettingsOperation, SettingsPath, SettingsPlace, SettingsSnapshot, SettingsSnapshotRequest } from './edit-settings.ts';
 export { writeTuiSetting } from './tui-settings.ts';
@@ -170,8 +170,11 @@ export type {
   VerificationSettings,
   OtlpSettings,
   PermissionsSettings,
+  ResolvedWebSearchSettings,
   SessionsSettings,
   Settings,
+  WebSearchProvider,
+  WebSearchSettings,
   PriceEntrySettings,
   CeilingsSettings,
   ForgeInstanceSettings,

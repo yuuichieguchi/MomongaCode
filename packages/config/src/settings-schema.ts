@@ -17,6 +17,9 @@ export const TUI_NOTIFY_MODES = ['auto', 'bell', 'off'] as const;
 export const TUI_SCREEN_MODES = ['fullscreen', 'scrollback'] as const;
 export const ISSUE_AUTHOR_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'] as const;
 
+export const WEB_SEARCH_PROVIDERS = ['auto', 'brave', 'tavily', 'searxng', 'duckduckgo'] as const;
+export const DEFAULT_WEB_SEARCH_PROVIDER = 'auto';
+
 export const TUI_SETTING_VALUES = { theme: TUI_THEMES, notify: TUI_NOTIFY_MODES, screen: TUI_SCREEN_MODES } as const;
 
 export const SANDBOX_DEFAULT_PLATFORMS = ['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[];
@@ -1033,6 +1036,14 @@ export const SETTINGS_SCHEMA = {
       type: 'object',
       properties: {
         inbound: withDefault({ enum: [...SESSION_INBOUND_POLICIES] }, DEFAULT_SESSION_INBOUND_POLICY),
+      },
+      additionalProperties: false,
+    },
+    webSearch: {
+      type: 'object',
+      properties: {
+        provider: withDefault({ enum: [...WEB_SEARCH_PROVIDERS] }, DEFAULT_WEB_SEARCH_PROVIDER),
+        searxngUrl: { type: 'string', minLength: 1 },
       },
       additionalProperties: false,
     },

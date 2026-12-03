@@ -41,6 +41,7 @@ export const footprintOf = (subject: PermissionSubject, cwd: string): Footprint 
     case 'governance':
     case 'agent':
     case 'web':
+    case 'web_search':
     case 'none':
       return EMPTY_FOOTPRINT;
   }

@@ -39,7 +39,8 @@ import type { PermissionRule, RuleEffect, RuleOrigin } from './rule.ts';
 import { escapePointerSegment } from './json-file.ts';
 import { assertSettings } from './settings.ts';
 import { DEFAULT_AUTO_UPDATES, DEFAULT_PLAINTEXT_TOKEN_FILES, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
-import type { HookGroups, McpServerApproval, ProjectApprovalsSettings, ProjectChecksSettings, RetentionSettings, AutoModeSettings, CredentialsSettings, McpSettings, RuntimeSettings, McpServerConfig, NetworkSettings, PriceEntrySettings, ResolvedSandboxUnixSockets, ResolvedTuiSettings, SandboxSetting, Settings, TelemetrySettings, CeilingsSettings, ForgeInstanceSettings, LimitsSettings, MandateProfileSettings, IssuesSettings, OperationsSettings } from './settings.ts';
+import type { HookGroups, McpServerApproval, ProjectApprovalsSettings, ProjectChecksSettings, RetentionSettings, AutoModeSettings, CredentialsSettings, McpSettings, RuntimeSettings, McpServerConfig, NetworkSettings, PriceEntrySettings, ResolvedSandboxUnixSockets, ResolvedTuiSettings, ResolvedWebSearchSettings, SandboxSetting, Settings, TelemetrySettings, CeilingsSettings, ForgeInstanceSettings, LimitsSettings, MandateProfileSettings, IssuesSettings, OperationsSettings } from './settings.ts';
+import { DEFAULT_WEB_SEARCH_PROVIDER } from './settings-schema.ts';
 import type { ResolvedModels } from './models.ts';
 
 
@@ -97,6 +98,7 @@ export type ResolvedSettings = {
   skillPolicies: Record<string, SkillPolicySpec>;
   tracePolicies: VigilTraceCondition[];
   sessions: ResolvedSessionsSettings;
+  webSearch: ResolvedWebSearchSettings;
 };
 
 export type PendingHookGroup = { event: keyof HooksSettings; group: HookGroups[number]; digest: string; source: string };
@@ -285,6 +287,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     skillPolicies: {},
     tracePolicies: [],
     sessions: defaultSessionsSettings(),
+    webSearch: { provider: DEFAULT_WEB_SEARCH_PROVIDER },
   };
   let unixSockets: { source: string; allow: string[] } | undefined;
   let declaredCommands: string[] | undefined;
@@ -338,6 +341,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
       skillPolicies,
       tracePolicies,
       sessions,
+      webSearch,
     } = layer.settings;
     merged.memory = mergeMemorySettings(merged.memory, memory);
     merged.verification = mergeVerificationSettings(merged.verification, verification);
@@ -419,6 +423,13 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     if (issues !== undefined) merged.issues = issues;
     if (forges !== undefined) merged.forges = forges;
     if (operations !== undefined) merged.operations = operations;
+    if (webSearch !== undefined) {
+      const searxngUrl = webSearch.searxngUrl ?? merged.webSearch.searxngUrl;
+      merged.webSearch = {
+        provider: webSearch.provider ?? merged.webSearch.provider,
+        ...(searxngUrl === undefined ? {} : { searxngUrl }),
+      };
+    }
   }
   if (unixSockets !== undefined) merged.sandboxUnixSockets = { allow: yield* enforceableUnixSockets(unixSockets, home, env, warnings) };
   merged.verification = withCompletionConditions(merged.verification, declaredCommands, acceptedCheckOf(merged, projectReal));

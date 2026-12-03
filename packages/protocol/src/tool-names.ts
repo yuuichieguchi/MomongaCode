@@ -24,9 +24,11 @@ export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion';
 
 export const WEB_FETCH_TOOL_NAME = 'WebFetch';
 
+export const WEB_SEARCH_TOOL_NAME = 'WebSearch';
+
 export const OPERATION_RULE_TOOLS = ['GitBranch', 'GitStage', 'GitCommit', 'GitFetch', 'GitUpdate', 'GitPush', 'PullRequestStatus', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestComment', 'IssueRead', 'IssueComment'] as const;
 
-export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, WEB_FETCH_TOOL_NAME] as const;
+export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME] as const;
 
 export const POWERSHELL_TOOL_NAME = 'PowerShell';
 

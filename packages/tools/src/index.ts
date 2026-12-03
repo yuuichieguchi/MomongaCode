@@ -91,8 +91,35 @@ export type {
 } from './types.ts';
 export { TOOL_VALIDATOR_FAILED_CODE, schemaIdentity, toolRefusalKey, validateToolInput } from './validate.ts';
 export type { ValidationResult } from './validate.ts';
-export { buildSandboxPolicy, createBuiltinTools, createWebFetchTool, WEB_FETCH_MAX_OUTPUT_CHARS, WEB_FETCH_MAX_RESPONSE_BYTES, WEB_FETCH_TIMEOUT_MS } from './builtins/index.ts';
-export type { BuiltinToolOffer, WebFetchFormat, WebFetchInput, WebFetchResolvedAddress, WebFetchResolver } from './builtins/index.ts';
+export {
+  buildSandboxPolicy,
+  createBuiltinTools,
+  createWebFetchTool,
+  createWebSearchTool,
+  parseDuckDuckGoHtml,
+  parseWebSearchInput,
+  resolveWebSearchProvider,
+  WEB_FETCH_MAX_OUTPUT_CHARS,
+  WEB_FETCH_MAX_RESPONSE_BYTES,
+  WEB_FETCH_TIMEOUT_MS,
+  WEB_SEARCH_MAX_OUTPUT_CHARS,
+  WEB_SEARCH_MAX_RESPONSE_BYTES,
+  WEB_SEARCH_TIMEOUT_MS,
+} from './builtins/index.ts';
+export type {
+  BuiltinToolOffer,
+  ConcreteWebSearchProvider,
+  WebFetchFormat,
+  WebFetchInput,
+  WebFetchResolvedAddress,
+  WebFetchResolver,
+  WebSearchCreateOptions,
+  WebSearchEndpoints,
+  WebSearchInput,
+  WebSearchOfferConfig,
+  WebSearchProviderName,
+  WebSearchResultItem,
+} from './builtins/index.ts';
 export { hostBashShell } from './builtins/shell.ts';
 export { bashEnvOf, runUserCommand, shellCommandSubject } from './builtins/bash.ts';
 export type { UserCommandHost, UserCommandOutcome } from './builtins/bash.ts';

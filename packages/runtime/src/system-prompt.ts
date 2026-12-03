@@ -39,6 +39,11 @@ const BUILTIN_TOOL_GUIDELINES: ReadonlyArray<{ readonly name: string; readonly f
     full: '- Use WebFetch to fetch public HTTP or HTTPS pages as Markdown, text, or HTML. When WebFetch reports a redirect to another host or scheme, call WebFetch again with the returned URL if needed.',
     compact: '- Use WebFetch for public HTTP/HTTPS pages; follow reported cross-host redirects with a new WebFetch call.',
   },
+  {
+    name: 'WebSearch',
+    full: '- Use WebSearch to search the web using the configured search provider and retrieve ranked results (titles, URLs, snippets) before fetching full pages with WebFetch.',
+    compact: '- Use WebSearch to search the web for relevant URLs before fetching them with WebFetch.',
+  },
 ];
 
 const isCompactPrompt = (context: SystemPromptContext): boolean =>

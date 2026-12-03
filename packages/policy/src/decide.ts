@@ -210,6 +210,8 @@ const modeDefault = async (input: DecideInput, subject: PermissionSubject): Prom
       return byMode('allow', `${subject.tool} has no permission-relevant effect`);
     case 'web':
       return { ...byMode('ask', `fetching ${subject.host} requires approval`), network: true };
+    case 'web_search':
+      return byMode('ask', `searching the web via ${subject.provider} requires approval`);
     case 'mcp':
       return byMode('ask', `MCP tool mcp__${subject.server}__${subject.tool} requires approval`);
     case 'memory':

@@ -9,7 +9,7 @@ import { MCP_EXPANSION_PATTERN, mcpServerNameProblem, mcpServerUrlProblem } from
 import { PLAN_PROFILES } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
-import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES } from './settings-schema.ts';
+import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
 import { DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_RETENTION_DAYS } from './setting-defaults.ts';
 import type { OutputSettings } from './output-settings.ts';
 
@@ -540,6 +540,12 @@ export type OperationsSettings = { protectedRefs?: string[]; approval?: Record<s
 
 export type SessionsSettings = { inbound?: SessionInboundPolicy };
 
+export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDERS)[number];
+
+export type WebSearchSettings = { provider?: WebSearchProvider; searxngUrl?: string };
+
+export type ResolvedWebSearchSettings = { provider: WebSearchProvider; searxngUrl?: string };
+
 export type Settings = {
   permissions?: PermissionsSettings;
   env?: Record<string, string>;
@@ -582,6 +588,7 @@ export type Settings = {
   skillPolicies?: Record<string, SkillPolicySpec>;
   tracePolicies?: VigilTraceCondition[];
   sessions?: SessionsSettings;
+  webSearch?: WebSearchSettings;
 };
 
 export type TuiTheme = (typeof TUI_THEMES)[number];
@@ -769,6 +776,9 @@ export const assertSettings = (value: unknown, source: string): Settings => {
   if (endpoint !== undefined) {
     const problem = transportUrlProblem(endpoint);
     if (problem !== undefined) throw new ConfigError(invalidSettingsMessage(source, '/telemetry/otlp/endpoint', transportUrlMessage('the address', endpoint, problem)));
+  }
+  if (settings.webSearch?.searxngUrl !== undefined && !isAbsoluteHttpUrl(settings.webSearch.searxngUrl)) {
+    throw new ConfigError(`${source}: invalid settings at /webSearch/searxngUrl: not an absolute http or https URL`);
   }
   return settings;
 };

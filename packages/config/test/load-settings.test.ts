@@ -52,6 +52,7 @@ describe('SETTINGS_SCHEMA', () => {
         'tui',
         'update',
         'verification',
+        'webSearch',
       ].sort(),
     );
   });

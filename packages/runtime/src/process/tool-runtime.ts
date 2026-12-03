@@ -243,11 +243,25 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     helperSelf: options.helperSelf,
   });
 
-  const builtinOfferOf = async (session: Session, env: ToolEnv, signal: AbortSignal): Promise<BuiltinToolOffer> => {
+  const builtinOfferOf = async (session: Session, env: ToolEnv, snapshot: UserSnapshot, signal: AbortSignal): Promise<BuiltinToolOffer> => {
     const held = await holdSandbox(sandboxes, env, signal);
     const { sandbox, powershell } = held;
     const shell = await held.shell().finally(() => held.done());
-    return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell, ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }) };
+    const userSettings = snapshot.settings;
+    const runtimeEnv = { ...session.env, ...userSettings.env };
+    return {
+      sandbox: sandbox.kind,
+      sandboxNetwork: await settings.sandboxNetwork(session, signal),
+      shell,
+      ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }),
+      webSearch: {
+        provider: userSettings.webSearch.provider,
+        ...(userSettings.webSearch.searxngUrl === undefined ? {} : { searxngUrl: userSettings.webSearch.searxngUrl }),
+        ...(runtimeEnv['BRAVE_SEARCH_API_KEY'] === undefined ? {} : { braveApiKey: runtimeEnv['BRAVE_SEARCH_API_KEY'] }),
+        ...(runtimeEnv['TAVILY_API_KEY'] === undefined ? {} : { tavilyApiKey: runtimeEnv['TAVILY_API_KEY'] }),
+        ...(runtimeEnv['SEARXNG_URL'] === undefined ? {} : { searxngUrlEnv: runtimeEnv['SEARXNG_URL'] }),
+      },
+    };
   };
 
   const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only, runStart }) => {
@@ -395,7 +409,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       }
 
       const registry = createToolRegistry();
-      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, signal))) registry.register(tool);
+      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal))) registry.register(tool);
       if (trust === 'trusted') for (const tool of operationTools.tools(snapshot)) registry.register(tool);
       for (const tool of additionalTools ?? []) registry.register(tool);
       for (const source of sources) registry.addSource(source);
@@ -411,9 +425,10 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
   };
 
   const recoveryToolSet: ToolRuntimePort['recoveryToolSet'] = async ({ signal, session, env, additionalTools }) => {
+    const snapshot = await settings.userSnapshot(signal);
     const registry = createToolRegistry();
-    for (const tool of createBuiltinTools(await builtinOfferOf(session, env, signal))) registry.register(tool);
-    for (const tool of operationTools.tools(await settings.userSnapshot(signal))) registry.register(tool);
+    for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal))) registry.register(tool);
+    for (const tool of operationTools.tools(snapshot)) registry.register(tool);
     for (const tool of additionalTools ?? []) registry.register(tool);
     return registry.snapshot({ signal });
   };

@@ -12,6 +12,7 @@ import { requireSpawnMarker, settleFinishedCommand } from '../marker-settle.ts';
 import { describeJobStatus } from './jobs.ts';
 import { openGrantedNetwork } from './network-egress.ts';
 import { SHELL_ADDED_ENV } from './shell.ts';
+import type { WebSearchOfferConfig } from './web-search.ts';
 
 export type ShellCommandInput = { command: string; timeout?: number; description?: string; run_in_background?: boolean; network?: NetworkRequest };
 
@@ -185,7 +186,13 @@ const extraConciseOf = (parameters: Readonly<Record<string, ShellCommandParamete
 
 export const shellCommandSubject = (command: string): { kind: 'command'; tool: string; command: string } => commandSubjectOf(COMMAND_TOOL_NAME, command);
 
-export type BuiltinToolOffer = { sandbox: Sandbox['kind']; sandboxNetwork: SandboxNetworkSetting; shell: Pick<CommandShell, 'description'>; powershell?: { sandbox: Sandbox['kind'] } };
+export type BuiltinToolOffer = {
+  sandbox: Sandbox['kind'];
+  sandboxNetwork: SandboxNetworkSetting;
+  shell: Pick<CommandShell, 'description'>;
+  powershell?: { sandbox: Sandbox['kind'] };
+  webSearch?: WebSearchOfferConfig;
+};
 
 export const keepsCommandsOffTheNetwork = (sandbox: Sandbox['kind']): boolean => SANDBOX_NETWORK_SCOPES[sandbox].includes('none');
 
