@@ -1,15 +1,19 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MINIMAL_CHILD_PATH, releaseTargetOf, shortTempBase } from '@momonga/foundation';
-import { stopSupervisorHolders } from '@momonga/testkit';
+import { promisify } from 'node:util';
+import { MINIMAL_CHILD_PATH, SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS, releaseTargetOf, shortTempBase } from '@momonga/foundation';
 import xterm from '@xterm/headless';
 import { createFakePrograms, fakeBrowserOf, removeFakePrograms } from '../../packages/testkit/src/fake-programs.ts';
 import { startFakeChatCompletions } from '../../packages/testkit/src/fake-chat-completions.ts';
 import type { FakeScriptedReply } from '../../packages/testkit/src/fake-chat-completions.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
-import type { DemoNavKey, DemoPlan, DemoSceneSpec } from './plan.ts';
+import type { CellPoint, CellRect, CellSpan, DemoRecording, RecordedScene, RecordedSegment, TerminalSnapshot } from './recording.ts';
+import { DEFAULT_CLICK_ZOOM, DEFAULT_FOCUS_ZOOM, DEFAULT_TYPE_ZOOM, keyChordOf, namesAnAccount } from './steps.ts';
+import type { DemoReply, DemoSceneSpec, DemoStep } from './steps.ts';
+
+export type { CellSpan, DemoRecording, RecordedScene, TerminalSnapshot } from './recording.ts';
 
 export const TERMINAL_COLS = 116;
 export const TERMINAL_ROWS = 34;
@@ -17,44 +21,76 @@ export const TERMINAL_BG_HEX = '#1f1e2d';
 export const TERMINAL_BG_OSC11 = 'rgb:1f1f/1e1e/2d2d';
 
 const STARTUP_BOUND_MS = 30_000;
-const SCENE_BOUND_MS = 25_000;
-const TYPE_CHAR_DELAY_MS = 32;
-const DWELL_AFTER_OUTPUT_MS = 1_200;
+const WAIT_STEP_BOUND_MS = 25_000;
+const WAIT_STEP_POLL_MS = 40;
+const STARTUP_POLL_MS = 60;
 const SNAPSHOT_INTERVAL_MS = 33;
 const RESPONDER_TAIL_LIMIT = 256;
+const CURSOR_TAIL_LIMIT = 32;
+const STAND_IN_CHECK_TIMEOUT_MS = 10_000;
+const TYPE_SETTLE_MS = 240;
+const KEY_GAP_MS = 120;
+const KEY_AFTER_DEFAULT_MS = 320;
+const CLICK_TRAVEL_MS = 620;
+const CLICK_TRAVEL_TICK_MS = 31;
+const CLICK_PRESS_MS = 90;
+const CLICK_AFTER_MS = 380;
+const WAIT_DEFAULT_MAX_MS = 700;
+const TRUST_TIMEOUT_MS = 30_000;
+const DAEMON_STOP_TIMEOUT_MS = 20_000;
+const PS_TIMEOUT_MS = 5_000;
+const KILL_BOUND_MS = 5_000;
+const KILL_POLL_MS = 100;
 
-export type CellSpan = {
-  readonly text: string;
-  readonly fg: string;
-  readonly bg: string;
-  readonly bold: boolean;
-  readonly dim: boolean;
-  readonly italic: boolean;
-  readonly underline: boolean;
-  readonly inverse: boolean;
+export type DemoStepReport = { readonly sceneId: string; readonly stepIndex: number; readonly step: DemoStep; readonly screen: readonly string[]; readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean } };
+export type DemoRecordHooks = { readonly afterStep?: (report: DemoStepReport) => void };
+
+const cellsOfCodePoint = (cp: number): number =>
+  (cp >= 0x3000 && cp <= 0x30ff) ||
+  (cp >= 0x3400 && cp <= 0x9fff) ||
+  (cp >= 0xac00 && cp <= 0xd7af) ||
+  (cp >= 0xf900 && cp <= 0xfaff) ||
+  (cp >= 0xff01 && cp <= 0xff60) ||
+  (cp >= 0xffe0 && cp <= 0xffe6) ||
+  (cp >= 0x1f300 && cp <= 0x1faff)
+    ? 2
+    : 1;
+
+export const cellWidthOf = (text: string): number => [...text].reduce((sum, ch) => sum + cellsOfCodePoint(ch.codePointAt(0) ?? 0), 0);
+
+export const createCursorVisibilityTracker = (): { feed: (chunk: string) => boolean } => {
+  let visible = true;
+  let tail = '';
+  return {
+    feed(chunk: string): boolean {
+      const text = `${tail}${chunk}`;
+      let consumed = 0;
+      for (const match of text.matchAll(/\u001b\[\?([\d;]*)([hl])/g)) {
+        if ((match[1] ?? '').split(';').includes('25')) visible = match[2] === 'h';
+        consumed = match.index + match[0].length;
+      }
+      const unfinished = /\u001b(?:\[(?:\?[\d;]*)?)?$/.exec(text.slice(consumed));
+      tail = unfinished !== null && unfinished[0].length <= CURSOR_TAIL_LIMIT ? unfinished[0] : '';
+      return visible;
+    },
+  };
 };
 
-export type TerminalSnapshot = {
-  readonly tMs: number;
-  readonly lines: readonly (readonly CellSpan[])[];
-  readonly cursor: { readonly x: number; readonly y: number };
-};
+const execFileAsync = promisify(execFile);
 
-export type RecordedScene = {
-  readonly spec: DemoSceneSpec;
-  readonly startedAtMs: number;
-  readonly commandTypedAtMs: number;
-  readonly outputSettledAtMs: number;
-  readonly followUpStartAtMs?: number;
-  readonly followUpSettledAtMs?: number;
-  readonly endedAtMs: number;
-  readonly snapshots: readonly TerminalSnapshot[];
-};
-
-export type DemoRecording = {
-  readonly cols: number;
-  readonly rows: number;
-  readonly scenes: readonly RecordedScene[];
+export const assertStandInsFirst = async (env: Readonly<Record<string, string>>, bin: string, browser: string): Promise<void> => {
+  const programs = [...URL_OPENER_PROGRAMS, ...SECRET_STORE_SEARCHED_PROGRAMS];
+  const { stdout } = await execFileAsync('/bin/sh', ['-c', 'printenv BROWSER; for p in "$@"; do command -v "$p" || echo "missing:$p"; done', 'sh', ...programs], {
+    env,
+    timeout: STAND_IN_CHECK_TIMEOUT_MS,
+  });
+  const found = stdout.split('\n');
+  if (found[0] !== browser) throw new Error(`BROWSER is ${JSON.stringify(found[0] ?? '')}, expected the stand-in ${browser}`);
+  programs.forEach((program, index) => {
+    const resolved = found[index + 1];
+    const expected = path.join(bin, program);
+    if (resolved !== expected) throw new Error(`${program} resolves to ${JSON.stringify(resolved ?? '')}, expected the stand-in ${expected}`);
+  });
 };
 
 export const createTerminalQueryResponder = (): { feed: (chunk: string) => string } => {
@@ -137,7 +173,7 @@ const cellColorCss = (isRgb: boolean, colorValue: number): string => {
   return color256ToCss(colorValue & 0xff);
 };
 
-const snapshotTerminal = (terminal: xterm.Terminal, tMs: number): TerminalSnapshot => {
+const snapshotTerminal = (terminal: xterm.Terminal, tMs: number, cursorVisible: boolean): TerminalSnapshot => {
   const buffer = terminal.buffer.active;
   const lines: CellSpan[][] = [];
   const reusableCell = buffer.getNullCell();
@@ -200,18 +236,122 @@ const snapshotTerminal = (terminal: xterm.Terminal, tMs: number): TerminalSnapsh
   return {
     tMs,
     lines,
-    cursor: { x: buffer.cursorX, y: buffer.cursorY },
+    cursor: { x: buffer.cursorX, y: buffer.cursorY, visible: cursorVisible },
   };
 };
 
-const plainScreenText = (terminal: xterm.Terminal): string => {
+const screenRows = (terminal: xterm.Terminal): string[] => {
   const buffer = terminal.buffer.active;
   const rows: string[] = [];
   for (let row = 0; row < TERMINAL_ROWS; row += 1) {
     const line = buffer.getLine(buffer.viewportY + row);
     rows.push(line === undefined ? '' : line.translateToString(true));
   }
-  return rows.join('\n');
+  return rows;
+};
+
+export const accountRowOf = (rows: readonly string[]): string | undefined => rows.find(namesAnAccount)?.trim();
+
+const plainScreenText =(terminal: xterm.Terminal): string => screenRows(terminal).join('\n');
+
+const locateOnScreen = (terminal: xterm.Terminal, label: string, occurrence = 1): CellRect => {
+  const buffer = terminal.buffer.active;
+  const reusableCell = buffer.getNullCell();
+  let seen = 0;
+  for (let row = 0; row < TERMINAL_ROWS; row += 1) {
+    const line = buffer.getLine(buffer.viewportY + row);
+    if (line === undefined) continue;
+    let text = '';
+    const startColOfUnit: number[] = [];
+    const endColOfUnit: number[] = [];
+    for (let col = 0; col < TERMINAL_COLS; col += 1) {
+      const cell = line.getCell(col, reusableCell);
+      if (cell === undefined) continue;
+      const width = cell.getWidth();
+      if (width === 0) continue;
+      const chars = cell.getChars() || ' ';
+      text += chars;
+      for (let unit = 0; unit < chars.length; unit += 1) {
+        startColOfUnit.push(col);
+        endColOfUnit.push(col + width);
+      }
+    }
+    for (let index = text.indexOf(label); index !== -1; index = text.indexOf(label, index + 1)) {
+      seen += 1;
+      if (seen !== occurrence) continue;
+      const col = startColOfUnit[index];
+      const end = endColOfUnit[index + label.length - 1];
+      if (col === undefined || end === undefined) throw new Error(`cell map of row ${row} does not cover ${JSON.stringify(label)}`);
+      return { col, row, cols: end - col, rows: 1 };
+    }
+  }
+  throw new Error(`text ${JSON.stringify(label)} (occurrence ${occurrence}) is not on the screen; found ${seen}\n${plainScreenText(terminal)}`);
+};
+
+const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+const typingDelayMs = (index: number): number => 26 + ((index * 37 + 11) % 5) * 5;
+
+const sgrMouse = (button: number, point: CellPoint, final: 'M' | 'm'): string => `\u001b[<${button};${point.col + 1};${point.row + 1}${final}`;
+
+export const clickCellOf = (target: CellRect): CellPoint => ({ col: target.col + Math.floor((target.cols - 1) / 2), row: target.row });
+
+type ProductProcess = { readonly pid: number; readonly command: string };
+
+const productProcessesOf = (psOutput: string, homeDir: string): ProductProcess[] => {
+  const argument = `--home=${homeDir}`;
+  return psOutput.split('\n').flatMap((line) => {
+    const parsed = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (parsed?.[1] === undefined || parsed[2] === undefined) return [];
+    const command = parsed[2];
+    const hasArgument = command.split(argument).slice(1).some((after) => after === '' || after.startsWith(' '));
+    return hasArgument ? [{ pid: Number(parsed[1]), command }] : [];
+  });
+};
+
+export const productPidsOf = (psOutput: string, homeDir: string): number[] => productProcessesOf(psOutput, homeDir).map(({ pid }) => pid);
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const listProductProcesses = async (homeDir: string): Promise<ProductProcess[]> => {
+  const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,command='], { timeout: PS_TIMEOUT_MS });
+  return productProcessesOf(stdout, homeDir);
+};
+
+const stopProduct = async (cliBundle: string, env: Readonly<Record<string, string>>, projectDir: string, homeDir: string): Promise<string[]> => {
+  const problems: string[] = [];
+  try {
+    await execFileAsync(process.execPath, [cliBundle, 'daemon', 'stop'], { env, cwd: projectDir, timeout: DAEMON_STOP_TIMEOUT_MS });
+  } catch (error) {
+    problems.push(`daemon stop failed: ${messageOf(error)}`);
+  }
+  let remaining: ProductProcess[];
+  try {
+    remaining = await listProductProcesses(homeDir);
+  } catch (error) {
+    problems.push(`ps failed: ${messageOf(error)}`);
+    return problems;
+  }
+  for (const { pid, command } of remaining) {
+    problems.push(`still running after daemon stop: ${pid} ${command}`);
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) problems.push(`SIGKILL ${pid} failed: ${messageOf(error)}`);
+    }
+  }
+  const deadline = Date.now() + KILL_BOUND_MS;
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await sleep(KILL_POLL_MS);
+    try {
+      remaining = await listProductProcesses(homeDir);
+    } catch (error) {
+      problems.push(`ps failed: ${messageOf(error)}`);
+      return problems;
+    }
+  }
+  for (const { pid, command } of remaining) problems.push(`still running ${KILL_BOUND_MS} ms after SIGKILL: ${pid} ${command}`);
+  return problems;
 };
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -222,6 +362,23 @@ const demoStreamedReply = (text: string): FakeScriptedReply => {
     kind: 'stream',
     chunks: [...words.map((word) => ({ delta: { role: 'assistant', content: word } })), { delta: {}, finishReason: 'stop' }],
   };
+};
+
+const scriptOfReplies = (replies: readonly DemoReply[]): FakeScriptedReply[] => {
+  let toolCalls = 0;
+  return replies.map((reply) => {
+    if ('text' in reply) return demoStreamedReply(reply.text);
+    toolCalls += 1;
+    return {
+      kind: 'stream',
+      chunks: [
+        {
+          delta: { role: 'assistant', tool_calls: [{ index: 0, id: `call_${toolCalls}`, type: 'function', function: { name: reply.tool, arguments: JSON.stringify(reply.args) } }] },
+          finishReason: 'tool_calls',
+        },
+      ],
+    };
+  });
 };
 
 const resolveRipgrep = (repoRoot: string): string | undefined => {
@@ -240,6 +397,22 @@ const resolveRipgrep = (repoRoot: string): string | undefined => {
   }
   return undefined;
 };
+
+const DEMO_APP_TEST = [
+  "import assert from 'node:assert/strict';",
+  "import test from 'node:test';",
+  '',
+  'const trim = (input) => input.trim();',
+  '',
+  "test('verifiedHandler trims surrounding spaces', () => {",
+  "  assert.equal(trim('  momonga  '), 'momonga');",
+  '});',
+  '',
+  "test('verifiedHandler keeps inner spaces', () => {",
+  "  assert.equal(trim(' flying squirrel '), 'flying squirrel');",
+  '});',
+  '',
+].join('\n');
 
 const writeDemoProject = (projectDir: string): void => {
   fs.mkdirSync(path.join(projectDir, '.claude'), { recursive: true });
@@ -263,104 +436,119 @@ const writeDemoProject = (projectDir: string): void => {
     ['export const verifiedHandler = (input: string): string => {', '  return input.trim();', '};', ''].join('\n'),
     'utf8',
   );
+  fs.writeFileSync(path.join(projectDir, 'src', 'app.test.mjs'), DEMO_APP_TEST, 'utf8');
 };
 
-export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promise<DemoRecording> => {
+const firstClickOrigin = (to: CellPoint): CellPoint => {
+  const below = { col: Math.min(TERMINAL_COLS - 2, to.col + 18), row: Math.min(TERMINAL_ROWS - 2, to.row + 6) };
+  return below.col === to.col && below.row === to.row ? { col: Math.max(0, to.col - 18), row: Math.max(0, to.row - 6) } : below;
+};
+
+export const recordDemoSession = async (
+  repoRoot: string,
+  plan: { readonly scenes: readonly DemoSceneSpec[]; readonly replies: readonly DemoReply[] },
+  hooks: DemoRecordHooks = {},
+): Promise<DemoRecording> => {
   const cliBundle = path.join(repoRoot, 'packages', 'cli', 'dist', 'main.js');
   const ptyHost = path.join(repoRoot, 'e2e', 'support', 'pty-host.py');
   const pythonBin = fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
 
   const tempBase = fs.realpathSync(shortTempBase(process.platform, os.tmpdir()));
   const root = fs.realpathSync(fs.mkdtempSync(path.join(tempBase, 'mmd-')));
-  fs.chmodSync(root, 0o700);
   const homeDir = root;
   const projectDir = path.join(root, 'demo-app');
   const momongaDir = path.join(homeDir, '.momonga');
   const upstreamSocket = path.join(root, 'u.sock');
-  fs.mkdirSync(momongaDir, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(projectDir, { recursive: true, mode: 0o700 });
-  writeDemoProject(projectDir);
 
-  const fakePrograms = createFakePrograms();
-  const fakeUpstream = await startFakeChatCompletions({
-    scenario: 'tools-ok',
-    socketPath: upstreamSocket,
-    modelId: 'momonga-demo-model',
-    contextWindow: 32_768,
-    latencyMs: 35,
-    script: [
-      demoStreamedReply('src/app.ts exports verifiedHandler, trimming input cleanly inside the sandbox boundary.'),
-      demoStreamedReply('Ready.'),
-    ],
-  });
-
-  const ripgrepPath = resolveRipgrep(repoRoot);
-  if (ripgrepPath !== undefined) {
-    const rgLink = path.join(fakePrograms.bin, 'rg');
-    if (!fs.existsSync(rgLink)) fs.symlinkSync(ripgrepPath, rgLink);
-  }
-  const settings = {
-    models: {
-      start: 'demo/momonga-demo-model',
-      effort: 'medium',
-      connections: [
-        {
-          adapter: 'chat-completions',
-          provider: 'demo',
-          socketPath: upstreamSocket,
-          models: [
-            {
-              id: 'momonga-demo-model',
-              capabilities: {
-                contextWindow: 32_768,
-                maxOutputTokens: 2_048,
-                reasoning: { control: 'reasoning_effort', lowest: 'low' },
-              },
-            },
-          ],
-        },
-      ],
-    },
-    sandbox: process.platform === 'darwin' ? 'seatbelt' : 'none',
-  };
-  fs.writeFileSync(path.join(momongaDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-
-  const env: Record<string, string> = {
-    PATH: `${fakePrograms.bin}${path.delimiter}${process.env['PATH'] ?? MINIMAL_CHILD_PATH}`,
-    BROWSER: fakeBrowserOf(fakePrograms.bin),
-    HOME: homeDir,
-    TMPDIR: root,
-    LANG: 'en_US.UTF-8',
-    COLORTERM: 'truecolor',
-    TERM: 'xterm-256color',
-    TERM_PROGRAM: 'ghostty',
-  };
-
+  let fakePrograms: ReturnType<typeof createFakePrograms> | undefined;
+  let fakeUpstream: Awaited<ReturnType<typeof startFakeChatCompletions>> | undefined;
+  let createdTerminal: xterm.Terminal | undefined;
   let ptyChild: ReturnType<typeof spawn> | undefined;
+  let productStarted: { readonly env: Readonly<Record<string, string>> } | undefined;
+  let outcome: { readonly ok: true; readonly recording: DemoRecording } | { readonly ok: false; readonly error: unknown };
   let sampleTimer: ReturnType<typeof setInterval> | undefined;
-  const terminal = new xterm.Terminal({
-    cols: TERMINAL_COLS,
-    rows: TERMINAL_ROWS,
-    allowProposedApi: true,
-    scrollback: 500,
-    convertEol: true,
-  });
 
   try {
-    // Pre-trust throwaway project so TUI opens directly on the startup banner
-    await new Promise<void>((resolve, reject) => {
-      const trust = spawn(process.execPath, [cliBundle, 'trust', projectDir, '--set', 'trusted'], {
-        cwd: projectDir,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let errText = '';
-      trust.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-        errText += chunk;
-      });
-      trust.once('error', reject);
-      trust.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`trust exited ${code}: ${errText}`))));
+    fs.chmodSync(root, 0o700);
+    fs.mkdirSync(momongaDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(projectDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(homeDir, '.profile'), "PS1='demo-app $ '\n", 'utf8');
+    writeDemoProject(projectDir);
+
+    fakePrograms = createFakePrograms();
+    const { bin } = fakePrograms;
+    fakeUpstream = await startFakeChatCompletions({
+      scenario: 'tools-ok',
+      socketPath: upstreamSocket,
+      modelId: 'momonga-demo-model',
+      contextWindow: 32_768,
+      latencyMs: 35,
+      script: scriptOfReplies(plan.replies),
     });
+
+    const ripgrepPath = resolveRipgrep(repoRoot);
+    if (ripgrepPath !== undefined) {
+      const rgLink = path.join(bin, 'rg');
+      if (!fs.existsSync(rgLink)) fs.symlinkSync(ripgrepPath, rgLink);
+    }
+    const nodeLink = path.join(bin, 'node');
+    if (!fs.existsSync(nodeLink)) fs.symlinkSync(process.execPath, nodeLink);
+    const settings = {
+      models: {
+        start: 'demo/momonga-demo-model',
+        effort: 'medium',
+        connections: [
+          {
+            adapter: 'chat-completions',
+            provider: 'demo',
+            socketPath: upstreamSocket,
+            models: [
+              {
+                id: 'momonga-demo-model',
+                capabilities: {
+                  contextWindow: 32_768,
+                  maxOutputTokens: 2_048,
+                  reasoning: { control: 'reasoning_effort', lowest: 'low' },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      sandbox: process.platform === 'darwin' ? 'seatbelt' : 'none',
+    };
+    fs.writeFileSync(path.join(momongaDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+
+    const browserStandIn = fakeBrowserOf(bin);
+    const env: Record<string, string> = {
+      PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? MINIMAL_CHILD_PATH}`,
+      BROWSER: browserStandIn,
+      HOME: homeDir,
+      TMPDIR: root,
+      SHELL: '/bin/sh',
+      LANG: 'en_US.UTF-8',
+      COLORTERM: 'truecolor',
+      TERM: 'xterm-256color',
+      TERM_PROGRAM: 'ghostty',
+    };
+
+    const terminal = new xterm.Terminal({
+      cols: TERMINAL_COLS,
+      rows: TERMINAL_ROWS,
+      allowProposedApi: true,
+      scrollback: 500,
+      convertEol: true,
+    });
+    createdTerminal = terminal;
+
+    await assertStandInsFirst(env, bin, browserStandIn);
+
+    productStarted = { env };
+    try {
+      await execFileAsync(process.execPath, [cliBundle, 'trust', projectDir, '--set', 'trusted'], { cwd: projectDir, env, timeout: TRUST_TIMEOUT_MS });
+    } catch (error) {
+      throw new Error(`trust exited: ${messageOf(error)}`, { cause: error });
+    }
 
     ptyChild = spawn(pythonBin, [ptyHost, String(TERMINAL_COLS), String(TERMINAL_ROWS), process.execPath, cliBundle], {
       cwd: projectDir,
@@ -369,16 +557,32 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
     });
 
     let activeSnapshots: TerminalSnapshot[] | undefined;
+    let lastSnapshotKey: string | undefined;
     let sceneOriginMs = Date.now();
+    let cursorVisible = true;
     let renderChain = Promise.resolve();
     let ptyStderr = '';
     const responder = createTerminalQueryResponder();
+    const cursorTracker = createCursorVisibilityTracker();
+
+    const sceneMs = (): number => Date.now() - sceneOriginMs;
+
+    const record = (tMs: number = sceneMs()): void => {
+      if (activeSnapshots === undefined) return;
+      const snapshot = snapshotTerminal(terminal, tMs, cursorVisible);
+      const key = JSON.stringify({ lines: snapshot.lines, cursor: snapshot.cursor });
+      if (key === lastSnapshotKey) return;
+      lastSnapshotKey = key;
+      activeSnapshots.push(snapshot);
+    };
 
     const captureNow = async (): Promise<void> => {
       await renderChain;
-      if (activeSnapshots !== undefined) {
-        activeSnapshots.push(snapshotTerminal(terminal, Date.now() - sceneOriginMs));
-      }
+      record();
+    };
+
+    const send = (bytes: string): void => {
+      ptyChild?.stdin?.write(bytes);
     };
 
     terminal.onData((answer) => {
@@ -390,13 +594,13 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       if (reply !== '' && ptyChild?.stdin?.writable) {
         ptyChild.stdin.write(reply);
       }
+      const visibleAfterChunk = cursorTracker.feed(chunk);
       renderChain = renderChain.then(
         () =>
           new Promise<void>((resolve) => {
             terminal.write(chunk, () => {
-              if (activeSnapshots !== undefined) {
-                activeSnapshots.push(snapshotTerminal(terminal, Date.now() - sceneOriginMs));
-              }
+              cursorVisible = visibleAfterChunk;
+              record();
               resolve();
             });
           }),
@@ -411,7 +615,7 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       ptyChild?.once('close', (code) => resolve(code));
     });
 
-    const waitForScreen = async (predicate: (text: string) => boolean, boundMs: number, description: string): Promise<void> => {
+    const waitForScreen = async (predicate: (text: string) => boolean, boundMs: number, pollMs: number, description: string): Promise<void> => {
       const deadline = Date.now() + boundMs;
       while (Date.now() < deadline) {
         if (ptyChild?.exitCode !== null && ptyChild?.exitCode !== undefined) {
@@ -421,147 +625,173 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
         await renderChain;
         const text = plainScreenText(terminal);
         if (predicate(text)) return;
-        await sleep(60);
+        await sleep(pollMs);
       }
       await renderChain;
       throw new Error(`timed out waiting for ${description}\n${plainScreenText(terminal)}`);
     };
 
-    const typeCommand = async (command: string): Promise<void> => {
-      for (const ch of command) {
-        ptyChild?.stdin?.write(ch);
-        await sleep(TYPE_CHAR_DELAY_MS);
-      }
-      await captureNow();
-    };
-
     await waitForScreen(
       (text) => text.includes('◇ manual') && text.includes('MomongaCode') && text.includes('What shall we build in demo-app?'),
       STARTUP_BOUND_MS,
+      STARTUP_POLL_MS,
       'MomongaCode desktop startup banner',
     );
     await sleep(400);
     await renderChain;
     if (plainScreenText(terminal).includes('/login connects it')) {
-      ptyChild.stdin?.write('\u001b');
-      await waitForScreen((text) => !text.includes('/login connects it'), 4_000, 'dismiss ChatGPT invite line').catch(() => undefined);
+      send('\u001b');
+      await waitForScreen((text) => !text.includes('/login connects it'), 4_000, STARTUP_POLL_MS, 'dismiss ChatGPT invite line').catch(() => undefined);
       await sleep(250);
     }
 
-    const sendNavKey = async (nav: DemoNavKey): Promise<void> => {
-      if (nav === 'ctrlX_s') {
-        ptyChild?.stdin?.write('\u0018');
-        await sleep(120);
-        ptyChild?.stdin?.write('s');
-        return;
+    let lastClickCell: CellPoint | undefined;
+
+    const runHold = async (step: Extract<DemoStep, { do: 'hold' }>, startMs: number): Promise<RecordedSegment> => {
+      await sleep(step.ms);
+      return { kind: 'hold', startMs, endMs: sceneMs() };
+    };
+
+    const startCellOfTyping = (at: string | undefined): CellPoint => {
+      if (at !== undefined) {
+        const located = locateOnScreen(terminal, at);
+        return { col: located.col, row: located.row };
       }
-      const navBytes: Record<Exclude<DemoNavKey, 'ctrlX_s'>, string> = {
-        up: '\u001b[A',
-        down: '\u001b[B',
-        right: '\u001b[C',
-        left: '\u001b[D',
-        enter: '\r',
-        escape: '\u001b',
+      if (!cursorVisible) throw new Error("the terminal's cursor is hidden; a type step here needs at, the text on screen where the typing appears");
+      return { col: terminal.buffer.active.cursorX, row: terminal.buffer.active.cursorY };
+    };
+
+    const runType = async (step: Extract<DemoStep, { do: 'type' }>, startMs: number): Promise<RecordedSegment> => {
+      await renderChain;
+      const start = startCellOfTyping(step.at);
+      const rowBeforeTyping = accountRowOf(screenRows(terminal));
+      if (rowBeforeTyping !== undefined) throw new Error(`not typing: the screen shows ${JSON.stringify(rowBeforeTyping)}, which names an account or a sign-in`);
+      for (const [index, character] of [...step.text].entries()) {
+        send(character);
+        await sleep(typingDelayMs(index));
+      }
+      await sleep(TYPE_SETTLE_MS);
+      await captureNow();
+      const endMs = sceneMs();
+      if (step.submit !== false) {
+        await renderChain;
+        const row = accountRowOf(screenRows(terminal));
+        if (row !== undefined) throw new Error(`not pressing enter: the screen shows ${JSON.stringify(row)}, which names an account or a sign-in`);
+        send('\r');
+      }
+      return {
+        kind: 'type',
+        startMs,
+        endMs,
+        focus: { col: start.col, row: start.row, cols: Math.min(cellWidthOf(step.text), TERMINAL_COLS - start.col), rows: 1 },
+        zoom: step.zoom ?? DEFAULT_TYPE_ZOOM,
       };
-      ptyChild?.stdin?.write(navBytes[nav]);
+    };
+
+    const runKey = async (step: Extract<DemoStep, { do: 'key' }>, startMs: number): Promise<RecordedSegment> => {
+      const chord = keyChordOf(step.key);
+      for (const [index, part] of chord.entries()) {
+        if (index > 0) await sleep(KEY_GAP_MS);
+        send(part);
+      }
+      await sleep(step.afterMs ?? KEY_AFTER_DEFAULT_MS);
+      await captureNow();
+      return { kind: 'key', startMs, endMs: sceneMs() };
+    };
+
+    const runClick = async (step: Extract<DemoStep, { do: 'click' }>, startMs: number): Promise<RecordedSegment> => {
+      await renderChain;
+      const target = locateOnScreen(terminal, step.on, step.occurrence);
+      const rowText = screenRows(terminal)[target.row] ?? '';
+      if (namesAnAccount(rowText)) throw new Error(`the row ${JSON.stringify(rowText.trim())} names an account or a sign-in; not clicking`);
+      const to = clickCellOf(target);
+      const from = lastClickCell ?? firstClickOrigin(to);
+      let sentCell = from;
+      for (let elapsed = CLICK_TRAVEL_TICK_MS; elapsed <= CLICK_TRAVEL_MS; elapsed += CLICK_TRAVEL_TICK_MS) {
+        await sleep(CLICK_TRAVEL_TICK_MS);
+        const eased = easeInOutCubic(elapsed / CLICK_TRAVEL_MS);
+        const cell = { col: Math.round(from.col + (to.col - from.col) * eased), row: Math.round(from.row + (to.row - from.row) * eased) };
+        if (cell.col !== sentCell.col || cell.row !== sentCell.row) {
+          send(sgrMouse(35, cell, 'M'));
+          sentCell = cell;
+        }
+      }
+      send(sgrMouse(35, to, 'M'));
+      const pressMs = sceneMs();
+      send(sgrMouse(0, to, 'M'));
+      await sleep(CLICK_PRESS_MS);
+      send(sgrMouse(0, to, 'm'));
+      await sleep(CLICK_AFTER_MS);
+      await captureNow();
+      lastClickCell = to;
+      return { kind: 'click', startMs, pressMs, endMs: sceneMs(), from, to, zoom: step.zoom ?? DEFAULT_CLICK_ZOOM };
+    };
+
+    const runWait = async (step: Extract<DemoStep, { do: 'wait' }>, startMs: number, sceneId: string): Promise<RecordedSegment> => {
+      const { for: appears, gone } = step;
+      const predicate = appears !== undefined ? (text: string): boolean => text.includes(appears) : (text: string): boolean => gone !== undefined && !text.includes(gone);
+      await waitForScreen(predicate, WAIT_STEP_BOUND_MS, WAIT_STEP_POLL_MS, `${JSON.stringify(step)} in scene "${sceneId}"`);
+      return { kind: 'wait', startMs, endMs: sceneMs(), maxMs: step.maxMs ?? WAIT_DEFAULT_MAX_MS };
+    };
+
+    const runFocus = async (step: Extract<DemoStep, { do: 'focus' }>, startMs: number): Promise<RecordedSegment> => {
+      await renderChain;
+      const focus = locateOnScreen(terminal, step.on);
+      await sleep(step.ms);
+      return { kind: 'focus', startMs, endMs: sceneMs(), focus, zoom: step.zoom ?? DEFAULT_FOCUS_ZOOM };
+    };
+
+    const runStep = (step: DemoStep, startMs: number, sceneId: string): Promise<RecordedSegment> => {
+      switch (step.do) {
+        case 'hold':
+          return runHold(step, startMs);
+        case 'type':
+          return runType(step, startMs);
+        case 'key':
+          return runKey(step, startMs);
+        case 'click':
+          return runClick(step, startMs);
+        case 'wait':
+          return runWait(step, startMs, sceneId);
+        case 'focus':
+          return runFocus(step, startMs);
+      }
     };
 
     const recordedScenes: RecordedScene[] = [];
 
     for (const spec of plan.scenes) {
+      await renderChain;
       sceneOriginMs = Date.now();
       activeSnapshots = [];
-      await captureNow();
-      sampleTimer = setInterval(() => {
-        if (activeSnapshots !== undefined) {
-          activeSnapshots.push(snapshotTerminal(terminal, Date.now() - sceneOriginMs));
-        }
-      }, SNAPSHOT_INTERVAL_MS);
+      lastSnapshotKey = undefined;
+      record(0);
+      const snapshots = activeSnapshots;
+      sampleTimer = setInterval(() => record(), SNAPSHOT_INTERVAL_MS);
 
       try {
-        if (spec.preHoldMs !== undefined && spec.preHoldMs > 0) {
-          await sleep(spec.preHoldMs);
-          await captureNow();
-        }
-
-        let commandTypedAtMs: number;
-        if (spec.keySequence !== undefined && spec.keySequence.length > 0) {
-          for (const nav of spec.keySequence) {
-            await sendNavKey(nav);
-            await sleep(350);
-            await captureNow();
+        const segments: RecordedSegment[] = [];
+        let previousEndMs = 0;
+        for (const [stepIndex, step] of spec.steps.entries()) {
+          let segment: RecordedSegment;
+          try {
+            segment = await runStep(step, previousEndMs, spec.id);
+          } catch (error) {
+            throw new Error(`scene "${spec.id}" step ${stepIndex + 1} ${JSON.stringify(step)}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
           }
-          commandTypedAtMs = Date.now() - sceneOriginMs;
-        } else {
-          await typeCommand(spec.command ?? '');
-          commandTypedAtMs = Date.now() - sceneOriginMs;
-          ptyChild.stdin?.write('\r');
+          segments.push(segment);
+          previousEndMs = segment.endMs;
+          await renderChain;
+          hooks.afterStep?.({
+            sceneId: spec.id,
+            stepIndex,
+            step,
+            screen: screenRows(terminal),
+            cursor: { x: terminal.buffer.active.cursorX, y: terminal.buffer.active.cursorY, visible: cursorVisible },
+          });
         }
 
-        await waitForScreen((text) => text.includes(spec.waitFor), SCENE_BOUND_MS, `scene ${spec.id} output (${spec.waitFor})`);
-        let outputSettledAtMs = Date.now() - sceneOriginMs;
-        await sleep(DWELL_AFTER_OUTPUT_MS);
-        await captureNow();
-
-        if (spec.pressKeysAfter !== undefined) {
-          for (const nav of spec.pressKeysAfter) {
-            await sendNavKey(nav);
-            await sleep(280);
-            await captureNow();
-          }
-          await sleep(600);
-          await captureNow();
-        }
-
-        if (spec.closeKey === 'escape') {
-          ptyChild.stdin?.write('\u001b');
-          await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.waitFor), 8_000, `close ${spec.id}`);
-          await sleep(250);
-          await captureNow();
-        }
-
-        let followUpStartAtMs: number | undefined;
-        let followUpSettledAtMs: number | undefined;
-        if (spec.followUp !== undefined) {
-          followUpStartAtMs = Date.now() - sceneOriginMs;
-          await typeCommand(spec.followUp.command);
-          ptyChild.stdin?.write('\r');
-          await waitForScreen((text) => text.includes(spec.followUp!.waitFor), SCENE_BOUND_MS, `scene ${spec.id} followUp (${spec.followUp.waitFor})`);
-          followUpSettledAtMs = Date.now() - sceneOriginMs;
-          outputSettledAtMs = followUpSettledAtMs;
-          if (spec.followUp.pressKeysAfter !== undefined && spec.followUp.pressKeysAfter.length > 0) {
-            await sleep(700);
-            await captureNow();
-            for (const nav of spec.followUp.pressKeysAfter) {
-              await sendNavKey(nav);
-              await sleep(550);
-              await captureNow();
-            }
-            await sleep(700);
-            await captureNow();
-          } else {
-            await sleep(DWELL_AFTER_OUTPUT_MS);
-            await captureNow();
-          }
-          if (spec.followUp.closeKey === 'escape') {
-            ptyChild.stdin?.write('\u001b');
-            await waitForScreen((text) => text.includes('◇ manual') && !text.includes(spec.followUp!.waitFor), 8_000, `close ${spec.followUp.waitFor}`);
-            await sleep(250);
-            await captureNow();
-          }
-        }
-
-        const endedAtMs = Date.now() - sceneOriginMs;
-        recordedScenes.push({
-          spec,
-          startedAtMs: 0,
-          commandTypedAtMs,
-          outputSettledAtMs,
-          ...(followUpStartAtMs === undefined ? {} : { followUpStartAtMs }),
-          ...(followUpSettledAtMs === undefined ? {} : { followUpSettledAtMs }),
-          endedAtMs,
-          snapshots: activeSnapshots,
-        });
+        recordedScenes.push({ spec, endedAtMs: previousEndMs, segments, snapshots });
       } finally {
         if (sampleTimer !== undefined) {
           clearInterval(sampleTimer);
@@ -571,33 +801,49 @@ export const recordDemoSession = async (repoRoot: string, plan: DemoPlan): Promi
       }
     }
 
-    // Clean exit
-    ptyChild.stdin?.write('\u0004');
-    await waitForScreen((text) => text.includes('Press ctrl+d again to exit'), 8_000, 'ctrl+d exit hint').catch(() => undefined);
-    ptyChild.stdin?.write('\u0004');
+    send('\u0004');
+    await waitForScreen((text) => text.includes('Press ctrl+d again to exit'), 8_000, STARTUP_POLL_MS, 'ctrl+d exit hint').catch(() => undefined);
+    send('\u0004');
     await Promise.race([ptyClosed, sleep(5_000)]);
 
-    return {
-      cols: TERMINAL_COLS,
-      rows: TERMINAL_ROWS,
-      scenes: recordedScenes,
-    };
-  } finally {
-    if (sampleTimer !== undefined) {
-      clearInterval(sampleTimer);
-      sampleTimer = undefined;
+    outcome = { ok: true, recording: { cols: TERMINAL_COLS, rows: TERMINAL_ROWS, scenes: recordedScenes } };
+  } catch (error) {
+    outcome = { ok: false, error };
+  }
+
+  if (sampleTimer !== undefined) {
+    clearInterval(sampleTimer);
+    sampleTimer = undefined;
+  }
+  if (ptyChild !== undefined && ptyChild.exitCode === null && ptyChild.signalCode === null) {
+    ptyChild.kill('SIGKILL');
+  }
+  createdTerminal?.dispose();
+  const problems = productStarted !== undefined ? await stopProduct(cliBundle, productStarted.env, projectDir, homeDir) : [];
+  if (fakeUpstream !== undefined) {
+    try {
+      await fakeUpstream.close();
+    } catch (error) {
+      problems.push(`fake model server close failed: ${messageOf(error)}`);
     }
-    if (ptyChild !== undefined && ptyChild.exitCode === null && ptyChild.signalCode === null) {
-      ptyChild.kill('SIGKILL');
-    }
-    terminal.dispose();
-    await fakeUpstream.close().catch(() => undefined);
-    await stopSupervisorHolders(homeDir).catch(() => undefined);
+  }
+  if (fakePrograms !== undefined) {
     try {
       removeFakePrograms(fakePrograms.root, fakePrograms.token);
-    } catch {
-      // best-effort cleanup
+    } catch (error) {
+      problems.push(`removing the fake programs failed: ${messageOf(error)}`);
     }
-    fs.rmSync(root, { recursive: true, force: true });
   }
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch (error) {
+    problems.push(`removing the temporary home failed: ${messageOf(error)}`);
+  }
+
+  if (!outcome.ok) {
+    if (problems.length === 0) throw outcome.error;
+    throw new Error(`${messageOf(outcome.error)}\ncleanup: ${problems.join('; ')}`, { cause: outcome.error });
+  }
+  if (problems.length > 0) throw new Error(`demo recording left the product running: ${problems.join('; ')}`);
+  return outcome.recording;
 };

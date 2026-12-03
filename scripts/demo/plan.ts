@@ -1,29 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertScenes } from './steps.ts';
+import type { DemoReply, DemoSceneSpec, DemoStep } from './steps.ts';
+
+export type { DemoReply, DemoSceneSpec } from './steps.ts';
 
 export type DemoLang = 'en' | 'ja';
-
-export type DemoNavKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'ctrlX_s';
-
-export type DemoSceneSpec = {
-  readonly id: string;
-  readonly badge: string;
-  readonly title: string;
-  readonly caption: string;
-  readonly preHoldMs?: number;
-  readonly command?: string;
-  readonly keySequence?: readonly DemoNavKey[];
-  readonly waitFor: string;
-  readonly pressKeysAfter?: readonly DemoNavKey[];
-  readonly closeKey?: 'escape';
-  readonly followUp?: {
-    readonly command: string;
-    readonly waitFor: string;
-    readonly pressKeysAfter?: readonly DemoNavKey[];
-    readonly closeKey?: string;
-  };
-  readonly focusTarget: 'top' | 'middle' | 'bottom' | 'center';
-};
 
 export type DemoPlan = {
   readonly version: string;
@@ -32,6 +14,7 @@ export type DemoPlan = {
   readonly subtitle: string;
   readonly highlights: readonly string[];
   readonly scenes: readonly DemoSceneSpec[];
+  readonly replies: readonly DemoReply[];
   readonly installCommand: string;
   readonly launchCommand: string;
   readonly websiteUrl: string;
@@ -187,29 +170,11 @@ export const extractHighlightsFromCommitLines = (lines: readonly string[]): stri
   return [...new Set(cleaned)].slice(0, MAX_HIGHLIGHTS);
 };
 
-export const assertSlashCommandFirst = (scenes: readonly DemoSceneSpec[]): void => {
-  for (const scene of scenes) {
-    const trimmed = (scene.command ?? '').trim();
-    if (trimmed === '' && (scene.keySequence === undefined || scene.keySequence.length === 0)) {
-      throw new DemoVideoInputError(`scene "${scene.id}" must specify command or keySequence`);
-    }
-    if (trimmed !== '' && /^momonga\s+/i.test(trimmed)) {
-      throw new DemoVideoInputError(
-        `scene "${scene.id}" runs ${JSON.stringify(trimmed)}; demos must lead with TUI slash commands (/...) inside a running momonga session`,
-      );
-    }
-    if (scene.followUp !== undefined && /^momonga\s+/i.test(scene.followUp.command.trim())) {
-      throw new DemoVideoInputError(
-        `scene "${scene.id}" followUp runs ${JSON.stringify(scene.followUp.command)}; demos must lead with TUI slash commands (/...) inside a running momonga session`,
-      );
-    }
-  }
-};
-
 type VersionOverrideFile = {
   readonly subtitle?: string;
   readonly highlights?: readonly string[];
   readonly scenes?: readonly DemoSceneSpec[];
+  readonly replies?: readonly DemoReply[];
 };
 
 const readVersionOverride = (repoRoot: string, version: string): VersionOverrideFile | undefined => {
@@ -222,117 +187,129 @@ const readVersionOverride = (repoRoot: string, version: string): VersionOverride
   const obj = parsed as Record<string, unknown>;
   const scenes = obj['scenes'];
   if (scenes !== undefined) {
-    if (!Array.isArray(scenes) || scenes.length === 0) {
-      throw new DemoVideoInputError(`${candidate}: scenes must be a non-empty array`);
-    }
-    assertSlashCommandFirst(scenes as DemoSceneSpec[]);
+    assertScenes(scenes as DemoSceneSpec[], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
   }
   return obj as VersionOverrideFile;
 };
 
-const defaultScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
-  lang === 'ja'
-    ? [
-        {
-          id: 'desktop-tui',
-          badge: 'デスクトップ風 TUI',
-          title: 'サイドバー・Home カード・フル画面設定をすべてターミナル内で',
-          caption: 'サイドバー操作 (Ctrl+X s) から Settings を開き、タブ設定をそのまま操作',
-          preHoldMs: 900,
-          command: '',
-          keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
-          waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down', 'up', 'up', 'up', 'right', 'down'],
-          closeKey: 'escape',
-          focusTarget: 'center',
-        },
-        {
-          id: 'policy-verify',
-          badge: 'Z3 権限検証',
-          title: 'Z3 SMT ソルバーで設定ルールを数学的に検証',
-          caption: '/policy verify --file .claude/settings.json でルールを即検証',
-          command: '/policy verify --file .claude/settings.json',
-          waitFor: 'No rule is refuted',
-          focusTarget: 'middle',
-        },
-        {
-          id: 'sandbox-check',
-          badge: 'OS サンドボックス',
-          title: 'OS 隔離境界をライブプローブで実証',
-          caption: '/sandbox check で書込・秘密ファイル・通信の遮断を実証',
-          command: '/sandbox check',
-          waitFor: 'boundaries verified',
-          focusTarget: 'middle',
-        },
-        {
-          id: 'agent-inspect',
-          badge: 'ライブ検査 (/inspect)',
-          title: 'デスクトップ風会話カードとトークン・キャッシュのリアルタイム検査',
-          caption: '応答のあと /inspect でコンテキストとワイヤ単位の検査を表示',
-          command: 'Summarize src/app.ts in one sentence.',
-          waitFor: 'exports verifiedHandler',
-          followUp: {
-            command: '/inspect',
-            waitFor: 'AGENT INSPECTOR',
-            pressKeysAfter: ['right'],
-            closeKey: 'escape',
-          },
-          focusTarget: 'center',
-        },
-      ]
-    : [
-        {
-          id: 'desktop-tui',
-          badge: 'Desktop TUI',
-          title: 'Sidebar, Home cards, and full-screen Settings — 100% terminal',
-          caption: 'Focus the Sidebar (Ctrl+X s), pick Settings, and browse tabs in place',
-          preHoldMs: 900,
-          command: '',
-          keySequence: ['ctrlX_s', 'down', 'down', 'enter'],
-          waitFor: 'Settings   General   Advanced',
-          pressKeysAfter: ['down', 'down', 'up', 'up', 'up', 'right', 'down'],
-          closeKey: 'escape',
-          focusTarget: 'center',
-        },
-        {
-          id: 'policy-verify',
-          badge: 'Z3 Policy Proof',
-          title: 'Mathematically verify permission rules before execution',
-          caption: 'Run /policy verify --file .claude/settings.json inside MomongaCode',
-          command: '/policy verify --file .claude/settings.json',
-          waitFor: 'No rule is refuted',
-          focusTarget: 'middle',
-        },
-        {
-          id: 'sandbox-check',
-          badge: 'OS Sandbox Check',
-          title: 'Prove OS isolation boundaries on the live host',
-          caption: 'Run /sandbox check to verify write, secret, and network isolation',
-          command: '/sandbox check',
-          waitFor: 'boundaries verified',
-          focusTarget: 'middle',
-        },
-        {
-          id: 'agent-inspect',
-          badge: 'Live Inspector',
-          title: 'Desktop chat cards with live wire-level token inspection',
-          caption: 'Send a prompt, then open /inspect for live context & wire metrics',
-          command: 'Summarize src/app.ts in one sentence.',
-          waitFor: 'exports verifiedHandler',
-          followUp: {
-            command: '/inspect',
-            waitFor: 'AGENT INSPECTOR',
-            pressKeysAfter: ['right'],
-            closeKey: 'escape',
-          },
-          focusTarget: 'center',
-        },
-      ];
+type SceneId = 'desktop-tui' | 'chat' | 'inspect' | 'terminal' | 'settings' | 'proofs';
 
-const defaultHighlights = (lang: DemoLang): readonly string[] =>
+type SceneCopy = { readonly badge: string; readonly caption: string };
+
+const SCENE_COPY: Readonly<Record<DemoLang, Readonly<Record<SceneId, SceneCopy>>>> = {
+  en: {
+    'desktop-tui': { badge: 'Desktop TUI', caption: 'Click the mode and the reasoning effort in the input card to change them' },
+    chat: { badge: 'Prompt Suggestions', caption: 'Ask in a chat card; the next message is suggested in gray' },
+    inspect: { badge: 'Live Inspector', caption: '/inspect shows the context the model sees, live' },
+    terminal: { badge: 'Terminal Pane', caption: '/terminal opens a real shell inside the session' },
+    settings: { badge: 'Settings Screen', caption: 'Click Settings in the sidebar and type to search' },
+    proofs: { badge: 'Z3 Proofs + OS Sandbox', caption: '/policy verify proves the rules; /sandbox check probes the OS boundary' },
+  },
+  ja: {
+    'desktop-tui': { badge: 'デスクトップ風 TUI', caption: '入力カードのモードと推論レベルをクリックで切り替え' },
+    chat: { badge: 'プロンプト候補', caption: '会話カードで質問すると、次の一手がグレーで提案される' },
+    inspect: { badge: 'ライブ検査 (/inspect)', caption: '/inspect でモデルが見ているコンテキストをその場で確認' },
+    terminal: { badge: 'ターミナルペイン', caption: '/terminal でセッション内に本物のシェルを開く' },
+    settings: { badge: '設定画面', caption: 'サイドバーの Settings をクリックし、入力して検索' },
+    proofs: { badge: 'Z3 権限検証 + OS サンドボックス', caption: '/policy verify でルールを証明し、/sandbox check で OS 境界を実証' },
+  },
+};
+
+const SCENE_STEPS: readonly { readonly id: SceneId; readonly steps: readonly DemoStep[] }[] = [
+  {
+    id: 'desktop-tui',
+    steps: [
+      { do: 'hold', ms: 600 },
+      { do: 'click', on: '◇ manual' },
+      { do: 'wait', for: '✓ manual' },
+      { do: 'hold', ms: 300 },
+      { do: 'click', on: 'acceptEdits' },
+      { do: 'wait', gone: '✓ manual' },
+      { do: 'hold', ms: 350 },
+      { do: 'click', on: 'medium' },
+      { do: 'wait', for: '✓ medium' },
+      { do: 'hold', ms: 300 },
+      { do: 'click', on: 'high' },
+      { do: 'wait', gone: '✓ medium' },
+      { do: 'hold', ms: 800 },
+    ],
+  },
+  {
+    id: 'chat',
+    steps: [
+      { do: 'type', text: 'Summarize src/app.ts in one sentence.' },
+      { do: 'wait', for: 'exports verifiedHandler' },
+      { do: 'wait', for: 'accept suggestion', maxMs: 900 },
+      { do: 'focus', on: 'Add a test for an empty string', ms: 1000 },
+      { do: 'hold', ms: 300 },
+    ],
+  },
+  {
+    id: 'inspect',
+    steps: [
+      { do: 'type', text: '/inspect' },
+      { do: 'wait', for: '[LIVE]' },
+      { do: 'hold', ms: 500 },
+      { do: 'key', key: 'right' },
+      { do: 'hold', ms: 900 },
+      { do: 'key', key: 'escape' },
+      { do: 'wait', for: '◇ acceptEdits' },
+      { do: 'hold', ms: 300 },
+    ],
+  },
+  {
+    id: 'terminal',
+    steps: [
+      { do: 'type', text: '/terminal' },
+      { do: 'wait', for: 'demo-app $' },
+      { do: 'hold', ms: 400 },
+      { do: 'type', text: 'node --test' },
+      { do: 'wait', for: 'pass 2' },
+      { do: 'hold', ms: 1100 },
+      { do: 'type', text: 'exit' },
+      { do: 'wait', for: 'Terminal ended' },
+      { do: 'hold', ms: 600 },
+    ],
+  },
+  {
+    id: 'settings',
+    steps: [
+      { do: 'click', on: 'Settings' },
+      { do: 'wait', for: 'Search settings' },
+      { do: 'hold', ms: 500 },
+      { do: 'type', text: 'side', submit: false, at: 'Search settings' },
+      { do: 'wait', for: 'Shows the sidebar' },
+      { do: 'hold', ms: 900 },
+      { do: 'key', key: 'escape' },
+      { do: 'wait', for: 'Search settings' },
+      { do: 'key', key: 'escape' },
+      { do: 'wait', for: '◇ acceptEdits' },
+      { do: 'hold', ms: 300 },
+    ],
+  },
+  {
+    id: 'proofs',
+    steps: [
+      { do: 'type', text: '/policy verify --file .claude/settings.json' },
+      { do: 'wait', for: 'No rule is refuted' },
+      { do: 'focus', on: 'No rule is refuted', ms: 900 },
+      { do: 'type', text: '/sandbox check' },
+      { do: 'wait', for: 'boundaries verified' },
+      { do: 'focus', on: '5/5 boundaries verified', ms: 1100 },
+      { do: 'hold', ms: 300 },
+    ],
+  },
+];
+
+export const builtInScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
+  SCENE_STEPS.map(({ id, steps }) => ({ id, ...SCENE_COPY[lang][id], steps }));
+
+export const BUILT_IN_REPLIES: readonly DemoReply[] = [{ text: 'src/app.ts exports verifiedHandler, which trims its input and returns the result.' }, { text: 'Add a test for an empty string' }];
+
+export const defaultHighlights = (lang: DemoLang): readonly string[] =>
   lang === 'ja'
-    ? ['デスクトップ風 TUI', 'Z3 権限検証', 'OS サンドボックス', 'ライブ検査 (/inspect)']
-    : ['Desktop-app TUI', 'Z3 Policy Proofs', 'OS Sandbox', 'Live Inspector'];
+    ? ['マウス対応のデスクトップ風 TUI', 'ターミナルペイン', 'Z3 権限検証 + OS サンドボックス', 'Windows PowerShell + MXC', 'Gemini API']
+    : ['Desktop TUI with mouse', 'Terminal pane', 'Z3 proofs + OS sandbox', 'Windows PowerShell + MXC', 'Gemini API'];
 
 export const readCliPackageVersion = (repoRoot: string): string => {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', 'cli', 'package.json'), 'utf8')) as { version?: string };
@@ -366,8 +343,9 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     highlights = [...defaultHighlights(args.lang)];
   }
 
-  const scenes = override?.scenes ?? defaultScenes(args.lang);
-  assertSlashCommandFirst(scenes);
+  const scenes = override?.scenes ?? builtInScenes(args.lang);
+  assertScenes(scenes, (message) => new DemoVideoInputError(message));
+  const replies = override?.replies ?? BUILT_IN_REPLIES;
 
   const subtitle =
     override?.subtitle ??
@@ -385,6 +363,7 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     subtitle,
     highlights,
     scenes,
+    replies,
     installCommand: 'curl -fsSL https://momongacode.com/install.sh | bash',
     launchCommand: 'momonga',
     websiteUrl: 'https://momongacode.com',
