@@ -300,7 +300,7 @@ export const classifyCandidateCall = (
   const commandText = subject.kind === 'command' ? subject.command : undefined;
   const cmdNet = commandText === undefined ? { isNetwork: false, isNetworkTaint: false, isExternalSink: false } : classifyCommandNetwork(commandText);
   const inputRequestsNetwork = isRecord(input) && input['network'] !== undefined && input['network'] !== 'deny';
-  const subjectHasNetwork = subject.kind === 'command' && subject.network !== undefined;
+  const subjectHasNetwork = (subject.kind === 'command' && subject.network !== undefined) || subject.kind === 'web';
   const isExternalSink = EXTERNAL_SINK_TOOLS.has(toolName) || cmdNet.isExternalSink;
   const isNetworkTaint = INBOUND_NETWORK_TOOLS.has(toolName) || inputRequestsNetwork || subjectHasNetwork || cmdNet.isNetworkTaint;
   const isNetwork = isNetworkTaint || cmdNet.isNetwork || isExternalSink;

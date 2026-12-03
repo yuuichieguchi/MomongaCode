@@ -34,6 +34,11 @@ const BUILTIN_TOOL_GUIDELINES: ReadonlyArray<{ readonly name: string; readonly f
     full: '- When requirements are ambiguous or the user must choose among approaches before acting, use AskUserQuestion with concise options instead of listing choices only as plain text.',
     compact: '- Use AskUserQuestion with concise options when the user must choose or clarify requirements.',
   },
+  {
+    name: 'WebFetch',
+    full: '- Use WebFetch to fetch public HTTP or HTTPS pages as Markdown, text, or HTML. When WebFetch reports a redirect to another host or scheme, call WebFetch again with the returned URL if needed.',
+    compact: '- Use WebFetch for public HTTP/HTTPS pages; follow reported cross-host redirects with a new WebFetch call.',
+  },
 ];
 
 const isCompactPrompt = (context: SystemPromptContext): boolean =>

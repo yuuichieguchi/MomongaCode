@@ -208,6 +208,8 @@ const modeDefault = async (input: DecideInput, subject: PermissionSubject): Prom
     case 'none':
     case 'agent':
       return byMode('allow', `${subject.tool} has no permission-relevant effect`);
+    case 'web':
+      return { ...byMode('ask', `fetching ${subject.host} requires approval`), network: true };
     case 'mcp':
       return byMode('ask', `MCP tool mcp__${subject.server}__${subject.tool} requires approval`);
     case 'memory':
@@ -510,6 +512,24 @@ const withNetworkRequest = (input: DecideInput, decision: Decision): Decision =>
   return { kind: 'ask', source: 'mode', reason: requests, network: true };
 };
 
+const withWebNetworkRules = (input: DecideInput, decision: Decision): Decision => {
+  if (input.subject.kind !== 'web' || decision.kind === 'deny') return decision;
+  const entry: HostEntry = { host: input.subject.host, port: input.subject.port };
+  const denying = networkRulesOf(input, 'deny').find((rule) => networkRuleMatches(rule, entry));
+  if (denying !== undefined) return { ...byRule('deny', denying, 'denied'), network: true };
+  const askMatches = networkRulesOf(input, 'ask').filter((rule) => networkRuleMatches(rule, entry));
+  const governingAsk = askMatches.find((rule) => isGoverningRule(rule));
+  if (governingAsk !== undefined) return { ...askByRule(governingAsk, 'approval required'), network: true };
+  if (input.mode !== 'bypassPermissions' && askMatches[0] !== undefined) {
+    return { ...askByRule(askMatches[0], 'approval required'), network: true };
+  }
+  if (decision.kind === 'ask' && decision.source === 'mode') {
+    const allowing = networkRulesOf(input, 'allow').find((rule) => networkRuleMatches(rule, entry));
+    if (allowing !== undefined) return { ...byRule('allow', allowing, 'allowed'), network: true };
+  }
+  return decision;
+};
+
 const programsOf = (forms: readonly SupersededForm[]): string => [...new Set(forms.map((form) => form.argv[0]))].join(', ');
 
 const targetOf = (subject: PermissionSubject): string | undefined => {
@@ -546,7 +566,7 @@ const onlyReads = async (input: DecideInput): Promise<boolean> => {
 export const decide = (given: DecideInput): Promise<Decision> => decideResolvingOnce(resolvingOnce(given));
 
 const decideResolvingOnce = async (input: DecideInput): Promise<Decision> => {
-  const ordinary = async (): Promise<Decision> => withTarget(input, await withinMandate(input, withNetworkRequest(input, await decideWithoutNetwork(input))));
+  const ordinary = async (): Promise<Decision> => withTarget(input, await withinMandate(input, withWebNetworkRules(input, withNetworkRequest(input, await decideWithoutNetwork(input)))));
   if (input.mandate !== true || input.subject.kind !== 'command' || input.supersededForms === undefined) return ordinary();
   const verdict = supersededVerdictOf(input.subject, input.supersededForms, commandSpecsFor(input.fs.platform), input.coveredPrograms);
   if (verdict === undefined) return ordinary();
