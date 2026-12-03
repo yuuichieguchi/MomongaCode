@@ -1317,12 +1317,16 @@ export function App(props: AppProps) {
     });
 
   const setWaitingMessages = (rows: readonly InboxRowView[]): void => {
+    if (rows.length === 0 && waitingRef.current.length === 0) return;
     waitingRef.current = rows;
     setWaitingState(rows);
   };
 
   const refreshInbox = async (): Promise<void> => {
-    setWaitingMessages(await backend.inbox.list());
+    const viewSeq = sessionViewSeq.current;
+    const rows = await backend.inbox.list();
+    if (viewSeq !== sessionViewSeq.current) return;
+    setWaitingMessages(rows);
   };
 
   const cancelNewest = (): void => {
@@ -1696,8 +1700,9 @@ export function App(props: AppProps) {
     const runs = await backend.runs();
     if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const total = runs.reduce((sum, run) => sum + run.lastSeq, 0);
+    const hasActiveRun = runs.some((run) => !isTerminalStatus(run.status));
     const startedAt = now();
-    setBusyState(true);
+    if (hasActiveRun) setBusyState(true);
     setLoading({ done: 0, total, startedAt });
     try {
       await enter(session);
@@ -1707,7 +1712,6 @@ export function App(props: AppProps) {
     }
     if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const notes = restored === undefined ? undefined : createNoteReplay(restored.notes, restoreNote);
-    const hasActiveRun = runs.some((run) => !isTerminalStatus(run.status));
     let caught = false;
     const caughtUp = (): void => {
       if (caught || viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
@@ -1840,7 +1844,7 @@ export function App(props: AppProps) {
 
   const refusedWhileWorking = (): boolean => {
     if (busyRef.current) setHint(taskRunningHint(keys));
-    return busyRef.current;
+    return busyRef.current || readingRef.current;
   };
 
   const refusedWhileShellWorking = (): boolean => {
@@ -1996,7 +2000,7 @@ export function App(props: AppProps) {
 
   const resumeQueuedRuns = async (): Promise<void> => {
     const ended = lastEndedRun.current;
-    if (ended === undefined || followingQueued.current || busyRef.current) return;
+    if (ended === undefined || followingQueued.current || busyRef.current || readingRef.current) return;
     const viewSeq = sessionViewSeq.current;
     const viewSignal = sessionViewAbort.current.signal;
     setBusyState(true);
@@ -2594,6 +2598,7 @@ export function App(props: AppProps) {
       setHint(taskRunningHint(keys));
       return;
     }
+    if (readingRef.current) return;
     if (sessionModel === undefined) {
       note(NEEDS_SESSION_NOTE);
       return;
@@ -2636,7 +2641,7 @@ export function App(props: AppProps) {
   };
   const placeMenuText = (text: string): void => replaceEditor(placeText(editorRef.current, text));
 
-  const invitationShown = prompts.invitation !== undefined && overlay === undefined && !busy && editor.text === '';
+  const invitationShown = prompts.invitation !== undefined && overlay === undefined && !busy && !reading && editor.text === '';
 
   const exitOnSecondPress = (action: ExitAction): void => {
     if (armedExit.current?.action === action) {
@@ -2690,6 +2695,7 @@ export function App(props: AppProps) {
       setHint(STILL_STARTING_HINT);
       return;
     }
+    if (!command && readingRef.current) return;
     if (!command && busyRef.current) {
       const delivery = busyDeliveryOf(keys, 'prompt.submit');
       if (delivery === undefined) setHint(taskRunningHint(keys));
@@ -2962,7 +2968,7 @@ export function App(props: AppProps) {
 
   const ghostNow = (base: Omit<KeyRouteFacts, 'suggestionShown'>): string | undefined => {
     const shown = suggestionRef.current;
-    if (shown === undefined || shown.dismissed || !suggestionsOnRef.current || a11y.screenReader || mode === 'plan' || phase.kind !== 'ready' || busyRef.current || shownAgent !== undefined || !inputShown || keyRouteOf({ ...base, suggestionShown: false }) !== 'editor') return undefined;
+    if (shown === undefined || shown.dismissed || !suggestionsOnRef.current || a11y.screenReader || mode === 'plan' || phase.kind !== 'ready' || busyRef.current || readingRef.current || shownAgent !== undefined || !inputShown || keyRouteOf({ ...base, suggestionShown: false }) !== 'editor') return undefined;
     const { text, cursor } = editorRef.current;
     const remainder = ghostOf(shown.text, text, cursor);
     if (remainder === undefined) return undefined;

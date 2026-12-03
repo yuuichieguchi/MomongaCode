@@ -55,7 +55,7 @@ export type SidebarTargetEntry = { readonly target: SidebarTarget; readonly sect
 const SIDEBAR_TITLE = 'MomongaCode';
 const SEARCH_GLYPH = '⌕';
 const LIVE_DOT = '●';
-const WAITING_MARK = '?';
+const WAITING_MARK = '!';
 const SESSIONS_HEADING_ROW = 6;
 const MARKS_MIN_ROWS = 3;
 

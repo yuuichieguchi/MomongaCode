@@ -278,7 +278,7 @@ The commands you will use most:
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
 | `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
-| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`, showing `●` for running sessions and `?` for sessions waiting on approval or input), and the screen mode (`/tui sidebar on\|off`). |
+| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`, showing `●` for running sessions and `!` for sessions waiting on approval or input), and the screen mode (`/tui sidebar on\|off`). |
 
 **Runs and cost**
 

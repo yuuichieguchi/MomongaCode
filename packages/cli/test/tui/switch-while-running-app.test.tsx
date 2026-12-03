@@ -16,6 +16,7 @@ import { frame, runStarted, start, type } from '../tui-harness.tsx';
 import { manualClock } from './screen-clock.ts';
 import { mainPaneOf } from './screen-fakes.ts';
 import { freshPlace } from './settings-harness.tsx';
+import { turnTimers } from './turn-timers.ts';
 
 const delayedOnClock = (clock: ReturnType<typeof manualClock>): ScreenTimers => {
   const zero = new Set<unknown>();
@@ -58,7 +59,14 @@ const click = (terminal: { emit(event: TerminalEvent): boolean }, row: number, c
 
 const plainScreenLines = (app: Instance): string[] => stripVTControlCharacters(app.lastFrame() ?? '').split('\n');
 
-const sidebarLines = (app: Instance): string[] => plainScreenLines(app).map((line) => line.slice(0, 30));
+const sidebarLinesIn = (rendered: string): string[] =>
+  stripVTControlCharacters(rendered)
+    .split('\n')
+    .map((line) => line.slice(0, 30));
+
+const sidebarLines = (app: Instance): string[] => sidebarLinesIn(app.lastFrame() ?? '');
+
+const sidebarRowInFrame = (rendered: string, title: string): string => sidebarLinesIn(rendered).find((line) => line.includes(title)) ?? '';
 
 const hitCoords = (app: Instance, snippet: string, offset = 0): { row: number; col: number } => {
   const lines = plainScreenLines(app);
@@ -158,7 +166,7 @@ describe('switching sessions while a run is working', () => {
     app.unmount();
   });
 
-  it('shows ? and notifies without hijacking foreground when a background session requests approval, and restores prompt on return', async () => {
+  it('shows ! and notifies without hijacking foreground when a background session requests approval, and restores prompt on return', async () => {
     const place = freshPlace();
     const prev = completedConversation('sess-prev', 1000, 'earlier task', 'prev answer');
     const { app, backend, terminal } = await start(
@@ -177,10 +185,10 @@ describe('switching sessions while a run is working', () => {
     click(terminal, prevHit.row, prevHit.col);
     await untilFrame(app, 'prev answer');
 
-    // Background session-1 requests tool approval: sidebar flips to ?, notification fires, foreground stays clean!
+    // Background session-1 requests tool approval: sidebar flips to !, notification fires, foreground stays clean!
     backend.emitFor('run-1', eventFor('run-1', 'session-1', 1, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash ls', rawInput: {} }));
     backend.emitFor('run-1', eventFor('run-1', 'session-1', 2, { type: 'tool.permission.requested', approvalId: 'ap-1', callId: 'c1', options: [ALLOW_ONCE, REJECT_ONCE], reason: 'Run shell command' }));
-    await untilFrame(app, () => sidebarRowFor(app, 'needs approval task').includes('?'));
+    await untilFrame(app, () => sidebarRowFor(app, 'needs approval task').includes('!'));
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).not.toContain('Permission requested: Bash ls');
     await pollUntil(() => terminal.notifications.some((n) => n.text.includes('Permission requested: Bash ls')), { description: 'OSC9 notification for background approval', boundMs: 5000 });
 
@@ -210,13 +218,13 @@ describe('switching sessions while a run is working', () => {
     backend.emitFor('run-1', eventFor('run-1', 'session-1', 1, { type: 'tool.call', callId: 'c1', providerCallId: 'p1', name: 'Bash', kind: 'execute', title: 'Bash pwd', rawInput: {} }));
     backend.emitFor('run-1', eventFor('run-1', 'session-1', 2, { type: 'tool.permission.requested', approvalId: 'ap-1', callId: 'c1', options: [ALLOW_ONCE, REJECT_ONCE], reason: 'Run pwd' }));
     await untilFrame(app, 'Permission requested: Bash pwd');
-    await untilFrame(app, () => sidebarRowFor(app, 'already waiting').includes('?'));
+    await untilFrame(app, () => sidebarRowFor(app, 'already waiting').includes('!'));
 
     const bellsBefore = terminal.bells.length;
     const prevHit = hitCoords(app, 'earlier task', 2);
     click(terminal, prevHit.row, prevHit.col);
     await untilFrame(app, 'prev answer');
-    await untilFrame(app, () => sidebarRowFor(app, 'already waiting').includes('?'));
+    await untilFrame(app, () => sidebarRowFor(app, 'already waiting').includes('!'));
     clock.advance(200);
     expect(terminal.bells.length).toBe(bellsBefore);
 
@@ -432,6 +440,63 @@ describe('switching sessions while a run is working', () => {
     await exited;
 
     expect(backend.calls).not.toContain('cancel:run-1');
+    app.unmount();
+  });
+
+  it('never shows ● when opening a completed conversation during replay, while showing ● when opening a running conversation', async () => {
+    const place = freshPlace();
+    const clock = manualClock(1000);
+    const replay = turnTimers(clock);
+    const doneEvents = [
+      frame({ type: 'user.message', text: 'completed task' }),
+      ...Array.from({ length: 1197 }, (_, index) => frame({ type: 'usage.updated', inputTokens: index + 1, outputTokens: 1, totalTokens: index + 2 })),
+      frame({ type: 'agent.message.delta', step: 1, itemId: 'm-done', text: 'DONE_ANSWER' }),
+      frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+    ];
+    const doneConv: FakeConversation = {
+      session: { id: 'sess-done', createdAt: 2000 },
+      firstPrompt: 'completed task',
+      runs: [{ id: 'r-done', status: 'COMPLETED', frames: doneEvents }],
+    };
+    const activeConv: FakeConversation = {
+      session: { id: 'sess-active', createdAt: 1000 },
+      firstPrompt: 'active task',
+      runs: [
+        {
+          id: 'r-active',
+          status: 'RUNNING',
+          frames: [frame({ type: 'user.message', text: 'active task' })],
+        },
+      ],
+    };
+    const { app, backend, terminal } = await start(
+      { settingsPlace: { home: place.home, projectDir: place.project }, conversations: [doneConv, activeConv] },
+      { startup: STARTUP, tuiSettings: settingsOf('off'), now: clock.now, timers: replay.timers },
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'completed task');
+
+    const beforeDoneClick = app.frames.length;
+    const doneHit = hitCoords(app, 'completed task', 2);
+    click(terminal, doneHit.row, doneHit.col);
+    await untilFrame(app, 'loading the conversation');
+    const loaded = (): boolean => stripVTControlCharacters(app.lastFrame() ?? '').includes('DONE_ANSWER');
+    for (let step = 0; step < 20 && !loaded(); step += 1) {
+      await vi.waitFor(() => expect(replay.waiting() > 0 || loaded()).toBe(true));
+      replay.turn();
+    }
+    await untilFrame(app, (rendered) => !rendered.includes('loading the conversation') && rendered.includes('DONE_ANSWER'));
+
+    const sawLoading = app.frames.slice(beforeDoneClick).some((rendered) => rendered.includes('loading the conversation'));
+    expect(sawLoading).toBe(true);
+    const flashedFrames = app.frames.slice(beforeDoneClick).filter((rendered) => sidebarRowInFrame(rendered, 'completed task').includes('●'));
+    expect(flashedFrames).toEqual([]);
+
+    const activeHit = hitCoords(app, 'active task', 2);
+    click(terminal, activeHit.row, activeHit.col);
+    await untilFrame(app, () => sidebarRowFor(app, 'active task').includes('●'));
+
+    backend.finishRun('r-active', runView({ id: 'r-active', sessionId: 'sess-active', status: 'COMPLETED' }));
     app.unmount();
   });
 });
