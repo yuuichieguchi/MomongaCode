@@ -39,9 +39,10 @@ const writesGuard = (workDir: string): void => {
 
 const BUILDER = '/repo/scripts/linux-socket-guard.ts';
 
-const portsOf = (root: string): PrebuiltPorts => ({
+const portsOf = (root: string, target = 'linux-x64'): PrebuiltPorts => ({
   builtDirectory: path.join(root, 'dist', 'linux-socket-guard'),
   builder: BUILDER,
+  target,
   executablesRoot: path.join(root, 'executables'),
   files: nodeSourceKeeperFiles,
   random: { hex: () => 'abcdef0123456789' },
@@ -68,6 +69,16 @@ describe('the socket guard of a from-source run on Linux is the one the packagin
     await expect(prebuiltLinuxSocketGuard(portsOf(root))()).rejects.toThrow(
       `the socket guard executable is not built: ${manifest} is missing; the packaging step builds it with node ${BUILDER}`,
     );
+  });
+
+  it('refuses a guard built for another architecture and extracts nothing', async () => {
+    const root = rootOf();
+    writesGuard(path.join(root, 'dist', 'linux-socket-guard'));
+    const manifest = path.join(root, 'dist', 'linux-socket-guard', 'linux-socket-guard', LINUX_SOCKET_GUARD_MANIFEST_ASSET);
+    await expect(prebuiltLinuxSocketGuard(portsOf(root, 'linux-arm64'))()).rejects.toThrow(
+      `the socket guard executable is built for linux-x64, not linux-arm64: ${manifest}; rebuild it with node ${BUILDER}`,
+    );
+    expect(fs.existsSync(path.join(root, 'executables'))).toBe(false);
   });
 });
 

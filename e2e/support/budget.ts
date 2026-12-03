@@ -12,7 +12,8 @@ import type { GatewayPort } from '@momonga/runtime';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { FakeRoute, FakeScriptedReply } from '@momonga/testkit';
 import { TEST_BUILTIN_TOOL_OFFER, usageOf, TEST_CHILD_UNPROTECTED, standInEnv } from '@momonga/testkit';
-import { createBuiltinTools, harnessOutputToolsOf } from '@momonga/tools';
+import { createBuiltinTools, createSessionMessagingTools, harnessOutputToolsOf } from '@momonga/tools';
+import type { SessionMessagingToolPort } from '@momonga/tools';
 import { budgetFor, capacityFor, inputCeilingFor, itemCapFor } from '../../packages/context/src/budget.ts';
 import { errorBoundFor } from '../../packages/gateway/src/core/estimate.ts';
 import { diskAgentCatalog, makeEnv, unavailableEvidenceRun } from '../../packages/runtime/test/worker/harness.ts';
@@ -523,6 +524,17 @@ export const dryRun = async ({ plan, steps, perturbation, fillers }: DryRunInput
       agents: {
         ...diskAgentCatalog(plan.home.home, () => false),
         runs: createChildRuns({ store: env.store, listing: () => client.listing({ signal: AbortSignal.timeout(30_000) }) }),
+      },
+      sessionMessaging: {
+        load: async (currentSession) => {
+          const port: SessionMessagingToolPort = {
+            listActive: async () => [],
+            send: async () => {
+              throw new Error('dry run does not send peer messages');
+            },
+          };
+          return { tools: createSessionMessagingTools({ port, self: { id: currentSession.id, name: currentSession.name } }) };
+        },
       },
       tools: { sandboxes: fixedSandboxBindings(createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform })) },
       onContextOverflow: (error: ContextOverflowError) => {

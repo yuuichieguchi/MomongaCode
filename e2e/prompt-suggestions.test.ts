@@ -199,6 +199,8 @@ describe('prompt suggestions end to end', () => {
     const uncached = await prepare({ script: [uncachedText('first answer'), uncachedText('second answer')], routes: [suggestionRoute(cachedText(SUGGESTION))], connection: { billing: 'metered' } });
     const first = await openTui(uncached.home);
     await turn(first, 'fix the failing test', 'first answer');
+    await untilRequests(uncached, 2, 'the suggestion request after the first turn on a metered server');
+    await first.waitFor({ shows: HINT, in: 'footer' });
     await turn(first, 'and commit it', 'second answer');
     await untilRequests(uncached, 4, 'the suggestion requests on a metered server that reported no cache read');
     await leave(first);

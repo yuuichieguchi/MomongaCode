@@ -29,6 +29,7 @@ import {
   nodeBoundedCommandRunner,
   nodeFileSystem,
   readRegularFileHead,
+  releaseTargetOf,
   pidNamespaceOf,
   nodeFileSystemSync,
   systemClock,
@@ -223,17 +224,20 @@ export const PTY_RELAY_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..',
 
 export const hostPlatform = (): NodeJS.Platform => process.platform;
 
+export const hostTarget = (platform: NodeJS.Platform, arch: string = process.arch): string =>
+  releaseTargetOf(platform, arch) ?? `${platform === 'win32' ? 'win' : platform}-${arch}`;
+
 export const hostExtractedLinuxSocketGuard = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
   ensureBundledLinuxSocketGuard({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
 
 export const hostPrebuiltLinuxSocketGuard = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
-  prebuiltLinuxSocketGuard({ builtDirectory: LINUX_SOCKET_GUARD_BUILT_DIRECTORY, builder: LINUX_SOCKET_GUARD_BUILD_SCRIPT, executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+  prebuiltLinuxSocketGuard({ builtDirectory: LINUX_SOCKET_GUARD_BUILT_DIRECTORY, builder: LINUX_SOCKET_GUARD_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
 
 export const hostExtractedPtyRelay = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
   ensureBundledPtyRelay({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
 
 export const hostPrebuiltPtyRelay = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
-  prebuiltPtyRelay({ builtDirectory: PTY_RELAY_BUILT_DIRECTORY, builder: PTY_RELAY_BUILD_SCRIPT, executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+  prebuiltPtyRelay({ builtDirectory: PTY_RELAY_BUILT_DIRECTORY, builder: PTY_RELAY_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
 
 export const nodeSpawnDetached: SpawnDetached = (spec) => {
   const child = launchApart(spec.command, spec.args, {

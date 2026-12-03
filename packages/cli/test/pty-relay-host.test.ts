@@ -33,9 +33,10 @@ const writesRelay = (builtDirectory: string): void => {
 
 const BUILDER = '/repo/scripts/pty-relay.ts';
 
-const portsOf = (root: string): PrebuiltPorts => ({
+const portsOf = (root: string, target = 'darwin-arm64'): PrebuiltPorts => ({
   builtDirectory: path.join(root, 'dist', 'pty-relay'),
   builder: BUILDER,
+  target,
   executablesRoot: path.join(root, 'executables'),
   files: nodeSourceKeeperFiles,
   random: { hex: () => 'abcdef0123456789' },
@@ -60,6 +61,16 @@ describe('the terminal relay of a from-source run is the one the packaging step 
     const root = rootOf();
     const manifest = path.join(root, 'dist', 'pty-relay', 'pty-relay', PTY_RELAY_MANIFEST_ASSET);
     await expect(prebuiltPtyRelay(portsOf(root))()).rejects.toThrow(`the terminal relay executable is not built: ${manifest} is missing; the packaging step builds it with node ${BUILDER}`);
+  });
+
+  it('refuses a relay built for another OS or architecture and extracts nothing', async () => {
+    const root = rootOf();
+    writesRelay(path.join(root, 'dist', 'pty-relay'));
+    const manifest = path.join(root, 'dist', 'pty-relay', 'pty-relay', PTY_RELAY_MANIFEST_ASSET);
+    await expect(prebuiltPtyRelay(portsOf(root, 'linux-x64'))()).rejects.toThrow(
+      `the terminal relay executable is built for darwin-arm64, not linux-x64: ${manifest}; rebuild it with node ${BUILDER}`,
+    );
+    expect(fs.existsSync(path.join(root, 'executables'))).toBe(false);
   });
 });
 

@@ -46,6 +46,7 @@ export type SourceKeeperPorts = {
 export type PrebuiltPorts = {
   builtDirectory: string;
   builder: string;
+  target: string;
   executablesRoot: string;
   files: SourceKeeperFiles;
   random: Pick<Random, 'hex'>;
@@ -112,9 +113,13 @@ const PTY_RELAY_FROM_SOURCE: SourceBuiltHelper = {
   failure: (message) => new PtyRelayDistributionError(message),
 };
 
-const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string): Promise<() => string> => {
+const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string, expected?: { target: string; builder: string }): Promise<() => string> => {
   const { files, executablesRoot, random, lock } = ports;
-  const manifest = helper.parse(new TextDecoder().decode(files.read(path.join(built, helper.manifestAsset))));
+  const manifestPath = path.join(built, helper.manifestAsset);
+  const manifest = helper.parse(new TextDecoder().decode(files.read(manifestPath)));
+  if (expected !== undefined && manifest.target !== expected.target) {
+    throw helper.failure(`the ${helper.executable} is built for ${manifest.target}, not ${expected.target}: ${manifestPath}; rebuild it with node ${expected.builder}`);
+  }
   const { asset, sha256, size } = manifest.binary;
   const binary = files.read(path.join(built, asset));
   if (binary.length !== size || sha256Hex(binary) !== sha256) throw helper.failure(`the ${helper.what} built from ${helper.source} does not match the checksum in its manifest`);
@@ -154,7 +159,7 @@ const prebuiltHelper = async (helper: SourceBuiltHelper, ports: PrebuiltPorts): 
   if (!ports.files.exists(manifest)) {
     throw helper.failure(`the ${helper.executable} is not built: ${manifest} is missing; the packaging step builds it with node ${ports.builder}`);
   }
-  return checkedFrom(helper, ports, built);
+  return checkedFrom(helper, ports, built, { target: ports.target, builder: ports.builder });
 };
 
 const memoized = (prepare: () => Promise<() => string>): (() => Promise<() => string>) => {
