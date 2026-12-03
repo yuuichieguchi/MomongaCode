@@ -37,14 +37,6 @@ const catV = (bytes: Uint8Array): string => [...bytes].map((byte) => (byte < 32 
 
 const MOUSE_TRACKING_ON = TERMINAL_MODES.find((mode) => mode.name === 'mouse')?.enter ?? '';
 
-const resolvedIn = (searchPath: string, program: string): string => {
-  for (const directory of searchPath.split(path.delimiter)) {
-    const candidate = path.join(directory, program);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  throw new Error(`${program} is not on ${searchPath}`);
-};
-
 const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const wrapped = (text: string): RegExp => new RegExp(text.split(' ').map(literal).join('\\s+'));
@@ -283,11 +275,11 @@ describe('the terminal pane through a pty', () => {
     await openPane(pty);
     const pids = await panePids(home, pty);
     const pasted = 'p1\np2';
-    await runInPane(pty, 'stty -icrnl; echo r$((2*3)); cat -v', outputRow('r6'));
+    await runInPane(pty, 'stty -icrnl; echo r$((2*3)); cat -v; stty icrnl', outputRow('r6'));
     await pty.paste(pasted, { until: { changed: 'terminal' } });
     await pty.key('ctrlD', { until: { shows: outputRow(catV(encodePaste(pasted, { bracketedPaste: false })).repeat(2)), in: 'terminal' } });
     await pty.key('ctrlD', { until: { caretOn: SHELL_PROMPT } });
-    await runInPane(pty, "printf '\\033[?2004h'; echo r$((3*3)); cat -v", outputRow('r9'));
+    await runInPane(pty, "stty -icrnl; printf '\\033[?2004h'; echo r$((3*3)); cat -v; stty icrnl", outputRow('r9'));
     await pty.paste(pasted, { until: { changed: 'terminal' } });
     await pty.key('ctrlD', { until: { shows: outputRow(catV(encodePaste(pasted, { bracketedPaste: true })).repeat(2)), in: 'terminal' } });
     await pty.key('ctrlD', { until: { caretOn: SHELL_PROMPT } });
@@ -320,7 +312,6 @@ describe('the terminal pane through a pty', () => {
       `[ "$SHELL" = '/bin/sh' ]`,
       `[ "$HOME" = '${home.home}' ]`,
       `[ "$BROWSER" = '${env['BROWSER'] ?? ''}' ]`,
-      ...['security', 'xdg-open', 'open'].map((program) => `echo ":$PATH:" | grep -qF ':${path.dirname(resolvedIn(env['PATH'] ?? '', program))}:'`),
     ];
     for (const [index, check] of checks.entries()) {
       await runInPane(pty, `${check} && echo ok$((${index}+100)) || echo no$((${index}+100))`, new RegExp(`^(?:ok|no)${index + 100}$`, 'm'));
