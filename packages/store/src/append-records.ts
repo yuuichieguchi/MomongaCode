@@ -148,7 +148,7 @@ export const createAppendRecords = (db: DatabaseSync, options: { onDecode?: (row
     elicitationRequest: db.prepare("SELECT 1 AS present FROM events WHERE run_id = :runId AND type = 'tool.elicitation.requested' AND approval_id = :approvalId LIMIT 1"),
     unknownRequest: db.prepare("SELECT payload_json FROM events WHERE run_id = :runId AND type = 'tool.unknown.requested' AND approval_id = :approvalId LIMIT 1"),
     reconciled: db.prepare("SELECT payload_json FROM events WHERE run_id = :runId AND call_id = :callId AND type = 'tool.reconciled' ORDER BY seq DESC LIMIT 1"),
-    toolCallEvent: db.prepare("SELECT payload_json FROM events WHERE run_id = :runId AND type = 'tool.call' AND call_id = :callId LIMIT 1"),
+    toolCallEvent: db.prepare("SELECT * FROM events WHERE run_id = :runId AND type IN ('tool.call', 'agent.tool.call') AND call_id = :callId LIMIT 1"),
     toolCallSeq: db.prepare("SELECT seq FROM events WHERE run_id = :runId AND type = 'tool.call' AND call_id = :callId LIMIT 1"),
     toolCallRow: db.prepare("SELECT seq, tool_name FROM events WHERE run_id = :runId AND type = 'tool.call' AND call_id = :callId LIMIT 1"),
     runRecord: db.prepare('SELECT final_text, in_flight_step, in_flight_attempt FROM run_records WHERE run_id = :runId'),

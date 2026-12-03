@@ -536,7 +536,7 @@ const ACP_AGENT_CONNECTION_SCHEMA = {
     adapter: { const: 'acp-agent' },
     provider: PROVIDER_SCHEMA,
     plan: { type: 'object', properties: { profile: PLAN_REFERENCE_SCHEMA.properties.profile }, required: ['profile'], additionalProperties: false },
-    models: { type: 'array', items: { type: 'object', properties: { id: MODEL_ID_SCHEMA }, required: ['id'], additionalProperties: false } },
+    models: { type: 'array', items: { type: 'object', properties: { id: MODEL_ID_SCHEMA, effort: { type: 'string', minLength: 1 }, mode: { type: 'string', minLength: 1 } }, required: ['id'], additionalProperties: false } },
   },
   required: ['adapter', 'plan'],
   additionalProperties: false,

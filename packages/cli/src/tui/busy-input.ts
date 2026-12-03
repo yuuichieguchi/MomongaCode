@@ -1,5 +1,5 @@
 import { INBOX_FULL_CODE, escapeTerminalLine, inboxFullMessage } from '@momonga/protocol';
-import type { ImageAttachment, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, PeerMessageDecision, SessionEventPayload, SessionInboundPolicy, Stored } from '@momonga/protocol';
+import type { AgentStateFact, ImageAttachment, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, PeerMessageDecision, SessionEventPayload, SessionInboundPolicy, Stored } from '@momonga/protocol';
 import type { RunView } from '../client/views.ts';
 import { emptyEditor, expandedText, pushHistory } from './editor.ts';
 import type { EditorState } from './editor.ts';
@@ -15,6 +15,7 @@ export type SessionStreamHandlers = {
   peerMessageHeld?(event: PeerMessageHeldNotice): void;
   peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
   sessionRecord(event: Extract<SessionEventPayload, { type: 'hook.completed' | 'notice' }>): void;
+  agentState?(fact: AgentStateFact): void;
   sessionUpdated?(patch: { name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }): void;
 };
 

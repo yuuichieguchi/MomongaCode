@@ -1,4 +1,4 @@
-import { acceptedReasoningEfforts, sentReasoningEffort } from '@momonga/protocol';
+import { acceptedReasoningEfforts, isReasoningEffort, sentReasoningEffort } from '@momonga/protocol';
 import type { MomongaModelEntry, ReasoningCapability, ReasoningEffort } from '@momonga/protocol';
 import { effortChoiceText } from '../effort-text.ts';
 
@@ -55,3 +55,5 @@ export const modelWithEffort = (name: string, effort: string): string => `${name
 export const effortValue = (shown: ShownEffort): string => (shown.kind === 'sent' ? shown.level : EFFORT_NOT_AVAILABLE);
 
 export const effortRefusalText = (modelName: string): string => `effort is ${EFFORT_NOT_AVAILABLE} for ${modelName}: it declares no reasoning control`;
+
+export const ownEffortOf = (effort: string | undefined): ReasoningEffort | undefined => (isReasoningEffort(effort) ? effort : undefined);

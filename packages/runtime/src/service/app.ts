@@ -7,10 +7,10 @@ import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
 import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
 import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER, AGENT_ACCOUNTS_PATH, AGENT_CHECK_ALL, AGENT_CHECK_PARAM, agentCheckingOf } from '@momonga/protocol';
+import { isConversationCapabilities, DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER, AGENT_ACCOUNTS_PATH, AGENT_CHECK_ALL, AGENT_CHECK_PARAM, agentCheckingOf, agentChoicesOf, answersRequest, modelRequestRefusal, agentViewOf, isReasoningEffort, REASONING_EFFORTS, SIGN_IN_REQUIRED_CODE } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
-import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition, PlanAgentAccountsResponse, AgentChecking } from '@momonga/protocol';
+import type { HooksSettings, IssueReference, Mandate, Capabilities, ModelCapabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition, PlanAgentAccountsResponse, AgentChecking, AgentSessionView } from '@momonga/protocol';
 import { mentionsOf } from '@momonga/context';
 import type { AttachedMentions } from '@momonga/context';
 import { SkillActivationError, UnknownSkillError, narrowingNotesOf } from '@momonga/skills';
@@ -18,7 +18,10 @@ import { JournalThreadError, SESSION_PAGE_ROWS, clientRequestAnswer, inboxRowVie
 import type { ContextCharge, ListedSession, Run, RuntimeStore, Session } from '@momonga/store';
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
 import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
-import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
+import { SIGNED_OUT_CODE } from '../acp-agent/calls.ts';
+import { handOverEstimateOf, handOverFitOf, handOverTooLargeText } from '../acp-agent/hand-over.ts';
+import { AGENT_FAILURE_CODE, agentChoicesUnknownText, agentModeForOwnModelText, unknownAgentChoiceText } from '../acp-agent/texts.ts';
+import type { AgentCatalogPort, AgentProgramPort, SkillsPort, UserInputPort } from '../ports.ts';
 import type { FileFact } from '../file-facts.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
@@ -32,6 +35,7 @@ import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import {
   ApiError,
+  agentRefused,
   clientRefused,
   conflict,
   issueUnreadable,
@@ -109,7 +113,7 @@ export type RunLimitDefaults = { maxSteps: number; maxTotalTokens: number; appro
 
 export type RunServiceDefaults = { runTimeoutMs: number; limits: RunLimitDefaults };
 
-export type ModelListing = { views: ModelViews; start: string | null };
+export type ModelListing = { views: ModelViews; start: string | null; roles?: { compaction?: string | undefined } };
 
 export type SessionCreateSettings = {
   defaultMode?: PermissionMode;
@@ -128,7 +132,8 @@ export type RunAppDeps = {
   personCapability: string;
   version: string;
   modelListing: (signal: AbortSignal) => Promise<ModelListing>;
-  modelCapabilities: (model: string, signal: AbortSignal) => Promise<Capabilities>;
+  modelCapabilities: (model: string, signal: AbortSignal) => Promise<ModelCapabilities>;
+  agentProgram?: AgentProgramPort;
   sessionCreateSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   sessionReadSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   autoModeKey: (model: string, signal: AbortSignal) => Promise<AutoFitKey | undefined>;
@@ -254,6 +259,10 @@ const refuseOversizeImages = (images: readonly { data: string }[] | undefined): 
   const oversize = (images ?? []).map((image) => base64ByteLength(image.data)).find((byteLength) => byteLength > PROMPT_IMAGE_MAX_BYTES);
   if (oversize !== undefined) throw imageTooLarge(oversize, PROMPT_IMAGE_MAX_BYTES);
 };
+
+const AGENT_COMPACT_COMMAND = 'compact';
+
+const agentCompactCommandOf = (commands: readonly { readonly name: string }[] | undefined): { readonly name: string } | undefined => commands?.find((command) => command.name === AGENT_COMPACT_COMMAND);
 
 const requestedModelOf = (text: string, views: ModelViews): string => {
   const resolution = resolveTypedModelRef(typedModelText(text), views);
@@ -406,8 +415,68 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     return listed;
   };
 
+  const agentFactsOf = (session: Session, profile: string): AgentSessionView => {
+    const reportedFor = store.readAgentSession(session.id)?.profile;
+    return agentViewOf(reportedFor === undefined || reportedFor === profile ? store.readAgentState(session.id) : {}, deps.agentProgram?.checkedState(profile), session.agentMode);
+  };
+
+  const agentViewOfSession = async (session: Session, signal: AbortSignal): Promise<AgentSessionView | undefined> => {
+    const target = await deps.agentProgram?.target(session.model, signal);
+    return target === undefined ? undefined : agentFactsOf(session, target.profile);
+  };
+
+  const requireAgentChoice = (view: AgentSessionView, category: 'mode' | 'thought_level', value: string, display: string): void => {
+    const choices = agentChoicesOf(view, category);
+    const param = category === 'mode' ? 'agentMode' : 'effort';
+    if (choices === undefined) throw invalidRequest(agentChoicesUnknownText(category === 'mode' ? 'modes' : 'thinking levels', display), param);
+    const available = choices.options.map((option) => option.value);
+    if (!available.includes(value)) throw invalidRequest(unknownAgentChoiceText(category === 'mode' ? 'mode' : 'effort', value, display, available), param);
+  };
+
+  const checkedChoices = async (view: (profile: string) => AgentSessionView, model: string, choices: { readonly effort?: string | null | undefined; readonly agentMode?: string | undefined }, signal: AbortSignal): Promise<void> => {
+    const target = await deps.agentProgram?.target(model, signal);
+    const display = displayIn((await gatewayListing(signal)).views, model);
+    if (target === undefined) {
+      if (choices.agentMode !== undefined) throw invalidRequest(agentModeForOwnModelText(display), 'agentMode');
+      if (typeof choices.effort === 'string' && !isReasoningEffort(choices.effort)) throw invalidRequest(unknownAgentChoiceText('effort', choices.effort, display, REASONING_EFFORTS), 'effort');
+      return;
+    }
+    if (typeof choices.effort === 'string') requireAgentChoice(view(target.profile), 'thought_level', choices.effort, display);
+    if (choices.agentMode !== undefined) requireAgentChoice(view(target.profile), 'mode', choices.agentMode, display);
+  };
+
+  const refuseHandOverTooLarge = async (session: Session, model: string, signal: AbortSignal): Promise<void> => {
+    const target = await deps.agentProgram?.target(model, signal);
+    if (target === undefined || (await deps.agentProgram?.target(session.model, signal))?.profile === target.profile) return;
+    const window = store.readAgentWindow(target.profile);
+    if (window === undefined) return;
+    const estimate = handOverEstimateOf(store, session.id);
+    if (handOverFitOf(estimate, window).kind !== 'over') return;
+    const listing = await gatewayListing(signal);
+    const role = listing.roles?.compaction;
+    const capable = role !== undefined && listing.views.some((view) => view.canon === role && canDoJob(view, 'compaction'));
+    if (!capable) throw invalidRequest(handOverTooLargeText(displayIn(listing.views, model), estimate, window), 'model');
+  };
+
+  const sendAgentMode = async (session: Session, mode: string, signal: AbortSignal): Promise<Session> => {
+    const target = await deps.agentProgram?.target(session.model, signal);
+    const live = target === undefined ? undefined : deps.agentProgram?.sessions.live(session.id);
+    if (target === undefined || live === undefined || live.profile !== target.profile) {
+      const kept = store.setAgentMode(session.id, mode);
+      if (kept.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
+      return kept.session;
+    }
+    const answer = await live.setMode(mode);
+    if (answer.kind === 'refused') throw answer.error.code === SIGNED_OUT_CODE ? agentRefused('sign_in', SIGN_IN_REQUIRED_CODE, target.program.signInText) : agentRefused('failed', AGENT_FAILURE_CODE, answer.error.message);
+    if (answer.kind === 'ended') throw agentRefused('failed', AGENT_FAILURE_CODE, live.endText(answer.end));
+    const cleared = store.setAgentMode(session.id, null);
+    if (cleared.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
+    return cleared.session;
+  };
+
   const sessionViewOf = async (session: Session, signal: AbortSignal, loaded?: SessionCreateSettings) => {
-    const view = toSessionView(store, listedSessionOf(session.id));
+    const agent = await agentViewOfSession(session, signal);
+    const view = { ...toSessionView(store, listedSessionOf(session.id)), ...(agent === undefined ? {} : { agent }) };
     if (session.permissionMode !== 'auto') return view;
     const settings = loaded ?? (await sessionReadSettingsOf(session.cwd, signal));
     const model = settings.autoModeClassifier ?? session.model;
@@ -429,6 +498,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     const { views, start } = await gatewayListing(context.req.raw.signal);
     const model = body.model !== undefined ? requestedModelOf(body.model, views) : startModelOf({ count: views.length, start });
     if (model === undefined) throw targetNotReady(messageOf('noModelConnected', 'cli'));
+    await checkedChoices((profile) => agentViewOf({}, deps.agentProgram?.checkedState(profile), null), model, { effort: body.effort, agentMode: body.agentMode }, context.req.raw.signal);
     const settings = await sessionSettingsOf(cwd, context.req.raw.signal);
     const additionalDirectories: string[] = [];
     const seen = new Set<string>([await paths.comparablePath(cwd)]);
@@ -450,7 +520,10 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     const mcpServers = checkedMcpServers(body.mcpServers ?? {});
     const carried = body.screen === undefined ? undefined : requireSession(body.screen.carry);
     refuseNewWork();
-    const session = store.createSession({ cwd, env: stripped.env, permissionMode, model, ...(body.effort === undefined ? {} : { effort: body.effort }), ...(body.outputStyle === undefined ? {} : { outputStyle: body.outputStyle }), bypassAllowed, ...(body.sandboxNetwork === undefined ? {} : { sandboxNetwork: body.sandboxNetwork }), additionalDirectories, mcpServers, ...(carried === undefined ? {} : { carryWarningsFrom: carried.id }) });
+    const saved = await deps.agentProgram?.target(model, context.req.raw.signal);
+    const effort = body.effort ?? saved?.effort;
+    const agentMode = body.agentMode ?? saved?.mode;
+    const session = store.createSession({ cwd, env: stripped.env, permissionMode, model, ...(effort === undefined ? {} : { effort }), ...(agentMode === undefined ? {} : { agentMode }), ...(body.outputStyle === undefined ? {} : { outputStyle: body.outputStyle }), bypassAllowed, ...(body.sandboxNetwork === undefined ? {} : { sandboxNetwork: body.sandboxNetwork }), additionalDirectories, mcpServers, ...(carried === undefined ? {} : { carryWarningsFrom: carried.id }) });
     const notice = body.terminalUi === false ? await undecidedFolderNotice(store.trust, cwd, context.req.raw.signal) : {};
     return json({ session: await sessionViewOf(session, context.req.raw.signal, settings), strippedEnvKeys: stripped.removed, ...notice }, 201, { location: `/v1/sessions/${session.id}` });
   };
@@ -494,6 +567,8 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       checkModeAllowed(body.permissionMode, session.bypassAllowed, settings.autoModeClassifier, (await gatewayListing(context.req.raw.signal)).views);
     }
     const model = body.model === undefined ? undefined : requestedModelOf(body.model, (await gatewayListing(context.req.raw.signal)).views);
+    if (model !== undefined && model !== session.model) await refuseHandOverTooLarge(session, model, context.req.raw.signal);
+    await checkedChoices((profile) => agentFactsOf(session, profile), model ?? session.model, { effort: body.effort, agentMode: body.agentMode }, context.req.raw.signal);
     const mcpServers = body.mcpServers === undefined ? undefined : checkedMcpServers(body.mcpServers);
     const screen = body.screen === undefined || body.screen === 'new' ? body.screen : { carry: requireSession(body.screen.carry).id };
     let nextName: string | null | undefined;
@@ -513,12 +588,19 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       if (switched.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
       current = switched.session;
     }
-    const effort = body.effort === undefined && model !== undefined && model !== session.model && current.effort !== null ? null : body.effort;
+    const switchedAway = model !== undefined && model !== session.model;
+    const effort = body.effort === undefined && switchedAway && current.effort !== null ? null : body.effort;
+    if (switchedAway && body.agentMode === undefined && current.agentMode !== null) {
+      const cleared = store.setAgentMode(session.id, null);
+      if (cleared.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
+      current = cleared.session;
+    }
     if (effort !== undefined) {
       const result = store.setEffort(session.id, effort);
       if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
       current = result.session;
     }
+    if (body.agentMode !== undefined) current = await sendAgentMode(current, body.agentMode, context.req.raw.signal);
     if (body.outputStyle !== undefined) {
       const result = store.setOutputStyle(session.id, body.outputStyle);
       if (result.kind === 'not_found') throw notFound(`session ${session.id} does not exist`);
@@ -634,7 +716,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     return json({ agents: agents.agents.map(toAgentView), warnings: [...agents.warnings] });
   };
 
-  const capabilitiesOf = async (session: Session, signal: AbortSignal): Promise<Capabilities> => {
+  const capabilitiesOf = async (session: Session, signal: AbortSignal): Promise<ModelCapabilities> => {
     try {
       return await deps.modelCapabilities(session.model, signal);
     } catch (error) {
@@ -644,7 +726,9 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
 
   const requireImageInput = async (session: Session, images: readonly unknown[] | undefined, signal: AbortSignal): Promise<void> => {
     if (images === undefined || images.length === 0) return;
-    if (!(await capabilitiesOf(session, signal)).imageInput) throw imageInputUnsupported(displayIn((await gatewayListing(signal)).views, session.model));
+    const capabilities = await capabilitiesOf(session, signal);
+    if (isConversationCapabilities(capabilities)) return;
+    if (!capabilities.imageInput) throw imageInputUnsupported(displayIn((await gatewayListing(signal)).views, session.model));
   };
 
   const locatedIssue = (url: string): IssueReference => {
@@ -669,9 +753,15 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     }
   };
 
+  const agentWindowOf = async (session: Session, signal: AbortSignal): Promise<number | undefined> => {
+    const target = await deps.agentProgram?.target(session.model, signal);
+    return target === undefined ? undefined : deps.store.readAgentWindow(target.profile);
+  };
+
   const attachedTo = async (session: Session, text: string, attachMentions: boolean | undefined, signal: AbortSignal): Promise<AttachedMentions> => {
     if (attachMentions !== true || mentionsOf(text).length === 0) return { attachments: [], images: [] };
     const capabilities = await capabilitiesOf(session, signal);
+    if (isConversationCapabilities(capabilities)) return deps.userInput.attach(session, text, { ceiling: (await agentWindowOf(session, signal)) ?? Number.POSITIVE_INFINITY, imageInput: true, signal });
     return deps.userInput.attach(session, text, { ceiling: capabilities.contextWindow - outputReserveFor(capabilities), imageInput: capabilities.imageInput, signal });
   };
 
@@ -733,6 +823,11 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     return terms;
   };
 
+  const modelViewOfSession = async (session: Session, signal: AbortSignal) => {
+    const listing = await listingUnlessRestarting(signal);
+    return listing === undefined ? undefined : resolveStoredModelRef(storedModelRef(session.model), listing.views);
+  };
+
   const reportedView = async (runId: string, signal: AbortSignal) => {
     const { report, run } = await store.journalFacts.report({ runId }, signal);
     return { ...storedRunView(store, run), report };
@@ -771,6 +866,10 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       { ...(body.mandate === undefined ? {} : { mandate: body.mandate }), ...(body.limits === undefined ? {} : { limits: body.limits }), ...(body.timeoutMs === undefined ? {} : { timeoutMs: body.timeoutMs }) },
       context.req.raw.signal,
     );
+    if (body.skill !== undefined) {
+      const sessionView = await modelViewOfSession(session, context.req.raw.signal);
+      if (sessionView !== undefined && !answersRequest(sessionView, {})) throw invalidRequest(modelRequestRefusal(displayIn((await gatewayListing(context.req.raw.signal)).views, sessionView.canon), sessionView), 'skill');
+    }
     const skill = body.skill === undefined ? undefined : await activationOf(session, body.skill, context.req.raw.signal);
     await requireImageInput(session, body.images, context.req.raw.signal);
     const attached = await attachedTo(session, body.input, body.attachMentions, context.req.raw.signal);
@@ -811,13 +910,22 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     refuseNewWork();
     const body = validateBody<CompactSessionRequest>('CompactSessionRequest', await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes));
     const terms = await admittedTermsOf(session, {}, context.req.raw.signal);
+    const sessionView = await modelViewOfSession(session, context.req.raw.signal);
+    const agentView = await agentViewOfSession(session, context.req.raw.signal);
+    const conversationTarget = sessionView === undefined && (await deps.agentProgram?.target(session.model, context.req.raw.signal)) !== undefined;
+    const isConversation = sessionView?.outputKind === 'conversation' || conversationTarget;
+    const agentCompacts = isConversation && agentView !== undefined && agentCompactCommandOf(agentView.commands) !== undefined;
+    if ((sessionView !== undefined && !canDoJob(sessionView, 'compaction') && !agentCompacts) || (conversationTarget && !agentCompacts)) {
+      const display = sessionView === undefined ? session.model : displayIn((await gatewayListing(context.req.raw.signal)).views, sessionView.canon);
+      throw invalidRequest(modelJobRefusal(display, 'compaction', sessionView ?? { outputKind: 'conversation' }), 'model');
+    }
     refuseNewWork();
     if (store.userShell.runActive(session.id)) throw conflict(USER_SHELL_RUN_ACTIVE_CODE, 'a run of this session is working; the compaction starts when it has ended');
     const result = await store.createRunAndEnqueue(session.id, {
       input: compactInputOf(body.instructions),
       timeoutMs: terms.timeoutMs,
       limits: terms.limits,
-      pins: compactPinOf(body.instructions),
+      pins: agentCompacts ? {} : compactPinOf(body.instructions),
       history: 'inherit',
       ...(clientId === undefined ? {} : { clientId }),
     });

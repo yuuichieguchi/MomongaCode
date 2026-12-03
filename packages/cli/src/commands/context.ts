@@ -20,7 +20,7 @@ import {
 import type { BenchmarkResult, ContextDataset, GuidelineCompletion, GuidelineCompletionRequest, ImproveInput, ImproveOutcome, Transcript } from '@momonga/eval';
 import { EXIT_USAGE, codeDigestOfRunningProcess, currentSocketResolver, resolveLayoutLocks } from '@momonga/foundation';
 import type { MomongaPaths, KernelLockMechanism } from '@momonga/foundation';
-import { ESTIMATED_CHARACTERS_PER_TOKEN, LOWEST_REASONING_EFFORT, displayMapOf, isConversationCapabilities, isNotListedCapabilities, jsonReplyOf, messageOf, modelRequestRefusal, notListedMessage, summaryTokenCapFor } from '@momonga/protocol';
+import { ESTIMATED_CHARACTERS_PER_TOKEN, LOWEST_REASONING_EFFORT, answersRequest, canDoJob, displayMapOf, isConversationCapabilities, isNotListedCapabilities, jsonReplyOf, messageOf, modelJobRefusal, modelRequestRefusal, notListedMessage, summaryTokenCapFor } from '@momonga/protocol';
 import type { ChainCapabilities, CreateResponseBody, GuidelineView, GuidelinesResponse, ResponseResource, StreamEvent } from '@momonga/protocol';
 import type { RuntimeClient } from '../client/runtime-client.ts';
 import { createGatewayClient as createCliGatewayClient } from '../client/gateway-client.ts';
@@ -204,6 +204,16 @@ export const contextImprove = async (
   const models = await shellModelsOf(ports, options.interrupt);
   const pinned = options.model !== undefined ? pinnedModelOf(models, options.model, 'analysis') : models.resolved.start;
   if (pinned === undefined) throw new ContextImproveError(messageOf('noModelConnected', 'cli'));
+  const views = models.resolved.views;
+  const pinnedView = views.find((candidate) => candidate.canon === pinned);
+  if (pinnedView !== undefined && !answersRequest(pinnedView, {})) {
+    throw new ContextImproveError(modelRequestRefusal(displayMapOf(views).get(pinned) ?? pinned, pinnedView));
+  }
+  const analysisCanon = models.resolved.roles.analysis ?? pinned;
+  const analysisView = views.find((candidate) => candidate.canon === analysisCanon);
+  if (analysisView !== undefined && !canDoJob(analysisView, 'analysis')) {
+    throw new ContextImproveError(modelJobRefusal(displayMapOf(views).get(analysisCanon) ?? analysisCanon, 'analysis', analysisView));
+  }
   const effectiveCandidates = options.candidates ?? (options.tokenCap === undefined ? DEFAULT_CONTEXT_IMPROVE_CANDIDATES : undefined);
   if (options.yes !== true) {
     const shownModel = displayMapOf(models.resolved.views).get(pinned) ?? pinned;

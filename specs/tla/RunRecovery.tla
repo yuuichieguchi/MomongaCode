@@ -953,6 +953,17 @@ SweepHuman(r) ==
        IN SetStore(Change(S0, r, "STOPPED", lead, FALSE, FALSE))
     /\ UNCHANGED <<serving, genLock, childGen, ownerDead, idem, idemRes, eff, dl, child, pc, wr, wt, ws, lost, wcancel, wresp, wretry, wlock, wstep, flags>>
 
+WithdrawRequeue(r) ==
+    /\ run[r].status = "WAITING_HUMAN"
+    /\ "QUEUED" \in ServiceEdges["WAITING_HUMAN"]
+    /\ LET due == PendingStep(Snap, r)
+           S0 == [Snap EXCEPT !.appr[r] = [s \in Steps |-> IF s \in due THEN "withdrawn" ELSE @[s]]]
+           lead == IF due = {} THEN <<>>
+                   ELSE LET s == CHOOSE x \in due : TRUE
+                        IN <<E(CancelledKind(Snap, r, s), s, "withdrawn", "")>>
+       IN SetStore(Change(S0, r, "QUEUED", lead, FALSE, FALSE))
+    /\ UNCHANGED <<serving, genLock, childGen, ownerDead, idem, idemRes, eff, dl, child, pc, wr, wt, ws, lost, wcancel, wresp, wretry, wlock, wstep, flags>>
+
 SweepTool(r) ==
     /\ run[r].status = "WAITING_TOOL" /\ dl[r]
     /\ "QUEUED" \in ServiceEdges["WAITING_TOOL"]
@@ -1023,7 +1034,7 @@ NextWithoutSweeper ==
     \/ RetryVerdict
     \/ Terminated
 
-Next == NextWithoutSweeper \/ \E r \in Runs : KeepVerdict(FinishCancelled(r))
+Next == NextWithoutSweeper \/ \E r \in Runs : KeepVerdict(FinishCancelled(r)) \/ KeepVerdict(WithdrawRequeue(r))
 
 WorkerStep(w) == KeepVerdict(Step(w)) \/ VerdictStep(w)
 

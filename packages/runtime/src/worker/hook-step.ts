@@ -142,7 +142,9 @@ const isSubagentRun = (ctx: ClaimContext): boolean => ctx.run.parentRunId !== nu
 
 type StartRowWait = 'reached' | 'deadline';
 
-const waitForStartRows = async (ctx: ClaimContext, sessionId: string): Promise<StartRowWait> => {
+export type HeldFactsContext = Pick<ClaimContext, 'options' | 'run' | 'claim' | 'control' | 'terminals' | 'journal'>;
+
+const waitForStartRows = async (ctx: HeldFactsContext, sessionId: string): Promise<StartRowWait> => {
   const { store, clock, timers } = ctx.options;
   const timing = { now: () => clock.now(), monotonicMs: () => timers.monotonicMs(), setTimeout: timers.setTimeout.bind(timers), clearTimeout: timers.clearTimeout.bind(timers) };
   const deadline = timers.monotonicMs() + (ctx.run.deadlineAt - clock.now());
@@ -236,4 +238,19 @@ export const runStopHooks = async (ctx: ClaimContext): Promise<'continue' | 'all
   ctx.journal.append([...lifecycle.executions.map(hookCompleted), ...feedback]);
   return result.continueWith === undefined ? 'allow' : 'continue';
   });
+};
+
+export const takeHeldFactsWithoutActing = async (ctx: HeldFactsContext): Promise<'continue' | 'stopped'> => {
+  if (ctx.options.store.readRunEventsOfTypes(ctx.run.id, ['model.requested']).length === 0) {
+    if ((await waitForStartRows(ctx, ctx.run.sessionId)) === 'deadline') {
+      await ctx.terminals.finish('STOPPED', { stopReason: 'timeout' });
+      return 'stopped';
+    }
+    const started = await ctx.options.store.sessionFacts.takeStartOutcomes(ctx.claim, { applyHalt: false });
+    if (started.kind === 'lease_lost') return ctx.control.lost();
+    if (started.outcomes.length > 0) ctx.journal.sync();
+  }
+  const pending = await ctx.options.store.sessionFacts.takePendingContext(ctx.claim);
+  if (pending.kind === 'lease_lost') return ctx.control.lost();
+  return 'continue';
 };

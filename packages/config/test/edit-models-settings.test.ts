@@ -676,7 +676,7 @@ describe('the plan is judged with the plan profiles of the loader (P-159)', () =
 });
 
 describe('a field writer changes only the fields of its table, and a rewrite keeps every key it did not change', () => {
-  const MODEL_FIELDS_SENTENCE = 'is not a field of a model that can be set. The fields are: id, effort, toolCalling, outputBoundField, maxConcurrency, admissionTimeoutMs, capabilities.contextWindow,';
+  const MODEL_FIELDS_SENTENCE = 'is not a field of a model that can be set. The fields are: id, effort, mode, toolCalling, outputBoundField, maxConcurrency, admissionTimeoutMs, capabilities.contextWindow,';
   const SERVER_FIELDS_SENTENCE = 'is not a field of a server that can be set. The fields are: adapter, baseUrl, socketPath, apiKeyEnv, apiKeySecret, plan.account, server, binary, readyTimeoutMs, billing, apiVersion, answers, idempotencyKeyHeader, maxConcurrency, admissionTimeoutMs.';
 
   it('setting the id of a model that is referred to renames it and rewrites every reference in the same write', async () => {

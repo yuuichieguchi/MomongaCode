@@ -1,5 +1,5 @@
 import type { Capabilities, CountTokensRequest, CountTokensResult, CreateResponseBody } from '@momonga/protocol';
-import { createGatewayClient } from '@momonga/runtime';
+import { createGatewayClient, ownCapabilitiesOf } from '@momonga/runtime';
 import type { GatewayClient } from '@momonga/runtime';
 import { registerE2eCleanup } from './home.ts';
 import { SUPERVISOR_APP_VERSION, UPSTREAM_MODEL_REF } from './stack.ts';
@@ -35,6 +35,6 @@ export const createGatewayCountClient = (gatewaySocket: string): GatewayCountCli
   return {
     gateway,
     count: (body) => gateway.countTokens(countRequestOf(body as CreateResponseBody), { signal: signal() }),
-    capabilities: () => gateway.capabilities(E2E_MODEL, { signal: signal() }),
+    capabilities: async () => ownCapabilitiesOf(await gateway.capabilities(E2E_MODEL, { signal: signal() }), E2E_MODEL),
   };
 };

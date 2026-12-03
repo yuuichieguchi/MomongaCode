@@ -268,7 +268,7 @@ export {
   SANDBOX_KILL_GRACE_MS,
   mcpPoolCloseBoundMs,
   runtimeTeardownBudgetMs,
-  agentChecksStepBoundMs,
+  agentProgramsStepBoundMs,
   RUNTIME_STOP_SWEPT_MARKER_KINDS,
   runtimeAbortStopBudgetMs,
   STARTUP_TIMEOUT_MS,

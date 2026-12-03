@@ -2,6 +2,7 @@ import { GENERATION_STARTING_CODE, MOVED_CODE } from '@momonga/foundation';
 import { SERVICE_UNAVAILABLE_STATUS, TARGET_NOT_READY, TARGET_PROBE_FAILED, measuringLineOf, measuringWireOf, messageOf } from '@momonga/protocol';
 import type { Measuring, MeasuringWire } from '@momonga/protocol';
 import { MODEL_NOT_FOUND_CODE } from '../gateway-client.ts';
+import { imageInputUnsupportedText } from '../model-capabilities.ts';
 
 export type ApiErrorInit = {
   status: number;
@@ -112,6 +113,9 @@ export const issueUnreadable = (url: string, reason: string): ApiError =>
 export const serviceUnavailable = (code: 'draining' | 'gateway_unavailable', message: string): ApiError =>
   new ApiError({ status: SERVICE_UNAVAILABLE_STATUS, type: 'server_error', code, message, headers: { 'retry-after': '1' } });
 
+export const agentRefused = (kind: 'sign_in' | 'failed', code: string, message: string): ApiError =>
+  kind === 'sign_in' ? new ApiError({ status: 409, type: 'conflict', code, message }) : new ApiError({ status: 502, type: 'server_error', code, message });
+
 export const gatewayAnswer = (answer: { status: number; type: string; code: string; message: string }): ApiError => new ApiError(answer);
 export const MOVED_MESSAGE = 'This daemon has been replaced by a newer version and accepts no new work. The request was not run; send it again.';
 
@@ -134,7 +138,7 @@ export const imageInputUnsupported = (display: string): ApiError =>
     status: 422,
     type: 'invalid_request',
     code: 'image_input_unsupported',
-    message: `the model "${display}" does not declare image input`,
+    message: imageInputUnsupportedText(display),
     param: 'images',
   });
 

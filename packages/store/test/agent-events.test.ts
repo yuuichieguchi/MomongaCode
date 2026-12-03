@@ -227,4 +227,24 @@ describe('the session events agent.state and agent.session', () => {
     ];
     expect(agentStateOf(events)).toEqual({ mode: 'plan', usage: { used: 4, size: 10 }, commands: COMMANDS });
   });
+
+  it('scopes readAgentState to the active profile across model.changed and agent.session switches while keeping pre-session facts of the same profile', () => {
+    const { store } = harness();
+    const session = newSession(store);
+    store.recordAgentSessionEvent(session.id, { type: 'agent.state', fact: 'commands', commands: COMMANDS });
+    store.recordAgentSessionEvent(session.id, { type: 'agent.state', fact: 'usage', used: 12, size: 1000 });
+    store.recordAgentSessionEvent(session.id, { type: 'agent.session', profile: 'profile-a', agentSessionId: 'agy-a', throughRunId: 'r1' });
+    expect(store.readAgentState(session.id)).toEqual({ commands: COMMANDS, usage: { used: 12, size: 1000 } });
+
+    store.setModel(session.id, 'profile-b-model');
+    expect(store.readAgentState(session.id)).toEqual({});
+
+    store.recordAgentSessionEvent(session.id, { type: 'agent.state', fact: 'mode', mode: 'ask' });
+    store.recordAgentSessionEvent(session.id, { type: 'agent.session', profile: 'profile-b', agentSessionId: 'agy-b', throughRunId: 'r2' });
+    expect(store.readAgentState(session.id)).toEqual({ mode: 'ask' });
+
+    store.recordAgentSessionEvent(session.id, { type: 'agent.state', fact: 'commands', commands: [COMMANDS[0]!] });
+    store.recordAgentSessionEvent(session.id, { type: 'agent.session', profile: 'profile-c', agentSessionId: 'agy-c', throughRunId: 'r3' });
+    expect(store.readAgentState(session.id)).toEqual({});
+  });
 });

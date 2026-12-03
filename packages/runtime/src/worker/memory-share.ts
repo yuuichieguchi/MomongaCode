@@ -28,11 +28,23 @@ const windowRunOf = async (store: RuntimeStore, runId: string, events: readonly 
 const shareOfParent = (store: RuntimeStore, parentRunId: string): number | undefined =>
   recordedShareOf(parentRunId, store.readRunEventsOfTypes(parentRunId, ['run.started']));
 
+const MAX_WINDOW_SCAN_PAGES = 20;
+
 const shareFromWindow = async (store: RuntimeStore, project: string): Promise<number> => {
   const recent: { share: number; window: ContributionWindowRun }[] = [];
-  for (const run of store.lastTerminalRootRuns(project, CONTRIBUTION_WINDOW_RUNS)) {
-    const events = store.readRunEventsOfTypes(run.id, ['run.started', 'context.contribution', 'context.memories_loaded']);
-    recent.push({ share: recordedShareOf(run.id, events) ?? DEFAULT_MEMORY_SHARE, window: await windowRunOf(store, run.id, events) });
+  let before: { readonly createdAt: number; readonly id: string } | undefined;
+  for (let page = 0; page < MAX_WINDOW_SCAN_PAGES && recent.length < CONTRIBUTION_WINDOW_RUNS; page += 1) {
+    const runs = store.lastTerminalRootRuns(project, CONTRIBUTION_WINDOW_RUNS, before);
+    if (runs.length === 0) break;
+    for (const run of runs) {
+      const events = store.readRunEventsOfTypes(run.id, ['run.started', 'context.contribution', 'context.memories_loaded']);
+      if (events.some((event) => event.type === 'run.started' && event.pins['outputKind'] === 'conversation')) continue;
+      recent.push({ share: recordedShareOf(run.id, events) ?? DEFAULT_MEMORY_SHARE, window: await windowRunOf(store, run.id, events) });
+      if (recent.length >= CONTRIBUTION_WINDOW_RUNS) break;
+    }
+    if (runs.length < CONTRIBUTION_WINDOW_RUNS) break;
+    const last = runs.at(-1)!;
+    before = { createdAt: last.createdAt, id: last.id };
   }
   const previous = recent[0]?.share;
   return nextMemoryShare({ previous, runs: recent.filter((entry) => entry.share === previous).map((entry) => entry.window) });

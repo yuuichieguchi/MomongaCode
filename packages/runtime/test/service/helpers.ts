@@ -14,7 +14,7 @@ import { computeFileRules } from '@momonga/policy';
 import * as protocol from '@momonga/protocol';
 import type { HooksSettings, ModelViews, PermissionMode, ReasoningEffort, PermissionOption, RunEvent, RunEventPayload } from '@momonga/protocol';
 import * as runtime from '@momonga/runtime';
-import type { EvidenceRun, ToolRuntimePort, Worker, WorkerOptions } from '@momonga/runtime';
+import type { AgentProgramPort, EvidenceRun, ToolRuntimePort, Worker, WorkerOptions } from '@momonga/runtime';
 import type { SandboxPolicy } from '@momonga/sandbox';
 import { openRuntimeStore } from '@momonga/store';
 import { journalReaderPreparer } from '../worker/harness.ts';
@@ -114,8 +114,9 @@ export type FakePorts = {
   listingFailure: { error?: unknown };
   listed: string[];
   shown: { views?: ModelViews };
+  roles: { compaction?: string };
   start: { model: string | null | undefined };
-  modelListing: () => Promise<{ views: ModelViews; start: string | null }>;
+  modelListing: () => Promise<{ views: ModelViews; start: string | null; roles: { compaction?: string } }>;
   sessionCreateSettings: (cwd: string) => Promise<SessionCreateSettingsResult>;
   sessionReadSettings: (cwd: string) => Promise<SessionCreateSettingsResult>;
   unkeyedModels: Set<string>;
@@ -130,6 +131,7 @@ export const createFakePorts = (): FakePorts => {
   const listed: string[] = [MODEL_ID, OTHER_MODEL_ID];
   const start: { model: string | null | undefined } = { model: undefined };
   const shown: { views?: ModelViews } = {};
+  const roles: { compaction?: string } = {};
   const unkeyedModels = new Set<string>();
   const settingsOf = (cwd: string): SessionCreateSettingsResult => {
     const real = fs.existsSync(cwd) ? fs.realpathSync(cwd) : cwd;
@@ -151,11 +153,12 @@ export const createFakePorts = (): FakePorts => {
     listingFailure,
     listed,
     shown,
+    roles,
     start,
     modelListing: async () => {
       if (listingFailure.error !== undefined) throw listingFailure.error;
       const views = shown.views ?? listed.map((model) => ({ canon: model, provider: FAKE_PROVIDER, ownName: model, naming: 'account' as const }));
-      return { views, start: start.model === undefined ? (views[0]?.canon ?? null) : start.model };
+      return { views, start: start.model === undefined ? (views[0]?.canon ?? null) : start.model, roles };
     },
     sessionCreateSettings: async (cwd) => {
       settingsCalls.push(cwd);
@@ -494,6 +497,7 @@ export type ServiceOverrides = {
   imageInput?: boolean;
   beforeCapabilities?: () => Promise<void>;
   capabilitiesOf?: (model: string) => Promise<unknown>;
+  agentProgram?: AgentProgramPort;
   runCost?: (runs: readonly { runId: string; sessionId: string }[], signal: AbortSignal, includeRunless: boolean) => Promise<unknown>;
   reportCost?: (runIds: readonly string[], signal: AbortSignal) => Promise<unknown>;
   recomputeFacts?: (runIds: readonly string[], signal: AbortSignal) => Promise<unknown>;
@@ -513,7 +517,7 @@ export type ServiceOverrides = {
   evidenceRun?: (project: string) => EvidenceRun;
   issues?: IssuePort;
   delegation?: DelegationPort;
-  modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; start: string | null }>;
+  modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; start: string | null; roles?: { compaction?: string } }>;
   gateway?: FakeGateway;
 };
 
@@ -611,6 +615,18 @@ const unusedHookCommands = (store: RuntimeStore) => ({
   reapGeneration: async (): Promise<void> => undefined,
 });
 
+export const unusedAgentSessions: AgentProgramPort['sessions'] = {
+  open: async () => {
+    throw new Error('this test opens no agent program');
+  },
+  live: () => undefined,
+  turnOf: () => undefined,
+  recheck: () => undefined,
+  stop: async () => undefined,
+  stopped: async () => undefined,
+  ended: async () => undefined,
+};
+
 const provedMandateVerification: MandateRunVerification = async () => ({ verdict: 'proved', solver: 'test-solver', refuted: [], unknown: [], notProved: [] });
 
 const unusedPolicyVerification: PolicyVerification = async () => {
@@ -654,6 +670,7 @@ export const serviceOptions = (
   skillFiles: nodeFileSystem,
   mcp: overrides.mcp ?? unusedMcpAdmin,
   fileFacts: overrides.fileFacts ?? (async () => []),
+  ...(overrides.agentProgram === undefined ? {} : { agentProgram: overrides.agentProgram }),
   modelReasoningNotices: overrides.modelReasoningNotices ?? (async () => new Map<string, string>()),
   userInput: overrides.userInput ?? unusedUserInput,
   defaults: { model: MODEL_ID, runTimeoutMs: DEFAULT_TIMEOUT_MS, limits: { ...DEFAULT_LIMITS } },

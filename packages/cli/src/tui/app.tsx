@@ -5,7 +5,8 @@ import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSy
 import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { DEFAULT_PERMISSION_MODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
-import type { CarriedScreen, SessionScreen, OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import { agentViewWithFact, answersRequest, canDoJob, modelJobRefusal, modelRequestRefusal } from '@momonga/protocol';
+import type { AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
 import { resetLineOf } from './reset-line.ts';
@@ -95,8 +96,9 @@ import { watchFileLinks } from './screen/file-link-watch.ts';
 import { AgentList, agentListDrawn, agentListLines, agentListRequest, chosenIndexOf, viewTargetsOf } from './screen/subagents.tsx';
 import type { ViewTarget } from './screen/subagents.tsx';
 import { agentHeader, createAgentViews, endStateOf } from './screen/agent-views.ts';
-import { acceptedEffortsOf, declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWithEffort, sentEffort, shownEffort } from './effort.ts';
+import { acceptedEffortsOf, declaredReasoning, effortChoiceText, effortInForce, effortLine, modelWithEffort, ownEffortOf, sentEffort, shownEffort } from './effort.ts';
 import { effortAnswerText, writeModelEffort } from './commands/effort.ts';
+import { AGENT_COMMAND_CLASH_NOTE, agentAdaptedCommands, agentChoiceLabel, agentChoicesOfKind, agentContextPercent, agentCurrentOf, agentPillText, agentSlashCommands, nextAgentMode } from './agent-session.ts';
 import { writeStart } from './models/order.ts';
 import { SCROLLBAR_COLUMNS, TranscriptView } from './screen/transcript-view.tsx';
 import { usePromptPointer, usePrompts } from './screen/use-prompts.tsx';
@@ -111,6 +113,7 @@ import { createWaitStore, waitFactsOf } from './screen/waits.ts';
 import type { Phase, WaitState } from './screen/waits.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
 import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
+import { listedModelOf } from '../commands/models.ts';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
 import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
 import { extractSelection } from './screen/selection.ts';
@@ -438,7 +441,21 @@ export function App(props: AppProps) {
     planUseNotEnabled: (profile, account) => flows.planUseNotEnabled(profile, account),
     notEligible: (profile) => flows.notEligible(profile),
   };
-  const slash = createSlashRegistry([...sessionSlashCommands(baseSlash.list(), delegatingFlows), ...skillSlash]);
+  const [agentView, setAgentViewState] = useState<AgentSessionView | undefined>(undefined);
+  const agentViewRef = useRef<AgentSessionView | undefined>(undefined);
+  const [agentEffort, setAgentEffort] = useState<string | undefined>(undefined);
+  const agentShadowNoted = useRef<{ readonly sessionId?: string | undefined; readonly text: string }>({ text: '' });
+  const setAgentView = (next: AgentSessionView | undefined): void => {
+    agentViewRef.current = next;
+    setAgentViewState(next);
+  };
+  const seenSession = (session: SessionView): void => {
+    setAgentView(session.agent);
+    setAgentEffort(session.agent === undefined ? undefined : session.effort);
+  };
+  const ownSlash = [...sessionSlashCommands(baseSlash.list(), delegatingFlows), ...skillSlash];
+  const agentSlash = agentSlashCommands(agentView, new Set(ownSlash.flatMap(namesOf)));
+  const slash = createSlashRegistry([...agentAdaptedCommands(ownSlash, agentView), ...agentSlash.commands]);
   const [editor, setEditor] = useState<EditorState>(() => applyEarlyInput(emptyEditor(), props.earlyInput?.take() ?? []));
   const [mode, setModeState] = useState<PermissionMode>(props.initialMode ?? DEFAULT_PERMISSION_MODE);
   const [bypassAllowed, setBypassAllowed] = useState(false);
@@ -892,9 +909,28 @@ export function App(props: AppProps) {
   const applyEffort = async (chosen: ReasoningEffort | null): Promise<void> => {
     overlayPorts.closeScreen();
     const session = await runCancellable(() => backend.setEffort(chosen));
-    sessionEffortRef.current = session.effort;
-    setSessionEffort(session.effort);
+    sessionEffortRef.current = ownEffortOf(session.effort);
+    setSessionEffort(ownEffortOf(session.effort));
+    seenSession(session);
     rereadModel();
+  };
+
+  const agentFailed = (error: unknown): void => {
+    note(errorOf(error).message);
+  };
+
+  const applyAgentEffort = async (chosen: string | null): Promise<void> => {
+    overlayPorts.closeScreen();
+    const session = await runCancellable(() => backend.setEffort(chosen));
+    seenSession(session);
+  };
+
+  const applyAgentMode = async (chosen: string): Promise<void> => {
+    overlayPorts.closeScreen();
+    const session = await runCancellable(() => backend.setAgentMode(chosen));
+    seenSession(session);
+    const named = agentChoicesOfKind(session.agent, 'mode')?.options.find((choice) => choice.value === chosen);
+    if (named !== undefined) view.showToast(agentChoiceLabel(named));
   };
 
   const applyOutputStyle = async (chosen: OutputStyle | null): Promise<void> => {
@@ -915,6 +951,7 @@ export function App(props: AppProps) {
     agentsRef.current = fresh;
     setAgents(fresh);
     seenRootRuns.current.clear();
+    agentShadowNoted.current = { text: '' };
     externalWakePending.current = false;
     dropSuggestion();
     chooseRow(undefined);
@@ -994,31 +1031,33 @@ export function App(props: AppProps) {
     refreshSidebarSessions();
     sidebarRevealRef.current = { afterSeq: sessionsReadSeq.current };
     setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId, cwd: session.cwd }));
+    agentShadowNoted.current = { text: '' };
     setModeState(session.permissionMode);
+    seenSession(session);
     sessionModelRef.current = session.model;
     modelReadSeq.current += 1;
     endMeasuring();
     setSessionModel(session.model);
-    setSessionEffort(session.effort);
+    setSessionEffort(ownEffortOf(session.effort));
     setSessionOutputStyle(session.outputStyle);
     setBypassAllowed(session.bypassAllowed);
     const configured = (await reading).has(session.model);
     unconfiguredModel.current = !configured;
-    sessionEffortRef.current = session.effort;
+    sessionEffortRef.current = ownEffortOf(session.effort);
     effortNotedRef.current = false;
     const announce = !startsFromRecord.current;
     if (!configured) {
       cancelModelRead();
-      showBanner(connectedModel(session.model, session.effort, false), bannerNotices(), true);
-      if (announce) noteEffortChoice(session.model, session.effort);
+      showBanner(connectedModel(session.model, ownEffortOf(session.effort), false), bannerNotices(), true);
+      if (announce) noteEffortChoice(session.model, ownEffortOf(session.effort));
       if (announce) showAutoNotice(session);
       enterPhase({ kind: 'ready' });
       if (announce) append({ kind: 'notice', level: 'warning', text: notConfiguredAnyMoreText(session.model) });
       return;
     }
     setBannerReading(true);
-    showBanner(connectedModel(session.model, session.effort, modelReadingRef.current), bannerNotices(), true);
-    if (announce) noteEffortChoice(session.model, session.effort);
+    showBanner(connectedModel(session.model, ownEffortOf(session.effort), modelReadingRef.current), bannerNotices(), true);
+    if (announce) noteEffortChoice(session.model, ownEffortOf(session.effort));
     if (announce) showAutoNotice(session);
     enterPhase({ kind: 'ready' });
     beginModelRead(announce);
@@ -1079,10 +1118,12 @@ export function App(props: AppProps) {
     );
   };
 
-  const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => {
-    const announce = await enterFirstSession(await backend.openSession(chosen, undefined, effort));
+  const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<SessionView> => {
+    const opened = await backend.openSession(chosen, undefined, effort);
+    const announce = await enterFirstSession(opened);
     await attachClient('startup');
     drawStartWarnings(announce);
+    return opened;
   };
 
   const runFlow = (work: () => Promise<void>): void => {
@@ -1092,10 +1133,11 @@ export function App(props: AppProps) {
   const switchModel = async (chosen: string, effort: ReasoningEffort | undefined): Promise<SessionView> => {
     const session = await backend.setModel(chosen, effort);
     modelChosen(store);
+    seenSession(session);
     sessionModelRef.current = session.model;
     setSessionModel(session.model);
-    sessionEffortRef.current = session.effort;
-    setSessionEffort(session.effort);
+    sessionEffortRef.current = ownEffortOf(session.effort);
+    setSessionEffort(ownEffortOf(session.effort));
     unconfiguredModel.current = false;
     modelReadSeq.current += 1;
     endMeasuring();
@@ -1108,8 +1150,15 @@ export function App(props: AppProps) {
 
   const noteModelSwitch = async (model: string, previous: string | undefined, switched: SessionView | undefined): Promise<void> => {
     const name = shownModel(model);
-    const shown = shownEffort(await backend.models(), model, sessionEffortRef.current);
-    const named = shown === undefined ? name : modelWithEffort(name, effortLine(shown, 'short'));
+    const activeAgent = switched !== undefined ? switched.agent : agentViewRef.current;
+    let named = name;
+    if (activeAgent !== undefined) {
+      const level = switched?.effort ?? agentCurrentOf(activeAgent, 'effort');
+      if (level !== undefined) named = modelWithEffort(name, `effort: ${level}`);
+    } else {
+      const shown = shownEffort(await backend.models(), model, sessionEffortRef.current);
+      if (shown !== undefined) named = modelWithEffort(name, effortLine(shown, 'short'));
+    }
     note(busyRef.current ? `model: ${named}; the run that is working keeps ${previous === undefined ? previous : shownModel(previous)}, the next run uses ${name}` : `model: ${named}; applies from the next run`);
     if (switched !== undefined) showAutoNotice(switched);
   };
@@ -1149,8 +1198,8 @@ export function App(props: AppProps) {
         const switched = await switchModel(chosen, effort);
         return { model: switched.model, previous, switched };
       }
-      await openSession(chosen, effort);
-      return { model: chosen, previous, switched: undefined };
+      const opened = await openSession(chosen, effort);
+      return { model: opened.model, previous, switched: opened };
     }, signal));
     const failure = await then().then(
       () => undefined,
@@ -1216,6 +1265,15 @@ export function App(props: AppProps) {
     }
     const current = sessionModelRef.current;
     if (current === undefined) return;
+    const agentLevels = agentChoicesOfKind(agentViewRef.current, 'effort');
+    if (agentViewRef.current !== undefined) {
+      if (agentLevels === undefined) return;
+      const inForce = agentEffort ?? agentLevels.current;
+      const levelItems: DropUpItem[] = agentLevels.options.map((choice) => ({ id: choice.value, label: choice.name, active: choice.value === inForce }));
+      const at = Math.max(0, levelItems.findIndex((item) => item.active === true));
+      setDropUp({ kind: 'effort', items: levelItems, index: at, top: topFor(at, 0, levelItems.length, dropUpVisibleCap()) });
+      return;
+    }
     const accepted = acceptedEffortsOf(declaredReasoning(entriesRef.current, current));
     if (accepted.length === 0) return;
     const active = sentEffort(entriesRef.current, current, sessionEffortRef.current);
@@ -1234,6 +1292,15 @@ export function App(props: AppProps) {
       setDropUp(undefined);
       return;
     }
+    const agentModes = agentChoicesOfKind(agentViewRef.current, 'mode');
+    if (agentViewRef.current !== undefined) {
+      if (agentModes === undefined) return;
+      const currentMode = agentCurrentOf(agentViewRef.current, 'mode');
+      const agentItems: DropUpItem[] = agentModes.options.map((choice) => ({ id: choice.value, label: choice.name, active: choice.value === currentMode }));
+      const at = Math.max(0, agentItems.findIndex((item) => item.active === true));
+      setDropUp({ kind: 'mode', items: agentItems, index: at, top: topFor(at, 0, agentItems.length, dropUpVisibleCap()) });
+      return;
+    }
     const available = selectableModes({ bypassAllowed });
     const items: DropUpItem[] = available.map((candidate) => ({ id: candidate, label: candidate, active: candidate === mode }));
     const index = Math.max(0, available.indexOf(mode));
@@ -1242,6 +1309,10 @@ export function App(props: AppProps) {
 
   const chooseDropUpItem = (kind: DropUpKind, item: DropUpItem): void => {
     setDropUp(undefined);
+    if (kind === 'mode' && agentViewRef.current !== undefined) {
+      if (item.id !== agentCurrentOf(agentViewRef.current, 'mode')) applyAgentMode(item.id).catch(agentFailed);
+      return;
+    }
     if (kind === 'mode') {
       const chosen = item.id as PermissionMode;
       if (chosen !== mode) applyMode(chosen);
@@ -1257,6 +1328,14 @@ export function App(props: AppProps) {
     }
     const current = sessionModelRef.current;
     if (current === undefined) return;
+    if (agentViewRef.current !== undefined) {
+      void (async () => {
+        await writeModelEffort({ backend, info: note, wait: waitFor }, current, item.id);
+        await applyAgentEffort(item.id);
+        note(`effort: ${item.id} for ${shownModel(current)}; saved`);
+      })().catch(reportFlowError);
+      return;
+    }
     const level = item.id as ReasoningEffort;
     void (async () => {
       await writeModelEffort({ backend, info: note, wait: waitFor }, current, level);
@@ -1970,6 +2049,30 @@ export function App(props: AppProps) {
       model: sessionModel,
       effort: sessionEffort,
       outputStyle: sessionOutputStyle,
+      agent: agentView,
+      agentEffort,
+      setAgentMode: applyAgentMode,
+      setAgentEffort: applyAgentEffort,
+      refusedWithoutOwnModel: (subject, job) => {
+        let id = sessionModelRef.current;
+        if (subject !== undefined) {
+          try {
+            id = listedModelOf(entriesRef.current, subject);
+          } catch {
+            return false;
+          }
+        }
+        const entry = entriesRef.current.find((candidate) => candidate.id === id);
+        if (entry === undefined) return false;
+        if (job === undefined) {
+          if (answersRequest(entry, {})) return false;
+          commandOutput(modelRequestRefusal(shownModel(entry.id), entry));
+          return true;
+        }
+        if (canDoJob(entry, job)) return false;
+        commandOutput(modelJobRefusal(shownModel(entry.id), job, entry));
+        return true;
+      },
       shownModel,
       setEffort: applyEffort,
       setOutputStyle: applyOutputStyle,
@@ -2136,6 +2239,11 @@ export function App(props: AppProps) {
   };
 
   const cycleMode = (): void => {
+    if (agentViewRef.current !== undefined) {
+      const next = nextAgentMode(agentViewRef.current);
+      if (next !== undefined) applyAgentMode(next).catch(agentFailed);
+      return;
+    }
     applyMode(nextMode({ current: mode, bypassAllowed }));
   };
 
@@ -2259,6 +2367,10 @@ export function App(props: AppProps) {
               .catch(lost);
           },
           sessionRecord: (event) => foldSessionRecord(store, event),
+          agentState: (fact) => {
+            const held = agentViewRef.current;
+            if (held !== undefined) setAgentView(agentViewWithFact(held, fact));
+          },
           peerMessageHeld: (event) => {
             const sender = event.fromName === null ? event.fromSessionId : `${event.fromName} (${event.fromSessionId})`;
             append({
@@ -3136,8 +3248,12 @@ export function App(props: AppProps) {
   const inputShown = conversationArea && panel === undefined;
   const footerModel = (): FooterModel | undefined => {
     if (sessionModel === undefined) return undefined;
-    const shown = shownEffort(entriesRef.current, sessionModel, sessionEffort);
     const name = shownModel(sessionModel);
+    if (agentView !== undefined) {
+      const level = agentEffort ?? agentCurrentOf(agentView, 'effort');
+      return level === undefined ? { name } : { name, effort: `effort: ${level}` };
+    }
+    const shown = shownEffort(entriesRef.current, sessionModel, sessionEffort);
     return shown?.kind === 'sent' ? { name, effort: effortLine(shown, 'short') } : { name };
   };
   const completionOpen = slashMenu.open || atMenu.open;
@@ -3319,9 +3435,9 @@ export function App(props: AppProps) {
   const panelModel = footerOverlay?.kind === 'pick' && footerOverlay.request.showModelInFooter === true && !a11y.screenReader ? footerModel() : undefined;
   const footerFacts = segmentsShown
     ? {
-        mode,
+        mode: agentView === undefined ? mode : agentPillText(agentView),
         tokens: sessionTokens(transcript),
-        contextPercent: contextPercentOf(transcript.contextTokens, capabilities?.contextWindow),
+        contextPercent: agentView === undefined ? contextPercentOf(transcript.contextTokens, capabilities?.contextWindow) : agentContextPercent(agentView),
         imageInput,
         answer: shownHint,
         newline: newlineHintText(newlineKeyHint(keys, terminalState.negotiation)),
@@ -3372,7 +3488,7 @@ export function App(props: AppProps) {
     setSidebarFocus(found);
   });
   const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
-  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode, tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
+  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode: agentView === undefined ? mode : agentPillText(agentView), tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
   const dropUpAnchor =
     dropUpShown === undefined || infoAnchorLayout === undefined
       ? undefined
@@ -3714,10 +3830,17 @@ export function App(props: AppProps) {
   useEffect(() => {
     keepHistory();
   }, [a11y.screenReader, terminalState.screen]);
+  const shadowedAgentText = agentSlash.shadowed.length === 0 ? '' : `${AGENT_COMMAND_CLASH_NOTE} ${agentSlash.shadowed.join(', ')}`;
+  useEffect(() => {
+    const sessionId = followedSession?.id;
+    if (shadowedAgentText === agentShadowNoted.current.text && sessionId === agentShadowNoted.current.sessionId) return;
+    agentShadowNoted.current = { sessionId, text: shadowedAgentText };
+    if (shadowedAgentText !== '') note(shadowedAgentText);
+  }, [shadowedAgentText, followedSession?.id]);
   const statusFacts = (): StatusFacts => {
-    const percent = contextPercentOf(transcript.contextTokens, capabilities?.contextWindow);
+    const percent = agentView === undefined ? contextPercentOf(transcript.contextTokens, capabilities?.contextWindow) : agentContextPercent(agentView);
     const currentModel = footerModel();
-    return { mode, tokens: formatTokens(sessionTokens(transcript)), context: percent === undefined ? 'unknown' : `${percent}%`, ...(currentModel?.effort === undefined ? {} : { model: modelWithEffort(currentModel.name, currentModel.effort) }) };
+    return { mode: agentView === undefined ? mode : (agentPillText(agentView) ?? 'unknown'), tokens: formatTokens(sessionTokens(transcript)), context: percent === undefined ? 'unknown' : `${percent}%`, ...(currentModel?.effort === undefined ? {} : { model: modelWithEffort(currentModel.name, currentModel.effort) }) };
   };
   const say = useEffectEvent((text: string | undefined): void => {
     if (a11y.screenReader && text !== undefined) note(text);
@@ -3732,9 +3855,10 @@ export function App(props: AppProps) {
     }
     say(statusLine(statusFacts()));
   });
+  const agentStatusMode = agentView === undefined ? undefined : agentPillText(agentView);
   useEffect(() => {
     sayStatus();
-  }, [mode, phase.kind, a11y.screenReader]);
+  }, [mode, agentStatusMode, phase.kind, a11y.screenReader]);
   useEffect(() => {
     say(shownHint);
   }, [shownHint]);
@@ -3750,7 +3874,8 @@ export function App(props: AppProps) {
   const chatHeaderRow = () => {
     const inner = Math.max(1, place.mainWidth - 4);
     const modeKey = keys.hintFor('mode.cycle');
-    const right = sessionModel === undefined ? '' : modeKey === '' ? `mode: ${mode}` : `mode: ${mode} (${modeKey})`;
+    const shownMode = agentView === undefined ? mode : agentPillText(agentView);
+    const right = sessionModel === undefined || shownMode === undefined ? '' : modeKey === '' ? `mode: ${shownMode}` : `mode: ${shownMode} (${modeKey})`;
     const rightWidth = displayWidth(right);
     const leftMax = right === '' ? inner : Math.max(0, inner - rightWidth - 2);
     const left = sessionTitle === undefined || leftMax === 0 ? '' : cutToWidth(escapeTerminalLine(sessionTitle), leftMax);

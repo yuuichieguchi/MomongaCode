@@ -372,3 +372,13 @@ describe('events of a subagent run', () => {
     expect(state.contextTokens).toBeUndefined();
   });
 });
+
+describe('the approval of a call of the agent', () => {
+  it('is announced against the call row the agent reported, with the options of the agent', () => {
+    const state = createMapperState();
+    map({ type: 'agent.tool.call', callId: 'agy-1', title: 'Run ls', kind: 'execute' } as EventPayload, { state });
+    const options = [{ optionId: 'allow-1', name: 'Allow once', kind: 'allow_once' as const }];
+    const [effect] = map({ type: 'tool.permission.requested', approvalId: 'a1', callId: 'agy-1', options, subjectDigest: 'd', reason: 'Run ls', shown: { title: 'Run ls', input: null } }, { state });
+    expect(effect).toMatchObject({ kind: 'permission', approvalId: 'a1', options });
+  });
+});

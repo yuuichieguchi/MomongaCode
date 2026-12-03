@@ -109,6 +109,8 @@ export type FakeBackend = TuiBackend & {
   connectSessionStream(): void;
   judgeMemory(memoryId: string): void;
   emitSessionRecord(event: SessionRecordEvent): void;
+  emitAgentState(fact: import('@momonga/protocol').AgentStateFact): void;
+  setSessionAgent(agent: import('@momonga/protocol').AgentSessionView | undefined): void;
   startWarnings(): Promise<readonly FakeStartWarning[]>;
   markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
 };
@@ -126,6 +128,7 @@ export type SessionStreamHandlers = {
   memoryJudged(memoryId: string): void;
   peerMessageHeld?(event: PeerMessageHeldNotice): void;
   peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
+  agentState?(fact: import('@momonga/protocol').AgentStateFact): void;
   sessionUpdated?(patch: { name?: string | null; inbound?: SessionInboundPolicy | null }): void;
 };
 
@@ -170,6 +173,8 @@ export type FakeBackendOptions = {
   openSessionFailure?: Error;
   sessionModelFailures?: Readonly<Record<string, Error>>;
   models?: readonly string[];
+  choiceModels?: readonly string[];
+  conversationModels?: readonly string[];
   modelsHeld?: () => Promise<void> | undefined;
   sessionsHeld?: () => Promise<void> | undefined;
   windows?: Readonly<Record<string, number>>;
@@ -433,7 +438,18 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   });
   const listedModels = async (): Promise<MomongaModelEntry[]> => {
     const written = writtenEntries();
-    const scripted = (options.models ?? [session.model]).map((id) => ({ ...listedEntryOf(id, options.listedProbing === true || (options.probing?.includes(id) === true && !measured) ? PROBING_PLAN : listedCapabilities(id), options.chains?.[id] ?? options.chain ?? [id]), ...savedEffortOf(id) }));
+    const scripted = (options.models ?? [session.model]).map((id) => {
+      if (options.conversationModels?.includes(id) === true) {
+        const conversation = { outputKind: 'conversation' } as const;
+        const entry = listedEntryOf(id, conversation, [id]);
+        return { ...entry, outputKind: 'conversation' as const, billing: 'plan' as const, chain: entry.chain.map((member) => ({ ...member, billing: 'plan' as const, adapter: 'acp-agent' as const, capabilities: conversation })) };
+      }
+      if (options.choiceModels?.includes(id) === true) {
+        const caps = { ...listedCapabilities(id), outputKind: 'choice' as const };
+        return { ...listedEntryOf(id, caps, [id]), outputKind: 'choice' as const };
+      }
+      return { ...listedEntryOf(id, options.listedProbing === true || (options.probing?.includes(id) === true && !measured) ? PROBING_PLAN : listedCapabilities(id), options.chains?.[id] ?? options.chain ?? [id]), ...savedEffortOf(id) };
+    });
     return [...scripted, ...written.filter((entry) => !scripted.some((other) => other.id === entry.id))];
   };
   const modelListing = async (): Promise<MomongaModelList> => {
@@ -633,7 +649,14 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record(`secret:${name}`);
       secrets.set(name, value);
     },
-    setEffort: async (effort: ReasoningEffort | null) => {
+    setAgentMode: async (mode: string) => {
+      record(`agentMode:${mode}`);
+      await answerLater();
+      const { agent } = session;
+      session = { ...session, agent: { ...(agent ?? {}), mode } };
+      return session;
+    },
+    setEffort: async (effort: string | null) => {
       record(`effort:${effort ?? 'none chosen'}`);
       await answerLater();
       const { effort: _dropped, ...rest } = session;
@@ -794,6 +817,11 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     },
     judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),
     emitSessionRecord: (event) => latestSessionStream().sessionRecord(event),
+    emitAgentState: (fact) => latestSessionStream().agentState?.(fact),
+    setSessionAgent: (agent) => {
+      const { agent: _dropped, ...rest } = session;
+      session = agent === undefined ? rest : { ...rest, agent };
+    },
     memoryJudgement: async (memoryId: string) => {
       record(`memory-judgement:${memoryId}`);
       await answerLater();
@@ -1096,6 +1124,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (options.modelFailure !== undefined) throw options.modelFailure;
       const sessionFailure = options.sessionModelFailures?.[session.model];
       if (sessionFailure !== undefined) throw sessionFailure;
+      if (options.conversationModels?.includes(session.model) === true) return (await listedModels()).find((listed) => listed.id === session.model) as MomongaModelEntry;
       const capabilities = { ...capabilitiesOf({ contextWindow: options.windows?.[session.model] ?? options.contextWindow ?? 8192, ...(options.imageInput === true ? { imageInput: true, imageTokens: { pixelsPerToken: 750, maxTokens: 1600, minTokens: 1 } } : {}) }), ...toolCallingOf(session.model), ...reasoningOf(session.model) };
       return { ...listedEntryOf(session.model, capabilities, options.chain ?? [session.model]), ...savedEffortOf(session.model) };
     },

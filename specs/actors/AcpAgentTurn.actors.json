@@ -1,0 +1,374 @@
+[
+  {
+    "actor": "a run is created and enqueued: one prompt of the session",
+    "model": [
+      "Prompt"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/service/app.ts",
+        "export": "createRunRoutes"
+      }
+    ]
+  },
+  {
+    "actor": "a message sent to a running run is delivered as a steer prompt on the same session",
+    "model": [
+      "Steer"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      },
+      {
+        "file": "packages/store/src/runtime-store.ts",
+        "export": "openRuntimeStore"
+      }
+    ]
+  },
+  {
+    "actor": "a client record is opened or closed against the session; the registry is woken",
+    "model": [
+      "ClientOpen",
+      "ClientClose"
+    ],
+    "code": [
+      {
+        "file": "packages/store/src/client-records.ts",
+        "export": "createClientsStore"
+      }
+    ]
+  },
+  {
+    "actor": "the person's answer resolves the stored approval",
+    "model": [
+      "PersonAnswer"
+    ],
+    "code": [
+      {
+        "file": "packages/store/src/runtime-store.ts",
+        "export": "openRuntimeStore"
+      }
+    ]
+  },
+  {
+    "actor": "a cancel moves the run to CANCELLING; the claim control sees it",
+    "model": [
+      "Cancel"
+    ],
+    "code": [
+      {
+        "file": "packages/store/src/runtime-store.ts",
+        "export": "openRuntimeStore"
+      },
+      {
+        "file": "packages/runtime/src/worker/claim-control.ts",
+        "export": "startClaimControl"
+      }
+    ]
+  },
+  {
+    "actor": "a worker claims the run",
+    "model": [
+      "Claim"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/claim-runner.ts",
+        "export": "runClaim"
+      }
+    ]
+  },
+  {
+    "actor": "the registry starts the agent program for the session",
+    "model": [
+      "StartProcess"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      },
+      {
+        "file": "packages/runtime/src/acp-agent/process.ts",
+        "export": "startAgentProgram"
+      }
+    ]
+  },
+  {
+    "actor": "the host opens or loads the session; the process is ready",
+    "model": [
+      "ProcessReady"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      }
+    ]
+  },
+  {
+    "actor": "the prompt is sent after the model.requested marker",
+    "model": [
+      "SendPrompt"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "the driver yields the run to WAITING_HUMAN once the approval is stored",
+    "model": [
+      "YieldWaitingHuman"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      },
+      {
+        "file": "packages/runtime/src/worker/agent-requests.ts",
+        "export": "askOfAgent"
+      }
+    ]
+  },
+  {
+    "actor": "a claim of a run with a resolved approval registered in this generation",
+    "model": [
+      "Reclaim"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "a claim of a run with model.requested and no model.responded ends it as agent_interrupted",
+    "model": [
+      "InterruptAtClaim"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      },
+      {
+        "file": "packages/runtime/src/acp-agent/texts.ts",
+        "export": "AGENT_INTERRUPTED_CODE"
+      }
+    ]
+  },
+  {
+    "actor": "the resolved answer is sent to the agent only in its generation and open turn",
+    "model": [
+      "SendAnswer"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-requests.ts",
+        "export": "settlePending"
+      }
+    ]
+  },
+  {
+    "actor": "an answer that cannot be routed ends the run as agent_interrupted",
+    "model": [
+      "SendAnswerLost"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-requests.ts",
+        "export": "settlePending"
+      },
+      {
+        "file": "packages/runtime/src/acp-agent/texts.ts",
+        "export": "AGENT_TURN_INTERRUPTED_WITH_APPROVAL"
+      }
+    ]
+  },
+  {
+    "actor": "session/cancel is sent for a cancelled run",
+    "model": [
+      "CancelStep"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "the sweeper stops the program after the settle limit",
+    "model": [
+      "SweeperStopDeadline"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      },
+      {
+        "file": "packages/foundation/src/process-contract.ts",
+        "export": "ABORT_SETTLE_LIMIT_MS"
+      }
+    ]
+  },
+  {
+    "actor": "the agent asks permission or elicitation; the driver stores the approval",
+    "model": [
+      "AskPermission"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-requests.ts",
+        "export": "askOfAgent"
+      }
+    ]
+  },
+  {
+    "actor": "the agent cancels its own request, or the signal aborts; the approval is withdrawn",
+    "model": [
+      "AgentCancelsOwnRequest",
+      "StoreWithdrawOnAgentCancel"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-requests.ts",
+        "export": "settlePending"
+      }
+    ]
+  },
+  {
+    "actor": "an earlier prompt's answer that is not the last open one is not a turn end",
+    "model": [
+      "EndEarlierRequestOnSteer"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "the last open prompt's answer ends the turn",
+    "model": [
+      "EndTurn"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "the agent answers cancelled",
+    "model": [
+      "AgentCancelled"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/worker/agent-run.ts",
+        "export": "driveAcpRun"
+      }
+    ]
+  },
+  {
+    "actor": "the registry re-checks Held on a wake only",
+    "model": [
+      "HoldCheck"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      }
+    ]
+  },
+  {
+    "actor": "the process exits; the host reads the end once",
+    "model": [
+      "ProcessExit"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      }
+    ]
+  },
+  {
+    "actor": "the stop sequence session/close, stdin end, terminate",
+    "model": [
+      "StopDone"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      }
+    ]
+  },
+  {
+    "actor": "the end of an unclaimed run is watched",
+    "model": [
+      "WatchExit"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/acp-agent/sessions.ts",
+        "export": "createAgentSessions"
+      },
+      {
+        "file": "packages/runtime/src/service/notifier.ts",
+        "export": "createRunNotifier"
+      }
+    ]
+  },
+  {
+    "actor": "the runtime crashes; markers are reaped at the next start",
+    "model": [
+      "RuntimeCrash"
+    ],
+    "code": [
+      {
+        "file": "packages/runtime/src/process/start-runtime-process.ts",
+        "export": "startRuntimeProcess"
+      }
+    ]
+  },
+  {
+    "actor": "the startup pass withdraws approvals and requeues WAITING_HUMAN runs",
+    "model": [
+      "StartupPass"
+    ],
+    "code": [
+      {
+        "file": "packages/store/src/runtime-store.ts",
+        "export": "openRuntimeStore"
+      }
+    ]
+  },
+  {
+    "actor": "a bound of the model on the number of starts, not product behaviour",
+    "model": [
+      "GenBoundReached"
+    ],
+    "arguedAway": "the bound only keeps the state space finite; the code has no such bound"
+  },
+  {
+    "actor": "all runs have ended: stutter",
+    "model": [
+      "Terminated"
+    ],
+    "arguedAway": "a stuttering step changes no state"
+  }
+]

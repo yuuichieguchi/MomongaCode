@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, SHIPPED_PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
 
 const KIND_FIELDS = ['oauth', 'externalCli', 'acpAgent'] as const;
 
@@ -10,11 +10,12 @@ const oauthPart = (): Record<string, unknown> => ({ oauth: structuredClone(planP
 const externalCliPart = (): Record<string, unknown> => ({ externalCli: structuredClone(planProfileOf(PLAN_PROFILES, 'claude-code')).externalCli });
 
 describe('a plan profile is one of three kinds, and its kind names its adapter', () => {
-  it('reads the kind of every shipped profile, and ships no profile of the agent kind yet', () => {
-    expect(Object.fromEntries(Object.values(PLAN_PROFILES).map((profile) => [profile.id, [...kindFieldsOf(profile), profile.adapter]]))).toEqual({
+  it('reads the kind of every shipped profile', () => {
+    expect(Object.fromEntries(Object.values(SHIPPED_PLAN_PROFILES).map((profile) => [profile.id, [...kindFieldsOf(profile), profile.adapter]]))).toEqual({
       chatgpt: ['oauth', 'open-responses'],
       grok: ['oauth', 'open-responses'],
       'claude-code': ['externalCli', 'open-responses'],
+      antigravity: ['acpAgent', 'acp-agent'],
     });
   });
 

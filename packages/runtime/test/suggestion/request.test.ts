@@ -13,6 +13,7 @@ const SENDING: SuggestionSkipFacts = {
   queued: 0,
   activeRun: false,
   rootSession: true,
+  conversation: false,
 };
 
 describe('suggestionSkipOf', () => {
@@ -30,6 +31,7 @@ describe('suggestionSkipOf', () => {
     ['a message is queued', { queued: 1 }],
     ['a run of the session is active', { activeRun: true }],
     ['the session is a subagent session', { rootSession: false }],
+    ['the run was a conversation an agent program ran', { conversation: true }],
   ])('skips when %s', (_case, change) => {
     expect(suggestionSkipOf({ ...SENDING, ...change })).toBeDefined();
   });
@@ -40,11 +42,12 @@ describe('suggestionSkipOf', () => {
         for (const mode of PERMISSION_MODES)
           for (const queued of [0, 1])
             for (const activeRun of [true, false])
-              for (const rootSession of [true, false]) {
-                const facts: SuggestionSkipFacts = { runStatus, compaction, mode, queued, activeRun, rootSession };
-                const sends = runStatus === 'COMPLETED' && !compaction && mode !== 'plan' && queued === 0 && !activeRun && rootSession;
-                expect(suggestionSkipOf(facts) === undefined, JSON.stringify(facts)).toBe(sends);
-              }
+              for (const rootSession of [true, false])
+                for (const conversation of [true, false]) {
+                  const facts: SuggestionSkipFacts = { runStatus, compaction, mode, queued, activeRun, rootSession, conversation };
+                  const sends = runStatus === 'COMPLETED' && !compaction && mode !== 'plan' && queued === 0 && !activeRun && rootSession && !conversation;
+                  expect(suggestionSkipOf(facts) === undefined, JSON.stringify(facts)).toBe(sends);
+                }
   });
 });
 

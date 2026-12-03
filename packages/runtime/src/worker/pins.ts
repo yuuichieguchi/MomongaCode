@@ -1,7 +1,7 @@
 import { MODEL_ROLES } from '@momonga/config';
 import type { ModelRoles } from '@momonga/config';
-import { isOutputStyle, isReasoningEffort, delegationOfMandate, pinnedMandateOf, verificationRequiredOf, OUTPUT_FORMATTERS, STORED_MODEL_KEYS, TARGET_ANSWERS, agentReadiness, decodeStoredModel, isPinnedRuleVerdict, isToolCallingState } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, Capabilities, OutputFormatterName, PinnedRuleVerdict, TargetAnswers, PinnedDelegation, PinnedMandate } from '@momonga/protocol';
+import { isConversationCapabilities, isOutputStyle, isReasoningEffort, delegationOfMandate, pinnedMandateOf, verificationRequiredOf, OUTPUT_FORMATTERS, STORED_MODEL_KEYS, TARGET_ANSWERS, agentReadiness, decodeStoredModel, isPinnedRuleVerdict, isToolCallingState } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, Capabilities, ModelCapabilities, OutputFormatterName, PinnedRuleVerdict, TargetAnswers, PinnedDelegation, PinnedMandate } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
 import { isRecord } from './json.ts';
 
@@ -16,7 +16,7 @@ export type TokenPin = {
 
 export type TargetPin = { adapter: string; model: string; answers?: TargetAnswers };
 
-export type RunPins = {
+export type OwnRunPins = {
   model: string;
   effort?: ReasoningEffort;
   outputStyle?: OutputStyle;
@@ -32,6 +32,12 @@ export type RunPins = {
   mandate?: PinnedMandate;
   verificationRequired?: true;
 };
+
+export type ConversationRunPins = { model: string; outputKind: 'conversation'; profile: string; effort?: string };
+
+export type RunPins = OwnRunPins | ConversationRunPins;
+
+export const isConversationPins = (pins: RunPins): pins is ConversationRunPins => 'outputKind' in pins;
 
 export const readRoles = (value: unknown): ModelRoles => {
   if (value === undefined) return {};
@@ -95,6 +101,12 @@ const effortPinOf = (value: unknown): ReasoningEffort | undefined => {
   return value;
 };
 
+const agentEffortPinOf = (value: unknown): string | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value === '') throw new Error('the effort pinned for this run is malformed');
+  return value;
+};
+
 const outputStylePinOf = (value: unknown): OutputStyle | undefined => {
   if (value === undefined) return undefined;
   if (!isOutputStyle(value)) throw new Error('the output style pinned for this run is malformed');
@@ -120,7 +132,20 @@ const isCapabilities = (value: unknown): value is Capabilities =>
   typeof value['tokenCounting'] === 'string' &&
   isToolCallingState(value['toolCalling']);
 
+const readConversationPins = (value: Record<string, unknown>): ConversationRunPins => {
+  const model = decodeStoredModel(value, STORED_MODEL_KEYS.pin);
+  const { profile } = value;
+  if (model === undefined || typeof profile !== 'string' || profile === '') throw new Error('the pins recorded for this run of an agent program are malformed');
+  const effort = agentEffortPinOf(value['effort']);
+  return { model, outputKind: 'conversation', profile, ...(effort === undefined ? {} : { effort }) };
+};
+
 export const readPins = (value: Record<string, unknown>): RunPins => {
+  if (value['outputKind'] === 'conversation') return readConversationPins(value);
+  return readOwnPins(value);
+};
+
+const readOwnPins = (value: Record<string, unknown>): OwnRunPins => {
   const { systemPromptDigest, toolSetDigest, capabilities, memoryShare, guidelineVersion, token, policyVerdict } = value;
   const model = decodeStoredModel(value, STORED_MODEL_KEYS.pin);
   const mandate = pinnedMandateOf(value);
@@ -157,4 +182,24 @@ export const readPins = (value: Record<string, unknown>): RunPins => {
     ...(mandate === undefined ? {} : { mandate }),
     ...(verificationRequiredOf(value) ? { verificationRequired: true as const } : {}),
   };
+};
+
+export const pinnedConversationOf = (store: Pick<RuntimeStore, 'readRunEventsOfTypes'>, runId: string): boolean => {
+  const started = store.readRunEventsOfTypes(runId, ['run.started'])[0];
+  return started?.type === 'run.started' && isConversationPins(readPins(started.pins));
+};
+
+export type ClaimRoute =
+  | { readonly kind: 'conversation'; readonly pins: ConversationRunPins | undefined }
+  | { readonly kind: 'own'; readonly pins: OwnRunPins | undefined; readonly capabilities: Capabilities };
+
+export const claimRouteOf = (pins: RunPins | undefined, reported: ModelCapabilities | undefined): ClaimRoute => {
+  if (pins !== undefined) return isConversationPins(pins) ? { kind: 'conversation', pins } : { kind: 'own', pins, capabilities: pins.capabilities };
+  if (reported === undefined) throw new Error('a claim has neither pins nor capabilities to be routed by');
+  return isConversationCapabilities(reported) ? { kind: 'conversation', pins: undefined } : { kind: 'own', pins: undefined, capabilities: reported };
+};
+
+export const ownPinsOf = (pins: RunPins): OwnRunPins => {
+  if (isConversationPins(pins)) throw new Error('the run is a run of an agent program, whose pins hold no capabilities, tool set or token policy of its own');
+  return pins;
 };

@@ -1,3 +1,4 @@
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import {
   ContextOverflowError,
   PinnedBoundError,
@@ -255,7 +256,7 @@ const roleFacts = new WeakMap<ClaimContext, Promise<{ capabilities: Capabilities
 const compactionRoleFactsOf = (ctx: ClaimContext, roleModel: string): Promise<{ capabilities: Capabilities; meter: TokenMeter }> => {
   const known = roleFacts.get(ctx);
   if (known !== undefined) return known;
-  const read = ctx.control.recordingRaised(ctx.options.gateway.capabilities(roleModel, { signal: ctx.control.signal })).then((capabilities) => ({
+  const read = ctx.control.recordingRaised(ctx.options.gateway.capabilities(roleModel, { signal: ctx.control.signal })).then((listed) => ownCapabilitiesOf(listed, ctx.display(roleModel))).then((capabilities) => ({
     capabilities,
     meter: createTokenMeter({
       counter: { count: (request) => ctx.control.recordingRaised(ctx.options.gateway.countTokens({ ...request, momonga: { ...request.momonga, ...EXACT_MODEL, fence: sessionFenceOf(sessionOf(ctx)) } }, { signal: ctx.control.signal })) },

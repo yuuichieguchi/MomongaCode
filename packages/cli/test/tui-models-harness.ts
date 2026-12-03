@@ -1,6 +1,7 @@
 import { createAccountListReader } from '../src/plan/account-list.ts';
 import { GATEWAY_ACCOUNTS } from '../src/client/gateway-client.ts';
 import type { TestContext } from 'vitest';
+import type { PlanProfiles } from '@momonga/config';
 import type { GatewayHealth, LocalServerDetection, PlanAccountsResponse } from '@momonga/protocol';
 import { serviceModelsReader } from '../src/commands/models.ts';
 import type { DetectRequest, ModelsShell, ServiceModelsPorts } from '../src/commands/models.ts';
@@ -26,6 +27,7 @@ export type FlowFakes = {
   cancelPhase?: string;
   cancelOccurrence?: number;
   model?: string;
+  planProfiles?: PlanProfiles;
   env?: Readonly<Record<string, string>>;
   fetch?: ServiceModelsPorts['fetch'];
 };
@@ -58,7 +60,11 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
   const phases: string[] = [];
   const secrets = new Map<string, string>();
   const detections: DetectRequest[] = [];
-  const harness = shellOf(place, { ...(fakes.programModel === undefined ? {} : { programModel: fakes.programModel }), ...(fakes.describe === undefined ? {} : { describe: fakes.describe }) });
+  const harness = shellOf(place, {
+    ...(fakes.programModel === undefined ? {} : { programModel: fakes.programModel }),
+    ...(fakes.describe === undefined ? {} : { describe: fakes.describe }),
+    ...(fakes.planProfiles === undefined ? {} : { planProfiles: fakes.planProfiles }),
+  });
   const choose = async (request: PickRequest) => {
     const rows = request.rows.map((row) => row.label);
     shown.push({ kind: 'pick', title: request.title, lines: (request.lines ?? []).map(lineText), rows });

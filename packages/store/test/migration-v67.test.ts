@@ -11,8 +11,8 @@ describe("migration 67: the event types of an agent's conversation", () => {
   const migration = MIGRATIONS.find((candidate) => candidate.version === VERSION);
   if (migration === undefined) throw new Error(`no migration ${VERSION}`);
 
-  it('is the newest migration', () => {
-    expect(Math.max(...MIGRATIONS.map((candidate) => candidate.version))).toBe(VERSION);
+  it('is a migration of this build', () => {
+    expect(Math.max(...MIGRATIONS.map((candidate) => candidate.version))).toBeGreaterThanOrEqual(VERSION);
   });
 
   it('names every event type it records, and this build writes them', () => {

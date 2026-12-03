@@ -2,9 +2,10 @@ import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings, agentPlanProfilesOf } from '@momonga/config';
 import type { PlanProfiles, ResolvedSettings, StopValuesReader } from '@momonga/config';
-import { planTargetRefsOf } from '@momonga/protocol';
+import { RUN_STATUSES, TERMINAL_STATUSES, planTargetRefsOf } from '@momonga/protocol';
 import type { PlanTargetRef } from '@momonga/protocol';
 import { AGENT_CLIENT_NAME, createAgentChecks } from '../acp-agent/check.ts';
+import { createAgentSessions } from '../acp-agent/sessions.ts';
 import { agentAccountsOf } from '../acp-agent/accounts.ts';
 import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf, sandboxBindingOf } from './sandbox-of.ts';
 import { installPowerShellGrammarAtStart } from './powershell-grammar-start.ts';
@@ -587,6 +588,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         try {
           await opened.blobs.prepare();
           await opened.warmProvenanceKeys(startDeadlineSignal(signal));
+          await opened.requeueWaitingAgentRuns();
         } catch (error) {
           opened.close();
           throw error;
@@ -837,7 +839,29 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       },
       lifetime.signal,
     );
-    cleanups.push({ name: 'agent-checks', run: () => agentChecks.ended() });
+    const liveRunStatuses = RUN_STATUSES.filter((status) => !TERMINAL_STATUSES.some((terminal) => terminal === status));
+    const agentSessions = createAgentSessions(
+      {
+        program: { files: fileSystem, launch: { protection: noneProtection, commandOf: (argv) => childLaunch.commandOf(argv, []) }, markers: { dir: paths.markers.agents, inspector, onWarning }, env: planCommandEnv(process.env, options.planCommandPath, hostUsername), timing: systemTiming },
+        searchPath: options.planCommandPath,
+        files: fileSystem,
+        clientInfo: { name: AGENT_CLIENT_NAME, version },
+        timing: systemTiming,
+        limit: PLAN_OPERATION_LIMIT,
+        held: (sessionId) => store.clients.holdsSession(sessionId) || store.listRuns(sessionId, liveRunStatuses).length > 0,
+        watchSession: (sessionId, wake) => notifier.watchSession(sessionId, wake),
+        appendSessionEvent: (sessionId, payload) => store.recordAgentSessionEvent(sessionId, payload),
+        unclaimedEnded: async (_sessionId, runId) => {
+          await store.withdrawApprovals(runId);
+        },
+        runLive: (runId) => {
+          const run = store.getRun(runId);
+          return run !== undefined && !TERMINAL_STATUSES.some((terminal) => terminal === run.status);
+        },
+      },
+      lifetime.signal,
+    );
+    cleanups.push({ name: 'agent-programs', run: async () => void (await Promise.all([agentChecks.ended(), agentSessions.ended()])) });
     const runService = await step('service', () =>
       createRunService({
         planProfiles,
@@ -882,6 +906,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           },
         },
         modelCapabilities: (model, requestSignal) => gatewayClient.capabilities(model, { signal: requestSignal }),
+        agentProgram: { target: settingsComposition.settings.agentTarget, sessions: agentSessions, checkedState: agentChecks.stateOf },
         sessionCreateSettings: async (cwd, requestSignal) => {
           const admittedSettings = await settingsComposition.sessionCreateSettings(cwd, requestSignal);
           await settingsComposition.admitted(async () => (await sandboxes.admit(requestSignal)).release());
@@ -1004,6 +1029,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           governance: governancePort,
           sessionMessaging: sessionMessagingPort,
           agents: agentsPort,
+          agentSessions,
           tools: toolRuntime.port,
           hookOutboundNetwork: async (requestSignal) => (await networks.networkOf(requestSignal)).outbound,
           ruleVerifier,

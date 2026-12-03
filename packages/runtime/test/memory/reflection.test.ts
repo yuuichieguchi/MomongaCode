@@ -1004,4 +1004,14 @@ describe('the model has no way to decide on a candidate', () => {
     const areas = protectedRootAreasOf(paths);
     expect(areas.some((area) => firstGeneration(paths).sockets.runtime.startsWith(`${area}/`) || firstGeneration(paths).sockets.runtime === area)).toBe(true);
   });
+
+  it('declines early without calling the gateway when the run pinned a conversation model (OQ2)', async () => {
+    const env = await setup();
+    const run = await enqueue(env.store, env.session.id, 'reflect skip');
+    await finishClaimed(env.store, [{ type: 'user.message', text: 'hi' }], 'COMPLETED', { model: 'fm', outputKind: 'conversation', profile: 'antigravity' });
+    await env.job(run.id);
+    await env.reflector().runOne(SIGNAL);
+    expect(env.gateway.streams).toEqual([]);
+    expect(env.api.reflection.get(run.id)).toMatchObject({ state: 'done', lastError: expect.stringContaining('whole session by itself') });
+  });
 });

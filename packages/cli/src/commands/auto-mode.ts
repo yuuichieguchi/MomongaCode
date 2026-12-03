@@ -3,7 +3,7 @@ import type { AutoFitKey, UserModels } from '@momonga/config';
 import { createBinaryHashCache, createHostExec, currentSocketResolver, momongaPaths, probeKeyComponentLabel, resolveLayoutLocks } from '@momonga/foundation';
 import { autoGateRecordOf, caseSettingsFor, formatReport, parseDataset, runDataset } from '@momonga/eval';
 import type { GoldenDataset } from '@momonga/eval';
-import { autoModeNotice, canDoJob, displayMapOf, messageOf, modelJobRefusal, modelRefErrorOf, resolveTypedModelRef, sessionModelNotConfiguredText, typedModelText } from '@momonga/protocol';
+import { answersRequest, autoModeNotice, canDoJob, displayMapOf, messageOf, modelJobRefusal, modelRefErrorOf, modelRequestRefusal, resolveTypedModelRef, sessionModelNotConfiguredText, typedModelText } from '@momonga/protocol';
 import type { AutoClassifierView, AutoModeSurface } from '@momonga/protocol';
 import { withinCommandLimit } from '../command-limit.ts';
 import { createHomes, liveSettingsFor, needsPlanRelay, readCredentials, readPlanRelay, sweepStaleHomes, unownedHomesNotice, unreadableHomesNotice } from '../eval/context-host.ts';
@@ -60,16 +60,19 @@ const startModelOf = (models: UserModels): string => {
   return models.resolved.start;
 };
 
+const viewOf = (models: UserModels, canon: string) => models.resolved.views.find((candidate) => candidate.canon === canon);
+
 const classifierOf = (models: UserModels, configured: string | undefined, named: string | undefined, sessionModel: () => string): string => {
-  if (named !== undefined) return typedModelOf(models, named);
-  return configured ?? sessionModel();
+  const canon = named !== undefined ? typedModelOf(models, named) : configured ?? sessionModel();
+  const view = viewOf(models, canon);
+  if (view !== undefined && !canDoJob(view, 'classifier')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'classifier', view));
+  return canon;
 };
 
 const agentOf = (models: UserModels, named: string | undefined): string => {
-  if (named === undefined) return startModelOf(models);
-  const canon = typedModelOf(models, named);
-  const view = models.resolved.views.find((candidate) => candidate.canon === canon);
-  if (view !== undefined && !canDoJob(view, 'session')) throw new AutoModeCheckError(modelJobRefusal(displayOf(models, canon), 'session', view));
+  const canon = named === undefined ? startModelOf(models) : typedModelOf(models, named);
+  const view = viewOf(models, canon);
+  if (view !== undefined && !answersRequest(view, {})) throw new AutoModeCheckError(modelRequestRefusal(displayOf(models, canon), view));
   return canon;
 };
 

@@ -34,7 +34,7 @@ Windows, in PowerShell:
 irm https://momongacode.com/install.ps1 | iex
 ```
 
-Open an interactive session in a repository with `momonga`, or run a one-shot prompt with `momonga -p "explain what this repository does"`. See [Getting Started](https://momongacode.com/docs/getting-started) to configure a local server, subscription account, or API key.
+Open an interactive session in a repository with `momonga`, or run a one-shot prompt with `momonga -p "explain what this repository does"`. See [Getting Started](https://momongacode.com/docs/getting-started) to configure a local server, subscription account, or API key. In the session, `/login` offers `Use Google Antigravity`, which runs your sessions through your local, signed-in Antigravity CLI (`agy`). In such a session `/mode`, `/effort` and the `/` menu follow what `agy` reports, and `momonga acp` offers `agy`'s modes and commands to your editor.
 
 ## Why MomongaCode?
 

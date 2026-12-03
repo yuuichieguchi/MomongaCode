@@ -1,7 +1,7 @@
 import { PROTOCOL_VERSION, RequestError, agent } from '@agentclientprotocol/sdk';
 import type { AgentConnection, AnyMessage, McpServer, RequestPermissionRequest, SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
-import { displayMapOf, isOpaqueEvent, messageOf, readMandate, readinessShownText } from '@momonga/protocol';
-import type { ElicitationAnswerRecord, Mandate, ModelViews, Readiness, SkillsResponse } from '@momonga/protocol';
+import { agentViewWithFact, displayMapOf, isOpaqueEvent, messageOf, readMandate, readinessShownText } from '@momonga/protocol';
+import type { AgentSessionView, ElicitationAnswerRecord, Mandate, ModelViews, Readiness, SkillsResponse } from '@momonga/protocol';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
 import { RunApiError } from '../client/runtime-client.ts';
 import { describeFailure } from '../failure.ts';
@@ -15,6 +15,7 @@ import { createMapperState, mapChildEvent, mapRunEvent, noticeUpdate } from './e
 import type { ClientFeatures, Effect, MapperState, Phase } from './events.ts';
 import { mcpServersOf } from './mcp-servers.ts';
 import { modeStateOf, selectableModeOf } from './modes.ts';
+import { AGENT_MODE_CONFIG_ID, agentModeOptionsOf, selectableAgentModeOf } from './agent-options.ts';
 import { CLASSIFIER_CONFIG_ID, classifierOptionOf, modelOptionOf, selectableClassifierOf, selectableModelOf } from './models.ts';
 import { promptInputOf } from './prompt-input.ts';
 import { stopReasonOf } from './stop-reason.ts';
@@ -68,6 +69,7 @@ type BridgeSession = {
   readonly id: string;
   readonly client: RuntimeClient;
   model: string;
+  agent: AgentSessionView | undefined;
   readonly bypassAllowed: boolean;
   skills: Promise<SkillsResponse['skills']> | undefined;
   readonly queue: OrderedQueue;
@@ -78,6 +80,7 @@ type BridgeSession = {
   readonly lifetime: AbortController;
   contextWindow: Promise<number> | undefined;
   readonly turns: Set<Turn>;
+  publishedAgentCommands: boolean;
 };
 
 const REQUEST_CANCELLED = -32800;
@@ -281,15 +284,16 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     }
   };
 
-  const optionsOf = async (views: ModelViews, session: BridgeSession): Promise<SessionConfigOption[]> => [modelOptionOf(views, session.model), classifierOptionOf(views, await deps.classifier())];
+  const optionsOf = async (views: ModelViews, session: BridgeSession): Promise<SessionConfigOption[]> => [modelOptionOf(views, session.model), classifierOptionOf(views, await deps.classifier()), ...agentModeOptionsOf(session.agent)];
 
-  const configOptionsOf = async (listing: ModelListing, session: BridgeSession): Promise<SessionConfigOption[]> => (listing.kind === 'listed' ? optionsOf(listing.views, session) : []);
+  const configOptionsOf = async (listing: ModelListing, session: BridgeSession): Promise<SessionConfigOption[]> => (listing.kind === 'listed' ? optionsOf(listing.views, session) : agentModeOptionsOf(session.agent));
 
-  const sendOptions = async (session: BridgeSession): Promise<void> => {
-    const listing = await listModels();
+  const sendListedOptions = async (session: BridgeSession, listing: ModelListing): Promise<void> => {
     await peer().notify('session/update', { sessionId: session.id, update: { sessionUpdate: 'config_option_update', configOptions: await configOptionsOf(listing, session) } });
     for (const update of unreadableNoticeOf(session, listing)) await peer().notify('session/update', { sessionId: session.id, update });
   };
+
+  const sendOptions = async (session: BridgeSession): Promise<void> => sendListedOptions(session, await listModels());
 
   const unreadableNoticeOf = (session: BridgeSession, listing: ModelListing): SessionUpdate[] =>
     listing.kind === 'listed'
@@ -370,13 +374,33 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
         return;
       case 'usage':
         session.queue.enqueue(async () => {
+          if (session.agent !== undefined) return;
           await peer().notify('session/update', { sessionId: session.id, update: await usageUpdateOf(session, effect.used) });
         });
         return;
       case 'model':
         session.queue.enqueue(async () => {
           applyModel(session, effect.model);
-          await sendOptions(session);
+          const listing = await listModels();
+          const hadAgentCommands = session.publishedAgentCommands;
+          const mightBeAgent = listing.kind !== 'listed' || listing.views.some((view) => view.canon === effect.model && view.outputKind === 'conversation');
+          if (session.agent !== undefined || hadAgentCommands || mightBeAgent) session.agent = (await durably(session, () => session.client.getSession(session.id))).agent;
+          await sendListedOptions(session, listing);
+          if (hadAgentCommands || session.agent?.commands !== undefined) {
+            session.publishedAgentCommands = (session.agent?.commands?.length ?? 0) > 0;
+            await peer().notify('session/update', { sessionId: session.id, update: { sessionUpdate: 'available_commands_update', availableCommands: availableCommandsOf(await skillsOf(session), session.agent?.commands) } });
+          }
+        });
+        return;
+      case 'agent':
+        session.queue.enqueue(async () => {
+          if (session.agent === undefined) return;
+          session.agent = agentViewWithFact(session.agent, effect.fact);
+          if (effect.fact.fact === 'commands') {
+            session.publishedAgentCommands = (session.agent.commands?.length ?? 0) > 0;
+            await peer().notify('session/update', { sessionId: session.id, update: { sessionUpdate: 'available_commands_update', availableCommands: availableCommandsOf(await skillsOf(session), session.agent.commands) } });
+          } else if (effect.fact.fact === 'mode' || effect.fact.fact === 'configOptions') await sendOptions(session);
+          else if (effect.fact.fact === 'usage' && effect.fact.size > 0) await peer().notify('session/update', { sessionId: session.id, update: { sessionUpdate: 'usage_update', used: effect.fact.used, size: effect.fact.size } });
         });
         return;
       case 'permission':
@@ -465,6 +489,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
       id: view.id,
       client,
       model: view.model,
+      agent: view.agent,
       bypassAllowed: view.bypassAllowed,
       skills: undefined,
       queue: createOrderedQueue(),
@@ -475,6 +500,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
       lifetime,
       contextWindow: undefined,
       turns: new Set(),
+      publishedAgentCommands: (view.agent?.commands?.length ?? 0) > 0,
     };
     sessions.set(view.id, session);
     session.background.run(async () => {
@@ -484,7 +510,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
           after: view.lastEventId,
           signal: lifetime.signal,
           onEvent: (frame) => {
-            if (frame.data.type === 'mode.changed' || frame.data.type === 'model.changed') handleFrame(session, frame, 0);
+            if (frame.data.type === 'mode.changed' || frame.data.type === 'model.changed' || frame.data.type === 'agent.state') handleFrame(session, frame, 0);
             if (!isOpaqueEvent(frame.data)) {
               if (frame.data.type === 'memory.judged') judged(session, frame.data.memoryId);
               else if ((frame.data.type === 'hook.completed' || frame.data.type === 'notice') && !('runId' in frame.data)) handleFrame(session, frame, 0);
@@ -517,7 +543,8 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
 
   const announceCommands = async (session: BridgeSession, listing: ModelListing, opening: readonly SessionUpdate[]): Promise<void> => {
     const skills = await skillsOf(session);
-    send(session, { sessionUpdate: 'available_commands_update', availableCommands: availableCommandsOf(skills) });
+    session.publishedAgentCommands = (session.agent?.commands?.length ?? 0) > 0;
+    send(session, { sessionUpdate: 'available_commands_update', availableCommands: availableCommandsOf(skills, session.agent?.commands) });
     for (const update of opening) send(session, update);
     for (const update of unreadableNoticeOf(session, listing)) send(session, update);
     await announceReadiness(session);
@@ -636,6 +663,11 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
 
   app.onRequest('session/set_config_option', async ({ params }) => {
     const session = sessionOf(params.sessionId);
+    if (params.configId === AGENT_MODE_CONFIG_ID && session.agent !== undefined) {
+      const mode = selectableAgentModeOf(session.agent, params.value);
+      session.agent = (await viaRunApi(session.client.setAgentMode(session.id, mode))).agent;
+      return { configOptions: await configOptionsOf(await listModels(), session) };
+    }
     const views = await modelViews();
     if (params.configId === CLASSIFIER_CONFIG_ID) {
       await deps.setClassifier(selectableClassifierOf(views, await deps.classifier(), { configId: params.configId, value: params.value }));
@@ -644,6 +676,7 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
     }
     const model = selectableModelOf(views, { configId: params.configId, value: params.value });
     const view = await viaRunApi(session.client.setModel(session.id, model));
+    session.agent = view.agent;
     applyModel(session, view.model);
     return { configOptions: await optionsOf(views, session) };
   });

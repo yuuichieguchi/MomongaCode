@@ -1,5 +1,5 @@
 import { TRUNCATION_MARKER_SOURCE, jsonValueOrText, safeSlice, someAsync } from '@momonga/foundation';
-import { assistantTextOf, callInputTracker, isToolRowEvent, toolRowViewOf } from '@momonga/protocol';
+import { assistantTextOf, callInputTracker, isToolRowEvent, toolRowText, toolRowViewOf } from '@momonga/protocol';
 import type { RunEvent, ToolRowView } from '@momonga/protocol';
 import type { HistoryAnchor, HistoryReadPage, HistorySearchResult, HistorySession, ReadDenial } from './port.ts';
 
@@ -70,24 +70,10 @@ const unlistedEvent = (event: never): never => {
   throw new Error(`the history has no text for the event ${JSON.stringify(event)}`);
 };
 
-const updateLine = (callId: string, text: string): string => `tool update ${callId}: ${text}`;
-
-const toolRowText = (row: ToolRowView, ownRun: boolean, inputs: ReturnType<typeof callInputTracker>): string => {
-  switch (row.stage) {
-    case 'call':
-      return `tool call ${row.callId}${row.name === undefined ? '' : ` ${row.name}`}: ${row.title}\n${JSON.stringify(inputs.inputOf({ callId: row.callId, rawInput: row.input })) ?? ''}`;
-    case 'started':
-      return row.content === undefined ? `tool started ${row.callId}` : `tool started ${row.callId}\n${updateLine(row.callId, row.text)}`;
-    case 'updated':
-      return updateLine(row.callId, row.text);
-    case 'completed':
-      if (ownRun && row.facts.truncated === true && row.facts.handle !== undefined) return `tool result ${row.callId} ${row.status}: the output was truncated; the full output is saved under handle ${row.facts.handle}, readable with the ReadOutput tool`;
-      return `tool result ${row.callId} ${row.status}${row.facts.truncated === true ? ' (the recorded output was truncated)' : ''}: ${row.output}`;
-  }
-};
+const toolRowTextOf = (row: ToolRowView, ownRun: boolean, inputs: ReturnType<typeof callInputTracker>): string => toolRowText(row, ownRun, (input) => inputs.inputOf(input));
 
 const eventText = (event: RunEvent, ownRun: boolean, inputs: ReturnType<typeof callInputTracker>): string => {
-  if (isToolRowEvent(event)) return toolRowText(toolRowViewOf(event), ownRun, inputs);
+  if (isToolRowEvent(event)) return toolRowTextOf(toolRowViewOf(event), ownRun, inputs);
   switch (event.type) {
     case 'user.message':
       return `user: ${event.text}`;

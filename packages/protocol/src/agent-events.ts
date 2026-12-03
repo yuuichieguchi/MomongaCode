@@ -46,8 +46,65 @@ const withFact = (view: AgentStateView, fact: AgentStateFact): AgentStateView =>
   }
 };
 
+export const agentStateOfFacts = (facts: readonly AgentStateFact[]): AgentStateView => facts.reduce<AgentStateView>(withFact, {});
+
 export const agentStateOf = (events: readonly (RunEvent | SessionEvent)[]): AgentStateView =>
   events.reduce<AgentStateView>((view, event) => (event.type === 'agent.state' ? withFact(view, event) : view), {});
+
+export type AgentSessionView = AgentStateView & { pendingMode?: string };
+
+export type AgentChoice = { readonly value: string; readonly name: string; readonly description?: string };
+
+export type AgentChoices = { readonly configId: string; readonly current: string | undefined; readonly options: readonly AgentChoice[] };
+
+export const AGENT_CHOICE_CATEGORIES = ['model', 'thought_level', 'mode'] as const;
+
+export type AgentChoiceCategory = (typeof AGENT_CHOICE_CATEGORIES)[number];
+
+const choiceOf = (value: unknown): AgentChoice | undefined =>
+  isRecord(value) && typeof value['value'] === 'string' && typeof value['name'] === 'string'
+    ? { value: value['value'], name: value['name'], ...(typeof value['description'] === 'string' ? { description: value['description'] } : {}) }
+    : undefined;
+
+const choicesIn = (listed: unknown): AgentChoice[] =>
+  (Array.isArray(listed) ? listed : []).flatMap((entry): AgentChoice[] => {
+    if (isRecord(entry) && Array.isArray(entry['options'])) return choicesIn(entry['options']);
+    const choice = choiceOf(entry);
+    return choice === undefined ? [] : [choice];
+  });
+
+export const agentChoicesOf = (state: AgentStateView, category: AgentChoiceCategory): AgentChoices | undefined => {
+  for (const option of state.configOptions ?? []) {
+    if (option['category'] !== category || option['type'] !== 'select' || typeof option['id'] !== 'string') continue;
+    const options = choicesIn(option['options']);
+    if (options.length === 0) continue;
+    return { configId: option['id'], current: typeof option['currentValue'] === 'string' ? option['currentValue'] : undefined, options };
+  }
+  return undefined;
+};
+
+export const agentModeOf = (view: AgentSessionView): string | undefined => view.pendingMode ?? view.mode ?? agentChoicesOf(view, 'mode')?.current;
+
+export const agentViewWithFact = (view: AgentSessionView, fact: AgentStateFact): AgentSessionView => {
+  const next: AgentSessionView = withFact(view, fact);
+  if (fact.fact !== 'mode' || next.pendingMode !== fact.mode) return next;
+  const { pendingMode: _cleared, ...rest } = next;
+  return rest;
+};
+
+export const agentViewOf = (own: AgentStateView, checked: AgentStateView | undefined, pendingMode: string | null): AgentSessionView => {
+  const commands = own.commands ?? checked?.commands;
+  const mode = own.mode ?? checked?.mode;
+  const configOptions = own.configOptions ?? checked?.configOptions;
+  const usage = own.usage ?? checked?.usage;
+  return {
+    ...(commands === undefined ? {} : { commands }),
+    ...(mode === undefined ? {} : { mode }),
+    ...(configOptions === undefined ? {} : { configOptions }),
+    ...(usage === undefined ? {} : { usage }),
+    ...(pendingMode === null ? {} : { pendingMode }),
+  };
+};
 
 export type AgentToolEventType = Extract<RunEventPayload['type'], `agent.tool.${string}`>;
 
@@ -73,6 +130,13 @@ export const agentCallStagesAfter = (stages: Readonly<Record<string, AgentCallSt
   const stage = STAGE_AFTER[payload.type];
   return stage === undefined ? stages : { ...stages, [payload.callId]: stage };
 };
+
+export const AGENT_CALL_CLOSED_OUTPUT = 'The call was still running when the run ended. Its effect is unknown; inspect the current state before retrying it.';
+
+const OPEN_AGENT_STAGES: readonly AgentCallStage[] = ['called', 'started'];
+
+export const closeOpenAgentCalls = (stages: Readonly<Record<string, AgentCallStage>>): RunEventPayload[] =>
+  Object.entries(stages).flatMap(([callId, stage]): RunEventPayload[] => (OPEN_AGENT_STAGES.includes(stage) ? [{ type: 'agent.tool.completed', callId, status: 'failed', output: AGENT_CALL_CLOSED_OUTPUT }] : []));
 
 export const agentContentText = (content: readonly unknown[]): string =>
   content.flatMap((entry) => (isRecord(entry) && entry['type'] === 'content' && isRecord(entry['content']) && entry['content']['type'] === 'text' && typeof entry['content']['text'] === 'string' ? [entry['content']['text']] : [])).join('\n');
@@ -173,5 +237,23 @@ export const isToolRowEvent = <Event extends { readonly type: string }>(event: E
 const viewOf = <Type extends ToolRowType>(row: Extract<RunEventPayload, { type: Type }>, type: Type): ToolRowView => TOOL_ROW_VIEWS[type](row);
 
 export const toolRowViewOf = (row: ToolRowPayload): ToolRowView => viewOf(row, row.type);
+
+const updateLine = (callId: string, text: string): string => `tool update ${callId}: ${text}`;
+
+export const toolRowText = (row: ToolRowView, ownRun: boolean, inputOf: (row: { callId: string; rawInput: unknown }) => unknown): string => {
+  switch (row.stage) {
+    case 'call':
+      return `tool call ${row.callId}${row.name === undefined ? '' : ` ${row.name}`}: ${row.title}\n${JSON.stringify(inputOf({ callId: row.callId, rawInput: row.input })) ?? ''}`;
+    case 'started':
+      return row.content === undefined ? `tool started ${row.callId}` : `tool started ${row.callId}\n${updateLine(row.callId, row.text)}`;
+    case 'updated':
+      return updateLine(row.callId, row.text);
+    case 'completed':
+      if (ownRun && row.facts.truncated === true && row.facts.handle !== undefined) return `tool result ${row.callId} ${row.status}: the output was truncated; the full output is saved under handle ${row.facts.handle}, readable with the ReadOutput tool`;
+      return `tool result ${row.callId} ${row.status}${row.facts.truncated === true ? ' (the recorded output was truncated)' : ''}: ${row.output}`;
+  }
+};
+
+export const agentRowLineOf = (row: ToolRowView): string | undefined => (row.stage === 'call' || row.stage === 'completed' ? toolRowText(row, false, () => undefined).trimEnd() : undefined);
 
 export const toolRowOf = (payload: RunEventPayload | SessionEventPayload): ToolRowView | undefined => (isToolRowEvent(payload) ? toolRowViewOf(payload) : undefined);

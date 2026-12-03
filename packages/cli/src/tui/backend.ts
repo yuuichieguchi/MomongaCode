@@ -115,7 +115,8 @@ export type TuiBackend = {
   setMode(mode: PermissionMode): Promise<SessionView>;
   models(): Promise<readonly MomongaModelEntry[]>;
   setModel(model: string, effort?: ReasoningEffort): Promise<SessionView>;
-  setEffort(effort: ReasoningEffort | null): Promise<SessionView>;
+  setEffort(effort: string | null): Promise<SessionView>;
+  setAgentMode(mode: string): Promise<SessionView>;
   setOutputStyle?(outputStyle: OutputStyle | null): Promise<SessionView>;
   activeSessions?(): Promise<ActiveSessionView[]>;
   sendSessionMessage?(to: string, text: string, delivery?: InboxDelivery): Promise<SendSessionMessageResult>;
@@ -392,6 +393,10 @@ export const createTuiBackend = (
       session = await runtime().setEffort(current().id, effort);
       return session;
     },
+    setAgentMode: async (mode) => {
+      session = await runtime().setAgentMode(current().id, mode);
+      return session;
+    },
     setOutputStyle: async (outputStyle) => {
       session = await runtime().setOutputStyle(current().id, outputStyle);
       return session;
@@ -452,7 +457,10 @@ export const createTuiBackend = (
               if (frame.data.type === 'memory.judged') handlers.memoryJudged(frame.data.memoryId);
               else if (frame.data.type === 'peer.message.held') handlers.peerMessageHeld?.(frame.data);
               else if ((frame.data.type === 'hook.completed' || frame.data.type === 'notice') && !('runId' in frame.data)) handlers.sessionRecord(frame.data);
-              else if (frame.data.type === 'peer.message.resolved') handlers.peerMessageResolved?.(frame.data.messageId, frame.data.decision);
+              else if (frame.data.type === 'agent.state') {
+                const { type: _type, ...fact } = frame.data;
+                handlers.agentState?.(fact);
+              } else if (frame.data.type === 'peer.message.resolved') handlers.peerMessageResolved?.(frame.data.messageId, frame.data.decision);
               else if (frame.data.type === 'session.updated') {
                 handlers.sessionUpdated?.({
                   ...(frame.data.name === undefined ? {} : { name: frame.data.name }),

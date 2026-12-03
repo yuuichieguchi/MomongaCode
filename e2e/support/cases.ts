@@ -54,7 +54,8 @@ export type E2eCaseFile =
   | 'trace-content.test.ts'
   | 'user-input-daemon.test.ts'
   | 'prompt-prefix.test.ts'
-  | 'prompt-suggestions.test.ts';
+  | 'prompt-suggestions.test.ts'
+  | 'acp-agent.test.ts';
 
 export const E2E_CASES = [
   { id: 'b1-join', file: 'b1-model-call.test.ts', title: 'b1 join: restarted runtime joins the in-flight upstream call', needsBash: false },
@@ -209,6 +210,10 @@ export const E2E_CASES = [
   { id: 'acp-load', file: 'acp.test.ts', title: 'acp: session/load on a second connection replays the conversation before it answers and the session continues with its history', needsBash: false },
   { id: 'acp-mcp', file: 'acp.test.ts', title: 'acp: an MCP server passed with session/new is offered to the model and its tool runs, and an sse server is refused', needsBash: false },
   { id: 'acp-elicitation', file: 'acp.test.ts', title: 'acp: an MCP server that asks the user for input reaches the editor as an elicitation and the answer resumes the tool call', needsBash: false },
+  { id: 'agent-print-approval', file: 'acp-agent.test.ts', title: 'acp agent: a -p run on an agent model that asks for permission waits for approval, momonga approve allow_once answers the agent with its own option id, and attach prints the answer', needsBash: false },
+  { id: 'agent-editor', file: 'acp-agent.test.ts', title: 'acp agent: momonga acp on an agent model forwards the permission request with the two options of the agent, answers it, and announces the commands and the modes of the agent', needsBash: false },
+  { id: 'agent-resume', file: 'acp-agent.test.ts', title: 'acp agent: -p --resume after the daemon stopped loads the session of the agent by its id and sends no record', needsBash: false },
+  { id: 'agent-resume-lost', file: 'acp-agent.test.ts', title: 'acp agent: -p --resume on an agent session the agent no longer has (session/load answers -32002) starts a new agent session and sends the record as one text block before the prompt', needsBash: false },
   { id: 'acp-commands', file: 'acp.test.ts', title: 'acp: the skills of the session are announced as commands and a slash prompt activates the skill', needsBash: false },
   { id: 'hook-pretooluse-block', file: 'hooks-auto.test.ts', title: 'hooks: a PreToolUse hook that exits 2 blocks the write, the denial is structured and the hook run is in the event stream', needsBash: true },
   { id: 'auto-allow', file: 'hooks-auto.test.ts', title: 'auto: a confident safe verdict from the classifier model runs the write without an approval', needsBash: false },

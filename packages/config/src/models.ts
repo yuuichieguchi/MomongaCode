@@ -89,7 +89,8 @@ export type ResolvedModels = {
   chains: ReadonlyMap<string, readonly string[]>;
   start: string | undefined;
   effort?: ReasoningEffort;
-  efforts: ReadonlyMap<string, ReasoningEffort>;
+  efforts: ReadonlyMap<string, string>;
+  modes: ReadonlyMap<string, string>;
   fallback: readonly string[];
   roles: ModelRoles;
   classifier?: string;
@@ -499,19 +500,21 @@ const checkEntryCount = (connection: ModelConnection, where: string): void => {
 
 const flatTargetOf = (connection: ModelConnection, index: number, ownName: string): ModelTarget => {
   const { models, provider: _provider, ...shared } = connection;
-  const { id: _id, effort: _effort, ...entry } = (models ?? [])[index] as { id: string; effort?: ReasoningEffort };
+  const { id: _id, effort: _effort, mode: _mode, ...entry } = (models ?? [])[index] as { id: string; effort?: string; mode?: string };
   return { ...shared, ...entry, model: ownName } as ModelTarget;
 };
 
-const savedEffortOf = (connection: ModelConnection, index: number): ReasoningEffort | undefined => ((connection.models ?? [])[index] as { effort?: ReasoningEffort } | undefined)?.effort;
+const savedEffortOf = (connection: ModelConnection, index: number): string | undefined => ((connection.models ?? [])[index] as { effort?: string } | undefined)?.effort;
+
+const savedModeOf = (connection: ModelConnection, index: number): string | undefined => ((connection.models ?? [])[index] as { mode?: string } | undefined)?.mode;
 
 const declaredReasoningOf = (target: ResolvedModelTarget): ReasoningCapability | undefined => ((target.capabilities ?? {}) as { reasoning?: ReasoningCapability }).reasoning;
 
-const checkSavedEffort = (target: ResolvedModelTarget, effort: ReasoningEffort, where: string): void => {
+const checkSavedEffort = (target: ResolvedModelTarget, effort: string, where: string): void => {
   const declared = declaredReasoningOf(target);
   if (declared === undefined) return;
   const accepted = acceptedReasoningEfforts(declared);
-  if (!accepted.includes(effort)) throw new ConfigError(`${where}: effort ${effort} is not a level capabilities.reasoning accepts; accepted: ${accepted.join(', ')}`);
+  if (!(accepted as readonly string[]).includes(effort)) throw new ConfigError(`${where}: effort ${effort} is not a level capabilities.reasoning accepts; accepted: ${accepted.join(', ')}`);
 };
 
 const checkDuplicateIds = (connection: ModelConnection, ownNames: readonly string[], defaultTag: string | undefined, source: string, key: string): void => {
@@ -559,7 +562,7 @@ const resolvedConnectionOf = (connection: ModelConnection, provider: string, def
   ...(first.adapter === 'managed' ? { server: first.server, binary: first.binary } : {}),
 });
 
-type Configured = { connections: ResolvedConnection[]; models: Map<string, ResolvedModel>; views: ModelView[]; efforts: Map<string, ReasoningEffort> };
+type Configured = { connections: ResolvedConnection[]; models: Map<string, ResolvedModel>; views: ModelView[]; efforts: Map<string, string>; modes: Map<string, string> };
 
 const resolveConnections = (connections: readonly ModelConnection[], source: string, kinds: ServerKinds, context: ResolveContext): Configured => {
   const wheres = connections.map((_connection, index) => `${source}: models.connections[${index}]`);
@@ -581,7 +584,7 @@ const resolveConnections = (connections: readonly ModelConnection[], source: str
   connections.forEach((connection, index) => checkProviderName(connection, wheres[index] as string, kinds));
   const providers = connections.map((connection) => providerNameOf(connection, kinds));
   checkDistinctProviders(providers, source);
-  const configured: Configured = { connections: [], models: new Map(), views: [], efforts: new Map() };
+  const configured: Configured = { connections: [], models: new Map(), views: [], efforts: new Map(), modes: new Map() };
   targets.forEach((entries, index) => {
     const provider = providers[index] as string;
     const defaultTag = tags[index];
@@ -599,9 +602,11 @@ const resolveConnections = (connections: readonly ModelConnection[], source: str
       };
       const saved = savedEffortOf(connections[index] as ModelConnection, entryIndex);
       if (saved !== undefined) {
-        checkSavedEffort(target, saved, (entries[entryIndex] as { place: { entry: string } }).place.entry);
+        if (outputKind === 'text') checkSavedEffort(target, saved, (entries[entryIndex] as { place: { entry: string } }).place.entry);
         configured.efforts.set(view.canon, saved);
       }
+      const savedMode = savedModeOf(connections[index] as ModelConnection, entryIndex);
+      if (savedMode !== undefined) configured.modes.set(view.canon, savedMode);
       configured.views.push(view);
       configured.models.set(view.canon, { ...target, ...view, outputKind, providerWritten: (connections[index] as ModelConnection).provider !== undefined });
     });
@@ -724,6 +729,7 @@ export const resolveModels = (models: ModelsSettings | undefined, { source, warn
     start: references.start ?? modelsForJob(configured.views, 'start')[0]?.canon,
     ...(models?.effort === undefined ? {} : { effort: models.effort }),
     efforts: configured.efforts,
+    modes: configured.modes,
     fallback: references.fallback,
     roles: references.roles,
     ...(references.classifier === undefined ? {} : { classifier: references.classifier }),

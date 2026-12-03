@@ -50,7 +50,7 @@ vi.mock('../../src/worker/worker.ts', async (importOriginal) => {
 });
 
 const DRAIN_MS = 60_000;
-const ALL_STEPS = ['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock'];
+const ALL_STEPS = ['timers', 'workers', 'service', 'agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock'];
 
 beforeEach(() => {
   control.onFatal = [];

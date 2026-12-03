@@ -5,6 +5,7 @@ import { CHOICE_VERDICT_SCHEMA, CLASSIFIER_VERDICT_SCHEMA, classifierAllows, dis
 import type { CallTiming, ChoiceQuestionSpec, ChoiceVerdict, ClassifierVerdict, CreateResponseBody, ModelView, ModelViews, ResponseResource, RunEventPayload, UsageChargePurpose } from '@momonga/protocol';
 import type { AutoClassifier, AutoClassifierRequest } from '@momonga/tools';
 import { GatewayRequestError } from '../gateway-client.ts';
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import type { GatewayCallOptions, GatewayPort } from '../ports.ts';
 import { elapsedMsSince } from '../service/timers.ts';
 import type { ServiceTimers } from '../service/timers.ts';
@@ -91,7 +92,7 @@ const failed = <P extends UsageChargePurpose>(failure: string, model?: string): 
 
 const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, classifier: string, display: string): Promise<ClassifierCall<P>> => {
   const { gateway, signal, timers } = options;
-  const capabilities = await gateway.capabilities(classifier, { signal });
+  const capabilities = ownCapabilitiesOf(await gateway.capabilities(classifier, { signal }), display);
   const isChoice = outputKindOf(capabilities) === 'choice' && options.choiceQuestions !== undefined;
   const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: options.prompt() }] }];
   const countInstructions = isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;

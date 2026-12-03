@@ -17,7 +17,7 @@ import {
   gatewayStopBudgetMs,
   managedServerReapBoundMs,
   markerReapClockBoundMs,
-  agentChecksStepBoundMs,
+  agentProgramsStepBoundMs,
   groupTerminationBoundMs,
   mcpPoolCloseBoundMs,
   parseStopMessage,
@@ -66,13 +66,13 @@ describe('the four stop values and their limits', () => {
 describe('the stop sweep of the runtime marker kinds is counted in the teardown budget', () => {
   it('adds the start reap bound of every kind swept at stop to the teardown budget', () => {
     expect(RUNTIME_STOP_SWEPT_MARKER_KINDS).toEqual(['agents']);
-    for (const grace of [0, 1000, 30_000]) expect(runtimeTeardownBudgetMs(grace)).toBe(RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolCloseBoundMs(grace) + RUNTIME_STOP_SWEPT_MARKER_KINDS.length * markerReapClockBoundMs(ABANDON_KILL_GRACE_MS) + agentChecksStepBoundMs());
+    for (const grace of [0, 1000, 30_000]) expect(runtimeTeardownBudgetMs(grace)).toBe(RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolCloseBoundMs(grace) + RUNTIME_STOP_SWEPT_MARKER_KINDS.length * markerReapClockBoundMs(ABANDON_KILL_GRACE_MS) + agentProgramsStepBoundMs());
   });
 
   it('adds the stop of one checked agent program: its grace, the group termination after it, the wait for its error output and the sweep of its marker', () => {
-    expect(agentChecksStepBoundMs()).toBe(markedGroupStopBoundMs(ABANDON_KILL_GRACE_MS, ABANDON_KILL_GRACE_MS));
+    expect(agentProgramsStepBoundMs()).toBe(markedGroupStopBoundMs(ABANDON_KILL_GRACE_MS, ABANDON_KILL_GRACE_MS));
     expect(markedGroupStopBoundMs(ABANDON_KILL_GRACE_MS, ABANDON_KILL_GRACE_MS)).toBe(ABANDON_KILL_GRACE_MS + groupTerminationBoundMs(ABANDON_KILL_GRACE_MS) + ABANDON_KILL_GRACE_MS + markerReapClockBoundMs(ABANDON_KILL_GRACE_MS));
-    expect(agentChecksStepBoundMs()).toBe(22_125);
+    expect(agentProgramsStepBoundMs()).toBe(22_125);
   });
 });
 
@@ -82,7 +82,7 @@ describe('the derived MCP and runtime bounds (K = KILL_CONFIRM_MS = 5000, RUNTIM
     [1, 10_131, 53_331],
     [1000, 16_125, 59_325],
     [30_000, 190_125, 233_325],
-  ])('one pool close at grace %d is 6g + 125 + 2K = %d, and the teardown budget is 10000 plus it, the agents sweep and the agent checks = %d', (grace, poolClose, teardown) => {
+  ])('one pool close at grace %d is 6g + 125 + 2K = %d, and the teardown budget is 10000 plus it, the agents sweep and the agent programs = %d', (grace, poolClose, teardown) => {
     expect(mcpPoolCloseBoundMs(grace)).toBe(poolClose);
     expect(runtimeTeardownBudgetMs(grace)).toBe(teardown);
   });

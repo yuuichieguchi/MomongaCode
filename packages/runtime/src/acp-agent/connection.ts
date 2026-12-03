@@ -57,6 +57,7 @@ export type AgentConnection = {
   setMode(sessionId: string, modeId: string): AgentCallStart;
   closeSession(sessionId: string): AgentCallStart | { readonly kind: 'notOffered' };
   readonly ended: Promise<AgentConnectionEnd>;
+  ending(): boolean;
   close(): void;
 };
 
@@ -228,12 +229,12 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
   const ended = Promise.withResolvers<AgentConnectionEnd>();
   let ending: Promise<AgentConnectionEnd> | undefined;
 
-  const delivered = (event: AgentEvent): AgentHandlerFailure | undefined => {
+  const delivered = (event: AgentEvent): AgentHandlerFailure | AgentProtocolFailure | undefined => {
     try {
       options.receive(event);
       return undefined;
     } catch (error) {
-      return new AgentHandlerFailure(error);
+      return error instanceof AgentProtocolFailure ? error : new AgentHandlerFailure(error);
     }
   };
 
@@ -268,12 +269,12 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
 
   const finish = (reason: unknown, decided: Promise<AgentConnectionEnd>): void => {
     if (ending !== undefined) return;
-    lifetime.abort(reason);
     const unanswered = [...openCalls.values()];
     openCalls.clear();
     openRequests.clear();
     ending = settled(reason, decided, unanswered);
     ended.resolve(ending);
+    lifetime.abort(reason);
   };
 
   const end = (reason: unknown): void => finish(reason, Promise.resolve(endOf(reason)));
@@ -467,6 +468,7 @@ export const openAgentConnection = (link: AgentLink, options: AgentConnectionOpt
     setMode: (sessionId, modeId) => start('session/set_mode', { sessionId, modeId }, plain('session/set_mode')),
     closeSession: (sessionId) => (reported?.sessionCapabilities.includes('close') === true ? start('session/close', { sessionId }, plain('session/close')) : { kind: 'notOffered' }),
     ended: ended.promise,
+    ending: () => ending !== undefined,
     close: () => end(CLOSED_BY_CALLER),
   };
 };

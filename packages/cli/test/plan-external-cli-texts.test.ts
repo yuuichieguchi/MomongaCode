@@ -1,6 +1,7 @@
-import { PLAN_PROFILES } from '@momonga/config';
+import { PLAN_PROFILES, assertPlanProfile } from '@momonga/config';
+import { TEST_AGENT_PROFILE_ID, testAgentProfileData } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
-import { describeRunError } from '../src/policy-messages.ts';
+import { describeRunError, signInRemedyOf } from '../src/policy-messages.ts';
 import { describeRunEnd, endReasonLines, resultOf } from '../src/run/headless.ts';
 import { runView } from './fake-backend.ts';
 
@@ -55,5 +56,20 @@ describe('headless output of a usage stop that states its reset time (sign-in.md
 
   it('the text lines do not change', () => {
     expect(endReasonLines(stopped, 'cli', PLAN_PROFILES)).toEqual(['plan_usage_limit: Usage limit reached — Review your plan or usage in Claude settings.']);
+  });
+});
+
+describe('the texts of a profile whose agent program signs in by itself are its message and its cause, never a command of this app', () => {
+  const PROFILES = { ...PLAN_PROFILES, [TEST_AGENT_PROFILE_ID]: assertPlanProfile(testAgentProfileData(), 'test profile') };
+  const AGENT = { profile: TEST_AGENT_PROFILE_ID };
+
+  it.each(['tui', 'cli'] as const)('a missing program and a signed-out program keep their own message with the cause and nothing appended, /login never named (%s)', (surface) => {
+    expect(describeRunError({ code: 'sign_in_required', message: 'Sign in with the Test Agent program itself.', plan: AGENT }, surface, PROFILES)).toEqual(['Sign in with the Test Agent program itself.', 'cause: sign_in_required']);
+  });
+
+  it('the one lookup tells the three kinds of sign-in remedy apart', () => {
+    expect(signInRemedyOf(PROFILES, TEST_AGENT_PROFILE_ID)).toEqual({ kind: 'own-program' });
+    expect(signInRemedyOf(PROFILES, 'claude-code')).toEqual({ kind: 'program-login', command: 'claude auth login' });
+    expect(signInRemedyOf(PROFILES, 'chatgpt')).toEqual({ kind: 'app' });
   });
 });

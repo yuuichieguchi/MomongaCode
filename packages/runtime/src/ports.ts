@@ -1,7 +1,8 @@
-import type { Lease, PermissionRule, ResolvedContextSettings, ResolvedMemorySettings, ResolvedOutputSettings, ResolvedToolsSettings, ResolvedVerificationSettings } from '@momonga/config';
+import type { Lease, PermissionRule, PlanProfileAcpAgent, ResolvedContextSettings, ResolvedMemorySettings, ResolvedOutputSettings, ResolvedToolsSettings, ResolvedVerificationSettings } from '@momonga/config';
 import type { Awaitable, Clock, LockCapabilityProbe, ProcessInspector, RuleEnforcement, SandboxNetworkSetting, UnixSocketPolicy, VerdictSubject } from '@momonga/foundation';
 import type {
   Capabilities,
+  ModelCapabilities,
   CompactRequest,
   CompactResource,
   CountTokensRequest,
@@ -15,7 +16,7 @@ import type {
   StreamEvent,
   VigilTraceCondition,
 } from '@momonga/protocol';
-import type { MemoryView, ModelQuote, PermissionMode, RuleVerdict, TargetAnswers } from '@momonga/protocol';
+import type { AgentStateView, MemoryView, ModelQuote, PermissionMode, RuleVerdict, TargetAnswers } from '@momonga/protocol';
 
 export type SkillVerificationEntry = {
   readonly name: string;
@@ -27,6 +28,7 @@ import type { AgentSet, ChildRuns } from '@momonga/agents';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
+import type { AgentSessions } from './acp-agent/sessions.ts';
 import type { AnyTool, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
 import type { AttachedMentions } from '@momonga/context';
 
@@ -52,7 +54,7 @@ export type GatewayPort = {
   stream(body: CreateResponseBody, options: GatewayCallOptions): AsyncIterable<StreamEvent>;
   compact(request: CompactRequest, options: GatewayCallOptions): Promise<CompactResource>;
   countTokens(request: CountTokensRequest, options: { signal: AbortSignal }): Promise<CountTokensResult>;
-  capabilities(model: string, options: { signal: AbortSignal; target?: string }): Promise<Capabilities>;
+  capabilities(model: string, options: { signal: AbortSignal; target?: string }): Promise<ModelCapabilities>;
   model(model: string, options: { signal: AbortSignal }): Promise<GatewayModel>;
   listing(options: { signal: AbortSignal }): Promise<GatewayListing>;
   cancel(idempotencyKey: string, options: { signal: AbortSignal }): Promise<boolean>;
@@ -60,6 +62,14 @@ export type GatewayPort = {
 };
 
 export type AppendedRule = { effect: 'allow' | 'deny'; rule: string };
+
+export type AgentProgramPort = {
+  readonly target: (model: string, signal: AbortSignal) => Promise<AgentTarget | undefined>;
+  readonly sessions: AgentSessions;
+  readonly checkedState: (profile: string) => AgentStateView | undefined;
+};
+
+export type AgentTarget = { profile: string; model: string; program: PlanProfileAcpAgent; effort?: string; mode?: string };
 
 export type TargetFacts = { adapter: string; model: string; answers?: TargetAnswers };
 
@@ -77,6 +87,7 @@ export type SettingsPort = {
     skillPolicies: Readonly<Record<string, SkillPolicySpec>>;
     tracePolicies: readonly VigilTraceCondition[];
   }>;
+  agentTarget(model: string, signal: AbortSignal): Promise<AgentTarget | undefined>;
   autoModeClassifier(): string | undefined;
   modelReasoningNotices(signal: AbortSignal): Promise<ReadonlyMap<string, string>>;
   appendRule(session: Session, entry: AppendedRule, signal: AbortSignal): Promise<void>;

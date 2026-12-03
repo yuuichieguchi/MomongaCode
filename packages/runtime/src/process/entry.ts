@@ -1,4 +1,4 @@
-import { ConfigError, PLAN_PROFILES, createStopValuesReader } from '@momonga/config';
+import { ConfigError, SHIPPED_PLAN_PROFILES, createStopValuesReader } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
 import { CHILD_ENTRY_FLAGS, generationLayout, momongaPaths, runDaemonEntry, runtimeMaxCloseMs, homeLayout } from '@momonga/foundation';
 import type { EntryIo, FileSystem, FlagSpec, HelperSelf, JsonLogger } from '@momonga/foundation';
@@ -42,7 +42,7 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
         ...(flags['plan-command-path'] === undefined ? {} : { planCommandPath: flags['plan-command-path'] }),
       };
       const handle = await startRuntimeProcess({
-        planProfiles: PLAN_PROFILES,
+        planProfiles: SHIPPED_PLAN_PROFILES,
         home,
         generation: flags.generation,
         version,

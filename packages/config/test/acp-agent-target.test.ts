@@ -59,12 +59,19 @@ describe('a model run by an agent program is a connection of the acp-agent adapt
       { apiKeyEnv: 'AGENT_KEY' },
       { models: [{ id: 'agent-model', capabilities: { contextWindow: 1000 } }] },
       { models: [{ id: 'agent-model', toolCalling: 'native' }] },
-      { models: [{ id: 'agent-model', effort: 'high' }] },
+      { models: [{ id: 'agent-model', effort: '' }] },
+      { models: [{ id: 'agent-model', mode: '' }] },
     ];
     for (const extra of extras) {
       await expect(refusal({ connections: [{ ...AGENT_CONNECTION, ...extra }] })).resolves.toMatch(/models\/connections\/0/);
     }
     await expect(refusal({ connections: [{ adapter: 'acp-agent', models: [{ id: 'agent-model' }] }] })).resolves.toMatch(/models\/connections\/0/);
+  });
+
+  it("keeps the thinking level and the mode saved for the model as the ids the agent reports, as data: any non-empty id, not MomongaCode's effort names", async () => {
+    const { models } = await load({ connections: [{ ...AGENT_CONNECTION, models: [{ id: 'agent-model', effort: 'ultra-deep', mode: 'accept-edits' }] }] });
+    expect(models.efforts.get('test-agent/agent-model')).toBe('ultra-deep');
+    expect(models.modes.get('test-agent/agent-model')).toBe('accept-edits');
   });
 
   it('refuses the model as a fallback and as the model of a job it cannot do', async () => {

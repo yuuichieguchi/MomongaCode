@@ -12,9 +12,10 @@ export type SuggestionSkipFacts = {
   queued: number;
   activeRun: boolean;
   rootSession: boolean;
+  conversation: boolean;
 };
 
-export type SuggestionSkip = 'run_not_completed' | 'compaction_run' | 'plan_mode' | 'message_queued' | 'run_active' | 'child_session';
+export type SuggestionSkip = 'run_not_completed' | 'compaction_run' | 'plan_mode' | 'message_queued' | 'run_active' | 'child_session' | 'conversation_run';
 
 export const suggestionSkipOf = (facts: SuggestionSkipFacts): SuggestionSkip | undefined => {
   if (facts.runStatus !== 'COMPLETED') return 'run_not_completed';
@@ -23,6 +24,7 @@ export const suggestionSkipOf = (facts: SuggestionSkipFacts): SuggestionSkip | u
   if (facts.queued > 0) return 'message_queued';
   if (facts.activeRun) return 'run_active';
   if (!facts.rootSession) return 'child_session';
+  if (facts.conversation) return 'conversation_run';
   return undefined;
 };
 

@@ -169,9 +169,9 @@ export const runtimeMarkerSweepsBoundMs = (): number => RUNTIME_STOP_SWEPT_MARKE
 
 export const markedGroupStopBoundMs = (graceMs: number, settleMs: number): number => graceMs + groupTerminationBoundMs(graceMs) + settleMs + markerReapClockBoundMs(graceMs);
 
-export const agentChecksStepBoundMs = (): number => markedGroupStopBoundMs(ABANDON_KILL_GRACE_MS, ABANDON_KILL_GRACE_MS);
+export const agentProgramsStepBoundMs = (): number => markedGroupStopBoundMs(ABANDON_KILL_GRACE_MS, ABANDON_KILL_GRACE_MS);
 
-export const runtimeTeardownBudgetMs = (mcpCloseGraceMs: number): number => RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolsStepBoundMs(mcpCloseGraceMs) + runtimeMarkerSweepsBoundMs() + agentChecksStepBoundMs();
+export const runtimeTeardownBudgetMs = (mcpCloseGraceMs: number): number => RUNTIME_TEARDOWN_BUDGET_MS + mcpPoolsStepBoundMs(mcpCloseGraceMs) + runtimeMarkerSweepsBoundMs() + agentProgramsStepBoundMs();
 
 export const runtimeMaxCloseMs = (values: StopValues): number => values.drainTimeoutMs + RUNTIME_ABORT_BUDGET_MS + runtimeTeardownBudgetMs(values.mcpCloseGraceMs);
 

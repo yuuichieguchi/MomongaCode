@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
+import { SHIPPED_PLAN_PROFILES } from '@momonga/config';
+import { modelRequestRefusal } from '@momonga/protocol';
 import type { CommanderError } from 'commander';
 import { encodeOutcomeFile, formatImproveOutcome, outcomeFileOf, parseGuidelineCandidate } from '@momonga/eval';
 import type { ImproveOutcome } from '@momonga/eval';
@@ -154,6 +156,38 @@ describe('momonga context improve', () => {
     expect(stdout.join('')).toContain(CONTEXT_IMPROVE_TOKEN_NOTICE);
     expect(stdout.join('')).toContain('cancelled; nothing was run');
     expect(termWritten.join('')).toContain('Start context improve?');
+  });
+
+  it('refuses a conversation start model before prompting for confirmation or starting a daemon (M2)', async () => {
+    const home = freshHome();
+    const paths = momongaLayout(home, process.platform, {});
+    fs.mkdirSync(path.dirname(paths.settingsFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      paths.settingsFile,
+      JSON.stringify({ models: { connections: [{ adapter: 'acp-agent', plan: { profile: 'antigravity' }, models: [{ id: 'gemini-4-neon' }] }] } }),
+      { mode: 0o600 },
+    );
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const ports = {
+      version: '9.9.9',
+      home: paths.home,
+      planProfiles: SHIPPED_PLAN_PROFILES,
+      cwd: '/w',
+      platform: process.platform,
+      env: {},
+      terminal: undefined,
+      clock: { now: () => Date.UTC(2026, 10, 21, 6, 30, 0), sleep: async () => undefined },
+      uuid: () => 'abcdef12-0000-0000-0000-000000000000',
+      stdout: { write: (text: string) => void stdout.push(text) },
+      stderr: { write: (text: string) => void stderr.push(text) },
+      files: {},
+    } as unknown as CliPorts;
+    await expect(contextImprove(ports, paths, { seed: 0, interrupt: new AbortController().signal })).rejects.toThrow(
+      modelRequestRefusal('gemini-4-neon', { outputKind: 'conversation' }),
+    );
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual([]);
   });
 });
 

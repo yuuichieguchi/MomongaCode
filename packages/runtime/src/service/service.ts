@@ -9,7 +9,7 @@ import type { MandateRunVerification, PolicyVerification } from '../process/fold
 import type { GatewayStanding } from '../process/supervised-gateway.ts';
 import type { Clock, FileSystem, Redactor, RolePort, KernelLockMechanism } from '@momonga/foundation';
 import { DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER } from '@momonga/protocol';
-import type { Capabilities, CostBreakdownView, HooksSettings, DaemonCurrentFrame, GatewayCostReportView, RetentionStatusView, RunTraceView } from '@momonga/protocol';
+import type { Capabilities, ModelCapabilities, CostBreakdownView, HooksSettings, DaemonCurrentFrame, GatewayCostReportView, RetentionStatusView, RunTraceView } from '@momonga/protocol';
 import { isFatalStoreError } from '@momonga/store';
 import type { RuntimeStore, Session } from '@momonga/store';
 import type { AutoFitKey, PermissionRule } from '@momonga/config';
@@ -17,7 +17,7 @@ import { asError } from '../process/as-error.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import type { EvidenceRun } from '../memory/evidence.ts';
 import type { SkillFileSystem } from '../memory/skill-promotion.ts';
-import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { AgentCatalogPort, AgentProgramPort, SkillsPort, UserInputPort } from '../ports.ts';
 import { createRunRoutes } from './app.ts';
 import { startClientSweeper } from './client-sweeper.ts';
 import { startHookHost } from './hook-host.ts';
@@ -67,7 +67,8 @@ export type RunServiceOptions = {
   notifier: RunNotifier;
   modelListing: (signal: AbortSignal) => Promise<ModelListing>;
   delegation?: DelegationPort;
-  modelCapabilities: (model: string, signal: AbortSignal) => Promise<Capabilities>;
+  modelCapabilities: (model: string, signal: AbortSignal) => Promise<ModelCapabilities>;
+  agentProgram?: AgentProgramPort;
   sessionCreateSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   sessionReadSettings: (cwd: string, signal: AbortSignal) => Promise<SessionCreateSettings>;
   autoModeKey: (model: string, signal: AbortSignal) => Promise<AutoFitKey | undefined>;
@@ -206,6 +207,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     modelListing: options.modelListing,
     ...(options.delegation === undefined ? {} : { delegation: options.delegation }),
     modelCapabilities: options.modelCapabilities,
+    ...(options.agentProgram === undefined ? {} : { agentProgram: options.agentProgram }),
     sessionCreateSettings: options.sessionCreateSettings,
     sessionReadSettings: options.sessionReadSettings,
     autoModeKey: options.autoModeKey,

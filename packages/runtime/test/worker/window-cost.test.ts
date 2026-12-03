@@ -67,4 +67,31 @@ describe('the loop share of the adaptive budget window at run start, as counts (
     expect(new Set(counts.map((count) => count.bytes)).size).toBe(1);
     expect(counts[0]?.bytes ?? 0).toBeLessThan(LOG_CHARS);
   }, LARGE_RUN_SETUP_TEST_TIMEOUT_MS);
+
+  it('excludes conversation runs in SQL before applying the adaptive window LIMIT so they never crowd out own-model runs', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    env.settings.contextValue = { ...env.settings.contextValue, adaptiveBudget: true, autoCompact: true };
+    const own = await createdRun(await env.store.createRunAndEnqueue(env.session.id, { input: 'Own run', timeoutMs: DEADLINE_MS - env.clock.now(), limits: {}, pins: {}, history: 'fresh' }));
+    const ownClaim = await env.seed(
+      own.id,
+      [
+        { type: 'run.started', attempt: 1, now: env.clock.now(), pins: { memoryShare: 1 / 8 }, mode: 'manual' },
+        { type: 'context.memories_loaded', memories: [{ id: 'own-mem', status: 'verified' }] },
+      ],
+      'hold',
+    );
+    env.scriptContribution(own.id, [{ kind: 'memory', id: 'own-mem', contributed: true }]);
+    expect((await env.store.transition(ownClaim, ['RUNNING'], 'COMPLETED')).kind).toBe('ok');
+
+    for (let index = 0; index < CONTRIBUTION_WINDOW_RUNS + 2; index += 1) {
+      env.clock.advance(1);
+      const agentRun = await createdRun(await env.store.createRunAndEnqueue(env.session.id, { input: `Agent ${index}`, timeoutMs: DEADLINE_MS - env.clock.now(), limits: {}, pins: {}, history: 'fresh' }));
+      const claim = await env.seed(agentRun.id, [{ type: 'run.started', attempt: 1, now: env.clock.now(), pins: { outputKind: 'conversation', model: 'agy' }, mode: 'manual' }], 'hold');
+      expect((await env.store.transition(claim, ['RUNNING'], 'COMPLETED')).kind).toBe('ok');
+    }
+
+    const next = await env.enqueue('Next own', { history: 'fresh' });
+    const share = await memoryShareFor({ signal: new AbortController().signal, store: env.store, settings: env.settings, session: env.session, run: env.run(next.id) });
+    expect(share).toBe(1 / 8);
+  });
 });

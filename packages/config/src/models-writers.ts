@@ -496,6 +496,7 @@ const CONNECTION_FIELDS: Readonly<Record<string, FieldRow>> = {
 
 const ENTRY_FIELDS: Readonly<Record<string, FieldRow>> = {
   effort: { label: 'Reasoning effort' },
+  mode: { label: 'Agent mode' },
   toolCalling: { label: 'Tool calling' },
   outputBoundField: { label: 'Output limit field' },
   maxConcurrency: { label: 'Concurrent requests' },
@@ -538,6 +539,7 @@ const CONNECTION_FIELD_KEYS = ['adapter', 'baseUrl', 'socketPath', 'apiKeyEnv', 
 
 const ENTRY_FIELD_KEYS = [
   'effort',
+  'mode',
   'toolCalling',
   'outputBoundField',
   'maxConcurrency',

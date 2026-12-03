@@ -188,12 +188,16 @@ export const infoLayout = (facts: FooterFacts, columns: number, filled: boolean)
   const leftStart = 1 + CARD_TEXT_LEFT;
   const send: InfoSpan = { label: SEND_MARK, from: leftStart + Math.max(0, room - sendWidth), to: leftStart + Math.max(0, room - sendWidth) + sendWidth };
   const beforeSend = Math.max(0, room - sendWidth);
-  const modeForms = [modePillLabel(`${MODE_PREFIX}${facts.mode}`, filled), modePillLabel(facts.mode, filled)];
+  const modeForms = facts.mode === undefined ? [] : [modePillLabel(`${MODE_PREFIX}${facts.mode}`, filled), modePillLabel(facts.mode, filled)];
   const attachWidth = displayWidth(ATTACH_MARK);
   let attach: InfoSpan | undefined;
   let mode: InfoSpan | undefined;
   let modeGap = 0;
   let usedLeft = 0;
+  if (modeForms.length === 0 && attachWidth + 1 <= beforeSend) {
+    attach = { label: ATTACH_MARK, from: leftStart, to: leftStart + attachWidth };
+    usedLeft = attachWidth;
+  }
   for (const candidate of modeForms) {
     const candidateWidth = displayWidth(candidate);
     if (attachWidth + CONTROL_GAP.length + candidateWidth + 1 <= beforeSend) {

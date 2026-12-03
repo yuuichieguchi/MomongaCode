@@ -39,7 +39,7 @@ describe('migration 64: the record of the generations whose start was handled', 
     try {
       migrate(db, MIGRATIONS.filter((candidate) => candidate.version < VERSION));
       const before = objectsOf(db);
-      migrate(db, MIGRATIONS);
+      migrate(db, MIGRATIONS.filter((candidate) => candidate.version <= VERSION));
       const after = objectsOf(db);
       expect(after.filter((object) => before.some((earlier) => earlier.type === object.type && earlier.name === object.name))).toEqual(before);
       expect(after.filter((object) => object.type === 'table' && !before.some((earlier) => earlier.name === object.name)).length).toBeGreaterThan(0);

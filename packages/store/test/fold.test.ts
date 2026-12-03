@@ -71,6 +71,7 @@ describe('initialRunState', () => {
       workingFacts: { written: [], commands: [], messages: [], itemEvents: [] },
       evicted: [],
       agentCalls: {},
+      agentRows: [],
       pendingCalls: {},
       notes: [],
       toolCallCounts: {},

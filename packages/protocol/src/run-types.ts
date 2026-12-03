@@ -593,6 +593,7 @@ export type RunState = {
   referencedOutputs?: string[];
   pins?: Record<string, unknown>;
   agentCalls: Record<string, AgentCallStage>;
+  agentRows: string[];
   pendingCalls: Record<
     string,
     {

@@ -5,6 +5,8 @@ import {
   INSPECTOR_EVENT_BUFFER_LIMIT,
   INSPECTOR_MEMORY_LIFECYCLE_LIMIT,
   INSPECTOR_REQUEST_SCHEMAS,
+  isConversationCapabilities,
+  isReasoningEffort,
   buildContextCategories,
   createInspectorAccumulator,
   evaluateDiagnostics,
@@ -15,6 +17,7 @@ import {
 } from '@momonga/protocol';
 import type {
   Capabilities,
+  ModelCapabilities,
   CostBreakdownView,
   InputItem,
   InspectorActiveMemory,
@@ -65,7 +68,7 @@ export type InspectorRouteDeps = {
   store: InspectorRouteStore;
   clock: Clock;
   redactor: Redactor;
-  modelCapabilities: (model: string, signal: AbortSignal) => Promise<Capabilities>;
+  modelCapabilities: (model: string, signal: AbortSignal) => Promise<ModelCapabilities>;
   runCostBreakdown: (
     runs: readonly { runId: string; sessionId: string }[],
     signal: AbortSignal,
@@ -179,7 +182,8 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
     const parsedModel = parseCanon(session.model);
     let capabilities: Capabilities | undefined;
     try {
-      capabilities = await deps.modelCapabilities(session.model, signal);
+      const listed = await deps.modelCapabilities(session.model, signal);
+      capabilities = isConversationCapabilities(listed) ? undefined : listed;
     } catch {
       capabilities = undefined;
     }
@@ -199,7 +203,7 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
       cwd: session.cwd,
       model: session.model,
       provider: parsedModel?.provider ?? 'unknown',
-      ...(session.effort !== null && session.effort !== 'unknown' ? { effort: session.effort } : {}),
+      ...(isReasoningEffort(session.effort) ? { effort: session.effort } : {}),
       permissionMode: session.permissionMode === 'unknown' ? 'manual' : session.permissionMode,
       sandbox,
       contextWindow,

@@ -45,6 +45,7 @@ const sessionAt = (cwd: string): Session => ({
   permissionMode: 'manual',
   model: 'model',
   effort: null,
+  agentMode: null,
   outputStyle: null,
   bypassAllowed: false,
   sandboxNetwork: null,

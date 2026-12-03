@@ -138,7 +138,8 @@ export type CreateSessionInput = {
   env: Readonly<Record<string, string>>;
   permissionMode?: PermissionMode;
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: string;
+  agentMode?: string;
   bypassAllowed?: boolean;
   sandboxNetwork?: SandboxNetworkSetting;
   mcpServers?: Readonly<Record<string, McpServerConfig>>;
@@ -198,7 +199,8 @@ export type RuntimeClient = {
   setMcpServers(sessionId: string, servers: Readonly<Record<string, McpServerConfig>>, screen?: SessionScreen): Promise<SessionView>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<SessionView>;
   setModel(sessionId: string, model: string): Promise<SessionView>;
-  setEffort(sessionId: string, effort: ReasoningEffort | null): Promise<SessionView>;
+  setEffort(sessionId: string, effort: string | null): Promise<SessionView>;
+  setAgentMode(sessionId: string, mode: string): Promise<SessionView>;
   setOutputStyle(sessionId: string, outputStyle: OutputStyle | null): Promise<SessionView>;
   renameSession(sessionId: string, name: string | null): Promise<SessionView>;
   setSessionInbound(sessionId: string, inbound: SessionInboundPolicy | null): Promise<SessionView>;
@@ -369,7 +371,7 @@ const frameOf = (event: { id?: string; event?: string; data: string }, descripti
   return { id, event: event.event, data: checkRunEvent(parsed(event.data, description), description) };
 };
 
-export type SessionUpdate = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
+export type SessionUpdate = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; effort?: string | null; agentMode?: string; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type McpFolder = { cwd: string; env: Readonly<Record<string, string>> };
 
@@ -483,6 +485,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
         ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.effort === undefined ? {} : { effort: input.effort }),
+        ...(input.agentMode === undefined ? {} : { agentMode: input.agentMode }),
         ...(input.bypassAllowed === undefined ? {} : { bypassAllowed: input.bypassAllowed }),
         ...(input.sandboxNetwork === undefined ? {} : { sandboxNetwork: input.sandboxNetwork }),
         ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
@@ -565,7 +568,9 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
 
   const setModel = (sessionId: string, model: string): Promise<SessionView> => updateSession(sessionId, { model });
 
-  const setEffort = (sessionId: string, effort: ReasoningEffort | null): Promise<SessionView> => updateSession(sessionId, { effort });
+  const setEffort = (sessionId: string, effort: string | null): Promise<SessionView> => updateSession(sessionId, { effort });
+
+  const setAgentMode = (sessionId: string, mode: string): Promise<SessionView> => updateSession(sessionId, { agentMode: mode });
 
   const setOutputStyle = (sessionId: string, outputStyle: OutputStyle | null): Promise<SessionView> => updateSession(sessionId, { outputStyle });
 
@@ -1129,6 +1134,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     createSession,
     getSession,
     setEffort,
+    setAgentMode,
     setOutputStyle,
     renameSession,
     setSessionInbound,

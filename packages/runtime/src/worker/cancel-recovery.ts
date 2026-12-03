@@ -9,7 +9,7 @@ import { describeError, LeaseLostError, ShutdownError } from './errors.ts';
 import { heldLinkOf, stepOfCall } from './held-calls.ts';
 import type { Journal } from './journal.ts';
 import { reconcileOutputFit } from './output-fit.ts';
-import { readPins } from './pins.ts';
+import { isConversationPins, readPins } from './pins.ts';
 import { reportError } from './report.ts';
 import { releaseWaitingCalls } from './release-waiting.ts';
 import { offeredOfRequest, outcomePayloads } from './tool-step.ts';
@@ -119,7 +119,9 @@ export const reconcileStartedCalls = async ({ options, claim, run, session, jour
       const context = await tools.recoveryContextFor(session, { env, signal: control.recoverySignal });
       const recorded = journal.state.pins;
       if (recorded === undefined) throw new Error(`run ${run.id} has started calls but no recorded pins`);
-      const reconcileFit = reconcileOutputFit(readPins(recorded).capabilities);
+      const pins = readPins(recorded);
+      if (isConversationPins(pins)) throw new Error(`run ${run.id} is a run of an agent program that holds started calls of its own, which it never runs`);
+      const reconcileFit = reconcileOutputFit(pins.capabilities);
       for (const group of recoveryGroups(journal.state, recoverable)) {
         await tools.executor.runBatch({
           calls: group.calls.map(({ callId, name, arguments: args }) => ({ callId, name, arguments: args })),

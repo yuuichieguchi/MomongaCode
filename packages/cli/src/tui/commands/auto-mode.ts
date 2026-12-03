@@ -54,6 +54,8 @@ export const autoModeCommand: SlashCommand = {
     }
     const agent = parsed.agent ?? context.model;
     if (agent === undefined) throw new Error('the auto-mode check needs a session with a model');
+    if (context.refusedWithoutOwnModel?.(parsed.agent) === true) return;
+    if (parsed.classifier !== undefined && context.refusedWithoutOwnModel?.(parsed.classifier, 'classifier') === true) return;
     context
       .background('auto-mode check', (signal) => context.autoMode.check({ ...classifier, agent, signal }, context.info))
       .then(

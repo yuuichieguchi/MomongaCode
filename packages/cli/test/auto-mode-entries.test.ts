@@ -164,6 +164,35 @@ describe('/auto-mode in the TUI', () => {
     release.resolve({ measurement: 'did_not_pass' });
     await Promise.all(pending);
   });
+
+  it('refuses /auto-mode check when the agent is a conversation model and validates classifiers with the classifier job', async () => {
+    const refusedCalls: Array<readonly [string | undefined, string | undefined]> = [];
+    const { context, checks } = slashContext({
+      refusedWithoutOwnModel: (subject?: string, job?: string) => {
+        refusedCalls.push([subject, job]);
+        return subject === undefined || subject === 'agent-model';
+      },
+    });
+    await runSlash('/auto-mode check', context);
+    expect(refusedCalls).toEqual([[undefined, undefined]]);
+    expect(checks).toEqual([]);
+
+    refusedCalls.length = 0;
+    const { context: allowedContext, checks: allowedChecks, release, pending } = slashContext({
+      refusedWithoutOwnModel: (subject?: string, job?: string) => {
+        refusedCalls.push([subject, job]);
+        return false;
+      },
+    });
+    await runSlash('/auto-mode check choice-judge', allowedContext);
+    expect(refusedCalls).toEqual([
+      [undefined, undefined],
+      ['choice-judge', 'classifier'],
+    ]);
+    expect(allowedChecks).toEqual([expect.objectContaining({ classifier: 'choice-judge', agent: 'session-model' })]);
+    release.resolve({ measurement: 'did_not_pass' });
+    await Promise.all(pending);
+  });
 });
 
 describe('/auto-mode status in the TUI', () => {

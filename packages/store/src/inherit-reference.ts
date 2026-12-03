@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { readTx } from '@momonga/foundation/sqlite';
-import { ESTIMATED_CHARACTERS_PER_TOKEN, ESTIMATED_ERROR, TERMINAL_STATUSES, floorRatio, isOwnRunEvent, tokensForText } from '@momonga/protocol';
+import { ESTIMATED_CHARACTERS_PER_TOKEN, ESTIMATED_ERROR, TERMINAL_STATUSES, agentRowLineOf, floorRatio, isOwnRunEvent, isToolRowEvent, tokensForText, toolRowViewOf } from '@momonga/protocol';
 import type { ContentPart, InheritedReferencePayload, InheritedViaLink, InputItem, OwnRunEvent, PermissionMode, RunEvent, RunState, RunStatus, TerminalStatus } from '@momonga/protocol';
 import { decodeContextOf, decodeRun, decodeRunEvents } from './codec.ts';
 import { createDerivedSnapshot } from './derived-repair.ts';
@@ -157,8 +157,23 @@ export const createReferenceReader = (db: DatabaseSync, hooks: ReferenceHooks): 
   const firstTask = db.prepare("SELECT * FROM events WHERE run_id = :runId AND type = 'user.message' AND seq <= :bound ORDER BY seq LIMIT 1");
   const latestCompacted = db.prepare("SELECT * FROM events WHERE run_id = :runId AND type = 'context.compacted' AND seq <= :bound ORDER BY seq DESC LIMIT 1");
   const derived = createDerivedSnapshot(db);
-  const itemFactsOf = (runId: string): ItemFacts => ({
+  const agentRowsBefore = db.prepare(
+    `SELECT * FROM events WHERE run_id = :runId AND type IN ('agent.tool.call', 'agent.tool.completed') AND seq < :beforeSeq
+       AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE run_id = :runId AND type = 'model.responded' AND seq < :beforeSeq), 0) ORDER BY seq`,
+  );
+  const itemFactsOf = (runId: string, beforeSeq = 0): ItemFacts => ({
     fence: fenceOfRun(runId),
+    agentRowsText: () =>
+      beforeSeq === 0
+        ? ''
+        : agentRowsBefore
+            .all({ runId, beforeSeq })
+            .flatMap((row) => decodeKnown(row))
+            .flatMap((event) => {
+              const line = isToolRowEvent(event) ? agentRowLineOf(toolRowViewOf(event)) : undefined;
+              return line === undefined ? [] : [line];
+            })
+            .join('\n'),
     providerCallIdOf: (callId) => {
       const call = derived.read((view) => view.toolCallOf(runId, callId));
       if (call?.type !== 'tool.call') throw inconsistent(`run ${runId}: the call ${callId} has no tool.call record that names its provider call id`);
@@ -233,7 +248,7 @@ export const createReferenceReader = (db: DatabaseSync, hooks: ReferenceHooks): 
           if (valid && afterPointer) context.rejections.push({ runId, seq: event.seq, item: event.item });
           continue;
         }
-        const produced = itemsOfEvent(event, itemFactsOf(runId));
+        const produced = itemsOfEvent(event, itemFactsOf(runId, event.seq));
         for (let index = produced.length - 1; index >= 0; index -= 1) {
           const { item, callId, handle } = produced[index] as (typeof produced)[number];
           yield { seq: top, item, ...(callId === undefined ? {} : { callId }), ...(handle === undefined ? {} : { handle }) };

@@ -1,3 +1,4 @@
+import { agentPlanProfilesOf, planProfileOf } from '@momonga/config';
 import type { PlanProfiles } from '@momonga/config';
 import path from 'node:path';
 import { INHERITED_CLASSIFIER, appendPermissionRule, approveProjectItems, autoFitKeyOf, readClassifierProbeKeys, ConfigError, settingsWriterPorts, systemFileLockPorts, credentialNamesOf, loadSettings, stripCredentialEnv } from '@momonga/config';
@@ -45,6 +46,8 @@ export type SettingsComposition = {
 
 export const createSettingsComposition = ({ home, platform, cache, store, lock, planProfiles }: SettingsCompositionOptions): SettingsComposition => {
   if (!path.isAbsolute(home)) throw new TypeError(`home must be an absolute path, got ${home}`);
+
+  const agentPlanProfilesById = Object.fromEntries(agentPlanProfilesOf(planProfiles).map((profile) => [profile.id, profile]));
 
   const trustOracle: TrustOracle = { isTrusted: async (dir, signal) => (await store.trust.decisionAsked(dir, signal)).decision === 'trusted' };
 
@@ -153,6 +156,20 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock, 
     autoModeClassifier: () => {
       const written = takeUserSnapshot().settings.autoMode?.classifier;
       return written === INHERITED_CLASSIFIER ? undefined : written;
+    },
+    agentTarget: async (canon, signal) => {
+      const { models } = (await userSnapshot(signal)).settings;
+      const target = models.models.get(canon);
+      if (target === undefined || target.adapter !== 'acp-agent') return undefined;
+      const effort = models.efforts.get(canon);
+      const mode = models.modes.get(canon);
+      return {
+        profile: target.plan.profile,
+        model: target.model,
+        program: planProfileOf(agentPlanProfilesById, target.plan.profile).acpAgent,
+        ...(effort === undefined ? {} : { effort }),
+        ...(mode === undefined ? {} : { mode }),
+      };
     },
     modelReasoningNotices: async (signal) =>
       new Map([...(await userSnapshot(signal)).settings.models.models].flatMap(([canon, model]) => (model.reasoningNotice === undefined ? [] : [[canon, model.reasoningNotice] as const]))),

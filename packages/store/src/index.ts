@@ -191,6 +191,7 @@ export type {
   InboxAddInput,
   InboxAddResult,
   InboxDeliverResult,
+  AgentSessionEventPayload,
   InboxRow,
   InboxStore,
   InboxWithdrawResult,

@@ -9,6 +9,7 @@ import type { CountTokensRequest, CountTokensResult, FunctionTool, InputItem } f
 import { REAL_PROCESS_TEST_TIMEOUT_MS, modelSettings, startFakeChatCompletions, registerOwned, createTempDir, removeTempDir, testLocks } from '@momonga/testkit';
 import type { FakeChatCompletionsServer } from '@momonga/testkit';
 import { createGatewayClient } from '../../src/gateway-client.ts';
+import { ownCapabilitiesOf } from '../../src/model-capabilities.ts';
 import { CLIENT_VERSION, fakeClock } from './fixtures.ts';
 import { FIRST_GENERATION, fixedSocket } from '@momonga/foundation';
 import { prepareGatewayHome } from './prepared-home.ts';
@@ -90,7 +91,7 @@ const recordingMeter = async () => {
       }
     },
   };
-  const capabilities = await context.client.capabilities(MODEL, { signal });
+  const capabilities = ownCapabilitiesOf(await context.client.capabilities(MODEL, { signal }), MODEL);
   expect(capabilities.toolCalling).toBe('constrained');
   return { meter: createTokenMeter({ counter, model: MODEL, capabilities }), rejections };
 };

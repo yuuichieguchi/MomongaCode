@@ -6,6 +6,7 @@ import type { ServiceTimers } from '../service/timers.ts';
 import type { SessionInspectorState } from '../service/session-inspector-state.ts';
 import type { MandateRunVerification } from '../process/folder-verification.ts';
 import type { SystemPromptContext } from '../system-prompt.ts';
+import type { AgentSessions } from '../acp-agent/sessions.ts';
 
 export type WorkerDefaults = {
   maxSteps?: number;
@@ -36,6 +37,7 @@ export type WorkerOptions = {
   governance: GovernancePort;
   sessionMessaging?: SessionMessagingPort;
   agents?: AgentsPort;
+  agentSessions?: AgentSessions;
   tools: ToolRuntimePort;
   hookOutboundNetwork: (signal: AbortSignal) => Promise<OutboundNetwork>;
   ruleVerifier: RuleVerifierPort;

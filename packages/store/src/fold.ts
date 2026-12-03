@@ -21,9 +21,11 @@ import {
   withVerificationStarted,
   withWritten,
   agentCallStagesAfter,
+  agentRowLineOf,
   isOwnRunEvent,
+  toolRowViewOf,
 } from '@momonga/protocol';
-import type { HeldCall, OwnRunEvent, InputItem, ReconciledOutcome, RunEvent, RunEventPayload, RunState, StopReason, StoredModelCost, ToolFile, WorkingFacts } from '@momonga/protocol';
+import type { AgentToolPayload, HeldCall, OwnRunEvent, InputItem, ReconciledOutcome, RunEvent, RunEventPayload, RunState, StopReason, StoredModelCost, ToolFile, WorkingFacts } from '@momonga/protocol';
 import { applyInheritance, applyReferenceInheritance, isReferenceInherited } from './inherit.ts';
 import { itemsOfEvent } from './history-items.ts';
 import type { ItemFacts, ProducedItem } from './history-items.ts';
@@ -45,6 +47,7 @@ export const initialRunState = (ids: { runId: string; sessionId: string; fence: 
   workingFacts: emptyWorkingFacts(),
   evicted: [],
   agentCalls: {},
+  agentRows: [],
   pendingCalls: {},
   notes: [],
   toolCallCounts: {},
@@ -176,6 +179,7 @@ const withLoopItem = (state: RunState, item: InputItem): RunState => {
 
 const itemFactsOf = (state: RunState, eventType: string): ItemFacts => ({
   fence: state.fence,
+  agentRowsText: () => state.agentRows.join('\n'),
   providerCallIdOf: (callId) => requireCall(state, callId, eventType).providerCallId,
   heldToolNameOf: (callId) => {
     const held = state.heldCalls?.[callId];
@@ -484,6 +488,7 @@ const applyEvent = (state: RunState, event: OwnRunEvent): RunState => {
         },
         usage: addUsage(state.usage, requiredSpend(event)),
         stopHookRanSinceResponse: false,
+        agentRows: [],
       };
     }
     case 'model.rejected': {
@@ -703,7 +708,23 @@ const applyEvent = (state: RunState, event: OwnRunEvent): RunState => {
   }
 };
 
+const CONVERSATION_WAIT_EVENTS: ReadonlySet<string> = new Set([
+  'tool.permission.requested',
+  'tool.permission.resolved',
+  'tool.permission.cancelled',
+  'tool.elicitation.requested',
+  'tool.elicitation.resolved',
+  'tool.elicitation.cancelled',
+]);
+
+const withAgentRow = (rows: readonly string[], event: AgentToolPayload): string[] => {
+  const line = agentRowLineOf(toolRowViewOf(event));
+  return line === undefined ? [...rows] : [...rows, line];
+};
+
+const waitsOfAgent = (state: RunState, event: RunEvent): boolean => state.pins?.['outputKind'] === 'conversation' && CONVERSATION_WAIT_EVENTS.has(event.type);
+
 export const foldRunState = (state: RunState, event: RunEvent): RunState => {
-  const next = isOwnRunEvent(event) ? applyEvent(state, event) : { ...state, agentCalls: agentCallStagesAfter(state.agentCalls, event) };
+  const next = !isOwnRunEvent(event) ? { ...state, agentCalls: agentCallStagesAfter(state.agentCalls, event), agentRows: withAgentRow(state.agentRows, event) } : waitsOfAgent(state, event) ? state : applyEvent(state, event);
   return { ...next, step: Math.max(next.step, event.step), lastSeq: event.seq };
 };

@@ -1,6 +1,6 @@
 import type { ExternalEditorPort } from './external-editor.ts';
 import { ModelRefError, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, canDoJob, displayMapOf, isReasoningEffort, modelJobRefusal } from '@momonga/protocol';
-import type { Mandate, MomongaModelEntry, OutputStyle, PermissionMode, ReasoningEffort } from '@momonga/protocol';
+import type { AgentSessionView, Mandate, ModelJob, MomongaModelEntry, OutputStyle, PermissionMode, ReasoningEffort } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import { listedModelOf } from '../commands/models.ts';
 import { selectableModes } from '../modes.ts';
@@ -16,7 +16,8 @@ import type { FoundServers } from './models/context.ts';
 import { writeStart } from './models/order.ts';
 import { startingModelSetText } from './models/texts.ts';
 import { acceptedEffortsOf, declaredReasoning, effortRefusalText } from './effort.ts';
-import { effortAnswerText, unknownEffortText, writeModelEffort } from './commands/effort.ts';
+import { effortAnswerText, unknownEffortText, writeModelEffort, writeModelField } from './commands/effort.ts';
+import { agentChoiceLabel, agentChoiceNamed, agentChoicesNotKnownText, agentChoicesOfKind, agentCurrentOf, unknownAgentChoiceText } from './agent-session.ts';
 import type { OverlayPorts } from './picker.tsx';
 import type { LiveSetting } from './settings-screen.tsx';
 import type { NegotiationState } from './terminal/negotiation.ts';
@@ -44,6 +45,11 @@ export type SlashContext = ModeAvailability & {
   readonly model: string | undefined;
   readonly effort: ReasoningEffort | undefined;
   readonly outputStyle?: OutputStyle | undefined;
+  readonly agent?: AgentSessionView | undefined;
+  readonly agentEffort?: string | undefined;
+  setAgentMode?(mode: string): Promise<void>;
+  setAgentEffort?(effort: string | null): Promise<void>;
+  refusedWithoutOwnModel?(subject?: string, job?: ModelJob): boolean;
   shownModel(model: string): string;
   setEffort(effort: ReasoningEffort | null): Promise<void>;
   setOutputStyle?(style: OutputStyle | null): Promise<void>;
@@ -203,6 +209,47 @@ const useMode = async (context: SlashContext, chosen: PermissionMode, start: boo
   if (start) await writeStartMode(context, chosen);
 };
 
+export const AGENT_MODE_PICKER_TITLE = 'Agent mode';
+
+const agentMode = async (args: string, agent: AgentSessionView, context: SlashContext): Promise<void> => {
+  const model = context.model;
+  if (model === undefined || context.setAgentMode === undefined) throw new Error('/mode ran in an agent session without its model');
+  const name = context.shownModel(model);
+  const modes = agentChoicesOfKind(agent, 'mode');
+  if (modes === undefined) {
+    context.info(agentChoicesNotKnownText('mode', name));
+    return;
+  }
+  const use = async (id: string, start: boolean): Promise<void> => {
+    await context.setAgentMode?.(id);
+    if (start) await context.background(SAVING_START_MODE, () => writeModelField(context, model, 'mode', id));
+  };
+  if (args === '') {
+    const current = agentCurrentOf(agent, 'mode');
+    const choice = await context.overlays.choose({
+      title: AGENT_MODE_PICKER_TITLE,
+      rows: modes.options.map((candidate) => ({ label: agentChoiceLabel(candidate) })),
+      initial: Math.max(0, modes.options.findIndex((candidate) => candidate.value === current)),
+      decideOn: 'enter',
+      escape: 'back',
+      filter: false,
+      alt: { label: ALSO_START_LABEL },
+    });
+    const picked = choice === undefined ? undefined : modes.options[choice.index];
+    if (choice === undefined || picked === undefined) return;
+    await use(picked.value, choice.alt);
+    return;
+  }
+  const words = args.split(/\s+/).filter((word) => word !== '');
+  const named = words.filter((word) => word !== START_FLAG);
+  const chosen = named.length === 1 ? agentChoiceNamed(modes, named[0] as string) : undefined;
+  if (chosen === undefined) {
+    context.info(unknownAgentChoiceText('mode', named.join(' '), name, modes.options.map((candidate) => candidate.value)));
+    return;
+  }
+  await use(chosen.value, words.includes(START_FLAG));
+};
+
 const mode: SlashCommand = {
   name: 'mode',
   usage: `[mode] [${START_FLAG}]`,
@@ -210,6 +257,10 @@ const mode: SlashCommand = {
   standalone: true,
   subcommands: PERMISSION_MODES.map((candidate) => ({ name: candidate, description: PERMISSION_MODE_DESCRIPTIONS[candidate] })),
   run: async (args, context) => {
+    if (context.agent !== undefined) {
+      await agentMode(args, context.agent, context);
+      return;
+    }
     const available = selectableModes(context);
     if (args === '') {
       const choice = await context.overlays.choose({

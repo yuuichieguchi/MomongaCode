@@ -62,6 +62,7 @@ export type {
   ProbingCapabilities,
   ListedCapabilities, NotListedCapabilities,
   ConversationCapabilities,
+  ModelCapabilities,
   TargetHealthReason,
   Unavailable,
   UnavailableCapabilities,
@@ -677,6 +678,7 @@ export {
   canDoJob,
   modelJobRefusal,
   modelRequestRefusal,
+  runModelRolePhrase,
   modelsForJob,
   outputKindOf,
 } from './model-jobs.ts';
@@ -1115,5 +1117,5 @@ export type {
 } from './skill-policy.ts';
 export { carriesSampling, samplingRefusalOf } from './sampling-refusal.ts';
 export type { SamplingRefusal, SamplingRequest } from './sampling-refusal.ts';
-export { AGENT_STATE_FACTS, TOOL_ROW_TYPES, agentContentText, agentCallStagesAfter, agentStateFactOf, agentStateOf, isOwnRunEvent, isToolRowEvent, toolRowOf, toolRowViewOf } from './agent-events.ts';
-export type { AgentStateView, AgentToolEventType, AgentToolPayload, OwnRunEvent, OwnRunEventPayload, ToolCompletionFacts, ToolRowLocation, ToolRowPayload, ToolRowView } from './agent-events.ts';
+export { AGENT_CALL_CLOSED_OUTPUT, AGENT_CHOICE_CATEGORIES, AGENT_STATE_FACTS, agentChoicesOf, agentModeOf, agentViewOf, agentViewWithFact, TOOL_ROW_TYPES, closeOpenAgentCalls, agentContentText, agentCallStagesAfter, agentStateFactOf, agentStateOf, agentStateOfFacts, agentRowLineOf, toolRowText, isOwnRunEvent, isToolRowEvent, toolRowOf, toolRowViewOf } from './agent-events.ts';
+export type { AgentChoice, AgentChoiceCategory, AgentChoices, AgentSessionView, AgentStateView, AgentToolEventType, AgentToolPayload, OwnRunEvent, OwnRunEventPayload, ToolCompletionFacts, ToolRowLocation, ToolRowPayload, ToolRowView } from './agent-events.ts';

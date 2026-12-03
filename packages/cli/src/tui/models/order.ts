@@ -1,7 +1,7 @@
 import { INHERITED_CLASSIFIER, durationText, editModelsSettings, writeMemoryAutoReview } from '@momonga/config';
 import type { ModelsEditResult } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
-import { modelsForJob } from '@momonga/protocol';
+import { canDoJob, modelsForJob } from '@momonga/protocol';
 import type { ModelJob, TargetBilling } from '@momonga/protocol';
 import type { MemoryAutoReviewState } from '../../memory/format.ts';
 import { SEPARATOR, START_MARK, billingRows, displayIn, fallbackRows, proposeForm, roleRows } from '../../commands/models.ts';
@@ -195,7 +195,7 @@ const memoryReviewRow = (edit: ModelsEdit): string => {
 };
 
 const chooseMemoryReviewModel = async (context: ModelsFlowContext, { edit }: Opened): Promise<string | undefined> => {
-  const canons = canonsOf(edit);
+  const canons = canonsOf(edit, 'memoryReview');
   const { model } = memoryReviewStateOf(edit);
   const index = await chosenOf(context, { title: MEMORY_REVIEW_MODEL_TITLE, rows: canons.map((canon) => ({ label: displayIn(edit, canon) })), initial: Math.max(0, canons.findIndex((canon) => canon === model)) });
   return index === undefined ? undefined : canons[index];
@@ -226,7 +226,10 @@ export const setMemoryAutoReview = async (context: ModelsFlowContext, save: Memo
     await save((signal) => writeMemoryReviewSwitch(opened, false, signal));
     return { on, model: current };
   }
-  const model = current ?? sessionModelOf(context.model) ?? (await chooseMemoryReviewModel(context, opened));
+  const sessionCandidate = sessionModelOf(context.model);
+  const sessionView = sessionCandidate === undefined ? undefined : opened.edit.resolved.views.find((candidate) => candidate.canon === sessionCandidate);
+  const eligibleSession = sessionCandidate !== undefined && (sessionView === undefined || canDoJob(sessionView, 'memoryReview')) ? sessionCandidate : undefined;
+  const model = current ?? eligibleSession ?? (await chooseMemoryReviewModel(context, opened));
   if (model === undefined) return undefined;
   if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
   const written = await refusedSentence(context, () =>

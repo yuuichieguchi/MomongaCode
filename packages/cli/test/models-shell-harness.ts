@@ -4,7 +4,7 @@ import type { TestContext } from 'vitest';
 import { PLAN_PROFILES } from '@momonga/config';
 import type { PlanProfiles, ResolvedModel } from '@momonga/config';
 import { momongaLayout } from '@momonga/foundation';
-import { SAMPLING_FIELDS } from '@momonga/protocol';
+import { isReasoningEffort, SAMPLING_FIELDS } from '@momonga/protocol';
 import type { ReasoningEffort, Capabilities, ChainMemberEntry, LocalServerDetection, MomongaModelEntry, MomongaModelList, UnavailableCapabilities } from '@momonga/protocol';
 import { withTempDir, testKernelLock } from '@momonga/testkit';
 import type { DetectRequest, ModelsShell, ServerProgram } from '../src/commands/models.ts';
@@ -111,9 +111,9 @@ const memberOf = (model: ResolvedModel, index: number): ChainMemberEntry => ({
   sampling: model.adapter === 'ollama' || model.adapter === 'open-responses' || model.adapter === 'chat-completions' ? { renders: SAMPLING_FIELDS } : { renders: [] },
 });
 
-const startEffortOf = (resolved: { effort?: ReasoningEffort; efforts: ReadonlyMap<string, ReasoningEffort> }, canon: string): { effort?: ReasoningEffort } => {
+const startEffortOf = (resolved: { effort?: ReasoningEffort; efforts: ReadonlyMap<string, string> }, canon: string): { effort?: ReasoningEffort } => {
   const level = resolved.efforts.get(canon) ?? resolved.effort;
-  return level === undefined ? {} : { effort: level };
+  return level === undefined || !isReasoningEffort(level) ? {} : { effort: level };
 };
 
 export const listingOf = (home: string, planProfiles: PlanProfiles): MomongaModelList => {

@@ -137,7 +137,10 @@ const planRunErrorLines = (error: { code: string; message: string }, plan: PlanA
   }
 };
 
-export const externalLoginCommandOf = (profiles: PlanProfiles, profile: string): string | undefined => (Object.hasOwn(profiles, profile) ? profiles[profile]?.externalCli?.loginCommand : undefined);
+export const externalLoginCommandOf = (profiles: PlanProfiles, profile: string): string | undefined => {
+  const remedy = signInRemedyOf(profiles, profile);
+  return remedy.kind === 'program-login' ? remedy.command : undefined;
+};
 
 const SIGN_IN_CODES: ReadonlySet<string> = new Set([SIGN_IN_REQUIRED_CODE, PLAN_CREDENTIAL_REJECTED_CODE]);
 
@@ -147,9 +150,20 @@ const externalCliRunErrorLines = (error: { code: string; message: string }, surf
   return undefined;
 };
 
+export type SignInRemedy = { readonly kind: 'program-login'; readonly command: string } | { readonly kind: 'own-program' } | { readonly kind: 'app' };
+
+export const signInRemedyOf = (profiles: PlanProfiles, profile: string): SignInRemedy => {
+  const found = Object.hasOwn(profiles, profile) ? profiles[profile] : undefined;
+  if (found?.acpAgent !== undefined) return { kind: 'own-program' };
+  const command = found?.externalCli?.loginCommand;
+  return command === undefined ? { kind: 'app' } : { kind: 'program-login', command };
+};
+
+const ownProgramRunErrorLines = (error: { code: string; message: string }): string[] | undefined => (SIGN_IN_CODES.has(error.code) ? [error.message, `cause: ${error.code}`] : undefined);
+
 export const describeRunError = (error: { code: string; message: string; plan?: PlanAccountRef }, surface: Surface, planProfiles: PlanProfiles): string[] => {
-  const loginCommand = error.plan === undefined ? undefined : externalLoginCommandOf(planProfiles, error.plan.profile);
-  const externalLines = loginCommand === undefined ? undefined : externalCliRunErrorLines(error, surface, loginCommand);
+  const remedy = error.plan === undefined ? undefined : signInRemedyOf(planProfiles, error.plan.profile);
+  const externalLines = remedy?.kind === 'program-login' ? externalCliRunErrorLines(error, surface, remedy.command) : remedy?.kind === 'own-program' ? ownProgramRunErrorLines(error) : undefined;
   if (externalLines !== undefined) return externalLines;
   const planLines = surface !== 'tui' && error.plan !== undefined ? planRunErrorLines(error, error.plan) : undefined;
   if (planLines !== undefined) return planLines;

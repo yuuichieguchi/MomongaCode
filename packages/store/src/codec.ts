@@ -36,9 +36,6 @@ const expectServerRecords = (identity: string, value: unknown): SessionMcpServer
 const sandboxNetworkOf = (identity: string, value: string | null): SandboxNetworkSetting | null =>
   value === null ? null : expectOneOf('sessions', identity, 'sandbox_network', SANDBOX_NETWORK_SETTINGS, value);
 
-const effortOf = (context: DecodeContext, identity: string, value: string | null): Stored<ReasoningEffort> | null =>
-  value === null ? null : storedOneOf(context, 'sessions', identity, 'reasoning_effort', REASONING_EFFORTS, value);
-
 const outputStyleOf = (context: DecodeContext, identity: string, value: string | null): Stored<OutputStyle> | null =>
   value === null ? null : storedOneOf(context, 'sessions', identity, 'output_style', OUTPUT_STYLES, value);
 
@@ -56,7 +53,8 @@ export const decodeSession = (row: Row, context: DecodeContext): Session => {
     env: expectStringRecord('sessions', identity, 'env_json', reader.json('env_json')),
     permissionMode: storedOneOf(context, 'sessions', identity, 'permission_mode', PERMISSION_MODES, reader.string('permission_mode')),
     model: reader.string('model'),
-    effort: effortOf(context, identity, reader.nullableString('reasoning_effort')),
+    effort: reader.nullableString('reasoning_effort'),
+    agentMode: reader.nullableString('agent_mode'),
     outputStyle: outputStyleOf(context, identity, reader.nullableString('output_style')),
     bypassAllowed: reader.flag('bypass_allowed'),
     sandboxNetwork: sandboxNetworkOf(identity, reader.nullableString('sandbox_network')),
@@ -700,7 +698,7 @@ const isWorkingFacts = (value: unknown): boolean =>
   isArrayOf(value['itemEvents'], (entry) => isRecord(entry) && Number.isInteger(entry['itemSeq']) && Number.isInteger(entry['eventSeq'])) &&
   (value['replacedThroughEventSeq'] === undefined || Number.isInteger(value['replacedThroughEventSeq']));
 
-export const SNAPSHOT_STATE_VERSION = 27;
+export const SNAPSHOT_STATE_VERSION = 28;
 
 export const encodeRunState = (state: RunState): Record<string, unknown> => ({ ...state, stateVersion: SNAPSHOT_STATE_VERSION });
 
@@ -735,6 +733,8 @@ export const decodeRunState = (identity: string, value: unknown): RunState | und
     evicted.every((callId) => typeof callId === 'string') &&
     Array.isArray(state['notes']) &&
     isRecord(state['agentCalls']) &&
+    Array.isArray(state['agentRows']) &&
+    state['agentRows'].every((line) => typeof line === 'string') &&
     Object.values(state['agentCalls']).every((stage) => AGENT_CALL_STAGES.some((known) => known === stage)) &&
     isRecord(state['pendingCalls']) &&
     Object.values(state['pendingCalls']).every(isPendingCall) &&

@@ -49,6 +49,8 @@ export type {
   MemorySet,
   RecallCapacity,
   RecallRequest,
+  AgentProgramPort,
+  AgentTarget,
   SettingsPort,
   TargetFacts,
   SkillsPort,
@@ -98,6 +100,7 @@ export type {
   SessionInspectorState,
 } from './service/index.ts';
 export { createSessionInspectorState, registerInspectorRoutes } from './service/index.ts';
+export { ownCapabilitiesOf, windowOf } from './model-capabilities.ts';
 export { GATEWAY_UNAVAILABLE_CODE, GatewayRequestError, MODEL_NOT_FOUND_CODE, ModelUnlistedError, createGatewayClient, gatewayListingOf, gatewayModelIn, isGatewayNeverReached, isGenerationRetiredRefusal, isModelNotFound } from './gateway-client.ts';
 export type { GatewayChainMember, GatewayClient, GatewayClientOptions, GatewayListing, GatewayModel, GatewayRequestErrorFields, ListedChainMember, ListedGatewayModel } from './gateway-client.ts';
 export { createTracerPort, fixedTracers } from './tracer.ts';

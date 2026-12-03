@@ -279,6 +279,11 @@ export const fakeRuntime = (): FakeRuntime => {
       runtime.session = effort === null ? rest : { ...rest, effort };
       return runtime.session;
     },
+    setAgentMode: async (id, mode) => {
+      record(`setAgentMode ${id} ${mode}`);
+      runtime.session = { ...runtime.session, agent: { ...(runtime.session.agent ?? {}), mode } };
+      return runtime.session;
+    },
     setOutputStyle: async (id, outputStyle) => {
       record(`setOutputStyle ${id} ${String(outputStyle)}`);
       const { outputStyle: _dropped, ...rest } = runtime.session;

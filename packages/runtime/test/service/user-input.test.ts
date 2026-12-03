@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AttachTerms, UserInputPort } from '@momonga/runtime';
 import { textStep } from '../worker/scripts.ts';
-import { outputReserveFor } from '@momonga/protocol';
-import { attachWorkerKit, defaultModelCapabilities, expectError, expectSchema, startService } from './helpers.ts';
+import { CONVERSATION_CAPABILITIES, outputReserveFor } from '@momonga/protocol';
+import { attachWorkerKit, defaultModelCapabilities, expectError, expectSchema, startService, unusedAgentSessions } from './helpers.ts';
 import type { JsonResponse, ServiceEnv } from './helpers.ts';
 
 type Frame = { type: string; text?: string; reason?: string; record?: { command: string; exitCode: number | null; output: string; include: boolean } };
@@ -211,6 +211,24 @@ describe('files named with @ in a message (design 5.8)', () => {
     expect(sent).toMatch(/<attached_file path=\\"src\/app.tsx\\" boundary=\\"([0-9a-f]{32})\\">\\n     1\\tfirst\\n     2\\tsecond\\n<\/attached_file boundary=\\"\1\\">/);
     expect(sent).toContain('The user referenced .env, which cannot be attached (denied by a rule). Do not try to read it unless asked.');
     expect(sent.indexOf('explain @src/app.tsx')).toBeLessThan(sent.indexOf('attached_file'));
+  });
+
+  it('in a session whose model runs a whole session by itself, the ceiling is the window the agent last reported for the profile, read by profile (another session of the profile may have reported it), and none before a report', async () => {
+    const seen: { text: string; terms: AttachTerms }[] = [];
+    const target = { profile: 'agy', model: 'm', program: { command: 'agy', args: [], installText: 'i', signInText: 's' } };
+    const env = await startService({
+      capabilitiesOf: async () => CONVERSATION_CAPABILITIES,
+      agentProgram: { target: async () => target, sessions: unusedAgentSessions, checkedState: () => undefined },
+      userInput: { shell: echoShell, attach: async (_session, text, terms) => (seen.push({ text, terms }), { attachments: [], images: [] }) },
+    });
+    const first = await env.createSession();
+    const second = await env.createSession();
+    await env.http('POST', `/v1/sessions/${first.id}/inbox`, { body: { delivery: 'queue', text: 'see @a.ts', attachMentions: true } });
+    env.store.recordAgentSessionEvent(second.id, { type: 'agent.session', profile: 'agy', agentSessionId: 'x', throughRunId: 'r' });
+    env.store.recordAgentSessionEvent(second.id, { type: 'agent.state', fact: 'usage', used: 1, size: 4321 });
+    const third = await env.createSession();
+    await env.http('POST', `/v1/sessions/${third.id}/inbox`, { body: { delivery: 'queue', text: 'see @b.ts', attachMentions: true } });
+    expect(seen.map((call) => call.terms.ceiling)).toEqual([Number.POSITIVE_INFINITY, 4321]);
   });
 
   it('attaches the files a waiting message names with @ when the client asks for it, as a run does', async () => {

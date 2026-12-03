@@ -24,7 +24,7 @@ import {
   upstreamEndpointOf,
 } from '@momonga/config';
 import type { ResolvedModel, ResolvedModels, ResolvedSettings } from '@momonga/config';
-import { CAPABILITIES_UNKNOWN_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_PAUSED_CODE, WORDS, displayMapOf, planAccountRefOf, planTargetRefsOf, PLAN_STORE_UNREADABLE_STATE, PLAN_STORE_UNWRITABLE_STATE } from '@momonga/protocol';
+import { isReasoningEffort, CAPABILITIES_UNKNOWN_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_PAUSED_CODE, WORDS, displayMapOf, planAccountRefOf, planTargetRefsOf, PLAN_STORE_UNREADABLE_STATE, PLAN_STORE_UNWRITABLE_STATE } from '@momonga/protocol';
 import type { ManagedServerDescription, PlanAccountRef, ReasoningCapability, ReasoningEffort, PlanHealthReason, TargetHealthReason, GatewayHealth } from '@momonga/protocol';
 import {
   acquireProcessLock,
@@ -921,7 +921,7 @@ const withCounters = (config: UncountedGatewayConfig, counters: Readonly<Record<
 const startEffortsOf = ({ models, effort, efforts }: Pick<ResolvedModels, 'models' | 'effort' | 'efforts'>): Record<string, ReasoningEffort> =>
   Object.fromEntries([...models.keys()].flatMap((canon) => {
     const level = efforts.get(canon) ?? effort;
-    return level === undefined ? [] : [[canon, level]];
+    return level === undefined || !isReasoningEffort(level) ? [] : [[canon, level]];
   }));
 
 export const gatewayConfigOf = (resolved: Pick<ResolvedModels, 'models' | 'chains' | 'start' | 'roles' | 'billingChanges' | 'effort' | 'efforts'>): UncountedGatewayConfig => ({

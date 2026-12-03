@@ -1,4 +1,4 @@
-import { PLAN_PROFILES } from '@momonga/config';
+import { SHIPPED_PLAN_PROFILES } from '@momonga/config';
 import type { PlanProfiles } from '@momonga/config';
 import { createStopValuesReader, readUserStartupStallMsOrDefault, readUserStopValuesOrDefault } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
@@ -61,7 +61,7 @@ export const runSupervisorEntry = (io: EntryIo, deps: SupervisorEntryDeps): Prom
       const lockMechanism = context.locks.mechanism;
       const inspector = layoutProcessInspector(context.locks.capability);
       const stopValuesAtStart = stopValuesOf(context.logger);
-      const planProfiles: PlanProfiles = PLAN_PROFILES;
+      const planProfiles: PlanProfiles = SHIPPED_PLAN_PROFILES;
       const userSettingsRead = { planProfiles, env: process.env, home: context.home, signal: context.signal, onNotice: (message: string) => context.logger.warn(message) };
       stopValuesAtStart.remember(await readUserStopValuesOrDefault(userSettingsRead));
       const startupTimeoutMs = deps.startupTimeoutMs ?? (await readUserStartupStallMsOrDefault(userSettingsRead));

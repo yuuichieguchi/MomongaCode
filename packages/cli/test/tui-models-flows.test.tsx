@@ -1,4 +1,5 @@
-import { PLAN_PROFILES } from '@momonga/config';
+import { PLAN_PROFILES, SHIPPED_PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROJECT_ENV_NAMES, editSettings, loadSettings, readSettingsSnapshot } from '@momonga/config';
@@ -11,7 +12,8 @@ import type { TestContext } from 'vitest';
 import type { TuiBackend } from '../src/tui/backend.ts';
 import { runAddFlow } from '../src/tui/models/add.ts';
 import { runModelsHub } from '../src/tui/models/hub.ts';
-import { runBillingFlow, runClassifierFlow, runFallbackFlow, runRoleFlow, runStartFlow, runTimeoutsFlow } from '../src/tui/models/order.ts';
+import { openEdit } from '../src/tui/models/context.ts';
+import { runBillingFlow, runClassifierFlow, runFallbackFlow, runMemoryReviewModelFlow, runRoleFlow, runStartFlow, runTimeoutsFlow } from '../src/tui/models/order.ts';
 import { ADD_TITLE, HUB_ACTIONS } from '../src/tui/models/texts.ts';
 import { createPlanFlows } from '../src/tui/plan-flows.ts';
 import { SETTING_ROWS, currentOf, settingLeaves, settingsFileLines, shownValue } from '../src/tui/settings-screen.tsx';
@@ -635,6 +637,11 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
     const empty = flowOf(context, undefined, []);
     await runModelsHub(empty.context);
     expect(empty.picks()[0]).toMatchObject({ lines: ['No model is connected. Use /login to sign in or add an API key, or /model to use a local server.'], rows: ['Change', ...HUB_ACTIONS] });
+
+    const withAcpAgent = flowOf(context, { models: { connections: [{ adapter: 'acp-agent', plan: { profile: 'antigravity' }, models: [{ id: 'gemini-4-neon' }] }] } }, [], { planProfiles: SHIPPED_PLAN_PROFILES });
+    await runModelsHub(withAcpAgent.context);
+    expect(withAcpAgent.picks()[0]?.rows).not.toContain('Servers');
+    expect(withAcpAgent.picks()[0]?.rows.filter((row) => row.startsWith('antigravity  ·'))).toEqual([]);
   });
 
   it('row 17: the settings file is named by its path', async (context) => {
@@ -780,14 +787,14 @@ describe('the row Auto review of the settings screen, section Memory', () => {
   const ROWS = ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b'];
   const SESSION = 'ollama/gemma-3-4b:latest';
 
-  type Seeds = { readonly project?: unknown; readonly local?: unknown; readonly model?: string };
+  type Seeds = { readonly project?: unknown; readonly local?: unknown; readonly model?: string; readonly planProfiles?: PlanProfiles };
 
-  const onScreen = async (user: unknown, { project, local, model = SESSION }: Seeds = {}): Promise<{ place: Place; driver: AtRealTiming }> => {
+  const onScreen = async (user: unknown, { project, local, model = SESSION, planProfiles }: Seeds = {}): Promise<{ place: Place; driver: AtRealTiming }> => {
     const place = freshPlace();
     writeSettings(place.userFile, user);
     if (project !== undefined) writeSettings(place.projectFile, project);
     if (local !== undefined) writeSettings(localFileOf(place), local);
-    const driver = await begin(place, { options: { session: { model } } });
+    const driver = await begin(place, { options: { ...(planProfiles === undefined ? {} : { planProfiles }), session: { model } } });
     await openSettings(driver);
     return { place, driver };
   };
@@ -895,6 +902,31 @@ describe('the row Auto review of the settings screen, section Memory', () => {
     await driver.step(KEYS.escape, (frame) => !frame.includes(TITLE) && isSelected('Auto review')(frame));
     expect(rowValueOf(driver.frameNow(), 'Auto review')).toBe('off');
     expect(fs.readFileSync(place.userFile, 'utf8')).toBe(before);
+    driver.app.unmount();
+  });
+
+  it('excludes conversation models from the Auto review model picker and does not pick a conversation session model (M3)', async (context) => {
+    const mixed = {
+      models: {
+        connections: [
+          ...threeModels().models.connections,
+          { adapter: 'acp-agent', plan: { profile: 'antigravity' }, models: [{ id: 'gemini-4-neon' }] },
+        ],
+      },
+    };
+    const picker = flowOf(context, mixed, [{ pick: 'ollama/qwen3.8:27b' }], { planProfiles: SHIPPED_PLAN_PROFILES });
+    const opened = await openEdit(picker.context);
+    await runMemoryReviewModelFlow(picker.context, opened);
+    expect(picker.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b']);
+    expect(picker.picks()[0]?.rows).not.toContain('antigravity/gemini-4-neon');
+
+    const { place, driver } = await onScreen(mixed, { model: 'antigravity/gemini-4-neon', planProfiles: SHIPPED_PLAN_PROFILES });
+    await selectRow(driver, 'Auto review');
+    const selection = await driver.step(KEYS.enter, TITLE);
+    expect(selection).not.toContain('antigravity/gemini-4-neon');
+    await toRow(driver, 'ollama/qwen3.8:27b');
+    await driver.step(KEYS.enter, (frame) => !frame.includes(TITLE) && rowValueOf(frame, 'Auto review') === 'on');
+    expect(userMemory(place)).toEqual({ autoReview: true, autoReviewModel: 'ollama/qwen3.8:27b' });
     driver.app.unmount();
   });
 

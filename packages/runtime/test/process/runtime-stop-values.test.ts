@@ -113,7 +113,7 @@ describe('the runtime close takes the values its stop carries (fake timers, in-p
     const launched = await launchFake(stack);
     const closing = launched.handle.close(VALUES);
     await waitForCondition(() => stepsLogged(launched.logger, 'teardown.step').includes('mcp-pools'), 'the mcp-pools step');
-    await waitForTimer(launched.timers, DERIVED_TEARDOWN_MS, 'the teardown budget at 10000 + 6g + 125 + 2K, the agents sweep and the agent checks');
+    await waitForTimer(launched.timers, DERIVED_TEARDOWN_MS, 'the teardown budget at 10000 + 6g + 125 + 2K, the agents sweep and the agent programs');
     launched.timers.advance(DERIVED_TEARDOWN_MS - 1);
     control.releaseCloseAll();
     expect(await closing).toEqual(CLEAN);

@@ -1,17 +1,18 @@
 import { computeBackoff, readJsonReply } from '@momonga/foundation';
 import type { Clock, RolePort } from '@momonga/foundation';
 import { RUN_PROVENANCE_EVENT_TYPES, authorityTrustOf, createRunProvenanceFold, normalizeMemoryText } from '@momonga/memory';
-import { LOWEST_REASONING_EFFORT, jsonReplyOf, summaryTokenCapFor } from '@momonga/protocol';
+import { CONVERSATION_CAPABILITIES, LOWEST_REASONING_EFFORT, jsonReplyOf, runModelRolePhrase, summaryTokenCapFor } from '@momonga/protocol';
 import type { NewBilledDetail, CallTiming, CreateResponseBody, MomongaResponseExtension, ReflectionDrop, TextFormat, Usage } from '@momonga/protocol';
 import { memoryTextProblem } from '@momonga/tools';
 import type { MemoryRecord, RunCharge, RuntimeStore, SaveCandidateInput } from '@momonga/store';
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import type { GatewayPort, SettingsPort } from '../ports.ts';
 import { requestKey } from '../model-key.ts';
 import { REQUEUE_BASE_MS, REQUEUE_MAX_MS } from '../process/constants.ts';
 import { elapsedMsSince } from '../service/timers.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { retireDecisionOf } from '../worker/gateway-policy.ts';
-import { readPins } from '../worker/pins.ts';
+import { isConversationPins, readPins } from '../worker/pins.ts';
 import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model-stream.ts';
 import type { ModelResult } from '../worker/model-stream.ts';
 import { MemoryEvidenceError, bindMemoryEvidence, readGitHead, runFactsOf } from './evidence.ts';
@@ -46,7 +47,7 @@ export type ReflectorOptions = {
 
 export const reflectionModelOf = (pins: Record<string, unknown>): string => {
   const read = readPins(pins);
-  return read.roles.reflection ?? read.model;
+  return isConversationPins(read) ? read.model : (read.roles.reflection ?? read.model);
 };
 
 export type ReflectorTurn = 'idle' | 'busy' | 'ran';
@@ -110,8 +111,16 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     const { cwd: project } = session;
     const factsOn = memorySettings.repositoryFacts;
     const needsVerdict = memorySettings.reflection.enabled || factsOn;
+    const recordedStart = store.readRunEventsOfTypes(runId, ['run.started'])[0];
+    const pinnedRun = recordedStart?.type === 'run.started' ? readPins(recordedStart.pins) : undefined;
     const declinedEarly =
-      store.reflection.runOrigin(runId) !== 'trusted' ? 'the run was not made in a trusted folder' : !needsVerdict ? 'reflection is off' : undefined;
+      store.reflection.runOrigin(runId) !== 'trusted'
+        ? 'the run was not made in a trusted folder'
+        : pinnedRun !== undefined && isConversationPins(pinnedRun)
+          ? runModelRolePhrase(CONVERSATION_CAPABILITIES)
+          : !needsVerdict
+            ? 'reflection is off'
+            : undefined;
     if (declinedEarly !== undefined) {
       store.reflection.finish(runId, declinedEarly);
       return;
@@ -264,7 +273,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     const started = store.readRunEventsOfTypes(runId, ['run.started'])[0];
     if (started?.type !== 'run.started') throw new Error(`run ${runId} has no run.started event`);
     const model = reflectionModelOf(started.pins);
-    const capabilities = await gateway.capabilities(model, { signal });
+    const capabilities = ownCapabilitiesOf(await gateway.capabilities(model, { signal }), model);
     const format: TextFormat = { type: 'json_schema', name: 'memory_candidates', schema: { ...REFLECTION_REPLY_SCHEMA }, strict: true };
     const { input: recordedRun } = await store.journalFacts.reflectionInput({ runId, project, capabilities }, signal);
     const input: CreateResponseBody['input'] = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: recordedRun }] }];

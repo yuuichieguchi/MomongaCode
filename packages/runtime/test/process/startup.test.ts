@@ -393,7 +393,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     expect(error).not.toBeInstanceOf(AggregateError);
     expect((error as Error).message).toBe(`${firstGeneration(temp.paths).sockets.runtime} exists and is not a socket`);
     expect(stepsLogged(logger).at(-1)).toBe('service');
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(control.events).toEqual(['trace-store.close', 'store.close']);
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);
     expect(stdout.chunks).toEqual([]);
@@ -432,7 +432,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     expect(await failureOf(started)).toBe(fatal);
     expect(logger.entries).toContainEqual(expect.objectContaining({ level: 'error', msg: 'runtime.fatal', fields: expect.objectContaining({ err: fatal }) }));
     expect(stepsLogged(logger)).toEqual([...STARTUP_STEPS]);
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(control.events.at(-1)).toBe('store.close');
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);
     expect(stdout.chunks).toEqual([]);
@@ -513,7 +513,7 @@ describe('startup cancellation through signal (system timers)', () => {
     ['lock', ['lock']],
     ['store', ['store', 'sandbox', 'lock']],
     ['telemetry', ['telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
-    ['workers', ['workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
+    ['workers', ['workers', 'service', 'agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
   ] as const)(
     'a signal aborted by the logger hook during step %s unwinds the registered cleanups and throws the reason unchanged, with no ready line and the lock free',
     async (step, teardown) => {
@@ -544,7 +544,7 @@ describe('startup cancellation through signal (system timers)', () => {
     const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, signal: controller.signal })));
     expect(error).toBe(reason);
     expect(stepsLogged(logger)).toEqual([...STARTUP_STEPS]);
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(stdout.chunks).toEqual([]);
     expect(entriesNamed(logger, 'runtime ready')).toEqual([]);
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);

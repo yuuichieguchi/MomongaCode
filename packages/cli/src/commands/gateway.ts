@@ -3,7 +3,7 @@ import { isProbeable, isProbedBy, loadUserSettings, recordKeyOf, registeredServe
 import type { EndpointProbeKey, Probeable, ResolvedModel, ResolvedModels, ResolvedSettings } from '@momonga/config';
 import { createBinaryHashCache, endpointHostOf, managedInstanceIn, resolveLayoutLocks, layoutProcessInspector } from '@momonga/foundation';
 import type { ManagedInstancePaths, MomongaPaths, OutboundNetwork, Timing } from '@momonga/foundation';
-import { displayMapOf, modelRefErrorOf, resolveTypedModelRef, typedModelText } from '@momonga/protocol';
+import { displayMapOf, modelRefErrorOf, modelRequestRefusal, resolveTypedModelRef, typedModelText } from '@momonga/protocol';
 import type { DialectDefinition, ManagedServerDescription, ProbeReportDialect } from '@momonga/protocol';
 import { withinCommandLimit } from '../command-limit.ts';
 import { restartGeneration } from '../daemon/ensure-daemon.ts';
@@ -39,6 +39,7 @@ export const probeSubjectOf = (models: ResolvedModels, text: string): ProbeSubje
   const displays = displayMapOf(models.views);
   const display = displays.get(canon) ?? canon;
   const model = models.models.get(canon);
+  if (model?.outputKind === 'conversation') throw new Error(modelRequestRefusal(display, model));
   if (model === undefined || !isProbeable(model)) throw new NotAProbeableModel(display, models.views.map((view) => displays.get(view.canon) ?? view.canon));
   return { canon, display, model };
 };

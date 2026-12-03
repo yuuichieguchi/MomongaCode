@@ -90,7 +90,7 @@ const keyedElsewhereOf = (edit: ModelsEdit, accounts: readonly PlanAccountView[]
   const local = new Set(edit.resolved.views.filter((view) => view.naming === 'server').map((view) => view.provider));
   return new Set(
     edit.resolved.connections
-      .filter(({ plan, provider, apiKeyEnv, apiKeySecret }) => (plan !== undefined && accounts.some((account) => planServesAccount(plan, account))) || (!local.has(provider) && (apiKeyEnv !== undefined || apiKeySecret !== undefined)))
+      .filter(({ adapter, plan, provider, apiKeyEnv, apiKeySecret }) => adapter === 'acp-agent' || (plan !== undefined && accounts.some((account) => planServesAccount(plan, account))) || (!local.has(provider) && (apiKeyEnv !== undefined || apiKeySecret !== undefined)))
       .map((connection) => connection.provider),
   );
 };

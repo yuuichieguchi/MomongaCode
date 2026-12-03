@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { MODEL_OUTPUT_KINDS } from '@momonga/protocol';
+import { CONVERSATION_CAPABILITIES, MODEL_OUTPUT_KINDS } from '@momonga/protocol';
 import { GatewayRequestError } from '@momonga/runtime';
+import { imageInputUnsupportedText, ownCapabilitiesOf, windowOf } from '../../src/model-capabilities.ts';
+import { capabilitiesFor } from '../worker/harness.ts';
 import { fakeClock, listedEntry, listingBody, makeClient, settle, startRawHttpFake } from './fixtures.ts';
 
 const READY = { contextWindow: 8192 };
@@ -50,5 +52,23 @@ describe('the output kind of a listed model', () => {
 
     expect(failure).toBeInstanceOf(GatewayRequestError);
     expect(failure).toMatchObject({ code: 'invalid_response', message: 'the gateway sent a malformed reply: the model list holds a malformed entry' });
+  });
+
+  it('refuses a conversation entry whose capabilities also carry own-model fields', async () => {
+    for (const extra of [{ contextWindow: 8192 }, { toolCalling: 'native', contextWindow: 8192 }]) {
+      const client = await clientListing([{ ...listedEntry('mixed', { outputKind: 'conversation', ...extra }), outputKind: 'conversation' }]);
+      const failure = await settle(client.capabilities('mixed', { signal: new AbortController().signal }));
+      expect(failure).toBeInstanceOf(GatewayRequestError);
+      expect(failure).toMatchObject({ code: 'invalid_response' });
+    }
+  });
+
+  it('narrows own and conversation capabilities in model-capabilities helpers', () => {
+    const own = capabilitiesFor(16_384);
+    expect(ownCapabilitiesOf(own, 'fm')).toBe(own);
+    expect(() => ownCapabilitiesOf(CONVERSATION_CAPABILITIES, 'agy/fm')).toThrow(/agy\/fm/);
+    expect(windowOf(own)).toBe(16_384);
+    expect(windowOf(CONVERSATION_CAPABILITIES)).toBeUndefined();
+    expect(imageInputUnsupportedText('agy/fm')).toBe('the model "agy/fm" does not declare image input');
   });
 });

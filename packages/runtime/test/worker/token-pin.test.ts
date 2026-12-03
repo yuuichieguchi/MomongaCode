@@ -3,8 +3,8 @@ import { defaultContextSettings, defaultToolsSettings } from '@momonga/config';
 import type { ResolvedContextSettings, ResolvedToolsSettings } from '@momonga/config';
 import type { RunEvent } from '@momonga/protocol';
 import type { Run, Session } from '@momonga/store';
-import { readPins } from '../../src/worker/pins.ts';
-import type { RunPins } from '../../src/worker/pins.ts';
+import { ownPinsOf, readPins } from '../../src/worker/pins.ts';
+import type { OwnRunPins } from '../../src/worker/pins.ts';
 import { tokenPinFor } from '../../src/worker/token-pin.ts';
 import type { TokenPin } from '../../src/worker/token-pin.ts';
 import { TOKEN_SETTINGS_OFF } from './fake-settings.ts';
@@ -66,13 +66,13 @@ describe('the token pin of a child run', () => {
 describe('reading pins.token', () => {
   it('reads a pin with every field', () => {
     const token: TokenPin = { cachePrefix: true, deferred: ['WebFetch', 'Glob'], conciseDescriptions: true, outputFormatters: ['log', 'identicalOutput'], loopGuidance: true, observedCapacity: true };
-    const pins: RunPins = readPins({ ...BASE_PINS, token });
+    const pins: OwnRunPins = ownPinsOf(readPins({ ...BASE_PINS, token }));
     expect(pins.token).toEqual(token);
   });
 
   it('reads an empty pin and a run recorded before the pin existed', () => {
-    expect(readPins({ ...BASE_PINS, token: {} }).token).toEqual({});
-    expect(readPins(BASE_PINS).token).toBeUndefined();
+    expect(ownPinsOf(readPins({ ...BASE_PINS, token: {} })).token).toEqual({});
+    expect(ownPinsOf(readPins(BASE_PINS)).token).toBeUndefined();
   });
 
   it.each([

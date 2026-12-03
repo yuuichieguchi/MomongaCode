@@ -10,6 +10,7 @@ import type { CountTokensRequest, CountTokensResult, FunctionTool, InputItem } f
 import { REAL_PROCESS_TEST_TIMEOUT_MS, modelSettings, startFakeChatCompletions, registerOwned, createTempDir, removeTempDir, testLocks, testKernelLock } from '@momonga/testkit';
 import type { ModelSpec } from '@momonga/testkit';
 import { createGatewayClient } from '../../src/gateway-client.ts';
+import { ownCapabilitiesOf } from '../../src/model-capabilities.ts';
 import { OLLAMA_MODEL, startFakeOllama } from '../../../gateway/test/ollama-support.ts';
 import { CLIENT_VERSION, fakeClock } from './fixtures.ts';
 import { UNCONFIGURED_NETWORK } from '@momonga/testkit';
@@ -108,7 +109,7 @@ const splitCountOf = async ({ client, model }: { client: Client; model: string }
       }
     },
   };
-  const capabilities = await client.capabilities(model, { signal });
+  const capabilities = ownCapabilitiesOf(await client.capabilities(model, { signal }), model);
   const meter = createTokenMeter({ counter, model, capabilities });
   const first = await meter.count({ input: REPORTED, tools });
   meter.observe({ inputDigest: first.inputDigest, inputTokens: first.inputTokens });

@@ -667,4 +667,17 @@ describe('POST /v1/sessions/:id/suggestion', () => {
     expect(chargesOf(world, run.id, 'suggestion')).toEqual([]);
     expect(world.env.errors).toEqual([]);
   });
+
+  it('skips suggestion generation cleanly without calling the gateway when the run pinned a conversation model (OQ3)', async () => {
+    const world = await worldOf();
+    const session = await world.env.createSession();
+    const run = await world.env.createRun(session.id);
+    const claim = world.env.claimRun(run.id);
+    world.env.append(claim, [{ type: 'run.started', attempt: claim.attempt, now: 0, pins: { model: MODEL_ID, outputKind: 'conversation', profile: 'antigravity' } }]);
+    await world.env.store.transition(claim, ['RUNNING'], 'COMPLETED');
+    const response = await ask(world, session.id, run.id);
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ suggestion: null });
+    expect(suggestionStreams(world.gateway)).toEqual([]);
+  });
 });

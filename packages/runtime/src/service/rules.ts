@@ -2,8 +2,8 @@ import path from 'node:path';
 import type { Context } from 'hono';
 import type { Clock } from '@momonga/foundation';
 import { checkGoverningFact, normalizeTarget, overlappingEnforced, resolveGoverning, ruleSizeReport } from '@momonga/memory';
-import { displayOf, enforcedBehaviorOf, modelsForJob, tokensForText } from '@momonga/protocol';
-import type { AddRuleRequest, Capabilities, GoverningFactView, ModelView, ModelViews, PolicyGovernanceResponse, PolicyVerifyRequest, RuleAddResponse } from '@momonga/protocol';
+import { displayOf, enforcedBehaviorOf, isConversationCapabilities, modelRequestRefusal, modelsForJob, tokensForText } from '@momonga/protocol';
+import type { AddRuleRequest, Capabilities, ModelCapabilities, GoverningFactView, ModelView, ModelViews, PolicyGovernanceResponse, PolicyVerifyRequest, RuleAddResponse } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
 import { GatewayRequestError, ModelUnlistedError } from '../gateway-client.ts';
 import { ruleParses } from '../governance/rules.ts';
@@ -18,7 +18,7 @@ export type RuleRoutesDeps = {
   policyVerification: PolicyVerification;
   clock: Clock;
   modelListing: (signal: AbortSignal) => Promise<ModelListing>;
-  modelCapabilities: (model: string, signal: AbortSignal) => Promise<Capabilities>;
+  modelCapabilities: (model: string, signal: AbortSignal) => Promise<ModelCapabilities>;
   maxBodyBytes: number;
   refuseWhileRetiring(): void;
 };
@@ -49,7 +49,9 @@ export const registerRuleRoutes = (route: RouteRegistrar, deps: RuleRoutesDeps):
 
   const windowOf = async (view: ModelView, views: ModelViews, signal: AbortSignal): Promise<ModelWindow> => {
     try {
-      return { measured: true, target: view.canon, contextWindow: (await deps.modelCapabilities(view.canon, signal)).contextWindow };
+      const capabilities = await deps.modelCapabilities(view.canon, signal);
+      if (isConversationCapabilities(capabilities)) return { measured: false, warning: `the size of this rule was not measured against the model "${displayOf(view, views)}": ${modelRequestRefusal(displayOf(view, views), capabilities)}` };
+      return { measured: true, target: view.canon, contextWindow: capabilities.contextWindow };
     } catch (error) {
       if (!(error instanceof ModelUnlistedError)) throw error;
       return { measured: false, warning: `the size of this rule was not measured against the model "${displayOf(view, views)}": ${error.message}` };

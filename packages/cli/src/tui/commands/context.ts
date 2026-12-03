@@ -113,6 +113,7 @@ const runContextImproveInTui = async (words: readonly string[], rawArgs: string,
     context.info(NEEDS_SESSION_NOTE);
     return;
   }
+  if (context.refusedWithoutOwnModel?.(parsed.model) === true) return;
   const effectiveCandidates = parsed.candidates ?? (parsed.tokenCap === undefined ? DEFAULT_CONTEXT_IMPROVE_CANDIDATES : undefined);
   if (!parsed.yes) {
     const shownModel = parsed.model ?? context.shownModel(effectiveModel);

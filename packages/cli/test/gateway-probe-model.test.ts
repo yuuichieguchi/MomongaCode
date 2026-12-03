@@ -1,9 +1,11 @@
-import { PLAN_PROFILES } from '@momonga/config';
+import { PLAN_PROFILES, assertPlanProfile } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadUserModels } from '@momonga/config';
 import { momongaLayout, pipePathFor } from '@momonga/foundation';
-import { FM_SERVER } from '@momonga/protocol';
+import { FM_SERVER, modelRequestRefusal } from '@momonga/protocol';
+import type { PlanProfiles } from '@momonga/config';
+import { TEST_AGENT_PROFILE_ID, testAgentProfileData } from '@momonga/testkit';
 import { cliProbeInstance, probeModel, probeSubjectOf } from '../src/commands/gateway.ts';
 import type { CliPorts } from '../src/ports.ts';
 import { S3, homeWith, threeModels } from './models-shell-harness.ts';
@@ -15,6 +17,14 @@ describe('momonga gateway probe <model>', () => {
     expect(probeSubjectOf(resolved, 'ollama/gemma-3-4b')).toMatchObject({ canon: 'ollama/gemma-3-4b:latest', display: 'ollama/gemma-3-4b' });
     expect(probeSubjectOf(resolved, 'qwen3.8:27b')).toMatchObject({ canon: 'ollama/qwen3.8:27b', display: 'ollama/qwen3.8:27b' });
     expect(() => probeSubjectOf(resolved, 'gemma-3-4b')).toThrow('The model "gemma-3-4b" is served by two servers: ollama/gemma-3-4b, lmstudio/gemma-3-4b. Write one of them.');
+  });
+
+  it('refuses a model run by an agent program with the sentence of a model MomongaCode does not run, not the one of a model no server serves', async (context) => {
+    const planProfiles: PlanProfiles = { ...PLAN_PROFILES, [TEST_AGENT_PROFILE_ID]: assertPlanProfile(testAgentProfileData(), 'test profile') };
+    const settings = { models: { connections: [{ adapter: 'acp-agent', plan: { profile: TEST_AGENT_PROFILE_ID }, models: [{ id: 'agent-model' }] }] } };
+    const { resolved } = await loadUserModels({ planProfiles, home: homeWith(context, settings).home, signal: new AbortController().signal });
+    const canon = [...resolved.models.keys()][0] as string;
+    expect(() => probeSubjectOf(resolved, canon)).toThrow(modelRequestRefusal('agent-model', { outputKind: 'conversation' }));
   });
 
   it('resolves the name a failed measurement prints in its command to the model it measured, for a server model whose entry holds only its id', async (context) => {

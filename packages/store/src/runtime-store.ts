@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson, createUnsealedProvenanceKeyProvider, immediateTx, isTransientErrno, jsonValueOrText, migrate, openDatabase, openDatabaseWithIdentity, readTx, sha256Hex, uuidv7 } from '@momonga/foundation';
 import type { DatabaseFileIdentity } from '@momonga/foundation';
+import type { AgentCallStage } from '@momonga/protocol';
 import { createExecutionLedgerStore } from './execution-ledger.ts';
 import {
   COMPACT_PIN_KEY,
@@ -16,6 +17,10 @@ import {
   TERMINAL_STATUSES,
   TOOL_KINDS,
   admitRequest,
+  agentCallStagesAfter,
+  closeOpenAgentCalls,
+  agentStateOf,
+  toolRowOf,
   completionMutates,
   isApprovalShown,
   reconciliationMutates,
@@ -78,6 +83,7 @@ import { UNKNOWN_VALUE, corrupt, expectOneOf, expectRecord, isRecord, readerFor,
 import type { Row, Stored } from './rows.ts';
 import { sameRunRequest } from './run-request.ts';
 import { MIGRATIONS } from './schema.ts';
+import { LATEST_AGENT_WINDOW_SQL } from './agent-window.ts';
 import { CANCEL_ORIGINS, CLAIM_STATUSES, DEAD_LETTER_TRANSITIONS, SERVICE_TRANSITIONS, SWEEP_TRANSITIONS, WORKER_TRANSITIONS } from './transitions.ts';
 import { createPermissionReviewsStore } from './permission-reviews.ts';
 import { createMemoryJudgementsStore } from './memory-judgements.ts';
@@ -310,15 +316,25 @@ const afterCursor = (cursor: string | null): { afterCreatedAt: number; afterId: 
 
 const FENCE_NONCE_BYTE_LENGTH = 16;
 
+const terminalRootRunsSql = (eventType: 'run.started' | 'tool.offered', before = false): string =>
+  `SELECT r.* FROM runs r JOIN sessions s ON s.id = r.session_id
+   WHERE s.cwd = :project AND r.parent_run_id IS NULL AND r.status IN (${TERMINAL_LIST})${
+     before ? ' AND (r.created_at < :beforeCreatedAt OR (r.created_at = :beforeCreatedAt AND r.rowid < (SELECT b.rowid FROM runs b WHERE b.id = :beforeId)))' : ''
+   }
+     AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.type = '${eventType}')
+   ORDER BY r.created_at DESC, r.rowid DESC LIMIT :limit`;
+
 const prepareStatements = (db: DatabaseSync) => ({
   insertSession: db.prepare(
-    `INSERT INTO sessions (id, name, inbound_policy, cwd, env_json, permission_mode, model, reasoning_effort, output_style, bypass_allowed, sandbox_network, additional_directories_json, mcp_servers_json, created_at, fence_nonce)
-     VALUES (:id, :name, :inboundPolicy, :cwd, :env, :permissionMode, :model, :effort, :outputStyle, :bypassAllowed, :sandboxNetwork, :additionalDirectories, :mcpServers, :createdAt, :fenceNonce)`,
+    `INSERT INTO sessions (id, name, inbound_policy, cwd, env_json, permission_mode, model, reasoning_effort, agent_mode, output_style, bypass_allowed, sandbox_network, additional_directories_json, mcp_servers_json, created_at, fence_nonce)
+     VALUES (:id, :name, :inboundPolicy, :cwd, :env, :permissionMode, :model, :effort, :agentMode, :outputStyle, :bypassAllowed, :sandboxNetwork, :additionalDirectories, :mcpServers, :createdAt, :fenceNonce)`,
   ),
   updateSessionMcpServers: db.prepare('UPDATE sessions SET mcp_servers_json = :mcpServers WHERE id = :id'),
   updateSessionMode: db.prepare('UPDATE sessions SET permission_mode = :permissionMode WHERE id = :id'),
   updateSessionModel: db.prepare('UPDATE sessions SET model = :model WHERE id = :id'),
   updateSessionEffort: db.prepare('UPDATE sessions SET reasoning_effort = :effort WHERE id = :id'),
+  updateSessionAgentMode: db.prepare('UPDATE sessions SET agent_mode = :mode WHERE id = :id'),
+  clearSessionAgentMode: db.prepare('UPDATE sessions SET agent_mode = NULL WHERE id = :id AND agent_mode = :mode'),
   updateSessionOutputStyle: db.prepare('UPDATE sessions SET output_style = :outputStyle WHERE id = :id'),
   updateSessionName: db.prepare('UPDATE sessions SET name = :name WHERE id = :id'),
   updateSessionInbound: db.prepare('UPDATE sessions SET inbound_policy = :inboundPolicy WHERE id = :id'),
@@ -422,12 +438,9 @@ const prepareStatements = (db: DatabaseSync) => ({
      ORDER BY r.created_at, r.rowid`,
   ),
   runEvents: db.prepare('SELECT * FROM events WHERE run_id = :runId AND seq > :after ORDER BY seq LIMIT :limit'),
-  lastTerminalRootRuns: db.prepare(
-    `SELECT r.* FROM runs r JOIN sessions s ON s.id = r.session_id
-     WHERE s.cwd = :project AND r.parent_run_id IS NULL AND r.status IN (${TERMINAL_LIST})
-       AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.type = 'run.started')
-     ORDER BY r.created_at DESC, r.rowid DESC LIMIT :limit`,
-  ),
+  lastTerminalRootRuns: db.prepare(terminalRootRunsSql('run.started')),
+  lastTerminalRootRunsBefore: db.prepare(terminalRootRunsSql('run.started', true)),
+  lastToolOfferedRootRuns: db.prepare(terminalRootRunsSql('tool.offered')),
   toolOfferedNames: db.prepare(
     `WITH RECURSIVE tree(id) AS (SELECT :runId UNION ALL SELECT r.id FROM runs r JOIN tree t ON r.parent_run_id = t.id)
      SELECT DISTINCT n.value AS name
@@ -445,6 +458,12 @@ const prepareStatements = (db: DatabaseSync) => ({
      ORDER BY id`,
   ),
   sessionEvents: db.prepare('SELECT * FROM events WHERE session_id = :sessionId AND id > :after ORDER BY id LIMIT :limit'),
+  sessionAgentStates: db.prepare("SELECT * FROM events WHERE session_id = :sessionId AND type = 'agent.state' AND id > :afterId ORDER BY id"),
+  latestModelChangeId: db.prepare("SELECT MAX(id) AS id FROM events WHERE session_id = :sessionId AND type = 'model.changed'"),
+  agentSessionsDesc: db.prepare("SELECT * FROM events WHERE session_id = :sessionId AND type = 'agent.session' ORDER BY id DESC"),
+  waitingHumanRunIds: db.prepare("SELECT id FROM runs WHERE status = 'WAITING_HUMAN' ORDER BY rowid"),
+  latestAgentWindow: db.prepare(LATEST_AGENT_WINDOW_SQL),
+  latestAgentSession: db.prepare("SELECT * FROM events WHERE session_id = :sessionId AND type = 'agent.session' ORDER BY id DESC LIMIT 1"),
   pendingUserShell: db.prepare(
     `SELECT * FROM events WHERE session_id = :sessionId AND run_id IS NULL AND type = 'user_shell'
        AND id > COALESCE((SELECT MAX(id) FROM events WHERE session_id = :sessionId AND type = 'user.message' AND seq = 1), 0)
@@ -1116,15 +1135,24 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     return origin;
   };
 
+  const AGENT_CALL_ROW_TYPES = ['agent.tool.call', 'agent.tool.started', 'agent.tool.updated', 'agent.tool.completed'] as const;
+
+  const closeOpenAgentCallsOf = (runId: string, leadingEvents: readonly RunEventPayload[]): RunEventPayload[] => {
+    const written = journalReader.eventsOfTypes(runId, AGENT_CALL_ROW_TYPES);
+    const stages = [...written, ...leadingEvents].reduce<Readonly<Record<string, AgentCallStage>>>((known, event) => agentCallStagesAfter(known, event), {});
+    return closeOpenAgentCalls(stages);
+  };
+
   const changeStatus = (run: Run, to: RunStatus, change: StatusChange, leadingEvents: readonly RunEventPayload[] = [], prepared?: Prepared): Run => {
     if (!change.edges[run.status].includes(to)) throw new Error(`run ${run.id} has no permitted edge ${run.status} -> ${to}`);
     const from = knownStatusOf(run);
     const patch = change.patch ?? {};
     const reason = patch.stopReason ?? patch.error?.code;
     const statusEvent: RunEventPayload = { type: 'run.status', from, to, ...(reason === undefined ? {} : { reason }) };
+    const closure = isTerminal(to) ? closeOpenAgentCallsOf(run.id, leadingEvents) : [];
     const withdrawal = isTerminal(to) || to === 'CANCELLING' ? withdrawPendingApprovals(run.id) : [];
     const contribution = isTerminal(to) ? settleContribution(run, to, prepared) : [];
-    const appended = appendPayloads(run, [...leadingEvents, ...withdrawal, ...contribution, statusEvent]);
+    const appended = appendPayloads(run, [...leadingEvents, ...closure, ...withdrawal, ...contribution, statusEvent]);
     if (to === 'COMPLETED' && run.parentRunId === null) reflection.enqueue(run.id);
     const keepsLease = to === 'RUNNING' || to === 'CANCELLING';
     const wakesNow = to === 'QUEUED' || (to === 'CANCELLING' && run.leaseOwner === null);
@@ -1305,6 +1333,22 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     return { kind: 'ok', approval: resolved, run: requireRun(run.id) };
   };
 
+  const withdrawApprovalsOf = (runId: string): Promise<'requeued' | 'withdrawn' | 'unchanged'> =>
+    derivedReads.write<'requeued' | 'withdrawn' | 'unchanged'>({ runTree: runId }, () => {
+      const row = sql.selectRun.get({ id: runId });
+      if (row === undefined) return 'unchanged';
+      const run = decodeRun(row, decodeContext);
+      if (run.status !== 'WAITING_HUMAN' && run.status !== 'RUNNING') return 'unchanged';
+      const events = withdrawPendingApprovals(runId);
+      if (events.length === 0) return 'unchanged';
+      if (run.status === 'WAITING_HUMAN') {
+        changeStatus(run, 'QUEUED', { edges: SERVICE_TRANSITIONS, availableAt: clock.now() }, events);
+        return 'requeued';
+      }
+      writeRun({ ...appendPayloads(run, events), version: run.version + 1 });
+      return 'withdrawn';
+    });
+
   const lateInputNeed = (approvalId: string, now: number): Need | undefined => {
     const approval = approvalOps.store.get(approvalId);
     return approval !== undefined && approval.kind === 'elicitation' && approval.status === 'pending' && approval.expiresAt <= now ? stopNeed(approval.runId, now) : undefined;
@@ -1332,6 +1376,20 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
   const toolCallOf = (approval: Approval): ApprovalView['toolCall'] => {
     const row = derivedView.toolCallEventOf(approval.runId, approval.callId);
     if (row === undefined) throw corrupt('approvals', approval.id, `run ${approval.runId} has no tool.call event for call ${approval.callId}`);
+    const [decoded] = decodeKnownEvents([row]);
+    const agentRow = decoded?.type === 'agent.tool.call' ? toolRowOf(decoded) : undefined;
+    if (agentRow?.stage === 'call') {
+      const rawInput = agentRow.input ?? (approval.kind === 'permission' ? requestOf(approval).shown?.input : undefined);
+      const kind = agentRow.kind ?? 'other';
+      return {
+        callId: approval.callId,
+        name: agentRow.name ?? kind,
+        title: agentRow.title,
+        kind,
+        rawInput: rawInput ?? null,
+        ...(agentRow.locations === undefined ? {} : { locations: agentRow.locations.map(({ path, line }) => (line === undefined ? { path } : { path, line })) }),
+      };
+    }
     const payload = expectRecord('events', approval.id, 'payload_json', readerFor('events', approval.id, row).json('payload_json'));
     const { name, title, kind, locations } = payload;
     if (typeof name !== 'string' || typeof title !== 'string' || typeof kind !== 'string') {
@@ -1726,6 +1784,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           permissionMode: input.permissionMode,
           model: input.model,
           effort: input.effort ?? null,
+          agentMode: input.agentMode ?? null,
           outputStyle: input.outputStyle ?? null,
           bypassAllowed: input.bypassAllowed === true ? 1 : 0,
           sandboxNetwork: input.sandboxNetwork ?? null,
@@ -1795,6 +1854,14 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
         if (row === undefined) return { kind: 'not_found' };
         sql.updateSessionEffort.run({ id: sessionId, effort });
         return { kind: 'ok', session: { ...decodeSession(row, decodeContext), effort } };
+      }),
+
+    setAgentMode: (sessionId, mode) =>
+      transaction<SetEffortResult>(() => {
+        const row = sql.selectSession.get({ id: sessionId });
+        if (row === undefined) return { kind: 'not_found' };
+        sql.updateSessionAgentMode.run({ id: sessionId, mode });
+        return { kind: 'ok', session: { ...decodeSession(row, decodeContext), agentMode: mode } };
       }),
 
     setOutputStyle: (sessionId, outputStyle) =>
@@ -1904,6 +1971,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           permissionMode: parentSession.permissionMode,
           model: input.model,
           effort: input.effort ?? null,
+          agentMode: null,
           outputStyle: parentSession.outputStyle === UNKNOWN_VALUE ? null : parentSession.outputStyle,
           bypassAllowed: parentSession.bypassAllowed ? 1 : 0,
           sandboxNetwork: parentSession.sandboxNetwork,
@@ -2172,7 +2240,13 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
 
     recordFidelityVerdicts: (runId, cwd, reply) => transaction(() => verdicts.record(runId, cwd, reply)),
 
-    lastTerminalRootRuns: (project, limit) => sql.lastTerminalRootRuns.all({ project, limit }).map((row) => decodeRun(row, decodeContext)),
+    lastTerminalRootRuns: (project, limit, before) =>
+      (before === undefined
+        ? sql.lastTerminalRootRuns.all({ project, limit })
+        : sql.lastTerminalRootRunsBefore.all({ project, limit, beforeCreatedAt: before.createdAt, beforeId: before.id })
+      ).map((row) => decodeRun(row, decodeContext)),
+
+    lastToolOfferedRootRuns: (project, limit) => sql.lastToolOfferedRootRuns.all({ project, limit }).map((row) => decodeRun(row, decodeContext)),
 
     toolCallNames: (runId) => derivedReads.read({ runTree: runId }, (view) => view.toolCallNamesOf(runId)),
 
@@ -2183,6 +2257,47 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
 
     readSessionEvents: (sessionId, afterId, limit) =>
       fillPage(afterId, limit, (after, wanted) => sql.sessionEvents.all({ sessionId, after, limit: wanted }), (row) => readerFor('events', sessionId, row).number('id'), decodeKnownEvents),
+
+    recordAgentSessionEvent: (sessionId, payload) =>
+      transaction<void>(() => {
+        appendSessionEvent(sessionId, payload);
+        if (payload.type === 'agent.state' && payload.fact === 'mode') sql.clearSessionAgentMode.run({ id: sessionId, mode: payload.mode });
+      }),
+
+    withdrawApprovals: (runId) => withdrawApprovalsOf(runId),
+
+    requeueWaitingAgentRuns: async () => {
+      const requeued: string[] = [];
+      for (const row of sql.waitingHumanRunIds.all()) {
+        const runId = readerFor('runs', 'waiting', row).string('id');
+        const [started] = journalReader.eventsOfTypes(runId, ['run.started']);
+        if (started?.type === 'run.started' && started.pins['outputKind'] === 'conversation' && (await withdrawApprovalsOf(runId)) === 'requeued') requeued.push(runId);
+      }
+      return requeued;
+    },
+
+    readAgentState: (sessionId) => {
+      const modelChangeRow = sql.latestModelChangeId.get({ sessionId });
+      const lastModelChange = typeof modelChangeRow?.['id'] === 'number' ? modelChangeRow['id'] : 0;
+      const agentSessions = decodeKnownEvents(sql.agentSessionsDesc.all({ sessionId }));
+      const latestSession = agentSessions[0];
+      let afterId = lastModelChange;
+      if (latestSession?.type === 'agent.session') {
+        const foreignIndex = agentSessions.findIndex((event) => event.type === 'agent.session' && event.profile !== latestSession.profile);
+        if (foreignIndex > 0) {
+          const lastForeign = agentSessions[foreignIndex]!;
+          if (lastModelChange <= lastForeign.id) afterId = agentSessions[foreignIndex - 1]!.id;
+        }
+      }
+      return agentStateOf(decodeKnownEvents(sql.sessionAgentStates.all({ sessionId, afterId })));
+    },
+
+    readAgentWindow: (profile) => agentStateOf(decodeKnownEvents(sql.latestAgentWindow.all({ profile }))).usage?.size,
+
+    readAgentSession: (sessionId) => {
+      const [event] = decodeKnownEvents(sql.latestAgentSession.all({ sessionId }));
+      return event?.type === 'agent.session' ? { profile: event.profile, agentSessionId: event.agentSessionId, throughRunId: event.throughRunId } : undefined;
+    },
 
     readRunEventStream: (runId, afterSeq, limit) => decodeStreamEvents(sql.runEvents.all({ runId, after: afterSeq, limit })),
 

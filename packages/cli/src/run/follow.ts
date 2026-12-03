@@ -1,5 +1,5 @@
 import { computeBackoff } from '@momonga/foundation';
-import { TERMINAL_STATUSES, isOpaqueEvent } from '@momonga/protocol';
+import { TERMINAL_STATUSES, isOpaqueEvent, isReasoningEffort } from '@momonga/protocol';
 import type { PublicRunEvent, ReasoningEffort, RunStatus } from '@momonga/protocol';
 import { RECONNECT_FIRST_RETRY_MS, RECONNECT_MAX_INTERVAL_MS } from '../constants.ts';
 import { DaemonMoved } from '../client/runtime-client.ts';
@@ -196,7 +196,7 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
       const { lastSeq, sessionId } = await client.getRun(childRunId);
       const { model, effort } = await client.getSession(sessionId);
       started = true;
-      options.onChildStarted?.(agent, childRunId, lastSeq, model, effort);
+      options.onChildStarted?.(agent, childRunId, lastSeq, model, isReasoningEffort(effort) ? effort : undefined);
       return followRun({
         client,
         clock: options.clock,

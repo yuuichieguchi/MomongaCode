@@ -1497,6 +1497,13 @@ const AGENT_CONVERSATION_RECORDED = `
 SELECT 'event types: agent.tool.call, agent.tool.started, agent.tool.updated, agent.tool.completed, agent.state, agent.session';
 `;
 
+const AGENT_SESSION_CHOICES = `
+ALTER TABLE sessions ADD COLUMN agent_mode TEXT;
+CREATE INDEX events_agent_states ON events (id) WHERE type = 'agent.state';
+CREATE INDEX events_agent_states_by_session ON events (session_id, id) WHERE type = 'agent.state';
+CREATE INDEX events_agent_sessions ON events (session_id, id) WHERE type = 'agent.session';
+`;
+
 const SESSION_MESSAGING = `
 ALTER TABLE sessions ADD COLUMN name TEXT;
 ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
@@ -1896,5 +1903,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 67,
     name: "record the event types of a session an agent program runs: the run event types agent.tool.call, agent.tool.started, agent.tool.updated, agent.tool.completed, which a run writes for the agent's own tool calls, kinds of their own so that a build without this migration leaves them out of its fold and never takes them for calls it should run, and the session event types agent.state, agent.session, which a session writes for the state and the session the agent reports, so that a build without this migration reads them with tolerance: no table changes",
     sql: AGENT_CONVERSATION_RECORDED,
+  },
+  {
+    version: 68,
+    name: "keep on a session the mode of an agent program chosen for it while the program did not run, which is sent before the next prompt and cleared once the program reports that mode (a session made before keeps NULL, read as no mode chosen); index the agent.state and agent.session events, so the window an agent last reported for its plan is read without scanning the events",
+    sql: AGENT_SESSION_CHOICES,
   },
 ];

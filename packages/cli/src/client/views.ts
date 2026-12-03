@@ -1,4 +1,4 @@
-import type { OutputStyle, ReasoningEffort, ApprovalResolver, ApprovalShown, ApprovalStatus, AutoClassifierView, ElicitationRequestView, PermissionMode, PermissionOption, PlanAccountRef, RunStatus, SessionInboundPolicy, StopReason, Stored, ToolKind, RunReport } from '@momonga/protocol';
+import type { AgentSessionView, OutputStyle, ReasoningEffort, ApprovalResolver, ApprovalShown, ApprovalStatus, AutoClassifierView, ElicitationRequestView, PermissionMode, PermissionOption, PlanAccountRef, RunStatus, SessionInboundPolicy, StopReason, Stored, ToolKind, RunReport } from '@momonga/protocol';
 
 export type SessionView = {
   readonly id: string;
@@ -7,7 +7,7 @@ export type SessionView = {
   readonly cwd: string;
   readonly permissionMode: PermissionMode;
   readonly model: string;
-  readonly effort?: ReasoningEffort;
+  readonly effort?: string;
   readonly outputStyle?: OutputStyle;
   readonly bypassAllowed: boolean;
   readonly createdAt: number;
@@ -19,6 +19,7 @@ export type SessionView = {
   readonly additionalDirectories: readonly string[];
   readonly lastEventId: number;
   readonly autoClassifier?: AutoClassifierView;
+  readonly agent?: AgentSessionView;
 };
 
 export type RunUsage = { readonly inputTokens: number; readonly outputTokens: number; readonly totalTokens: number; readonly costNano?: number; readonly unpricedCalls?: number };

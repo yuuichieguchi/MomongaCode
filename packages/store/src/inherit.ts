@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from '@momonga/foundation';
 import { COMPACT_PIN_KEY, emptyWorkingFacts, findDanglingOutput, findUnpairedCalls, inheritedWorkingFacts, isInheritedReference } from '@momonga/protocol';
 import { hasConsistentSeqs } from './seqs.ts';
-import type { InheritedCopyPayload, InheritedReferencePayload, InheritedSynthesisEntry, InheritedViaLink, InputItem, PermissionMode, RunEventPayload, RunState, StopReason, TerminalStatus } from '@momonga/protocol';
+import type { ContentPart, InheritedCopyPayload, InheritedReferencePayload, InheritedSynthesisEntry, InheritedViaLink, InputItem, PermissionMode, RunEventPayload, RunState, StopReason, TerminalStatus } from '@momonga/protocol';
 
 export type InheritedPayload = InheritedCopyPayload;
 
@@ -121,6 +121,12 @@ const partialText = (previous: RunState): string =>
     .filter((text) => text !== '')
     .join('\n\n');
 
+const partialContentOf = (previous: RunState): ContentPart[] => {
+  const answer = partialText(previous);
+  const rows = previous.agentRows.join('\n');
+  return [...(rows === '' ? [] : [{ type: 'output_text' as const, text: rows, annotations: [] }]), ...(answer === '' ? [] : [{ type: 'output_text' as const, text: answer, annotations: [] }])];
+};
+
 const isUserMessage = (entry: HistoryEntry | undefined): boolean =>
   entry !== undefined && entry.item.type === 'message' && entry.item.role === 'user';
 
@@ -193,10 +199,10 @@ export const projectionOf = (previous: RunState, outcome: InheritanceOutcome, ki
   }
   if (findUnpairedCalls(history.slice(pairedFrom)).length > 0) throw inconsistent(previous, 'a call is still without an output after closing');
 
-  const text = partialText(previous);
-  if (text !== '') {
+  const content = partialContentOf(previous);
+  if (content.length > 0) {
     partial = { seq: nextItemSeq };
-    const item: InputItem = { type: 'message', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text, annotations: [] }] };
+    const item: InputItem = { type: 'message', role: 'assistant', status: 'incomplete', content };
     history.push({ seq: nextItemSeq, item });
     synthesised.push({ seq: nextItemSeq, item });
     nextItemSeq += 1;

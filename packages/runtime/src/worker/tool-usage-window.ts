@@ -4,6 +4,6 @@ import type { RuntimeStore } from '@momonga/store';
 
 export const toolUsageWindowOf = async (store: RuntimeStore, project: string): Promise<ToolUsageRun[]> => {
   const runs: ToolUsageRun[] = [];
-  for (const run of store.lastTerminalRootRuns(project, TOOL_USAGE_WINDOW_RUNS)) runs.push({ offered: store.toolOfferedNames(run.id), called: await store.toolCallNames(run.id) });
+  for (const run of store.lastToolOfferedRootRuns(project, TOOL_USAGE_WINDOW_RUNS)) runs.push({ offered: store.toolOfferedNames(run.id), called: await store.toolCallNames(run.id) });
   return runs;
 };

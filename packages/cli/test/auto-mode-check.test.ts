@@ -1,4 +1,4 @@
-import { PLAN_PROFILES } from '@momonga/config';
+import { PLAN_PROFILES, SHIPPED_PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, expectTypeOf, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { momongaPaths, nodeFileSystem, publishCurrentGeneration } from '@momonga
 import type { MomongaPaths } from '@momonga/foundation';
 import { createFakeKernelLock, createTempDir } from '@momonga/testkit';
 import type { PublicRunEvent } from '@momonga/protocol';
-import { messageOf, sessionModelNotConfiguredText } from '@momonga/protocol';
+import { messageOf, modelJobRefusal, modelRequestRefusal, sessionModelNotConfiguredText } from '@momonga/protocol';
 import { REFLECTION_ATTEMPTS_BOUND_MS, REFLECTION_PICKUP_BOUND_MS, REFLECTION_POLL_MS } from '@momonga/runtime';
 import { autoModeCheck, autoModeStatus } from '../src/commands/auto-mode.ts';
 import type { AutoModeCheckPorts, AutoModeCheckOptions, AutoModeStatusPorts } from '../src/commands/auto-mode.ts';
@@ -505,5 +505,27 @@ describe('auto-mode status picks the classifier like the check', () => {
     await expect(autoModeStatus(ports, { classifier: 'missing-model', sessionModel: PLAIN, surface: 'tui', signal: NEVER_INTERRUPTED })).rejects.toThrow(
       /The model "missing-model" is not configured\. Configured models:/,
     );
+  });
+});
+
+describe('auto-mode check rejects conversation models cleanly (M1)', () => {
+  it('refuses a conversation model for --agent, default start model, or --classifier before opening any home', async () => {
+    const state = fake();
+    const { ports, home } = portsFor(state.effects);
+    const withAgent = userModelsOf(
+      { connections: [LOCAL_CONNECTION, { adapter: 'acp-agent', plan: { profile: 'antigravity' }, models: [{ id: 'gemini-4-neon' }] }], start: 'antigravity/gemini-4-neon' },
+      SHIPPED_PLAN_PROFILES,
+    );
+    await expect(autoModeCheck({ ...ports, models: withAgent, configuredClassifier: GUARD_MODEL }, { agent: 'antigravity/gemini-4-neon', signal: NEVER_INTERRUPTED })).rejects.toThrow(
+      modelRequestRefusal('gemini-4-neon', { outputKind: 'conversation' }),
+    );
+    await expect(autoModeCheck({ ...ports, models: withAgent, configuredClassifier: GUARD_MODEL }, { signal: NEVER_INTERRUPTED })).rejects.toThrow(
+      modelRequestRefusal('gemini-4-neon', { outputKind: 'conversation' }),
+    );
+    await expect(autoModeCheck({ ...ports, models: withAgent, configuredClassifier: undefined }, { agent: WORKER, classifier: 'antigravity/gemini-4-neon', signal: NEVER_INTERRUPTED })).rejects.toThrow(
+      modelJobRefusal('gemini-4-neon', 'classifier', { outputKind: 'conversation' }),
+    );
+    expect(state.roots.size).toBe(0);
+    expect(recordsIn(home)).toEqual([]);
   });
 });

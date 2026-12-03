@@ -51,7 +51,7 @@ export const STARTUP_STEPS = [
   'timers',
   'ready',
 ] as const;
-export const TEARDOWN_ORDER = ['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'lock'] as const;
+export const TEARDOWN_ORDER = ['timers', 'workers', 'service', 'agent-programs', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'lock'] as const;
 export const HOUR_MS = 3_600_000;
 export const FIVE_MINUTES_MS = 300_000;
 export const STORE_IDENTITY_CHECK_MS = 5000;

@@ -42,6 +42,7 @@ const ENTRY_ORDER = [
   'capabilities.tokenErrorRatio',
   'capabilities.reasoning',
   'effort',
+  'mode',
   'capabilities.promptCache',
   'capabilities.sampling',
   'capabilities.outputBoundField',

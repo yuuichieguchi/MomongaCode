@@ -4,6 +4,7 @@ import { ESTIMATED_ERROR_SHAPE, EXACT_ERROR_SHAPE, countReplyOf } from '@momonga
 import type {
   AdapterSampling,
   Capabilities,
+  ModelCapabilities,
   CompactRequest,
   CompactResource,
   CountTokensRequest,
@@ -159,7 +160,7 @@ export type FakeGateway = Omit<GatewayPort, 'listing'> & {
   generations: Map<string, number>;
   compactSummaries: string[];
   capabilitiesValue: Capabilities;
-  capabilitiesByModel: Record<string, Capabilities>;
+  capabilitiesByModel: Record<string, ModelCapabilities>;
   chainsByModel: Record<string, string[]>;
   countersByTarget: Map<string, string>;
   modelCalls: RecordedCapabilities[];

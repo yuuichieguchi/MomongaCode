@@ -3,6 +3,8 @@ import { REASONING_EFFORTS, isReasoningEffort } from '@momonga/protocol';
 import type { MomongaModelEntry, ReasoningEffort } from '@momonga/protocol';
 import { acceptedEffortsOf, declaredReasoning, effortLine, effortRefusalText, sentEffort, shownEffort } from '../effort.ts';
 import type { SlashCommand, SlashContext } from '../slash.ts';
+import type { AgentSessionView } from '@momonga/protocol';
+import { agentChoiceNamed, agentChoicesNotKnownText, agentChoicesOfKind, unknownAgentChoiceText } from '../agent-session.ts';
 import type { TuiBackend } from '../backend.ts';
 import type { OverlayPorts } from '../picker.tsx';
 
@@ -12,6 +14,7 @@ export const RESET_WORD = 'reset';
 export const SESSION_ONLY_LABEL = 'this session only';
 export const IN_FORCE_MARK = 'in use';
 export const SAVING_EFFORT = 'saving the effort';
+export const SAVING_MODE = 'saving the agent mode';
 
 export type EffortScope = 'saved' | 'session';
 
@@ -21,10 +24,14 @@ export const effortAnswerText = (level: ReasoningEffort, modelName: string, scop
 
 export const unknownEffortText = (word: string, modelName: string, accepted: readonly ReasoningEffort[]): string => `unknown effort ${word} for ${modelName}; available: ${accepted.join(', ')}`;
 
-export const writeModelEffort = async (context: { readonly backend: Pick<TuiBackend, 'modelsHost'>; info(text: string): void; wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> }, model: string, level: ReasoningEffort | undefined): Promise<void> => {
+type SavingContext = { readonly backend: Pick<TuiBackend, 'modelsHost'>; info(text: string): void; wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> };
+
+export const writeModelField = async (context: SavingContext, model: string, field: 'effort' | 'mode', value: string | undefined): Promise<void> => {
   const host = context.backend.modelsHost(new AbortController().signal, context.info);
-  await context.wait(SAVING_EFFORT, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setModelField', model, path: ['effort'], value: level }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
+  await context.wait(field === 'effort' ? SAVING_EFFORT : SAVING_MODE, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setModelField', model, path: [field], value }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
 };
+
+export const writeModelEffort = (context: SavingContext, model: string, level: string | undefined): Promise<void> => writeModelField(context, model, 'effort', level);
 
 export type EffortContext = Pick<SlashContext, 'effort' | 'shownModel' | 'setEffort' | 'info' | 'wait'> & { readonly backend: Pick<TuiBackend, 'models' | 'modelsHost'>; readonly overlays: Pick<OverlayPorts, 'choose'> & Partial<Pick<OverlayPorts, 'closeScreen'>> };
 
@@ -86,6 +93,49 @@ const pickEffort = async (context: EffortContext, model: string, entries: readon
   await applyEffort(context, model, chosen.level, chosen.scope);
 };
 
+const agentEffortFlow = async (args: string, agent: AgentSessionView, model: string, context: SlashContext): Promise<void> => {
+  const name = context.shownModel(model);
+  const levels = agentChoicesOfKind(agent, 'effort');
+  const typed = typedOf(args);
+  const save = async (value: string | undefined, scope: EffortScope): Promise<void> => {
+    if (scope === 'saved') await writeModelEffort(context, model, value);
+    await context.setAgentEffort?.(value ?? null);
+    context.info(value === undefined ? `effort for ${name}: the level saved for it is removed` : `effort: ${value} for ${name}; ${SCOPE_TEXTS[scope]}`);
+  };
+  if (typed.words.length === 1 && typed.words[0] === RESET_WORD && !typed.session) {
+    await save(undefined, 'saved');
+    return;
+  }
+  if (levels === undefined) {
+    context.info(agentChoicesNotKnownText('effort', name));
+    return;
+  }
+  if (typed.words.length > 0) {
+    const word = typed.words.join(' ');
+    const chosen = agentChoiceNamed(levels, word);
+    if (chosen === undefined) {
+      context.info(unknownAgentChoiceText('effort', word, name, levels.options.map((choice) => choice.value)));
+      return;
+    }
+    await save(chosen.value, typed.session ? 'session' : 'saved');
+    return;
+  }
+  const inForce = context.agentEffort ?? levels.current;
+  const choice = await context.overlays.choose({
+    title: EFFORT_PICKER_TITLE,
+    rows: levels.options.map((level) => ({ label: level.name, ...(level.value === inForce ? { value: IN_FORCE_MARK } : {}) })),
+    initial: Math.max(0, levels.options.findIndex((level) => level.value === inForce)),
+    decideOn: 'enter',
+    escape: 'back',
+    filter: false,
+    alt: { label: SESSION_ONLY_LABEL },
+  });
+  const picked = choice === undefined ? undefined : levels.options[choice.index];
+  if (choice === undefined || picked === undefined) return;
+  context.overlays.closeScreen?.();
+  await save(picked.value, choice.alt ? 'session' : 'saved');
+};
+
 export const effortCommand: SlashCommand = {
   name: 'effort',
   description: 'choose the reasoning effort of the model, saved for it or for this session only; reset removes the saved one',
@@ -98,6 +148,10 @@ export const effortCommand: SlashCommand = {
   run: async (args, context) => {
     const model = context.model;
     if (model === undefined) throw new Error('/effort ran without a session model');
+    if (context.agent !== undefined) {
+      await agentEffortFlow(args, context.agent, model, context);
+      return;
+    }
     const typed = typedOf(args);
     if (typed.words.length === 1 && typed.words[0] === RESET_WORD && !typed.session) {
       await resetEffort(context, model);

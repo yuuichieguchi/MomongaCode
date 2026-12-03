@@ -141,7 +141,7 @@ describe('peer messages store & session metadata', () => {
   });
 
   it('formats trusted peer messages with attested header and fences untrusted/tainted ones in history items', () => {
-    const facts = { fence: 'FENCE_XYZ', providerCallIdOf: (id: string) => id, heldToolNameOf: (id: string) => id };
+    const facts = { fence: 'FENCE_XYZ', providerCallIdOf: (id: string) => id, heldToolNameOf: (id: string) => id, agentRowsText: () => '' };
     const trusted = itemsOfEvent(
       {
         type: 'user.message',

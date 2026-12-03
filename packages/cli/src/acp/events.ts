@@ -1,7 +1,7 @@
 import type { ContentBlock, PermissionOption, SessionUpdate, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate } from '@agentclientprotocol/sdk';
 import { isRecord, jsonValueOrText } from '@momonga/foundation';
 import { approvalShownLines, callInputTracker, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, isToolRowEvent, toolRowViewOf, unknownEffectLines, unknownEffectTitle } from '@momonga/protocol';
-import type { ElicitationRequestView, PublicRunEvent, PublicStreamEvent, ToolRowView } from '@momonga/protocol';
+import type { AgentStateFact, ElicitationRequestView, PublicRunEvent, PublicStreamEvent, ToolRowView } from '@momonga/protocol';
 import { classificationLevel, describeClassification, describeDenial, describeHook, describeVerification, hookLevel, verificationLevel } from '../policy-messages.ts';
 import { describeRetryWait } from '../retry-wait.ts';
 import { asChildEvent } from '../run/child-events.ts';
@@ -19,6 +19,7 @@ export type Effect =
   | { readonly kind: 'update'; readonly update: SessionUpdate }
   | { readonly kind: 'usage'; readonly used: number }
   | { readonly kind: 'model'; readonly model: string }
+  | { readonly kind: 'agent'; readonly fact: AgentStateFact }
   | { readonly kind: 'permission'; readonly approvalId: string; readonly toolCall: ToolCallUpdate; readonly options: readonly PermissionOption[] }
   | {
       readonly kind: 'elicitation';
@@ -311,10 +312,13 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
       return phase === 'live' ? [{ kind: 'update', update: { sessionUpdate: 'current_mode_update', currentModeId: event.mode } }] : [];
     case 'model.changed':
       return phase === 'live' ? [{ kind: 'model', model: event.model }] : [];
+    case 'agent.state': {
+      const { type: _type, ...fact } = event;
+      return phase === 'live' ? [{ kind: 'agent', fact }] : [];
+    }
     case 'inbox.changed':
     case 'memory.judged':
     case 'warnings.state':
-    case 'agent.state':
     case 'agent.session':
     case 'peer.message.held':
     case 'peer.message.resolved':

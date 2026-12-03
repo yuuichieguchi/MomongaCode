@@ -149,6 +149,7 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
     setMoving: db.prepare(`UPDATE ${TABLE} SET moving = 1 WHERE client_id = :clientId AND state <> 'closed'`),
     heldBy: db.prepare(`SELECT * FROM ${TABLE} WHERE holder = :holder AND state = 'open' ORDER BY client_id`),
     holders: db.prepare(`SELECT DISTINCT holder FROM ${TABLE} WHERE state = 'open' AND holder IS NOT NULL ORDER BY holder`),
+    holdingSession: db.prepare(`SELECT 1 AS held FROM ${TABLE} WHERE session_id = :sessionId AND state IN ('open', 'awaiting') LIMIT 1`),
     awaiting: db.prepare(`SELECT * FROM ${TABLE} WHERE state = 'awaiting' AND awaiting_since IS NOT NULL ORDER BY client_id`),
   };
 
@@ -252,6 +253,7 @@ export const createClientsStore = (deps: ClientsDeps): ClientsStore => {
       transaction(() => sql.setMoving.run({ clientId }));
     },
     holders: () => sql.holders.all().map((row) => readerFor(TABLE, 'holders', row).number('holder')),
+    holdsSession: (sessionId) => sql.holdingSession.get({ sessionId }) !== undefined,
     holderGone: (generation) =>
       transaction(() =>
         sql.heldBy.all({ holder: generation }).map((row) => {

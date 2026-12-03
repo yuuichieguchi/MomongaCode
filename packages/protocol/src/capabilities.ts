@@ -363,6 +363,8 @@ export const CONVERSATION_CAPABILITIES: ConversationCapabilities = { outputKind:
 export const isConversationCapabilities = (capabilities: object): capabilities is ConversationCapabilities =>
   !('toolCalling' in capabilities) && !('unavailable' in capabilities) && 'outputKind' in capabilities && capabilities.outputKind === 'conversation';
 
+export type ModelCapabilities = Capabilities | ConversationCapabilities;
+
 export const notListedMessage = (capabilities: NotListedCapabilities): string => capabilities.toolCalling.message;
 
 export const readinessText = (readiness: Exclude<Readiness, { state: 'ready' }>): string => ('remedy' in readiness ? [readiness.message, readiness.remedy].join('\n') : readiness.message);

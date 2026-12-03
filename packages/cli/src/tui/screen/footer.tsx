@@ -7,7 +7,7 @@ import { modelWithEffort } from '../effort.ts';
 
 export type FooterModel = { readonly name: string; readonly effort?: string };
 
-export type FooterFacts = { mode: string; tokens: number; contextPercent: number | undefined; imageInput: boolean; answer: string | undefined; newline: string | undefined; model?: FooterModel };
+export type FooterFacts = { mode: string | undefined; tokens: number; contextPercent: number | undefined; imageInput: boolean; answer: string | undefined; newline: string | undefined; model?: FooterModel };
 
 const SHORTEST_CUT_WIDTH = 2;
 
@@ -22,7 +22,7 @@ const bareEffort = (effort: string): string => effort.replace(/^effort:\s*/, '')
 
 export const cardModelForms = ({ name, effort }: FooterModel): string[] => [...(effort === undefined ? [] : [`${name}  ${bareEffort(effort)}`]), name, ...cutNameForms(name)];
 
-export const contextPercentOf = (contextTokens: number, contextWindow: number | undefined): number | undefined => (contextWindow === undefined ? undefined : Number((200n * BigInt(contextTokens) + BigInt(contextWindow)) / (2n * BigInt(contextWindow))));
+export { contextPercentOf } from './context-percent.ts';
 
 export const newlineHintText = (hint: string): string | undefined => (hint === '' ? undefined : `${hint}: new line`);
 
@@ -69,7 +69,7 @@ export const footerSegments = (facts: FooterFacts, keys: KeyTable, showModel = f
 export const footerRow = (facts: FooterFacts, width: number, keys: KeyTable, showModel = false): string => fit(footerSegments(facts, keys, showModel), width);
 
 export const infoSegments = (facts: FooterFacts, keys: KeyTable): RowSegment[] => [
-  { side: 'left', forms: modeForms(facts.mode, keys.keyHint('mode.cycle')) },
+  ...(facts.mode === undefined ? [] : [{ side: 'left' as const, forms: modeForms(facts.mode, keys.keyHint('mode.cycle')) }]),
   ...(facts.model === undefined ? [] : [{ side: 'right' as const, forms: modelForms(facts.model) }]),
 ];
 

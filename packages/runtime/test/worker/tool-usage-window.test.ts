@@ -45,6 +45,17 @@ describe('toolUsageWindowOf', () => {
     expect(env.store.lastTerminalRootRuns(env.session.cwd, 2).map((run) => run.id)).toEqual([newest, middle]);
   });
 
+  it('leaves out the runs of a model that runs a whole session by itself: they offer no tool, and the tools of an own model are still read', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const own = await pastRun(env, [offered(['Read'])]);
+    env.clock.advance(1);
+    const run = await env.enqueue('Agent work', { history: 'fresh' });
+    const claim = await env.seed(run.id, [{ type: 'run.started', attempt: 1, now: env.clock.now(), pins: { model: 'agy', outputKind: 'conversation', profile: 'p' }, mode: 'manual' }], 'hold');
+    expect((await env.store.transition(claim, ['RUNNING'], 'COMPLETED')).kind).toBe('ok');
+    expect(await toolUsageWindowOf(env.store, env.session.cwd)).toEqual([{ offered: ['Read'], called: [] }]);
+    expect(env.store.lastToolOfferedRootRuns(env.session.cwd, 5).map((found) => found.id)).toEqual([own]);
+  });
+
   it('holds at most the window size of runs', async () => {
     const env = await makeEnv({ mode: 'bypassPermissions' });
     for (let index = 0; index < TOOL_USAGE_WINDOW_RUNS + 2; index += 1) await pastRun(env, usual(index));

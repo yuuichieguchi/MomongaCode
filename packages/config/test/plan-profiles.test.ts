@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, SHIPPED_PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
 import type { RequestPlanProfile } from '@momonga/config';
 
 const profile = (): RequestPlanProfile => planProfileOf(PLAN_PROFILES, 'chatgpt');
@@ -13,16 +13,21 @@ describe('the shipped plan profiles', () => {
     for (const rule of rejected) expect(rule.message).toBe('The sign-in of this account has expired');
   });
 
-  it('holds the shipped profiles keyed by their ids', () => {
+  it('holds the request profiles keyed by their ids and includes antigravity in SHIPPED_PLAN_PROFILES', () => {
     expect(Object.keys(PLAN_PROFILES)).toEqual(['chatgpt', 'grok', 'claude-code']);
+    expect(Object.keys(SHIPPED_PLAN_PROFILES)).toEqual(['chatgpt', 'grok', 'claude-code', 'antigravity']);
     expect(profile().id).toBe('chatgpt');
     expect(planProfileOf(PLAN_PROFILES, 'grok').id).toBe('grok');
     expect(planProfileOf(PLAN_PROFILES, 'claude-code').id).toBe('claude-code');
+    expect(planProfileOf(SHIPPED_PLAN_PROFILES, 'antigravity').adapter).toBe('acp-agent');
   });
 
   it('names the adapter that carries the route for every shipped profile', () => {
     for (const shipped of Object.values(PLAN_PROFILES)) {
       expect(shipped.adapter).toBe('open-responses');
+      expect(assertPlanProfile(structuredClone(shipped), 'test')).toEqual(shipped);
+    }
+    for (const shipped of Object.values(SHIPPED_PLAN_PROFILES)) {
       expect(assertPlanProfile(structuredClone(shipped), 'test')).toEqual(shipped);
     }
   });

@@ -20,6 +20,7 @@ export type AcpExit = { readonly code: number | null; readonly signal: NodeJS.Si
 
 export type AcpClientOptions = {
   capabilities?: ClientCapabilities;
+  env?: Readonly<Record<string, string>>;
   permission?: (request: RequestPermissionRequest) => RequestPermissionResponse | Promise<RequestPermissionResponse>;
   elicitation?: (request: CreateElicitationRequest) => CreateElicitationResponse | Promise<CreateElicitationResponse>;
 };
@@ -39,7 +40,7 @@ export type AcpClient = {
 const PROTOCOL_VERSION = 1;
 
 export const startAcpClient = (home: E2eHome, options: AcpClientOptions = {}): AcpClient => {
-  const env = cliEnv(home);
+  const env = cliEnv(home, options.env);
   const child = spawn(process.execPath, [CLI_BUNDLE, 'acp'], { cwd: home.project, env, stdio: ['pipe', 'pipe', 'pipe'] });
   registerE2eCleanup(() => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');

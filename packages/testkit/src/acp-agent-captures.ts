@@ -89,6 +89,10 @@ export const AGY_PERMISSION_OPTIONS: readonly JsonObject[] = [
 
 export const AGY_SIGNED_OUT_ERROR = { code: -32_000, message: 'Authentication required' } as const;
 
+export const AGY_SESSION_NOT_FOUND_CODE = -32_002;
+
+export const agyLoadUnknownReaction = (sessionId: string): FakeAcpReaction => ({ answer: { error: { code: AGY_SESSION_NOT_FOUND_CODE, message: `Session not found: ${sessionId}` } } });
+
 export const AGY_TEST_TIER: JsonObject = { name: 'Test Tier', id: 'test-tier', upgradeUri: 'https://example.test/upgrade' };
 
 export type AgyCurrent = { readonly model?: string; readonly thoughtLevel?: string; readonly mode?: string; readonly modelId?: string };

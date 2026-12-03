@@ -25,7 +25,7 @@ import { estimatedUsage, tokensForText, wireTokensOf } from '../../core/estimate
 import { PLAN_SIGN_IN_DEFAULTS } from '../../defaults.ts';
 import { toolListing } from '../chat-completions/constrained-request.ts';
 import { createConstrainedSink } from '../chat-completions/constrained-sink.ts';
-import { plainHistoryOf } from '../chat-completions/plain-history.ts';
+import { plainHistoryOf, transcriptOf } from '../chat-completions/plain-history.ts';
 import type { ChatMessage } from '../chat-completions/plain-history.ts';
 import { createUpstreamClassifier } from '../shared/classify.ts';
 import { summaryOfTerminal, summaryRequestOf } from '../shared/compact.ts';
@@ -71,26 +71,6 @@ export type CliSubprocessAdapterOptions = {
   spawnProcess: SpawnCliProcess;
   statusExec: ExternalCliStatusExec;
   onObservedModel?: (model: string, numbers: { contextWindow?: number; maxOutputTokens?: number }) => void;
-};
-
-const messageContentText = (message: ChatMessage): string => {
-  const content = message['content'];
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part) => (isRecord(part) && typeof part['text'] === 'string' ? part['text'] : ''))
-    .filter((text) => text !== '')
-    .join('\n');
-};
-
-const transcriptOf = (messages: readonly ChatMessage[]): string => {
-  if (messages.length === 1 && messages[0]?.['role'] === 'user') return messageContentText(messages[0]);
-  return messages
-    .map((message) => {
-      const role = message['role'] === 'assistant' ? 'Assistant' : 'User';
-      return `${role}:\n${messageContentText(message)}`;
-    })
-    .join('\n\n');
 };
 
 const requiresToolCalls = (choice: AdapterRequest['tool_choice']): boolean => {

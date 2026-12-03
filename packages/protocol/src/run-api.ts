@@ -7,7 +7,6 @@ import type { JsonSchema } from './schema-helpers.ts';
 import { UNKNOWN_VALUE } from './stored-value.ts';
 import { AGENT_STATE_FACTS } from './agent-events.ts';
 import { APPROVAL_RESOLVERS } from './vocabulary.ts';
-import { REASONING_EFFORTS } from './capabilities.ts';
 import { OUTPUT_STYLES } from './output-style.ts';
 import { CONDITION_SOURCES, CONDITION_STATES, CONDITION_WHENS, NOT_RUN_REASONS, QUIESCENT_BEHAVIOURS, REPORT_ANOMALY_CAUSES, RESIDUAL_RISK_CODES, VERIFICATION_OUTCOMES } from './completion.ts';
 import { GOVERNING_ENFORCEMENT_BEHAVIORS, GOVERNING_KINDS } from './governance.ts';
@@ -78,6 +77,17 @@ const approvalShown: JsonSchema = closed({ title: string, input: anything, effec
 const toolFiles: JsonSchema = { type: 'array', items: closed({ path: string, sha256: string, access: enumOf(FILE_ACCESSES) }, ['path', 'access']) };
 
 const permissionMode = enumOf(PERMISSION_MODES);
+const effortId: JsonSchema = { type: 'string', minLength: 1 };
+const agentSessionView: JsonSchema = closed(
+  {
+    commands: { type: 'array', items: closed({ name: string, description: string, input: closed({ hint: string }, ['hint']) }, ['name', 'description']) },
+    mode: string,
+    pendingMode: string,
+    configOptions: { type: 'array', items: { type: 'object' } },
+    usage: closed({ used: nonNegativeInteger, size: nonNegativeInteger }, ['used', 'size']),
+  },
+  [],
+);
 const storedPermissionMode = storedEnumOf(PERMISSION_MODES);
 const autoClassifierView = closed(
   {
@@ -1778,7 +1788,8 @@ export const RUN_API_SCHEMAS = {
         sandboxNetwork: enumOf(SESSION_SANDBOX_NETWORKS),
         mcpServers: sessionMcpServers,
         terminalUi: boolean,
-        effort: enumOf(REASONING_EFFORTS),
+        effort: effortId,
+        agentMode: effortId,
         outputStyle: enumOf(OUTPUT_STYLES),
         screen: carriedScreen,
       },
@@ -1791,7 +1802,8 @@ export const RUN_API_SCHEMAS = {
         permissionMode,
         model: { type: 'string', minLength: 1 },
         mcpServers: sessionMcpServers,
-        effort: nullable(enumOf(REASONING_EFFORTS)),
+        effort: nullable(effortId),
+        agentMode: effortId,
         outputStyle: nullable(enumOf(OUTPUT_STYLES)),
         name: nullable({ type: 'string', minLength: 1, maxLength: SESSION_NAME_MAX_CHARS }),
         inbound: nullable(enumOf(SESSION_INBOUND_POLICIES)),
@@ -1935,7 +1947,7 @@ export const RUN_API_SCHEMAS = {
         cwd: string,
         permissionMode: storedPermissionMode,
         model: string,
-        effort: storedEnumOf(REASONING_EFFORTS),
+        effort: string,
         outputStyle: storedEnumOf(OUTPUT_STYLES),
         bypassAllowed: boolean,
         createdAt: integer,
@@ -1947,6 +1959,7 @@ export const RUN_API_SCHEMAS = {
         additionalDirectories: { type: 'array', items: string },
         lastEventId: nonNegativeInteger,
         autoClassifier: autoClassifierView,
+        agent: agentSessionView,
       },
       ['id', 'cwd', 'permissionMode', 'model', 'bypassAllowed', 'createdAt', 'envKeys', 'activeRunId', 'activeRunAt', 'latestRunId', 'latestRunAt', 'additionalDirectories', 'lastEventId'],
     ),

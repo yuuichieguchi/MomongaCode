@@ -825,13 +825,37 @@ const CLAUDE_CODE_PROFILE_DATA = {
   },
 } as const satisfies Record<string, unknown>;
 
-const SHIPPED_PROFILES: readonly RequestPlanProfile[] = [
+const ANTIGRAVITY_PROFILE_DATA = {
+  id: 'antigravity',
+  adapter: 'acp-agent',
+  displayName: 'Google Antigravity',
+  loginLabel: 'Use Google Antigravity',
+  messages: {
+    pickerLabel: 'Google (Antigravity subscription)',
+    inviteTitle: 'Use your Google Antigravity plan in this app.',
+    description: 'Run sessions in this app through your local Antigravity CLI login.',
+    planInUseLabel: 'Using Google Antigravity plan',
+    signInRequiredMessage: 'Not signed in to Google Antigravity',
+  },
+  acpAgent: {
+    command: 'agy',
+    args: ['acp', '--sandbox'],
+    installText: 'Install the Antigravity CLI (https://antigravity.google/docs/getting-started?tab=cli) and run agy to sign in',
+    signInText: 'Not signed in; run agy and sign in, or run agy acp --login',
+  },
+  targetDefaults: { billing: 'plan' },
+} as const satisfies Record<string, unknown>;
+
+const SHIPPED_PROFILES: readonly PlanProfile[] = [
   assertRequestPlanProfile(structuredClone(CHATGPT_PROFILE_DATA), 'shipped plan profile chatgpt'),
   assertRequestPlanProfile(structuredClone(GROK_PROFILE_DATA), 'shipped plan profile grok'),
   assertRequestPlanProfile(structuredClone(CLAUDE_CODE_PROFILE_DATA), 'shipped plan profile claude-code'),
+  assertPlanProfile(structuredClone(ANTIGRAVITY_PROFILE_DATA), 'shipped plan profile antigravity'),
 ];
 
-export const PLAN_PROFILES: RequestPlanProfiles = Object.fromEntries(SHIPPED_PROFILES.map((profile) => [profile.id, profile]));
+export const SHIPPED_PLAN_PROFILES: Readonly<Record<string, PlanProfile>> = Object.fromEntries(SHIPPED_PROFILES.map((profile) => [profile.id, profile]));
+
+export const PLAN_PROFILES: RequestPlanProfiles = requestPlanProfilesOf(SHIPPED_PLAN_PROFILES);
 
 export const planProfileOf = <Profile extends PlanProfile>(profiles: Readonly<Record<string, Profile>>, id: string): Profile => {
   const profile = Object.hasOwn(profiles, id) ? profiles[id] : undefined;

@@ -1,5 +1,5 @@
 import type { PlanProfiles } from '@momonga/config';
-import { PLAN_PROFILES } from '@momonga/config';
+import { SHIPPED_PLAN_PROFILES } from '@momonga/config';
 import { hostRunStateOf, syncPaths } from '@momonga/foundation';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -375,7 +375,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
   const locks = layoutLocksOf(home, process.platform, process.env);
   const lock = (): KernelLockMechanism => locks().mechanism;
   const endpointScopes = new Map<string, Promise<EndpointScope>>();
-  const planProfiles: PlanProfiles = PLAN_PROFILES;
+  const planProfiles: PlanProfiles = SHIPPED_PLAN_PROFILES;
   return {
     planProfiles,
     version,

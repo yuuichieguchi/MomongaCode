@@ -179,6 +179,22 @@ describe('one check per profile at a time', () => {
   });
 });
 
+describe('the facts of the last check of a profile are kept in memory, not stored', () => {
+  it('a signed-in check keeps the state its report holds, a later signed-in check replaces it, and a profile never checked has none', async (context) => {
+    const plan = sessionUpdate(SID, { sessionUpdate: 'current_mode_update', currentModeId: 'plan' });
+    const agent = installed(context, [SIGNED_IN, scriptOf({ initialize: [agyInitializeReaction()], 'session/new': [{ ...agyNewSessionReaction(SID, { mode: 'plan' }), afterAnswer: [plan] }], 'session/close': [agyCloseReaction()] })]);
+    const harness = harnessOf(agent.bin);
+    const checks = createAgentChecks(harness.host, new AbortController().signal);
+    expect(checks.stateOf('test-agent')).toBeUndefined();
+    await checks.check('test-agent', PROFILE, new AbortController().signal);
+    expect(checks.stateOf('test-agent')?.mode).toBe('default');
+    await checks.check('test-agent', PROFILE, new AbortController().signal);
+    expect(checks.stateOf('test-agent')?.mode).toBe('plan');
+    expect(checks.stateOf('other-agent')).toBeUndefined();
+    cleanAfter(harness);
+  });
+});
+
 const agentProfileOf = (id: string, command: string): AcpAgentPlanProfile => {
   const data = testAgentProfileData() as { acpAgent: Record<string, unknown> };
   const profile = assertPlanProfile({ ...data, id, acpAgent: { ...data.acpAgent, command, args: ['acp'] } }, `test profile ${id}`);

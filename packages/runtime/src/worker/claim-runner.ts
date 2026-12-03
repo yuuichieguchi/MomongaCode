@@ -7,7 +7,8 @@ import { createTokenMeter, inheritanceWindowFor, readerNamesOf, withCalibration 
 import type { TokenMeter } from '@momonga/context';
 import { computeBackoff, sha256Hex, sleep } from '@momonga/foundation';
 import { compactAtRatioOf, DEFAULT_OUTPUT_STYLE, FILE_WARNING_CODE, isOutputStyle, isReasoningEffort, REFERENCE_KINDS, measuringLineOf, measuringSkipOf, measuringStepOf, sessionFenceOf, RUN_STATUSES, TARGET_NOT_READY, TERMINAL_STATUSES, agentReadiness, canDoJob, displayMapOf, displayOf, modelJobRefusal, readinessText } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, Capabilities, FunctionTool, Measuring } from '@momonga/protocol';
+import { isConversationCapabilities } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, Capabilities, ModelCapabilities, FunctionTool, Measuring } from '@momonga/protocol';
 import { fileFactsOf } from '../file-facts.ts';
 import { JournalThreadError, UnknownValueError, isFatalStoreError } from '@momonga/store';
 import type { Claim, Session } from '@momonga/store';
@@ -34,11 +35,12 @@ import { foldMeterFor } from './meter-journal.ts';
 import { modelChainReaches } from './model-switch.ts';
 import { roleModelNotConfiguredText, sessionModelNotConfiguredText } from './model-texts.ts';
 import { EXACT_MODEL } from './exact-model.ts';
-import { readPins } from './pins.ts';
+import { claimRouteOf, readPins } from './pins.ts';
 import { rolesFor } from './role-pin.ts';
 import { claimDeferredOf, deferredPinFor, tokenPinFor, tokenPolicyOf } from './token-pin.ts';
 import { COMPLETION_CONDITION_DENIED_CODE, completionPinFor, deniedConditionText } from './completion-pin.ts';
-import type { RunPins } from './pins.ts';
+import type { OwnRunPins } from './pins.ts';
+import { driveAcpRun } from './agent-run.ts';
 import { createSkillAdmission } from './skill-admission.ts';
 import { createTerminals, releaseClaimLease } from './terminals.ts';
 import { extendToolSet, harnessOutputToolsOf, operationCatalogueFacts } from '@momonga/tools';
@@ -54,6 +56,7 @@ import type { TracerPort, TraceSpan } from '../ports.ts';
 import { MODEL_ROLES } from '@momonga/config';
 import type { Lease } from '@momonga/config';
 import { modelKey } from '../model-key.ts';
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import { MEMORY_PAGE_ROWS, REQUEUE_BASE_MS, REQUEUE_MAX_MS } from '../process/constants.ts';
 import { createGoverningActivation, createInstructionProbes } from './touched-paths.ts';
 import type { ClaimTouched } from './touched-paths.ts';
@@ -102,7 +105,7 @@ const capabilitiesOrReason = async (
   signal: AbortSignal,
   interruptions: number,
   now: number,
-): Promise<{ capabilities: Capabilities } | { unavailable: string } | { notConfigured: true }> => {
+): Promise<{ capabilities: ModelCapabilities } | { unavailable: string } | { notConfigured: true }> => {
   try {
     return { capabilities: await gateway.capabilities(model, { signal }) };
   } catch (error) {
@@ -415,17 +418,22 @@ const driveClaim = async (
   }
 
   const recorded = journal.state.pins;
-  const pinned = recorded === undefined ? undefined : readPins(recorded);
-  const read = pinned === undefined ? await capabilitiesOrReason(gateway, session.model, control.signal, memory.interruptions, clock.now()) : { capabilities: pinned.capabilities };
-  if ('notConfigured' in read) {
+  const pinnedAny = recorded === undefined ? undefined : readPins(recorded);
+  const read = pinnedAny === undefined ? await capabilitiesOrReason(gateway, session.model, control.signal, memory.interruptions, clock.now()) : undefined;
+  if (read !== undefined && 'notConfigured' in read) {
     await terminals.finish('FAILED', { error: { code: MODEL_NOT_FOUND_CODE, message: sessionModelNotConfiguredText(session.model) } });
     return;
   }
-  if ('unavailable' in read) {
+  if (read !== undefined && 'unavailable' in read) {
     await terminals.finish('FAILED', { error: { code: TARGET_NOT_READY, message: readinessText(agentReadiness({ unavailable: read.unavailable })) } });
     return;
   }
-  const { capabilities } = read;
+  const route = claimRouteOf(pinnedAny, read !== undefined && 'capabilities' in read ? read.capabilities : undefined);
+  if (route.kind === 'conversation') {
+    await driveAcpRun({ options, claim, run, session, journal, control, terminals, pins: route.pins });
+    return;
+  }
+  const { capabilities, pins: pinned } = route;
   const readiness = agentReadiness(capabilities);
   if (readiness.state !== 'ready' && readiness.state !== 'no_tools') {
     await terminals.finish('FAILED', { error: { code: TARGET_NOT_READY, message: readinessText(readiness) } });
@@ -526,7 +534,7 @@ const driveClaim = async (
   });
   const systemPrompt = agentPin === undefined ? basePrompt : agentSystemPrompt(basePrompt, agentPin);
   const systemPromptDigest = sha256Hex(systemPrompt);
-  const pins: RunPins =
+  const pins: OwnRunPins =
     pinned === undefined
       ? {
           model: session.model,
@@ -601,9 +609,10 @@ const driveClaim = async (
   const [first, ...fallbackMembers] = listing.chain;
   if (first === undefined) throw new Error(`the gateway lists no chain for the model ${pins.model}`);
   const chainCounter = first.counter;
-  const chainMeterCapabilities = withCalibration(pins.capabilities, first.capabilities);
+  const ownListed = ownCapabilitiesOf(listing.capabilities, pins.model);
+  const chainMeterCapabilities = withCalibration(pins.capabilities, ownCapabilitiesOf(first.capabilities, first.model));
   if (journal.needsWindow()) {
-    const windowTargets = [chainMeterCapabilities, ...fallbackMembers.map((member) => member.capabilities)];
+    const windowTargets = [chainMeterCapabilities, ...fallbackMembers.map((member) => ownCapabilitiesOf(member.capabilities, member.model))];
     journal.installWindow(await store.journalFacts.inheritedWindow({ runId: run.id, ...inheritanceWindowFor(windowTargets) }, control.signal));
   }
   const displays = displayMapOf(listing.views);
@@ -618,7 +627,7 @@ const driveClaim = async (
   const factsOf = async (target: string): Promise<{ meter: TokenMeter; capabilities: Capabilities; counter: string }> => {
     const known = targetFacts.get(target);
     if (known !== undefined) return known;
-    const capabilities = await control.recordingRaised(gateway.capabilities(pins.model, { signal: control.signal, target }));
+    const capabilities = ownCapabilitiesOf(await control.recordingRaised(gateway.capabilities(pins.model, { signal: control.signal, target })), target);
     const meter = createTokenMeter({
       counter: { count: (request) => control.recordingRaised(gateway.countTokens({ ...request, momonga: { ...request.momonga, target, ...EXACT_MODEL, fence: sessionFenceOf(session) } }, { signal: control.signal })) },
       model: pins.model,
@@ -701,7 +710,7 @@ const driveClaim = async (
     meter: chainMeter,
     fallbackMeters,
     counter: chainCounter,
-    calibration: listing.capabilities,
+    calibration: ownListed,
     targetFacts: factsOf,
     pinnedDigest: { value: undefined },
     memory,

@@ -76,6 +76,8 @@ export const answersRequest = (model: Kinded, request: { readonly choices?: bool
   return answers === 'every' || (answers === 'choices' && request.choices === true);
 };
 
+export const runModelRolePhrase = (model: Kinded): string => `the run's model ${KIND_ROLES[limitedKindOf(model)]}`;
+
 export const modelRequestRefusal = (display: string, model: Kinded): string => KIND_REQUEST_REFUSALS[limitedKindOf(model)](display);
 
 export type ChoiceQuestion = {

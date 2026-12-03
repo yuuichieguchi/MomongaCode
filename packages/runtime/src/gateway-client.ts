@@ -17,6 +17,8 @@ import {
   TARGET_ANSWERS,
   SERVICE_UNAVAILABLE_STATUS,
   TARGET_PROBING,
+  CONVERSATION_CAPABILITIES,
+  isConversationCapabilities,
   isProbingCapabilities,
   isToolCallingState,
   isUnavailableCapabilities,
@@ -31,6 +33,7 @@ import type {
   BilledCallsCursorView,
   BilledCallsPageView,
   Capabilities,
+  ModelCapabilities,
   CompactRequest,
   CompactResource,
   CountTokensRequest,
@@ -131,11 +134,11 @@ export type ListedGatewayModel = ModelView & { id: string; capabilities: Record<
 
 export type GatewayListing = { models: ListedGatewayModel[]; views: ModelViews; start: string | null; roles: MomongaModelRoles };
 
-export type GatewayChainMember = { model: string; counter: string; capabilities: Capabilities; sampling: AdapterSampling; billed?: ChainMemberBilling };
+export type GatewayChainMember = { model: string; counter: string; capabilities: ModelCapabilities; sampling: AdapterSampling; billed?: ChainMemberBilling };
 
 export type GatewayModel = {
   id: string;
-  capabilities: Capabilities;
+  capabilities: ModelCapabilities;
   chain: GatewayChainMember[];
   targets: Record<string, TargetFacts>;
   roles: MomongaModelRoles;
@@ -412,19 +415,27 @@ const listedModelIn = (listing: GatewayListing, model: string): ListedGatewayMod
   return found;
 };
 
+const modelCapabilitiesOf = (listed: Record<string, unknown>): ModelCapabilities => {
+  if (listed['outputKind'] === 'conversation') {
+    if (isConversationCapabilities(listed) && Object.keys(listed).length === 1) return CONVERSATION_CAPABILITIES;
+    throw new GatewayRequestError({ status: 0, type: 'transport', code: 'invalid_response', message: 'the server sent a malformed reply: a whole-session capability entry also carried request fields' });
+  }
+  return listed as Capabilities;
+};
+
 export const gatewayModelIn = (listing: GatewayListing, model: string): GatewayModel => {
   const found = listedModelIn(listing, model);
   const unlisted = unlistedErrorOf(found.capabilities);
   if (unlisted !== undefined) throw unlisted;
   return {
     id: found.id,
-    capabilities: found.capabilities as Capabilities,
+    capabilities: modelCapabilitiesOf(found.capabilities),
     chain: found.chain
       .filter((member, index) => index === 0 || unlistedErrorOf(member.capabilities) === undefined)
       .map((member) => ({
         model: member.model,
         counter: member.counter,
-        capabilities: member.capabilities as Capabilities,
+        capabilities: modelCapabilitiesOf(member.capabilities),
         sampling: member.sampling,
         ...(member.billing === undefined ? {} : { billed: { billing: member.billing, upstream: member.upstream, ...(member.provider === undefined ? {} : { provider: member.provider }) } }),
       })),
@@ -670,7 +681,7 @@ export const createGatewayClient = (options: GatewayClientOptions): GatewayClien
 
     listing: (callOptions: { signal: AbortSignal }): Promise<GatewayListing> => listModels(callOptions.signal),
 
-    capabilities: async (model: string, callOptions: { signal: AbortSignal; target?: string }): Promise<Capabilities> => {
+    capabilities: async (model: string, callOptions: { signal: AbortSignal; target?: string }): Promise<ModelCapabilities> => {
       const listing = await listModels(callOptions.signal);
       if (callOptions.target === undefined) return gatewayModelIn(listing, model).capabilities;
       const own = listedModelIn(listing, model).chain.find((member) => member.model === callOptions.target);
@@ -679,7 +690,7 @@ export const createGatewayClient = (options: GatewayClientOptions): GatewayClien
       }
       const unlisted = unlistedErrorOf(own.capabilities);
       if (unlisted !== undefined) throw unlisted;
-      return own.capabilities as Capabilities;
+      return modelCapabilitiesOf(own.capabilities);
     },
 
     cancel: async (idempotencyKey: string, callOptions: { signal: AbortSignal }): Promise<boolean> => {

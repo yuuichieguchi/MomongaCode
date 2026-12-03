@@ -24,6 +24,7 @@ import type {
   SessionLiveState,
 } from '@momonga/protocol';
 import type {
+  AgentStateView,
   ApprovalShown,
   CallFootprint,
   BilledDetail,
@@ -51,6 +52,7 @@ import type {
   RunStatus,
   OpaqueEvent,
   SessionEvent,
+  SessionEventPayload,
   ContextChargePurpose,
   GoverningEnforcement,
   GoverningFactView,
@@ -88,7 +90,8 @@ export type Session = {
   env: Record<string, string>;
   permissionMode: Stored<PermissionMode>;
   model: string;
-  effort: Stored<ReasoningEffort> | null;
+  effort: string | null;
+  agentMode: string | null;
   outputStyle: Stored<OutputStyle> | null;
   bypassAllowed: boolean;
   sandboxNetwork: SandboxNetworkSetting | null;
@@ -112,7 +115,8 @@ export type CreateSessionInput = {
   model: string;
   name?: string | null;
   inboundPolicy?: SessionInboundPolicy | null;
-  effort?: ReasoningEffort;
+  effort?: string;
+  agentMode?: string;
   outputStyle?: OutputStyle;
   bypassAllowed?: boolean;
   sandboxNetwork?: SandboxNetworkSetting;
@@ -233,6 +237,8 @@ export type NotFound = { kind: 'not_found' };
 
 export type InboxAddResult = { kind: 'added'; row: InboxRow; pending: InboxRow[] } | NotFound | { kind: 'full' } | ClientNamedRefusal;
 export type InboxWithdrawResult = { kind: 'withdrawn' | 'already_delivered'; row: InboxRow; pending: InboxRow[] } | NotFound;
+export type AgentSessionEventPayload = Extract<SessionEventPayload, { type: 'agent.state' | 'agent.session' | 'notice' }>;
+
 export type InboxDeliverResult = { kind: 'ok'; delivered: InboxRow[] } | LeaseLost;
 
 export type InboxStore = {
@@ -729,7 +735,8 @@ export type RuntimeStore = {
   requestCancel(runId: string): Promise<RequestCancelResult>;
   setPermissionMode(sessionId: string, mode: PermissionMode): SetPermissionModeResult;
   setModel(sessionId: string, model: string): SetModelResult;
-  setEffort(sessionId: string, effort: ReasoningEffort | null): SetEffortResult;
+  setEffort(sessionId: string, effort: string | null): SetEffortResult;
+  setAgentMode(sessionId: string, mode: string | null): SetEffortResult;
   setOutputStyle(sessionId: string, outputStyle: OutputStyle | null): SetOutputStyleResult;
   setSessionMeta(sessionId: string, patch: { name?: string | null; inboundPolicy?: SessionInboundPolicy | null }): SetSessionMetaResult;
   setSessionMcpServers(sessionId: string, servers: SessionMcpServers): SetSessionMcpServersResult;
@@ -755,10 +762,17 @@ export type RuntimeStore = {
   meterRecordOf(sessionId: string, key: MeterKey): Promise<MeterRecord | undefined>;
   answeringTargetsOf(runId: string): Promise<string[]>;
   recordFidelityVerdicts(runId: string, cwd: string, reply: Pick<FidelityReply, 'checkedThrough' | 'verdicts'>): void;
-  lastTerminalRootRuns(project: string, limit: number): Run[];
+  lastTerminalRootRuns(project: string, limit: number, before?: { readonly createdAt: number; readonly id: string }): Run[];
+  lastToolOfferedRootRuns(project: string, limit: number): Run[];
   toolCallNames(rootRunId: string): Promise<string[]>;
   toolOfferedNames(rootRunId: string): string[];
   readSessionEvents(sessionId: string, afterId: number, limit: number): (RunEvent | SessionEvent)[];
+  recordAgentSessionEvent(sessionId: string, payload: AgentSessionEventPayload): void;
+  withdrawApprovals(runId: string): Promise<'requeued' | 'withdrawn' | 'unchanged'>;
+  requeueWaitingAgentRuns(): Promise<string[]>;
+  readAgentState(sessionId: string): AgentStateView;
+  readAgentWindow(profile: string): number | undefined;
+  readAgentSession(sessionId: string): { profile: string; agentSessionId: string; throughRunId: string } | undefined;
   readRunEventStream(runId: string, afterSeq: number, limit: number): (RunEvent | SessionEvent | OpaqueEvent)[];
   readSessionEventStream(sessionId: string, afterId: number, limit: number): (RunEvent | SessionEvent | OpaqueEvent)[];
   readModelChanges(sessionId: string, afterId: number): Extract<SessionEvent, { type: 'model.changed' }>[];
@@ -913,6 +927,7 @@ export type ClientsStore = {
   streamEnded(clientId: string, endedBy: 'holder' | 'client', rows?: readonly HostRowInput[]): 'awaiting' | 'closed' | 'already_closed';
   announceMove(clientId: string): void;
   holders(): number[];
+  holdsSession(sessionId: string): boolean;
   holderGone(generation: number): string[];
   expired(boundMs: number): ClientRecord[];
   closeExpiredOne(clientId: string, boundMs: number, rows: readonly HostRowInput[]): boolean;
@@ -984,7 +999,7 @@ export type SessionFactsStore = {
   announceStart(sessionId: string): boolean;
   warnUnreachable(sessionId: string, server: string): boolean;
   holdStartOutcome(sessionId: string, clientId: string, outcome: HeldStartOutcome): void;
-  takeStartOutcomes(claim: Claim): Promise<{ kind: 'taken'; outcomes: TakenStartOutcome[] } | LeaseLost>;
+  takeStartOutcomes(claim: Claim, options?: { readonly applyHalt?: boolean }): Promise<{ kind: 'taken'; outcomes: TakenStartOutcome[] } | LeaseLost>;
   startPending(sessionId: string): boolean;
   addPendingContext(sessionId: string, context: PendingContext): void;
   takePendingContext(claim: Claim): Promise<{ kind: 'taken'; items: PendingContext[] } | LeaseLost>;

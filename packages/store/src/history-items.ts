@@ -28,6 +28,7 @@ export type ItemFacts = {
   fence: string;
   providerCallIdOf(callId: string): string;
   heldToolNameOf(callId: string): string;
+  agentRowsText(): string;
 };
 
 type EventOf<Type extends RunEventPayload['type']> = Extract<RunEventPayload, { type: Type }>;
@@ -43,6 +44,15 @@ const lateResultOf = (callId: string, outcome: LateOutcome, output: string, fact
   item: { type: 'message', role: 'user', content: lateResultText(facts.heldToolNameOf(callId), callId, outcome, output, facts.fence) },
 });
 
+const withAgentRows = (output: InputItem[], rows: string): ProducedItem[] => {
+  if (rows === '') return output.map((item) => ({ item }));
+  const rowsPart: ContentPart = { type: 'output_text', text: rows, annotations: [] };
+  const [first, ...rest] = output;
+  if (first === undefined) return [{ item: { type: 'message', role: 'assistant', status: 'completed', content: [rowsPart] } }];
+  if (first.type !== 'message' || first.role !== 'assistant' || !Array.isArray(first.content)) return [{ item: { type: 'message', role: 'assistant', status: 'completed', content: [rowsPart] } }, ...output.map((item) => ({ item }))];
+  return [{ item: { ...first, content: [rowsPart, ...first.content] } }, ...rest.map((item) => ({ item }))];
+};
+
 const ITEM_PRODUCERS = {
   'user.message': (event, facts) => [
     {
@@ -53,7 +63,7 @@ const ITEM_PRODUCERS = {
       },
     },
   ],
-  'model.responded': (event) => (event.response.output as InputItem[]).map((item) => ({ item })),
+  'model.responded': (event, facts) => withAgentRows(event.response.output as InputItem[], facts.agentRowsText()),
   'tool.completed': (event, facts) => [
     { ...(event.held === undefined ? outputOf(event.callId, event.output, facts) : lateResultOf(event.callId, 'executed', event.output, facts)), ...(event.handle === undefined ? {} : { handle: event.handle }) },
   ],
@@ -73,6 +83,6 @@ const produced = <Type extends ItemEventType>(type: Type, event: EventOf<Type>, 
 
 export const itemsOfEvent = (event: OwnRunEventPayload, facts: ItemFacts): ProducedItem[] => (isItemEvent(event) ? produced(event.type, event, facts) : []);
 
-const UNREAD_FACTS: ItemFacts = { fence: '', providerCallIdOf: (callId) => callId, heldToolNameOf: (callId) => callId };
+const UNREAD_FACTS: ItemFacts = { fence: '', providerCallIdOf: (callId) => callId, heldToolNameOf: (callId) => callId, agentRowsText: () => '' };
 
 export const itemCountOf = (event: OwnRunEventPayload): number => itemsOfEvent(event, UNREAD_FACTS).length;

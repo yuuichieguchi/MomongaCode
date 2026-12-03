@@ -2,7 +2,7 @@ import { DEFAULT_FORGET_AFTER_DAYS, DEFAULT_VERIFICATION_MANIFESTS, defaultConte
 import type { PermissionRule, ResolvedContextSettings, ResolvedMemorySettings, ResolvedToolsSettings, ResolvedVerificationSettings } from '@momonga/config';
 import { DEFAULT_SANDBOX_NETWORK } from '@momonga/foundation';
 import type { HooksSettings } from '@momonga/protocol';
-import type { SettingsPort } from '@momonga/runtime';
+import type { AgentTarget, SettingsPort } from '@momonga/runtime';
 import type { Session } from '@momonga/store';
 
 const CHECK_COMMANDS = ['npm test'];
@@ -33,6 +33,7 @@ export type FakeSettings = SettingsPort & {
   toolsValue: ResolvedToolsSettings;
   classifierModel: string | undefined;
   reasoningNoticesValue: ReadonlyMap<string, string>;
+  agentTargets: Map<string, AgentTarget>;
   reasoningNoticesHook: ((read: number) => Promise<void>) | undefined;
   reasoningNoticeReads: number;
 };
@@ -54,6 +55,7 @@ export const createFakeSettings = (layout: { home: string; project: string }): F
     toolsValue: defaultToolsSettings(),
     classifierModel: undefined,
     reasoningNoticesValue: new Map(),
+    agentTargets: new Map(),
     reasoningNoticesHook: undefined,
     reasoningNoticeReads: 0,
     hooks: async () => settings.hooksValue,
@@ -63,6 +65,7 @@ export const createFakeSettings = (layout: { home: string; project: string }): F
     tools: async () => settings.toolsValue,
     sandboxNetwork: async (session) => session.sandboxNetwork ?? DEFAULT_SANDBOX_NETWORK,
     autoModeClassifier: () => settings.classifierModel,
+    agentTarget: async (model) => settings.agentTargets.get(model),
     modelReasoningNotices: async () => {
       settings.reasoningNoticeReads += 1;
       await settings.reasoningNoticesHook?.(settings.reasoningNoticeReads);

@@ -9,7 +9,9 @@ import { streamAdmittedKeyless, withAdmission } from '../worker/admitted-request
 import type { BudgetAccount } from '../worker/admitted-request.ts';
 import { openSessionsModelUse } from '../model-warnings.ts';
 import type { ModelNotices } from '../model-warnings.ts';
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import { readCompactPin } from '../worker/compact-pin.ts';
+import { pinnedConversationOf } from '../worker/pins.ts';
 import { EXACT_MODEL } from '../worker/exact-model.ts';
 import { readRunLimits } from '../worker/limits.ts';
 import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model-stream.ts';
@@ -83,11 +85,6 @@ export const registerSuggestionRoutes = (route: RouteRegistrar, deps: Suggestion
   };
 
   const suggest = async (session: Session, run: Run, signal: AbortSignal): Promise<string | null> => {
-    const requested = store.readLatestRunEventBefore(run.id, 'model.requested', run.lastSeq + 1);
-    const responded = store.readLatestRunEventBefore(run.id, 'model.responded', run.lastSeq + 1);
-    if (requested === undefined || responded === undefined) return null;
-    const recorded = recordedBodyOf(requested);
-    const member = await answeringMemberOf(recorded.model, responded.target, signal);
     const skip = suggestionSkipOf({
       runStatus: run.status,
       compaction: readCompactPin(run.pins) !== undefined,
@@ -95,12 +92,19 @@ export const registerSuggestionRoutes = (route: RouteRegistrar, deps: Suggestion
       queued: store.inbox.list(session.id).length,
       activeRun: store.userShell.runActive(session.id),
       rootSession: store.rootSessionId(session.id) === session.id,
+      conversation: pinnedConversationOf(store, run.id),
     });
     if (skip !== undefined) return null;
+    const requested = store.readLatestRunEventBefore(run.id, 'model.requested', run.lastSeq + 1);
+    const responded = store.readLatestRunEventBefore(run.id, 'model.responded', run.lastSeq + 1);
+    if (requested === undefined || responded === undefined) return null;
+    const recorded = recordedBodyOf(requested);
+    const member = await answeringMemberOf(recorded.model, responded.target, signal);
     const transcript = suggestionTranscriptOf(spokenTurnsOf(spokenEventsOf(session, run)));
     if (transcript === undefined) return null;
     const model = recorded.model;
-    const outputCap = suggestionOutputTokensOf(member.capabilities);
+    const memberCapabilities = ownCapabilitiesOf(member.capabilities, model);
+    const outputCap = suggestionOutputTokensOf(memberCapabilities);
     const counted = await gateway.countTokens({ model, input: suggestionInputOf(transcript), instructions: SUGGESTION_INSTRUCTION, momonga: { ...EXACT_MODEL } }, { signal });
     const limits = readRunLimits(run.limits, deps.defaults.limits);
     const account: BudgetAccount = {
@@ -122,7 +126,7 @@ export const registerSuggestionRoutes = (route: RouteRegistrar, deps: Suggestion
         });
         const callSignal = AbortSignal.any([signal, runStarted.signal]);
         const startedAt = deps.timers.monotonicMs();
-        const body = suggestionBodyOf({ model, runId: run.id, transcript, capabilities: member.capabilities, sampling: member.sampling, admitted });
+        const body = suggestionBodyOf({ model, runId: run.id, transcript, capabilities: memberCapabilities, sampling: member.sampling, admitted });
         const events = streamAdmittedKeyless(
           gateway,
           proof,

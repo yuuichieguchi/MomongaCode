@@ -154,7 +154,7 @@ describe('the verification state', () => {
 
 describe('snapshots and the new state fields', () => {
   it('bumps the snapshot state version', () => {
-    expect(SNAPSHOT_STATE_VERSION).toBe(27);
+    expect(SNAPSHOT_STATE_VERSION).toBe(28);
   });
 
   it('discards an old snapshot without the new fields, so the run refolds from the journal', () => {

@@ -1,7 +1,7 @@
 import { JsonDepthError, defineProductSchema, parseOutsideJson } from '@momonga/foundation';
 import type { ProductValidator, SandboxNetworkSetting, UntrustedError } from '@momonga/foundation';
 import { PATTERN_RULES, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
-import type { CarriedScreen, ImageAttachment, SessionScreen, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, ReasoningEffort, SessionInboundPolicy } from '@momonga/protocol';
+import type { CarriedScreen, ImageAttachment, SessionScreen, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, SessionInboundPolicy } from '@momonga/protocol';
 import { bodyTooLarge, invalidRequest, unsupportedMediaType } from './errors.ts';
 
 export type CreateSessionBody = {
@@ -13,12 +13,13 @@ export type CreateSessionBody = {
   sandboxNetwork?: SandboxNetworkSetting;
   mcpServers?: Record<string, Record<string, unknown>>;
   terminalUi?: boolean;
-  effort?: ReasoningEffort;
+  effort?: string;
+  agentMode?: string;
   outputStyle?: OutputStyle;
   screen?: CarriedScreen;
 };
 
-export type PatchSessionBody = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
+export type PatchSessionBody = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: string | null; agentMode?: string; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type CreateRunBody = {
   input: string;

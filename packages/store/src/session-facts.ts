@@ -96,10 +96,10 @@ export const createSessionFacts = (deps: SessionFactsDeps): SessionFactsStore =>
         }),
       );
     },
-    takeStartOutcomes: (claim) =>
+    takeStartOutcomes: (claim, options) =>
       deps.withHalt(
         claim,
-        (run) => haltOf(heldOf(run.sessionId)),
+        (run) => (options?.applyHalt === false ? undefined : haltOf(heldOf(run.sessionId))),
         (taking, halt) => {
           if (taking.kind === 'lease_lost') return taking;
           if (taking.kind === 'not_taking') return { kind: 'taken', outcomes: [] };
@@ -107,7 +107,7 @@ export const createSessionFacts = (deps: SessionFactsDeps): SessionFactsStore =>
           if (entries.length === 0) return { kind: 'taken', outcomes: [] };
           for (const entry of entries) sql.deleteHeld.run({ id: entry.id });
           const outcomes = entries.map((entry) => entry.outcome);
-          const halting = haltOf(outcomes);
+          const halting = options?.applyHalt === false ? undefined : haltOf(outcomes);
           if (halting === undefined) deps.appendToClaim(taking.run, recordsOf(outcomes));
           else halt(halting);
           return { kind: 'taken', outcomes };

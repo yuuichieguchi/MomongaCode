@@ -165,7 +165,7 @@ describe('stop values: the derived bounds of the runtime and of the supervisor (
     expect(await prove(arith, supervisorCloseOf(arith, withDefaults).eq(constant(arith, 140_525)))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 
-  it('MS6 proves the teardown order: the derived budget leaves the agent checks their share first, mcp-pools at least its share after cancel-upstream, the agents-markers sweep at least its share after mcp-pools, and the other steps at least 9 000 ms after both, for every MCP grace in range', async () => {
+  it('MS6 proves the teardown order: the derived budget leaves the agent programs their share first, mcp-pools at least its share after cancel-upstream, the agents-markers sweep at least its share after mcp-pools, and the other steps at least 9 000 ms after both, for every MCP grace in range', async () => {
     const arith = proofArith(z3.engine().api, 'MS6');
     const v = valuesOf(arith, 'v');
     const budget = teardownOf(arith, v.mcpGrace);
