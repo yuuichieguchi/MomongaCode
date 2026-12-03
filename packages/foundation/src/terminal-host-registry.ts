@@ -3,6 +3,7 @@ import { terminalHostPathsOf, terminalHostVersionOfLockName } from './momonga-pa
 import type { MomongaPaths } from './momonga-paths.ts';
 import { nodeFileSystem } from './node-file-system.ts';
 import type { KernelLockMechanism } from './platform/kernel-lock.ts';
+import { lockPathNameOf } from './platform/lock-form.ts';
 import { inspectProcessLock } from './process-lock.ts';
 import { orderVersions } from './version-order.ts';
 
@@ -30,7 +31,8 @@ const runNamesOf = async (run: string, readdir: (directory: string) => Promise<s
 
 export const listHeldTerminalHosts = async (paths: Pick<MomongaPaths, 'run'>, options: TerminalHostListing): Promise<HeldTerminalHost[]> => {
   const readdir = options.readdir ?? ((directory: string) => nodeFileSystem.readdir(directory));
-  const versions = (await runNamesOf(paths.run, readdir)).map(terminalHostVersionOfLockName).filter((version): version is string => version !== undefined);
+  const lockPathNames = new Set((await runNamesOf(paths.run, readdir)).map((name) => lockPathNameOf(options.lock, name)));
+  const versions = [...lockPathNames].map(terminalHostVersionOfLockName).filter((version): version is string => version !== undefined);
   const held: HeldTerminalHost[] = [];
   for (const version of versions.sort(newestFirst)) {
     const endpoint = terminalHostPathsOf(paths, version);

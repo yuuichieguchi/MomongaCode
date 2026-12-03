@@ -1,10 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { acquireProcessLock, listHeldTerminalHosts, terminalHostPathsOf } from '@momonga/foundation';
+import { describe, expect, it, vi } from 'vitest';
+import { acquireProcessLock, kernelLockNamed, listHeldTerminalHosts, terminalHostPathsOf } from '@momonga/foundation';
 import { terminalHostVersionOfLockName } from '../src/momonga-paths.ts';
 import type { KernelLockMechanism } from '@momonga/foundation';
-import { testKernelLock, withTempDir } from '@momonga/testkit';
+import { REAL_PROCESS_TEST_TIMEOUT_MS, startLockHolder, testKernelLock, withTempDir } from '@momonga/testkit';
+import type { CleanupContext } from '@momonga/testkit';
+import { exitOf } from './support/lock-processes.ts';
+
+vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
 const holding = async (run: string, version: string): Promise<void> => {
   const held = await acquireProcessLock(terminalHostPathsOf({ run }, version).lockPath, undefined, { mechanism: testKernelLock() });
@@ -12,6 +16,11 @@ const holding = async (run: string, version: string): Promise<void> => {
 };
 
 const registered: Array<() => void> = [];
+
+const FILE_LOCK = testKernelLock().name === 'file-lock';
+
+const heldBy = async (context: CleanupContext, run: string, version: string, name: KernelLockMechanism['name']) =>
+  startLockHolder(context, terminalHostPathsOf({ run }, version).lockPath, name);
 
 describe('terminalHostVersionOfLockName', () => {
   it.for([
@@ -66,5 +75,53 @@ describe('listHeldTerminalHosts', () => {
     expect(listed.map((host) => host.version)).toEqual(['2.0.0', '1.10.0', '1.0.0']);
     expect(listed[0]?.holder).toEqual({ kind: 'unreadable' });
     expect(listed[1]?.holder).toEqual({ kind: 'pid', pid: 42 });
+  });
+
+  describe.for([
+    ['sqlite-lock', false],
+    ['file-lock', !FILE_LOCK],
+  ] as const)('with a real lock held through %s', ([name, unsupported]) => {
+    it.skipIf(unsupported)('one held host is listed once with its version, lock path and holder, and nothing after release', async (context) => {
+      const run = withTempDir(context);
+      const lock = kernelLockNamed(name);
+      const holder = await heldBy(context, run, '1.2.3', name);
+      expect(await listHeldTerminalHosts({ run }, { lock })).toEqual([{ version: '1.2.3', ...terminalHostPathsOf({ run }, '1.2.3'), holder: { kind: 'pid', pid: holder.pid } }]);
+      holder.kill('SIGKILL');
+      expect(await exitOf(holder)).toEqual({ code: null, signal: 'SIGKILL' });
+      expect(fs.readdirSync(run).length).toBeGreaterThan(0);
+      expect(await listHeldTerminalHosts({ run }, { lock })).toEqual([]);
+    });
+
+    it.skipIf(unsupported)('two held versions give two entries, newest first', async (context) => {
+      const run = withTempDir(context);
+      const lock = kernelLockNamed(name);
+      const older = await heldBy(context, run, '1.9.0', name);
+      const newer = await heldBy(context, run, '1.10.0', name);
+      expect(await listHeldTerminalHosts({ run }, { lock })).toEqual([
+        { version: '1.10.0', ...terminalHostPathsOf({ run }, '1.10.0'), holder: { kind: 'pid', pid: newer.pid } },
+        { version: '1.9.0', ...terminalHostPathsOf({ run }, '1.9.0'), holder: { kind: 'pid', pid: older.pid } },
+      ]);
+    });
+  });
+
+  it.for([
+    ['sqlite-lock', ['terminal-host-v1.0.0.lock.sqlite', 'terminal-host-v1.0.0.lock.sqlite-journal', 'terminal-host-v1.0.0.lock.sqlite-holder', 'terminal-host-v1.0.0.sock'], ['1.0.0']],
+    ['sqlite-lock', ['terminal-host-v1.0.0.lock.sqlite-holder', 'terminal-host-v2.0.0.lock.sqlite-journal', 'terminal-host-v1.0.0.sock.lock.sqlite'], ['2.0.0', '1.0.0']],
+    ['sqlite-lock', ['terminal-host-v1.0.0.lock', 'terminal-host-v.lock.sqlite', 'terminal-host-v1.0.0.lock.sqlite.tmp'], ['1.0.0']],
+    ['file-lock', ['terminal-host-v1.0.0.lock.sqlite', 'terminal-host-v1.0.0.lock.sqlite-holder', 'terminal-host-v2.0.0.lock'], ['2.0.0']],
+  ] as const)('under %s the names %j are inspected as the versions %j, each once', async ([name, names, versions]) => {
+    const inspected: string[] = [];
+    const lock: KernelLockMechanism = {
+      ...kernelLockNamed(name),
+      isHeld: async (lockPath) => {
+        inspected.push(lockPath);
+        return true;
+      },
+      readHolder: async () => '42',
+    };
+    const listed = await listHeldTerminalHosts({ run: '/r' }, { lock, readdir: async () => [...names] });
+    expect(listed.map((host) => host.version)).toEqual(versions);
+    expect(listed.map((host) => host.lockPath)).toEqual(versions.map((version) => terminalHostPathsOf({ run: '/r' }, version).lockPath));
+    expect(inspected).toEqual(listed.map((host) => host.lockPath));
   });
 });
