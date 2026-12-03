@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { SANDBOX_NETWORK_SETTINGS } from '@momonga/foundation';
 import type { SandboxNetworkSetting } from '@momonga/foundation';
-import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES, SESSION_INBOUND_POLICIES, PEER_MESSAGE_DECISIONS } from '@momonga/protocol';
+import { OUTPUT_STYLES, REASONING_EFFORTS, APPROVAL_BASES, SIDE_EFFECTS, VERIFICATION_OUTCOMES, FILE_ACCESSES, LOOP_GROUPS_KEPT, MEMORY_ORIGINS, MEMORY_STATUSES, PERMISSION_MODES, RUN_STATUSES, STOP_REASONS, STORED_MODEL_KEYS, EVENT_PAYLOAD_RENAMES, withCurrentNames, decodeStoredModel, planAccountRefOf, INBOX_DELIVERIES, INBOX_STATES, SESSION_INBOUND_POLICIES, PEER_MESSAGE_DECISIONS, AGENT_CALL_STAGES, AGENT_STATE_FACTS, agentStateFactOf } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, OpaqueEvent, RunEvent, RunEventPayload, RunState, SessionEvent, SessionEventPayload, InboxChangeRow, UserShellRecord, SessionInboundPolicy } from '@momonga/protocol';
 import { InheritanceError } from './inherit.ts';
 import { storedHookExecutionOf, storedNoticeOf } from './hook-records.ts';
@@ -190,6 +190,10 @@ const EVENT_TYPES: Record<RunEventPayload['type'], true> = {
   'tool.started': true,
   'tool.updated': true,
   'tool.completed': true,
+  'agent.tool.call': true,
+  'agent.tool.started': true,
+  'agent.tool.updated': true,
+  'agent.tool.completed': true,
   'tool.reconciled': true,
   'tool.waiting': true,
   'job.finished': true,
@@ -234,6 +238,8 @@ const SESSION_EVENT_TYPES: Record<SessionEventPayload['type'], true> = {
   'session.updated': true,
   'hook.completed': true,
   'warnings.state': true,
+  'agent.state': true,
+  'agent.session': true,
   notice: true,
 };
 
@@ -376,6 +382,21 @@ const decodeSessionEvent = (row: Row, identity: string, type: string, payload: R
       throw corrupt('events', identity, 'payload_json messages of warnings.state must be an array of strings');
     }
     return { type: 'warnings.state', messages, ...envelope };
+  }
+  if (type === 'agent.state') {
+    const { fact: named } = payload;
+    if (typeof named !== 'string') throw corrupt('events', identity, 'payload_json of agent.state must name its fact');
+    if (storedOneOf(context, 'events', identity, 'payload_json', AGENT_STATE_FACTS, named) === UNKNOWN_VALUE) return opaqueEventOf(row, identity, type, payload);
+    const fact = agentStateFactOf(payload);
+    if (fact === undefined) throw corrupt('events', identity, `payload_json of agent.state must hold the value of its fact ${named}`);
+    return { type: 'agent.state', ...fact, ...envelope };
+  }
+  if (type === 'agent.session') {
+    const { profile, agentSessionId, throughRunId } = payload;
+    if (typeof profile !== 'string' || typeof agentSessionId !== 'string' || typeof throughRunId !== 'string') {
+      throw corrupt('events', identity, 'payload_json of agent.session must hold a string in each of its three fields');
+    }
+    return { type: 'agent.session', profile, agentSessionId, throughRunId, ...envelope };
   }
   if (type === 'peer.message.held') {
     const { messageId, fromSessionId, fromName, fromCwd, preview, reason } = payload;
@@ -679,7 +700,7 @@ const isWorkingFacts = (value: unknown): boolean =>
   isArrayOf(value['itemEvents'], (entry) => isRecord(entry) && Number.isInteger(entry['itemSeq']) && Number.isInteger(entry['eventSeq'])) &&
   (value['replacedThroughEventSeq'] === undefined || Number.isInteger(value['replacedThroughEventSeq']));
 
-export const SNAPSHOT_STATE_VERSION = 26;
+export const SNAPSHOT_STATE_VERSION = 27;
 
 export const encodeRunState = (state: RunState): Record<string, unknown> => ({ ...state, stateVersion: SNAPSHOT_STATE_VERSION });
 
@@ -713,6 +734,8 @@ export const decodeRunState = (identity: string, value: unknown): RunState | und
     Array.isArray(evicted) &&
     evicted.every((callId) => typeof callId === 'string') &&
     Array.isArray(state['notes']) &&
+    isRecord(state['agentCalls']) &&
+    Object.values(state['agentCalls']).every((stage) => AGENT_CALL_STAGES.some((known) => known === stage)) &&
     isRecord(state['pendingCalls']) &&
     Object.values(state['pendingCalls']).every(isPendingCall) &&
     isRecord(state['toolCallCounts']) &&

@@ -35,6 +35,8 @@ const SESSION_SAMPLES: { [Type in SessionEventPayload['type']]: Extract<SessionE
   'session.updated': { type: 'session.updated', name: 'renamed' },
   'hook.completed': HOOK_COMPLETED,
   'warnings.state': { type: 'warnings.state', messages: ['a file fact'] },
+  'agent.state': { type: 'agent.state', fact: 'usage', used: 2048, size: 1_048_576 },
+  'agent.session': { type: 'agent.session', profile: 'antigravity', agentSessionId: 'agy-session', throughRunId: 'run-1' },
   notice: NOTICE,
 };
 

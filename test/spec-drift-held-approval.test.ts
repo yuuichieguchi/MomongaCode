@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EVENT_TYPES, HELD_OUTCOMES, completionMutates, heldEndOf, reconciliationMutates } from '@momonga/protocol';
-import type { RunEventPayload } from '@momonga/protocol';
+import type { OwnRunEventPayload } from '@momonga/protocol';
 import { ITEM_EVENT_TYPES, itemCountOf } from '@momonga/store';
 import { cfgNames } from './formal/cfg-names.ts';
 import { readManifest } from './formal/manifest.ts';
@@ -27,21 +27,21 @@ const modelEventKinds = (): string[] => [...new Set([...held.matchAll(/Ev\("([a-
 
 const link = { approvalId: 'approval-1' };
 
-const sampleOf = (kind: string, outcome: string, linked: boolean): RunEventPayload => {
+const sampleOf = (kind: string, outcome: string, linked: boolean): OwnRunEventPayload => {
   const heldLink = linked ? { held: link } : {};
   switch (kind) {
     case 'user.message':
       return { type: 'user.message', text: 'go' };
     case 'model.responded':
-      return { type: 'model.responded', step: 1, attempt: 1, response: { output: [{ type: 'function_call', call_id: 'p1', name: 'Write', arguments: '{}' }] } } as RunEventPayload;
+      return { type: 'model.responded', step: 1, attempt: 1, response: { output: [{ type: 'function_call', call_id: 'p1', name: 'Write', arguments: '{}' }] } } as OwnRunEventPayload;
     case 'tool.held':
       return { type: 'tool.held', callId: 'c1', approvalId: link.approvalId, reason: 'mandate', footprint: { reads: [], writes: [] } };
     case 'tool.started':
       return { type: 'tool.started', callId: 'c1', idemKey: 'k1' };
     case 'tool.completed':
-      return { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'ok', ...heldLink } as RunEventPayload;
+      return { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'ok', ...heldLink } as OwnRunEventPayload;
     case 'tool.reconciled':
-      return { type: 'tool.reconciled', callId: 'c1', outcome: outcome as 'unknown', output: 'ok', ...heldLink } as RunEventPayload;
+      return { type: 'tool.reconciled', callId: 'c1', outcome: outcome as 'unknown', output: 'ok', ...heldLink } as OwnRunEventPayload;
     case 'tool.held.resolved':
       return { type: 'tool.held.resolved', callId: 'c1', approvalId: link.approvalId, outcome: outcome as 'rejected', status: 'failed', output: 'no' };
     default:

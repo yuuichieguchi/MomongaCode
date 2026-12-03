@@ -38,7 +38,13 @@ const codeTable = (table: Record<string, readonly string[]>): Record<string, str
 const UNMODELLED_EVENT_TYPES = [
   'user_shell',
   'agent.message.delta',
+  'agent.session',
+  'agent.state',
   'agent.thought.delta',
+  'agent.tool.call',
+  'agent.tool.completed',
+  'agent.tool.started',
+  'agent.tool.updated',
   'approval.rule.persisted',
   'attempt.failed',
   'attempt.lost',

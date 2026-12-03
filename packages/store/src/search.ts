@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate as eventLoopTurn } from 'node:timers/promises';
 import { readTx, safeSlice } from '@momonga/foundation';
 import type { Redactor } from '@momonga/foundation';
-import { TERMINAL_STATUSES } from '@momonga/protocol';
+import { TERMINAL_STATUSES, toolRowOf } from '@momonga/protocol';
 import type { MemoryOrigin, RunEvent } from '@momonga/protocol';
 import { decodeRunEvents } from './codec.ts';
 import { createDerivedSnapshot } from './derived-repair.ts';
@@ -13,7 +13,7 @@ import type { Row, Stored } from './rows.ts';
 import { HISTORY_CANDIDATE_LIMIT, HISTORY_READ_PAGE_CHARS, HISTORY_SCAN_LIMIT, HISTORY_SEARCH_ANCHOR_LIMIT, HISTORY_SNIPPET_MAX_CHARS, HISTORY_STEP_HITS_PER_ANCHOR } from './search-constants.ts';
 import { asciiLower, instrFilters, partitionTerms, quoted, termsOf } from './search-terms.ts';
 import type { AppendRecordReaders } from './append-records.ts';
-import { locationPathsOf, runDocumentOf, stepDocumentOf } from './search-documents.ts';
+import { runDocumentOf, stepDocumentOf } from './search-documents.ts';
 import type { SearchDocument } from './search-documents.ts';
 import type { HistoryAnchor, HistoryQueryRequest, HistoryQueryResult, HistoryReadRequest, HistoryReadResult, HistoryScope, HistorySession, HistoryStepHit, HistoryVisibility, SearchStore } from './types.ts';
 
@@ -344,9 +344,7 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
     const callIds = new Set(events.flatMap((event) => ('callId' in event && typeof event.callId === 'string' ? [event.callId] : [])));
     const found: Record<string, string[]> = {};
     for (const callId of callIds) {
-      const call = derived.read((view) => view.toolCallOf(runId, callId));
-      if (call === undefined) continue;
-      const paths = locationPathsOf(call);
+      const paths = derived.read((view) => view.toolRowsOf(runId, callId)).flatMap((row) => toolRowOf(row)?.paths ?? []);
       if (paths.length > 0) found[redactor.whole(callId)] = paths;
     }
     return found;

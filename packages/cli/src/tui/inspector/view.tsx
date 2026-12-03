@@ -760,7 +760,7 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
               const absIdx = win.start + idx;
               const isRowSelected = ui.focus === 'list' && absIdx === selected;
               const prefix = isRowSelected ? '>' : ' ';
-              const line = `${prefix} ${badgeForToolStatus(call.status)} ${call.name.padEnd(14)} ${formatDuration(call.durationMs).padStart(7)} ${call.argsSummary}`;
+              const line = `${prefix} ${badgeForToolStatus(call.status)} ${(call.name ?? '').padEnd(14)} ${formatDuration(call.durationMs).padStart(7)} ${call.argsSummary}`;
               return (
                 <Text key={call.callId} {...(isRowSelected ? styleOf(['choice.selected']) : {})} wrap="truncate">
                   {safe(line, innerWidth)}

@@ -5,6 +5,7 @@ import type { InterruptedWorkItem, RetentionStatusView } from './supervisor-api.
 import { anything, boolean, boundedInteger, closed, constant, enumOf, integer, nonNegativeInteger, nullable, root, storedEnumOf, string } from './schema-helpers.ts';
 import type { JsonSchema } from './schema-helpers.ts';
 import { UNKNOWN_VALUE } from './stored-value.ts';
+import { AGENT_STATE_FACTS } from './agent-events.ts';
 import { APPROVAL_RESOLVERS } from './vocabulary.ts';
 import { REASONING_EFFORTS } from './capabilities.ts';
 import { OUTPUT_STYLES } from './output-style.ts';
@@ -41,7 +42,7 @@ import { APPROVAL_BASES, PERMISSION_DENIAL_SOURCES } from './permission-denial.t
 import { BUDGET_CAUSES, BUDGET_DIMENSIONS, HELD_OUTCOMES, MAX_COST_USD } from './budget.ts';
 import { RECOVERY_CAUSES, RECOVERY_OUTCOMES, REPORT_PAGE_ROWS } from './reliability.ts';
 import { FILE_ACCESSES } from './working-facts.ts';
-import { APPROVAL_STATUSES, OPERATION_EFFECT_OUTCOMES, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_MAX_PENDING, INBOX_STATES, JOB_STATUSES, isInheritedReference, MODEL_REJECTION_REASONS, PERMISSION_MODES, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
+import { APPROVAL_STATUSES, OPERATION_EFFECT_OUTCOMES, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_MAX_PENDING, INBOX_STATES, JOB_STATUSES, isInheritedReference, MODEL_REJECTION_REASONS, PERMISSION_MODES, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TOOL_KINDS, AGENT_TOOL_END_STATUSES, AGENT_TOOL_OPEN_STATUSES, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
 import type { ImageMediaType, InboxDelivery, InboxRowView, MessageAttachment, UserShellRecord, RunEvent, RunEventEnvelope, RunEventPayload, SessionEvent, SessionEventPayload } from './run-types.ts';
 import type { ReflectionJobView } from './memory.ts';
 import { UNPRICED_CODES } from './token-anatomy.ts';
@@ -308,7 +309,7 @@ const runReport = closed(
       type: 'array',
       items: closed({ callId: string, operation: string, target: string, effect: enumOf(OPERATION_EFFECT_OUTCOMES) }, ['callId', 'operation', 'target', 'effect']),
     },
-    failedCalls: { type: 'array', items: closed({ callId: string, tool: string, seq: nonNegativeInteger }, ['callId', 'tool', 'seq']) },
+    failedCalls: { type: 'array', items: closed({ callId: string, tool: string, seq: nonNegativeInteger }, ['callId', 'seq']) },
     anomalies: {
       type: 'array',
       items: closed({ seq: nonNegativeInteger, type: string, callId: string, cause: enumOf(REPORT_ANOMALY_CAUSES) }, ['seq', 'type', 'callId', 'cause']),
@@ -330,6 +331,8 @@ const runLimits = closed(
 );
 
 const location = closed({ path: string, line: nonNegativeInteger }, ['path']);
+
+const agentToolShown = { title: string, locations: { type: 'array', items: location }, content: { type: 'array' } };
 
 const SKILL_SCOPES = ['project', 'user'] as const;
 const AGENT_FILE_SCOPES = ['project', 'user'] as const;
@@ -730,6 +733,13 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   'mcp.authorization.required': { properties: { callId: string, server: string }, required: ['server'] },
   'tool.started': { properties: { callId: string, idemKey: string, basis: enumOf(APPROVAL_BASES) }, required: ['callId', 'idemKey'] },
   'tool.updated': { properties: { callId: string, content: { type: 'array' } }, required: ['callId', 'content'] },
+  'agent.tool.call': {
+    properties: { callId: string, kind: enumOf(TOOL_KINDS), status: enumOf([...AGENT_TOOL_OPEN_STATUSES, ...AGENT_TOOL_END_STATUSES]), rawInput: anything, ...agentToolShown },
+    required: ['callId', 'title'],
+  },
+  'agent.tool.started': { properties: { callId: string, ...agentToolShown }, required: ['callId'] },
+  'agent.tool.updated': { properties: { callId: string, status: enumOf(AGENT_TOOL_OPEN_STATUSES), ...agentToolShown }, required: ['callId'] },
+  'agent.tool.completed': { properties: { callId: string, status: enumOf(AGENT_TOOL_END_STATUSES), output: string, ...agentToolShown }, required: ['callId', 'status', 'output'] },
   'tool.completed': {
     properties: {
       callId: string,
@@ -848,6 +858,18 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
   user_shell: { properties: { command: string, exitCode: nullable(integer), output: string, include: boolean }, required: ['command', 'exitCode', 'output', 'include'] },
   'memory.judged': { properties: { memoryId: string }, required: ['memoryId'] },
   'warnings.state': { properties: { messages: { type: 'array', items: string } }, required: ['messages'] },
+  'agent.state': {
+    properties: {
+      fact: enumOf(AGENT_STATE_FACTS),
+      commands: { type: 'array', items: closed({ name: string, description: string, input: closed({ hint: string }, ['hint']) }, ['name', 'description']) },
+      mode: string,
+      configOptions: { type: 'array', items: { type: 'object' } },
+      used: nonNegativeInteger,
+      size: nonNegativeInteger,
+    },
+    required: ['fact'],
+  },
+  'agent.session': { properties: { profile: string, agentSessionId: string, throughRunId: string }, required: ['profile', 'agentSessionId', 'throughRunId'] },
   'peer.message.held': {
     properties: { messageId: string, fromSessionId: string, fromName: nullable(string), fromCwd: string, preview: string, reason: string },
     required: ['messageId', 'fromSessionId', 'fromName', 'fromCwd', 'preview', 'reason'],
@@ -987,6 +1009,8 @@ const SESSION_EVENT_FORMS: { [Type in SessionEventPayload['type']]: SessionEvent
   'session.updated': 'session',
   'hook.completed': 'run-or-session',
   'warnings.state': 'session',
+  'agent.state': 'session',
+  'agent.session': 'session',
   notice: 'run-or-session',
 };
 

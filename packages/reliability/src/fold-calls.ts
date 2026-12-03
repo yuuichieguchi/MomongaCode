@@ -1,4 +1,5 @@
-import type { RunCallView, RunEvent, RunFactsRecord } from '@momonga/protocol';
+import { isToolRowEvent, toolRowViewOf } from '@momonga/protocol';
+import type { RunCallView, RunEvent, RunFactsRecord, ToolRowView } from '@momonga/protocol';
 import { foldFacts } from './fold-facts.ts';
 import type { RunInfo } from './types.ts';
 
@@ -13,20 +14,24 @@ export const createCallsFold = (runId: string): CallsFold => {
     calls.set(callId, created);
     return created;
   };
-  const add = (event: RunEvent): void => {
-    switch (event.type) {
-      case 'tool.call':
-        callOf(event.callId).sideEffect = event.sideEffect ?? null;
+  const addRow = (row: ToolRowView): void => {
+    switch (row.stage) {
+      case 'call':
+        callOf(row.callId).sideEffect = row.sideEffect ?? null;
         break;
-      case 'tool.permission.requested':
-        callOf(event.callId).asked = true;
-        break;
-      case 'tool.started':
-        callOf(event.callId).basis = event.basis ?? null;
+      case 'started':
+        callOf(row.callId).basis = row.basis ?? null;
         break;
       default:
         break;
     }
+  };
+  const add = (event: RunEvent): void => {
+    if (isToolRowEvent(event)) {
+      addRow(toolRowViewOf(event));
+      return;
+    }
+    if (event.type === 'tool.permission.requested') callOf(event.callId).asked = true;
   };
   return { add, finish: () => [...calls.values()] };
 };

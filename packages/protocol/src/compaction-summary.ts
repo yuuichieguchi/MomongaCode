@@ -13,6 +13,8 @@ export const decodeCompactionSummary = (encryptedContent: string): string | unde
   return summary;
 };
 
+export const CONTEXT_COMPACTED_TEXT = 'context compacted';
+
 export type SummaryOrigin = 'model' | 'code';
 
 const SUMMARY_TAG = 'conversation_summary';

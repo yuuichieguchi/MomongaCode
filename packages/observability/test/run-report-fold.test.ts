@@ -56,3 +56,75 @@ describe('the run report as a fold that a reader feeds one event at a time', () 
     expect(buildRunReport(events).durationMs).toBe((events.at(-1)?.createdAt ?? 0) - (events[0]?.createdAt ?? 0));
   });
 });
+
+const runWithCall = (rows: readonly RunEventPayload[]): RunEvent[] =>
+  materializeEvents(
+    [
+      { type: 'run.status', from: 'QUEUED', to: 'RUNNING' },
+      asPayload({ type: 'run.started', attempt: 1, now: 1, pins: { model: 'fm' } }),
+      ...rows,
+      asPayload({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+    ],
+    { runId: 'run-1', sessionId: 'sess-1' },
+  );
+
+const OWN_CALL: RunEventPayload[] = [
+  asPayload({ type: 'tool.call', callId: 'x1', providerCallId: 'x1', name: 'execute', kind: 'execute', title: 'make', rawInput: { command: 'make' } }),
+  asPayload({ type: 'tool.started', callId: 'x1', idemKey: 'k-x1' }),
+  asPayload({ type: 'tool.completed', callId: 'x1', status: 'failed', output: 'make: no rule' }),
+];
+
+const AGENT_CALL: RunEventPayload[] = [
+  asPayload({ type: 'agent.tool.call', callId: 'x1', kind: 'execute', title: 'make', rawInput: { CommandLine: 'make' } }),
+  asPayload({ type: 'agent.tool.started', callId: 'x1' }),
+  asPayload({ type: 'agent.tool.completed', callId: 'x1', status: 'failed', output: 'make: no rule' }),
+];
+
+describe("an agent's tool call in the run report", () => {
+  it('is reported as an own call with the same data, which carries no decision facts', () => {
+    const own = buildRunReport(runWithCall(OWN_CALL));
+    expect(own.failedCalls).toEqual([{ callId: 'x1', tool: 'execute', seq: 5 }]);
+    expect(buildRunReport(runWithCall(AGENT_CALL))).toEqual(own);
+  });
+
+  it('is read by the fold from the event types the reader asks for', () => {
+    for (const row of AGENT_CALL) expect(RUN_REPORT_EVENT_TYPES as readonly string[]).toContain(row.type);
+  });
+
+  it.each([
+    ['read', 'read_only', 0],
+    ['edit', 'write', 1],
+  ] as const)('of ACP kind %s counts as the own call whose side effect is %s', (kind, sideEffect, mutating) => {
+    const own = buildRunReport(
+      runWithCall([
+        asPayload({ type: 'tool.call', callId: 'x1', providerCallId: 'x1', name: kind, kind, sideEffect, title: 'a.txt', rawInput: {} }),
+        asPayload({ type: 'tool.started', callId: 'x1', idemKey: 'k-x1' }),
+        asPayload({ type: 'tool.completed', callId: 'x1', status: 'completed', output: 'ok' }),
+      ]),
+    );
+    expect(own.changes.mutatingCalls).toBe(mutating);
+    const agent = buildRunReport(
+      runWithCall([
+        asPayload({ type: 'agent.tool.call', callId: 'x1', kind, title: 'a.txt', rawInput: {} }),
+        asPayload({ type: 'agent.tool.started', callId: 'x1' }),
+        asPayload({ type: 'agent.tool.completed', callId: 'x1', status: 'completed', output: 'ok' }),
+      ]),
+    );
+    expect(agent).toEqual(own);
+  });
+
+  it('reads only the content an own row carries: a terminal and an image are left out, and a diff with no oldText is a new file, as an own diff with oldText null', () => {
+    const text = { type: 'content', content: { type: 'text', text: 'done' } };
+    const reportWith = (content: readonly unknown[]) =>
+      buildRunReport(
+        runWithCall([
+          asPayload({ type: 'agent.tool.call', callId: 'x1', kind: 'edit', title: 'a.txt', rawInput: {} }),
+          asPayload({ type: 'agent.tool.started', callId: 'x1' }),
+          asPayload({ type: 'agent.tool.completed', callId: 'x1', status: 'completed', output: 'done', content }),
+        ]),
+      );
+    const mixed = [{ type: 'terminal', terminalId: 't1' }, text, { type: 'content', content: { type: 'image', data: 'aGk=', mimeType: 'image/png' } }, { type: 'diff', path: '/w/new.ts', newText: 'x' }];
+    expect(reportWith(mixed)).toEqual(reportWith([text, { type: 'diff', path: '/w/new.ts', oldText: null, newText: 'x' }]));
+    expect(reportWith(mixed)).not.toEqual(reportWith([text]));
+  });
+});

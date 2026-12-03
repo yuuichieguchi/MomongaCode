@@ -395,7 +395,7 @@ export type {
 } from './working-facts.ts';
 export { LOOP_GROUPS_KEPT } from './loop-groups.ts';
 export { findDanglingOutput, findUnpairedCalls } from './call-pairing.ts';
-export { DETERMINISTIC_SUMMARY_TEXT, SUMMARY_FRAMING, compactionSummaryMessage, compactionSummaryText, decodeCompactionSummary } from './compaction-summary.ts';
+export { CONTEXT_COMPACTED_TEXT, DETERMINISTIC_SUMMARY_TEXT, SUMMARY_FRAMING, compactionSummaryMessage, compactionSummaryText, decodeCompactionSummary } from './compaction-summary.ts';
 export type { SummaryOrigin } from './compaction-summary.ts';
 export { FIDELITY_CLAIMS, FIDELITY_FOLD_BEHAVIOUR_DIGESTS, FIDELITY_FOLD_VERSION, isPathLikeToken, reducedPathToken, tokenMatcherOf } from './fidelity-match.ts';
 export type { ClaimedToken, FidelityClaim, TokenMatcher } from './fidelity-match.ts';
@@ -781,7 +781,7 @@ export type { ApprovalBasis, PermissionDenial, PermissionDenialSource } from './
 export { EXECUTED_TEXT_EVENT_TYPES, readExecutedText } from './executed-text.ts';
 export { callInputTracker } from './call-input.ts';
 export type { ExecutedTextEvent, ExecutedTextEventType, ExecutedTextHandlers } from './executed-text.ts';
-export { diffFieldsOf, isApprovalShown, approvalShownLines, approvalShownParts, hunkHeaderOf, MODEL_CLAIM_LEAD, CHANGE_NOT_SHOWN_LEAD, heldEndOf, OPERATION_EFFECT_OUTCOMES, APPROVAL_KINDS, APPROVAL_STATUSES, UNKNOWN_EFFECT_ADVICE, UNKNOWN_EFFECT_REASON, unknownEffectLines, unknownEffectOptions, unknownEffectTitle, isInheritedReference, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_FULL_CODE, INBOX_MAX_PENDING, INBOX_STATES, inboxFullMessage, JOB_STATUSES, MODEL_REJECTION_REASONS, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TERMINAL_STATUSES, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, USER_SHELL_HEAD_BYTES, USER_SHELL_OUTPUT_BYTES, USER_SHELL_RUN_ACTIVE_CODE, USER_SHELL_TAIL_BYTES, TOOL_RESULT_PAGE_BYTES, COMPACT_PIN_KEY, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, NO_CHECK_DECLARED_CODE, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
+export { diffFieldsOf, isApprovalShown, approvalShownLines, approvalShownParts, hunkHeaderOf, MODEL_CLAIM_LEAD, CHANGE_NOT_SHOWN_LEAD, heldEndOf, OPERATION_EFFECT_OUTCOMES, APPROVAL_KINDS, APPROVAL_STATUSES, UNKNOWN_EFFECT_ADVICE, UNKNOWN_EFFECT_REASON, unknownEffectLines, unknownEffectOptions, unknownEffectTitle, isInheritedReference, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_FULL_CODE, INBOX_MAX_PENDING, INBOX_STATES, inboxFullMessage, JOB_STATUSES, MODEL_REJECTION_REASONS, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TERMINAL_STATUSES, TOOL_KINDS, AGENT_CALL_STAGES, AGENT_TOOL_END_STATUSES, AGENT_TOOL_OPEN_STATUSES, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, USER_SHELL_HEAD_BYTES, USER_SHELL_OUTPUT_BYTES, USER_SHELL_RUN_ACTIVE_CODE, USER_SHELL_TAIL_BYTES, TOOL_RESULT_PAGE_BYTES, COMPACT_PIN_KEY, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, NO_CHECK_DECLARED_CODE, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
 export type {
   ActivatedSkillEntry,
   ActivatedSkillRecord,
@@ -836,6 +836,13 @@ export type {
   ToolAwait,
   ToolKind,
   ModelRejectionReason,
+  AgentCallStage,
+  AgentCommand,
+  AgentStateFact,
+  AgentToolEndStatus,
+  AgentToolOpenStatus,
+  AgentToolShown,
+  AgentToolStatus,
   UsageChargePurpose,
 } from './run-types.ts';
 export { cachedDetailOf, CHAT_REASONING_FIELDS, reportedCachedTokensOf, wireUsageOf, carriesOutput, ERROR_TYPES, OPEN_RESPONSES_STREAM_EVENT_TYPES, OPEN_RESPONSES_VERSION, TERMINAL_STREAM_EVENT_TYPES, TOOL_NAME_PATTERN, isToolName } from './open-responses.ts';
@@ -1108,3 +1115,5 @@ export type {
 } from './skill-policy.ts';
 export { carriesSampling, samplingRefusalOf } from './sampling-refusal.ts';
 export type { SamplingRefusal, SamplingRequest } from './sampling-refusal.ts';
+export { AGENT_STATE_FACTS, TOOL_ROW_TYPES, agentContentText, agentCallStagesAfter, agentStateFactOf, agentStateOf, isOwnRunEvent, isToolRowEvent, toolRowOf, toolRowViewOf } from './agent-events.ts';
+export type { AgentStateView, AgentToolEventType, AgentToolPayload, OwnRunEvent, OwnRunEventPayload, ToolCompletionFacts, ToolRowLocation, ToolRowPayload, ToolRowView } from './agent-events.ts';

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { readTx } from '@momonga/foundation/sqlite';
-import { ESTIMATED_CHARACTERS_PER_TOKEN, ESTIMATED_ERROR, TERMINAL_STATUSES, floorRatio, tokensForText } from '@momonga/protocol';
-import type { ContentPart, InheritedReferencePayload, InheritedViaLink, InputItem, PermissionMode, RunEvent, RunState, RunStatus, TerminalStatus } from '@momonga/protocol';
+import { ESTIMATED_CHARACTERS_PER_TOKEN, ESTIMATED_ERROR, TERMINAL_STATUSES, floorRatio, isOwnRunEvent, tokensForText } from '@momonga/protocol';
+import type { ContentPart, InheritedReferencePayload, InheritedViaLink, InputItem, OwnRunEvent, PermissionMode, RunEvent, RunState, RunStatus, TerminalStatus } from '@momonga/protocol';
 import { decodeContextOf, decodeRun, decodeRunEvents } from './codec.ts';
 import { createDerivedSnapshot } from './derived-repair.ts';
 import { isFatalStoreError } from './fatal.ts';
@@ -188,9 +188,10 @@ export const createReferenceReader = (db: DatabaseSync, hooks: ReferenceHooks): 
     return events;
   };
 
-  const decode = (row: Row): RunEvent => {
+  const decode = (row: Row): OwnRunEvent => {
     const [event] = decodeKnown(row);
     if (event === undefined) throw new Error('a row of a requested known type did not decode to an event');
+    if (!isOwnRunEvent(event)) throw new Error(`a row of a requested type decoded to the agent row ${event.type}, which no walk requests`);
     return event;
   };
 

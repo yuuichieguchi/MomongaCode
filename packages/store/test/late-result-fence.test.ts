@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FENCE_BOUNDARY_MARKER, TOOL_OUTPUT_TAG, fenceToolOutput } from '@momonga/protocol';
-import type { RunEventPayload } from '@momonga/protocol';
+import type { OwnRunEventPayload } from '@momonga/protocol';
 import { itemsOfEvent } from '@momonga/store';
 import type { ItemFacts } from '@momonga/store';
 
@@ -10,7 +10,7 @@ const facts: ItemFacts = { fence: FENCE, providerCallIdOf: (callId) => callId, h
 
 describe('a late tool result reaches the model through the one tool-output fence', () => {
   it('holds the output once, verbatim, inside a tool_output fence with the session boundary', () => {
-    const event = { type: 'tool.held.resolved', callId: 'call_1', outcome: 'executed', output: OUTPUT } as unknown as RunEventPayload;
+    const event = { type: 'tool.held.resolved', callId: 'call_1', outcome: 'executed', output: OUTPUT } as unknown as OwnRunEventPayload;
     const [produced] = itemsOfEvent(event, facts);
     const content = JSON.stringify(produced?.item);
     const fenced = fenceToolOutput('call_1', 'Bash', OUTPUT, FENCE);

@@ -3,10 +3,16 @@ import { EVENT_TYPES, INBOX_DELIVERIES, INBOX_STATES, USAGE_CHARGE_PURPOSES } fr
 import { MIGRATIONS } from '../../src/schema.ts';
 
 const RECORDED = {
-  migration: 66,
+  migration: 67,
   eventTypes: [
     'agent.message.delta',
+    'agent.session',
+    'agent.state',
     'agent.thought.delta',
+    'agent.tool.call',
+    'agent.tool.completed',
+    'agent.tool.started',
+    'agent.tool.updated',
     'approval.rule.persisted',
     'attempt.failed',
     'attempt.lost',
@@ -95,6 +101,6 @@ describe('the stored closed sets are recorded with the migration that carries th
 
   it('has the migration the sets are recorded with, and its name says what it records', () => {
     const migration = MIGRATIONS.find((candidate) => candidate.version === RECORDED.migration);
-    expect(migration?.name).toMatch(/session event type warnings.state/);
+    expect(migration?.name).toMatch(/run event types agent\.tool\.call, agent\.tool\.started, agent\.tool\.updated, agent\.tool\.completed, .*session event types agent\.state, agent\.session/);
   });
 });

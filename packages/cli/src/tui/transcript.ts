@@ -1,5 +1,5 @@
-import { UNKNOWN_EFFECT_REASON, escapeTerminalLine, fallbackNoticeTextOn, shortCommitSha } from '@momonga/protocol';
-import type { ApprovalShown, LoadedMemory, PermissionDenial, PermissionMode, PermissionOption, PublicRunEvent, RunEvent, SessionEventPayload, ToolKind, UserShellRecord } from '@momonga/protocol';
+import { CONTEXT_COMPACTED_TEXT, UNKNOWN_EFFECT_REASON, escapeTerminalLine, fallbackNoticeTextOn, isToolRowEvent, shortCommitSha, toolRowViewOf } from '@momonga/protocol';
+import type { ApprovalShown, LoadedMemory, PermissionDenial, PermissionMode, PermissionOption, PublicRunEvent, RunEvent, SessionEventPayload, ToolKind, ToolRowView, UserShellRecord } from '@momonga/protocol';
 import { attachedRow } from './attach.ts';
 import { startFlow } from '../elicit/flow.ts';
 import { mcpAuthorizationNotice } from '../mcp/messages.ts';
@@ -35,9 +35,9 @@ export type Entry =
   | {
       kind: 'tool';
       callId: string;
-      name: string;
+      name?: string;
       title: string;
-      toolKind: ToolKind;
+      toolKind?: ToolKind;
       rawInput: unknown;
       status: ToolStatus;
       calledAt: number;
@@ -190,7 +190,7 @@ const storedOf = (event: { runId: string; callId: string }): StoredResult => {
   return { runId: event.runId, callId: event.callId.startsWith(qualified) ? event.callId.slice(qualified.length) : event.callId };
 };
 
-const shownPathOf = (tool: ToolEntry): string => tool.title.slice(tool.title.indexOf(`${tool.name} `) + tool.name.length + 1);
+const shownPathOf = ({ title, name }: ToolEntry): string => (name === undefined ? title : title.slice(title.indexOf(`${name} `) + name.length + 1));
 
 const withDiff = (tool: ToolEntry, fields: DiffFields): ToolEntry => {
   const diff = appliedDiffOf(shownPathOf(tool), fields);
@@ -299,16 +299,61 @@ export const foldSessionRecord = (store: TranscriptStore, event: SessionRecordEv
   if (lines.length > 0) appendEntry(store, { kind: 'notice', level: hookLevel(event), text: lines.map(escapeTerminalLine).join('\n') });
 };
 
-const appendCall = (store: TranscriptStore, event: Extract<PublicRunEvent, { type: 'tool.call' }>): void => {
+const appendCall = (store: TranscriptStore, row: Extract<ToolRowView, { stage: 'call' }>, createdAt: number): void => {
   appendEntry(
     store,
-    { kind: 'tool', callId: event.callId, name: event.name, title: event.title, toolKind: event.kind, rawInput: store.state().callInputs.inputOf(event), status: 'requested', calledAt: event.createdAt, shownAt: event.createdAt },
-    callKey(event.callId),
+    {
+      kind: 'tool',
+      callId: row.callId,
+      ...(row.name === undefined ? {} : { name: row.name }),
+      title: row.title,
+      ...(row.kind === undefined ? {} : { toolKind: row.kind }),
+      rawInput: store.state().callInputs.inputOf({ callId: row.callId, rawInput: row.input }),
+      status: 'requested',
+      calledAt: createdAt,
+      shownAt: createdAt,
+    },
+    callKey(row.callId),
   );
+};
+
+const withProgress = (tool: ToolEntry, row: Extract<ToolRowView, { stage: 'started' | 'updated' }>): ToolEntry => {
+  const titled = row.title === undefined ? tool : { ...tool, title: row.title };
+  return row.content === undefined ? titled : withOutput(titled, reportedText(row.content), titled.shownAt);
+};
+
+const foldToolRow = (store: TranscriptStore, event: { runId: string; createdAt: number }, row: ToolRowView): void => {
+  switch (row.stage) {
+    case 'call':
+      closeThought(store, event.createdAt);
+      closeAssistant(store);
+      appendCall(store, row, event.createdAt);
+      return;
+    case 'started':
+      updateTool(store, row.callId, (tool) => withProgress({ ...tool, status: 'running', startedAt: event.createdAt, shownAt: event.createdAt }, row));
+      return;
+    case 'updated':
+      updateTool(store, row.callId, (tool) => withProgress(tool, row));
+      return;
+    case 'completed': {
+      const { denial } = row.facts;
+      if (denial?.source === 'held' && heldApprovalsOf(store.state()).some((approval) => approval.callId === row.callId)) return;
+      updateTool(store, row.callId, (tool) => {
+        const titled = row.title === undefined ? tool : { ...tool, title: row.title };
+        const ended: ToolEntry = { ...withOutput(titled, row.output, event.createdAt, storedOf({ runId: event.runId, callId: row.callId })), status: row.status, ...(denial === undefined ? {} : { denial }) };
+        return row.status === 'completed' ? withDiff(ended, row.facts) : ended;
+      });
+      return;
+    }
+  }
 };
 
 const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
   const state = store.state();
+  if (isToolRowEvent(event)) {
+    foldToolRow(store, event, toolRowViewOf(event));
+    return;
+  }
   switch (event.type) {
     case 'user.message':
       if (event.source !== undefined) appendEntry(store, userEntryOf(event));
@@ -339,11 +384,6 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
     }
     case 'model.stream.restarted':
       for (const itemId of event.itemIds) for (const key of [itemKey(itemId), thoughtKey(itemId)]) withdraw(store, key);
-      return;
-    case 'tool.call':
-      closeThought(store, event.createdAt);
-      closeAssistant(store);
-      appendCall(store, event);
       return;
     case 'tool.permission.requested': {
       const pending: PendingApproval = {
@@ -400,12 +440,6 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
     case 'mcp.authorization.required':
       appendEntry(store, { kind: 'notice', level: 'warning', text: escapeTerminalLine(mcpAuthorizationNotice(event.server)) });
       return;
-    case 'tool.started':
-      updateTool(store, event.callId, (tool) => ({ ...tool, status: 'running', startedAt: event.createdAt, shownAt: event.createdAt }));
-      return;
-    case 'tool.updated':
-      updateTool(store, event.callId, (tool) => withOutput(tool, reportedText(event.content), tool.shownAt));
-      return;
     case 'tool.held': {
       const hold = (approval: PendingApproval): PendingApproval => (approval.approvalId === event.approvalId ? { ...approval, held: true } : approval);
       store.update({ approval: state.approval === undefined ? undefined : hold(state.approval), queuedApprovals: state.queuedApprovals.map(hold) });
@@ -413,13 +447,6 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
     }
     case 'tool.held.resolved':
       updateTool(store, event.callId, (tool) => ({ ...withOutput(tool, event.output, event.createdAt, storedOf(event)), status: event.status }));
-      return;
-    case 'tool.completed':
-      if (event.denial?.source === 'held' && heldApprovalsOf(state).some((approval) => approval.callId === event.callId)) return;
-      updateTool(store, event.callId, (tool) => {
-        const ended: ToolEntry = { ...withOutput(tool, event.output, event.createdAt, storedOf(event)), status: event.status, ...(event.denial === undefined ? {} : { denial: event.denial }) };
-        return event.status === 'completed' ? withDiff(ended, event) : ended;
-      });
       return;
     case 'hook.completed':
       foldSessionRecord(store, event);
@@ -456,7 +483,7 @@ const foldEntries = (store: TranscriptStore, event: PublicRunEvent): void => {
       appendEntry(store, {
         kind: 'notice',
         level: 'info',
-        text: event.tokensBefore === undefined || event.tokensAfter === undefined ? 'context compacted' : compactedText(event.tokensBefore, event.tokensAfter),
+        text: event.tokensBefore === undefined || event.tokensAfter === undefined ? CONTEXT_COMPACTED_TEXT : compactedText(event.tokensBefore, event.tokensAfter),
       });
       return;
     case 'notice':
@@ -523,6 +550,28 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
   const startedAt = event.createdAt;
   const begin = (kind: PhaseKind, text: string): void => store.update({ phase: { kind, text, startedAt } });
   const withTools = (runningTools: readonly RunningTool[]): void => store.update({ runningTools, phase: toolsPhase(runningTools) });
+  if (isToolRowEvent(event)) {
+    const row = toolRowViewOf(event);
+    switch (row.stage) {
+      case 'call':
+        withTools([...state.runningTools, { callId: row.callId, title: row.title, startedAt }]);
+        return;
+      case 'started': {
+        const existing = state.runningTools.find((tool) => tool.callId === row.callId);
+        if (state.phase?.kind === 'tool' && existing?.startedAt === startedAt) return;
+        const running = existing === undefined
+          ? [...state.runningTools, { callId: row.callId, title: toolOf(store, row.callId)?.title ?? row.callId, startedAt }]
+          : state.runningTools.map((tool) => (tool.callId === row.callId ? { ...tool, startedAt } : tool));
+        withTools(running);
+        return;
+      }
+      case 'updated':
+        return;
+      case 'completed':
+        withTools(state.runningTools.filter((tool) => tool.callId !== row.callId));
+        return;
+    }
+  }
   switch (event.type) {
     case 'model.requested':
     case 'model.stream.restarted':
@@ -534,19 +583,6 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
     case 'agent.message.delta':
       if (state.phase?.kind !== 'responding') begin('responding', 'responding');
       return;
-    case 'tool.call':
-      withTools([...state.runningTools, { callId: event.callId, title: event.title, startedAt }]);
-      return;
-    case 'tool.started': {
-      const existing = state.runningTools.find((tool) => tool.callId === event.callId);
-      if (state.phase?.kind === 'tool' && existing?.startedAt === startedAt) return;
-      const running = existing === undefined
-        ? [...state.runningTools, { callId: event.callId, title: toolOf(store, event.callId)?.title ?? event.callId, startedAt }]
-        : state.runningTools.map((tool) => (tool.callId === event.callId ? { ...tool, startedAt } : tool));
-      withTools(running);
-      return;
-    }
-    case 'tool.completed':
     case 'tool.reconciled':
       withTools(state.runningTools.filter((tool) => tool.callId !== event.callId));
       return;
@@ -722,12 +758,13 @@ export const subagentEnded = (store: TranscriptStore, runId: string): void => {
 };
 
 const foldSubagent = (store: TranscriptStore, event: PublicRunEvent): void => {
+  if (isToolRowEvent(event)) {
+    if (toolRowViewOf(event).stage !== 'started') return;
+    const title = toolOf(store, `${event.runId}/${event.callId}`)?.title;
+    withSubagent(store, event.runId, (subagent) => ({ ...subagent, title: title === undefined ? subagent.title : title.slice(title.indexOf(': ') + 2) }));
+    return;
+  }
   switch (event.type) {
-    case 'tool.started': {
-      const title = toolOf(store, `${event.runId}/${event.callId}`)?.title;
-      withSubagent(store, event.runId, (subagent) => ({ ...subagent, title: title === undefined ? subagent.title : title.slice(title.indexOf(': ') + 2) }));
-      return;
-    }
     case 'tool.permission.requested':
     case 'tool.unknown.requested':
       withSubagent(store, event.runId, (subagent) => ({ ...subagent, awaitingApproval: true }));
@@ -747,7 +784,8 @@ export const foldChildEvent = (store: TranscriptStore, event: PublicRunEvent, ag
   const child = asChildEvent(event, agent);
   around(() => {
     if (child === undefined) return;
-    if (child.type === 'tool.call') appendCall(store, child);
+    const row = isToolRowEvent(child) ? toolRowViewOf(child) : undefined;
+    if (row?.stage === 'call') appendCall(store, row, child.createdAt);
     else foldEntries(store, child);
     foldSubagent(store, event);
   });

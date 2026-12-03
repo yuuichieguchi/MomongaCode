@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate as eventLoopTurn } from 'node:timers/promises';
 import { readTx } from '@momonga/foundation/sqlite';
-import type { ApprovalBasis, RunEvent, RunEventPayload, SessionEventPayload, SideEffect } from '@momonga/protocol';
+import { TOOL_ROW_TYPES, isOwnRunEvent } from '@momonga/protocol';
+import type { ApprovalBasis, OwnRunEvent, RunEvent, RunEventPayload, SessionEventPayload, SideEffect } from '@momonga/protocol';
 import { APPEND_TIME_RECORDS_DERIVATION, INDEXED_CHARS_DERIVATION, RECORD_DERIVATIONS, RUN_ANSWERERS_DERIVATION, SEARCH_DRAFT_DERIVATION, SESSION_TOUCHED_DERIVATION, columnsOf } from './append-records.ts';
 import type { AppendRecordReaders, AppendRecords, RecordDerivation, RecordedEvent } from './append-records.ts';
 import { decodeRunEvents } from './codec.ts';
@@ -221,7 +222,8 @@ export const createDerivedReads = (db: DatabaseSync, repair: DerivedRepair, reco
 export type DerivedSnapshotView = {
   pinnedDigestsOf(runId: string): { seq: number; pinnedDigest: string | null }[];
   callOwnersOf(sessionId: string, callId: string): string[];
-  toolCallOf(runId: string, callId: string): RunEvent | undefined;
+  toolCallOf(runId: string, callId: string): OwnRunEvent | undefined;
+  toolRowsOf(runId: string, callId: string): RunEvent[];
   toolCallContextOf(runId: string, callId: string): { sideEffect?: SideEffect; basis?: ApprovalBasis; effectUnclassified?: true };
 };
 
@@ -251,13 +253,24 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
        WHERE e.run_id = :runId AND e.type IN ('tool.call', 'tool.unclassified', 'tool.started') AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
        ORDER BY e.seq`,
     ),
+    toolRows: db.prepare(
+      `SELECT e.*, ${pastMark(APPEND_TIME_RECORDS_DERIVATION)} AS past FROM events e
+       WHERE e.run_id = :runId AND e.type IN (${TOOL_ROW_TYPES.map((type) => `'${type}'`).join(', ')}) AND (e.call_id = :callId OR (e.call_id IS NULL AND ${pastMark(APPEND_TIME_RECORDS_DERIVATION)}))
+       ORDER BY e.seq`,
+    ),
+  };
+
+  const rowEventOf = (row: Row): RunEvent => {
+    const [event] = decodeRunEvents([row], decodeContext);
+    if (event === undefined) throw new Error(`event ${String(row['id'])} decodes to no run event`);
+    return event;
   };
 
   const isCall = (identity: string, callId: string, row: Row): boolean => readerFor('events', identity, row).number('past') === 0 || columnsOf(derivedEventOf(row)).callId === callId;
 
-  const derivedEventOf = (row: Row): RunEvent => {
-    const [event] = decodeRunEvents([row], decodeContext);
-    if (event === undefined) throw new Error(`event ${String(row['id'])} decodes to no run event`);
+  const derivedEventOf = (row: Row): OwnRunEvent => {
+    const event = rowEventOf(row);
+    if (!isOwnRunEvent(event)) throw new Error(`event ${String(row['id'])} decodes to the agent row ${event.type}, which no derived read selects`);
     return event;
   };
 
@@ -272,6 +285,11 @@ export const createDerivedSnapshot = (db: DatabaseSync, decodeContext: DecodeCon
         .all({ sessionId, callId })
         .filter((row) => isCall(sessionId, callId, row))
         .map((row) => readerFor('events', sessionId, row).string('run_id')),
+    toolRowsOf: (runId, callId) =>
+      sql.toolRows
+        .all({ runId, callId })
+        .filter((row) => readerFor('events', runId, row).number('past') === 0 || columnsOf(rowEventOf(row)).callId === callId)
+        .map(rowEventOf),
     toolCallOf: (runId, callId) => {
       const row = sql.toolCall.all({ runId, callId }).find((candidate) => isCall(runId, callId, candidate));
       return row === undefined ? undefined : derivedEventOf(row);

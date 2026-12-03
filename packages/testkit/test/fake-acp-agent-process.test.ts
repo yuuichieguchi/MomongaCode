@@ -3,10 +3,12 @@ import type { ClientContext } from '@agentclientprotocol/sdk';
 import { spawnSync } from '@momonga/testkit/child-process';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { findProgramOnPathSync } from '@momonga/foundation/program-search';
 import { nodeFileSystemSync } from '@momonga/foundation/node-file-system';
-import { PLAN_PROFILE_COMMANDS, REAL_PROCESS_TEST_TIMEOUT_MS, fakeSecretProgramsBin, spawnTracked } from '@momonga/testkit';
+import { PLAN_PROFILE_COMMANDS, REAL_PROCESS_TEST_TIMEOUT_MS, fakeSecretProgramsBin, spawnTracked, withTempDir } from '@momonga/testkit';
+import { readFakeAcpLaunches } from '../src/fake-acp-agent-engine.ts';
 import { agyCancelTurn, agyCommandCompleted, agyDenied, agyPermissionTurn, agyRunCommand, agyEndTurn, agyInitializeReaction, agyLoadReaction, agyNewSessionReaction, agyTextChunk, installFakeAcpAgent } from '@momonga/testkit/fake-acp-agent';
 import type { FakeAcpAgentScript, FakeAcpReaction } from '@momonga/testkit/fake-acp-agent';
 import type { TrackedChild } from '../src/test-support.ts';
@@ -190,5 +192,61 @@ describe('the stand-ins for the plan-profile commands', () => {
   it('installing the fake agent leaves the shared stand-in refusing', (context) => {
     installFakeAcpAgent(context, 'agy', [FIRST]);
     expect(spawnSync('agy', ['acp'], { encoding: 'utf8' }).status).toBe(1);
+  });
+});
+
+const WRITTEN_STARTS = 40;
+const LARGE_FIELD = 'x'.repeat(128 * 1024);
+
+const WRITER_ENDED = 'writer.ended';
+
+const recordWriterSource = (engine: string, directory: string): string =>
+  [
+    `const { recordFakeAcpStart, recordFakeAcpWire } = await import(${JSON.stringify(pathToFileURL(engine).href)});`,
+    `const { writeFileSync } = await import('node:fs');`,
+    `process.on('exit', () => writeFileSync(${JSON.stringify(path.join(directory, WRITER_ENDED))}, ''));`,
+    `for (let index = 0; index < ${WRITTEN_STARTS}; index += 1) {`,
+    `  const start = recordFakeAcpStart(${JSON.stringify(directory)}, 'agy', ['acp', ${JSON.stringify(LARGE_FIELD)}]);`,
+    `  recordFakeAcpWire(${JSON.stringify(directory)}, 'agy', start, 0, { direction: 'received', message: { method: 'initialize', padding: ${JSON.stringify(LARGE_FIELD)} } });`,
+    `  recordFakeAcpWire(${JSON.stringify(directory)}, 'agy', start, 1, { direction: 'sent', message: { id: 0, padding: ${JSON.stringify(LARGE_FIELD)} } });`,
+    '}',
+  ].join('\n');
+
+const recordReaderSource = (engine: string, directory: string): string =>
+  [
+    `const { readFakeAcpLaunches } = await import(${JSON.stringify(pathToFileURL(engine).href)});`,
+    `const { existsSync } = await import('node:fs');`,
+    `const ended = ${JSON.stringify(path.join(directory, WRITER_ENDED))};`,
+    `const partialReads = [];`,
+    `const readAll = () => {`,
+    `  try {`,
+    `    for (const launch of readFakeAcpLaunches(${JSON.stringify(directory)}, 'agy')) if (launch.args.length !== 2 || launch.args[1] !== ${JSON.stringify(LARGE_FIELD)}) partialReads.push('a start record lost its arguments');`,
+    `  } catch (error) {`,
+    `    partialReads.push(String(error));`,
+    `  }`,
+    `};`,
+    `while (!existsSync(ended)) readAll();`,
+    `readAll();`,
+    `process.stdout.write(JSON.stringify(partialReads));`,
+  ].join('\n');
+
+const stdoutOf = (child: TrackedChild): Promise<string> => {
+  if (child.stdout === null) throw new Error('the record reader was started without a stdout pipe');
+  const chunks: Buffer[] = [];
+  child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+  return new Promise((resolve) => child.stdout?.once('end', () => resolve(Buffer.concat(chunks).toString('utf8'))));
+};
+
+describe("the fake agent's records, read by another process while one process writes them", () => {
+  it('are never seen partly written: every read either lacks a record or holds it whole', async (context) => {
+    const directory = withTempDir(context);
+    const engine = path.resolve(import.meta.dirname, '..', 'src', 'fake-acp-agent-engine.ts');
+    const reader = spawnTracked(context, process.execPath, ['--input-type=module', '-e', recordReaderSource(engine, directory)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const read = stdoutOf(reader);
+    const writer = spawnTracked(context, process.execPath, ['--input-type=module', '-e', recordWriterSource(engine, directory)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    expect(await exitOf(writer)).toBe(0);
+    expect(await exitOf(reader)).toBe(0);
+    expect(JSON.parse(await read)).toEqual([]);
+    expect(readFakeAcpLaunches(directory, 'agy').map((launch) => launch.wire.length)).toEqual(Array.from({ length: WRITTEN_STARTS }, () => 2));
   });
 });

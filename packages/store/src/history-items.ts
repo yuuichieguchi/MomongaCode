@@ -1,5 +1,5 @@
 import { RECORDED_DATA_MARKER, fenceToolOutput, includedShellTexts, userMessageContent } from '@momonga/protocol';
-import type { ContentPart, HeldOutcome, InputItem, RunEventPayload } from '@momonga/protocol';
+import type { ContentPart, HeldOutcome, InputItem, OwnRunEventPayload, RunEventPayload } from '@momonga/protocol';
 
 export const LATE_RESULT_TAG = 'late_tool_result';
 
@@ -67,12 +67,12 @@ export const ITEM_EVENT_TYPES = Object.keys(ITEM_PRODUCERS) as ItemEventType[];
 
 const producers: { [Type in ItemEventType]: Producer<Type> } = ITEM_PRODUCERS;
 
-const isItemEvent = (event: RunEventPayload): event is EventOf<ItemEventType> => Object.hasOwn(producers, event.type);
+const isItemEvent = (event: OwnRunEventPayload): event is EventOf<ItemEventType> => Object.hasOwn(producers, event.type);
 
 const produced = <Type extends ItemEventType>(type: Type, event: EventOf<Type>, facts: ItemFacts): ProducedItem[] => producers[type](event, facts);
 
-export const itemsOfEvent = (event: RunEventPayload, facts: ItemFacts): ProducedItem[] => (isItemEvent(event) ? produced(event.type, event, facts) : []);
+export const itemsOfEvent = (event: OwnRunEventPayload, facts: ItemFacts): ProducedItem[] => (isItemEvent(event) ? produced(event.type, event, facts) : []);
 
 const UNREAD_FACTS: ItemFacts = { fence: '', providerCallIdOf: (callId) => callId, heldToolNameOf: (callId) => callId };
 
-export const itemCountOf = (event: RunEventPayload): number => itemsOfEvent(event, UNREAD_FACTS).length;
+export const itemCountOf = (event: OwnRunEventPayload): number => itemsOfEvent(event, UNREAD_FACTS).length;

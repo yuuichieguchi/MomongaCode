@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS } from '../src/schema.ts';
 import { harness, rawDb } from './helpers.ts';
 
-const VERSION = 66;
-
 describe('migration 66: the indexes of the warning state fold', () => {
-  it('is the newest migration', () => {
-    expect(Math.max(...MIGRATIONS.map((candidate) => candidate.version))).toBe(VERSION);
-  });
-
   it('adds the partial indexes on warnings.state and notice events', () => {
     const { dbPath, store } = harness();
     store.close();

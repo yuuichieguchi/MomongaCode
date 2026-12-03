@@ -1,7 +1,7 @@
 import type { ContentBlock, PermissionOption, SessionUpdate, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate } from '@agentclientprotocol/sdk';
 import { isRecord, jsonValueOrText } from '@momonga/foundation';
-import { approvalShownLines, callInputTracker, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, unknownEffectLines, unknownEffectTitle } from '@momonga/protocol';
-import type { ElicitationRequestView, PublicRunEvent, PublicStreamEvent } from '@momonga/protocol';
+import { approvalShownLines, callInputTracker, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, isToolRowEvent, toolRowViewOf, unknownEffectLines, unknownEffectTitle } from '@momonga/protocol';
+import type { ElicitationRequestView, PublicRunEvent, PublicStreamEvent, ToolRowView } from '@momonga/protocol';
 import { classificationLevel, describeClassification, describeDenial, describeHook, describeVerification, hookLevel, verificationLevel } from '../policy-messages.ts';
 import { describeRetryWait } from '../retry-wait.ts';
 import { asChildEvent } from '../run/child-events.ts';
@@ -155,10 +155,54 @@ const completedAnswers = (state: MapperState, runId: string): Effect[] => {
   return effects;
 };
 
+const progressOf = (row: Extract<ToolRowView, { stage: 'started' | 'updated' }>): Omit<ToolCallUpdate, 'toolCallId'> => ({
+  ...(row.title === undefined ? {} : { title: row.title }),
+  ...(row.locations === undefined ? {} : { locations: row.locations.map(({ path, line }) => (line === undefined ? { path } : { path, line })) }),
+  ...(row.content === undefined ? {} : { content: toolContentOf(row.content) }),
+});
+
+const toolRowEffects = (runId: string, row: ToolRowView, state: MapperState): Effect[] => {
+  const toolCallId = toolCallIdOf(runId, row.callId);
+  switch (row.stage) {
+    case 'call': {
+      const locations = row.locations?.map(({ path, line }) => (line === undefined ? { path } : { path, line }));
+      const call: ToolCall = {
+        toolCallId,
+        title: row.title,
+        ...(row.name === undefined ? {} : { name: row.name }),
+        ...(row.kind === undefined ? {} : { kind: row.kind }),
+        status: 'pending',
+        rawInput: state.inputs.inputOf({ callId: row.callId, rawInput: row.input }),
+        ...(locations === undefined ? {} : { locations }),
+      };
+      state.calls.set(toolCallId, call);
+      return [{ kind: 'update', update: { sessionUpdate: 'tool_call', ...call } }];
+    }
+    case 'started':
+      return [toolUpdate(toolCallId, { status: 'in_progress', ...progressOf(row) })];
+    case 'updated':
+      return [toolUpdate(toolCallId, { ...(row.status === undefined ? {} : { status: row.status }), ...progressOf(row) })];
+    case 'completed': {
+      const { denial, content } = row.facts;
+      const waiting = denial?.source === 'held' ? state.held.get(toolCallId) : undefined;
+      if (waiting !== undefined) return [heldUpdate(toolCallId, waiting, HELD_GOES_ON)];
+      return [
+        toolUpdate(toolCallId, {
+          status: row.status,
+          ...(row.title === undefined ? {} : { title: row.title }),
+          content: denial !== undefined ? outputContent(describeDenial(denial)) : content === undefined ? (diffContentOf(row.facts) ?? outputContent(row.output)) : toolContentOf(content),
+          rawOutput: row.output,
+        }),
+      ];
+    }
+  }
+};
+
 const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, features: ClientFeatures): Effect[] => {
   if ('seq' in event && !state.firstSeq.has(event.runId)) state.firstSeq.set(event.runId, event.seq);
   const ended = heldEndOf(event);
   if (ended !== undefined && 'runId' in event) state.held.delete(toolCallIdOf(event.runId, ended.callId));
+  if (isToolRowEvent(event)) return toolRowEffects(event.runId, toolRowViewOf(event), state);
   switch (event.type) {
     case 'user.message':
       return phase === 'history' && isPrompt(event, state.firstSeq.get(event.runId)) ? [message('user_message_chunk', messageIdOf(event.runId, 'user'), event.text)] : [];
@@ -169,21 +213,6 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
     case 'model.stream.restarted':
       for (const itemId of event.itemIds) state.answers.delete(messageIdOf(event.runId, itemId));
       return [];
-    case 'tool.call': {
-      const toolCallId = toolCallIdOf(event.runId, event.callId);
-      const locations = event.locations?.map(({ path, line }) => (line === undefined ? { path } : { path, line }));
-      const call: ToolCall = {
-        toolCallId,
-        title: event.title,
-        name: event.name,
-        kind: event.kind,
-        status: 'pending',
-        rawInput: state.inputs.inputOf(event),
-        ...(locations === undefined ? {} : { locations }),
-      };
-      state.calls.set(toolCallId, call);
-      return [{ kind: 'update', update: { sessionUpdate: 'tool_call', ...call } }];
-    }
     case 'tool.permission.requested': {
       const toolCallId = toolCallIdOf(event.runId, event.callId);
       const toolCall = state.calls.get(toolCallId);
@@ -222,10 +251,6 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
     case 'tool.elicitation.resolved':
     case 'tool.elicitation.cancelled':
       return [{ kind: 'withdraw', id: event.inputId }];
-    case 'tool.started':
-      return [toolUpdate(toolCallIdOf(event.runId, event.callId), { status: 'in_progress' })];
-    case 'tool.updated':
-      return [toolUpdate(toolCallIdOf(event.runId, event.callId), { content: toolContentOf(event.content) })];
     case 'tool.held': {
       const toolCallId = toolCallIdOf(event.runId, event.callId);
       const held = { approvalId: event.approvalId, reason: event.reason };
@@ -236,22 +261,6 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
       return [toolUpdate(toolCallIdOf(event.runId, event.callId), { status: event.status, content: outputContent(event.output), rawOutput: event.output })];
     case 'run.quiescent':
       return event.held.map((entry) => heldUpdate(toolCallIdOf(event.runId, entry.callId), { approvalId: entry.approvalId, reason: entry.reason }, HELD_QUIESCENT));
-    case 'tool.completed': {
-      const waiting = event.denial?.source === 'held' ? state.held.get(toolCallIdOf(event.runId, event.callId)) : undefined;
-      if (waiting !== undefined) return [heldUpdate(toolCallIdOf(event.runId, event.callId), waiting, HELD_GOES_ON)];
-      return [
-        toolUpdate(toolCallIdOf(event.runId, event.callId), {
-          status: event.status,
-          content:
-            event.denial !== undefined
-              ? outputContent(describeDenial(event.denial))
-              : event.content === undefined
-                ? (diffContentOf(event) ?? outputContent(event.output))
-                : toolContentOf(event.content),
-          rawOutput: event.output,
-        }),
-      ];
-    }
     case 'tool.reconciled':
       state.found.set(toolCallIdOf(event.runId, event.callId), event.output);
       return [
@@ -305,6 +314,8 @@ const mapKnownEvent = (event: PublicRunEvent, phase: Phase, state: MapperState, 
     case 'inbox.changed':
     case 'memory.judged':
     case 'warnings.state':
+    case 'agent.state':
+    case 'agent.session':
     case 'peer.message.held':
     case 'peer.message.resolved':
     case 'session.updated':

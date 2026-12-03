@@ -335,6 +335,10 @@ export type RunEventPayload =
   | { type: 'tool.elicitation.cancelled'; inputId: string; reason: 'expired' | 'withdrawn' | 'superseded' }
   | { type: 'mcp.authorization.required'; server: string; callId?: string }
   | { type: 'tool.started'; callId: string; idemKey: string; basis?: ApprovalBasis }
+  | ({ type: 'agent.tool.call'; callId: string; title: string; kind?: ToolKind; status?: AgentToolStatus; rawInput?: unknown } & AgentToolShown)
+  | ({ type: 'agent.tool.started'; callId: string } & AgentToolShown)
+  | ({ type: 'agent.tool.updated'; callId: string; status?: AgentToolOpenStatus } & AgentToolShown)
+  | ({ type: 'agent.tool.completed'; callId: string; status: AgentToolEndStatus; output: string } & AgentToolShown)
   | { type: 'tool.updated'; callId: string; content: unknown[] }
   | ({
       type: 'tool.completed';
@@ -464,6 +468,22 @@ export type RunEventPayload =
   | { type: 'user.compact'; instructions?: string }
   | { type: 'notice'; level: 'info' | 'warning' | 'error'; message: string; code?: string; toolKey?: string; key?: string; reduction?: NoticeReduction; fallback?: FallbackNotice };
 
+export const AGENT_TOOL_OPEN_STATUSES = ['pending', 'in_progress'] as const;
+export const AGENT_TOOL_END_STATUSES = ['completed', 'failed'] as const;
+export type AgentToolOpenStatus = (typeof AGENT_TOOL_OPEN_STATUSES)[number];
+export type AgentToolEndStatus = (typeof AGENT_TOOL_END_STATUSES)[number];
+export type AgentToolStatus = AgentToolOpenStatus | AgentToolEndStatus;
+export type AgentToolShown = { title?: string; locations?: { path: string; line?: number }[]; content?: unknown[] };
+export const AGENT_CALL_STAGES = ['called', 'started', 'ended'] as const;
+export type AgentCallStage = (typeof AGENT_CALL_STAGES)[number];
+
+export type AgentCommand = { name: string; description: string; input?: { hint: string } };
+export type AgentStateFact =
+  | { fact: 'commands'; commands: AgentCommand[] }
+  | { fact: 'mode'; mode: string }
+  | { fact: 'configOptions'; configOptions: Record<string, unknown>[] }
+  | { fact: 'usage'; used: number; size: number };
+
 export type SessionEventPayload =
   | { type: 'mode.changed'; mode: Stored<PermissionMode> }
   | { type: 'model.changed'; model: string; previousModel: string }
@@ -475,6 +495,8 @@ export type SessionEventPayload =
   | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }
   | ({ type: 'hook.completed' } & HookExecution)
   | { type: 'warnings.state'; messages: string[] }
+  | ({ type: 'agent.state' } & AgentStateFact)
+  | { type: 'agent.session'; profile: string; agentSessionId: string; throughRunId: string }
   | Extract<RunEventPayload, { type: 'notice' }>;
 
 export type SessionEvent = SessionEventPayload & { id: number; sessionId: string; createdAt: number };
@@ -570,6 +592,7 @@ export type RunState = {
   evicted: string[];
   referencedOutputs?: string[];
   pins?: Record<string, unknown>;
+  agentCalls: Record<string, AgentCallStage>;
   pendingCalls: Record<
     string,
     {

@@ -57,13 +57,13 @@ DeclaredEdges ==
 
 ProtocolEvent ==
     [S |-> {"run.started"}, F |-> {"attempt.failed"}, L |-> {"attempt.lost"}, T |-> {"run.status"},
-     Q |-> {"model.requested"}, R |-> {"model.responded"}, O |-> {"tool.started"},
-     C |-> {"tool.completed", "tool.reconciled"}]
+     Q |-> {"model.requested"}, R |-> {"model.responded"}, O |-> {"tool.started", "agent.tool.started"},
+     C |-> {"tool.completed", "tool.reconciled", "agent.tool.completed"}]
 
 KindsTheFoldNeverReads == {"Q"}
 
 FoldReadsOutsideModel ==
-    {"tool.call", "tool.unclassified", "verification.completed", "tool.held", "tool.held.resolved", "run.quiescent",
+    {"tool.call", "agent.tool.call", "tool.unclassified", "verification.completed", "tool.held", "tool.held.resolved", "run.quiescent",
      "tool.permission.requested", "tool.permission.resolved", "tool.unknown.requested",
      "tool.elicitation.requested", "mcp.authorization.required"}
 

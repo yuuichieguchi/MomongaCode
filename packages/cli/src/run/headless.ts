@@ -1,8 +1,8 @@
 import type { PlanProfiles } from '@momonga/config';
 import { EXIT_CONFIG, EXIT_FAILURE, EXIT_INTERRUPTED, EXIT_OK, EXIT_WAITING_FOR_APPROVAL, isRecord } from '@momonga/foundation';
 import type { MomongaPaths, SandboxNetworkSetting } from '@momonga/foundation';
-import { PROVIDER_RATE_LIMITED_CODE, TARGET_NOT_READY, WORDS, agentReadiness, displayMapOf, approvalEndingText, approvalShownLines, attachRunCommand, budgetSentence, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, messageOf, readinessShownText, unknownEffectLines, unknownEffectTitle, usdOfNano } from '@momonga/protocol';
-import type { BudgetExhausted, Mandate, MomongaModelEntry, ReasoningEffort, PermissionMode, PermissionOption, PlanAccountRef, PublicRunEvent, QuiescentBehaviour, RunReport, Surface, UnknownEffectCall } from '@momonga/protocol';
+import { PROVIDER_RATE_LIMITED_CODE, TARGET_NOT_READY, WORDS, agentReadiness, displayMapOf, approvalEndingText, approvalShownLines, attachRunCommand, budgetSentence, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, isToolRowEvent, messageOf, readinessShownText, toolRowViewOf, unknownEffectLines, unknownEffectTitle, usdOfNano } from '@momonga/protocol';
+import type { BudgetExhausted, Mandate, MomongaModelEntry, ReasoningEffort, PermissionMode, PermissionOption, PlanAccountRef, PublicRunEvent, QuiescentBehaviour, RunReport, Surface, ToolRowView, UnknownEffectCall } from '@momonga/protocol';
 import { RunApiError } from '../client/runtime-client.ts';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
 import type { RunView } from '../client/views.ts';
@@ -228,23 +228,37 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
     ports.stderr.write(noteText(lines));
   };
 
+  const presentToolRow = (row: ToolRowView): void => {
+    switch (row.stage) {
+      case 'call':
+        titles.set(row.callId, row.title);
+        if (verbose) note([`momonga: ${row.name === undefined ? '' : `${row.name} `}${row.title}`]);
+        return;
+      case 'completed': {
+        const { denial, effect } = row.facts;
+        if (verbose || row.status === 'failed') {
+          const outcome = denial === undefined ? row.status : describeDenial(denial);
+          const reason = row.status === 'failed' && effect !== undefined ? row.output.trimEnd() : '';
+          note([`momonga: tool ${titles.get(row.callId) ?? row.callId} ${outcome}`, ...(reason === '' ? [] : reason.split('\n').map((line) => `  ${line}`))]);
+        }
+        if (row.status === 'completed' && effect?.outcome === 'applied') note(leadWith('momonga: ', row.output.trimEnd().split('\n')));
+        return;
+      }
+      case 'started':
+      case 'updated':
+        return;
+    }
+  };
+
   const present = (event: PublicRunEvent, agent: string | undefined): void => {
     const by = agent === undefined ? '' : ` (subagent ${agent})`;
     const ended = heldEndOf(event);
     if (ended !== undefined) note([`momonga: held call ${titles.get(ended.callId) ?? ended.callId} ${HELD_OUTCOME_WORDS[ended.outcome]}${ended.outcome === 'executed' ? ` (${ended.status})` : ''}`]);
+    if (isToolRowEvent(event)) {
+      presentToolRow(toolRowViewOf(event));
+      return;
+    }
     switch (event.type) {
-      case 'tool.call':
-        titles.set(event.callId, event.title);
-        if (verbose) note([`momonga: ${event.name} ${event.title}`]);
-        break;
-      case 'tool.completed':
-        if (verbose || event.status === 'failed') {
-          const outcome = event.denial === undefined ? event.status : describeDenial(event.denial);
-          const reason = event.status === 'failed' && event.effect !== undefined ? event.output.trimEnd() : '';
-          note([`momonga: tool ${titles.get(event.callId) ?? event.callId} ${outcome}`, ...(reason === '' ? [] : reason.split('\n').map((line) => `  ${line}`))]);
-        }
-        if (event.status === 'completed' && event.effect?.outcome === 'applied') note(leadWith('momonga: ', event.output.trimEnd().split('\n')));
-        break;
       case 'hook.completed': {
         const lines = describeHook(event, agent);
         if (lines.length > 0) note(leadWith('momonga: ', lines));
@@ -340,8 +354,6 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
       case 'hook.started':
       case 'tool.elicitation.resolved':
       case 'tool.elicitation.cancelled':
-      case 'tool.started':
-      case 'tool.updated':
       case 'verification.started':
       case 'tool.loaded':
       case 'tool.offered':
@@ -355,6 +367,8 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
       case 'inbox.changed':
       case 'memory.judged':
       case 'warnings.state':
+      case 'agent.state':
+      case 'agent.session':
       case 'peer.message.held':
       case 'peer.message.resolved':
       case 'session.updated':
@@ -395,7 +409,8 @@ export const createFrameSink = (ports: Pick<CliPorts, 'stdout' | 'stderr'>, form
     const event = frame.data;
     if (isOpaqueEvent(event)) return;
     track(event);
-    if (event.type === 'tool.call') titles.set(event.callId, event.title);
+    const row = isToolRowEvent(event) ? toolRowViewOf(event) : undefined;
+    if (row?.stage === 'call') titles.set(row.callId, row.title);
     if (event.type === 'tool.reconciled') found.set(event.callId, event.output);
     if (event.type === 'agent.message.delta') keep(event);
     if (event.type === 'model.stream.restarted') withdraw(event);

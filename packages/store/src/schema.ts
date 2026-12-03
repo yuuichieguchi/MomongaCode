@@ -1493,6 +1493,10 @@ CREATE INDEX events_warning_states ON events (session_id, id) WHERE type = 'warn
 CREATE INDEX events_notices ON events (session_id, id) WHERE type = 'notice';
 `;
 
+const AGENT_CONVERSATION_RECORDED = `
+SELECT 'event types: agent.tool.call, agent.tool.started, agent.tool.updated, agent.tool.completed, agent.state, agent.session';
+`;
+
 const SESSION_MESSAGING = `
 ALTER TABLE sessions ADD COLUMN name TEXT;
 ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
@@ -1887,5 +1891,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 66,
     name: 'index the warnings.state and notice events of a session, so the warning state of a screen is folded without scanning the events of the session; and record the session event type warnings.state, which a session writes when its screen begins and when a writer shows a warning of the session, so that a build without this migration reads it with tolerance',
     sql: WARNING_STATE_INDEXES,
+  },
+  {
+    version: 67,
+    name: "record the event types of a session an agent program runs: the run event types agent.tool.call, agent.tool.started, agent.tool.updated, agent.tool.completed, which a run writes for the agent's own tool calls, kinds of their own so that a build without this migration leaves them out of its fold and never takes them for calls it should run, and the session event types agent.state, agent.session, which a session writes for the state and the session the agent reports, so that a build without this migration reads them with tolerance: no table changes",
+    sql: AGENT_CONVERSATION_RECORDED,
   },
 ];

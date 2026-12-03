@@ -208,7 +208,7 @@ export type ReportAnomalyCause = (typeof REPORT_ANOMALY_CAUSES)[number];
 
 export type RunReportAnomaly = { seq: number; type: string; callId: string; cause: ReportAnomalyCause };
 
-export type RunFailedCallReport = { callId: string; tool: string; seq: number };
+export type RunFailedCallReport = { callId: string; tool?: string; seq: number };
 
 export type RunDelegationReport = { held: RunHeldCallReport[]; denied: RunDeniedCallReport[]; quiescent: boolean };
 

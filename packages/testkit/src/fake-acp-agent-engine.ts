@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -449,17 +450,64 @@ export const fakeAcpAgentLaunchesOf = (value: unknown): readonly FakeAcpAgentScr
 };
 
 const startFileOf = (directory: string, program: string, start: number): string => path.join(directory, `${program}.start-${start}.json`);
-const wireFileOf = (directory: string, program: string, start: number): string => path.join(directory, `${program}.wire-${start}.jsonl`);
+const wireFileOf = (directory: string, program: string, start: number, index: number): string => path.join(directory, `${program}.wire-${start}-${index}.json`);
 
-const claimStart = (directory: string, program: string, args: readonly string[]): number => {
-  for (let start = 0; ; start += 1) {
-    try {
-      fs.writeFileSync(startFileOf(directory, program, start), JSON.stringify({ args }), { mode: 0o600, flag: 'wx' });
-      return start;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
+export type RecordFiles = Pick<typeof fs, 'openSync' | 'writeFileSync' | 'closeSync' | 'linkSync' | 'unlinkSync'>;
+
+const failedThenCleaned = (failure: unknown, cleanUp: () => void): never => {
+  try {
+    cleanUp();
+  } catch (cleanUpFailure) {
+    throw new AggregateError([failure, cleanUpFailure], 'publishing a fake agent record failed, and cleaning up after it failed too');
   }
+  throw failure;
+};
+
+const linkedNew = (files: RecordFiles, staging: string, file: string): boolean => {
+  try {
+    files.linkSync(staging, file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+};
+
+const writtenAndClosed = (files: RecordFiles, descriptor: number, content: string): void => {
+  try {
+    files.writeFileSync(descriptor, content);
+  } catch (failure) {
+    failedThenCleaned(failure, () => files.closeSync(descriptor));
+  }
+  files.closeSync(descriptor);
+};
+
+export const publishNewRecord = (file: string, content: string, files: RecordFiles = fs): boolean => {
+  const staging = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  const descriptor = files.openSync(staging, 'wx', 0o600);
+  let published: boolean;
+  try {
+    writtenAndClosed(files, descriptor, content);
+    published = linkedNew(files, staging, file);
+  } catch (failure) {
+    return failedThenCleaned(failure, () => files.unlinkSync(staging));
+  }
+  files.unlinkSync(staging);
+  return published;
+};
+
+export const recordFakeAcpStart = (directory: string, program: string, args: readonly string[]): number => {
+  for (let start = 0; ; start += 1) if (publishNewRecord(startFileOf(directory, program, start), JSON.stringify({ args }))) return start;
+};
+
+export const recordFakeAcpWire = (directory: string, program: string, start: number, index: number, entry: FakeAcpWireEntry): void => {
+  if (!publishNewRecord(wireFileOf(directory, program, start, index), JSON.stringify(entry))) throw new Error(`the fake agent ${program} already recorded wire entry ${index} of start ${start}`);
+};
+
+const wireOf = (directory: string, program: string, start: number): FakeAcpWireEntry[] => {
+  const wire: FakeAcpWireEntry[] = [];
+  for (let index = 0; fs.existsSync(wireFileOf(directory, program, start, index)); index += 1) wire.push(wireEntryOf(JSON.parse(fs.readFileSync(wireFileOf(directory, program, start, index), 'utf8'))));
+  return wire;
 };
 
 export type FakeAcpLaunch = { readonly args: readonly string[]; readonly wire: readonly FakeAcpWireEntry[] };
@@ -474,9 +522,7 @@ export const readFakeAcpLaunches = (directory: string, program: string): readonl
   for (let start = 0; fs.existsSync(startFileOf(directory, program, start)); start += 1) {
     const started: unknown = JSON.parse(fs.readFileSync(startFileOf(directory, program, start), 'utf8'));
     if (!isRecord(started) || !Array.isArray(started['args']) || !started['args'].every((arg) => typeof arg === 'string')) return fail('a start record', started);
-    const wireFile = wireFileOf(directory, program, start);
-    const lines = fs.existsSync(wireFile) ? fs.readFileSync(wireFile, 'utf8').split('\n').filter((line) => line !== '') : [];
-    launches.push({ args: started['args'], wire: lines.map((line) => wireEntryOf(JSON.parse(line))) });
+    launches.push({ args: started['args'], wire: wireOf(directory, program, start) });
   }
   return launches;
 };
@@ -484,17 +530,20 @@ export const readFakeAcpLaunches = (directory: string, program: string): readonl
 export const runInstalledFakeAcpAgent = (scriptFile: string, program: string, args: readonly string[]): void => {
   const directory = path.dirname(scriptFile);
   const launches = fakeAcpAgentLaunchesOf(JSON.parse(fs.readFileSync(scriptFile, 'utf8')));
-  const start = claimStart(directory, program, args);
+  const start = recordFakeAcpStart(directory, program, args);
   const script = launches[start];
   if (script === undefined) {
     process.stderr.write(`the fake agent ${program} has no script for start ${start + 1}\n`);
     process.exitCode = 1;
     return;
   }
-  const wireFile = wireFileOf(directory, program, start);
   const stdio = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>);
+  let nextWireEntry = 0;
   serveFakeAcpAgent(script, stdio, {
-    record: (entry) => fs.appendFileSync(wireFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
+    record: (entry) => {
+      recordFakeAcpWire(directory, program, start, nextWireEntry, entry);
+      nextWireEntry += 1;
+    },
     exit: (code) => process.stdout.write('', () => process.exit(code)),
     fail: (error) => {
       process.stderr.write(`the fake agent ${program} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);

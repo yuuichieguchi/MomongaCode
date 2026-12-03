@@ -44,6 +44,20 @@ const crashThenReconcile = (outcome: 'already_applied' | 'unknown'): Timed[] => 
 
 const NO_EPISODES = { k: 0, n: 0, unknownEffect: 0, failed: 0, stopped: 0 };
 
+describe('foldFacts: the approval basis of own calls', () => {
+  it('counts the basis each own start carries', () => {
+    const facts = fold('based', [
+      [T0, started(1)],
+      [T0 + 10, toolCall('c1', 'write')],
+      [T0 + 20, { type: 'tool.started', callId: 'c1', idemKey: 'idem-c1', basis: 'rule' }],
+      [T0 + 30, toolCall('c2', 'read_only')],
+      [T0 + 40, { type: 'tool.started', callId: 'c2', idemKey: 'idem-c2', basis: 'read_only' }],
+      [T0 + 50, terminal('COMPLETED')],
+    ]);
+    expect(facts.basis).toEqual({ readOnly: 1, rule: 1, mode: 0, hook: 0, classifier: 0, person: 0 });
+  });
+});
+
 describe('foldFacts: the per-run facts', () => {
   it('stamps the definitions version and the run identity', () => {
     const facts = fold('r1', [

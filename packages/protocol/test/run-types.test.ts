@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { RUN_STATUSES, STOP_REASONS, TERMINAL_STATUSES } from '@momonga/protocol';
-import type { ApprovalResolver, FallbackNotice } from '@momonga/protocol';
+import type { AgentCallStage, ApprovalResolver, FallbackNotice } from '@momonga/protocol';
 import type {
   ApprovalBasis,
   CallTiming,
@@ -83,6 +83,10 @@ describe('run event payloads', () => {
   it('discriminates on exactly these types', () => {
     expectTypeOf<RunEventPayload['type']>().toEqualTypeOf<
       | 'user.message'
+      | 'agent.tool.call'
+      | 'agent.tool.started'
+      | 'agent.tool.updated'
+      | 'agent.tool.completed'
       | 'context.compacting'
       | 'context.inherited_compacted'
       | 'tool.permission.classifying'
@@ -473,6 +477,7 @@ describe('RunState', () => {
       evicted: string[];
       referencedOutputs?: string[];
       pins?: Record<string, unknown>;
+      agentCalls: Record<string, AgentCallStage>;
       pendingCalls: Record<
         string,
         {

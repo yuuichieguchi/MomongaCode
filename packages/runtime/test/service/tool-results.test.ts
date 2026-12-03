@@ -20,6 +20,27 @@ const startedRun = async () => {
   return { env, run, claim };
 };
 
+const agentCallEvents = (callId: string, output: string): RunEventPayload[] => [
+  asPayload({ type: 'agent.tool.call', callId, kind: 'execute', title: 'cat big', rawInput: { CommandLine: 'cat big' } }),
+  asPayload({ type: 'agent.tool.started', callId }),
+  asPayload({ type: 'agent.tool.completed', callId, status: 'completed', output }),
+];
+
+describe("GET /v1/runs/{id}/tool-results/{callId} of an agent's tool call", () => {
+  it('answers the same page as for an own call whose output was kept whole in its event', async () => {
+    const { env, run, claim } = await startedRun();
+    env.append(claim, callEvents('own_1', { status: 'completed', output: 'first\nsecond\n' }));
+    env.append(claim, agentCallEvents('agy_1', 'first\nsecond\n'));
+
+    const own = await env.http('GET', `/v1/runs/${run.id}/tool-results/own_1?offset=0`);
+    const agent = await env.http('GET', `/v1/runs/${run.id}/tool-results/agy_1?offset=0`);
+
+    expect(agent.status).toBe(200);
+    expectSchema('ToolResultPage', agent.json);
+    expect(agent.json).toEqual(own.json);
+  });
+});
+
 describe('GET /v1/runs/{id}/tool-results/{callId}', () => {
   it('answers a page of the stored output of a call whose output was kept whole in its event', async () => {
     const { env, run, claim } = await startedRun();

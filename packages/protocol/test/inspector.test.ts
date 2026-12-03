@@ -238,7 +238,6 @@ describe('Agent Inspector protocol helpers', () => {
     const snap = acc.snapshot();
     expect(snap.meta.bufferLimit).toBe(INSPECTOR_EVENT_BUFFER_LIMIT);
     expect(snap.meta.droppedEvents).toBe(10);
-    // Usage fields unavailable before any response stay null rather than 0.
     expect(snap.usage.totals.cachedInputTokens).toBeNull();
     expect(snap.usage.cache.hitRatio).toBeNull();
     expect(snap.usage.cost.totalUsd).toBeNull();
@@ -285,5 +284,36 @@ describe('Agent Inspector protocol helpers', () => {
     expect(stoppedSnap.agent.status).toBe('STOPPED');
     expect(stoppedSnap.agent.stopReason).toBe('max_steps');
     expect(validateSnapshot(stoppedSnap).valid).toBe(true);
+  });
+});
+
+describe("an agent's tool call in the inspector", () => {
+  const toolCallsAfter = (rows: readonly Record<string, unknown>[]) => {
+    const acc = createInspectorAccumulator({ now: () => 2000, redact: (text) => text });
+    acc.resetForSession({ id: 'sess-1', cwd: '/repo', model: 'openai/mock-model' });
+    rows.forEach((row, index) => acc.ingestEvent({ id: index + 1, runId: 'run-1', sessionId: 'sess-1', seq: index + 1, step: 1, createdAt: 1000 + index, ...row } as PublicRunEvent));
+    return acc.snapshot().execution.toolCalls;
+  };
+
+  it.each([
+    ['other', undefined],
+    ['read', 'read_only'],
+    ['edit', 'write'],
+    ['execute', 'exec'],
+  ] as const)('of ACP kind %s is one tool execution, as the own call whose side effect is %s', (kind, sideEffect) => {
+    const own = toolCallsAfter([
+      { type: 'tool.call', callId: 'x1', providerCallId: 'x1', name: kind, kind, ...(sideEffect === undefined ? {} : { sideEffect }), title: 'make', rawInput: { command: 'make' } },
+      { type: 'tool.started', callId: 'x1', idemKey: 'k-x1' },
+      { type: 'tool.completed', callId: 'x1', status: 'failed', output: 'make: no rule' },
+    ]);
+    expect(own).toEqual([expect.objectContaining({ callId: 'x1', name: kind, kind, status: 'failed', outputSummary: 'make: no rule' })]);
+    expect(own[0]?.sideEffect).toBe(sideEffect);
+    expect(
+      toolCallsAfter([
+        { type: 'agent.tool.call', callId: 'x1', kind, title: 'make', rawInput: { command: 'make' } },
+        { type: 'agent.tool.started', callId: 'x1' },
+        { type: 'agent.tool.completed', callId: 'x1', status: 'failed', output: 'make: no rule' },
+      ]),
+    ).toEqual(own);
   });
 });

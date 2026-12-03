@@ -70,6 +70,7 @@ describe('initialRunState', () => {
       taskSeq: 1,
       workingFacts: { written: [], commands: [], messages: [], itemEvents: [] },
       evicted: [],
+      agentCalls: {},
       pendingCalls: {},
       notes: [],
       toolCallCounts: {},

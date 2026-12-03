@@ -37,6 +37,8 @@ export const stoppedByLine = (stopped: BudgetExhausted): string => budgetSentenc
 
 const HELD_OUTCOME_TEXT = { executed: 'approved and run', rejected: 'rejected', withdrawn: 'withdrawn' } as const;
 
+const toolPart = (tool: string | undefined): string => (tool === undefined ? '' : `${tool}  `);
+
 const heldLine = (held: RunDelegationReport['held'][number]): string => {
   const outcome = held.outcome === undefined ? 'still held' : held.outcome === 'executed' ? `${HELD_OUTCOME_TEXT.executed}, late result ${held.status ?? 'not recorded'}` : HELD_OUTCOME_TEXT[held.outcome];
   return `  ${held.tool}  ${outcome}  (${held.reason})`;
@@ -62,7 +64,7 @@ const ANOMALY_TEXT: Record<RunReportAnomaly['cause'], string> = {
   not_held: 'ends a hold the run did not open',
 };
 
-const failedCallLines = (calls: readonly RunFailedCallReport[]): string[] => ['failed calls:', ...calls.map((call) => `  ${call.tool}  ${call.callId}  (seq ${call.seq})`)];
+const failedCallLines = (calls: readonly RunFailedCallReport[]): string[] => ['failed calls:', ...calls.map((call) => `  ${toolPart(call.tool)}${call.callId}  (seq ${call.seq})`)];
 
 const anomalyLines = (anomalies: readonly RunReportAnomaly[]): string[] => [
   'journal anomalies (the report shows the rest of the journal):',

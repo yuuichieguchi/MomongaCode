@@ -7,6 +7,8 @@ import { reportedCachedTokensOf } from './open-responses.ts';
 import type { CacheMissCause } from './prefix-events.ts';
 import type { PublicRunEvent, PublicStreamEvent } from './run-api.ts';
 import { STOP_REASONS } from './run-types.ts';
+import { isToolRowEvent, toolRowViewOf } from './agent-events.ts';
+import type { ToolRowPayload, ToolRowView } from './agent-events.ts';
 import type { PermissionMode, RunStatus, SideEffect, StopReason, ToolKind } from './run-types.ts';
 import { isOpaqueEvent } from './run-api.ts';
 import type { TokenAnatomy } from './token-anatomy.ts';
@@ -373,9 +375,9 @@ export type InspectorToolExecution = {
   readonly callId: string;
   readonly runId: string;
   readonly step: number;
-  readonly name: string;
+  readonly name?: string;
   readonly title: string;
-  readonly kind: ToolKind;
+  readonly kind?: ToolKind;
   readonly sideEffect?: SideEffect;
   readonly status: InspectorToolStatus;
   readonly startedAt: number;
@@ -1115,9 +1117,96 @@ export const createInspectorAccumulator = (options: InspectorAccumulatorOptions)
     denied: tools.filter((t) => t.status === 'denied').length,
   });
 
-  const applyRunEvent = (event: PublicRunEvent): boolean => {
+  const applyToolRow = (event: Extract<PublicRunEvent, ToolRowPayload>, row: ToolRowView, at: number): boolean => {
+    switch (row.stage) {
+      case 'call': {
+        const toolCalls = [...state.execution.toolCalls];
+        if (!toolCalls.some((t) => t.callId === row.callId)) {
+          clampPush(
+            toolCalls,
+            {
+              callId: row.callId,
+              runId: event.runId,
+              step: event.step,
+              ...(row.name === undefined ? {} : { name: row.name }),
+              title: redact(row.title),
+              ...(row.kind === undefined ? {} : { kind: row.kind }),
+              ...(row.sideEffect === undefined ? {} : { sideEffect: row.sideEffect }),
+              status: 'requested',
+              startedAt: at,
+              endedAt: null,
+              durationMs: null,
+              argsSummary: redact(summarizeArgs(row.input)),
+              outputSummary: '',
+              outputBytes: null,
+              truncated: false,
+              permission: {},
+              sandbox: state.session.sandbox,
+            },
+            toolLimit,
+          );
+        }
+        state = {
+          ...state,
+          agent: { ...state.agent, phase: 'tool_pending', updatedAt: at },
+          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
+        };
+        return true;
+      }
+      case 'started': {
+        const toolCalls = state.execution.toolCalls.map((t) =>
+          t.callId === row.callId
+            ? {
+                ...t,
+                status: 'running' as const,
+                startedAt: at,
+                permission: { ...t.permission, ...(row.basis === undefined ? {} : { basis: row.basis }) },
+              }
+            : t,
+        );
+        state = {
+          ...state,
+          agent: { ...state.agent, waitingForTool: true, phase: 'running_tool', updatedAt: at },
+          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
+        };
+        return true;
+      }
+      case 'completed': {
+        const { facts } = row;
+        const toolCalls = state.execution.toolCalls.map((t) => {
+          if (t.callId !== row.callId) return t;
+          const status: InspectorToolStatus = facts.denial !== undefined ? 'denied' : row.status === 'completed' ? 'completed' : 'failed';
+          return {
+            ...t,
+            status,
+            endedAt: at,
+            durationMs: Math.max(0, at - t.startedAt),
+            outputSummary: redact(previewSlice(row.output, 160)),
+            outputBytes: row.output.length,
+            truncated: facts.truncated === true,
+            ...(facts.handle === undefined ? {} : { handle: facts.handle }),
+            ...(row.status === 'failed' ? { error: redact(previewSlice(row.output, 160)) } : {}),
+            permission: {
+              ...t.permission,
+              ...(facts.denial === undefined ? {} : { denialSource: facts.denial.source, denialReason: redact(facts.denial.reason) }),
+            },
+          };
+        });
+        const anyRunning = toolCalls.some((t) => t.status === 'running');
+        state = {
+          ...state,
+          agent: { ...state.agent, waitingForTool: anyRunning, updatedAt: at },
+          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
+        };
+        return true;
+      }
+      case 'updated':
+        return false;
+    }
+  };
+
+  const applyOtherRunEvent = (event: Exclude<PublicRunEvent, ToolRowPayload>, at: number): boolean => {
     let changed = true;
-    const at = event.createdAt;
     switch (event.type) {
       case 'run.started': {
         state = {
@@ -1351,40 +1440,6 @@ export const createInspectorAccumulator = (options: InspectorAccumulatorOptions)
         state = { ...state, usage: recomputeUsage(requests, state.usage) };
         break;
       }
-      case 'tool.call': {
-        const toolCalls = [...state.execution.toolCalls];
-        if (!toolCalls.some((t) => t.callId === event.callId)) {
-          clampPush(
-            toolCalls,
-            {
-              callId: event.callId,
-              runId: event.runId,
-              step: event.step,
-              name: event.name,
-              title: redact(event.title),
-              kind: event.kind,
-              ...(event.sideEffect === undefined ? {} : { sideEffect: event.sideEffect }),
-              status: 'requested',
-              startedAt: at,
-              endedAt: null,
-              durationMs: null,
-              argsSummary: redact(summarizeArgs(event.rawInput)),
-              outputSummary: '',
-              outputBytes: null,
-              truncated: false,
-              permission: {},
-              sandbox: state.session.sandbox,
-            },
-            toolLimit,
-          );
-        }
-        state = {
-          ...state,
-          agent: { ...state.agent, phase: 'tool_pending', updatedAt: at },
-          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
-        };
-        break;
-      }
       case 'tool.permission.requested': {
         const toolCalls = state.execution.toolCalls.map((t) =>
           t.callId === event.callId ? { ...t, status: 'awaiting_approval' as const } : t,
@@ -1436,52 +1491,6 @@ export const createInspectorAccumulator = (options: InspectorAccumulatorOptions)
         state = {
           ...state,
           agent: { ...state.agent, waitingForElicitation: false, updatedAt: at },
-        };
-        break;
-      }
-      case 'tool.started': {
-        const toolCalls = state.execution.toolCalls.map((t) =>
-          t.callId === event.callId
-            ? {
-                ...t,
-                status: 'running' as const,
-                startedAt: at,
-                permission: { ...t.permission, ...(event.basis === undefined ? {} : { basis: event.basis }) },
-              }
-            : t,
-        );
-        state = {
-          ...state,
-          agent: { ...state.agent, waitingForTool: true, phase: 'running_tool', updatedAt: at },
-          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
-        };
-        break;
-      }
-      case 'tool.completed': {
-        const toolCalls = state.execution.toolCalls.map((t) => {
-          if (t.callId !== event.callId) return t;
-          const status: InspectorToolStatus = event.denial !== undefined ? 'denied' : event.status === 'completed' ? 'completed' : 'failed';
-          return {
-            ...t,
-            status,
-            endedAt: at,
-            durationMs: Math.max(0, at - t.startedAt),
-            outputSummary: redact(previewSlice(event.output, 160)),
-            outputBytes: event.output.length,
-            truncated: event.truncated === true,
-            ...(event.handle === undefined ? {} : { handle: event.handle }),
-            ...(event.status === 'failed' ? { error: redact(previewSlice(event.output, 160)) } : {}),
-            permission: {
-              ...t.permission,
-              ...(event.denial === undefined ? {} : { denialSource: event.denial.source, denialReason: redact(event.denial.reason) }),
-            },
-          };
-        });
-        const anyRunning = toolCalls.some((t) => t.status === 'running');
-        state = {
-          ...state,
-          agent: { ...state.agent, waitingForTool: anyRunning, updatedAt: at },
-          execution: { ...state.execution, toolCalls, toolSummary: summarizeTools(toolCalls) },
         };
         break;
       }
@@ -1707,6 +1716,12 @@ export const createInspectorAccumulator = (options: InspectorAccumulatorOptions)
         changed = false;
         break;
     }
+    return changed;
+  };
+
+  const applyRunEvent = (event: PublicRunEvent): boolean => {
+    const at = event.createdAt;
+    const changed = isToolRowEvent(event) ? applyToolRow(event, toolRowViewOf(event), at) : applyOtherRunEvent(event, at);
     if (changed) {
       state = withDiagnostics({
         ...state,

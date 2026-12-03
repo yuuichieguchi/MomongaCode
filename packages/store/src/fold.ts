@@ -20,8 +20,10 @@ import {
   withVerificationCompleted,
   withVerificationStarted,
   withWritten,
+  agentCallStagesAfter,
+  isOwnRunEvent,
 } from '@momonga/protocol';
-import type { HeldCall, InputItem, ReconciledOutcome, RunEvent, RunEventPayload, RunState, StopReason, StoredModelCost, ToolFile, WorkingFacts } from '@momonga/protocol';
+import type { HeldCall, OwnRunEvent, InputItem, ReconciledOutcome, RunEvent, RunEventPayload, RunState, StopReason, StoredModelCost, ToolFile, WorkingFacts } from '@momonga/protocol';
 import { applyInheritance, applyReferenceInheritance, isReferenceInherited } from './inherit.ts';
 import { itemsOfEvent } from './history-items.ts';
 import type { ItemFacts, ProducedItem } from './history-items.ts';
@@ -42,6 +44,7 @@ export const initialRunState = (ids: { runId: string; sessionId: string; fence: 
   nextItemSeq: 1,
   workingFacts: emptyWorkingFacts(),
   evicted: [],
+  agentCalls: {},
   pendingCalls: {},
   notes: [],
   toolCallCounts: {},
@@ -203,7 +206,7 @@ const appendItems = (state: RunState, items: readonly ProducedItem[], eventSeq: 
     nextItemSeq: state.nextItemSeq + items.length,
   });
 
-const withEventItems = (facts: RunState, event: RunEvent, state: RunState = facts): RunState => appendItems(state, itemsOfEvent(event, itemFactsOf(facts, event.type)), event.seq);
+const withEventItems = (facts: RunState, event: OwnRunEvent, state: RunState = facts): RunState => appendItems(state, itemsOfEvent(event, itemFactsOf(facts, event.type)), event.seq);
 
 const finishCall = (state: RunState, event: Extract<RunEvent, { type: 'tool.completed' | 'tool.reconciled' }>, status: PendingCall['status']): RunState => {
   const call = requireCall(state, event.callId, event.type);
@@ -434,7 +437,7 @@ const withLoadedTools = (current: readonly string[], names: readonly string[]): 
 const withSkill = (current: RunState['activatedSkills'], skill: RunState['activatedSkills'][number]): RunState['activatedSkills'] =>
   current.some((entry) => entry.name === skill.name) ? current : [...current, skill];
 
-const applyEvent = (state: RunState, event: RunEvent): RunState => {
+const applyEvent = (state: RunState, event: OwnRunEvent): RunState => {
   switch (event.type) {
     case 'user.message': {
       const { lastResponse: _answered, ...rest } = state;
@@ -701,6 +704,6 @@ const applyEvent = (state: RunState, event: RunEvent): RunState => {
 };
 
 export const foldRunState = (state: RunState, event: RunEvent): RunState => {
-  const next = applyEvent(state, event);
+  const next = isOwnRunEvent(event) ? applyEvent(state, event) : { ...state, agentCalls: agentCallStagesAfter(state.agentCalls, event) };
   return { ...next, step: Math.max(next.step, event.step), lastSeq: event.seq };
 };

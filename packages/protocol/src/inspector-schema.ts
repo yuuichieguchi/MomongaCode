@@ -432,7 +432,7 @@ export const inspectorSnapshotSchema = (memoryViewSchema: JsonSchema, tokenAnato
                   ),
                   sandbox: nullable(string),
                 },
-                ['callId', 'runId', 'step', 'name', 'title', 'kind', 'status', 'startedAt', 'endedAt', 'durationMs', 'argsSummary', 'outputSummary', 'outputBytes', 'truncated', 'permission', 'sandbox'],
+                ['callId', 'runId', 'step', 'title', 'status', 'startedAt', 'endedAt', 'durationMs', 'argsSummary', 'outputSummary', 'outputBytes', 'truncated', 'permission', 'sandbox'],
               ),
             },
             toolSummary: closed(

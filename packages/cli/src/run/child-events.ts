@@ -1,4 +1,4 @@
-import { NO_CHECK_DECLARED_CODE } from '@momonga/protocol';
+import { NO_CHECK_DECLARED_CODE, isToolRowEvent, toolRowViewOf } from '@momonga/protocol';
 import type { PublicRunEvent } from '@momonga/protocol';
 
 export const noEventTypeLeft = (_event: never): undefined => undefined;
@@ -6,17 +6,16 @@ export const noEventTypeLeft = (_event: never): undefined => undefined;
 const qualified = (runId: string, callId: string): string => `${runId}/${callId}`;
 
 export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEvent | undefined => {
+  if (isToolRowEvent(event)) {
+    const { title } = toolRowViewOf(event);
+    return { ...event, callId: qualified(event.runId, event.callId), ...(title === undefined ? {} : { title: `${agent}: ${title}` }) };
+  }
   switch (event.type) {
-    case 'tool.call':
-      return { ...event, callId: qualified(event.runId, event.callId), title: `${agent}: ${event.title}` };
     case 'hook.completed':
       return !('runId' in event) || event.callId === undefined ? event : { ...event, callId: qualified(event.runId, event.callId) };
     case 'tool.permission.classified':
     case 'tool.permission.requested':
     case 'tool.elicitation.requested':
-    case 'tool.started':
-    case 'tool.updated':
-    case 'tool.completed':
     case 'tool.reconciled':
     case 'tool.held':
     case 'tool.held.resolved':
@@ -64,6 +63,8 @@ export const asChildEvent = (event: PublicRunEvent, agent: string): PublicRunEve
     case 'inbox.changed':
     case 'memory.judged':
     case 'warnings.state':
+    case 'agent.state':
+    case 'agent.session':
     case 'peer.message.held':
     case 'peer.message.resolved':
     case 'session.updated':

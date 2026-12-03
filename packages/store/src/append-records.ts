@@ -1,10 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson } from '@momonga/foundation';
-import { ERROR_WINDOW, UNKNOWN_ANSWERER, assistantTextOf } from '@momonga/protocol';
-import type { RunEventPayload, SessionEventPayload } from '@momonga/protocol';
+import { ERROR_WINDOW, UNKNOWN_ANSWERER, assistantTextOf, isOwnRunEvent, toolRowOf } from '@momonga/protocol';
+import type { AgentToolPayload, RunEventPayload, SessionEventPayload } from '@momonga/protocol';
 import { corrupt, expectRecord, isRecord, readerFor } from './rows.ts';
 import type { Row } from './rows.ts';
-import { DRAFT_PART_KINDS, INDEXED_PAYLOAD_TYPES, eventDraftOf, locationPathsOf } from './search-documents.ts';
+import { DRAFT_PART_KINDS, eventDraftOf, isIndexedPayload } from './search-documents.ts';
 import type { DraftPart, StepDraft } from './search-documents.ts';
 import type { MeterKey, MeterRecord, SessionTouched, StartedCall } from './types.ts';
 
@@ -28,6 +28,10 @@ export const columnsOf = (payload: RunEventPayload | SessionEventPayload): Event
       return { ...NO_COLUMNS, callId: payload.callId, approvalId: payload.inputId };
     case 'tool.reconciled':
     case 'tool.unclassified':
+    case 'agent.tool.call':
+    case 'agent.tool.started':
+    case 'agent.tool.updated':
+    case 'agent.tool.completed':
       return { ...NO_COLUMNS, callId: payload.callId };
     case 'tool.unknown.requested':
       return { ...NO_COLUMNS, callId: payload.callIds[0] ?? null, approvalId: payload.approvalId };
@@ -271,13 +275,13 @@ export const createAppendRecords = (db: DatabaseSync, options: { onDecode?: (row
   };
 
   const recordIndexedChars = (event: RecordedEvent): void => {
-    if (INDEXED_PAYLOAD_TYPES.some((type) => type === event.payload.type)) sql.addIndexedChars.run({ runId: event.runId, eventId: event.eventId });
+    if (isIndexedPayload(event.payload)) sql.addIndexedChars.run({ runId: event.runId, eventId: event.eventId });
   };
 
   const recordSearchDraft = (event: RecordedEvent): void => {
     const { runId, seq, step } = event;
     if (sql.runIndexed.get({ runId }) !== undefined) return;
-    const draft = eventDraftOf({ step, type: event.payload.type, payload: event.payload });
+    const draft = eventDraftOf(step, event.payload);
     if (draft.task !== undefined) sql.setDraftTask.run({ runId, task: draft.task });
     if (draft.finalText !== undefined) sql.setDraftFinalText.run({ runId, finalText: draft.finalText });
     if (step === 0) return;
@@ -312,11 +316,10 @@ export const createAppendRecords = (db: DatabaseSync, options: { onDecode?: (row
   };
 
   const recordTouched = (event: RecordedEvent): void => {
-    if (event.payload.type !== 'tool.call') return;
-    for (const path of locationPathsOf(event.payload)) sql.insertTouched.run({ sessionId: event.sessionId, path, eventId: event.eventId });
+    for (const path of toolRowOf(event.payload)?.paths ?? []) sql.insertTouched.run({ sessionId: event.sessionId, path, eventId: event.eventId });
   };
 
-  const recordRunFacts = (event: RecordedEvent): void => {
+  const recordRunFacts = (event: RecordedEvent & { payload: Exclude<RecordedEvent['payload'], AgentToolPayload> }): void => {
     const { runId, payload } = event;
     switch (payload.type) {
       case 'model.requested':
@@ -359,7 +362,7 @@ export const createAppendRecords = (db: DatabaseSync, options: { onDecode?: (row
   };
 
   const RECORDERS: Record<RecordDerivation, (event: RecordedEvent) => void> = {
-    [APPEND_TIME_RECORDS_DERIVATION]: recordRunFacts,
+    [APPEND_TIME_RECORDS_DERIVATION]: (event) => (isOwnRunEvent(event.payload) ? recordRunFacts({ ...event, payload: event.payload }) : undefined),
     [SESSION_TOUCHED_DERIVATION]: recordTouched,
     [RUN_ANSWERERS_DERIVATION]: recordAnswerer,
     [INDEXED_CHARS_DERIVATION]: recordIndexedChars,

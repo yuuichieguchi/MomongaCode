@@ -182,7 +182,7 @@ describe('the snapshot of a run with an unknown effect', () => {
     const state = stateOf(store, runId);
     const encoded = encodedRunState(state);
     expect(encoded.read()).toEqual(state);
-    expect(SNAPSHOT_STATE_VERSION).toBe(26);
+    expect(SNAPSHOT_STATE_VERSION).toBe(27);
     encoded.mutate(`json_remove(json_set(state_json, '$.stateVersion', ${SNAPSHOT_STATE_VERSION - 1}), '$.unknownEffects')`);
     expect(encoded.read()).toBeUndefined();
     expect(await foldedRunState(store, runId)).toEqual(state);

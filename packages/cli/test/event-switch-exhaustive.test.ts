@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVENT_TYPES } from '@momonga/protocol';
+import { EVENT_TYPES, TOOL_ROW_TYPES } from '@momonga/protocol';
 import type { PublicRunEvent } from '@momonga/protocol';
 import { describe, expect, it } from 'vitest';
 import { asChildEvent, noEventTypeLeft } from '../src/run/child-events.ts';
@@ -32,9 +32,12 @@ export const unionWithAnAddedMember = (event: PublicRunEvent | AddedMember): voi
 const eventOf = (type: string): PublicRunEvent => ({ type, id: 1, seq: 1, step: 0, createdAt: 0, sessionId: 's', runId: 'r', callId: 'c', callIds: ['c'], title: 't' }) as unknown as PublicRunEvent;
 
 describe('the event switches of the headless run', () => {
-  it.each(SWITCHES)('$name names every event type of the protocol', (entry) => {
+  it.each(SWITCHES)('$name names every event type of the protocol, and reads every tool row through the one read view', (entry) => {
     const text = switchTextOf(entry);
-    expect(EVENT_TYPES.filter((type) => !text.includes(`case '${type}':`))).toEqual([]);
+    const toolRowTypes: readonly string[] = TOOL_ROW_TYPES;
+    expect(text).toContain('if (isToolRowEvent(event))');
+    expect(EVENT_TYPES.filter((type) => !text.includes(`case '${type}':`) && !toolRowTypes.includes(type))).toEqual([]);
+    expect(toolRowTypes.filter((type) => text.includes(`case '${type}':`))).toEqual([]);
   });
 
   it.each(SWITCHES)('$name ends in the never check, not in a default that passes any type', (entry) => {

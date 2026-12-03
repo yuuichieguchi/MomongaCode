@@ -1,6 +1,7 @@
 import { HISTORY_OUTPUT_HEAD_CHARS, HISTORY_OUTPUT_TAIL_CHARS, keepingHeadAndTail } from '@momonga/foundation';
 import type { Redactor } from '@momonga/foundation';
-import { TERMINAL_STATUSES, assistantTextOf } from '@momonga/protocol';
+import { TERMINAL_STATUSES, assistantTextOf, toolRowOf } from '@momonga/protocol';
+import type { RunEventPayload, SessionEventPayload, ToolRowView } from '@momonga/protocol';
 import { isRecord } from './rows.ts';
 
 export type SearchDocument = {
@@ -13,8 +14,6 @@ export type SearchDocument = {
 };
 
 const OUTCOME_LABEL_CHARS = Math.max(...TERMINAL_STATUSES.map((status) => status.length));
-
-export const INDEXED_PAYLOAD_TYPES = ['user.message', 'model.responded', 'tool.call', 'tool.completed'] as const;
 
 export const DRAFT_PART_KINDS = ['text', 'call', 'output'] as const;
 
@@ -30,42 +29,36 @@ export type StepDraft = { step: number; seqFrom: number; seqTo: number; parts: D
 
 const headAndTail = (text: string): string => keepingHeadAndTail(text, HISTORY_OUTPUT_HEAD_CHARS, HISTORY_OUTPUT_TAIL_CHARS);
 
-const stringField = (record: Record<string, unknown>, key: string): string | undefined => {
-  const value = record[key];
-  return typeof value === 'string' ? value : undefined;
-};
-
 const responseTextOf = (response: unknown): string =>
   isRecord(response) && Array.isArray(response['output']) ? assistantTextOf(response['output']) : '';
 
-export const locationPathsOf = (payload: Record<string, unknown>): string[] => {
-  const locations = payload['locations'];
-  if (!Array.isArray(locations)) return [];
-  return locations.flatMap((location: unknown) => (isRecord(location) && typeof location['path'] === 'string' ? [location['path']] : []));
-};
-
 const stepPart = (step: number, part: DraftPart): { part?: DraftPart } => (step === 0 ? {} : { part });
 
-export const eventDraftOf = (event: { step: number; type: string; payload: Record<string, unknown> }): EventDraft => {
-  const { step, payload } = event;
-  switch (event.type) {
-    case 'user.message': {
-      const text = stringField(payload, 'text') ?? '';
-      return step === 0 ? { task: text } : { part: { kind: 'text', body: text, paths: [] } };
+const toolDraftOf = (step: number, row: ToolRowView | undefined): EventDraft => {
+  switch (row?.stage) {
+    case 'call': {
+      const { title, paths } = row;
+      return stepPart(step, { kind: 'call', body: [row.name ?? '', title, ...paths.filter((path) => !title.includes(path))].join(' '), paths: [...paths] });
     }
+    case 'completed':
+      return stepPart(step, { kind: 'output', body: row.output, paths: [] });
+    case 'started':
+    case 'updated':
+    case undefined:
+      return {};
+  }
+};
+
+export const eventDraftOf = (step: number, payload: RunEventPayload | SessionEventPayload): EventDraft => {
+  switch (payload.type) {
+    case 'user.message':
+      return step === 0 ? { task: payload.text } : { part: { kind: 'text', body: payload.text, paths: [] } };
     case 'model.responded': {
-      const text = responseTextOf(payload['response']);
+      const text = responseTextOf(payload.response);
       return { ...(text === '' ? {} : { finalText: text }), ...stepPart(step, { kind: 'text', body: text, paths: [] }) };
     }
-    case 'tool.call': {
-      const title = stringField(payload, 'title') ?? '';
-      const paths = locationPathsOf(payload);
-      return stepPart(step, { kind: 'call', body: [stringField(payload, 'name') ?? '', title, ...paths.filter((path) => !title.includes(path))].join(' '), paths });
-    }
-    case 'tool.completed':
-      return stepPart(step, { kind: 'output', body: stringField(payload, 'output') ?? '', paths: [] });
     default:
-      return {};
+      return toolDraftOf(step, toolRowOf(payload));
   }
 };
 
@@ -90,3 +83,7 @@ export const stepDocumentOf = (draft: StepDraft, redactor: Redactor): SearchDocu
   if (body === '') return undefined;
   return { level: 'step', step: draft.step, seqFrom: draft.seqFrom, seqTo: draft.seqTo, body, paths: [...new Set(draft.parts.flatMap((part) => part.paths))] };
 };
+
+const A_STEP_OF_A_TURN = 1;
+
+export const isIndexedPayload = (payload: RunEventPayload | SessionEventPayload): boolean => eventDraftOf(A_STEP_OF_A_TURN, payload).part !== undefined;

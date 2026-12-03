@@ -1,4 +1,4 @@
-import { NOT_RUN_REASONS, RESIDUAL_RISK_CODES, completionMutates, conditionOwed, heldEndOf, pinnedMandateOf, reconciliationMutates } from '@momonga/protocol';
+import { NOT_RUN_REASONS, RESIDUAL_RISK_CODES, TOOL_ROW_TYPES, completionMutates, conditionOwed, heldEndOf, isToolRowEvent, pinnedMandateOf, reconciliationMutates, toolRowViewOf } from '@momonga/protocol';
 import type {
   BudgetExhausted,
   ConditionResult,
@@ -18,9 +18,10 @@ import type {
   RunHeldCallReport,
   RunReport,
   RunReportAnomaly,
+  ToolRowView,
 } from '@momonga/protocol';
 
-type CallRecord = MutationFacts & { name: string; waitsOnRun: boolean; completedStatus: 'completed' | 'failed' | undefined };
+type CallRecord = MutationFacts & { name?: string; waitsOnRun: boolean; completedStatus: 'completed' | 'failed' | undefined };
 
 type CheckRecord = { rounds: Set<number>; last: Extract<RunEvent, { type: 'verification.completed' }> | undefined };
 
@@ -36,13 +37,11 @@ const notRunReasonOf = (status: string, stopReason: string | undefined): NotRunR
 export const RUN_REPORT_EVENT_TYPES = [
   'run.started',
   'run.status',
-  'tool.call',
+  ...TOOL_ROW_TYPES,
   'tool.unclassified',
   'tool.permission.requested',
   'tool.permission.resolved',
-  'tool.started',
   'tool.waiting',
-  'tool.completed',
   'tool.reconciled',
   'verification.completed',
   'budget.exhausted',
@@ -108,8 +107,60 @@ export const createRunReportFold = (): RunReportFold => {
     held.set(ended.callId, { ...open, outcome: ended.outcome, status: ended.status, resolvedSeq: event.seq });
   };
 
+  const toolPart = (name: string | undefined): { tool?: string } => (name === undefined ? {} : { tool: name });
+
+  const ownToolOf = (call: CallRecord, callId: string): string => {
+    if (call.name === undefined) throw new Error(`a held or denied call is always an own call with a tool name, but the call ${callId} has no tool name`);
+    return call.name;
+  };
+
+  const addRow = (event: RunEvent, row: ToolRowView): void => {
+    switch (row.stage) {
+      case 'call':
+        calls.set(row.callId, {
+          ...(row.sideEffect === undefined ? {} : { sideEffect: row.sideEffect }),
+          rejected: false,
+          ...(row.name === undefined ? {} : { name: row.name }),
+          waitsOnRun: false,
+          completedStatus: undefined,
+        });
+        break;
+      case 'started': {
+        const call = knownCall(event, row.callId);
+        if (call !== undefined && row.basis !== undefined) call.basis = row.basis;
+        break;
+      }
+      case 'completed': {
+        const call = knownCall(event, row.callId);
+        if (call === undefined) break;
+        const { facts } = row;
+        call.completedStatus = row.status;
+        if (row.status === 'failed' && facts.denial === undefined) failedCalls.push({ callId: row.callId, ...toolPart(call.name), seq: event.seq });
+        if (facts.denial !== undefined) denials += 1;
+        if (facts.denial?.source === 'mandate' || facts.denial?.source === 'held') denied.push({ callId: row.callId, tool: ownToolOf(call, row.callId), source: facts.denial.source, reason: facts.denial.reason });
+        if (facts.truncated === true) truncatedOutputs += 1;
+        recordEffect(row.callId, facts.effect);
+        if (completionMutates(call, { ...facts, status: row.status })) {
+          const changed = facts.files?.filter((file) => file.access !== 'read') ?? [];
+          recordMutation(changed.length > 0, event.seq);
+          for (const file of changed) written.set(file.path, { ...(file.sha256 === undefined ? {} : { sha256: file.sha256 }), lastSeq: event.seq });
+        }
+        if (facts.command !== undefined && row.status === 'completed' && facts.exitCode !== undefined && facts.denial === undefined) {
+          completedCommands.push({ command: facts.command, exitCode: facts.exitCode, seq: event.seq });
+        }
+        break;
+      }
+      case 'updated':
+        break;
+    }
+  };
+
   const add = (event: RunEvent): void => {
     endHold(event);
+    if (isToolRowEvent(event)) {
+      addRow(event, toolRowViewOf(event));
+      return;
+    }
     switch (event.type) {
       case 'run.started':
         pins ??= event.pins;
@@ -117,15 +168,6 @@ export const createRunReportFold = (): RunReportFold => {
       case 'run.status':
         status = event.to;
         stopReason = event.to === 'STOPPED' ? event.reason : undefined;
-        break;
-      case 'tool.call':
-        calls.set(event.callId, {
-          ...(event.sideEffect === undefined ? {} : { sideEffect: event.sideEffect }),
-          rejected: false,
-          name: event.name,
-          waitsOnRun: false,
-          completedStatus: undefined,
-        });
         break;
       case 'tool.permission.requested':
         approvals.set(event.approvalId, { callId: event.callId, rejecting: new Set(event.options.filter((option) => option.kind.startsWith('reject')).map((option) => option.optionId)) });
@@ -142,34 +184,10 @@ export const createRunReportFold = (): RunReportFold => {
         if (call !== undefined) call.effectUnclassified = true;
         break;
       }
-      case 'tool.started': {
-        const call = knownCall(event, event.callId);
-        if (call !== undefined && event.basis !== undefined) call.basis = event.basis;
-        break;
-      }
       case 'tool.waiting': {
         if (event.awaits.kind !== 'run') break;
         const call = knownCall(event, event.callId);
         if (call !== undefined) call.waitsOnRun = true;
-        break;
-      }
-      case 'tool.completed': {
-        const call = knownCall(event, event.callId);
-        if (call === undefined) break;
-        call.completedStatus = event.status;
-        if (event.status === 'failed' && event.denial === undefined) failedCalls.push({ callId: event.callId, tool: call.name, seq: event.seq });
-        if (event.denial !== undefined) denials += 1;
-        if (event.denial?.source === 'mandate' || event.denial?.source === 'held') denied.push({ callId: event.callId, tool: call.name, source: event.denial.source, reason: event.denial.reason });
-        if (event.truncated === true) truncatedOutputs += 1;
-        recordEffect(event.callId, event.effect);
-        if (completionMutates(call, event)) {
-          const changed = event.files?.filter((file) => file.access !== 'read') ?? [];
-          recordMutation(changed.length > 0, event.seq);
-          for (const file of changed) written.set(file.path, { ...(file.sha256 === undefined ? {} : { sha256: file.sha256 }), lastSeq: event.seq });
-        }
-        if (event.command !== undefined && event.status === 'completed' && event.exitCode !== undefined && event.denial === undefined) {
-          completedCommands.push({ command: event.command, exitCode: event.exitCode, seq: event.seq });
-        }
         break;
       }
       case 'tool.reconciled': {
@@ -193,7 +211,7 @@ export const createRunReportFold = (): RunReportFold => {
         break;
       case 'tool.held': {
         const call = knownCall(event, event.callId);
-        if (call !== undefined) held.set(event.callId, { callId: event.callId, tool: call.name, reason: event.reason, heldSeq: event.seq });
+        if (call !== undefined) held.set(event.callId, { callId: event.callId, tool: ownToolOf(call, event.callId), reason: event.reason, heldSeq: event.seq });
         break;
       }
       case 'run.quiescent':

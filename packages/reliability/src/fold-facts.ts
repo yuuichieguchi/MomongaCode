@@ -1,5 +1,5 @@
-import { INDICATOR_DEFINITIONS_VERSION, TERMINAL_STATUSES, completionMutates, delegationOfMandate, heldEndOf, pinnedMandateOf, reconciliationMutates } from '@momonga/protocol';
-import type { MutationFacts, PermissionOption, PinnedCompletion, RunFactsAnswers, RunFactsDenials, RecoveryCause, RecoveryEpisodeView, RecoveryOutcome, RunEvent, RunFactsView, RunFactsVerification } from '@momonga/protocol';
+import { INDICATOR_DEFINITIONS_VERSION, TERMINAL_STATUSES, completionMutates, delegationOfMandate, heldEndOf, pinnedMandateOf, reconciliationMutates, toolRowViewOf } from '@momonga/protocol';
+import type { MutationFacts, PermissionOption, PinnedCompletion, RunFactsAnswers, RunFactsDenials, RecoveryCause, RecoveryEpisodeView, RecoveryOutcome, RunEvent, RunFactsView, RunFactsVerification, ToolRowView } from '@momonga/protocol';
 import type { RunInfo } from './types.ts';
 
 type Episode = {
@@ -43,9 +43,12 @@ export const FACTS_EVENT_TYPES = [
   'run.status',
   'model.responded',
   'tool.call',
+  'agent.tool.call',
   'tool.unclassified',
   'tool.started',
+  'agent.tool.started',
   'tool.completed',
+  'agent.tool.completed',
   'tool.reconciled',
   'tool.held',
   'tool.held.resolved',
@@ -138,6 +141,37 @@ export const createFactsFold = (): FactsFold => {
     pending?.awaiting.delete(callId);
   };
 
+  const addRow = (event: FactsEvent, row: ToolRowView): void => {
+    switch (row.stage) {
+      case 'call':
+        if (row.sideEffect !== 'read_only') sideEffecting.add(row.callId);
+        calls.set(row.callId, { rejected: false, ...(row.sideEffect === undefined ? {} : { sideEffect: row.sideEffect }) });
+        break;
+      case 'started': {
+        if (row.basis !== undefined) basis[basisKey(row.basis)] += 1;
+        const startedCall = calls.get(row.callId);
+        if (startedCall !== undefined && row.basis !== undefined) startedCall.basis = row.basis;
+        if (sideEffecting.has(row.callId) && startedSinceNotApplied.has(row.callId)) repeatedStarts += 1;
+        startedSinceNotApplied.add(row.callId);
+        openCalls.add(row.callId);
+        break;
+      }
+      case 'completed': {
+        const { denial } = row.facts;
+        if (denial?.source === 'mandate') denied += 1;
+        if (denial === undefined) workSeqs.push({ seq: event.seq, kind: 'tool', callId: row.callId });
+        else denials[denial.source] += 1;
+        const completedCall = calls.get(row.callId);
+        if (completedCall !== undefined && completionMutates(completedCall, { ...row.facts, status: row.status })) mutated = true;
+        settle(row.callId);
+        progress(event);
+        break;
+      }
+      case 'updated':
+        break;
+    }
+  };
+
   const add = (event: FactsEvent): void => {
     const ended = heldEndOf(event);
     if (ended !== undefined && ended.outcome !== 'withdrawn') resolvedByPerson += 1;
@@ -148,6 +182,14 @@ export const createFactsFold = (): FactsFold => {
       if (ended.outcome !== 'withdrawn') holdLatencyMs += event.createdAt - heldSince.createdAt;
     }
     switch (event.type) {
+      case 'tool.call':
+      case 'agent.tool.call':
+      case 'tool.started':
+      case 'agent.tool.started':
+      case 'tool.completed':
+      case 'agent.tool.completed':
+        addRow(event, toolRowViewOf(event));
+        break;
       case 'run.started': {
         if (!started) {
           const mandate = pinnedMandateOf(event.pins);
@@ -184,10 +226,6 @@ export const createFactsFold = (): FactsFold => {
         workSeqs.push({ seq: event.seq, kind: 'model' });
         progress(event);
         break;
-      case 'tool.call':
-        if (event.sideEffect !== 'read_only') sideEffecting.add(event.callId);
-        calls.set(event.callId, { rejected: false, ...(event.sideEffect === undefined ? {} : { sideEffect: event.sideEffect }) });
-        break;
       case 'tool.unclassified': {
         const unclassifiedCall = calls.get(event.callId);
         if (unclassifiedCall !== undefined) unclassifiedCall.effectUnclassified = true;
@@ -200,15 +238,6 @@ export const createFactsFold = (): FactsFold => {
         if (!passed) rounds.firstFailedSeq ??= event.seq;
         break;
       }
-      case 'tool.started': {
-        if (event.basis !== undefined) basis[basisKey(event.basis)] += 1;
-        const startedCall = calls.get(event.callId);
-        if (startedCall !== undefined && event.basis !== undefined) startedCall.basis = event.basis;
-        if (sideEffecting.has(event.callId) && startedSinceNotApplied.has(event.callId)) repeatedStarts += 1;
-        startedSinceNotApplied.add(event.callId);
-        openCalls.add(event.callId);
-        break;
-      }
       case 'tool.held':
         heldCalls.add(event.callId);
         heldAt.set(event.callId, { seq: event.seq, createdAt: event.createdAt });
@@ -216,16 +245,6 @@ export const createFactsFold = (): FactsFold => {
       case 'run.quiescent':
         waited = true;
         break;
-      case 'tool.completed': {
-        if (event.denial?.source === 'mandate') denied += 1;
-        if (event.denial === undefined) workSeqs.push({ seq: event.seq, kind: 'tool', callId: event.callId });
-        else denials[event.denial.source] += 1;
-        const completedCall = calls.get(event.callId);
-        if (completedCall !== undefined && completionMutates(completedCall, event)) mutated = true;
-        settle(event.callId);
-        progress(event);
-        break;
-      }
       case 'tool.reconciled': {
         const reconciledCall = calls.get(event.callId);
         if (reconciledCall !== undefined && reconciliationMutates(reconciledCall, event.outcome)) mutated = true;
