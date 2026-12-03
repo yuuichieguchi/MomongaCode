@@ -71,7 +71,9 @@ import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
 import { SidebarView, openSessionIndexOf, resolvedSidebarFocus, sameSidebarTarget, sidebarHitAt, sidebarRowsOf, sidebarSectionAt, sidebarSectionsOf, sidebarShownItemsOf, sidebarTargetsOf, sidebarTopShowing, sidebarWheelTopOf } from './screen/sidebar.tsx';
 import type { SidebarFacts, SidebarRow, SidebarScroll, SidebarSectionName, SidebarTarget, SidebarTargetEntry } from './screen/sidebar.tsx';
-import type { SessionSummary } from './session-list.ts';
+import { createBackgroundSessions } from './background-sessions.ts';
+import type { BackgroundNotice, BackgroundSessionState } from './background-sessions.ts';
+import type { SessionActivity, SessionSummary } from './session-list.ts';
 import { cutToWidth, displayWidth } from './screen/wrap.ts';
 import { Card, cardInnerWidth } from './screen/card.tsx';
 import type { CardForm } from './screen/card.tsx';
@@ -98,7 +100,7 @@ import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
 import { InvitationLine, invitationKeyOf, invitationRows, isMenuAction, useSlashMenu } from './screen/menu.tsx';
 import { Screen } from './screen/screen.tsx';
 import { createTranscriptStore } from './screen/store.ts';
-import type { TranscriptStore } from './screen/store.ts';
+import type { TranscriptState, TranscriptStore } from './screen/store.ts';
 import { watchFileLinks } from './screen/file-link-watch.ts';
 import { AgentList, agentListDrawn, agentListLines, agentListRequest, chosenIndexOf, viewTargetsOf } from './screen/subagents.tsx';
 import type { ViewTarget } from './screen/subagents.tsx';
@@ -428,6 +430,13 @@ export function App(props: AppProps) {
   const activeKeyArrival = useRef<number | undefined>(undefined);
   const pendingQueue = useRef<{ readonly arrival: number; cancel(): void } | undefined>(undefined);
   const cancelPendingRun = useRef(false);
+  const pendingStartCancel = useRef<{ readonly viewSeq: number; cancelled: boolean } | undefined>(undefined);
+  const sessionViewSeq = useRef(0);
+  const sessionViewAbort = useRef(new AbortController());
+  const sessionSwitchSeq = useRef(0);
+  const runSeenSeqRef = useRef(0);
+  const seenPromptIdsRef = useRef(new Set<string>());
+  const [backgroundActivity, setBackgroundActivity] = useState<ReadonlyMap<string, SessionActivity>>(() => new Map());
   const opSeq = useRef(0);
   const runSeq = useRef(0);
   const { now, timers } = props;
@@ -933,6 +942,12 @@ export function App(props: AppProps) {
     setAgents(fresh);
     seenRootRuns.current.clear();
     externalWakePending.current = false;
+    lastEndedRun.current = undefined;
+    pendingQueue.current = undefined;
+    sentMessages.current.clear();
+    if (waitingRef.current.length > 0) setWaitingMessages([]);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
     dropSuggestion();
     chooseRow(undefined);
     focusSidebar(undefined);
@@ -998,6 +1013,7 @@ export function App(props: AppProps) {
       (listed) => {
         if (seq !== sessionsReadSeq.current || unmounted.current) return;
         setSidebarSessions(listed);
+        backgroundSessions.syncFromList(listed, openedSession.current?.id);
         revealOpenSession(listed, seq);
       },
       () => undefined,
@@ -1005,6 +1021,7 @@ export function App(props: AppProps) {
   };
 
   const showSession = async (session: SessionView, paneFocused: boolean): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
     pane.sessionLeft();
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
     pane.sessionShown(session.id, paneFocused);
@@ -1022,6 +1039,7 @@ export function App(props: AppProps) {
     setSessionOutputStyle(session.outputStyle);
     setBypassAllowed(session.bypassAllowed);
     const configured = (await reading).has(session.model);
+    if (viewSeq !== sessionViewSeq.current) return;
     unconfiguredModel.current = !configured;
     sessionEffortRef.current = session.effort;
     effortNotedRef.current = false;
@@ -1327,6 +1345,7 @@ export function App(props: AppProps) {
     }
     if (busyRef.current) {
       cancelPendingRun.current = true;
+      if (pendingStartCancel.current?.viewSeq === sessionViewSeq.current) pendingStartCancel.current.cancelled = true;
       return;
     }
     tasks.abortNewest();
@@ -1484,85 +1503,143 @@ export function App(props: AppProps) {
     modelChosen(store);
   };
 
+  const backgroundCallbacksRef = useRef<{
+    onChange(states: ReadonlyMap<string, BackgroundSessionState>): void;
+    onNotice(notice: BackgroundNotice): void;
+    onSessionSettled(sessionId: string): void;
+    onError(error: unknown): void;
+  }>({
+    onChange: () => undefined,
+    onNotice: () => undefined,
+    onSessionSettled: () => undefined,
+    onError: () => undefined,
+  });
+  backgroundCallbacksRef.current = {
+    onChange: (states) => {
+      if (unmounted.current) return;
+      setBackgroundActivity(new Map([...states.entries()].map(([id, state]) => [id, state.activity])));
+    },
+    onNotice: (notice) => {
+      if (unmounted.current || exiting()) return;
+      attention.backgroundEvent(notice);
+    },
+    onSessionSettled: () => {
+      if (unmounted.current || exiting()) return;
+      refreshSidebarSessions();
+    },
+    onError: (error) => {
+      if (!unmounted.current && !exiting()) reportError(error);
+    },
+  };
+  const [backgroundSessions] = useState(() =>
+    createBackgroundSessions({
+      follow: (runId, handlers, signal) => backend.follow(runId, handlers, signal),
+      successor: (runId) => backend.inbox.successor(runId),
+      now,
+      onChange: (states) => backgroundCallbacksRef.current.onChange(states),
+      onNotice: (notice) => backgroundCallbacksRef.current.onNotice(notice),
+      onSessionSettled: (sessionId) => backgroundCallbacksRef.current.onSessionSettled(sessionId),
+      onError: (error) => backgroundCallbacksRef.current.onError(error),
+    }),
+  );
+  useEffect(() => () => backgroundSessions.dispose(), [backgroundSessions]);
+
   const handOverOf = (run: RunView): ModelSwitch | undefined => (run.parentRunId === null ? run.modelSwitch : undefined);
 
-  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
+  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined, signal?: AbortSignal): Promise<RunView> => {
     const views = agentsRef.current;
     let firstSeq: number | undefined;
     let handOver = modelSwitch;
     const deliver = (work: () => void, position?: number): void => {
+      if (signal?.aborted === true) return;
       if (replay === undefined) work();
-      else replay.queue.push(work, position);
+      else replay.queue.push(() => {
+        if (signal?.aborted !== true) work();
+      }, position);
     };
     const folding: FoldStep = (step) =>
       waits.around(() => {
         setReconnectingSince(undefined);
         step();
       });
-    return backend.follow(runId, {
-      onEvent: (frame) => {
-        const event = frame.data;
-        if (isOpaqueEvent(event)) {
-          deliver(() => setReconnectingSince(undefined), undefined);
-          return;
-        }
-        const seq = 'seq' in event ? event.seq : undefined;
-        firstSeq ??= seq;
-        const first = firstSeq;
-        const handing = handOver;
-        handOver = undefined;
-        const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-        const arrived: Folding = {
-          phase: folding,
-          entries: (step) => {
-            if (key !== undefined) origins.at(key);
-            if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
-            if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
-            inspectorRef.current?.ingestEvent(event);
-            folding(step);
-          },
-        };
-        deliver(
-          () => {
-            if (handing !== undefined) showHandOver(handing);
-            if (replay === undefined) {
-              foldLiveEvent(store, event, first, arrived);
-              if (isPrompt(event, first)) showPromptNotes();
-            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
-            if (key !== undefined) replay?.notes?.after(key);
-          },
-          replay === undefined || seq === undefined ? undefined : replay.before + seq,
-        );
-      },
-      onChildEvent: (frame, agent) =>
-        deliver(() => {
+    return backend.follow(
+      runId,
+      {
+        onEvent: (frame) => {
+          if (signal?.aborted === true) return;
           const event = frame.data;
+          if (replay === undefined || runId === runIdRef.current) runSeenSeqRef.current = Math.max(runSeenSeqRef.current, frame.id);
           if (isOpaqueEvent(event)) {
-            setReconnectingSince(undefined);
+            deliver(() => setReconnectingSince(undefined), undefined);
             return;
           }
+          if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
+          else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
+          const seq = 'seq' in event ? event.seq : undefined;
+          firstSeq ??= seq;
+          const first = firstSeq;
+          const handing = handOver;
+          handOver = undefined;
           const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-          if (key !== undefined) origins.at(key);
-          foldChildEvent(store, event, agent, folding);
-          views.event(event);
-          if (key !== undefined) replay?.notes?.after(key);
-        }),
-      onChildStarted: (agent, childRunId, backlog, model, effort) =>
-        deliver(() => {
-          views.started(agent, childRunId, backlog, model, effort);
-          subagentStarted(store, agent, childRunId, now());
-        }),
-      onChildEnded: (_agent, childRunId, end) =>
-        deliver(() => {
-          subagentEnded(store, childRunId);
-          views.ended(childRunId, end);
-          if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
-        }),
-      onReconnecting: () => waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state)),
-      onDaemonStopping: () => {
-        append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
+          const arrived: Folding = {
+            phase: folding,
+            entries: (step) => {
+              if (key !== undefined) origins.at(key);
+              if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
+              if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
+              inspectorRef.current?.ingestEvent(event);
+              folding(step);
+            },
+          };
+          deliver(
+            () => {
+              if (handing !== undefined) showHandOver(handing);
+              if (replay === undefined) {
+                foldLiveEvent(store, event, first, arrived);
+                if (isPrompt(event, first)) showPromptNotes();
+              } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
+              if (key !== undefined) replay?.notes?.after(key);
+            },
+            replay === undefined || seq === undefined ? undefined : replay.before + seq,
+          );
+        },
+        onChildEvent: (frame, agent) =>
+          deliver(() => {
+            const event = frame.data;
+            if (isOpaqueEvent(event)) {
+              setReconnectingSince(undefined);
+              return;
+            }
+            if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
+            else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
+            const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
+            if (key !== undefined) origins.at(key);
+            foldChildEvent(store, event, agent, folding);
+            views.event(event);
+            if (key !== undefined) replay?.notes?.after(key);
+          }),
+        onChildStarted: (agent, childRunId, backlog, model, effort) =>
+          deliver(() => {
+            views.started(agent, childRunId, backlog, model, effort);
+            subagentStarted(store, agent, childRunId, now());
+          }),
+        onChildEnded: (_agent, childRunId, end) =>
+          deliver(() => {
+            subagentEnded(store, childRunId);
+            views.ended(childRunId, end);
+            if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
+          }),
+        onReconnecting: () => {
+          if (signal?.aborted === true) return;
+          waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state));
+        },
+        onDaemonStopping: () => {
+          if (signal?.aborted === true) return;
+          append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
+        },
       },
-    });
+      signal,
+    );
   };
 
   const showRunEnd = (run: RunView): void => {
@@ -1570,13 +1647,15 @@ export function App(props: AppProps) {
     else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui') });
   };
 
-  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
+  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined, viewSeq = sessionViewSeq.current, viewSignal = sessionViewAbort.current.signal): Promise<RunView> => {
     runIdRef.current = runId;
     const followedAt = now();
-    const run = await follow(runId, replay, modelSwitch);
+    const run = await follow(runId, replay, modelSwitch, viewSignal);
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return run;
     readBranchWhenTrusted();
     if (run.parentRunId === null) refreshSidebarSessions();
     await replay?.queue.drained();
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return run;
     setReconnectingSince(undefined);
     attention.runEnded(run.status === 'COMPLETED' ? { kind: 'done', elapsedMs: now() - followedAt } : run.status === 'FAILED' ? { kind: 'error', reason: endReasonLines(run, 'tui')[0] } : undefined);
     const stopped = run.error;
@@ -1611,8 +1690,11 @@ export function App(props: AppProps) {
   type Restored = { notes: readonly HandoverNote[]; caughtUp(): void };
 
   const readConversation = async (session: SessionView, enter: (session: SessionView) => Promise<void>, restored: Restored | undefined = undefined): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     readingRef.current = true;
     const runs = await backend.runs();
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const total = runs.reduce((sum, run) => sum + run.lastSeq, 0);
     const startedAt = now();
     setBusyState(true);
@@ -1620,15 +1702,18 @@ export function App(props: AppProps) {
     try {
       await enter(session);
     } catch (error) {
-      endReading();
+      if (viewSeq === sessionViewSeq.current) endReading();
       throw error;
     }
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const notes = restored === undefined ? undefined : createNoteReplay(restored.notes, restoreNote);
+    const hasActiveRun = runs.some((run) => !isTerminalStatus(run.status));
     let caught = false;
     const caughtUp = (): void => {
-      if (caught) return;
+      if (caught || viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       caught = true;
       readingRef.current = false;
+      if (hasActiveRun) overlayPorts.closeScreen();
       waits.around(() => {
         notes?.rest();
         restored?.caughtUp();
@@ -1637,40 +1722,59 @@ export function App(props: AppProps) {
         setAdopting(false);
       });
     };
-    const queue = createReplayQueue(timers, (done) => {
-      waits.around(() => {
-        setLoading(done < total ? { done, total, startedAt } : undefined);
-        if (done >= total) caughtUp();
-      });
-    });
+    const queue = createReplayQueue(
+      timers,
+      (done) => {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+        waits.around(() => {
+          setLoading(done < total ? { done, total, startedAt } : undefined);
+          if (done >= total) caughtUp();
+        });
+      },
+      viewSignal,
+    );
     store.hold();
     notes?.before();
     if (total === 0) caughtUp();
     try {
       let before = 0;
       for (const run of runs) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
         if (run.parentRunId === null) seenRootRuns.current.add(run.id);
         if (isTerminalStatus(run.status)) {
-          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run));
+          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run), viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
           queue.push(() => {
             waits.around(() => runLeft(store));
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
+          runSeenSeqRef.current = 0;
+          seenPromptIdsRef.current.clear();
           store.update({ runId: run.id, ...(run.status === 'QUEUED' ? { runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt: now() } } : {}) });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
-          askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run))), false);
+          const ended = await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run), viewSeq, viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+          const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+          askSuggestion(last, false);
         }
         before += run.lastSeq;
       }
       await queue.drained();
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       caughtUp();
-      for (const record of await backend.userInput.pendingShell()) showShellRecord(store, record, now());
+      for (const record of await backend.userInput.pendingShell()) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+        showShellRecord(store, record, now());
+      }
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (viewSeq !== sessionViewSeq.current) return;
       endReading();
       if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
@@ -1683,41 +1787,110 @@ export function App(props: AppProps) {
     if (terminal.state().screen === 'scrollback') stdout.write(CLEAR_SCREEN);
   };
 
+  const pendingPromptIdsOf = (state: TranscriptState): Set<string> => {
+    const ids = new Set<string>(seenPromptIdsRef.current);
+    if (state.approval !== undefined) ids.add(state.approval.approvalId);
+    for (const approval of state.queuedApprovals) ids.add(approval.approvalId);
+    if (state.elicitation !== undefined) ids.add(state.elicitation.inputId);
+    for (const elicitation of state.queuedElicitations) ids.add(elicitation.inputId);
+    return ids;
+  };
+
+  const detachForegroundSession = (): void => {
+    const leavingId = openedSession.current?.id;
+    const leavingRunId = runIdRef.current;
+    if (leavingId !== undefined && leavingRunId !== undefined) {
+      const state = store.state();
+      const initialActivity: SessionActivity = waitingNotice() !== undefined || state.subagents.some((subagent) => subagent.awaitingApproval) ? 'waiting' : 'running';
+      backgroundSessions.watch(leavingId, leavingRunId, {
+        initialActivity,
+        knownPromptIds: pendingPromptIdsOf(state),
+        seenThrough: runSeenSeqRef.current,
+      });
+    }
+    sessionViewSeq.current += 1;
+    sessionViewAbort.current.abort();
+    sessionViewAbort.current = new AbortController();
+    const wasActive = busyRef.current || readingRef.current || runIdRef.current !== undefined || store.state().phase !== undefined;
+    readingRef.current = false;
+    runIdRef.current = undefined;
+    cancelPendingRun.current = false;
+    followingQueued.current = false;
+    betweenRuns.current = false;
+    externalWakePending.current = false;
+    promptNotes.current = [];
+    lastEndedRun.current = undefined;
+    pendingQueue.current = undefined;
+    sentMessages.current.clear();
+    if (waitingRef.current.length > 0) setWaitingMessages([]);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
+    if (wasActive) {
+      attention.runEnded(undefined);
+      waits.around(() => {
+        store.release();
+        setReconnectingSince(undefined);
+        runLeft(store);
+        setLoading(undefined);
+        setAdopting(false);
+      });
+      setBusyState(false);
+    }
+  };
+
   const refusedWhileWorking = (): boolean => {
     if (busyRef.current) setHint(taskRunningHint(keys));
     return busyRef.current;
   };
 
+  const refusedWhileShellWorking = (): boolean => {
+    if (shellRunning.current) setHint(taskRunningHint(keys));
+    return shellRunning.current;
+  };
+
   const startNewSession = async (): Promise<void> => {
-    if (refusedWhileWorking()) return;
+    if (refusedWhileShellWorking()) return;
     if (sessionModelRef.current === undefined) {
       clearScreen();
       return;
     }
+    const switchSeq = ++sessionSwitchSeq.current;
+    detachForegroundSession();
+    const viewSeq = sessionViewSeq.current;
     const session = await backend.openSession(sessionModelRef.current, mode);
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     const shown = async (): Promise<void> => {
       clearScreen();
       await showSession(session, false);
+      refreshInbox().catch(reportError);
     };
     await Promise.all([attachClient('clear'), shown()]);
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     readBranchWhenTrusted();
   };
 
   const resumeSession = async (id: string): Promise<void> => {
-    if (refusedWhileWorking()) return;
+    if (refusedWhileShellWorking()) return;
+    const switchSeq = ++sessionSwitchSeq.current;
     const located = await overlayPorts.read(() => backend.locateSession(id));
-    if (located.kind === 'cancelled') return;
+    if (located.kind === 'cancelled' || switchSeq !== sessionSwitchSeq.current || exiting()) return;
     if (located.value.folder === 'other') {
       await relaunchResuming(located.value.session.id);
       return;
     }
+    if (located.value.session.id === openedSession.current?.id) return;
+    backgroundSessions.unwatch(located.value.session.id);
+    detachForegroundSession();
+    const viewSeq = sessionViewSeq.current;
     const read = await overlayPorts.read(() => backend.resumeSession(id, leavingScreen() ?? 'new'));
-    if (read.kind === 'cancelled') return;
+    if (read.kind === 'cancelled' || switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     await readConversation(read.value, async (session) => {
       clearScreen();
       await showSession(session, false);
       await attachClient('resume');
+      refreshInbox().catch(reportError);
     });
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     readBranchWhenTrusted();
   };
 
@@ -1788,43 +1961,55 @@ export function App(props: AppProps) {
     });
   };
 
-  const watchQueuedRuns = async (endedRun: RunView): Promise<RunView> => {
+  const watchQueuedRuns = async (endedRun: RunView, viewSeq = sessionViewSeq.current, viewSignal = sessionViewAbort.current.signal): Promise<RunView> => {
     followingQueued.current = true;
     try {
       for (let ended = endedRun; ; ) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         lastEndedRun.current = ended;
         betweenRuns.current = true;
         await refreshInbox();
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         const next = await backend.inbox.successor(ended.id);
         betweenRuns.current = false;
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         if (next === undefined) return ended;
         dropSuggestion();
         if (next.parentRunId === null) seenRootRuns.current.add(next.id);
+        runSeenSeqRef.current = 0;
+        seenPromptIdsRef.current.clear();
         waits.around(() => {
           runLeft(store);
           runCreated(store, next.id, now());
         });
         opSeq.current += 1;
         runSeq.current = opSeq.current;
-        ended = await watchRun(next.id, undefined, undefined, handOverOf(next));
+        ended = await watchRun(next.id, undefined, undefined, handOverOf(next), viewSeq, viewSignal);
       }
     } finally {
-      betweenRuns.current = false;
-      followingQueued.current = false;
+      if (viewSeq === sessionViewSeq.current) {
+        betweenRuns.current = false;
+        followingQueued.current = false;
+      }
     }
   };
 
   const resumeQueuedRuns = async (): Promise<void> => {
     const ended = lastEndedRun.current;
     if (ended === undefined || followingQueued.current || busyRef.current) return;
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     setBusyState(true);
     try {
-      const last = await watchQueuedRuns(ended);
+      const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       if (last !== ended) askSuggestion(last, false);
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (viewSeq !== sessionViewSeq.current) return;
       runIdRef.current = undefined;
       waits.around(() => {
         setReconnectingSince(undefined);
@@ -1902,8 +2087,14 @@ export function App(props: AppProps) {
   };
 
   const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }, compaction = false): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
+    const pending = { viewSeq, cancelled: false };
+    pendingStartCancel.current = pending;
     dropSuggestion();
     setBusyState(true);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
     waits.around(() => runStarting(store, now()));
     opSeq.current += 1;
     runSeq.current = opSeq.current;
@@ -1914,19 +2105,38 @@ export function App(props: AppProps) {
     const { start, resubmit } = prepare();
     try {
       const started = await start();
-      if (started.parentRunId === null) seenRootRuns.current.add(started.id);
+      if (pendingStartCancel.current === pending) pendingStartCancel.current = undefined;
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) {
+        if (pending.cancelled) {
+          backend.cancel(started.id).catch(reportError);
+        } else if (started.parentRunId === null) {
+          backgroundSessions.watch(started.sessionId, started.id, { initialActivity: started.status === 'WAITING_HUMAN' ? 'waiting' : 'running' });
+          refreshSidebarSessions();
+        }
+        return;
+      }
+      if (started.parentRunId === null) {
+        seenRootRuns.current.add(started.id);
+        refreshSidebarSessions();
+      }
       if (cancelPendingRun.current) {
         cancelPendingRun.current = false;
         backend.cancel(started.id).catch(reportError);
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
       waits.around(() => runCreated(store, started.id, now()));
-      const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit, handOverOf(started)));
+      const ended = await watchRun(started.id, undefined, resubmit, handOverOf(started), viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+      const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (pendingStartCancel.current === pending) pendingStartCancel.current = undefined;
+      if (viewSeq !== sessionViewSeq.current) return;
       promptNotes.current = [];
       runIdRef.current = undefined;
       waits.around(() => {
@@ -2224,11 +2434,14 @@ export function App(props: AppProps) {
       externalWakePending.current = true;
       return;
     }
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     externalWakeRunning.current = true;
     try {
-      while (!exiting() && !busyRef.current && !readingRef.current && !switchingRef.current) {
+      while (!exiting() && !viewSignal.aborted && viewSeq === sessionViewSeq.current && !busyRef.current && !readingRef.current && !switchingRef.current) {
         externalWakePending.current = false;
         const runs = await backend.runs();
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) break;
         const unseen = runs.find((run) => run.parentRunId === null && !seenRootRuns.current.has(run.id));
         if (unseen === undefined) {
           if (!externalWakePending.current) break;
@@ -2238,7 +2451,7 @@ export function App(props: AppProps) {
         await runStarted(() => ({ start: async () => unseen, resubmit: undefined }));
       }
     } catch (error) {
-      if (!exiting()) reportError(error);
+      if (!exiting() && !viewSignal.aborted && viewSeq === sessionViewSeq.current) reportError(error);
     } finally {
       externalWakeRunning.current = false;
     }
@@ -3453,8 +3666,10 @@ export function App(props: AppProps) {
     currentCreatedAt: openedSession.current?.createdAt,
     currentTitle: sessionTitle,
     currentLive: busy,
+    currentAwaiting: waitingNotice() !== undefined || transcript.subagents.some((subagent) => subagent.awaitingApproval),
     currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
     sessions: sidebarSessions,
+    sessionActivity: backgroundActivity,
     subagents: transcript.subagents,
     shownAgentId: shownAgent?.runId,
     modelLabel: sidebarModelLabel,

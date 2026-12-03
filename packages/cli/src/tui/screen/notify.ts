@@ -69,7 +69,12 @@ export type AttentionOptions = {
   reducedMotion: boolean;
 };
 
-export type Attention = { runEnded(outcome: RunOutcome | undefined): void };
+export type BackgroundAttentionEvent =
+  | { readonly kind: 'waiting'; readonly heading: string }
+  | { readonly kind: 'done'; readonly elapsedMs: number }
+  | { readonly kind: 'error'; readonly reason: string | undefined };
+
+export type Attention = { runEnded(outcome: RunOutcome | undefined): void; backgroundEvent(event: BackgroundAttentionEvent): void };
 
 const animationStepOf = (state: TitleState): number | undefined => {
   if (state === 'working') return SPINNER_MS;
@@ -102,14 +107,30 @@ export const useAttention = ({ terminal, cwd, working, waiting, notify, attentio
     return () => terminal.desktopNotification(text, { tmux });
   });
 
-  const scheduleSignal = useEffectEvent((next: TitleState): void => {
-    const write = decideSignal(next);
-    if (write === undefined) return;
+  const enqueueSignal = useEffectEvent((write: () => void): void => {
     const handle = timers.setTimeout(() => {
       scheduledSignals.current.delete(handle);
       write();
     }, NOTIFY_DELAY_MS);
     scheduledSignals.current.add(handle);
+  });
+
+  const scheduleSignal = useEffectEvent((next: TitleState): void => {
+    const write = decideSignal(next);
+    if (write === undefined) return;
+    enqueueSignal(write);
+  });
+
+  const notifyBackground = useEffectEvent((event: BackgroundAttentionEvent): void => {
+    if (notify === 'off') return;
+    if (lastFocus.current === 'out' && notify === 'auto' && attentionTerminal.osc9) {
+      const detail = event.kind === 'waiting' ? event.heading : outcomeDetail(event);
+      const text = notificationText(detail, path.basename(cwd));
+      const { tmux } = attentionTerminal;
+      enqueueSignal(() => terminal.desktopNotification(text, { tmux }));
+      return;
+    }
+    enqueueSignal(() => terminal.bell());
   });
 
   useEffect(
@@ -156,5 +177,5 @@ export const useAttention = ({ terminal, cwd, working, waiting, notify, attentio
     };
   }, [terminal, reportsFocus]);
 
-  return { runEnded: setLastRun };
+  return { runEnded: setLastRun, backgroundEvent: notifyBackground };
 };

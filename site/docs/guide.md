@@ -238,8 +238,8 @@ The commands you will use most:
 
 | Command | What it does |
 | --- | --- |
-| `/clear` | Start a new session; the current one stays reopenable with `/resume`. |
-| `/resume [session-id]` | Reopen an earlier session of this folder, or choose one from a list; the id of a session of another folder reopens it in that folder. |
+| `/clear` | Start a new session; the current one stays reopenable with `/resume` and any active run continues in the daemon. |
+| `/resume [session-id]` | Reopen an earlier session of this folder, or choose one from a list (including while a run is working); the id of a session of another folder reopens it in that folder. |
 | `/rename [name|--clear]` | Name the active session, or clear its label. |
 | `/sessions` | List live sessions, send asynchronous plain-text messages, set inbound policy, or approve held messages. |
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
@@ -278,7 +278,7 @@ The commands you will use most:
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
 | `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
-| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`), and the screen mode (`/tui sidebar on\|off`). |
+| `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`, showing `●` for running sessions and `?` for sessions waiting on approval or input), and the screen mode (`/tui sidebar on\|off`). |
 
 **Runs and cost**
 
@@ -320,7 +320,7 @@ What it does not do:
 
 `/resume <id>` and `momonga --resume <id>` reopen a session of this folder, by its id or a unique prefix of at least 8 characters; without an id they list the sessions of this folder to choose from. When no session of this folder matches and exactly one session of another folder does, that session is reopened in its own folder:
 
-- In a running terminal UI, `/resume <id>` restarts the terminal UI in that folder with that session. It is refused while a run is working, as `/resume` is today.
+- In a running terminal UI, `/resume <id>` switches to that session (or restarts the terminal UI in that folder when the session belongs to another folder), even while a run is working; any active run continues in the daemon. Switching is only refused while a `!` shell command is running.
 - At the start of `momonga --resume <id>`, with or without `-p`, the process takes the folder of the session as its folder, asks about the trust of that folder as any start in it does, and prints `Resumed in <folder>.` With `-p` it is one line on stderr, `momonga: Resumed in <folder>.`, in every output format; the terminal UI shows it as a notice.
 - When the folder no longer exists, nothing is resumed and the text is `The folder <folder> of that session no longer exists.`
 - An id that matches more than one session is refused as before, and ACP `session/load` still requires the folder of the editor.

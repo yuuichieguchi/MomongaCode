@@ -69,7 +69,7 @@ const escapeOf = (approval: PendingApproval): SelectSpec['escape'] => {
   return reject >= 0 ? reject : 'inactive';
 };
 
-export const approvalHeading = (approval: PendingApproval, title: string): string => (approval.unknownCallIds === undefined ? `Permission requested: ${title}` : title);
+export const approvalHeading = (approval: Pick<PendingApproval, 'unknownCallIds'>, title: string): string => (approval.unknownCallIds === undefined ? `Permission requested: ${title}` : title);
 
 export const approvalSpec = (approval: PendingApproval, title: string, lines: readonly SelectLine[], waiting: number): SelectSpec => ({
   title: `${approvalHeading(approval, title)}${waitingCounter(waiting)}`,

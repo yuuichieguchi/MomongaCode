@@ -11,15 +11,21 @@ type Waiting = { work(): void; position: number | undefined };
 
 type Waiter = { resolve(): void; reject(error: unknown): void };
 
-export const createReplayQueue = (timers: ScreenTimers, onPage: (position: number) => void): ReplayQueue => {
+export const createReplayQueue = (timers: ScreenTimers, onPage: (position: number) => void, signal?: AbortSignal): ReplayQueue => {
   let waiting: Waiting[] = [];
   let head = 0;
   let position = 0;
   let pumping = false;
+  let timer: unknown = undefined;
   let failure: { error: unknown } | undefined;
   let waiters: Waiter[] = [];
 
   const settle = (): void => {
+    if (timer !== undefined) {
+      timers.clearTimeout(timer);
+      timer = undefined;
+    }
+    signal?.removeEventListener('abort', onAbort);
     pumping = false;
     waiting = [];
     head = 0;
@@ -31,14 +37,33 @@ export const createReplayQueue = (timers: ScreenTimers, onPage: (position: numbe
     }
   };
 
+  const onAbort = (): void => {
+    settle();
+  };
+
+  const isAborted = (): boolean => signal?.aborted === true;
+
   const turn = (): void => {
+    timer = undefined;
+    if (isAborted()) {
+      settle();
+      return;
+    }
     const end = Math.min(waiting.length, head + REPLAY_PAGE_EVENTS);
     try {
       for (; head < end; head += 1) {
+        if (isAborted()) {
+          settle();
+          return;
+        }
         const item = waiting[head];
         if (item === undefined) continue;
         item.work();
         if (item.position !== undefined) position = item.position;
+      }
+      if (isAborted()) {
+        settle();
+        return;
       }
       onPage(position);
     } catch (error) {
@@ -46,21 +71,22 @@ export const createReplayQueue = (timers: ScreenTimers, onPage: (position: numbe
       settle();
       return;
     }
-    if (head < waiting.length) timers.setTimeout(turn, 0);
+    if (head < waiting.length) timer = timers.setTimeout(turn, 0);
     else settle();
   };
 
   return {
     push: (work, at) => {
-      if (failure !== undefined) return;
+      if (failure !== undefined || signal?.aborted === true) return;
       waiting.push({ work, position: at });
       if (pumping) return;
       pumping = true;
-      timers.setTimeout(turn, 0);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timer = timers.setTimeout(turn, 0);
     },
     drained: () => {
       if (failure !== undefined) return Promise.reject(failure.error);
-      if (!pumping) return Promise.resolve();
+      if (!pumping || signal?.aborted === true) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         waiters.push({ resolve, reject });
       });
