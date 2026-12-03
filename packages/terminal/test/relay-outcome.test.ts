@@ -168,10 +168,28 @@ describe('the relay gives the host a bounded end, its input backlog and its star
 
   it('ignores writes after input has ended', () => {
     const { fake, relay } = started();
-    void relay.stop();
+    fake.events().inputFailed(new Error('write EPIPE'));
     const before = fake.writes.length;
     relay.write(Uint8Array.from([97]));
     expect(fake.writes).toHaveLength(before);
+  });
+
+  it('stops by one hangup frame on the control channel and keeps the input open', async () => {
+    const { fake, relay } = started();
+    fake.events().spawned();
+    const ending = relay.stop();
+    expect(fake.controlWrites.map((bytes) => [...bytes])).toEqual([[3, 0, 0, 0, 0]]);
+    expect(fake.dataWrites).toEqual([]);
+    expect(fake.dataEnds()).toBe(0);
+    expect(fake.controlEnds()).toBe(0);
+    relay.write(Uint8Array.from([97]));
+    relay.resize(100, 30);
+    expect(fake.dataWrites.map((bytes) => [...bytes])).toEqual([[1, 0, 0, 0, 1, 97]]);
+    expect(fake.controlWrites.map((bytes) => [...bytes])).toEqual([[3, 0, 0, 0, 0], [2, 0, 0, 0, 4, 0, 100, 0, 30]]);
+    fake.events().output(exitFrame(-1, 1));
+    fake.events().closed(0, null);
+    expect(await ending).toEqual<RelayEnd>({ kind: 'exit', code: null, signal: 'SIG1' });
+    expect(await relay.ended).toEqual<RelayEnd>({ kind: 'exit', code: null, signal: 'SIG1' });
   });
 
   it('reports started once the relay has spawned', async () => {

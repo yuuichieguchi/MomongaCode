@@ -56,7 +56,6 @@ export type RelayProcess = {
   onOutput(listener: (bytes: Uint8Array) => void): () => void;
   write(bytes: Uint8Array): void;
   resize(cols: number, rows: number): void;
-  hangup(): void;
   pauseOutput(): void;
   resumeOutput(): void;
   stop(): Promise<RelayEnd>;
@@ -186,9 +185,6 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
     resize: (cols, rows) => {
       sendControl(RESIZE_FRAME, resizePayload(cols, rows));
     },
-    hangup: () => {
-      sendControl(HANGUP_FRAME, new Uint8Array(0));
-    },
     pauseOutput: () => {
       child.pauseOutput();
     },
@@ -197,7 +193,6 @@ export const startRelay = (ports: RelayPorts, options: RelayOptions): RelayProce
     },
     stop: () => {
       sendControl(HANGUP_FRAME, new Uint8Array(0));
-      endInput();
       return ended;
     },
     kill: () => {

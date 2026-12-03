@@ -117,11 +117,12 @@ describe('startRelay runs a program on a terminal through the real relay', () =>
     await endedWithin(run.relay, WAIT_MS, 'the relay end');
   });
 
-  it('hangs up the program and reports the hangup signal by name', async () => {
-    const run = sh('echo "pid=$$"; sleep 30');
+  it('stops the program by a hangup, delivers the output written before it and reports the hangup signal by name', async () => {
+    const run = sh('echo "before=stop"; echo "pid=$$"; sleep 30');
     const child = await childPidOf(run);
-    run.relay.hangup();
+    void run.relay.stop();
     expect(await endedWithin(run.relay, SANDBOX_KILL_GRACE_MS + MARGIN_MS, 'the relay end after a hangup')).toEqual({ kind: 'exit', code: null, signal: 'SIGHUP' });
+    expect(run.output()).toContain('before=stop');
     await pollUntil(() => !isAlive(child), { description: 'the child is gone', boundMs: MARGIN_MS });
   });
 

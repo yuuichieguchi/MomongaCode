@@ -5,6 +5,10 @@ export type FakeRelay = {
   ports: RelayPorts;
   events(): RelayChildEvents;
   writes: Uint8Array[];
+  dataWrites: Uint8Array[];
+  controlWrites: Uint8Array[];
+  dataEnds(): number;
+  controlEnds(): number;
   spawned(): number;
   paused(): boolean;
   pauses(): number;
@@ -35,12 +39,29 @@ export const createFakeRelay = (): FakeRelay => {
   let backlog = 0;
   const drains = new Set<() => void>();
   const writes: Uint8Array[] = [];
-  const stream = {
+  const dataWrites: Uint8Array[] = [];
+  const controlWrites: Uint8Array[] = [];
+  let dataEnds = 0;
+  let controlEnds = 0;
+  const data = {
     write: (bytes: Uint8Array): boolean => {
       writes.push(bytes);
+      dataWrites.push(bytes);
       return true;
     },
-    end: () => undefined,
+    end: () => {
+      dataEnds += 1;
+    },
+  };
+  const control = {
+    write: (bytes: Uint8Array): boolean => {
+      writes.push(bytes);
+      controlWrites.push(bytes);
+      return true;
+    },
+    end: () => {
+      controlEnds += 1;
+    },
   };
   return {
     ports: {
@@ -48,8 +69,8 @@ export const createFakeRelay = (): FakeRelay => {
         spawns += 1;
         captured = events;
         return {
-          data: stream,
-          control: stream,
+          data,
+          control,
           pauseOutput: () => {
             paused = true;
             pauses += 1;
@@ -78,6 +99,10 @@ export const createFakeRelay = (): FakeRelay => {
       return captured;
     },
     writes,
+    dataWrites,
+    controlWrites,
+    dataEnds: () => dataEnds,
+    controlEnds: () => controlEnds,
     spawned: () => spawns,
     paused: () => paused,
     pauses: () => pauses,
@@ -141,7 +166,6 @@ export const createFakeRelayProcess = (options: Omit<RelayOptions, 'relayPath'>)
     resize: (cols, rows) => {
       resizes.push({ cols, rows });
     },
-    hangup: () => undefined,
     pauseOutput: () => {
       paused = true;
       pauses += 1;
