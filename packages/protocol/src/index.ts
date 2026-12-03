@@ -936,6 +936,7 @@ export { closed, nonEmptyString, nonNegativeInteger } from './schema-helpers.ts'
 export {
   ACTIVATE_SKILL_TOOL_NAME,
   AGENT_TOOL_NAME,
+  ASK_USER_QUESTION_TOOL_NAME,
   BASH_OUTPUT_TOOL_NAME,
   BUILTIN_TOOL_NAMES,
   COMMAND_TOOL_NAME,
@@ -1082,3 +1083,5 @@ export type {
 } from './skill-policy.ts';
 export { carriesSampling, samplingRefusalOf } from './sampling-refusal.ts';
 export type { SamplingRefusal, SamplingRequest } from './sampling-refusal.ts';
+export { USER_QUESTION_SCHEMA_KEY, USER_QUESTION_SERVER, isUserQuestionServer, userQuestionOfSchema, userQuestionSchemaOf } from './user-question.ts';
+export type { UserQuestionItem, UserQuestionMeta, UserQuestionOption } from './user-question.ts';

@@ -1,3 +1,4 @@
+import { isUserQuestionServer } from '@momonga/protocol';
 import type { ElicitationRequestView } from '@momonga/protocol';
 import { fieldsOf } from './form.ts';
 import type { FormField } from './form.ts';
@@ -23,8 +24,9 @@ export const describeElicitation = (inputId: string, server: string, title: stri
     requests.length === 1 && only !== undefined
       ? [`  accept:  ${elicitCommand(inputId, acceptFlags(only))}${only.mode === 'url' ? '   (opens the URL in your browser)' : ''}`]
       : [`  accept:  ${elicitCommand(inputId, "--responses '<json: request key -> {\"action\":\"accept\",\"content\":{...}}>'")}`];
+  const heading = isUserQuestionServer(server) ? `${inputId}  ${title}` : `${inputId}  MCP server ${server} asks for input (${title})`;
   return [
-    `${inputId}  MCP server ${server} asks for input (${title})`,
+    heading,
     ...requests.flatMap(describeRequest),
     ...accept,
     `  decline: ${elicitCommand(inputId, '--decline')}`,

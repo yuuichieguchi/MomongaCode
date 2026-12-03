@@ -1,5 +1,6 @@
 import { DAEMON_STOPPING_TEXT } from '../src/run/follow.ts';
 import { describe, expect, it } from 'vitest';
+import { USER_QUESTION_SERVER, userQuestionSchemaOf } from '@momonga/protocol';
 import type { ModelViews, PermissionOption } from '@momonga/protocol';
 import { SESSION, runView } from './fake-backend.ts';
 import { CLASSIFIER_OPTION, CONFIG_OPTIONS, INITIALIZE, MODEL_OPTION, MODEL_OPTIONS, MODEL_VIEWS, OTHER_MODEL, conflict, errorOf, frameOf, labelsOf, modeChangedFrame, modelChangedFrame, notFound, resultOf, startAgent, updatesOf } from './acp-harness.ts';
@@ -673,6 +674,51 @@ describe('elicitation', () => {
 
     expect(resultOf(await prompt(harness, sessionId, 'ask me'))).toEqual({ stopReason: 'end_turn' });
     await harness.peer.close();
+  });
+
+  it('forwards AskUserQuestion via elicitation/create when supported and warns cleanly when unsupported', async () => {
+    const qReq = {
+      key: 'q0',
+      mode: 'form' as const,
+      message: 'Choose output style?',
+      requestedSchema: userQuestionSchemaOf({
+        header: 'Style',
+        question: 'Choose output style?',
+        options: [{ label: 'Compact' }, { label: 'Full' }],
+        multiSelect: false,
+      }),
+    };
+    const hSupported = startAgent();
+    const s1 = await open(hSupported, { elicitation: { form: {} } });
+    hSupported.peer.answerRequests(() => ({ action: 'accept', content: { answer: 'Compact' } }));
+    hSupported.scripts.set('run-1', async ({ onEvent }) => {
+      onEvent(frameOf('run-1', 1, toolCall()));
+      onEvent(frameOf('run-1', 2, { type: 'tool.elicitation.requested', inputId: 'in-q', callId: 'call-1', server: USER_QUESTION_SERVER, requests: [qReq] }));
+      await hSupported.runtime.called('resolveElicitation');
+      return finishedRun();
+    });
+    expect(resultOf(await prompt(hSupported, s1, 'ask q'))).toEqual({ stopReason: 'end_turn' });
+    expect(hSupported.runtime.calls).toContain(`resolveElicitation in-q ${JSON.stringify({ q0: { action: 'accept', content: { answer: 'Compact' } } })}`);
+    await hSupported.peer.close();
+
+    const hUnsupported = startAgent();
+    const s2 = await open(hUnsupported, { elicitation: {} });
+    hUnsupported.scripts.set('run-1', async ({ onEvent }) => {
+      onEvent(frameOf('run-1', 1, toolCall()));
+      onEvent(frameOf('run-1', 2, { type: 'tool.elicitation.requested', inputId: 'in-q2', callId: 'call-1', server: USER_QUESTION_SERVER, requests: [qReq] }));
+      await hUnsupported.runtime.called('resolveElicitation');
+      return finishedRun();
+    });
+    await prompt(hUnsupported, s2, 'ask q');
+    expect(hUnsupported.runtime.calls).toContain(`resolveElicitation in-q2 ${JSON.stringify({ q0: { action: 'cancel' } })}`);
+    expect(updatesOf(hUnsupported.peer.received).filter((u) => u.sessionUpdate === 'agent_message_chunk')).toEqual([
+      {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'momonga warning: AskUserQuestion could not be shown because this client does not support form input: Choose output style?\n' },
+        messageId: 'in-q2/q0',
+      },
+    ]);
+    await hUnsupported.peer.close();
   });
 });
 

@@ -189,7 +189,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
 - **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
 - **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
-- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
+- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 
 ### Safety, permissions & verification
@@ -540,6 +540,7 @@ An `asyncRewake` item can wake the session. It belongs to the client of its even
 | An effect that is not known | `permission_prompt` | `MomongaCode needs your permission to continue <tool>`, with ` and <N> more` when one wait covers several calls |
 | A form of an MCP server | `elicitation_dialog` | `MomongaCode is waiting for your input for <server>` |
 | A sign-in page of an MCP server | `elicitation_url_dialog` | `MomongaCode is waiting for your input for <server>` |
+| A question from `AskUserQuestion` | `elicitation_dialog` | `MomongaCode is waiting for your answer` |
 
 One input request can carry several requests; there is one `Notification` for the wait, and its type is that of the first request.
 

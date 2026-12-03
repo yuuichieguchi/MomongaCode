@@ -8,6 +8,7 @@ import { grepTool } from './grep.ts';
 import { readTool } from './read.ts';
 import { readOutputTool } from './read-output.ts';
 import { updatePlanTool } from './update-plan.ts';
+import { askUserQuestionTool } from './ask-user-question.ts';
 import { powerShellToolFor } from './powershell.ts';
 import { writeTool } from './write.ts';
 
@@ -28,4 +29,5 @@ export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [
   killBashTool,
   readOutputTool,
   updatePlanTool,
+  askUserQuestionTool,
 ];

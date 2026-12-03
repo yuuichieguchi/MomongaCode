@@ -1,11 +1,11 @@
 import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
-import { diffFieldsOf, termsOf } from '@momonga/protocol';
+import { diffFieldsOf, isUserQuestionServer, termsOf } from '@momonga/protocol';
 import type { HeldLink, PermissionOption, RunEventPayload, RunState, ToolAwait } from '@momonga/protocol';
 import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
 import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
-import type { AnnouncedRowInput, RuntimeStore, Session } from '@momonga/store';
+import type { AnnouncedRowInput, Run, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
 import { createAutoClassifier } from './auto-classifier.ts';
 import { claimModelUse } from '../model-warnings.ts';
@@ -204,11 +204,14 @@ const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome,
 const requestInput = async (ctx: ClaimContext, outcome: NeedsInputOutcome): Promise<void> => {
   const { options, journal } = ctx;
   const rows = await rowsOfWait(ctx, { kind: 'elicitation', server: outcome.server, url: outcome.requests[0]?.mode === 'url' });
+  const expiresAt = isUserQuestionServer(outcome.server)
+    ? ctx.run.deadlineAt
+    : Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt);
   const created = await options.store.requestElicitation(
     ctx.claim,
     {
       callId: outcome.callId,
-      expiresAt: Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt),
+      expiresAt,
       server: outcome.server,
       requests: outcome.requests,
     },
@@ -346,6 +349,17 @@ export const settleHeld = async (ctx: ClaimContext): Promise<Flow | number> => {
   return settled;
 };
 
+const isInteractiveRun = (store: Pick<RuntimeStore, 'getRun' | 'clients'>, run: Run): boolean => {
+  let current = run;
+  while (current.parentRunId !== null) {
+    const parent = store.getRun(current.parentRunId);
+    if (parent === undefined) break;
+    current = parent;
+  }
+  const kind = current.clientId === null ? undefined : store.clients.get(current.clientId)?.kind;
+  return kind !== 'print' && kind !== 'command';
+};
+
 const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSession, calls: ToolCall[], step: number, lateBatch?: LateBatch): Promise<Flow> => {
   const { options, journal, run } = ctx;
   const late = lateBatch !== undefined;
@@ -429,6 +443,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),
       workTreeObserver: options.tools.workTreeObserver(session, trusted, (await options.settings.verification(session, ctx.control.signal)).manifests),
+      interactive: isInteractiveRun(options.store, run),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,

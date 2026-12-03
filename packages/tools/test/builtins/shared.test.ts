@@ -8,7 +8,7 @@ import type { PermissionRule } from '@momonga/policy';
 import { makeLayout, ruleFor } from '../helpers.ts';
 import { makeBuiltins } from './fixtures.ts';
 
-const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan'];
+const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion'];
 
 type Definition = ToolDefinition<Record<string, unknown>>;
 
@@ -47,7 +47,7 @@ describe('the subject a tool declares', () => {
 });
 
 describe('createBuiltinTools', () => {
-  it('returns the ten tools in order', () => {
+  it('returns the eleven tools in order', () => {
     expect(createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool: AnyTool) => tool.name)).toEqual(NAMES);
   });
 
@@ -66,6 +66,7 @@ describe('createBuiltinTools', () => {
       ['KillBash', 'execute', 'write', 30_000],
       ['ReadOutput', 'read', 'read_only', 10_000],
       ['UpdatePlan', 'think', 'read_only', 5_000],
+      ['AskUserQuestion', 'other', 'read_only', 5_000],
     ]);
     const bash = tools.find((tool: AnyTool) => tool.name === 'Bash');
     expect([bash?.kind, bash?.sideEffect]).toEqual(['execute', 'exec']);
@@ -131,6 +132,7 @@ describe('createBuiltinTools', () => {
       KillBash: ['shell_id'],
       ReadOutput: ['handle', 'limit', 'offset'],
       UpdatePlan: ['entries'],
+      AskUserQuestion: ['questions'],
     });
   });
 

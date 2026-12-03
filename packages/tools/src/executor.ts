@@ -113,6 +113,7 @@ type BatchCore = BatchCallbacks & {
   onHalt?(reason: string, hookEvent: 'PreToolUse' | 'PostToolUse'): void;
   formatOutput?: BatchOutputFormatter;
   workTreeObserver?: WorkTreeObserver;
+  interactive?: boolean;
   windowShared?(): boolean;
   offered?: { tools: readonly string[]; catalog: readonly string[] };
   mandate?: { supersededForms: readonly SupersededForm[]; coveredPrograms: readonly CoveredProgram[] };
@@ -1706,6 +1707,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(target.decidedPaths === undefined ? {} : { decidedPaths: target.decidedPaths }),
           decidedCwd: decisionFolderOf(target.subject, batch.session.cwd),
           outputFit: fitOfCall(batch.outputFit, call),
+          ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),
         };

@@ -1,3 +1,5 @@
+import { isUserQuestionServer } from './user-question.ts';
+
 export const HOOK_EVENTS = [
   'PreToolUse',
   'PostToolUse',
@@ -117,7 +119,10 @@ export const hookNotificationOf = (wait: HookWait): HookNotification => {
     case 'unknown_effect':
       return { notification_type: 'permission_prompt', message: `MomongaCode needs your permission to continue ${wait.toolName}${wait.others === 0 ? '' : ` and ${wait.others} more`}` };
     case 'elicitation':
-      return { notification_type: wait.url ? 'elicitation_url_dialog' : 'elicitation_dialog', message: `MomongaCode is waiting for your input for ${wait.server}` };
+      return {
+        notification_type: wait.url ? 'elicitation_url_dialog' : 'elicitation_dialog',
+        message: isUserQuestionServer(wait.server) ? 'MomongaCode is waiting for your answer' : `MomongaCode is waiting for your input for ${wait.server}`,
+      };
   }
 };
 

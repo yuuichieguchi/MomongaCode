@@ -104,6 +104,7 @@ export type ToolContext = ReconcileContext & {
   outboundNetwork: OutboundNetwork;
   ripgrep: RipgrepLocator;
   resume?: ToolResume;
+  interactive?: boolean;
   checkpoint(state: Record<string, unknown> | undefined): void;
   reportProgress(): void;
 };

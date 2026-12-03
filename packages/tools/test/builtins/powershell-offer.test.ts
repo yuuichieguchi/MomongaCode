@@ -8,9 +8,9 @@ import type { BuiltinToolOffer } from '../../src/builtins/shell-command.ts';
 import type { AnyTool } from '../../src/types.ts';
 import { toolSetOf } from '../harness.ts';
 
-const TODAY_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan'];
-const TODAY_TEXTS_SHA256 = '782c9cad790bc8c9e454b23e23d4f3617779441348f010a0bd8a7cf772268ea4';
-const TODAY_DIGEST = '138ad8411d5f5c59f2a8ebd2caab546bee0424b0205cd830153feef23f8cca4c';
+const TODAY_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion'];
+const TODAY_TEXTS_SHA256 = '60e74dc5cc3e0064245e4a388d5fb2cda25701dde788fa76690aa401a36bf0b7';
+const TODAY_DIGEST = '97b56c6eb0b2e21e1f82ee50fe9d34f36dbe9a802baaaeff595d10ae5cd3736c';
 
 const textsHashOf = (tools: readonly AnyTool[]): string =>
   createHash('sha256').update(JSON.stringify(tools.map((tool) => [tool.name, tool.description, tool.conciseDescription ?? null, tool.inputSchema, tool.conciseParameterDescriptions ?? null]))).digest('hex');
@@ -34,7 +34,7 @@ describe('(⑧B ⑰A B6) an offer without the powershell slot builds the same to
 describe('(⑧B ⑰A B6) an offer with the powershell slot adds PowerShell right after Bash', () => {
   for (const sandbox of ['mxc', 'none'] as const) {
     it(`(⑧B ${sandbox === 'mxc' ? '⑯A ' : ''}⑰A) ${sandbox} slot: PowerShell follows Bash and nothing else changes`, () => {
-      expect(createBuiltinTools(withPowerShell(sandbox)).map((tool) => tool.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'PowerShell', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan']);
+      expect(createBuiltinTools(withPowerShell(sandbox)).map((tool) => tool.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'PowerShell', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion']);
     });
 
     it(`(⑧B) ${sandbox} slot: the other tools keep today's texts`, () => {
@@ -48,7 +48,7 @@ describe('(⑯A ㉕B ㉖B) on a host whose powershell slot is mxc, only PowerShe
     const tools = [...createBuiltinTools(withPowerShell('mxc')), ...createOperationTools({ runArgv: countingRunner().run, forge: NO_FORGE, settings: {}, platform: process.platform })];
     const slots = Object.fromEntries(tools.map((tool) => [tool.name, tool.sandboxSlot ?? null]));
     expect(Object.keys(slots).sort()).toEqual([
-      'Bash', 'BashOutput', 'Edit', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush', 'GitStage', 'GitUpdate', 'Glob', 'Grep', 'IssueComment', 'IssueRead', 'KillBash', 'PowerShell',
+      'AskUserQuestion', 'Bash', 'BashOutput', 'Edit', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush', 'GitStage', 'GitUpdate', 'Glob', 'Grep', 'IssueComment', 'IssueRead', 'KillBash', 'PowerShell',
       'PullRequestComment', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestStatus', 'Read', 'ReadOutput', 'UpdatePlan', 'Write',
     ]);
     expect(slots['PowerShell']).toBe('powershell');

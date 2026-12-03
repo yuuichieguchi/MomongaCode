@@ -29,6 +29,11 @@ const BUILTIN_TOOL_GUIDELINES: ReadonlyArray<{ readonly name: string; readonly f
     full: '- For multi-step work, maintain a plan with UpdatePlan as steps progress.',
     compact: '- Track multi-step work with UpdatePlan.',
   },
+  {
+    name: 'AskUserQuestion',
+    full: '- When requirements are ambiguous or the user must choose among approaches before acting, use AskUserQuestion with concise options instead of listing choices only as plain text.',
+    compact: '- Use AskUserQuestion with concise options when the user must choose or clarify requirements.',
+  },
 ];
 
 const isCompactPrompt = (context: SystemPromptContext): boolean =>
