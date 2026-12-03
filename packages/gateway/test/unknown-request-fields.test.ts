@@ -1,6 +1,6 @@
 import { keyAuthSource, unauthenticatedSource } from '@momonga/gateway';
 import { describe, expect, it } from 'vitest';
-import { createAnthropicAdapter, createOpenResponsesAdapter } from '@momonga/gateway';
+import { createAnthropicAdapter, createGeminiAdapter, createOpenResponsesAdapter } from '@momonga/gateway';
 import type { ProviderAdapter } from '@momonga/protocol';
 import {
   anthropicCountTokensReply,
@@ -17,7 +17,7 @@ import { CC_CAPABILITIES, completionBodies, makeAdapter, startFake } from './cc-
 import { OLLAMA_MODEL, chunkLine, doneLine, makeOllamaAdapter, startFakeOllama } from './ollama-support.ts';
 import { chainOfServers, START_MS, expectErrorBody, postJson, readJson, registerCleanup, startGateway, userInput } from './gateway-helpers.ts';
 import { FAKE_API_KEY, REMOTE_CAPABILITIES } from './upstream-gateway-support.ts';
-import { UNDICI_DEFAULT_LIVENESS } from '@momonga/testkit';
+import { UNCONFIGURED_NETWORK, UNDICI_DEFAULT_LIVENESS, geminiTextReply, startFakeGemini } from '@momonga/testkit';
 
 const OPEN = 'open-target';
 const ANTHROPIC = 'anthropic-target';
@@ -43,6 +43,19 @@ const openUpstream = async (script: FakeUpstreamReply[]): Promise<Upstream> => {
     model: 'upstream-model',
     sent: () => fake.requests.filter((request) => request.path === '/v1/responses').map((request) => request.body as Record<string, unknown>),
   };
+};
+
+const geminiUpstream = async (): Promise<Upstream> => {
+  const fake = await startFakeGemini({ apiKey: FAKE_API_KEY, respond: () => geminiTextReply(['from gemini']) });
+  registerCleanup(() => fake.close());
+  const adapter = createGeminiAdapter({ liveness: UNDICI_DEFAULT_LIVENESS,
+    resolveEndpoint: async () => ({ kind: 'tcp', baseUrl: fake.baseUrl, network: UNCONFIGURED_NETWORK }),
+    authSource: keyAuthSource(async () => FAKE_API_KEY),
+    capabilities: async () => REMOTE_CAPABILITIES,
+    clock: createFakeClock(START_MS),
+  });
+  registerCleanup(() => adapter.close());
+  return { adapter, model: 'upstream-model', sent: () => fake.streamRequests().map((request) => request.body as Record<string, unknown>) };
 };
 
 const anthropicUpstream = async (): Promise<Upstream> => {
@@ -258,14 +271,15 @@ describe('create still carries unknown fields to an open-responses target while 
 });
 
 describe('each adapter declares the client-facing operations whose client body it relays', () => {
-  it('declares create only for open-responses, and no operation for anthropic, chat-completions or ollama', async () => {
+  it('declares create only for open-responses, and no operation for anthropic, gemini, chat-completions or ollama', async () => {
     const open = await openUpstream([]);
     const anthropic = await anthropicUpstream();
+    const gemini = await geminiUpstream();
     const chat = await chatUpstream('native');
     const ollama = await ollamaUpstream();
     expect([...open.adapter.relaysClientBody]).toEqual(['create']);
-    for (const upstream of [anthropic, chat, ollama]) expect([...upstream.adapter.relaysClientBody]).toEqual([]);
-    for (const upstream of [open, anthropic, chat, ollama]) {
+    for (const upstream of [anthropic, gemini, chat, ollama]) expect([...upstream.adapter.relaysClientBody]).toEqual([]);
+    for (const upstream of [open, anthropic, gemini, chat, ollama]) {
       expect(upstream.adapter.relaysClientBody).not.toContain('compact');
       expect(upstream.adapter.relaysClientBody).not.toContain('count_tokens');
     }

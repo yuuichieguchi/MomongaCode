@@ -2074,38 +2074,33 @@
     {
       "module": "RunLock",
       "abstractions": [
-        "the kernel lock mechanism: an atomic claim that the kernel releases on death; creating a unit's file and locking it are one step; the arrival unit's exclusion is one step (Record takes the number and moves next), and its 10 ms retries and 10 s bound are not modelled",
+        "the kernel lock mechanism: an atomic claim that the kernel releases on death; creating a unit's file and locking it are one step; the arrival unit's exclusion is one step (Record takes the number, moves next and holds the waiter unit), and its 10 ms retries and 10 s bound are not modelled",
         "the file system (a file exists or not), time and sleeping (a wait is a bounded number of attempts, or unbounded with Patient = TRUE, which stands for a wait limit longer than every holder's run), the description files",
-        "the heavy scan works on a snapshot of the light files; a describer and an isHeld probe only read; a stalled light holder ended by a waiter (SIGTERM, then SIGKILL) is EndStalledLight, which changes no queue state",
-        "Variant \"asBuilt\" is scripts/support/run-lock.ts (acquireOrWait, recordWaiter, takeArrival, lightAttempt, heavyAttempt, earlierWaiters) as built: the arrival number is taken in one step and the waiting unit is claimed in a later one (ClaimUnit), and a light claims its own unit before it looks at the queue; every other variant is the rule of process/dev-tooling.md 4.5 with the two changes the asBuilt rows show to be needed: the waiting unit is claimed inside the arrival unit's exclusion, and a light looks at the earlier heavy waiters before it claims its own unit (LCheckQueue)",
-        "the state space is bounded by the constants of its configurations; the base row RunLock sets Lights = {l1, l2}, Heavies = {h1}, Waiters = {l1, h1}, MaxAttempts = 2, Nested = FALSE, Patient = FALSE, Variant = \"correct\"; RunLock.queue (Lights = {l1}, Heavies = {h1, h2}, every process a waiter, Patient = TRUE) is the liveness row"
+        "a light run is one step (LClaimOwn: it claims its own light unit and runs); it reads no other unit, so no heavy holder, heavy waiter or arrival number can delay or refuse it; a light's own unit is read only by the heavy's removal of leftovers of dead holders (HRemoveLeftover), which changes nothing about whether the heavy starts",
+        "only heavies wait (Waiters is a subset of Heavies); light waiter units left by older code in other worktrees are not modelled: they never hold a heavy back (HCheckQueue looks at heavy waiters only) and are removed when dead like any dead waiter unit",
+        "a describer and an isHeld probe only read; the variants other than \"correct\" each drop one rule to show what it guards; the code as built is the \"correct\" variant (no separate asBuilt variant)",
+        "the state space is bounded by the constants of its configurations; the base row RunLock sets Lights = {l1}, Heavies = {h1, h2}, Waiters = {h1, h2}, MaxAttempts = 2, Nested = FALSE, Patient = FALSE, Variant = \"correct\"; RunLock.queue (same processes, Patient = TRUE) is the liveness row"
       ],
       "notProved": [
-        "the wait limit in seconds: NoStarvation is proved with waits that outlast every holder (Patient), and the time a waiter actually waits is not modelled",
-        "that the code follows the rule the check rows prove: RunLock.asBuiltOrder and RunLock.asBuiltStarves show that scripts/support/run-lock.ts (recordWaiter, lightAttempt) as built lets a light overtake a heavy that took its number but has not yet claimed its unit, and lets a later light waiter refuse an earlier heavy waiter for ever by claiming its own unit at every attempt",
+        "the wait limit in seconds: NoStarvation and WaiterRuns are proved with waits that outlast every holder (Patient), and the time a waiter actually waits is not modelled",
+        "the ordering of the arrival rows of the decision table: the model shows that a light runs beside a running heavy and beside a waiting heavy (RunLock.lightBesideHeavy, RunLock.lightBesideWaiter) and that no heavy step reads a light's state except the leftover removal, but an invariant does not tell which of the two arrived first",
         "a token held by a child whose holder died before the child started (that child is an ordinary new process)",
         "behaviour beyond the constants of its configurations",
         "that the code follows the model beyond what its tie tests check: test/run-lock-drift, scripts/support/run-lock.test (test files)"
       ],
       "header": [
-        "The run lock of development tooling (design-dev-run-reuse, section 3): a heavy run never overlaps any other",
-        "  run, light runs may overlap each other. Protocol: claim your own lock first, then look at the other class.",
-        "  Actors, derived from the protocol text: a light acquirer (LClaimOwn, LCheckHeavy, LRefuse), a heavy acquirer",
-        "  (HClaimHeavy, HScanOne, HDecide) including its removal of a free light file left by a dead holder, the release",
-        "  by the holder (LEnd, HEnd), a crash of any process at any step with the kernel freeing its lock (Crash), a",
-        "  waiter that repeats attempts up to its own limit (Retry, GiveUp), a nested child that inherits the token of a",
-        "  running holder (KSpawn, KEnd, KCrash). Two starts at the same instant are two processes whose steps interleave.",
-        "  A describer and an isHeld probe only read and are invisible to the protocol (a probe is retried by the claim).",
-        "  Abstracted away: the kernel lock mechanism (an atomic claim that the kernel releases on death; creating a light",
-        "  file and locking it are one step), the file system (a file exists or not), time and sleeping (the wait is a",
-        "  bounded number of attempts), the description files. The heavy scan works on the light files that exist when",
-        "  the heavy has claimed (todo is a snapshot); a light that claims later is refused by its own look at heavy.",
+        "The run lock of development tooling (design-dev-run-reuse, section 3): at most one heavy run at a time, heavies",
+        "  start in arrival order, and a light run never waits and is never refused, whatever heavies hold or wait for.",
+        "  Actors, derived from the protocol text: a light acquirer (LClaimOwn: claim its own light unit and run), a heavy",
+        "  acquirer (HCheckQueue: busy if an earlier live heavy waiter exists; HClaimHeavy: claim heavy, busy if held) with",
+        "  its removal of a free light file left by a dead holder (HRemoveLeftover), the release by the holder (LEnd, HEnd),",
+        "  a crash of any process at any step with the kernel freeing its lock (Crash), a busy heavy that records its",
+        "  arrival and holds a waiter unit (Record) and repeats attempts up to its own limit (Retry, GiveUp), a nested child",
+        "  that inherits the token of a running holder, a heavy child of a light being refused (KSpawn, KEnd, KCrash).",
+        "  Two starts at the same instant are two processes whose steps interleave. A dead waiter's file is removed by",
+        "  whichever attempt meets it, and a waiter is released when it starts, waits out or dies (the kernel frees its unit).",
         "  A token is trusted only when its holder is running: a child whose parent died before the child started holds",
-        "  no live token and is an ordinary new process, modelled by the existing processes.",
-        "  The arrival queue (dev-tooling 4.5): a run whose first attempt is busy records its arrival (Record, and ClaimUnit as built),",
-        "  a heavy looks at the earlier waiters before it claims heavy (HCheckQueue), a light looks at heavy and the earlier heavy waiters",
-        "  (LCheckQueue under the rule, LCheckHeavy), a dead waiter's file is removed by whoever meets it, and a waiter is released when it",
-        "  starts, waits out or dies (the kernel frees its unit)."
+        "  no live token and is an ordinary new process, modelled by the existing processes."
       ]
     },
     {
@@ -2341,6 +2336,8 @@
         "      packages/runtime/src/process/skills-port.ts (trusted)",
         "      packages/runtime/src/process/user-input.ts (tools, trusted)",
         "      packages/runtime/src/process/issue-source.ts (userSnapshot)",
+        "      the start warnings packages/runtime/src/process/session-file-facts.ts (userSnapshot, envFor, loadSessionSettings),",
+        "      read through the path of the tool set so that the start shows the texts a Run shows",
         "      They are two actors here: Claim (a queued Run becomes running)",
         "      and Step (a running Run reads); the others read through the",
         "      same path as Step",
@@ -10804,13 +10801,13 @@
       "expect": "holds",
       "args": [],
       "tier": "deep",
-      "distinctStates": 45620,
-      "measuredSeconds": 2.48,
+      "distinctStates": 749,
+      "measuredSeconds": 1.55,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 4.47,
-      "budgetCpuSeconds": 12,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 11.73 at start)",
-      "identity": "8f394cbff17c0a84c4281c5b66d5853289e22e10a923fd92f1440caba4579ccb"
+      "measuredCpuSeconds": 3.08,
+      "budgetCpuSeconds": 10,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 18.42 at start)",
+      "identity": "ec7bd2a175029f01351ae0f684b8492726b6fc600e00dbc779b0d142a02efe6c"
     },
     {
       "config": "RunLock.twoHeavies",
@@ -10818,13 +10815,13 @@
       "expect": "holds",
       "args": [],
       "tier": "deep",
-      "distinctStates": 41013,
-      "measuredSeconds": 2.34,
+      "distinctStates": 1465,
+      "measuredSeconds": 1.62,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 3.87,
+      "measuredCpuSeconds": 3.61,
       "budgetCpuSeconds": 11,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 11.73 at start)",
-      "identity": "c4905b9174e9943fffc506d5d95e375f8fed9606358c1d2f24ca1562eadcca60"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.48 at start)",
+      "identity": "5d38a1b4199a49716a26e064f406e1479269eff48c3033859b6704527f585279"
     },
     {
       "config": "RunLock.nested",
@@ -10832,13 +10829,13 @@
       "expect": "holds",
       "args": [],
       "tier": "deep",
-      "distinctStates": 18672,
-      "measuredSeconds": 1.64,
+      "distinctStates": 7311,
+      "measuredSeconds": 1.66,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 3.09,
-      "budgetCpuSeconds": 10,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "b969d5a3abe911a9ab400480bdcb1f56602450fce6ba5c64921f87958c4e795f"
+      "measuredCpuSeconds": 4.25,
+      "budgetCpuSeconds": 12,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.88 at start)",
+      "identity": "4927eff6fd82051e6208e5de44e92f0cfad4fcf65b51e241cb46c06dd8f50142"
     },
     {
       "config": "RunLock.oneShot",
@@ -10846,13 +10843,13 @@
       "expect": "holds",
       "args": [],
       "tier": "every-run",
-      "distinctStates": 127,
-      "measuredSeconds": 1.33,
+      "distinctStates": 245,
+      "measuredSeconds": 1.4,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.34,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "905d66b167fafbb4f5cc4b13df7a15e29fef0e9e67ae25ca2c29bfd53e54f8f2"
+      "measuredCpuSeconds": 2.4,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.41 at start)",
+      "identity": "8b2425c52111f9eb97c6b48faf118cbc81f66a5ab60ec8bca5c3d741d342846a"
     },
     {
       "config": "RunLock.wait",
@@ -10860,81 +10857,64 @@
       "expect": "holds",
       "args": [],
       "tier": "every-run",
-      "distinctStates": 1743,
-      "measuredSeconds": 1.46,
+      "distinctStates": 749,
+      "measuredSeconds": 1.58,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.53,
+      "measuredCpuSeconds": 3.78,
+      "budgetCpuSeconds": 11,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.64 at start)",
+      "identity": "1513af47d9412bb0968f7a71198ee8482f667f99c8ef0e44641d7a2b5dee295d"
+    },
+    {
+      "config": "RunLock.noQueueCheck",
+      "role": "evidence",
+      "expect": {
+        "violates": "HeavyInOrder",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 396,
+      "measuredSeconds": 1.42,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.5,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.41 at start)",
+      "identity": "4999fb9eb2b306e527a5bfa07eb2928d93807e8d970c2d6ff6010faa30c147d7"
+    },
+    {
+      "config": "RunLock.lightBesideHeavy",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoLightBesideHeavy",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 35,
+      "measuredSeconds": 1.62,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.4,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 14.48 at start)",
+      "identity": "6d0290c16134e00b9d1711050704a5d339565cf8c26db681ec7d7e2f8605d855"
+    },
+    {
+      "config": "RunLock.lightBesideWaiter",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoLightBesideWaiter",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 207,
+      "measuredSeconds": 1.44,
+      "measuredReuse": "off",
+      "measuredCpuSeconds": 2.52,
       "budgetCpuSeconds": 9,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "e393ade33225066a2f7837aafdff8a3e95f3980e1ec3f84948049066f00c0b16"
-    },
-    {
-      "config": "RunLock.noLightCheck",
-      "role": "evidence",
-      "expect": {
-        "violates": "HeavyAlone",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 86,
-      "measuredSeconds": 1.28,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.39,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "8343465de926bfb6277d12fe4be09d7a2e8bc08d4cb99555fa482e48b8966527"
-    },
-    {
-      "config": "RunLock.noHeavyScan",
-      "role": "evidence",
-      "expect": {
-        "violates": "HeavyAlone",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "every-run",
-      "distinctStates": 78,
-      "measuredSeconds": 1.26,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.42,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "3e51e47eda34d0149ddb8f3f4ec887809160ba9eff4b0a3474e3590e781e5bb1"
-    },
-    {
-      "config": "RunLock.checkFirst",
-      "role": "evidence",
-      "expect": {
-        "violates": "HeavyAlone",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 91,
-      "measuredSeconds": 1.27,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.42,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.79 at start)",
-      "identity": "4c78c0e19a5ddd3bcd9ad8459a93f338c3e712a02203f360f8cdf175b15a7b32"
-    },
-    {
-      "config": "RunLock.staleIsLive",
-      "role": "evidence",
-      "expect": {
-        "violates": "RefusedHasCause",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "every-run",
-      "distinctStates": 115,
-      "measuredSeconds": 1.23,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.42,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "8737351e91fc004f28aff32616d742d921e7d2a70e815e800da466adfe7a5cf5"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 14.48 at start)",
+      "identity": "37652827758e053429202648e9d588694d6e5749681580bfd875ac318eeb06e9"
     },
     {
       "config": "RunLock.crashKeeps",
@@ -10945,13 +10925,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 31,
-      "measuredSeconds": 1.21,
+      "distinctStates": 6,
+      "measuredSeconds": 1.4,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.34,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "1fcedf2b84991edf03a91d4d8a578af4dc9f7174bb9e3f444364a0065f6989ce"
+      "measuredCpuSeconds": 2.2,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.67 at start)",
+      "identity": "843527d471025a29f4272ebb3fde6a60cb6d7f512d58390b6dc72bdafcd5f8a1"
     },
     {
       "config": "RunLock.orphan",
@@ -10962,13 +10942,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 429,
-      "measuredSeconds": 1.27,
+      "distinctStates": 197,
+      "measuredSeconds": 1.4,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.48,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "364734905ad78b85f6fd09c411cc9b901eeb5a37fea4c29dd2a7078b8dd4da88"
+      "measuredCpuSeconds": 2.31,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.41 at start)",
+      "identity": "f11c9312bc96f81b32bf3f5b2d14bba0b9e02a9967e70c5f79c2d8a0ea41dbf0"
     },
     {
       "config": "RunLock.orphanLimit",
@@ -10979,47 +10959,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 69,
-      "measuredSeconds": 1.22,
+      "distinctStates": 10,
+      "measuredSeconds": 1.41,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.29,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "a574a29523f1b4620650ed062ad02308c8d58a4ef57bb0ff1e3e256bece07aff"
-    },
-    {
-      "config": "RunLock.heavyUnderLight",
-      "role": "evidence",
-      "expect": {
-        "violates": "HeavyAloneIncludingChildren",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 1490,
-      "measuredSeconds": 1.31,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.73,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "64ed06d9ceac49899186a20d33183f3aef88c172b9b4d74e5df2aadc6f41b7c5"
-    },
-    {
-      "config": "RunLock.bothRefused",
-      "role": "evidence",
-      "expect": {
-        "violates": "NotBothRefused",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "every-run",
-      "distinctStates": 127,
-      "measuredSeconds": 1.27,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.35,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "f19b0232ef1d245b20a6ebbd4e199b804d52b8d3ae33014001671e35cc9ecd56"
+      "measuredCpuSeconds": 2.21,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.41 at start)",
+      "identity": "a9fc988bccbbad03e5c136803e3fb7681fe73f2da426b6038924c7ca57dddf1c"
     },
     {
       "config": "RunLock.lightsOverlap",
@@ -11030,13 +10976,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 81,
-      "measuredSeconds": 1.25,
+      "distinctStates": 23,
+      "measuredSeconds": 1.38,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.31,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "56b6b10a0a3d9d81af7e02c114008851c0e5ec1a58a823c9427fd361236207f8"
+      "measuredCpuSeconds": 2.23,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.88 at start)",
+      "identity": "edb7669e9e50e4aeb5f38915dce38943db717fa46f3ff8146f64092c904428d0"
     },
     {
       "config": "RunLock.childRefused",
@@ -11047,13 +10993,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 90,
-      "measuredSeconds": 1.22,
+      "distinctStates": 13,
+      "measuredSeconds": 1.41,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.31,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.49 at start)",
-      "identity": "7ca625af54027f733b7b12fd2a59fe81a1b29cfae1f617bfec6fb35b9ab29ee6"
+      "measuredCpuSeconds": 2.23,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 18.42 at start)",
+      "identity": "ec7f4e54bcd85b3dbc9bf0ce5a52968fb4055079366533543599efe1863c5feb"
     },
     {
       "config": "RunLock.retryRuns",
@@ -11064,13 +11010,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 324,
-      "measuredSeconds": 1.3,
+      "distinctStates": 75,
+      "measuredSeconds": 1.46,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.43,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "9cd0521cedc10eb2eb724ee9eccf49fdcdac05086700e1462528f8645be2e76e"
+      "measuredCpuSeconds": 2.34,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.78 at start)",
+      "identity": "0b6bf339b2bdc9d92a2747a237f4a7c055b081510758ffe2026886171bbaa93c"
     },
     {
       "config": "RunLock.unboundedWait",
@@ -11081,13 +11027,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 603,
-      "measuredSeconds": 1.47,
+      "distinctStates": 59,
+      "measuredSeconds": 1.41,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 2.08,
+      "measuredCpuSeconds": 2.36,
       "budgetCpuSeconds": 8,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "c205b939373ec9ba5c261baeb2185f361696f82e44d28617333f871573a1aa58"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.48 at start)",
+      "identity": "73df4b44a6e2ed617da343c7a3564255b55eaf596cf212e6301895cd1cac9c77"
     },
     {
       "config": "RunLock.staleWaiterIsLive",
@@ -11098,64 +11044,13 @@
       },
       "args": [],
       "tier": "every-run",
-      "distinctStates": 246,
-      "measuredSeconds": 1.49,
+      "distinctStates": 444,
+      "measuredSeconds": 1.43,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.48,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "0477febe78d045906a11187139c827b3a8b5a923b883d09c0f310457aea19b04"
-    },
-    {
-      "config": "RunLock.asBuiltOrder",
-      "role": "evidence",
-      "expect": {
-        "violates": "LightInOrder",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 678,
-      "measuredSeconds": 1.62,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.54,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "e0777eeee6329807dbfaa76b1b16d8b961b38f8cf5ae6ddfcac4511780dcf74f"
-    },
-    {
-      "config": "RunLock.asBuiltStarves",
-      "role": "evidence",
-      "expect": {
-        "violates": "NoStarvation",
-        "exitCode": 13
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 434968,
-      "measuredSeconds": 38.89,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 129.63,
-      "budgetCpuSeconds": 263,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "f1f83d77e3b5e644c46b857c6f7f8cf7df4898a628a6b3c8224e79136a76da26"
-    },
-    {
-      "config": "RunLock.claimBeforeQueue",
-      "role": "evidence",
-      "expect": {
-        "violates": "QueueNoLivelock",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "every-run",
-      "distinctStates": 2640,
-      "measuredSeconds": 1.53,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.98,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 12.13 at start)",
-      "identity": "f0758251071f564d38a0113f18bd9ac1b3ad7f4c7421820203e6cddfaa38ca88"
+      "measuredCpuSeconds": 2.48,
+      "budgetCpuSeconds": 8,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.48 at start)",
+      "identity": "90ff14b4ad77dbecbaed3615638410863e3cd2fd0308b530fd393b8b384efbf2"
     },
     {
       "config": "RunLock.clockArrival",
@@ -11166,47 +11061,13 @@
       },
       "args": [],
       "tier": "deep",
-      "distinctStates": 227,
-      "measuredSeconds": 1.64,
+      "distinctStates": 373,
+      "measuredSeconds": 1.41,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 1.35,
-      "budgetCpuSeconds": 6,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.64 at start)",
-      "identity": "3e510440762392012ca7452a5e6d9e6067b262892bdd81c1db12bfffeb48c488"
-    },
-    {
-      "config": "RunLock.heavyBlocksAllLights",
-      "role": "evidence",
-      "expect": {
-        "violates": "NoStarvation",
-        "exitCode": 13
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 12976,
-      "measuredSeconds": 2.91,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 6.12,
-      "budgetCpuSeconds": 16,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.64 at start)",
-      "identity": "b7d5eab646f7aea32c8938be9eb3e4735323e7ffa11792aa28da50fe4f2bb31b"
-    },
-    {
-      "config": "RunLock.lightIgnoresQueue",
-      "role": "evidence",
-      "expect": {
-        "violates": "LightInOrder",
-        "exitCode": 12
-      },
-      "args": [],
-      "tier": "deep",
-      "distinctStates": 872,
-      "measuredSeconds": 1.42,
-      "measuredReuse": "off",
-      "measuredCpuSeconds": 1.68,
-      "budgetCpuSeconds": 7,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.64 at start)",
-      "identity": "de9b39ee543d77c2f278423fb58680c725631bbc668ade4663ed8b0962ac4a54"
+      "measuredCpuSeconds": 2.56,
+      "budgetCpuSeconds": 9,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 17.67 at start)",
+      "identity": "c1113524fa40e963f832b9be2f2754faeac4e1232783715a559f88c4220dd0d0"
     },
     {
       "config": "RunLock.queue",
@@ -11214,13 +11075,13 @@
       "expect": "holds",
       "args": [],
       "tier": "deep",
-      "distinctStates": 33634,
-      "measuredSeconds": 8.64,
+      "distinctStates": 461,
+      "measuredSeconds": 1.87,
       "measuredReuse": "off",
-      "measuredCpuSeconds": 15.96,
-      "budgetCpuSeconds": 35,
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.35 at start)",
-      "identity": "ac4b5d51c668af08ad5ce9b09289bd10287fadf86678a12f3318efca96749ad3"
+      "measuredCpuSeconds": 5.06,
+      "budgetCpuSeconds": 14,
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 13.78 at start)",
+      "identity": "cc4cac85026f109d81f01ced364d926cf7801ce4a25f5c8102adfa98608bcdf7"
     },
     {
       "config": "LeftoverCleanup.jobsIgnored",

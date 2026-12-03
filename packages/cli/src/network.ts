@@ -49,13 +49,14 @@ export const withOutboundNetwork = async <T>(ports: NetworkPorts, signal: AbortS
   }
 };
 
-export const withIdentityReadFetch = async <T>(ports: NetworkPorts, signal: AbortSignal, use: (fetch: OutboundFetch) => Promise<T>): Promise<T> => {
-  const { IDENTITY_READ_TIMEOUT_MS } = await import('@momonga/gateway');
-  return withOutboundNetwork(ports, signal, async (network) => {
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+
+const withTimedFetch = async <T>(ports: NetworkPorts, signal: AbortSignal, timeoutMs: number, use: (fetch: OutboundFetch) => Promise<T>): Promise<T> =>
+  withOutboundNetwork(ports, signal, async (network) => {
     const dispatcher = createOutboundDispatcher(network, {
-      connectReplyTimeoutMs: IDENTITY_READ_TIMEOUT_MS,
-      headersTimeout: IDENTITY_READ_TIMEOUT_MS,
-      bodyTimeout: IDENTITY_READ_TIMEOUT_MS,
+      connectReplyTimeoutMs: timeoutMs,
+      headersTimeout: timeoutMs,
+      bodyTimeout: timeoutMs,
     });
     try {
       return await use(outboundFetch(dispatcher));
@@ -63,4 +64,11 @@ export const withIdentityReadFetch = async <T>(ports: NetworkPorts, signal: Abor
       await dispatcher.close();
     }
   });
+
+export const withIdentityReadFetch = async <T>(ports: NetworkPorts, signal: AbortSignal, use: (fetch: OutboundFetch) => Promise<T>): Promise<T> => {
+  const { IDENTITY_READ_TIMEOUT_MS } = await import('@momonga/gateway');
+  return withTimedFetch(ports, signal, IDENTITY_READ_TIMEOUT_MS, use);
 };
+
+export const withDownloadFetch = <T>(ports: NetworkPorts, signal: AbortSignal, use: (fetch: OutboundFetch) => Promise<T>): Promise<T> =>
+  withTimedFetch(ports, signal, DOWNLOAD_TIMEOUT_MS, use);

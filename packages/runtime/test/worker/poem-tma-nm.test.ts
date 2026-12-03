@@ -180,6 +180,7 @@ describe('PoEM + TMA-NM worker integration', () => {
       clock: env.clock,
       role: { refresh: async () => {} } as never,
       isIdle: () => true,
+      openSessionIds: () => [],
       evidenceRun: unavailableEvidenceRun,
       maxAttempts: 2,
       attemptTimeoutMs: 10_000,

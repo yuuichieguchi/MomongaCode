@@ -28,7 +28,7 @@ export type AutoModePort = {
 };
 
 export type ShellPort = {
-  run(argv: readonly string[], io: { write(text: string): void; signal: AbortSignal }): Promise<number>;
+  run(argv: readonly string[], io: { write(text: string): void; signal: AbortSignal; markWarningsShown?(messages: readonly string[]): Promise<readonly string[]> }): Promise<number>;
 };
 
 export type ScreenPort = { current(): ScreenMode; set(mode: ScreenMode): Promise<void> };
@@ -48,7 +48,7 @@ export type SlashContext = ModeAvailability & {
   setEffort(effort: ReasoningEffort | null): Promise<void>;
   setOutputStyle?(style: OutputStyle | null): Promise<void>;
   readonly found: FoundServers;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
   toast(text: string): void;
   refreshConnection(): Promise<void>;
   readonly commands: readonly SlashCommand[];

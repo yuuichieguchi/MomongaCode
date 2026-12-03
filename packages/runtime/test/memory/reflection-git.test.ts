@@ -58,6 +58,7 @@ const reflectInRepository = async (context: TestContext, options: { trusted: boo
   const session = newSession(store, project);
   const gateway = createFakeGateway(capabilitiesFor(100_000, { structuredOutput: 'json_schema' }));
   const settings = {
+    modelReasoningNotices: async () => new Map<string, string>(),
     trusted: () => options.trusted,
     verification: async () => ({ commands: [...CHECK_COMMANDS], conditions: [...CHECK_COMMANDS], manifests: [...DEFAULT_VERIFICATION_MANIFESTS] }),
     memory: async () => ({ reflection: { enabled: true }, forgetAfterDays: 90 }),
@@ -69,7 +70,7 @@ const reflectInRepository = async (context: TestContext, options: { trusted: boo
   ]);
   expect(store.reflection.get(run.id)?.state).toBe('pending');
   const evidenceRun = createEvidenceRunner({ reap: { inspector: testProcessInspector() }, paths, home, fs: fakePolicyFilesystem(), sandboxes: fixedSandboxBindings(realSandbox(path.join(root, 'scratch'))), env: { PATH: '/usr/bin:/bin' } });
-  const reflector = exported<(options: unknown) => Reflector>('createReflector')({ store, gateway, settings, clock, isIdle: () => true, evidenceRun, maxAttempts: 3, attemptTimeoutMs: 600_000, timers: createFakeTimers(clock), random: () => 0.5 });
+  const reflector = exported<(options: unknown) => Reflector>('createReflector')({ store, gateway, settings, clock, isIdle: () => true, openSessionIds: () => [], evidenceRun, maxAttempts: 3, attemptTimeoutMs: 600_000, timers: createFakeTimers(clock), random: () => 0.5 });
   gateway.script.push(textStep(JSON.stringify({ candidates: [{ text: 'a.ts is the entry point', kind: 'fact', paths: ['a.ts'] }] })));
   expect(await reflector.runOne(SIGNAL)).toBe('ran');
   const candidates = (store.memories as RuntimeStore['memories'] & { candidates(): MemoryRecord[] }).candidates();

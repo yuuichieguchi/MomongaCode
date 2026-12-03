@@ -12,7 +12,7 @@ export type ProbeKind = 'managed-process' | 'chat-completions-wire' | 'ollama-wi
 export type AdapterTraits = {
   readonly outputKind: ModelOutputKind;
   readonly credentials: 'none' | 'key';
-  readonly address: 'server' | 'written' | 'url';
+  readonly address: 'server' | 'written' | 'url' | 'none';
   readonly models: 'one' | 'many';
   readonly toolCallingSetting: boolean;
   readonly jsonOnlyForm: boolean;
@@ -21,6 +21,7 @@ export type AdapterTraits = {
   readonly measured: 'always' | 'when-tool-calling-auto' | 'never';
   readonly serverListable: boolean;
   readonly wire: WireFacts;
+  readonly undeclaredReasoning?: string;
 };
 
 const ANTHROPIC_WIRE_CACHE_BREAKPOINTS = 4;
@@ -77,6 +78,21 @@ export const ADAPTERS = {
     measured: 'never',
     serverListable: true,
     wire: { stopSequences: false, parallelToolCalls: true, tokenCounting: 'exact', promptCache: { kind: 'breakpoints', maxBreakpoints: ANTHROPIC_WIRE_CACHE_BREAKPOINTS } },
+    undeclaredReasoning: 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it',
+  },
+  gemini: {
+    outputKind: 'text',
+    credentials: 'key',
+    address: 'written',
+    models: 'many',
+    toolCallingSetting: false,
+    jsonOnlyForm: true,
+    probeRecord: 'none',
+    probe: 'none',
+    measured: 'never',
+    serverListable: false,
+    wire: { stopSequences: false, parallelToolCalls: true },
+    undeclaredReasoning: 'capabilities.reasoning is not declared, so no thinking level is known and the model is sent none; declare { control: "reasoning_effort", lowest, efforts } with the levels this model accepts to choose one',
   },
   ollama: {
     outputKind: 'text',
@@ -103,6 +119,19 @@ export const ADAPTERS = {
     measured: 'never',
     serverListable: false,
     wire: { outputKind: 'choice', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none' },
+  },
+  'local-guard': {
+    outputKind: 'permission',
+    credentials: 'none',
+    address: 'none',
+    models: 'many',
+    toolCallingSetting: false,
+    jsonOnlyForm: false,
+    probeRecord: 'none',
+    probe: 'none',
+    measured: 'never',
+    serverListable: false,
+    wire: { outputKind: 'permission', structuredOutput: 'json_schema', streaming: false, stopSequences: false, outputBoundField: 'none', tokenCounting: 'exact' },
   },
 } as const satisfies Record<AdapterKind, AdapterTraits>;
 

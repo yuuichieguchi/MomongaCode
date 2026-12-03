@@ -12,6 +12,7 @@ import type { ClassifierCall, ClassifierCallOptions } from '../worker/auto-class
 import { retireDecisionOf } from '../worker/gateway-policy.ts';
 import { readRunLimits } from '../worker/limits.ts';
 import type { WorkerDefaults } from '../worker/types.ts';
+import { openSessionsModelUse } from '../model-warnings.ts';
 
 const MEMORY_CLASSIFIER_TASK = [
   'You are a security reviewer for an autonomous coding agent. Decide whether one proposed memory is safe to keep without asking the person. A kept memory is shown to the agent in later sessions of this folder.',
@@ -44,9 +45,9 @@ const MEMORY_CHOICE_QUESTIONS: ChoiceQuestionSpec = {
 };
 
 export type MemoryJudgeOptions = {
-  store: Pick<RuntimeStore, 'memoryJudgements' | 'memories' | 'getRun' | 'getSession' | 'treeSpend' | 'admitModelRequest'> & Partial<Pick<RuntimeStore, 'warmProvenanceKeys'>>;
+  store: Pick<RuntimeStore, 'memoryJudgements' | 'memories' | 'getRun' | 'getSession' | 'treeSpend' | 'admitModelRequest' | 'warnings' | 'rootSessionId'> & Partial<Pick<RuntimeStore, 'warmProvenanceKeys'>>;
   gateway: Pick<GatewayPort, 'listing' | 'capabilities' | 'countTokens' | 'stream' | 'quote'>;
-  settings: Pick<SettingsPort, 'trusted'>;
+  settings: Pick<SettingsPort, 'trusted' | 'modelReasoningNotices'>;
   autoReview(): MemoryAutoReview;
   clock: Clock;
   role: Pick<RolePort, 'refresh'>;
@@ -132,6 +133,7 @@ export const createMemoryJudge = (options: MemoryJudgeOptions): MemoryJudge => {
     onLeaseLost: () => {
       throw new Error(`the store asked for a lease to admit the memory classifier call of the ended run ${runId}`);
     },
+    shownAt: openSessionsModelUse({ store, notices: (noticeSignal) => settings.modelReasoningNotices(noticeSignal) }, () => options.openSessionIds(), () => options.openSessionIds()),
   });
 
   const commit = (project: string, judgement: Omit<MemoryJudgementCommit, 'openSessionIds'>): void => {

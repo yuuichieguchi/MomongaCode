@@ -151,6 +151,25 @@ describe('loadMcpServers', () => {
   });
 });
 
+describe('the warnings of loadMcpServers are the MCP files\' own', () => {
+  it('returns no warning of the settings layers', async () => {
+    const tree = makeTree();
+    const settings = writeJson(userSettingsPath(tree), { notASetting: true, mcpServers: { mine: { command: 'mine' } } });
+    const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
+    expect(result.enabled.map((s) => s.name)).toEqual(['mine']);
+    expect(result.warnings.filter((w) => w.includes(settings) || w.includes('notASetting'))).toEqual([]);
+  });
+
+  it('still returns a problem of an MCP file beside a settings warning', async () => {
+    const tree = makeTree();
+    writeJson(userSettingsPath(tree), { notASetting: true });
+    const file = writeText(mcpJsonPath(tree), '{\n  "mcpServers": {\n    "a": }\n}\n');
+    const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
+    expect(result.warnings.filter((w) => w.includes(file) && /line 3/.test(w))).toHaveLength(1);
+    expect(result.warnings.filter((w) => w.includes('notASetting'))).toEqual([]);
+  });
+});
+
 describe('B-267: enableAllProjectMcpServers approves a new project server and asks again about a changed one', () => {
   const signal = new AbortController().signal;
 

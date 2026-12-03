@@ -1,7 +1,7 @@
 import { ConfigError, createStopValuesReader } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
 import { CHILD_ENTRY_FLAGS, EntryUsageError, gatewayMaxCloseMs, generationLayout, momongaPaths, runDaemonEntry, homeLayout } from '@momonga/foundation';
-import type { EntryIo, FlagSpec, JsonLogger, SecretStore } from '@momonga/foundation';
+import type { EntryIo, FlagSpec, HelperSelf, JsonLogger, SecretStore } from '@momonga/foundation';
 import { installOtelErrorHandler } from '@momonga/observability';
 import { startGatewayProcess } from './process.ts';
 import { systemProcessPorts } from './process-ports.ts';
@@ -12,7 +12,7 @@ export const GATEWAY_ENTRY_FLAGS = {
   'debug-tcp-token-file': { kind: 'string' },
 } as const satisfies FlagSpec;
 
-export type GatewayEntryDeps = { version: string; secretStore?: SecretStore };
+export type GatewayEntryDeps = { version: string; secretStore?: SecretStore; helperSelf?: HelperSelf };
 
 export const runGatewayEntry = (io: EntryIo, deps: GatewayEntryDeps): Promise<number> => {
   let stopValues: StopValuesReader | undefined;
@@ -52,6 +52,7 @@ export const runGatewayEntry = (io: EntryIo, deps: GatewayEntryDeps): Promise<nu
         stopValues: stopValuesOf(logger),
         ...(debugPort === undefined || debugTokenFile === undefined ? {} : { debugTcp: { port: debugPort, tokenFile: debugTokenFile } }),
         ...(deps.secretStore === undefined ? {} : { secretStore: deps.secretStore }),
+        ...(deps.helperSelf === undefined ? {} : { helperSelf: deps.helperSelf }),
       });
       return { close: handle.close, abort: handle.abort, fatal: handle.fatal };
     },

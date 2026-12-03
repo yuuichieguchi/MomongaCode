@@ -44,6 +44,18 @@ describe('row allocation of the input card', () => {
     expect(allocate(7, { ...withChips, lines: 2 })).toMatchObject({ chips: 1, lines: 0, viewport: 1 });
   });
 
+  it('gives the chips row a top gap row when shown with viewport room, dropping the gap before waiting, menu, lines, and the chips row itself', () => {
+    expect(allocate(24, { ...none, chips: 2 })).toEqual(rowsOf({ ...CARD, viewport: 17, chips: 2 }));
+    expect(allocate(24, { ...none, chips: 2, waiting: 1 })).toEqual(rowsOf({ ...CARD, viewport: 16, waiting: 1, chips: 2 }));
+    expect(allocate(24, { ...none, chips: 2, panel: 5 }).chips).toBe(0);
+    expect(allocate(10, { ...none, chips: 2 })).toMatchObject({ chips: 1, viewport: 4 });
+    expect(allocate(11, { ...none, chips: 2 })).toMatchObject({ chips: 2, viewport: 4 });
+    expect(allocate(11, { ...none, chips: 2, waiting: 1 })).toMatchObject({ chips: 1, waiting: 1, viewport: 4 });
+    expect(allocate(11, { ...none, chips: 2, menu: 1 })).toMatchObject({ chips: 1, menu: 1, viewport: 4 });
+    expect(allocate(11, { ...none, chips: 2, lines: 1 })).toMatchObject({ chips: 1, lines: 1, viewport: 4 });
+    expect(allocate(12, { ...none, chips: 2, waiting: 1 })).toMatchObject({ chips: 2, waiting: 1, viewport: 4 });
+  });
+
   it('sums to the height and keeps the chips row within its request, for any height and requests', () => {
     const random = seeded(41);
     for (let round = 0; round < 2000; round += 1) {
@@ -121,7 +133,7 @@ describe('the card in the vertical order (P1)', () => {
 
   it('keeps the text rows where they are when only the waiting row, the menu, the lines or the chips change', () => {
     const base = firstRowOf(allocate(30, none), 30, 'input');
-    for (const change of [{ waiting: 1 }, { menu: 4 }, { lines: 2 }, { chips: 1 }, { waiting: 1, menu: 3, lines: 2, chips: 1 }]) {
+    for (const change of [{ waiting: 1 }, { menu: 4 }, { lines: 2 }, { chips: 1 }, { chips: 2 }, { waiting: 1, menu: 3, lines: 2, chips: 1 }, { waiting: 1, menu: 3, lines: 2, chips: 2 }]) {
       const rows = allocate(30, { ...none, ...change } as RowRequests);
       expect(firstRowOf(rows, 30, 'input')).toBe(base);
       expect(firstRowOf(rows, 30, 'top')).toBeGreaterThan(0);

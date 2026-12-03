@@ -117,6 +117,7 @@ export const autoModeCheck = async (ports: AutoModeCheckPorts, options: AutoMode
     reflection: ports.reflection,
     managedTargets: settings.managedTargets,
     endpointProbes: settings.endpointProbes,
+    guardModels: settings.guardModels,
     interrupt: signal,
   });
   const base = { models: settings.models, ...(settings.sandbox === undefined ? {} : { sandbox: settings.sandbox }) };

@@ -76,6 +76,10 @@ export { reachableEndpoint } from './adapters/shared/http-client.ts';
 export type { KeyedEndpoint, UpstreamEndpoint, UpstreamLiveness } from './adapters/shared/http-client.ts';
 export { createAnthropicAdapter } from './adapters/anthropic/adapter.ts';
 export type { AnthropicAdapter, AnthropicAdapterOptions } from './adapters/anthropic/types.ts';
+export { createGeminiAdapter } from './adapters/gemini/adapter.ts';
+export type { GeminiAdapter, GeminiAdapterOptions } from './adapters/gemini/types.ts';
+export { GEMINI_LISTING_MAX_PAGES, GEMINI_LISTING_PAGE_MAX_BYTES, listGeminiModels, unreadableListingText } from './adapters/gemini/listing.ts';
+export type { GeminiListedModel, GeminiListing, GeminiListingFetch, GeminiListingOptions } from './adapters/gemini/listing.ts';
 export { createOpenResponsesAdapter } from './adapters/open-responses/adapter.ts';
 export { keyAuthSource, unauthenticatedSource } from './adapters/shared/auth.ts';
 export type { AdapterAuth } from './adapters/shared/auth.ts';
@@ -89,3 +93,41 @@ export { DETECTION_BODY_MAX_BYTES, describeModel, detectLocalServers } from './d
 export type { DescribeModelOptions, DetectFetch, DetectLocalServersOptions } from './detect-local-servers.ts';
 export { UPSTREAM_IDLE_CODE, upstreamIdleText } from './adapters/shared/content-idle.ts';
 export { reportedWindowOf } from './probe/sources.ts';
+export {
+  DEFAULT_LOCAL_GUARD_IDLE_MS,
+  DEFAULT_LOCAL_GUARD_REQUEST_TIMEOUT_MS,
+  DEFAULT_LOCAL_GUARD_START_TIMEOUT_MS,
+  LOCAL_GUARD_HELPER_NAME,
+  LocalGuardError,
+  createBpeTokenizer,
+  createLocalGuardAdapter,
+  createLocalGuardSupervisor,
+  ensureGuardModel,
+  inspectGuardModel,
+  loadOrtFromRuntime,
+  localGuardWorkerHelper,
+  removeGuardModel,
+  runLocalGuardWorkerWith,
+  scoreToVerdict,
+} from './adapters/local-guard/index.ts';
+export type {
+  BpeTokenizer,
+  EnsureGuardOptions,
+  GuardCalibration,
+  GuardClassifyResult,
+  GuardFetch,
+  GuardInspectResult,
+  GuardProgress,
+  GuardWorkerReply,
+  GuardWorkerRequest,
+  InspectGuardOptions,
+  LocalGuardAdapterOptions,
+  LocalGuardErrorCode,
+  LocalGuardSupervisor,
+  LocalGuardSupervisorOptions,
+  OrtModuleLike,
+  OrtSessionLike,
+  OrtTensorLike,
+  TokenizerAddedToken,
+  TokenizerJson,
+} from './adapters/local-guard/index.ts';

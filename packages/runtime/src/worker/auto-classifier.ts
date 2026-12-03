@@ -10,6 +10,7 @@ import { elapsedMsSince } from '../service/timers.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { ceilingOf, streamAdmitted, unpaidMessage, withAdmission } from './admitted-request.ts';
 import type { BudgetAccount } from './admitted-request.ts';
+import type { ModelUse } from '../model-warnings.ts';
 import type { ClaimContext } from './claim-context.ts';
 import { GatewayFailureError } from './errors.ts';
 import { EXACT_MODEL } from './exact-model.ts';
@@ -80,6 +81,7 @@ export type ClassifierCallOptions<P extends UsageChargePurpose> = {
   streamOptions(): Pick<GatewayCallOptions, 'deadlineAt' | 'traceparent' | 'sessionId'>;
   onSending(): void;
   onLeaseLost(): never;
+  shownAt: ModelUse;
 };
 
 const hasRefusal = (response: ResponseResource): boolean =>
@@ -90,11 +92,18 @@ const failed = <P extends UsageChargePurpose>(failure: string, model?: string): 
 const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, classifier: string, display: string): Promise<ClassifierCall<P>> => {
   const { gateway, signal, timers } = options;
   const capabilities = await gateway.capabilities(classifier, { signal });
-  const isChoice = outputKindOf(capabilities) === 'choice' && options.choiceQuestions !== undefined;
+  const outputKind = outputKindOf(capabilities);
+  const isChoice = outputKind !== 'text' && options.choiceQuestions !== undefined;
   const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: options.prompt() }] }];
-  const countInstructions = isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
-  const counted = await gateway.countTokens({ model: classifier, input, instructions: countInstructions, momonga: { ...EXACT_MODEL } }, { signal });
-  if (counted.input_tokens > budgetFor(capabilities, counted.error_bound, 0).I) return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
+  const countInstructions = outputKind === 'permission' ? undefined : isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
+  const counted = await gateway.countTokens(
+    { model: classifier, input, ...(countInstructions === undefined ? {} : { instructions: countInstructions }), momonga: { ...EXACT_MODEL } },
+    { signal },
+  );
+  const inputLimit = outputKind === 'permission' ? capabilities.contextWindow : budgetFor(capabilities, counted.error_bound, 0).I;
+  if (counted.input_tokens + (outputKind === 'permission' ? counted.error_bound : 0) > inputLimit) {
+    return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
+  }
   const size = { inputTokens: counted.input_tokens, marginTokens: counted.error_bound, maxOutputTokens: outputReserveFor(capabilities) };
   const sent = await withAdmission(options.account, { model: classifier, size }, async ({ admitted, proof }): Promise<{ terminal: ModelResult | undefined; timing: CallTiming }> => {
     const body: CreateResponseBody = isChoice
@@ -127,7 +136,7 @@ const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCall
       ...options.streamOptions(),
       signal,
       role: 'classifier',
-    });
+    }, options.shownAt);
     for await (const event of events) {
       if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(timers, startedAt);
       terminal = terminalResultOf(event) ?? terminal;
@@ -244,7 +253,7 @@ const designationOf = (ctx: ClaimContext): ClassifierDesignation => {
   return { name: rootModel, resolve: (views) => resolveStoredModelRef(storedModelRef(rootModel), views) };
 };
 
-export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number): AutoClassifier => ({
+export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: number, shownAt: ModelUse): AutoClassifier => ({
     classify: async (request) => {
       const recorded = ctx.journal.state.pendingCalls[request.callId]?.classification;
       if (recorded?.subjectDigest === request.subjectDigest) return recorded.outcome;
@@ -268,6 +277,7 @@ export const createAutoClassifier = (ctx: ClaimContext, cwd: string, step: numbe
           ctx.journal.verifyLease();
           throw new Error(`the store refused the classifier request of run ${ctx.run.id} for a lost lease that the journal still holds`);
         },
+        shownAt,
       });
       if (call.kind === 'retired') throw call.error;
       const outcome = call.kind === 'answered' && classifierAllows(call.verdict) ? 'allow' : 'ask';

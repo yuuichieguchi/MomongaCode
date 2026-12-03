@@ -2,7 +2,7 @@ import { credentialEnvNames, loadUserSettings, stripCredentialEnv } from '@momon
 import { currentSocketResolver } from '@momonga/foundation';
 import type { MomongaPaths, SandboxNetworkSetting } from '@momonga/foundation';
 import { TARGET_NOT_READY, messageOf, startModelOf } from '@momonga/protocol';
-import type { ReasoningEffort, Mandate, MomongaModelList, PermissionMode, Surface } from '@momonga/protocol';
+import type { ReasoningEffort, Mandate, MomongaModelList, PermissionMode, SessionScreen, Surface } from '@momonga/protocol';
 import { createRuntimeClient } from '../client/runtime-client.ts';
 import type { CreatedSession, RuntimeClient } from '../client/runtime-client.ts';
 import type { SessionView } from '../client/views.ts';
@@ -43,7 +43,7 @@ export type TypedSessionOptions = Pick<SessionOptions, 'permissionMode' | 'bypas
 
 const BYPASS_MODE: PermissionMode = 'bypassPermissions';
 
-const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, stored: SessionView, typed: TypedSessionOptions): Promise<SessionView> => {
+const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, stored: SessionView, typed: TypedSessionOptions, screen: SessionScreen | undefined): Promise<SessionView> => {
   const mode = typed.permissionMode ?? stored.permissionMode;
   if (mode === BYPASS_MODE && typed.bypassAllowed !== true) throw new UsageError(messageOf('storedBypassNeedsOptIn', 'cli', { id: stored.id }));
   if (mode === BYPASS_MODE && !stored.bypassAllowed) throw new UsageError(messageOf('bypassNotStarted', 'cli', { id: stored.id }));
@@ -51,15 +51,16 @@ const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, store
     ...(typed.model === undefined ? {} : { model: typed.model }),
     ...(typed.effort === undefined || typed.effort === stored.effort ? {} : { effort: typed.effort }),
     ...(mode === stored.permissionMode ? {} : { permissionMode: mode }),
+    ...(screen === undefined ? {} : { screen }),
   };
   return Object.keys(update).length === 0 ? stored : client.updateSession(stored.id, update);
 };
 
-export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, typed: TypedSessionOptions): Promise<SessionView> =>
-  storedAsTyped(client, await reopenedSession(client, cwd, platform, reopen, folderExistsOnDisk), typed);
+export const reopenedAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, typed: TypedSessionOptions, screen: SessionScreen | undefined): Promise<SessionView> =>
+  storedAsTyped(client, await reopenedSession(client, cwd, platform, reopen, folderExistsOnDisk), typed, screen);
 
-export const continuedWithTerminalAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, live: ReadonlySet<string>, typed: TypedSessionOptions): Promise<SessionView> =>
-  storedAsTyped(client, await continuedSessionWithTerminal(client, cwd, live), typed);
+export const continuedWithTerminalAsTyped = async (client: Pick<RuntimeClient, 'listSessions' | 'updateSession'>, cwd: string, live: ReadonlySet<string>, typed: TypedSessionOptions, screen: SessionScreen | undefined): Promise<SessionView> =>
+  storedAsTyped(client, await continuedSessionWithTerminal(client, cwd, live), typed, screen);
 
 export type CliSession = {
   client: RuntimeClient;
@@ -100,7 +101,7 @@ export const openSession = async (ports: DaemonPorts & Pick<CliPorts, 'cwd' | 'p
     if (options.reopen !== undefined) {
       const listed = await options.modelList();
       if (startModelOf({ count: listed.data.length, start: listed.start }) === undefined) throw new NoModelConnected();
-      const reopened: CreatedSession = { session: await reopenedAsTyped(client, ports.cwd, ports.platform, options.reopen, options), strippedEnvKeys: [] };
+      const reopened: CreatedSession = { session: await reopenedAsTyped(client, ports.cwd, ports.platform, options.reopen, options, 'new'), strippedEnvKeys: [] };
       return { client, created: reopened, close: () => client.close() };
     }
     const created = await client.createSession({

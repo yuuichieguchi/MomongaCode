@@ -199,6 +199,26 @@ export {
 } from './fake-anthropic.ts';
 export type { AnthropicUsage, FakeAnthropicOptions } from './fake-anthropic.ts';
 export {
+  FAKE_GEMINI_API_PREFIX,
+  FAKE_GEMINI_KEY_HEADER,
+  GEMINI_FAKE_USAGE,
+  GEMINI_INVALID_KEY_MESSAGE,
+  GEMINI_MISSING_SIGNATURE_MESSAGE,
+  GEMINI_SPLIT_RESPONSES_MESSAGE,
+  geminiCallPart,
+  geminiCallReply,
+  geminiChunk,
+  geminiErrorBody,
+  geminiErrorInfo,
+  geminiErrorReply,
+  geminiInvalidKeyReply,
+  geminiRetryInfo,
+  geminiStream,
+  geminiTextReply,
+  startFakeGemini,
+} from './fake-gemini.ts';
+export type { FakeGeminiModel, FakeGeminiOptions, FakeGeminiServer, GeminiChunkExtras, GeminiScriptedCall, GeminiUsageMetadata, RecordedGeminiRequest } from './fake-gemini.ts';
+export {
   DONE_FRAME,
   FAKE_OPEN_RESPONSES_PATH,
   functionCallEvents,

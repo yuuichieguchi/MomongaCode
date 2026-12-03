@@ -620,6 +620,7 @@ export async function* executeResponse(services: Services, job: ResponseJob, con
     unknownFields: { keys: Object.keys(job.unknownFields), operation: 'create' },
     carry: { requestFor: (target) => adapterRequestFor(job, resolved, target, undefined, services.fenceBoundary), originFor: (target) => originOf(services, target) },
     choices: job.body.momonga?.choices !== undefined,
+    ...(job.body.metadata?.['purpose'] === undefined ? {} : { choicePurpose: job.body.metadata['purpose'] }),
   });
   const disarm = armDeadline(services, job.deadlineAt, control.abort);
   const call: CallIdentity = job.idempotency === undefined ? { kind: 'unkeyed', nonce: uuidv7(services.clock) } : { kind: 'keyed', ...job.idempotency };

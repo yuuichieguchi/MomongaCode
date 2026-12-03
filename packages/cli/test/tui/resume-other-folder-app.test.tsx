@@ -50,8 +50,8 @@ describe('/resume <id> of a session of another folder (11)', () => {
     await enter(started.app, '/resume cccccccc');
     await pollUntil(() => started.outcomes.length > 0, { description: 'the TUI left', boundMs: 3000 });
 
-    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333' }]);
-    expect(started.log.filter((entry) => !entry.startsWith('opened:'))).toEqual(['attach:startup:session-1', 'detach:resume', 'exit:{"relaunchResuming":"cccccccc33333333"}']);
+    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333', screen: { carry: 'session-1' } }]);
+    expect(started.log.filter((entry) => !entry.startsWith('opened:'))).toEqual(['attach:startup:session-1', 'detach:resume', 'exit:{"relaunchResuming":"cccccccc33333333","screen":{"carry":"session-1"}}']);
     expect(started.log).not.toContain('opened:cccccccc33333333');
     expect(started.backend.calls).toContain('locate:cccccccc');
     expect(started.backend.calls.filter((call) => call.startsWith('resume:') || call === 'continue')).toEqual([]);

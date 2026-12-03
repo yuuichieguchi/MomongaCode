@@ -47,7 +47,6 @@ const DA1_REPLY = Buffer.from('\u001b[?62;c');
 const fakeRuntime = {
   skills: async () => ({ warnings: [] }),
   agents: async () => ({ warnings: [] }),
-  mcpWarnings: async () => [],
   memories: async () => [],
 };
 

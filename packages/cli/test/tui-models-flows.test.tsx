@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROJECT_ENV_NAMES, editSettings, loadSettings, readSettingsSnapshot } from '@momonga/config';
-import { createTempDir, removeTempDir, testKernelLock } from '@momonga/testkit';
+import { createTempDir, removeTempDir, startFakeGemini, testKernelLock } from '@momonga/testkit';
+import type { FakeGeminiModel } from '@momonga/testkit';
+import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_GEMINI_BASE_URL } from '@momonga/protocol';
 import type { LocalServerDetection, PlanCatalogEntry } from '@momonga/protocol';
 import { describe, expect, it } from 'vitest';
+import type { TestContext } from 'vitest';
 import type { TuiBackend } from '../src/tui/backend.ts';
 import { runAddFlow } from '../src/tui/models/add.ts';
 import { runModelsHub } from '../src/tui/models/hub.ts';
@@ -24,6 +27,7 @@ import { CHATGPT, account, fakePlanBackend } from './fake-plan-gateway.tsx';
 import { LLAMA_SERVER, OLLAMA_ADDRESS, S1, S2, S3, S4, ollamaFound, threeModels } from './models-shell-harness.ts';
 import { NO, YES, flowOf, untilAborted } from './tui-models-harness.ts';
 import type { FlowHarness, Step } from './tui-models-harness.ts';
+import type { ServiceModelsPorts } from '../src/commands/models.ts';
 
 type Connection = Record<string, unknown> & { models: Record<string, unknown>[] };
 type Written = { models: Record<string, unknown> & { connections: Connection[] }; autoMode?: Record<string, unknown> };
@@ -40,7 +44,7 @@ const SERVICE = 'Use a service with an API key';
 const PROGRAM = 'Run a program as a model server';
 const LMSTUDIO_ADDRESS = 'http://127.0.0.1:1234/v1';
 const OLLAMA_ROW = 'ollama  ·  http://127.0.0.1:11434  ·  2 models';
-const APIS = ['Ollama API', 'OpenAI-compatible API', 'Anthropic API', 'OpenAI Responses API'];
+const APIS = ['Ollama API', 'OpenAI-compatible API', 'Anthropic API', 'Gemini API', 'OpenAI Responses API'];
 const KEY_VALUE = 'sk-the-key-value-0123456789';
 
 const twoOnOllama = (): LocalServerDetection[] => [ollamaFound(OLLAMA_ADDRESS, ['devstral-small-2:latest', 'qwen3.8:27b'])];
@@ -162,6 +166,158 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
     expect(named.prompts()[1]).toEqual({ kind: 'text', title: 'Name of the environment variable (for example OPENAI_API_KEY):', hidden: false, problems: ['A variable name uses letters, digits and _ and does not start with a digit.'] });
     expect(writtenOf(named).models.connections).toMatchObject([{ apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'gpt-5.5' }] }]);
     expect(named.secrets.size).toBe(0);
+  });
+
+  it('row 3: the address prompt of an API with a known address names it, Enter takes it and a typed address wins; other APIs keep Address:', async (context) => {
+    const anthropicLead: Step[] = [{ pick: SERVICE }, { pick: 'Anthropic API' }];
+    const anthropicTail: Step[] = [{ pick: 'Read the key from an environment variable' }, { type: 'ANTHROPIC_API_KEY' }, { type: '' }, { type: 'claude-x' }, { type: '200000' }, YES];
+    const defaulted = flowOf(context, undefined, [...anthropicLead, { type: '' }, ...anthropicTail]);
+    await runAddFlow(defaulted.context);
+    expect(defaulted.prompts()[0]).toEqual({ kind: 'text', title: `Address (Enter: ${DEFAULT_ANTHROPIC_BASE_URL}):`, hidden: false, problems: [] });
+    expect(writtenOf(defaulted).models.connections).toMatchObject([{ adapter: 'anthropic', baseUrl: DEFAULT_ANTHROPIC_BASE_URL, apiKeyEnv: 'ANTHROPIC_API_KEY' }]);
+
+    const typed = flowOf(context, undefined, [...anthropicLead, { type: 'not an address' }, { type: 'https://anthropic.example.com' }, ...anthropicTail]);
+    await runAddFlow(typed.context);
+    expect(typed.prompts()[0]?.problems).toEqual(['Not an address. Write it like http://127.0.0.1:11434.']);
+    expect(writtenOf(typed).models.connections).toMatchObject([{ adapter: 'anthropic', baseUrl: 'https://anthropic.example.com' }]);
+
+    const gemini = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: '' }, { leave: true }]);
+    await runAddFlow(gemini.context);
+    expect(gemini.prompts()[0]).toEqual({ kind: 'text', title: `Address (Enter: ${DEFAULT_GEMINI_BASE_URL}):`, hidden: false, problems: [] });
+    expect(gemini.picks().at(-1)?.title).toBe('Key');
+
+    const compatible = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'OpenAI-compatible API' }, { type: '' }, { leave: true }]);
+    await runAddFlow(compatible.context);
+    expect(compatible.prompts()[0]).toEqual({ kind: 'text', title: 'Address:', hidden: false, problems: ['Not an address. Write it like http://127.0.0.1:11434.'] });
+  });
+
+  describe('row 3: the Gemini API reads the models of the service with the key being added (gemini-api 4.1)', () => {
+    const GEMINI_KEY = 'gemini-key-0123456789';
+    const listedModel = (id: string, methods: string[], limits: [number, number]): FakeGeminiModel => ({ name: `models/${id}`, supportedGenerationMethods: methods, inputTokenLimit: limits[0], outputTokenLimit: limits[1] });
+    const MODELS = [listedModel('gemini-a', ['generateContent'], [1000, 100]), listedModel('embedding-b', ['embedContent'], [2048, 1]), listedModel('gemini-c', ['generateContent', 'countTokens'], [2000, 200])];
+    const geminiAt = async (context: TestContext, models: readonly FakeGeminiModel[] = MODELS) => {
+      const fake = await startFakeGemini({ apiKey: GEMINI_KEY, models });
+      context.onTestFinished(() => fake.close());
+      return fake;
+    };
+    const SECRET_ROW = 'Save the key in the system secret store';
+    const ENV_ROW = 'Read the key from an environment variable';
+
+    it('lists the answering models of the service with Back, and writes the chosen one with its listed window and output ceiling, storing the key only then', async (context) => {
+      const fake = await geminiAt(context);
+      const stored = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { pick: 'gemini-c' }, YES]);
+      await runAddFlow(stored.context);
+      expect(stored.picks()[1]?.rows).toEqual(APIS.slice(1));
+      expect(stored.phases).toContain('reading the models');
+      expect(stored.picks()[3]?.rows).toEqual(['gemini-a', 'gemini-c', 'Back']);
+      expect(stored.picks()[3]?.title).toBe('Models');
+      expect(stored.prompts().map((prompt) => prompt.title)).toEqual([`Address (Enter: ${DEFAULT_GEMINI_BASE_URL}):`, 'Key:', 'Name of the service, used for prices (for example openai; Enter to skip):']);
+      expect(fake.requests.map((request) => request.headers['x-goog-api-key'])).toEqual([GEMINI_KEY]);
+      expect([...stored.secrets]).toEqual([['google-api-key', GEMINI_KEY]]);
+      expect(stored.bytes()).not.toContain(GEMINI_KEY);
+      expect(writtenOf(stored).models.connections).toEqual([{ adapter: 'gemini', provider: 'google', baseUrl: fake.baseUrl, apiKeySecret: 'google-api-key', models: [{ id: 'gemini-c', capabilities: { contextWindow: 2000, maxOutputTokens: 200 } }] }]);
+
+      const back = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { pick: 'Back' }, { leave: true }]);
+      await runAddFlow(back.context);
+      expect(back.secrets.size).toBe(0);
+      expect(back.bytes()).toBeUndefined();
+
+      const declined = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { pick: 'gemini-a' }, NO]);
+      await runAddFlow(declined.context);
+      expect(declined.secrets.size).toBe(0);
+      expect(declined.bytes()).toBeUndefined();
+    });
+
+    it('reads the list with the value of the named environment variable and writes only its name', async (context) => {
+      const fake = await geminiAt(context);
+      const named = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: ENV_ROW }, { type: 'GEMINI_API_KEY' }, { type: '' }, { pick: 'gemini-a' }, YES], { env: { GEMINI_API_KEY: GEMINI_KEY } });
+      await runAddFlow(named.context);
+      expect(fake.requests.map((request) => request.headers['x-goog-api-key'])).toEqual([GEMINI_KEY]);
+      expect(named.secrets.size).toBe(0);
+      expect(named.bytes()).not.toContain(GEMINI_KEY);
+      expect(writtenOf(named).models.connections).toMatchObject([{ adapter: 'gemini', baseUrl: fake.baseUrl, apiKeyEnv: 'GEMINI_API_KEY', models: [{ id: 'gemini-a', capabilities: { contextWindow: 1000, maxOutputTokens: 100 } }] }]);
+    });
+
+    it('a refused key shows the message of the refusal, and a list with no answering model says so; neither adds anything or stores the key', async (context) => {
+      const fake = await geminiAt(context);
+      const refused = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: SECRET_ROW }, { type: 'wrong-key' }, { type: 'google' }, { leave: true }]);
+      await runAddFlow(refused.context);
+      expect(refused.infos).toEqual(['the upstream responded with HTTP 400: The Gemini API refused the key. Create a key in Google AI Studio (https://aistudio.google.com/apikey) and add it again.']);
+      expect(refused.secrets.size).toBe(0);
+      expect(refused.bytes()).toBeUndefined();
+
+      const embeddingOnly = await geminiAt(context, [listedModel('embedding-b', ['embedContent'], [2048, 1])]);
+      const empty = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: embeddingOnly.baseUrl }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { leave: true }]);
+      await runAddFlow(empty.context);
+      expect(empty.infos).toEqual(['The server lists no model that can answer.']);
+      expect(empty.secrets.size).toBe(0);
+      expect(empty.bytes()).toBeUndefined();
+    });
+
+    it('an environment variable that is not set is named, and no request is sent', async (context) => {
+      const fake = await geminiAt(context);
+      const unset = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: fake.baseUrl }, { pick: ENV_ROW }, { type: 'GEMINI_API_KEY' }, { type: '' }, { leave: true }]);
+      await runAddFlow(unset.context);
+      expect(unset.infos).toEqual(['The environment variable GEMINI_API_KEY is not set.']);
+      expect(fake.requests).toEqual([]);
+      expect(unset.bytes()).toBeUndefined();
+    });
+
+    const readingFails = async (context: TestContext, address: string, fetch: ServiceModelsPorts['fetch'] | undefined): Promise<FlowHarness> => {
+      const harness = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: address }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { leave: true }], fetch === undefined ? {} : { fetch });
+      await runAddFlow(harness.context);
+      expect(harness.secrets.size).toBe(0);
+      expect(harness.bytes()).toBeUndefined();
+      return harness;
+    };
+
+    it('a list that cannot be read, a network error and a read that runs out of time show why, and add nothing', async (context) => {
+      const address = 'http://127.0.0.1:9/v1beta';
+      const malformed = await readingFails(context, address, async () => new Response('not json', { status: 200 }));
+      expect(malformed.infos).toHaveLength(1);
+      expect(malformed.infos[0]).toMatch(/^Could not read the models at http:\/\/127\.0\.0\.1:9\/v1beta: the Gemini model list is malformed/);
+
+      const unreachable = await readingFails(context, address, undefined);
+      expect(unreachable.infos).toHaveLength(1);
+      expect(unreachable.infos[0]).toMatch(/^Could not read the models at http:\/\/127\.0\.0\.1:9\/v1beta: fetch failed/);
+
+      const headersTimeout = Object.assign(new Error('Headers Timeout Error'), { name: 'HeadersTimeoutError' });
+      const late = await readingFails(context, address, async () => {
+        throw new TypeError('fetch failed', { cause: headersTimeout });
+      });
+      expect(late.infos).toEqual(['Could not read the models at http://127.0.0.1:9/v1beta: fetch failed: Headers Timeout Error']);
+    });
+
+    it('Esc while the models are read leaves without a sentence and adds nothing', async (context) => {
+      const held: ServiceModelsPorts['fetch'] = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          if (init.signal.aborted) reject(init.signal.reason);
+          init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        });
+      const harness = flowOf(context, undefined, [{ pick: SERVICE }, { pick: 'Gemini API' }, { type: 'http://127.0.0.1:9/v1beta' }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { type: 'google' }, { leave: true }], { fetch: held, cancelPhase: 'reading the models' });
+      await runAddFlow(harness.context);
+      expect(harness.phases).toContain('reading the models');
+      expect(harness.infos).toEqual([]);
+      expect(harness.secrets.size).toBe(0);
+      expect(harness.bytes()).toBeUndefined();
+    });
+
+    it('an address where no server answered asks the key for an API that needs one, then adds the model and stores the key', async (context) => {
+      const fake = await geminiAt(context);
+      const gemini = flowOf(context, undefined, [{ pick: TYPE_ADDRESS }, { type: fake.baseUrl }, { pick: 'Gemini API' }, { pick: SECRET_ROW }, { type: GEMINI_KEY }, { pick: 'gemini-a' }, YES]);
+      await runAddFlow(gemini.context);
+      expect(gemini.picks()[2]?.title).toBe('Key');
+      expect(gemini.picks()[3]).toMatchObject({ title: 'Models', rows: ['gemini-a', 'gemini-c', 'Back'] });
+      expect([...gemini.secrets.values()]).toEqual([GEMINI_KEY]);
+      expect(writtenOf(gemini).models.connections).toMatchObject([{ adapter: 'gemini', baseUrl: fake.baseUrl, apiKeySecret: [...gemini.secrets.keys()][0], models: [{ id: 'gemini-a', capabilities: { contextWindow: 1000, maxOutputTokens: 100 } }] }]);
+
+      const address = 'http://127.0.0.1:8080';
+      const anthropic = flowOf(context, undefined, [{ pick: TYPE_ADDRESS }, { type: address }, { pick: 'Anthropic API' }, { pick: SECRET_ROW }, { type: KEY_VALUE }, { type: 'claude-x' }, { type: '200000' }, YES]);
+      await runAddFlow(anthropic.context);
+      expect([...anthropic.secrets]).toEqual([['anthropic-api-key', KEY_VALUE]]);
+      expect(anthropic.bytes()).not.toContain(KEY_VALUE);
+      expect(writtenOf(anthropic).models.connections).toMatchObject([{ adapter: 'anthropic', baseUrl: address, apiKeySecret: 'anthropic-api-key', models: [{ id: 'claude-x', capabilities: { contextWindow: 200000 } }] }]);
+    });
   });
 
   it('row 4: a plan model is added by the gateway through its own route, and a sign-out writes no model setting', async (context) => {
@@ -564,7 +720,8 @@ describe("the session's model row of the role lists (chooseRoleModel, shared by 
   const SESSION_ROW = "Use the session's model";
   const CLASSIFIER_CONFIRM = "Use the session's model for the auto-mode classifier?";
   const CLASSIFIER_SUMMARY = "The auto-mode classifier is now the session's model.";
-  const ROWS = ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b', SESSION_ROW];
+  const GUARD_ROWS = ['momonga-guard-small  ↓ 177 MB', 'momonga-guard-base  ↓ 345 MB'];
+  const ROWS = ['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b', ...GUARD_ROWS, SESSION_ROW];
   const withClassifier = () => ({ ...threeModels(), autoMode: { classifier: 'ollama/qwen3.8:27b' } });
 
   it('on /auto-mode, writes inherit as the classifier when no classifier is configured', async (context) => {
@@ -615,6 +772,194 @@ describe("the session's model row of the role lists (chooseRoleModel, shared by 
     const { [job]: _cleared, ...kept } = roles as Record<string, string>;
     expect(writtenOf(harness).models['roles']).toEqual(kept);
     expect(harness.infos).toEqual([`${summaryHead} now uses the session's model.`]);
+  });
+
+  it('built-in MomongaGuard entries appear in /auto-mode and Models for other roles -> Auto-mode classifier, download with progress, and register cleanly', async (context) => {
+    const ensured: string[] = [];
+    const harness = flowOf(context, threeModels(), [{ pick: /^momonga-guard-small/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id, { onProgress }) => {
+          ensured.push(id);
+          onProgress?.({ phase: 'runtime', item: 'onnxruntime-node', downloadedBytes: 50_000_000, totalBytes: 115_391_311 });
+          onProgress?.({ phase: 'model', item: 'onnx/model_int8.onnx', downloadedBytes: 100_000_000, totalBytes: 176_657_060 });
+        },
+        remove: async () => undefined,
+      },
+    });
+    expect(await runClassifierFlow(harness.context)).toBe(true);
+    expect(harness.picks()[0]?.rows).toEqual(ROWS);
+    expect(ensured).toEqual(['momonga-guard-small']);
+    expect(harness.phases).toContain('Downloading momonga-guard-small');
+    expect(harness.phases).toContain('Downloading momonga-guard-small (runtime): 50 / 115 MB');
+    expect(harness.phases).toContain('Downloading momonga-guard-small: 100 / 177 MB');
+    expect(writtenOf(harness).autoMode).toEqual({ classifier: 'momonga-guard/momonga-guard-small' });
+    expect(writtenOf(harness).models.connections.at(-1)).toEqual({ adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }] });
+
+    const roleHarness = flowOf(context, threeModels(), [{ pick: /^Auto-mode classifier/ }, { pick: /^momonga-guard-base/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async (id) => {
+          ensured.push(id);
+        },
+        remove: async () => undefined,
+      },
+    });
+    await runRoleFlow(roleHarness.context);
+    expect(roleHarness.picks()[1]?.rows).toEqual(ROWS);
+    expect(ensured).toEqual(['momonga-guard-small', 'momonga-guard-base']);
+    expect(writtenOf(roleHarness).autoMode).toEqual({ classifier: 'momonga-guard/momonga-guard-base' });
+  });
+
+  it('Esc during built-in MomongaGuard download cancels without editing settings, and download failure reports without editing settings', async (context) => {
+    const cancelled = flowOf(context, threeModels(), [{ pick: /^momonga-guard-small/ }], {
+      cancelPhase: 'Downloading momonga-guard-small',
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: (_id, { signal }) => untilAborted(signal),
+        remove: async () => undefined,
+      },
+    });
+    const beforeCancel = cancelled.bytes();
+    expect(await runClassifierFlow(cancelled.context)).toBe(false);
+    expect(cancelled.bytes()).toBe(beforeCancel);
+
+    const failed = flowOf(context, threeModels(), [{ pick: /^momonga-guard-small/ }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'missing',
+        ensure: async () => {
+          throw new Error('network error');
+        },
+        remove: async () => undefined,
+      },
+    });
+    const beforeFail = failed.bytes();
+    expect(await runClassifierFlow(failed.context)).toBe(false);
+    expect(failed.bytes()).toBe(beforeFail);
+    expect(failed.infos).toEqual(['network error']);
+  });
+
+  it('omits duplicate built-in rows when configured, hides ↓ when already cached ready, and omits built-ins on unsupported platforms', async (context) => {
+    const withSmallConfigured = {
+      ...threeModels(),
+      models: {
+        connections: [
+          ...threeModels().models.connections,
+          { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }] },
+        ],
+      },
+    };
+    const configured = flowOf(context, withSmallConfigured, [{ leave: true }], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'ready',
+        ensure: async () => undefined,
+        remove: async () => undefined,
+      },
+    });
+    expect(await runClassifierFlow(configured.context)).toBe(false);
+    expect(configured.picks()[0]?.rows).toEqual([
+      'ollama/gemma-3-4b',
+      'ollama/qwen3.8:27b',
+      'lmstudio/gemma-3-4b',
+      'momonga-guard-small',
+      'momonga-guard-base',
+      SESSION_ROW,
+    ]);
+
+    const unsupported = flowOf(context, threeModels(), [{ leave: true }], {
+      localGuard: {
+        arch: 'ia32',
+        inspect: async () => 'missing',
+        ensure: async () => undefined,
+        remove: async () => undefined,
+      },
+    });
+    expect(await runClassifierFlow(unsupported.context)).toBe(false);
+    expect(unsupported.picks()[0]?.rows).toEqual(['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b', SESSION_ROW]);
+  });
+
+  it('Model settings Remove and Remove server clean up cached local-guard model files', async (context) => {
+    const removed: string[] = [];
+    const withGuard = {
+      ...threeModels(),
+      models: {
+        connections: [
+          ...threeModels().models.connections,
+          { adapter: 'local-guard', models: [{ id: 'momonga-guard-small' }, { id: 'momonga-guard-base' }] },
+        ],
+      },
+      autoMode: { classifier: 'momonga-guard/momonga-guard-small' },
+    };
+
+    const singleRemove = flowOf(context, withGuard, [{ pick: /^momonga-guard-small/ }, { pick: 'Remove' }, YES], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'ready',
+        ensure: async () => undefined,
+        remove: async (id) => {
+          removed.push(id);
+        },
+      },
+    });
+    await runModelsHub(singleRemove.context);
+    expect(removed).toEqual(['momonga-guard-small']);
+    expect(writtenOf(singleRemove).autoMode).toBeUndefined();
+
+    const serverRemoved: string[] = [];
+    const serverRemove = flowOf(context, withGuard, [{ pick: /^momonga-guard$/ }, { pick: 'Remove server' }, YES], {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'ready',
+        ensure: async () => undefined,
+        remove: async (id) => {
+          serverRemoved.push(id);
+        },
+      },
+    });
+    await runModelsHub(serverRemove.context);
+    expect(serverRemoved).toEqual(['momonga-guard-small', 'momonga-guard-base']);
+    expect(writtenOf(serverRemove).autoMode).toBeUndefined();
+  });
+
+  it('excludes local-guard permission models from Memory auto review and handles a renamed local-guard server without duplication', async (context) => {
+    const renamed = {
+      ...threeModels(),
+      models: {
+        connections: [
+          ...threeModels().models.connections,
+          { adapter: 'local-guard', provider: 'my-guard', models: [{ id: 'momonga-guard-small' }] },
+        ],
+      },
+    };
+    const guardOpts = {
+      localGuard: {
+        arch: 'arm64',
+        inspect: async () => 'ready' as const,
+        ensure: async () => undefined,
+        remove: async () => undefined,
+      },
+    };
+
+    const memoryFlow = flowOf(context, renamed, [{ pick: /^Memory auto review/ }, { leave: true }], guardOpts);
+    await runRoleFlow(memoryFlow.context);
+    expect(memoryFlow.picks()[1]?.rows).toEqual(['ollama/gemma-3-4b', 'ollama/qwen3.8:27b', 'lmstudio/gemma-3-4b']);
+
+    const classifierFlow = flowOf(context, renamed, [{ pick: /^momonga-guard-base/ }], guardOpts);
+    expect(await runClassifierFlow(classifierFlow.context)).toBe(true);
+    expect(classifierFlow.picks()[0]?.rows).toEqual([
+      'ollama/gemma-3-4b',
+      'ollama/qwen3.8:27b',
+      'lmstudio/gemma-3-4b',
+      'momonga-guard-small',
+      'momonga-guard-base',
+      SESSION_ROW,
+    ]);
+    expect(writtenOf(classifierFlow).autoMode).toEqual({ classifier: 'my-guard/momonga-guard-base' });
   });
 });
 

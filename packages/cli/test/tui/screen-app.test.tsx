@@ -8,7 +8,7 @@ import type { CliPorts } from '../../src/ports.ts';
 import { createTuiBackend } from '../../src/tui/backend.ts';
 import { SWITCH_CHUNK_ROWS } from '../../src/tui/screen/constants.ts';
 import { createScreenInput } from '../../src/tui/screen/input.ts';
-import { JUMP_TO_BOTTOM } from '../../src/tui/screen/transcript-view.tsx';
+import { JUMP_TO_BOTTOM, JUMP_TO_BOTTOM_LABEL } from '../../src/tui/screen/transcript-view.tsx';
 import type { KeyName, TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { fakeHandoverHost } from '../fake-handover-host.ts';
 import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
@@ -101,6 +101,29 @@ describe('the layout of the full screen', () => {
     expect(lines[8]).toContain('◇ manual');
     expect(lines[10]).toMatch(FOOTER);
     expect(lines[11]).toBe('  enter: steer after the next tool call · tab: queue for …');
+    app.unmount();
+  });
+
+  it('adds one blank row between the waiting row and the chips row when tall enough, and drops only the blank row when resized down', async () => {
+    const clock = manualClock(5000);
+    const { app, backend, terminal } = await start({}, { now: clock.now, timers: clock.timers }, { columns: 60, rows: 18 });
+    await untilFrame(app, '◇ manual');
+    await runStarted(backend, app, 'go');
+    const tall = linesOf(await untilFrame(app, 'esc to cancel'));
+    const waitingIdx = tall.findIndex((line) => line.startsWith('⠋ waiting for the model'));
+    expect(waitingIdx).toBeGreaterThanOrEqual(0);
+    expect(tall[waitingIdx + 1]?.trim()).toBe('');
+    expect(tall[waitingIdx + 2]).toMatch(/^ ▭ project/);
+
+    terminal.resize(60, 12);
+    const tight = linesOf(
+      await untilFrame(app, (shown) => {
+        const rows = linesOf(shown);
+        const idx = rows.findIndex((line) => line.includes('waiting for the model'));
+        return rows.length === 12 && idx >= 0 && /^ ▭ project/.test(rows[idx + 1] ?? '');
+      }),
+    );
+    expect(tight.length).toBe(12);
     app.unmount();
   });
 
@@ -228,6 +251,46 @@ describe('the viewport on the screen', () => {
     const marker = linesOf(app.lastFrame()).findIndex((line) => line.includes(JUMP_TO_BOTTOM));
     terminal.emit(mouse('press', 3, marker + 1));
     await untilFrame(app, 'fresh answer');
+    app.unmount();
+  });
+
+  it('pads jump to bottom with one space on each side at column 0 and keeps one blank row above the chips row while idle and busy, dropping the gap when resized down', async () => {
+    const clock = manualClock(5000);
+    const { app, terminal, backend } = await startWith({ columns: 60, rows: 18 }, numbered(40), { now: clock.now, timers: clock.timers });
+    terminal.emit(named('pageup'));
+    await untilFrame(app, JUMP_TO_BOTTOM_LABEL);
+    const idleLines = linesOf(app.lastFrame());
+    const idleMarker = idleLines.findIndex((line) => line.includes(JUMP_TO_BOTTOM));
+    expect(idleMarker).toBeGreaterThanOrEqual(0);
+    expect(idleLines[idleMarker]?.startsWith(JUMP_TO_BOTTOM_LABEL)).toBe(true);
+    expect(idleLines[idleMarker + 1]?.trim()).toBe('');
+    expect(idleLines[idleMarker + 2]).toMatch(/^ ▭ project/);
+
+    await runStarted(backend, app, 'more');
+    const busyLines = linesOf(await untilFrame(app, 'esc to cancel'));
+    const busyMarker = busyLines.findIndex((line) => line.includes(JUMP_TO_BOTTOM));
+    expect(busyMarker).toBeGreaterThanOrEqual(0);
+    expect(busyLines[busyMarker]?.startsWith(JUMP_TO_BOTTOM_LABEL)).toBe(true);
+    expect(busyLines[busyMarker + 1]).toMatch(/^⠋ waiting for the model/);
+    expect(busyLines[busyMarker + 2]?.trim()).toBe('');
+    expect(busyLines[busyMarker + 3]).toMatch(/^ ▭ project/);
+
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView());
+    await untilFrame(app, (shown) => !shown.includes('to cancel'));
+    terminal.resize(60, 12);
+    const tightLines = linesOf(
+      await untilFrame(app, (shown) => {
+        const rows = linesOf(shown);
+        const idx = rows.findIndex((line) => line.includes(JUMP_TO_BOTTOM));
+        return rows.length === 12 && idx >= 0 && /^ ▭ project/.test(rows[idx + 1] ?? '');
+      }),
+    );
+    const tightMarker = tightLines.findIndex((line) => line.includes(JUMP_TO_BOTTOM));
+    expect(tightLines[tightMarker]?.startsWith(JUMP_TO_BOTTOM_LABEL)).toBe(true);
+
+    terminal.emit(mouse('press', 3, tightMarker + 1));
+    await untilFrame(app, (shown) => !shown.includes(JUMP_TO_BOTTOM));
     app.unmount();
   });
 

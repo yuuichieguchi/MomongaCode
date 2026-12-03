@@ -23,14 +23,16 @@ const [EXAMPLE_ADDRESS] = LOCAL_SERVER_CANDIDATES;
 
 export const ADDRESS_PROMPT = `Address (for example ${EXAMPLE_ADDRESS}):`;
 export const NOT_AN_ADDRESS = `Not an address. Write it like ${EXAMPLE_ADDRESS}.`;
-export const SERVICE_ADDRESS_PROMPT = 'Address:';
+export const serviceAddressPrompt = (known: string | undefined): string => (known === undefined ? 'Address:' : `Address (Enter: ${known}):`);
 export const MODEL_NAME_PROMPT = 'Model name as the server calls it:';
 export const MODEL_NAME_PROBLEM = 'Write the name of the model.';
+export const READING_MODELS_PHASE = 'reading the models';
 
 export const API_ROWS = [
   { label: 'Ollama API', adapter: 'ollama' },
   { label: 'OpenAI-compatible API', adapter: 'chat-completions' },
   { label: 'Anthropic API', adapter: 'anthropic' },
+  { label: 'Gemini API', adapter: 'gemini' },
   { label: 'OpenAI Responses API', adapter: 'open-responses' },
 ] as const;
 
@@ -88,6 +90,21 @@ export const FORBID_ROW = 'Forbid';
 
 export const ROLE_TITLE = 'Models for other roles';
 export const SESSION_MODEL_ROW = "Use the session's model";
+export const DOWNLOAD_PREFIX = '↓ ';
+
+export const formatGuardSize = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
+
+export const downloadingGuardPhase = (id: string): string => `Downloading ${id}`;
+
+export const guardProgressPhase = (
+  id: string,
+  progress: { readonly phase: 'runtime' | 'model'; readonly downloadedBytes: number; readonly totalBytes: number | undefined },
+): string => {
+  const downloadedMb = Math.round(progress.downloadedBytes / 1_000_000);
+  const ratio = progress.totalBytes === undefined ? `${downloadedMb} MB` : `${downloadedMb} / ${Math.round(progress.totalBytes / 1_000_000)} MB`;
+  const part = progress.phase === 'runtime' ? ' (runtime)' : '';
+  return `Downloading ${id}${part}: ${ratio}`;
+};
 
 export const ROLE_ROWS = [
   { label: 'Summaries (compaction)', job: 'compaction' },

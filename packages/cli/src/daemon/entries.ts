@@ -24,7 +24,8 @@ export const daemonEntries = (self: SelfExecutable, version: string, spawnDetach
   supervise: (io) => runSupervise(io, { launcher: selfLauncher(self), deps: { version }, successor: { self, spawnDetached } }),
   gateway: async (io) => {
     const { runGatewayEntry } = await import('@momonga/gateway');
-    return runGatewayEntry(io, { version });
+    const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
+    return runGatewayEntry(io, { version, helperSelf });
   },
   runtime: async (io) => {
     const entry = await import('@momonga/runtime/entry');

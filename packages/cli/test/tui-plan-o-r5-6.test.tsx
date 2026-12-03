@@ -114,3 +114,48 @@ describe('a sign-in listener that cannot start (O-R5-6 A)', () => {
     app.unmount();
   });
 });
+
+const SERVICE_APIS = ['OpenAI-compatible API', 'Anthropic API', 'Gemini API', 'OpenAI Responses API'];
+
+const expectServiceRows = async (app: Instance): Promise<void> => {
+  const listed = await untilRow(app, 'Gemini API');
+  expect(SERVICE_APIS.map((label) => rowNumberOf(listed, label))).toEqual([1, 2, 3, 4]);
+};
+
+describe('every place that lists the APIs of a service with a key lists Gemini API after Anthropic API (gemini-api 5)', () => {
+  it('the welcome Use an API key', async () => {
+    const { app } = await startPlan({ models: [], accounts: [] });
+    await choose(app, 'Use an API key');
+    await expectServiceRows(app);
+    app.unmount();
+  });
+
+  it('/login then Add an API key', async () => {
+    const { app } = await startPlan({ accounts: [] });
+    await ready(app);
+    await submitLine(app, '/login');
+    await choose(app, 'Add an API key');
+    await expectServiceRows(app);
+    app.unmount();
+  });
+
+  it('the plan-use picker Use an API key', async () => {
+    const { app, backend } = await startPlan({ accounts: [account({ label: 'work', state: 'plan_disabled' })] });
+    await ready(app);
+    await runStarted(backend, app, 'go');
+    failWith(backend, 'plan_use_not_enabled', NOT_ENABLED_MESSAGE);
+    await choose(app, 'Use an API key');
+    await expectServiceRows(app);
+    app.unmount();
+  });
+
+  it('the not-eligible picker Use an API key', async () => {
+    const { app, backend } = await startPlan({ accounts: [account({ label: 'work' })] });
+    await ready(app);
+    await runStarted(backend, app, 'go');
+    failWith(backend, 'plan_not_eligible', NOT_ELIGIBLE_MESSAGE);
+    await choose(app, 'Use an API key');
+    await expectServiceRows(app);
+    app.unmount();
+  });
+});

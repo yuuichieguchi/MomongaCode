@@ -6,6 +6,7 @@ import { terminalLocation } from '../fake-terminal-pane.ts';
 import { account } from '../fake-plan-gateway.tsx';
 import { freshPlace } from './settings-harness.tsx';
 import type { FakePlanOptions } from '../fake-plan-gateway.tsx';
+import type { FakeConversation } from '../fake-backend.ts';
 import { RELAY_MAX_FRAME_BYTES } from '@momonga/terminal';
 import { inputLineOf, startAtRealTiming } from './keys-shown-screen.tsx';
 import { NEEDS_SESSION_NOTE } from '../../src/tui/slash.ts';
@@ -1011,6 +1012,99 @@ describe('leaving the pane gives the keys to the draft (rows 2 and 5)', { timeou
   });
 });
 
+describe('the sidebar pointer stands above the pane pointer (section 10, U9)', { timeout: TUI_TEST_TIMEOUT_MS }, () => {
+  const taskTitle = (index: number): string => `task ${String(index).padStart(2, '0')}`;
+  const TASKS: FakeConversation[] = Array.from({ length: 40 }, (_, index) => ({
+    session: { id: `sess-${String(index).padStart(2, '0')}`, createdAt: 10_000 - index },
+    firstPrompt: taskTitle(index),
+    runs: [{ id: `r-${index}`, frames: [runFrame({ type: 'user.message', text: taskTitle(index) }), runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: `answer ${String(index).padStart(2, '0')}` }), runFrame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' })] }],
+  }));
+  const OTHER = 'ollama/otherzq:1b';
+
+  const withSidebar = async (extra: Partial<FakePlanOptions> = {}): Promise<{ started: Started; attachment: Awaited<ReturnType<typeof shownPane>> }> => {
+    const place = freshPlace();
+    const started = await startWithLivePane({ options: { settingsPlace: { home: place.home, projectDir: place.project }, conversations: TASKS, ...extra } as FakePlanOptions });
+    const attachment = await shownPane(started);
+    await started.untilShown((shown) => /more above\s/.test(shown) && /task \d\d/.test(shown));
+    await started.settled();
+    return { started, attachment };
+  };
+
+  const sidebarTaskInPaneRows = (frame: string): { col: number; row: number; title: string } => {
+    const rows = frame.split('\n');
+    const border = borderRowOf(frame);
+    const left = paneLeftOf(frame);
+    for (let row = border + 2; row <= border + 4; row += 1) {
+      const sidebar = (rows[row] ?? '').slice(0, left);
+      const title = sidebar.match(/task \d\d/)?.[0];
+      if (title !== undefined) return { col: sidebar.indexOf(title) + 2, row: row + 1, title };
+    }
+    throw new Error('no sidebar session row inside the pane rows');
+  };
+
+  for (const asked of [true, false]) {
+    it(`a wheel at a sidebar column over the Sessions section on a row of the pane scrolls the section and sends nothing to the pane or the child (child ${asked ? 'asking for the mouse' : 'not asking for the mouse; the pane view stays'})`, async () => {
+      const { started, attachment } = await withSidebar();
+      if (asked) await childWrites(started, attachment, `${ESC}[?1000h${ESC}[?1006h`, 'MOUSE-ASKED');
+      else {
+        await childWrites(started, attachment, lines(60), '');
+        await started.untilShown((frame) => firstChildRow(frame) === 'L046');
+      }
+      const before = started.frameNow();
+      const over = sidebarTaskInPaneRows(before);
+      started.oneWrite(wheelUp(over));
+      await started.untilShown((shown) => !(shown.split('\n')[over.row - 1] ?? '').includes(over.title));
+      await started.settled();
+      expect(inputsOf(attachment)).toEqual([]);
+      expect(takes(attachment)).toBe(0);
+      if (!asked) expect(firstChildRow(started.frameNow())).toBe('L046');
+      started.app.unmount();
+    });
+  }
+
+  it('a pane drag that passes over the sidebar keeps its move and release', async () => {
+    const { started, attachment } = await withSidebar();
+    await childWrites(started, attachment, `${ESC}[?1002h${ESC}[?1006h`, 'DRAG-ASKED');
+    const frame = started.frameNow();
+    const over = sidebarTaskInPaneRows(frame);
+    started.oneWrite(`${press(childCell(frame, 5, 3))}${dragTo(over)}${release(over)}`);
+    await started.until(() => inputsOf(attachment).length === 3, 'press, drag and release reported');
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`, `${ESC}[<32;1;${over.row - borderRowOf(frame) - 1}M`, `${ESC}[<0;1;${over.row - borderRowOf(frame) - 1}m`]);
+    expect(started.frameNow().split('\n')[over.row - 1]).toContain(over.title);
+    started.app.unmount();
+  });
+
+  it('a press on a sidebar session inside the pane rows reaches the sidebar and opens that session; nothing reaches the pane or the child', async () => {
+    const { started, attachment } = await withSidebar();
+    await childWrites(started, attachment, `${ESC}[?1000h${ESC}[?1006h`, 'MOUSE-ASKED');
+    const over = sidebarTaskInPaneRows(started.frameNow());
+    started.oneWrite(click(over));
+    await started.untilShown(`answer ${over.title.slice(-2)}`);
+    expect(inputsOf(attachment)).toEqual([]);
+    expect(takes(attachment)).toBe(0);
+    started.app.unmount();
+  });
+
+  it('with a drop-up open, a left press at a sidebar column on a row of the pane closes the drop-up and reaches neither the pane nor the child', async () => {
+    const { started, attachment } = await withSidebar({ session: { model: QWEN, effort: 'medium' }, models: [QWEN, OTHER], billing: { [QWEN]: 'local', [OTHER]: 'local' } } as Partial<FakePlanOptions>);
+    await childWrites(started, attachment, `${ESC}[?1000h${ESC}[?1006h`, 'MOUSE-ASKED');
+    const frame = started.frameNow();
+    const row = frame.split('\n').findIndex((line) => line.includes('◇ manual'));
+    started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
+    await started.untilShown('otherzq');
+    await started.settled();
+    const over = sidebarTaskInPaneRows(started.frameNow());
+    started.oneWrite(click({ col: 1, row: over.row }));
+    await started.untilShown((shown) => !shown.includes('otherzq'));
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual([]);
+    expect(takes(attachment)).toBe(0);
+    expect(started.frameNow()).not.toContain(`answer ${over.title.slice(-2)}`);
+    started.app.unmount();
+  });
+});
+
 describe('a drop-up keeps its rule beside the pane: a press anywhere closes it and does nothing else (section 9)', { timeout: TUI_TEST_TIMEOUT_MS }, () => {
   const OTHER = 'ollama/otherzq:1b';
   const DROP_OPTIONS: FakePlanOptions = { session: { model: QWEN, effort: 'medium' }, models: [QWEN, OTHER], billing: { [QWEN]: 'local', [OTHER]: 'local' }, reasoning: { [QWEN]: { control: 'reasoning_effort', lowest: 'low' } }, accounts: [account()], dismissed: { 'invite:chatgpt': 'x' } } as FakePlanOptions;
@@ -1124,6 +1218,53 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     started.app.unmount();
   });
 
+  it('a drop-up that opens while the pane holds a press: the release still reaches the child once and the gesture is over', async () => {
+    const started = await startWithLivePane({ options: DROP_OPTIONS });
+    const attachment = await shownPane(started);
+    await childWrites(started, attachment, `${ESC}[?1000h${ESC}[?1006h`, 'MOUSE-ASKED');
+    const frame = started.frameNow();
+    const row = infoRow(frame);
+    const control = { col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 };
+    const cell = childCell(frame, 5, 3);
+    started.oneWrite(`${click(control)}${press(cell)}`);
+    await started.untilShown('otherzq');
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`]);
+    started.oneWrite(release(cell));
+    await started.until(() => inputsOf(attachment).length === 2, 'the release reported');
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`, `${ESC}[<0;5;3m`]);
+    const outside = { col: childCell(frame, 5, 1).col, row: 3 };
+    started.oneWrite(click(outside));
+    await started.untilShown((shown) => !shown.includes('otherzq'));
+    await started.settled();
+    started.oneWrite(click(outside));
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`, `${ESC}[<0;5;3m`]);
+    started.app.unmount();
+  });
+
+  it('a model drop-up that opens after its availability read while the pane is focused takes no key: typed keys reach the child and the pointer chooses in it', async () => {
+    const started = await startWithLivePane({ options: DROP_OPTIONS });
+    const attachment = await shownPane(started);
+    await focusPane(started, attachment);
+    const frame = started.frameNow();
+    const row = infoRow(frame);
+    started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
+    await started.untilShown('otherzq');
+    await started.settled();
+    expect(takes(attachment)).toBe(1);
+    started.app.stdin.write('j');
+    await started.until(() => inputsOf(attachment).includes('j'), 'the key reaches the child');
+    await started.settled();
+    expect(started.frameNow()).toContain('otherzq');
+    started.oneWrite(click(at(started, 'otherzq')));
+    await started.untilShown((shown) => (shown.split('\n')[infoRow(shown)] ?? '').includes('otherzq'));
+    await started.settled();
+    expect(inputsOf(attachment)).toEqual(['j']);
+    started.app.unmount();
+  });
+
   it('a press on the info-row model control again closes the drop-up, as before', async () => {
     const started = await startWithLivePane({ options: DROP_OPTIONS });
     await shownPane(started);
@@ -1175,7 +1316,7 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     started.app.unmount();
   });
 
-  for (const [name, label, item] of [['model', 'qwen3.8:27b', 'otherzq'], ['effort', 'medium', 'high']] as const) {
+  for (const [name, label, item] of [['model', 'qwen3.8:27b', 'otherzq'], ['effort', 'medium', 'high'], ['mode', 'manual', 'acceptEdits']] as const) {
     it(`with the ${name} drop-up open, a press inside the pane closes it and does not focus the pane; the next press focuses it`, async () => {
       const started = await startWithLivePane({ options: DROP_OPTIONS });
       const attachment = await shownPane(started);
@@ -1241,6 +1382,34 @@ describe('review findings: no focus report on a re-attach; a gesture lives only 
     started.oneWrite(`${press(childCell(again, 1, 1))}${dragTo(childCell(again, 5, 1))}${release(childCell(again, 5, 1))}`);
     await started.until(() => copies(started).length === 1, 'the new gesture copies');
     expect(copies(started)).toEqual(['alpha']);
+    started.app.unmount();
+  });
+
+  it('a press held while the pane is re-attached and a drop-up opens: the held gesture is over, and a move without a button in the pane reaches no child', async () => {
+    const OTHER = 'ollama/otherzq:1b';
+    const started = await startWithLivePane({ options: { session: { model: QWEN, effort: 'medium' }, models: [QWEN, OTHER], billing: { [QWEN]: 'local', [OTHER]: 'local' }, accounts: [account()], dismissed: { 'invite:chatgpt': 'x' } } as FakePlanOptions });
+    const first = await shownPane(started);
+    await childWrites(started, first, `${ESC}[?1003h${ESC}[?1006h`, 'MOTION-ASKED');
+    const frame = started.frameNow();
+    const row = frame.split('\n').findIndex((line) => line.includes('◇ manual'));
+    const control = { col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 };
+    started.oneWrite(`${click(control)}${press(childCell(frame, 5, 3))}`);
+    await started.untilShown('otherzq');
+    await started.settled();
+    expect(inputsOf(first).filter((input) => input.endsWith('M') || input.endsWith('m'))).toContain(`${ESC}[<0;5;3M`);
+    first.push({ op: 'ended', reason: 'too-slow' });
+    const second = await attachmentAt(started, 1);
+    second.push(attachedFor(second));
+    second.push({ op: 'snapshot' }, `${ESC}[?1003h${ESC}[?1006hREATTACHED-ZQ`);
+    await started.untilShown('REATTACHED-ZQ');
+    await started.settled();
+    expect(started.frameNow()).toContain('otherzq');
+    const cell = childCell(started.frameNow(), 6, 3);
+    started.oneWrite(hover(cell));
+    await started.settled();
+    started.oneWrite(release(cell));
+    await started.settled();
+    expect(inputsOf(second)).toEqual([]);
     started.app.unmount();
   });
 

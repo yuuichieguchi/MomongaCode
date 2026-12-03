@@ -18,6 +18,7 @@ import { hostPaths, momongaLayout, nodeFileSystem, readRegularFileHead, systemTi
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from '../src/tui/screen/file-links.ts';
 import type { FileLinkPorts } from '../src/tui/screen/file-links.ts';
 import type { DetectRequest } from '../src/commands/models.ts';
+import type { LocalGuardPort } from '../src/commands/local-guard-port.ts';
 import { freshHome } from './fresh-home.ts';
 import { listingOf } from './models-shell-harness.ts';
 import { PROBING_PLAN } from './fake-models-listing.ts';
@@ -112,7 +113,11 @@ export type FakeBackend = TuiBackend & {
   connectSessionStream(): void;
   judgeMemory(memoryId: string): void;
   emitSessionRecord(event: SessionRecordEvent): void;
+  startWarnings(): Promise<readonly FakeStartWarning[]>;
+  markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
 };
+
+export type FakeStartWarning = { message: string; asked: boolean };
 
 export type PeerMessageHeldNotice = Extract<import('@momonga/protocol').SessionEventPayload, { type: 'peer.message.held' }>;
 
@@ -153,7 +158,12 @@ export type FakeBackendOptions = {
   detected?: readonly LocalServerDetection[];
   detect?: (request: DetectRequest) => Promise<readonly LocalServerDetection[]>;
   programModel?: string;
+  localGuard?: LocalGuardPort;
   startupNotices?: readonly string[];
+  startWarnings?: readonly FakeStartWarning[];
+  startWarningsHeld?: Promise<void>;
+  startWarningsFailure?: Error;
+  warningsShown?: (messages: readonly string[]) => readonly string[];
   classifierViews?: Readonly<Record<string, AutoClassifierView | null>>;
   modelPending?: Promise<void>;
   modelFailure?: Error;
@@ -165,6 +175,7 @@ export type FakeBackendOptions = {
   sessionModelFailures?: Readonly<Record<string, Error>>;
   models?: readonly string[];
   modelsHeld?: () => Promise<void> | undefined;
+  sessionsHeld?: () => Promise<void> | undefined;
   windows?: Readonly<Record<string, number>>;
   toolCalling?: Readonly<Record<string, ToolCallingState>>;
   reasoning?: Readonly<Record<string, ReasoningCapability>>;
@@ -553,7 +564,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (opened.length === 1) return model === undefined ? session : adopt({ ...session, model, ...(effort === undefined ? {} : { effort }) });
       return adopt({ ...session, id: `session-${opened.length}`, latestRunId: null, latestRunAt: null, activeRunId: null, activeRunAt: null, ...(model === undefined ? {} : { model }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(effort === undefined ? {} : { effort }) });
     },
-    resumeSession: async (id) => {
+    resumeSession: async (id: string, screen?: unknown) => {
+      record(`screen:resume:${id}:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record(`resume:${id}`);
       return adopt(await resolveSession(stored, session.cwd, id, process.platform, async () => true));
     },
@@ -561,15 +573,18 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record(`locate:${id}`);
       return locateSession(stored, session.cwd, id, async () => true);
     },
-    continueSession: async () => {
+    continueSession: async (screen?: unknown) => {
+      record(`screen:continue:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record('continue');
       return adopt(await continuedSessionWithTerminal(stored, session.cwd, await terminal.live(new AbortController().signal)));
     },
-    sessions: async () =>
-      conversations
-        .filter((conversation) => conversation.session.id !== session.id && conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
+    sessions: async () => {
+      await options.sessionsHeld?.();
+      return conversations
+        .filter((conversation) => conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
         .map((conversation) => ({ id: conversation.session.id, createdAt: viewOf(conversation).createdAt, runs: conversation.runs.length, firstPrompt: conversation.firstPrompt }))
-        .sort((left, right) => right.createdAt - left.createdAt),
+        .sort((left, right) => right.createdAt - left.createdAt);
+    },
     runs: async () => [
       ...(conversations.find((conversation) => conversation.session.id === session.id)?.runs ?? []).flatMap((run) => conversationRun(run.id)?.view ?? []),
       ...externalRuns,
@@ -610,6 +625,10 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       programModel: async () => {
         if (options.programModel === undefined) throw new Error('the fake backend starts no server program');
         return options.programModel;
+      },
+      ...(options.localGuard === undefined ? {} : { localGuard: options.localGuard }),
+      serviceModels: async () => {
+        throw new Error('the fake backend reads the models of no service');
       },
     }),
     storeSecret: async (name, value) => {
@@ -1092,7 +1111,17 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (entry === undefined) throw new Error(`the fake gateway does not list the model ${model}`);
       return entry;
     },
-    startupNotices: async () => [...(options.startupNotices ?? []), ...(options.skillWarnings ?? [])],
+    startupNotices: async () => [...(options.startupNotices ?? [])],
+    startWarnings: async () => {
+      clientRecordCalls.push(`start-warnings:${session.id}`);
+      await options.startWarningsHeld;
+      if (options.startWarningsFailure !== undefined) throw options.startWarningsFailure;
+      return [...(options.startWarnings ?? [])];
+    },
+    markWarningsShown: async (messages: readonly string[]) => {
+      clientRecordCalls.push(`warnings-shown:${session.id}:${JSON.stringify(messages)}`);
+      return [...(options.warningsShown?.(messages) ?? messages)];
+    },
     readImage: async (file) => {
       const image = options.images?.[file];
       if (image === undefined) throw new Error(`no such image ${file}`);

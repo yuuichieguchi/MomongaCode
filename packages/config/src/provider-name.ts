@@ -2,6 +2,7 @@ import { sha256Hex } from '@momonga/foundation';
 import { GENERIC_SERVER_KIND, MANAGED_SERVERS, PROVIDER_NAME_PATTERN, SERVER_ADAPTER_LABELS } from '@momonga/protocol';
 import type { ServerKind, ServerKinds } from '@momonga/protocol';
 import { ConfigError } from './config-error.ts';
+import { LOCAL_GUARD_PROVIDER } from './local-guard.ts';
 import { addressHostKeyOf } from './probe-record-key.ts';
 
 export type ProviderNameInput = {
@@ -67,6 +68,7 @@ const derivedNameOf = (connection: ProviderNameInput, kinds: ServerKinds): Deriv
   if (connection.plan?.account !== undefined) return { name: connection.plan.account, from: 'plan.account' };
   if (connection.plan !== undefined) return { name: connection.plan.profile, from: 'plan.profile' };
   if (connection.server !== undefined) return { name: managedName(connection.server), from: 'server' };
+  if (connection.adapter === 'local-guard') return { name: LOCAL_GUARD_PROVIDER, from: 'adapter' };
   return { name: addressName(connection, { network: 'srv-', network6: 'srv6-', socket: '' }), from: 'the address' };
 };
 

@@ -12,4 +12,5 @@ export type ProgramDeps = {
   helper: HelperMode;
   update(): UpdateWiring | Promise<UpdateWiring>;
   complete(code: number): void;
+  markWarningsShown?(messages: readonly string[]): Promise<readonly string[]>;
 };

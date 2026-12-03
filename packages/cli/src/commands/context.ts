@@ -32,6 +32,7 @@ import type { ContextHostEffects } from '../eval/context-host.ts';
 import { terminalChoice } from '../plan/terminal-choice.ts';
 import type { CliPorts, Sink } from '../ports.ts';
 import { connectRuntime } from '../run/open-session.ts';
+import { escapedLines } from '../terminal-writer.ts';
 import { shellModelsOf } from '../plain-http.ts';
 
 export class ContextImproveError extends Error {
@@ -49,6 +50,7 @@ export type ContextImproveOptions = {
   seed: number;
   outcome?: string;
   yes?: boolean;
+  markWarningsShown?(messages: readonly string[]): Promise<readonly string[]>;
   interrupt: AbortSignal;
 };
 
@@ -237,6 +239,11 @@ export const contextImprove = async (
         return capabilities;
       },
     });
+    const reasoningNotice = models.resolved.models.get(analysis.model)?.reasoningNotice;
+    if (reasoningNotice !== undefined) {
+      const shown = options.markWarningsShown === undefined ? [reasoningNotice] : await options.markWarningsShown([reasoningNotice]);
+      for (const text of shown) ports.stderr.write(`${escapedLines([`momonga: warning: ${text}`])}\n`);
+    }
     const adopted = (await client.guidelines()).current;
     const current = adopted === null ? undefined : { version: adopted.version, text: adopted.text };
     const completer = await completerFor(ports, paths, analysis.model, analysis.capabilities, options.interrupt);

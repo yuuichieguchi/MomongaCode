@@ -1,7 +1,7 @@
 import { JsonDepthError, defineProductSchema, parseOutsideJson } from '@momonga/foundation';
 import type { ProductValidator, SandboxNetworkSetting, UntrustedError } from '@momonga/foundation';
 import { PATTERN_RULES, RUN_API_SCHEMAS, runApiSchemaName } from '@momonga/protocol';
-import type { ImageAttachment, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, ReasoningEffort, SessionInboundPolicy } from '@momonga/protocol';
+import type { CarriedScreen, ImageAttachment, SessionScreen, InboxDelivery, JsonSchema, OutputStyle, PermissionMode, Mandate, ReasoningEffort, SessionInboundPolicy } from '@momonga/protocol';
 import { bodyTooLarge, invalidRequest, unsupportedMediaType } from './errors.ts';
 
 export type CreateSessionBody = {
@@ -15,9 +15,10 @@ export type CreateSessionBody = {
   terminalUi?: boolean;
   effort?: ReasoningEffort;
   outputStyle?: OutputStyle;
+  screen?: CarriedScreen;
 };
 
-export type PatchSessionBody = { permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
+export type PatchSessionBody = { screen?: SessionScreen; permissionMode?: PermissionMode; model?: string; mcpServers?: Record<string, Record<string, unknown>>; effort?: ReasoningEffort | null; outputStyle?: OutputStyle | null; name?: string | null; inbound?: SessionInboundPolicy | null };
 
 export type CreateRunBody = {
   input: string;
@@ -58,6 +59,7 @@ type RequestSchemaName =
   | 'PolicyVerifyRequest'
   | 'PromoteMemoryRequest'
   | 'MarkMemoryJudgementsShownRequest'
+  | 'MarkWarningsShownRequest'
   | 'AddMemoryRequest'
   | 'AdoptGuidelineRequest'
   | 'RecordContextChargeRequest'
@@ -86,6 +88,7 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   PolicyVerifyRequest: requestValidator(RUN_API_SCHEMAS.PolicyVerifyRequest),
   PromoteMemoryRequest: requestValidator(RUN_API_SCHEMAS.PromoteMemoryRequest),
   MarkMemoryJudgementsShownRequest: requestValidator(RUN_API_SCHEMAS.MarkMemoryJudgementsShownRequest),
+  MarkWarningsShownRequest: requestValidator(RUN_API_SCHEMAS.MarkWarningsShownRequest),
   AddMemoryRequest: requestValidator(RUN_API_SCHEMAS.AddMemoryRequest),
   AdoptGuidelineRequest: requestValidator(RUN_API_SCHEMAS.AdoptGuidelineRequest),
   RecordContextChargeRequest: requestValidator(RUN_API_SCHEMAS.RecordContextChargeRequest),

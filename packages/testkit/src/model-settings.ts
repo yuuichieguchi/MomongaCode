@@ -5,7 +5,7 @@ export const SCRIPTED_MODEL = `${SCRIPTED_PROVIDER}/${SCRIPTED_MODEL_ID}`;
 const DEFAULT_ADAPTER = 'chat-completions';
 const DEFAULT_CAPABILITIES = { contextWindow: 128000, maxOutputTokens: 4096 } as const;
 const ADDRESSED_ADAPTERS: readonly string[] = ['chat-completions', 'open-responses', 'ollama'];
-const KEYED_ADAPTERS: readonly string[] = ['anthropic'];
+const KEYED_ADAPTERS: readonly string[] = ['anthropic', 'gemini'];
 const ENTRY_KEYS: readonly string[] = ['id', 'capabilities', 'toolCalling', 'entry'];
 
 export type ModelSpec = {

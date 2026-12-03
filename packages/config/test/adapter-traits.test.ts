@@ -13,7 +13,7 @@ describe('the facts of every adapter are declared once', () => {
   it('declares traits for every adapter the settings can name, and for no other', () => {
     expectTypeOf<keyof typeof ADAPTERS>().toEqualTypeOf<AdapterKind>();
     expectTypeOf<AdapterKind>().toEqualTypeOf<ModelTarget['adapter']>();
-    expect(Object.keys(ADAPTERS).sort()).toEqual(['anthropic', 'chat-completions', 'managed', 'ollama', 'open-responses', 'system-one']);
+    expect(Object.keys(ADAPTERS).sort()).toEqual(['anthropic', 'chat-completions', 'gemini', 'local-guard', 'managed', 'ollama', 'open-responses', 'system-one']);
   });
 
   it('declares the wire facts of the Anthropic API in the table', () => {
@@ -34,6 +34,21 @@ describe('the facts of every adapter are declared once', () => {
     expect(measuringProbeIn(ADAPTERS)({ ...remote, adapter: 'chat-completions', toolCalling: 'auto' })).toBe('chat-completions-wire');
     expect(measuringProbeIn(ADAPTERS)({ ...remote, adapter: 'chat-completions', toolCalling: 'native' })).toBeUndefined();
     expect(measuringProbeIn(ADAPTERS)({ ...remote, adapter: 'open-responses', toolCalling: 'native' })).toBeUndefined();
+  });
+
+  it('states as data that only an anthropic or gemini model needs a declared thinking form or level', () => {
+    const undeclared = Object.fromEntries(Object.entries(ADAPTERS).map(([kind, traits]) => [kind, (traits as Record<string, unknown>)['undeclaredReasoning']]));
+    expect(undeclared).toEqual({
+      anthropic: 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it',
+      gemini: 'capabilities.reasoning is not declared, so no thinking level is known and the model is sent none; declare { control: "reasoning_effort", lowest, efforts } with the levels this model accepts to choose one',
+      'chat-completions': undefined,
+      'open-responses': undefined,
+      ollama: undefined,
+      managed: undefined,
+      'system-one': undefined,
+      'local-guard': undefined,
+    });
+    for (const kind of ['chat-completions', 'open-responses', 'ollama', 'managed', 'system-one', 'local-guard'] as const) expect(ADAPTERS[kind]).not.toHaveProperty('undeclaredReasoning');
   });
 
   it('leaves no adapter name compared in the readers of the facts', () => {

@@ -138,8 +138,8 @@ describe('the terminal route', () => {
 });
 
 describe('the claim of the terminal pane pointer', () => {
-  it('the pane keys stand directly below the chord; the pane pointer above every screen claim', () => {
-    expect(CLAIM_PRIORITY).toEqual(['chord', 'terminal-keys', 'terminal-pointer', 'sidebar-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'transcript', 'typing', 'early']);
+  it('the pane keys stand directly below the chord; the pane pointer below the sidebar pointer and above every other screen claim', () => {
+    expect(CLAIM_PRIORITY).toEqual(['chord', 'terminal-keys', 'sidebar-pointer', 'terminal-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'transcript', 'typing', 'early']);
   });
 
   it('a key taken by the pane keys claim is seen by no claim below it', () => {

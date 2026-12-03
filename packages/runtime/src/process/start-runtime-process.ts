@@ -139,6 +139,8 @@ import { createMemoryPort } from './memory-port.ts';
 import { createAgentsPort } from './agents-port.ts';
 import { createChildRuns } from './child-runs.ts';
 import { permissionRulesFor } from '../governance/rules.ts';
+import { createSessionFileFacts } from './session-file-facts.ts';
+import { clientValuesOf } from './client-values.ts';
 import { createSkillsPort } from './skills-port.ts';
 import { runTeardown } from './teardown.ts';
 import type { TeardownStep } from './teardown.ts';
@@ -940,6 +942,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           return pageRunBodies(traceStore, runId, after, limit);
         },
         mcp: toolRuntime.mcpAdmin,
+        modelReasoningNotices: (signal) => settingsComposition.settings.modelReasoningNotices(signal),
+        fileFacts: createSessionFileFacts({ home: canonicalHome, settings: settingsComposition, skills: skillsPort, agents: agentsPort, valuesOf: clientValuesOf(store.clients) }),
         markerOwners: toolRuntime.owners,
         role: rolePort,
         work: { runs: runsInFlight, jobs: () => toolRuntime.jobs.liveJobs() },
@@ -1053,6 +1057,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         clock,
         role: rolePort,
         isIdle,
+        openSessionIds: () => notifier.watchedSessionIds(),
         evidenceRun: evidenceRunFor,
         platform,
         maxAttempts: STORE_MAX_ATTEMPTS,

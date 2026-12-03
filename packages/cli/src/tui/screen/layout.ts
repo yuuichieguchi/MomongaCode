@@ -12,6 +12,7 @@ export type RowAllocation = Readonly<Record<Region, number>>;
 const FOOTER_ROWS = 1;
 export const VIEWPORT_ROWS = 1;
 const PANEL_KEEPS_ROWS = 4;
+export const CHIPS_GAP_KEEPS_VIEWPORT = 4;
 const INPUT_TEXT_ROWS_RESERVED = 1;
 export const CARD_EDGE_ROWS = INPUT_BOX_FRAME_ROWS / 2;
 export const INPUT_CARD_ROWS = INPUT_BOX_FRAME_ROWS + INPUT_TEXT_ROWS_RESERVED + INPUT_CARD_INFO_ROWS;
@@ -44,10 +45,12 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   const spacer = carded ? take(requests.spacer) : 0;
   const invitation = carded ? take(requests.invitation) : 0;
   const header = take(requests.header);
-  const chips = carded ? take(requests.chips) : 0;
+  const chipsBase = carded ? take(Math.min(requests.chips, 1)) : 0;
   const waiting = take(requests.waiting);
   const menu = carded ? take(Math.min(requests.menu, menuRowsCap(height))) : 0;
   const lines = take(requests.lines);
+  const chipsGap = carded ? take(Math.min(Math.max(0, requests.chips - 1), Math.max(0, left - (CHIPS_GAP_KEEPS_VIEWPORT - VIEWPORT_ROWS)))) : 0;
+  const chips = chipsBase + chipsGap;
   return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, chips, top: edge, menu, lines, input: reservedInput + inputExtra, spacer, info, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
@@ -55,7 +58,7 @@ export const PANE_BORDER_ROWS = 1;
 
 export const PANE_MIN_CHILD_ROWS = 3;
 
-const LAYOUT_CHIPS_ROWS = 1;
+export const LAYOUT_CHIPS_ROWS = 2;
 const LAYOUT_SPACER_ROWS = 1;
 
 export const PANE_BASE_REQUESTS: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: LAYOUT_CHIPS_ROWS, spacer: LAYOUT_SPACER_ROWS };

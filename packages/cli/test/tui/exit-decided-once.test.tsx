@@ -52,7 +52,7 @@ describe('the exit of the terminal UI is decided once', () => {
     gate.resolve();
     await pollUntil(() => started.outcomes.length > 0, { description: 'the exit', ...WAIT });
     await afterMicrotasks();
-    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333' }]);
+    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333', screen: { carry: 'session-1' } }]);
     expect(detaches).toEqual(['resume']);
     started.app.unmount();
   });
@@ -84,7 +84,7 @@ describe('the exit of the terminal UI with a live terminal pane (terminal-pane r
     gate.resolve();
     await pollUntil(() => started.outcomes.length > 0, { description: 'the exit', ...WAIT });
     await afterMicrotasks();
-    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333' }]);
+    expect(started.outcomes).toEqual([{ relaunchResuming: 'cccccccc33333333', screen: { carry: 'session-1' } }]);
     started.app.unmount();
   });
 });

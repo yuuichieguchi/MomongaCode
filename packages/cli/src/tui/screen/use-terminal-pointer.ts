@@ -130,7 +130,6 @@ export const useTerminalPointer = (host: TerminalPointerHost): TerminalPointer =
   const onMouse = (event: MouseEvent): boolean => {
     const top = host.paneTop + 1;
     const insidePane = pane.region > 0 && event.row >= top && event.row < top + pane.region;
-    if (gesture.current !== undefined && gesture.current.emulator !== drawnEmulator()) gesture.current = undefined;
     const held = gesture.current;
     if (!insidePane && held === undefined) return false;
     if (held === undefined && (event.kind === 'release' || (event.kind === 'move' && event.button !== 'none'))) return false;
@@ -166,7 +165,9 @@ export const useTerminalPointer = (host: TerminalPointerHost): TerminalPointer =
   };
 
   const onEvent = useEffectEvent((event: TerminalEvent): boolean => {
-    if (event.type !== 'mouse' || !host.fullscreen || host.dropUpOpen()) return false;
+    if (event.type !== 'mouse' || !host.fullscreen) return false;
+    if (gesture.current !== undefined && gesture.current.emulator !== drawnEmulator()) gesture.current = undefined;
+    if (host.dropUpOpen() && !(gesture.current !== undefined && (event.kind === 'move' || event.kind === 'release'))) return false;
     return onMouse(event);
   });
 

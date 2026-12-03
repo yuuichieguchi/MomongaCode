@@ -9,7 +9,7 @@ import { FM_SERVER } from '@momonga/protocol';
 import { nodeClock, nodeFiles, nodeProcess } from '../src/node-ports.ts';
 import { ContextHostError, OWNER_FILE, ROOT_PREFIX, caseEnvironment, readCredentials } from '../src/eval/context-host.ts';
 import { endpointRecordFileName } from '@momonga/gateway';
-import { copyEndpointProbeRecord, copyProbeRecord, listEvalRoots, nodeContextEffects, readEvalOwner } from '../src/eval/context-effects.ts';
+import { copyEndpointProbeRecord, copyGuardCache, copyProbeRecord, listEvalRoots, nodeContextEffects, readEvalOwner } from '../src/eval/context-effects.ts';
 import type { CliPorts } from '../src/ports.ts';
 import { KEYCHAIN_UNANSWERED_ADVICE, keychainFixture, outcomeOf, useLimitTimers, stillPendingAfter, settledAfter } from './keychain-fixture.ts';
 
@@ -179,6 +179,24 @@ describe('copyEndpointProbeRecord', () => {
     const to = path.join(temporary(), 'probe');
     expect(await copyEndpointProbeRecord(nodeFiles, temporary(), to, key)).toBe(false);
     expect(fs.existsSync(to)).toBe(false);
+  });
+});
+
+describe('copyGuardCache', () => {
+  it('copies cached model and shared runtime files into a case home guard directory', async () => {
+    const fromGuard = path.join(temporary(), 'owner-guard');
+    const toGuard = path.join(temporary(), 'case-guard');
+    const runtimeDir = path.join(fromGuard, 'runtime', 'onnxruntime-node-1.31.1');
+    const modelDir = path.join(fromGuard, 'models', 'momonga-guard-small');
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.mkdirSync(modelDir, { recursive: true });
+    fs.writeFileSync(path.join(runtimeDir, '.ready.json'), '{"version":"1.31.1"}');
+    fs.writeFileSync(path.join(modelDir, '.ready.json'), '{"id":"momonga-guard-small"}');
+
+    expect(await copyGuardCache(nodeFiles, fromGuard, toGuard, 'momonga-guard-small')).toBe(true);
+    expect(fs.readFileSync(path.join(toGuard, 'runtime', 'onnxruntime-node-1.31.1', '.ready.json'), 'utf8')).toBe('{"version":"1.31.1"}');
+    expect(fs.readFileSync(path.join(toGuard, 'models', 'momonga-guard-small', '.ready.json'), 'utf8')).toBe('{"id":"momonga-guard-small"}');
+    expect(await copyGuardCache(nodeFiles, fromGuard, toGuard, 'momonga-guard-base')).toBe(false);
   });
 });
 

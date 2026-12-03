@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { approvalDigestOf, plainHttpWarningText } from '@momonga/config';
+import { approvalDigestOf } from '@momonga/config';
 import { OperationLimitError, StoreCallEndedError } from '@momonga/foundation';
 import { KEYCHAIN_BACKEND } from '@momonga/foundation/secret-store';
 import { McpAuthorizationError } from '@momonga/mcp';
@@ -253,27 +253,6 @@ describe('createMcpAdmin servers', () => {
     await admin.close(CLOSE_GRACE_MS);
 
     expect(pools[0]?.closes).toBe(1);
-  });
-});
-
-describe('createMcpAdmin warnings of the session servers', () => {
-  it('returns the plain http warning of a user server addressed in cleartext, and probes nothing', async () => {
-    const { admin, session, pools } = await setup('http://192.168.1.20:8080/mcp');
-
-    expect(await admin.warnings(session.id, controllerSignal())).toEqual([plainHttpWarningText('remote')]);
-    expect(pools.flatMap((pool) => pool.probes)).toEqual([]);
-  });
-
-  it('returns no warning for a user server addressed over https', async () => {
-    const { admin, session } = await setup();
-
-    expect(await admin.warnings(session.id, controllerSignal())).toEqual([]);
-  });
-
-  it('answers an unknown session with not found', async () => {
-    const { admin } = await setup();
-
-    await expect(admin.warnings('missing', controllerSignal())).rejects.toMatchObject({ status: 404 });
   });
 });
 

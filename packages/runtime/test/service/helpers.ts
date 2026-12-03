@@ -447,7 +447,6 @@ export type McpAdminPort = Parameters<typeof runtime.createRunService>[0]['mcp']
 
 export const unusedMcpAdmin: McpAdminPort = {
   servers: () => Promise.reject(new Error('this test configured no MCP admin')),
-  warnings: () => Promise.reject(new Error('this test configured no MCP admin')),
   startAuthorization: () => Promise.reject(new Error('this test configured no MCP admin')),
   authorization: () => {
     throw new Error('this test configured no MCP admin');
@@ -513,6 +512,8 @@ export type ServiceOverrides = {
   agents?: runtime.AgentCatalogPort;
   skillsTrusted?: () => boolean;
   mcp?: McpAdminPort;
+  fileFacts?: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly { message: string; asked: boolean }[]>;
+  modelReasoningNotices?: (signal: AbortSignal) => Promise<ReadonlyMap<string, string>>;
   userInput?: runtime.UserInputPort;
   terminal?: runtime.TerminalPort;
   platform?: NodeJS.Platform;
@@ -659,6 +660,8 @@ export const serviceOptions = (
   issues: overrides.issues ?? unusedIssues,
   skillFiles: nodeFileSystem,
   mcp: overrides.mcp ?? unusedMcpAdmin,
+  fileFacts: overrides.fileFacts ?? (async () => []),
+  modelReasoningNotices: overrides.modelReasoningNotices ?? (async () => new Map<string, string>()),
   userInput: overrides.userInput ?? unusedUserInput,
   terminal: overrides.terminal ?? unusedTerminal,
   ...(overrides.platform === undefined ? {} : { platform: overrides.platform }),

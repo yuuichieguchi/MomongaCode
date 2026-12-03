@@ -23,16 +23,18 @@ import { outputBoundOf } from '../worker/output-bound.ts';
 import { ceilingOf, streamAdmitted, unpaidMessage, withAdmission } from '../worker/admitted-request.ts';
 import type { AdmissionProof, BudgetAccount } from '../worker/admitted-request.ts';
 import { readRunLimits } from '../worker/limits.ts';
+import { openSessionsModelUse } from '../model-warnings.ts';
 import type { WorkerDefaults } from '../worker/types.ts';
 
 export type ReflectorOptions = {
   platform: NodeJS.Platform;
-  store: Pick<RuntimeStore, 'reflection' | 'memories' | 'chargeEndedRun' | 'getRun' | 'getSession' | 'readRunEventsOfTypes' | 'journalFacts' | 'treeSpend' | 'admitModelRequest'> &
+  store: Pick<RuntimeStore, 'reflection' | 'memories' | 'chargeEndedRun' | 'getRun' | 'getSession' | 'readRunEventsOfTypes' | 'journalFacts' | 'treeSpend' | 'admitModelRequest' | 'warnings' | 'rootSessionId'> &
     Partial<Pick<RuntimeStore, 'executionLedger' | 'warmProvenanceKeys'>>;
   gateway: Pick<GatewayPort, 'stream' | 'capabilities' | 'countTokens' | 'quote'>;
   defaults?: WorkerDefaults;
-  settings: Pick<SettingsPort, 'trusted' | 'verification' | 'memory'>;
+  settings: Pick<SettingsPort, 'trusted' | 'verification' | 'memory' | 'modelReasoningNotices'>;
   clock: Clock;
+  openSessionIds(): readonly string[];
   role: Pick<RolePort, 'refresh'>;
   isIdle(): boolean;
   evidenceRun: (project: string) => EvidenceRun;
@@ -66,6 +68,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
 
   const complete = async (
     runId: string,
+    sessionId: string,
     body: CreateResponseBody,
     signal: AbortSignal,
     proof: AdmissionProof,
@@ -81,7 +84,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
       deadlineAt: clock.now() + options.attemptTimeoutMs,
       signal,
       role: 'reflection',
-    });
+    }, openSessionsModelUse({ store, notices: (noticeSignal) => settings.modelReasoningNotices(noticeSignal) }, () => [store.rootSessionId(sessionId)], () => options.openSessionIds()));
     for await (const event of events) {
       if (firstEventMs === undefined && carriesOutput(event)) firstEventMs = elapsedMsSince(options.timers, startedAt);
       terminal = terminalResultOf(event) ?? terminal;
@@ -292,7 +295,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
           metadata: { run_id: runId, purpose: 'reflection' },
           momonga: { ...EXACT_MODEL, ...ceilingOf(admitted) },
         };
-        return complete(runId, body, signal, proof);
+        return complete(runId, run.sessionId, body, signal, proof);
       },
     );
     if (sent.kind === 'lease_lost') throw new Error(`the store asked for a lease to admit the reflection call of the ended run ${runId}`);

@@ -2,11 +2,11 @@ import { agentReadiness, MODEL_SETTINGS_ROW, PLAN_LABEL_REFUSAL, messageOf, SIGN
 import type { ReasoningEffort, DetectedManagedServer, GatewayHealth, MomongaModelEntry, PlanAccountRef, PlanAccountView, PlanAccountsResponse, PlanModelsResponse, PlanProfileView, PlanSignInCompleteResponse, PlanSignInIdentity, TargetHealth } from '@momonga/protocol';
 import { displayMapOf, modelsForJob } from '@momonga/protocol';
 import { GatewayAnswerError, listingViewsOf } from '../client/gateway-client.ts';
-import { isLocalServer, offeredServers } from '../commands/models.ts';
+import { EMPTY_SERVER_MODEL_AVAILABILITY, boundedServerModelAvailabilityOf, isLocalServer, offeredServers } from '../commands/models.ts';
 import { NO_SERVER_ANSWERED_TEXT } from '../models-texts.ts';
 import { addBuiltIn, addFoundModel, addFromFound, addService, builtInRowOf, foundNotConfigured, searchServers } from './models/add.ts';
 import type { Added } from './models/add.ts';
-import { openEdit } from './models/context.ts';
+import { hostOf, openEdit } from './models/context.ts';
 import type { FoundServers, ModelsFlowContext } from './models/context.ts';
 import { planServesAccount } from './models/plan-account.ts';
 import { accountConnectionOf, repointAccountConnections, runModelsHub, runRemoveServingConnection, runServerActions } from './models/hub.ts';
@@ -48,7 +48,7 @@ export type PlanFlowPorts = OverlayPorts & {
   signedIn(): Promise<void>;
   readonly found: FoundServers;
   readonly model: () => string | undefined;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
   cancellable?<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
   invitationAnswered(): void;
   untilNextKey(): AbortSignal;
@@ -62,6 +62,7 @@ export type PlanFlows = {
   catalogPicker(profile: PlanProfileView, account: string): Promise<boolean>;
   welcome(profiles: readonly PlanProfileView[]): Promise<void>;
   usageLimit(profile: PlanProfileView): Promise<void>;
+  providerUsageLimit(): Promise<void>;
   planUseNotEnabled(profile: PlanProfileView, account: string | undefined): Promise<void>;
   notEligible(profile: PlanProfileView): Promise<void>;
 };
@@ -640,20 +641,38 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
   const modelPicker = async (current: string | undefined): Promise<void> => modelList(current, 'every');
 
   const readModelList = async (context: ModelsFlowContext) => {
-    const [readListing, readHealth, readListed] = await Promise.all([backend.modelList(), backend.health(), backend.plan.accounts()]);
-    const signedIn = readListed.accounts.filter((account) => account.state === 'active');
-    const readCatalogs = await Promise.all(
-      signedIn.map(async (account) => {
-        const profile = profileOf(readListed.profiles, account.profile);
-        try {
-          return { kind: 'read' as const, account, profile, catalog: await backend.plan.accountModels(account.label, { profile: account.profile }) };
-        } catch (error) {
-          return { kind: 'unread' as const, account, reason: error instanceof Error ? error.message : String(error) };
-        }
-      }),
+    const openedResult = openEdit(context).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
     );
+    const [readListing, readHealth, readListed, settledOpen] = await Promise.all([backend.modelList(), backend.health(), backend.plan.accounts(), openedResult]);
+    const signedIn = readListed.accounts.filter((account) => account.state === 'active');
+    const [readCatalogs, availability] = await Promise.all([
+      Promise.all(
+        signedIn.map(async (account) => {
+          const profile = profileOf(readListed.profiles, account.profile);
+          try {
+            return { kind: 'read' as const, account, profile, catalog: await backend.plan.accountModels(account.label, { profile: account.profile }) };
+          } catch (error) {
+            return { kind: 'unread' as const, account, reason: error instanceof Error ? error.message : String(error) };
+          }
+        }),
+      ),
+      settledOpen.ok
+        ? boundedServerModelAvailabilityOf((signal) => hostOf(context, signal), settledOpen.value.edit.resolved, ports.timers, MODEL_LIST_REREAD_BOUND_MS, currentStep()?.signal)
+        : Promise.resolve(EMPTY_SERVER_MODEL_AVAILABILITY),
+    ]);
     const remembered = ports.found.servers();
-    return { listing: readListing, health: readHealth, listed: readListed, catalogs: readCatalogs, remembered, opened: remembered.length === 0 ? undefined : await openEdit(context) };
+    if (!settledOpen.ok && remembered.length > 0) throw settledOpen.error;
+    return {
+      listing: readListing,
+      health: readHealth,
+      listed: readListed,
+      catalogs: readCatalogs,
+      remembered,
+      opened: remembered.length === 0 || !settledOpen.ok ? undefined : settledOpen.value,
+      availability,
+    };
   };
 
   type ModelListRead = Awaited<ReturnType<typeof readModelList>>;
@@ -689,7 +708,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     const found = opened === undefined ? [] : foundNotConfigured(opened.edit, remembered);
     const sessionModels = modelsForJob(listing.data, 'session');
     const sessionListing = { ...listing, data: scope === 'every' ? sessionModels : sessionModels.filter((entry) => continuesWith(entry, current, listed.accounts)) };
-    const { rows, listed: listedRows } = modelListRows({ listing: sessionListing, current, health, found, plan: catalogChoices.map((choice) => choice.plan) });
+    const { rows, listed: listedRows } = modelListRows({ listing: sessionListing, current, health, found, plan: catalogChoices.map((choice) => choice.plan), availability: read.availability });
     const displays = displayMapOf(listingViewsOf(entries));
     const allRows = [...rows, { label: MODEL_SETTINGS_ROW }];
     const keys = [
@@ -697,8 +716,12 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       ...catalogChoices.map((choice) => choice.key),
       'model-settings',
     ];
-    const modelRowLeft = listedRows.length > 0 || catalogChoices.some((choice) => choice.plan.kind === 'model' && choice.plan.reason === undefined);
-    const currentIndex = current === undefined ? -1 : listedRows.findIndex((row) => row.kind === 'configured' && row.entry.id === current);
+    const modelRowLeft =
+      listedRows.some((row, index) => row.kind !== 'separator' && rows[index]?.disabled !== true) ||
+      catalogChoices.some((choice) => choice.plan.kind === 'model' && choice.plan.reason === undefined);
+    const currentRowIndex = current === undefined ? -1 : listedRows.findIndex((row) => row.kind === 'configured' && row.entry.id === current);
+    const firstSelectableIndex = allRows.findIndex((row) => row.disabled !== true && row.separator !== true);
+    const currentIndex = currentRowIndex !== -1 && allRows[currentRowIndex]?.disabled !== true ? currentRowIndex : firstSelectableIndex;
     return {
       rows: allRows,
       keys,
@@ -728,7 +751,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     const indexOfKey = (key: string | undefined): number => (key === undefined ? -1 : shown.keys.indexOf(key));
     const highlightAfterReread = (): number => {
       const kept = indexOfKey(highlightedKey);
-      if (kept !== -1) return kept;
+      if (kept !== -1 && shown.rows[kept]?.disabled !== true) return kept;
       return shown.currentIndex !== -1 ? shown.currentIndex : 0;
     };
     const reread = (show: (update: PickUpdate) => void): (() => void) => {
@@ -760,7 +783,8 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       };
     };
     const request = (): PickRequest => {
-      const initial = indexOfKey(highlightedKey);
+      const kept = indexOfKey(highlightedKey);
+      const initial = kept !== -1 && shown.rows[kept]?.disabled !== true ? kept : shown.rows[0]?.disabled === true ? shown.currentIndex : -1;
       const again = shownBefore;
       shownBefore = true;
       return {
@@ -807,6 +831,13 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     ]);
   };
 
+  const providerUsageLimit = async (): Promise<void> => {
+    await chooseFrom({}, [
+      { row: { label: CONTINUE_WITH_ANOTHER_MODEL }, act: () => modelList(ports.model(), 'others') },
+      { row: { label: 'Dismiss' }, act: async () => undefined },
+    ]);
+  };
+
   const planUseNotEnabled = async (profile: PlanProfileView, account: string | undefined): Promise<void> => {
     await chooseFrom({}, [
       { row: signInRow(profile, `Enable ${profile.messages.identityLabel} plan use`), act: () => (account === undefined ? providerFlowRead(profile) : signInFlow(profile, account, true, true)) },
@@ -822,5 +853,5 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     ]);
   };
 
-  return { login, logout, modelPicker, providerFlow, catalogPicker, welcome, usageLimit, planUseNotEnabled, notEligible };
+  return { login, logout, modelPicker, providerFlow, catalogPicker, welcome, usageLimit, providerUsageLimit, planUseNotEnabled, notEligible };
 };

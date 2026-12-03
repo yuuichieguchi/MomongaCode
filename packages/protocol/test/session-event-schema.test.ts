@@ -34,6 +34,7 @@ const SESSION_SAMPLES: { [Type in SessionEventPayload['type']]: Extract<SessionE
   'peer.message.resolved': { type: 'peer.message.resolved', messageId: 'msg-1', decision: 'accept' },
   'session.updated': { type: 'session.updated', name: 'renamed' },
   'hook.completed': HOOK_COMPLETED,
+  'warnings.state': { type: 'warnings.state', messages: ['a file fact'] },
   notice: NOTICE,
 };
 

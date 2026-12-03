@@ -34,6 +34,7 @@ import type {
   HealthResult,
   ImageCapability,
   InputKinds,
+  ModelJob,
   ModelView,
   ModelViews,
   MomongaModelRoles,
@@ -108,6 +109,7 @@ export type CandidateRequirements = {
   unknownFields?: UnknownFieldsRequirement;
   carry?: CarryRequirement;
   choices?: boolean;
+  choicePurpose?: string;
 };
 
 export type Narrowed = { targets: TargetRuntime[]; refusals: Refusal[]; billing: BillingWalk; capabilitiesOf(target: TargetRuntime): Promise<Capabilities> };
@@ -376,8 +378,13 @@ export const createRouter = (options: RouterOptions): Router => {
     const samples = sampling !== undefined && carriesSampling(sampling);
     const judge = (target: TargetRuntime, capabilities: Capabilities): Refusal | undefined => {
       if (isUnavailableCapabilities(capabilities)) throw new UnprobedTarget(unavailableError(capabilities.toolCalling));
-      if (outputKindOf(capabilities) === 'choice' && requirements.choices !== true) {
+      const kind = outputKindOf(capabilities);
+      if (kind !== 'text' && requirements.choices !== true) {
         return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, 'session'), 'model') };
+      }
+      if (kind === 'permission' && requirements.choicePurpose !== undefined && requirements.choicePurpose !== 'permission_classifier') {
+        const job: ModelJob = requirements.choicePurpose === 'memory_classifier' || requirements.choicePurpose === 'memory_review' ? 'memoryReview' : 'session';
+        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelJobRefusal(target.display, job), 'model') };
       }
       if (requirements.tools === true) {
         const readiness = agentReadiness(capabilities);
@@ -472,7 +479,8 @@ export const createRouter = (options: RouterOptions): Router => {
       constrainsToolChoice(requirements.toolChoice?.tool_choice) ||
       requirements.summaryCap !== undefined ||
       (requirements.unknownFields?.keys.length ?? 0) > 0 ||
-      (requirements.choices !== true && all.some((target) => target.outputKind === 'choice'));
+      (requirements.choices !== true && all.some((target) => target.outputKind !== 'text')) ||
+      (requirements.choicePurpose !== undefined && all.some((target) => target.outputKind === 'permission'));
     if (!judging) return { targets: [...all], refusals: [], billing, capabilitiesOf: capabilitiesForAttempt };
     const resolved = await Promise.all(all.map((target) => resolve(target).catch((error: unknown) => (error instanceof CandidateDropped ? error : undefined))));
     const refusals: Refusal[] = [];

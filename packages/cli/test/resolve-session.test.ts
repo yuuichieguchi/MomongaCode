@@ -154,7 +154,7 @@ describe('a session with a live terminal and no run (terminal-pane H3, D19)', ()
       return { ...runless(id, 10), ...(update.model === undefined ? {} : { model: update.model }) };
     } };
 
-    expect((await continuedWithTerminalAsTyped(client, HERE, new Set(['live']), { model: 'other-model' })).model).toBe('other-model');
-    expect(updates).toEqual([{ id: 'live', update: { model: 'other-model' } }]);
+    expect((await continuedWithTerminalAsTyped(client, HERE, new Set(['live']), { model: 'other-model' }, 'new')).model).toBe('other-model');
+    expect(updates).toEqual([{ id: 'live', update: { model: 'other-model', screen: 'new' } }]);
   });
 });

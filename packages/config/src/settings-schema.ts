@@ -1,5 +1,5 @@
 import { DEFAULT_SANDBOX_NETWORK, MCP_CONNECT_TIMEOUT_LIMITS, MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TOTAL_TIMEOUT_MS, SANDBOX_NETWORK_SETTINGS, SECRET_NAME_PATTERN, SHUTDOWN_SETTING_LIMITS, STARTUP_TIMEOUT_MS } from '@momonga/foundation';
-import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, HOOK_COMMAND_TYPE, HOOK_EVENTS, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS, SESSION_INBOUND_POLICIES, DEFAULT_SESSION_INBOUND_POLICY } from '@momonga/protocol';
+import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARABLE_FIELDS, ALLOWED_TOOLS_FORMS, DIALECT_DEFINITION_SCHEMA, ANTHROPIC_API_VERSIONS, GEMINI_THINKING_LEVELS, HOOK_COMMAND_TYPE, HOOK_EVENTS, INPUT_CONTENT_KINDS, JSON_MODES, MAX_BUDGET_COUNT, OUTPUT_BOUND_FIELDS, OUTPUT_FORMATTERS, OUTPUT_STYLES, DEFAULT_OUTPUT_STYLE, PERMISSION_MODES, PLAN_LABEL_PATTERN, PROVIDER_NAME_PATTERN, REASONING_EFFORTS, REQUEST_TOOL_KINDS, HOOK_DEFAULT_TIMEOUT_SECONDS, DEFAULT_PERMISSION_MODE, RESPONSES_OUTPUT_BOUNDS, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES, SYSTEM_ROLES, TARGET_ANSWERS, TARGET_BILLINGS, THINKING_OFFS, TOOL_PLACEMENTS, MANAGED_ENDPOINT_FORMS, IDEMPOTENCY_KEY_HEADER_PATTERN, MIN_REQUEST_OUTPUT_TOKENS, SESSION_INBOUND_POLICIES, DEFAULT_SESSION_INBOUND_POLICY } from '@momonga/protocol';
 import { APPROVAL_DIGEST_PATTERN } from './approval-digest.ts';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, defaultVerificationSettings } from './context-settings.ts';
 import { DEFAULT_SECURITY_SKILL_GUARD, DEFAULT_SECURITY_VIGIL } from './security-settings.ts';
@@ -272,6 +272,8 @@ const KEYED_PROMPT_CACHE = promptCacheOf(['key', 'automatic', 'none']);
 
 const OLLAMA_PROMPT_CACHE = promptCacheOf(['automatic', 'none']);
 
+const GEMINI_PROMPT_CACHE = promptCacheOf(['automatic', 'none']);
+
 const MIN_THINKING_BUDGET = 1024;
 
 const THINKING_ADAPTIVE_EFFORTS = REASONING_EFFORTS.filter((effort) => effort !== 'none' && effort !== 'minimal');
@@ -328,7 +330,37 @@ const SAMPLING_SCHEMA = {
   ],
 } as const;
 
-const targetCapabilitiesSchema = (promptCache: object, extraProperties: object = {}, extraReasoning: readonly object[] = [], required: readonly string[] = ['contextWindow', 'maxOutputTokens']) =>
+const NO_REASONING_SCHEMA = {
+  type: 'object',
+  properties: { control: { const: 'none' }, headroomTokens: NON_NEGATIVE_INTEGER },
+  required: ['control'],
+  additionalProperties: false,
+} as const;
+
+const EFFORT_REASONING_SCHEMA = {
+  type: 'object',
+  properties: { control: { const: 'reasoning_effort' }, lowest: { enum: [...REASONING_EFFORTS] } },
+  required: ['control', 'lowest'],
+  additionalProperties: false,
+} as const;
+
+const COMMON_REASONING_SCHEMAS = [NO_REASONING_SCHEMA, EFFORT_REASONING_SCHEMA] as const;
+
+const GEMINI_REASONING_SCHEMAS = [
+  NO_REASONING_SCHEMA,
+  {
+    type: 'object',
+    properties: {
+      control: { const: 'reasoning_effort' },
+      lowest: { enum: [...GEMINI_THINKING_LEVELS] },
+      efforts: { type: 'array', items: { enum: [...GEMINI_THINKING_LEVELS] }, minItems: 1, uniqueItems: true },
+    },
+    required: ['control', 'lowest', 'efforts'],
+    additionalProperties: false,
+  },
+] as const;
+
+const targetCapabilitiesSchema = (promptCache: object, extraProperties: object = {}, reasoning: readonly object[] = COMMON_REASONING_SCHEMAS, required: readonly string[] = ['contextWindow', 'maxOutputTokens']) =>
   ({
   type: 'object',
   properties: {
@@ -352,23 +384,7 @@ const targetCapabilitiesSchema = (promptCache: object, extraProperties: object =
     tokenCounting: { enum: ['exact', 'calibrated', 'estimated'] },
     tokenErrorRatio: { type: 'number', minimum: 0 },
     usageReported: { type: 'boolean' },
-    reasoning: {
-      oneOf: [
-        {
-          type: 'object',
-          properties: { control: { const: 'none' }, headroomTokens: NON_NEGATIVE_INTEGER },
-          required: ['control'],
-          additionalProperties: false,
-        },
-        {
-          type: 'object',
-          properties: { control: { const: 'reasoning_effort' }, lowest: { enum: [...REASONING_EFFORTS] } },
-          required: ['control', 'lowest'],
-          additionalProperties: false,
-        },
-        ...extraReasoning,
-      ],
-    },
+    reasoning: { oneOf: [...reasoning] },
     promptCache: promptCache,
     sampling: SAMPLING_SCHEMA,
     source: { enum: ['declared', 'probed', 'config', 'unprobed'] },
@@ -377,15 +393,17 @@ const targetCapabilitiesSchema = (promptCache: object, extraProperties: object =
   additionalProperties: false,
 }) as const;
 
-const ANTHROPIC_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(ANTHROPIC_PROMPT_CACHE, {}, THINKING_REASONING_SCHEMAS);
+const ANTHROPIC_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(ANTHROPIC_PROMPT_CACHE, {}, [...COMMON_REASONING_SCHEMAS, ...THINKING_REASONING_SCHEMAS]);
+
+const GEMINI_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(GEMINI_PROMPT_CACHE, {}, GEMINI_REASONING_SCHEMAS);
 
 const KEYED_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(KEYED_PROMPT_CACHE, ROUTE_CARRIAGE_PROPERTIES);
 
-const PLAN_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(KEYED_PROMPT_CACHE, ROUTE_CARRIAGE_PROPERTIES, [], []);
+const PLAN_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(KEYED_PROMPT_CACHE, ROUTE_CARRIAGE_PROPERTIES, COMMON_REASONING_SCHEMAS, []);
 
 const CHAT_COMPLETIONS_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(KEYED_PROMPT_CACHE, { outputBoundField: OUTPUT_BOUND_FIELD_SCHEMA });
 
-const OLLAMA_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(OLLAMA_PROMPT_CACHE, {}, [], []);
+const OLLAMA_CAPABILITIES_SCHEMA = targetCapabilitiesSchema(OLLAMA_PROMPT_CACHE, {}, COMMON_REASONING_SCHEMAS, []);
 
 const API_KEY_PROPERTIES = {
   apiKeyEnv: { type: 'string', pattern: ENV_NAME_PATTERN },
@@ -472,7 +490,23 @@ const ANTHROPIC_CONNECTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-const KEY_REQUIRED_ADAPTERS: readonly unknown[] = [ANTHROPIC_CONNECTION_SCHEMA.properties.adapter.const];
+const GEMINI_CONNECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    adapter: { const: 'gemini' },
+    ...CONNECTION_COMMON_PROPERTIES,
+    baseUrl: { type: 'string', minLength: 1 },
+    ...API_KEY_PROPERTIES,
+    models: entriesOf({ capabilities: GEMINI_CAPABILITIES_SCHEMA }, ['capabilities']),
+  },
+  required: ['adapter'],
+  ...EXACTLY_ONE_API_KEY,
+  additionalProperties: false,
+} as const;
+
+const KEY_REQUIRED_ADAPTERS: readonly unknown[] = [ANTHROPIC_CONNECTION_SCHEMA.properties.adapter.const, GEMINI_CONNECTION_SCHEMA.properties.adapter.const];
+
+export const requiresApiKey = (adapter: string): boolean => KEY_REQUIRED_ADAPTERS.includes(adapter);
 
 const API_KEY_NAMES = Object.keys(API_KEY_PROPERTIES);
 
@@ -519,6 +553,17 @@ const SYSTEM_ONE_CONNECTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+const LOCAL_GUARD_CONNECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    adapter: { const: 'local-guard' },
+    ...BASE_CONNECTION_PROPERTIES,
+    models: baseEntriesOf({}, []),
+  },
+  required: ['adapter'],
+  additionalProperties: false,
+} as const;
+
 const MODEL_CONNECTION_SCHEMA = {
   type: 'object',
   oneOf: [
@@ -527,8 +572,10 @@ const MODEL_CONNECTION_SCHEMA = {
     OPEN_RESPONSES_CONNECTION_SCHEMA,
     PLAN_OPEN_RESPONSES_CONNECTION_SCHEMA,
     ANTHROPIC_CONNECTION_SCHEMA,
+    GEMINI_CONNECTION_SCHEMA,
     OLLAMA_CONNECTION_SCHEMA,
     SYSTEM_ONE_CONNECTION_SCHEMA,
+    LOCAL_GUARD_CONNECTION_SCHEMA,
   ],
 } as const;
 

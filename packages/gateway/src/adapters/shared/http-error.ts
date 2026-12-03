@@ -7,9 +7,9 @@ import type { CompletionResponse } from './http-client.ts';
 import { MAX_ERROR_BODY_BYTES } from './limits.ts';
 import type { ErrorVocabulary } from './vocabulary.ts';
 
-export type UpstreamErrorDetail = { code?: string | null; message?: string; param?: string };
+export type UpstreamErrorDetail = { code?: string | null; message?: string; param?: string; retryAfterMs?: number };
 
-export type ErrorDetailReader = (parsed: unknown) => UpstreamErrorDetail;
+export type ErrorDetailReader = (parsed: unknown, status?: number) => UpstreamErrorDetail;
 
 export const httpErrorOf = async (
   response: CompletionResponse,
@@ -19,14 +19,14 @@ export const httpErrorOf = async (
 ): Promise<UpstreamHttpError> => {
   const { text } = await readTextLimited(response.body, MAX_ERROR_BODY_BYTES);
   const parsed = usableUpstreamJson(text);
-  const detail = readDetail(parsed);
+  const detail = readDetail(parsed, response.status);
   const kind = vocabulary.kindOf(response.status, parsed);
   const message = detail.message ?? text;
   return new UpstreamHttpError(
     response.status,
     detail.code ?? null,
     message === '' ? `HTTP ${response.status}` : message,
-    retryAfterOf(response, clock),
+    retryAfterOf(response, clock) ?? detail.retryAfterMs,
     kind === 'guardrail',
     parseShouldRetry(response.headers['x-should-retry']),
     kind === 'context_overflow',

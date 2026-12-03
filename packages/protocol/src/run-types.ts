@@ -477,6 +477,7 @@ export type SessionEventPayload =
   | { type: 'peer.message.resolved'; messageId: string; decision: 'accept' | 'reject' }
   | { type: 'session.updated'; name?: string | null; inbound?: Stored<SessionInboundPolicy> | null }
   | ({ type: 'hook.completed' } & HookExecution)
+  | { type: 'warnings.state'; messages: string[] }
   | Extract<RunEventPayload, { type: 'notice' }>;
 
 export type SessionEvent = SessionEventPayload & { id: number; sessionId: string; createdAt: number };

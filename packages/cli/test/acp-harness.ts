@@ -263,8 +263,9 @@ export const fakeRuntime = (): FakeRuntime => {
       await afterMicrotasks();
       return runtime.skillList;
     },
-    setMcpServers: async (id, servers) => {
+    setMcpServers: async (id: string, servers: Parameters<RuntimeClient['setMcpServers']>[1], screen?: unknown) => {
       record(`setMcpServers ${id} ${JSON.stringify(servers)}`);
+      record(`PATCH ${id} ${JSON.stringify({ mcpServers: servers, ...(screen === undefined ? {} : { screen }) })}`);
       return runtime.session;
     },
     setPermissionMode: async (id, mode) => {
@@ -390,11 +391,15 @@ export const fakeRuntime = (): FakeRuntime => {
     jobs: unexpected('jobs'),
     childRuns: unexpected('childRuns'),
     mcpServers: unexpected('mcpServers'),
-    mcpWarnings: unexpected('mcpWarnings'),
+    startWarnings: unexpected('startWarnings'),
+    markWarningsShown: unexpected('markWarningsShown'),
     startMcpAuthorization: unexpected('startMcpAuthorization'),
     mcpAuthorization: unexpected('mcpAuthorization'),
     cancelMcpAuthorization: unexpected('cancelMcpAuthorization'),
-    updateSession: unexpected('updateSession'),
+    updateSession: async (id, update) => {
+      record(`PATCH ${id} ${JSON.stringify(update)}`);
+      return runtime.session;
+    },
     folderMcpServers: unexpected('folderMcpServers'),
     startFolderMcpAuthorization: unexpected('startFolderMcpAuthorization'),
     folderMcpAuthorization: unexpected('folderMcpAuthorization'),

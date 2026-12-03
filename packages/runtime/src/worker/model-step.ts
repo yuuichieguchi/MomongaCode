@@ -6,6 +6,7 @@ import { billedDetailOf, priceOutcomeOf } from './model-stream.ts';
 import type { BudgetExhausted, ModelQuote, Capabilities, CreateResponseBody, ModelRejectionReason, FunctionTool, InputItem, ModelResponse, MomongaResponseExtension, ResponseResource, RunEventPayload, RunState } from '@momonga/protocol';
 import type { ClaimContext, Flow } from './claim-context.ts';
 import { modelKey } from '../model-key.ts';
+import { claimModelUse } from '../model-warnings.ts';
 import { GatewayFailureError } from './errors.ts';
 import { GatewayRequestError } from '../gateway-client.ts';
 import { responseFailureDisposition, terminalOf } from './gateway-policy.ts';
@@ -286,8 +287,16 @@ const handleResult = async (
       ...estimate.meter.observe({ inputDigest: estimate.inputDigest, inputTokens: reported }),
     });
   }
-  if (truncation !== undefined) return terminals.finish('FAILED', { error: truncation }, recorded);
+  const fallbackTarget = fallbackDecision.fallback ? fallback?.target : undefined;
+  const showFallbackTarget = async (): Promise<void> => {
+    if (fallbackTarget !== undefined) await claimModelUse(ctx)(fallbackTarget, ctx.control.signal);
+  };
+  if (truncation !== undefined) {
+    await showFallbackTarget();
+    return terminals.finish('FAILED', { error: truncation }, recorded);
+  }
   journal.append(recorded);
+  await showFallbackTarget();
   ctx.memory.streak = 0;
   ctx.memory.interruptions = 0;
   return decideAfterResponse(ctx);

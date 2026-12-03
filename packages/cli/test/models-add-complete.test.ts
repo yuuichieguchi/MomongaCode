@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { TestContext } from 'vitest';
 import { maxOutputTokensFor } from '@momonga/protocol';
 import type { MomongaModelList } from '@momonga/protocol';
-import { listModels, modelDescriber, runModelsForm } from '../src/commands/models.ts';
+import { startFakeGemini } from '@momonga/testkit';
+import type { FakeGeminiModel } from '@momonga/testkit';
+import { listModels, modelDescriber, runModelsForm, serviceModelsReader } from '../src/commands/models.ts';
 import type { FormInput } from '../src/commands/models.ts';
 import { formatTokens } from '../src/format-tokens.ts';
 import { OLLAMA_ADDRESS, bytesOf, documentOf, homeWith, listingOf, ollamaFound, shellOf } from './models-shell-harness.ts';
@@ -130,5 +133,104 @@ describe('momonga models add writes a complete entry from what the server report
 
     expect(harness.out()).toMatch(new RegExp(`^ollama/qwen3\\.8:27b +${formatTokens(32768)} +- `, 'm'));
     expect(harness.out()).not.toContain('window not known');
+  });
+});
+
+describe('momonga models add --api gemini reads the window and output ceiling from the model list of the service (gemini-api 4.3)', () => {
+  const GEMINI_KEY = 'gemini-key-0123456789';
+  const MODELS: FakeGeminiModel[] = [
+    { name: 'models/gemini-a', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 1000, outputTokenLimit: 100 },
+    { name: 'models/embedding-b', supportedGenerationMethods: ['embedContent'], inputTokenLimit: 2048, outputTokenLimit: 1 },
+  ];
+  const geminiAt = async (context: TestContext, models: readonly FakeGeminiModel[] = MODELS) => {
+    const fake = await startFakeGemini({ apiKey: GEMINI_KEY, models });
+    context.onTestFinished(() => fake.close());
+    return fake;
+  };
+  const readerWith = (env: Readonly<Record<string, string>>, secrets: Readonly<Record<string, string>> = {}) =>
+    serviceModelsReader({
+      fetch: globalThis.fetch,
+      clock: { now: () => Date.now() },
+      env,
+      readSecret: async (name) => {
+        const value = secrets[name];
+        if (value === undefined) throw new Error(`this case stores no secret ${name}`);
+        return value;
+      },
+    });
+
+  it('writes the listed window and output ceiling when no --window is given, reading with the value of --api-key-env', async (context) => {
+    const fake = await geminiAt(context);
+    const home = homeWith(context, undefined);
+    const harness = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+
+    expect(await runModelsForm(harness.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(0);
+
+    expect(fake.requests.map((request) => request.headers['x-goog-api-key'])).toEqual([GEMINI_KEY]);
+    expect((documentOf(home.settingsFile)['models'] as { connections: unknown[] }).connections).toEqual([
+      { adapter: 'gemini', baseUrl: fake.baseUrl, apiKeyEnv: 'GEMINI_API_KEY', models: [{ id: 'gemini-a', capabilities: { contextWindow: 1000, maxOutputTokens: 100 } }] },
+    ]);
+  });
+
+  it('reads with the stored value of --api-key-secret', async (context) => {
+    const fake = await geminiAt(context);
+    const home = homeWith(context, undefined);
+    const harness = shellOf(home, { serviceModels: readerWith({}, { 'google-api-key': GEMINI_KEY }) });
+
+    expect(await runModelsForm(harness.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', apiKeySecret: 'google-api-key', yes: true }))).toBe(0);
+
+    expect(fake.requests.map((request) => request.headers['x-goog-api-key'])).toEqual([GEMINI_KEY]);
+    expect(connectionModels(home.settingsFile)).toEqual([{ id: 'gemini-a', capabilities: { contextWindow: 1000, maxOutputTokens: 100 } }]);
+  });
+
+  it('writes the window given with --window without reading the list', async (context) => {
+    const fake = await geminiAt(context);
+    const home = homeWith(context, undefined);
+    const harness = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+
+    expect(await runModelsForm(harness.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', window: '8192', yes: true }))).toBe(0);
+
+    expect(fake.requests).toEqual([]);
+    expect(connectionModels(home.settingsFile)).toEqual([{ id: 'gemini-a', capabilities: { contextWindow: 8192, maxOutputTokens: maxOutputTokensFor(8192) } }]);
+  });
+
+  it('refuses a model the service does not list, a refused key and a list with no answering model, and writes nothing', async (context) => {
+    const fake = await geminiAt(context);
+    const home = homeWith(context, undefined);
+
+    const unlisted = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+    expect(await runModelsForm(unlisted.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'embedding-b', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(1);
+    expect(unlisted.err()).toBe(`The server at ${fake.baseUrl} does not list "embedding-b".\n`);
+
+    const refused = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: 'wrong-key' }) });
+    expect(await runModelsForm(refused.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(1);
+    expect(refused.err()).toBe('the upstream responded with HTTP 400: The Gemini API refused the key. Create a key in Google AI Studio (https://aistudio.google.com/apikey) and add it again.\n');
+
+    const embeddingOnly = await geminiAt(context, [MODELS[1] as FakeGeminiModel]);
+    const empty = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+    expect(await runModelsForm(empty.shell, 'add', input([], { address: embeddingOnly.baseUrl, api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(1);
+    expect(empty.err()).toBe('The server lists no model that can answer.\n');
+
+    const unreachable = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+    expect(await runModelsForm(unreachable.shell, 'add', input([], { address: 'http://127.0.0.1:9/v1beta', api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(1);
+    expect(unreachable.err()).toMatch(/^Could not read the models at http:\/\/127\.0\.0\.1:9\/v1beta: fetch failed/);
+
+    expect(bytesOf(home.settingsFile)).toBeUndefined();
+  });
+
+  it('sends no request without a key, and an unset --api-key-env is named', async (context) => {
+    const fake = await geminiAt(context);
+    const home = homeWith(context, undefined);
+
+    const keyless = shellOf(home, { serviceModels: readerWith({ GEMINI_API_KEY: GEMINI_KEY }) });
+    expect(await runModelsForm(keyless.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', yes: true }))).toBe(1);
+    expect(keyless.err()).toContain('The context window of gemini-a is needed');
+
+    const unset = shellOf(home, { serviceModels: readerWith({}) });
+    expect(await runModelsForm(unset.shell, 'add', input([], { address: fake.baseUrl, api: 'gemini', model: 'gemini-a', apiKeyEnv: 'GEMINI_API_KEY', yes: true }))).toBe(1);
+    expect(unset.err()).toBe('The environment variable GEMINI_API_KEY is not set.\n');
+
+    expect(fake.requests).toEqual([]);
+    expect(bytesOf(home.settingsFile)).toBeUndefined();
   });
 });

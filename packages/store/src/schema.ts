@@ -1488,6 +1488,11 @@ const TOOL_UNCLASSIFIED_RECORDED = `
 SELECT 'run event type: tool.unclassified';
 `;
 
+const WARNING_STATE_INDEXES = `
+CREATE INDEX events_warning_states ON events (session_id, id) WHERE type = 'warnings.state';
+CREATE INDEX events_notices ON events (session_id, id) WHERE type = 'notice';
+`;
+
 const SESSION_MESSAGING = `
 ALTER TABLE sessions ADD COLUMN name TEXT;
 ALTER TABLE sessions ADD COLUMN inbound_policy TEXT CHECK (inbound_policy IS NULL OR inbound_policy IN ('auto', 'accept', 'hold', 'refuse'));
@@ -1877,5 +1882,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 65,
     name: 'record the run event type tool.unclassified, which a run writes after the tool.call of a tool whose effect on the workspace the product cannot classify, so that a build without this migration reads it with tolerance: no table changes',
     sql: TOOL_UNCLASSIFIED_RECORDED,
+  },
+  {
+    version: 66,
+    name: 'index the warnings.state and notice events of a session, so the warning state of a screen is folded without scanning the events of the session; and record the session event type warnings.state, which a session writes when its screen begins and when a writer shows a warning of the session, so that a build without this migration reads it with tolerance',
+    sql: WARNING_STATE_INDEXES,
   },
 ];

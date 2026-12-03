@@ -1,38 +1,14 @@
+import path from 'node:path';
+import { testKernelLock } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
-import { agentWarningSource, mcpWarningSource, skillWarningSource, updateNoticeSource } from '../src/tui/notices.ts';
+import type { RuntimeClient } from '../src/client/runtime-client.ts';
+import { defaultNoticeSources, updateNoticeSource } from '../src/tui/notices.ts';
 import { fakeRuntime } from './acp-harness.ts';
+import { SESSION } from './fake-backend.ts';
+import { freshPlace, writeSettings } from './tui/settings-harness.tsx';
 import { setupUpdate } from './update-harness.ts';
 
 describe('startup notice sources', () => {
-  it('reads the agent warnings of the session from the Run API', async () => {
-    const runtime = fakeRuntime();
-    runtime.agents = async (sessionId) => {
-      expect(sessionId).toBe(runtime.session.id);
-      return { agents: [], warnings: ['Project agents in /p/.momonga/agents were skipped because the folder is not trusted'] };
-    };
-
-    expect(await agentWarningSource({ runtime, session: runtime.session })).toEqual(['Project agents in /p/.momonga/agents were skipped because the folder is not trusted']);
-  });
-
-  it('reads the skill warnings of the session from the Run API', async () => {
-    const runtime = fakeRuntime();
-    runtime.skillList = { skills: [], warnings: ['Project skills were skipped because the folder is not trusted'] };
-
-    expect(await skillWarningSource({ runtime, session: runtime.session })).toEqual(['Project skills were skipped because the folder is not trusted']);
-  });
-
-  it('reads the load warnings of the session MCP servers from the Run API', async () => {
-    const runtime = fakeRuntime();
-    runtime.mcpWarnings = async (sessionId) => {
-      expect(sessionId).toBe(runtime.session.id);
-      return ['The address of remote is plain http to another computer: what you send to it is not encrypted.'];
-    };
-
-    expect(await mcpWarningSource({ runtime, session: runtime.session })).toEqual([
-      'The address of remote is plain http to another computer: what you send to it is not encrypted.',
-    ]);
-  });
-
   it('shows an update result once and marks it announced', async (context) => {
     const harness = await setupUpdate(context);
     harness.state.value = { checkedAt: 0, outcome: { kind: 'installed', version: '2.0.0' }, announced: false };
@@ -41,5 +17,25 @@ describe('startup notice sources', () => {
 
     expect(await source({ runtime, session: runtime.session })).toEqual(['momonga: momonga 2.0.0 was installed in the background; you are running 1.0.0']);
     expect(await source({ runtime, session: runtime.session })).toEqual([]);
+  });
+});
+
+describe('the start sources leave the file facts to the start route (warnings once, design 3.5, 5)', () => {
+  it('gives no settings, skill, agent or MCP warning and asks the runtime for none of them', async () => {
+    const place = freshPlace();
+    writeSettings(path.join(place.home, '.momonga', 'settings.json'), { colourScheme: 'dark' });
+    const asked: string[] = [];
+    const runtime = {
+      skills: async () => (asked.push('skills'), { skills: [], warnings: ['Project skills were skipped because the folder is not trusted'] }),
+      agents: async () => (asked.push('agents'), { agents: [], warnings: ['Project agents in /p/.momonga/agents were skipped because the folder is not trusted'] }),
+      mcpWarnings: async () => (asked.push('mcpWarnings'), ['Ignored /h/.momonga/mcp/bad.json: Unexpected end of JSON input']),
+      memories: async () => [],
+    } as unknown as RuntimeClient;
+    const sources = defaultNoticeSources({ env: {}, home: place.home, interrupt: new AbortController().signal }, {} as never, () => testKernelLock(), { updateSource: async () => ['momonga: momonga 2.0.0 was installed'] });
+
+    const shown = (await Promise.all(sources.map((source) => source({ runtime, session: { ...SESSION, model: null } as never })))).flat();
+
+    expect(shown).toEqual(['momonga: momonga 2.0.0 was installed']);
+    expect(asked).toEqual([]);
   });
 });

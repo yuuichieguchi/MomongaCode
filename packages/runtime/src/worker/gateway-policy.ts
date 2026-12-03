@@ -7,7 +7,7 @@ import type { RunError, StatusPatch } from '@momonga/store';
 import { EarlierAttemptNotStoppedError, RetiringYield } from '@momonga/tools';
 import { GatewayFailureError } from './errors.ts';
 import { GatewayRequestError, isGatewayNeverReached, isGenerationRetiredRefusal } from '../gateway-client.ts';
-import { SERVICE_UNAVAILABLE_STATUS, USAGE_LIMIT_CODES, isTargetProbeFailed, isTargetProbing } from '@momonga/protocol';
+import { PROVIDER_RATE_LIMITED_CODE, SERVICE_UNAVAILABLE_STATUS, USAGE_LIMIT_CODES, isTargetProbeFailed, isTargetProbing } from '@momonga/protocol';
 import type { Measuring, PlanAccountRef, StopReason } from '@momonga/protocol';
 
 const STREAM_INTERRUPTED_REFUNDS = 3;
@@ -96,6 +96,7 @@ export const dispositionOf = (error: unknown, interruptions: number, now: number
   if (error.code === 'deadline_exceeded') return { kind: 'timeout' };
   if (isTargetProbing(error)) return { kind: 'wait', code: error.code, measuring: measuringOf(error), retryAfterMs };
   if (isTargetProbeFailed(error)) return { kind: 'fail', code: error.code, message: error.message };
+  if (error.code === PROVIDER_RATE_LIMITED_CODE) return { kind: 'stop', reason: 'usage_limit', code: PROVIDER_RATE_LIMITED_CODE, message: error.message, ...statedResetOf(error.retryAfterMs, now) };
   if (error.deferred === true) return { kind: 'defer', code: DEFERRAL_FAILURE_CODE, message: error.message, retryAfterMs };
   if (error.code === 'gateway_unavailable' && error.provenNotSent === true) return { kind: 'requeue', refund: true, retryAfterMs, interrupted: false };
   if (error.status === SERVICE_UNAVAILABLE_STATUS && error.code === 'gateway_closed') return { kind: 'requeue', refund: true, retryAfterMs, interrupted: false };

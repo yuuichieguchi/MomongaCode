@@ -49,7 +49,7 @@ export const roleMain = (argv: readonly string[]): Promise<number> => {
   if (version === undefined) throw new Error('role-main needs the role and the version it reports as its first two arguments');
   const entryArgv = rest.filter((argument) => !argument.startsWith(FILE_FAULT_FLAG) && !argument.startsWith(RETENTION_CRASH_FLAG));
   const io = { ...nodeEntryIo(), argv: entryArgv };
-  if (role === 'gateway') return runGatewayEntry(io, { version });
+  if (role === 'gateway') return runGatewayEntry(io, { version, helperSelf: { execPath: process.execPath, script: PRODUCT_ENTRY } });
   if (role === 'runtime') {
     const retentionCrashPoint = retentionCrashPointOf(rest);
     return runRuntimeEntry(io, { version, helperSelf: { execPath: process.execPath, script: PRODUCT_ENTRY }, fileSystem: fileSystemOf(rest), clientReadyBoundOfStallMs: async (startupTimeoutMs) => startupTimeoutMs, ...(retentionCrashPoint === undefined ? {} : { retentionCrashPoint }) });

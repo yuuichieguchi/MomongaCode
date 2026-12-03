@@ -25,7 +25,9 @@
     "notices": "node scripts/third-party-notices.ts",
     "test:sea": "vitest run --project packaging scripts/sea.test.ts",
     "test:install": "vitest run --project packaging scripts/install.test.ts",
-    "test:release": "vitest run --project packaging scripts/release.test.ts"
+    "test:release": "vitest run --project packaging scripts/release.test.ts",
+    "check:colab": "node scripts/colab-real-check.ts",
+    "demo:video": "node scripts/demo-video.ts"
   },
   "devDependencies": {
     "typescript": "7.0.2",

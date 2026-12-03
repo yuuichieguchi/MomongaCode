@@ -55,6 +55,7 @@ export type {
   ThinkingBudgetEffort,
   ThinkingCapability,
   ThinkingOff,
+  GeminiThinkingLevel,
   ReasoningEffort,
   NeedsProbe,
   Probing,
@@ -137,6 +138,8 @@ export {
   ANTHROPIC_API_VERSIONS,
   DEFAULT_ANTHROPIC_API_VERSION,
   DEFAULT_ANTHROPIC_BASE_URL,
+  DEFAULT_GEMINI_BASE_URL,
+  GEMINI_THINKING_LEVELS,
   SAMPLING_FIELDS,
   anthropicVersionSamplingBound,
   DEFAULT_OUTPUT_BOUND_FIELD,
@@ -476,7 +479,7 @@ export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest
 export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
 export type { ClientAttachedFrame, DaemonCurrentFrame, StreamFailedFrame } from './run-api.ts';
 export { INBOX_WITHDRAW_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MODEL_KINDS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
-export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
+export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CarriedScreen, SessionScreen, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
 export type {
   JobView,
   JobsResponse,
@@ -522,6 +525,7 @@ export { assistantTextOf, jsonReplyOf } from './assistant-text.ts';
 export { SUGGESTION_INSTRUCTION, suggestionLineOf } from './suggestion.ts';
 export { jsonReplyPathFor } from './json-reply-path.ts';
 export { BUDGET_CAUSES, BUDGET_DIMENSIONS, BUDGET_EXCEEDED_CODE, QUOTE_ROUTE, fitsCostCeiling, tokenPriceOfQuote, worstCaseUnits, HELD_OUTCOMES, MAX_COST_USD, NANO_PER_USD, PRICE_UNITS_PER_NANO, admitRequest, composeBudget, nanoOfAmount, nanoOfCost, isLegacyPrecisionCost, unitsOfCost, nanoOfDecimal, nanoOfUnits, usdOfNano } from './budget.ts';
+export { FILE_WARNING_CODE, MODEL_REASONING_UNDECLARED_CODE } from './warnings.ts';
 export type { Admission, AdmissionAsk, CallFootprint, BudgetCause, BudgetDimension, BudgetExhausted, ComposedBudget, HeldCallView, HeldOutcome, ModelQuote, RequestBudget, RunUsage, TokenPrice, TreeSpend } from './budget.ts';
 export { ANATOMY_FLAT_LAYERS, ANATOMY_HISTORY_LAYERS, CACHE_READS_NOT_REPORTED, LEGACY_PRECISION_TEXT, PRICE_NOT_RECORDED, UNPRICED_CODES, UNPRICED_CODE_TEXT, anatomyLayerEntries, recordedCostOf } from './token-anatomy.ts';
 export type {
@@ -864,7 +868,7 @@ export type {
   ResponseToolChoice,
   Usage,
 } from './open-responses.ts';
-export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, SERVICE_UNAVAILABLE_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
+export { MODEL_ENTRY_STATES, MOMONGA_EVENT_PREFIX, PROVIDER_RATE_LIMITED_CODE, SERVICE_UNAVAILABLE_STATUS, TARGET_PROBE_FAILED, TARGET_PROBING, TARGET_PROBING_MESSAGE, isTargetProbeFailed, isTargetProbing } from './gateway-api.ts';
 export type {
   CountTokensMethod,
   CountTokensMomongaExtension,

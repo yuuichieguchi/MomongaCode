@@ -336,7 +336,7 @@ const listedModelOf = (entry: unknown): ListedGatewayModel => {
   const effort = entry['effort'];
   if (effort !== undefined && !isReasoningEffort(effort)) throw invalidResponse('the model list holds an entry with a malformed effort');
   const rawKind = entry['outputKind'];
-  const outputKind = rawKind === 'choice' ? 'choice' : undefined;
+  const outputKind = rawKind === 'choice' || rawKind === 'permission' ? rawKind : undefined;
   return {
     id: entry['id'],
     canon: entry['id'],

@@ -1,15 +1,19 @@
-import { INHERITED_CLASSIFIER, durationText, editModelsSettings, writeMemoryAutoReview } from '@momonga/config';
-import type { ModelsEditResult } from '@momonga/config';
+import { INHERITED_CLASSIFIER, LOCAL_GUARD_CATALOG, LOCAL_GUARD_PROVIDER, durationText, editModelsSettings, localGuardPlatformOf, writeMemoryAutoReview } from '@momonga/config';
+import type { LocalGuardCatalogEntry, ModelsEditResult } from '@momonga/config';
 import { isRecord } from '@momonga/foundation';
-import { modelsForJob } from '@momonga/protocol';
+import { canonOf, modelsForJob } from '@momonga/protocol';
 import type { ModelJob, TargetBilling } from '@momonga/protocol';
+import { describeFailure } from '../../failure.ts';
 import type { MemoryAutoReviewState } from '../../memory/format.ts';
 import { SEPARATOR, START_MARK, billingRows, displayIn, fallbackRows, proposeForm, roleRows } from '../../commands/models.ts';
-import type { ModelsEdit, ModelsProposal } from '../../commands/models.ts';
-import { chosenOf, chosenThen, confirmAndWrite, confirmedBy, openEdit, proposeAndWrite, refusedSentence } from './context.ts';
-import type { ModelsFlowContext, Opened, WriteOptions } from './context.ts';
+import type { ModelsEdit, ModelsHost, ModelsProposal } from '../../commands/models.ts';
+import type { LocalGuardStatus } from '../../commands/local-guard-port.ts';
+import { chooseThen, isAbandoned } from '../flow-step.ts';
+import { cancellable, chosenOf, chosenThen, confirmAndWrite, confirmedBy, openEdit, proposeAndWrite, refusedSentence, writeConfirmed } from './context.ts';
+import type { Cancellable, ModelsFlowContext, Opened, WriteOptions } from './context.ts';
 import {
   BILLING_TITLE,
+  DOWNLOAD_PREFIX,
   EVERY_MODEL_ROW,
   FALLBACK_ACTIONS,
   FALLBACK_ADD_ROW,
@@ -29,6 +33,9 @@ import {
   TIMEOUTS_TITLE,
   billingQuestion,
   billingScopeQuestion,
+  downloadingGuardPhase,
+  formatGuardSize,
+  guardProgressPhase,
   headersWaitRow,
   idleWaitRow,
   onlyModelRow,
@@ -152,14 +159,106 @@ type Job = (typeof ROLE_ROWS)[number]['job'];
 const sessionModelChoice = (opened: Opened, context: ModelsFlowContext, job: Job, options?: WriteOptions): Promise<ModelsEditResult | undefined> =>
   job === 'classifier' ? proposeAndWrite(opened, context, 'role set', { args: [job, INHERITED_CLASSIFIER], options: {} }, options) : proposeAndWrite(opened, context, 'role clear', { args: [job], options: {} }, options);
 
-export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened, job: Job, label: string, options?: WriteOptions): Promise<boolean> => {
-  const { edit } = opened;
-  const canons = canonsOf(edit, job);
-  const acted = await chosenThen(context, { title: label, rows: [...canons.map((canon) => ({ label: displayIn(edit, canon) })), { label: SESSION_MODEL_ROW }] }, async (index) => {
-    const canon = canons[index];
-    const written = canon === undefined ? await sessionModelChoice(opened, context, job, options) : await proposeAndWrite(opened, context, 'role set', { args: [job, canon], options: {} }, options);
-    return written !== undefined;
+type ClassifierChoice =
+  | { readonly kind: 'configured'; readonly canon: string }
+  | { readonly kind: 'builtin'; readonly entry: LocalGuardCatalogEntry; readonly status: Exclude<LocalGuardStatus, 'unsupported'> }
+  | { readonly kind: 'session' };
+
+const classifierChoicesOf = async (edit: ModelsEdit, host: ModelsHost): Promise<{ readonly items: ClassifierChoice[]; readonly rows: { readonly label: string; readonly value?: string }[] }> => {
+  const canons = canonsOf(edit, 'classifier');
+  const configuredGuardIds = new Set(
+    [...edit.resolved.models.values()].filter((target) => target.adapter === 'local-guard').map((target) => target.model),
+  );
+  const items: ClassifierChoice[] = canons.map((canon) => ({ kind: 'configured', canon }));
+  const rows: { readonly label: string; readonly value?: string }[] = canons.map((canon) => ({ label: displayIn(edit, canon) }));
+  const guardPort = host.localGuard;
+  if (guardPort !== undefined && localGuardPlatformOf(host.platform, guardPort.arch) !== undefined) {
+    for (const entry of LOCAL_GUARD_CATALOG) {
+      if (configuredGuardIds.has(entry.id)) continue;
+      const status = await guardPort.inspect(entry.id);
+      if (status === 'unsupported') continue;
+      items.push({ kind: 'builtin', entry, status });
+      rows.push(status === 'missing' ? { label: entry.id, value: `${DOWNLOAD_PREFIX}${formatGuardSize(entry.totalBytes)}` } : { label: entry.id });
+    }
+  }
+  items.push({ kind: 'session' });
+  rows.push({ label: SESSION_MODEL_ROW });
+  return { items, rows };
+};
+
+const chooseBuiltinGuard = async (
+  context: ModelsFlowContext,
+  opened: Opened,
+  entry: LocalGuardCatalogEntry,
+  status: Exclude<LocalGuardStatus, 'unsupported'>,
+  options?: WriteOptions,
+): Promise<boolean> => {
+  if (status === 'missing') {
+    const guardPort = opened.host.localGuard;
+    if (guardPort === undefined) return false;
+    let lastPhase = '';
+    let downloaded: Cancellable<void>;
+    try {
+      downloaded = await cancellable(context, downloadingGuardPhase(entry.id), (signal, updatePhase) =>
+        guardPort.ensure(entry.id, {
+          signal,
+          onProgress: (progress) => {
+            const phase = guardProgressPhase(entry.id, progress);
+            if (phase === lastPhase) return;
+            lastPhase = phase;
+            updatePhase?.(phase);
+          },
+        }),
+      );
+    } catch (error) {
+      if (isAbandoned(error)) throw error;
+      context.info(describeFailure(error));
+      return false;
+    }
+    if (downloaded === undefined) return false;
+  }
+  if (options?.closeOnConfirm === true) context.overlays.closeScreen?.();
+  const provider = opened.edit.resolved.connections.find((candidate) => candidate.adapter === 'local-guard')?.provider ?? LOCAL_GUARD_PROVIDER;
+  const canon = canonOf(provider, entry.id);
+  const written = await writeConfirmed(opened, context, {
+    operations: [
+      { kind: 'addModel', choice: { connection: { adapter: 'local-guard', provider }, model: { id: entry.id } } },
+      { kind: 'setClassifier', model: canon },
+    ],
+    confirm: () => '',
   });
+  return written !== undefined;
+};
+
+export const chooseRoleModel = async (context: ModelsFlowContext, opened: Opened, job: Job, label: string, options?: WriteOptions): Promise<boolean> => {
+  const { edit, host } = opened;
+  if (job !== 'classifier') {
+    const canons = canonsOf(edit, job);
+    const acted = await chosenThen(context, { title: label, rows: [...canons.map((canon) => ({ label: displayIn(edit, canon) })), { label: SESSION_MODEL_ROW }] }, async (index) => {
+      const canon = canons[index];
+      const written = canon === undefined ? await sessionModelChoice(opened, context, job, options) : await proposeAndWrite(opened, context, 'role set', { args: [job, canon], options: {} }, options);
+      return written !== undefined;
+    });
+    return acted?.value === true;
+  }
+  let current = await classifierChoicesOf(edit, host);
+  const acted = await chooseThen(
+    context.overlays.choose,
+    async () => {
+      current = await classifierChoicesOf(edit, host);
+      return { decideOn: 'enter', escape: 'back', filter: false, title: label, rows: current.rows };
+    },
+    async (choice) => {
+      const item = current.items[choice.index];
+      if (item === undefined || item.kind === 'session') {
+        return (await sessionModelChoice(opened, context, job, options)) !== undefined;
+      }
+      if (item.kind === 'configured') {
+        return (await proposeAndWrite(opened, context, 'role set', { args: [job, item.canon], options: {} }, options)) !== undefined;
+      }
+      return chooseBuiltinGuard(context, opened, item.entry, item.status, options);
+    },
+  );
   return acted?.value === true;
 };
 
@@ -195,7 +294,7 @@ const memoryReviewRow = (edit: ModelsEdit): string => {
 };
 
 const chooseMemoryReviewModel = async (context: ModelsFlowContext, { edit }: Opened): Promise<string | undefined> => {
-  const canons = canonsOf(edit);
+  const canons = canonsOf(edit, 'memoryReview');
   const { model } = memoryReviewStateOf(edit);
   const index = await chosenOf(context, { title: MEMORY_REVIEW_MODEL_TITLE, rows: canons.map((canon) => ({ label: displayIn(edit, canon) })), initial: Math.max(0, canons.findIndex((canon) => canon === model)) });
   return index === undefined ? undefined : canons[index];

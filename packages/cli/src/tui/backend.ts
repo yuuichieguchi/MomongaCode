@@ -6,14 +6,15 @@ import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
-import type { OutputStyle, ReasoningEffort, TrustItemsView } from '@momonga/protocol';
+import type { OutputStyle, ReasoningEffort, SessionScreen, TrustItemsView } from '@momonga/protocol';
 import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
 import { approveProjectItems, editProjectMandate, writeProjectMcpServer, recordProjectCheck, editSettings, loadSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { AcceptedCheck, ApprovedItem, CheckProposal, ProjectMandateState, SettingsLayer, SettingsOperation, SettingsSnapshot, TrustOracle } from '@momonga/config';
-import { modelDescriber, programModelOf, serversDetector } from '../commands/models.ts';
+import { createLocalGuardPort } from '../commands/local-guard-port.ts';
+import { modelDescriber, networkServiceModels, programModelOf, serversDetector } from '../commands/models.ts';
 import type { ModelsHost } from '../commands/models.ts';
 import { storeSecretValue } from '../commands/secret.ts';
 import { createGatewayClient } from '../client/gateway-client.ts';
@@ -125,6 +126,7 @@ export type TuiBackend = {
   detachClient(reason: 'prompt_input_exit' | 'resume'): Promise<void>;
   announceClientMove(): Promise<void>;
   adoptClient(clientId: string): Promise<void>;
+  clientId(): string | undefined;
   boot(): Promise<TrustView>;
   decideTrust(decision: 'trusted' | 'untrusted'): Promise<void>;
   trust(): Promise<TrustView>;
@@ -137,9 +139,9 @@ export type TuiBackend = {
   writeProjectMandate(document: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<void>;
   writeProjectMcpServer(name: string, server: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<void>;
   openSession(model?: string, permissionMode?: PermissionMode, effort?: ReasoningEffort): Promise<SessionView>;
-  resumeSession(id: string): Promise<SessionView>;
+  resumeSession(id: string, screen?: SessionScreen): Promise<SessionView>;
   locateSession(id: string): Promise<LocatedSession>;
-  continueSession(): Promise<SessionView>;
+  continueSession(screen?: SessionScreen): Promise<SessionView>;
   sessions(): Promise<readonly SessionSummary[]>;
   session(): Promise<SessionView>;
   runs(): Promise<readonly RunView[]>;
@@ -198,6 +200,8 @@ export type TuiBackend = {
   model(): Promise<MomongaModelEntry>;
   modelOf(model: string): Promise<MomongaModelEntry>;
   startupNotices(): Promise<readonly string[]>;
+  startWarnings(): Promise<readonly { message: string; asked: boolean }[]>;
+  markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
   readImage(file: string): Promise<ImageAttachment>;
   loadHistory(): Promise<readonly string[]>;
   recordHistory(text: string): Promise<void>;
@@ -235,7 +239,7 @@ export const createTuiBackend = (
   noticeSources: readonly NoticeSource[],
   clipboard: ClipboardPrograms = createClipboardPrograms(),
   onNewer: NewerListener | undefined = newerListenerOf(ports),
-): TuiBackend & { clientId(): string | undefined } => {
+): TuiBackend => {
   let client: RuntimeClient | undefined;
   let session: SessionView | undefined;
   let booting: Promise<TrustView> | undefined;
@@ -341,6 +345,8 @@ export const createTuiBackend = (
         detect: (request) => withIdentityReadFetch(ports, request.signal, (fetch) => serversDetector(ports, fetch)(request)),
         describe: (server, model, signal) => withIdentityReadFetch(ports, signal, (fetch) => modelDescriber(fetch)(server, model, signal)),
         programModel: (program, measuring) => programModelOf(ports, paths, program, measuring, onWarning),
+        serviceModels: networkServiceModels(ports),
+        localGuard: createLocalGuardPort(paths.guard, ports.platform, process.arch, ports),
       };
     },
     storeSecret: (name, value, signal) => storeSecretValue(ports, name, value, AbortSignal.any([closing.signal, signal])),
@@ -395,13 +401,14 @@ export const createTuiBackend = (
         ...(options.sandboxNetwork === undefined ? {} : { sandboxNetwork: options.sandboxNetwork }),
         ...(chosen === undefined ? {} : { model: chosen }),
         ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
+        ...(session === undefined ? {} : { screen: { carry: session.id } }),
       });
       return adopt(created.session);
     },
-    resumeSession: async (id) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options)),
+    resumeSession: async (id, screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen)),
     locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
-    continueSession: async () => adopt(await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options)),
-    sessions: async () => listedSessions(runtime(), ports.cwd, session?.id, closing.signal, await terminalPane.live(closing.signal)),
+    continueSession: async (screen) => adopt(await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen)),
+    sessions: async () => listedSessions(runtime(), ports.cwd, closing.signal, await terminalPane.live(closing.signal)),
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
     toolResult: (runId, callId, offset) => runtime().toolResult(runId, callId, offset),
@@ -583,6 +590,8 @@ export const createTuiBackend = (
     model: () => withGateway((gateway) => gateway.modelOf(current().model)),
     modelOf: (model) => withGateway((gateway) => gateway.modelOf(model)),
     startupNotices: async () => [...stopNotices.splice(0), ...(await Promise.all(noticeSources.map((source) => source({ runtime: runtime(), session: current() })))).flat()],
+    startWarnings: () => runtime().startWarnings(current().id),
+    markWarningsShown: (messages) => runtime().markWarningsShown(current().id, messages),
     readImage: (file) => readImageAttachment(ports.files, ports.cwd, file),
     loadHistory: () => history.load(),
     recordHistory: (text) => history.append(text),

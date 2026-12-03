@@ -5,7 +5,7 @@ import type { ChildProcess } from '@momonga/testkit/child-process';
 import { createTempDir, pollUntil, REAL_PROCESS_TEST_TIMEOUT_MS } from '@momonga/testkit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { killGroup } from '../../scripts/support/cpu-budget.ts';
-import { RUN_LOCK_DEFAULT_WAIT_SECONDS, RUN_LOCK_EXIT } from '../../scripts/support/run-lock.ts';
+import { RUN_LOCK_EXIT } from '../../scripts/support/run-lock.ts';
 import config from '../../vitest.config.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
@@ -199,15 +199,23 @@ describe('the run lock global setup classifies a vitest run and holds its lock',
     expect(tokenFiles().length).toBeGreaterThan(0);
   });
 
-  it('waits up to the default limit when no wait variable is set: a light run beside a heavy holder is not refused at once', async () => {
+  it('starts a light run at once beside a heavy holder, with no wait line, even when no wait variable is set', async () => {
     const holder = await hold('heavy');
     const run = fixtureRun(['a/x.test.ts'], NO_WAIT_NAMED);
-    await until(() => run.output().includes(`run-lock: light run waits up to ${RUN_LOCK_DEFAULT_WAIT_SECONDS} s for heavy pid ${holder.run.child.pid} `), run);
-    expect(tokenFiles()).toEqual([]);
-    fs.writeFileSync(holder.release, '');
 
     expect(await run.exit).toBe(0);
+    expect(run.output()).not.toContain('run-lock: light run waits');
     expect(fs.readFileSync(path.join(out, 'x.test.ts.token'), 'utf8')).toMatch(/^light\.[0-9a-f]{16}$/);
+    expect(holder.run.child.exitCode).toBe(null);
+  });
+
+  it('starts a heavy run at once beside a light holder, before the light run ends', async () => {
+    const holder = await hold('light');
+    const run = fixtureRun([]);
+
+    expect(await run.exit).toBe(0);
+    expect(fs.readFileSync(path.join(out, 'x.test.ts.token'), 'utf8')).toMatch(/^heavy\.[0-9a-f]{16}$/);
+    expect(holder.run.child.exitCode).toBe(null);
   });
 
   it('TB40 runs under a live heavy token without a new lock file', async () => {
