@@ -81,7 +81,7 @@ vi.mock('../src/tui/run-interactive.tsx', () => ({
 const harness = () => {
   const out: string[] = [];
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const sink = { write: (text: string) => void out.push(text) };
   const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), env: {}, cwd: '/c', terminal: {}, stdout: sink, stderr: sink, stdin: { isTerminal: true, bytes: async function* () {} } } as unknown as CliPorts;
   const program = buildProgram({

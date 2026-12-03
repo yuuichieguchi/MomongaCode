@@ -37,9 +37,33 @@ const textOf = (record: TuiRecord | AcpRecord | StreamRecord): string => {
   return encoded.text;
 };
 
+describe('the terminal pane field of a TUI record (terminal-pane.md 7.6)', () => {
+  it('stays absent when the record has none', () => {
+    const parsed = parseRecord(textOf(TUI));
+    expect(parsed).toEqual({ kind: 'record', record: TUI });
+    expect(parsed.kind === 'record' && 'terminal' in parsed.record).toBe(false);
+  });
+
+  it.each([
+    ['not an object', 'yes', 'terminal'],
+    ['an array', [true], 'terminal'],
+    ['null', null, 'terminal'],
+    ['an object without focused', {}, 'focused'],
+    ['focused as a string', { focused: 'true' }, 'focused'],
+  ])('refuses a terminal field that is %s', (_name, terminal, field) => {
+    expect(parseRecord(JSON.stringify({ ...(JSON.parse(textOf(TUI)) as Record<string, unknown>), terminal }))).toEqual({ kind: 'refused', reason: `the record field ${field} is missing or malformed` });
+  });
+
+  it('fits a record under 1 MiB with the field', () => {
+    expect(encodeRecord({ ...TUI, terminal: { focused: true } }, { writer: 1, reader: 1, namespace: 'single' }).kind).toBe('fits');
+  });
+});
+
 describe('the handover record (16.4, red test 7)', () => {
   it.each([
     ['a fullscreen TUI', TUI],
+    ['a fullscreen TUI with a focused terminal pane', { ...TUI, terminal: { focused: true } }],
+    ['a fullscreen TUI with an unfocused terminal pane', { ...TUI, terminal: { focused: false } }],
     ['a scrollback TUI', SCROLLBACK],
     ['an ACP bridge', ACP],
     ['an attach', ATTACH],

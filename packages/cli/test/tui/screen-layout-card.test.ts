@@ -92,28 +92,28 @@ describe('regionAt with the chips row', () => {
 
   it('finds the chips row, card top, the text and info rows and the card bottom in that order', () => {
     const rows = allocate(24, withChips);
-    expect(regionAt(rows, 18)).toEqual({ region: 'viewport', row: 17 });
-    expect(regionAt(rows, 19)).toEqual({ region: 'chips', row: 0 });
-    expect(regionAt(rows, 20)).toEqual({ region: 'top', row: 0 });
-    expect(regionAt(rows, 21)).toEqual({ region: 'input', row: 0 });
-    expect(regionAt(rows, 22)).toEqual({ region: 'info', row: 0 });
-    expect(regionAt(rows, 23)).toEqual({ region: 'bottom', row: 0 });
-    expect(regionAt(rows, 24)).toEqual({ region: 'footer', row: 0 });
-    expect(regionAt(rows, 25)).toBeUndefined();
+    expect(regionAt(rows, 18, 0)).toEqual({ region: 'viewport', row: 17 });
+    expect(regionAt(rows, 19, 0)).toEqual({ region: 'chips', row: 0 });
+    expect(regionAt(rows, 20, 0)).toEqual({ region: 'top', row: 0 });
+    expect(regionAt(rows, 21, 0)).toEqual({ region: 'input', row: 0 });
+    expect(regionAt(rows, 22, 0)).toEqual({ region: 'info', row: 0 });
+    expect(regionAt(rows, 23, 0)).toEqual({ region: 'bottom', row: 0 });
+    expect(regionAt(rows, 24, 0)).toEqual({ region: 'footer', row: 0 });
+    expect(regionAt(rows, 25, 0)).toBeUndefined();
   });
 });
 
 const regionsTopDown = (rows: ReturnType<typeof allocate>, height: number): string[] => {
   const seen: string[] = [];
   for (let row = 1; row <= height; row += 1) {
-    const region = regionAt(rows, row)?.region;
+    const region = regionAt(rows, row, 0)?.region;
     if (region !== undefined && seen.at(-1) !== region) seen.push(region);
   }
   return seen;
 };
 
 const firstRowOf = (rows: ReturnType<typeof allocate>, height: number, region: string): number => {
-  for (let row = 1; row <= height; row += 1) if (regionAt(rows, row)?.region === region) return row;
+  for (let row = 1; row <= height; row += 1) if (regionAt(rows, row, 0)?.region === region) return row;
   return -1;
 };
 

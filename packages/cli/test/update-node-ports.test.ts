@@ -59,6 +59,7 @@ const cliPortsFor = (home: string): CliPorts =>
     probe: unusedPort('probe'),
     secretStore: unusedPort('secretStore'),
     personCapability: unusedPort('personCapability'),
+    terminalHost: { connect: unusedPort('terminalHost.connect') },
     endpointScope: testEndpointScope,
     verifyPolicyFiles: unusedPort('verifyPolicyFiles'),
     sandboxCheck: unusedPort('sandboxCheck'),

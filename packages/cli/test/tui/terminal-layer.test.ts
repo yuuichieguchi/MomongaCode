@@ -25,7 +25,7 @@ const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: fals
 
 type Fakes = ReturnType<typeof fakes>;
 
-const fakes = (given: Partial<Pick<TerminalLayerOptions, 'screen' | 'screenSetByUser' | 'mouse'>> & { undeliverable?: readonly DeliverableSignal[] } = {}) => {
+const fakes = (given: Partial<Pick<TerminalLayerOptions, 'screen' | 'screenSetByUser' | 'mouse' | 'keysToChild'>> & { undeliverable?: readonly DeliverableSignal[] } = {}) => {
   const stdin = new EventEmitter();
   const rawModes: boolean[] = [];
   const writes: string[] = [];
@@ -80,6 +80,7 @@ const fakes = (given: Partial<Pick<TerminalLayerOptions, 'screen' | 'screenSetBy
       throw error;
     },
     onEvents: (events) => delivered.push(...events),
+    ...(given.keysToChild === undefined ? {} : { keysToChild: given.keysToChild }),
   });
   layer.subscribeScreen((request) => requests.push(request));
   return {
@@ -535,6 +536,70 @@ describe('suspend', () => {
     expect(t.listening('SIGCONT')).toBe(false);
     t.feed('a');
     expect(t.delivered).toContainEqual({ type: 'key', text: 'a', ...plain });
+  });
+});
+
+describe('keys to the child: the predicate of the terminal pane', () => {
+  const ctrlZ = { type: 'key', text: 'z', ...plain, ctrl: true };
+  const ctrlC = { type: 'key', text: 'c', ...plain, ctrl: true };
+
+  it('with no predicate Ctrl+Z suspends as before', () => {
+    const t = withEveryMode();
+    t.feed('\u001a');
+    expect(t.delivered.filter((event) => event.type === 'key')).toEqual([]);
+    expect(t.kills).toEqual(['SIGSTOP']);
+  });
+
+  it('a predicate given at creation that answers true: Ctrl+Z is delivered as a key and nothing is written or killed', () => {
+    const t = fakes({ keysToChild: () => true });
+    t.layer.start();
+    t.feed(`${MOUSE_REPLY}${DA1_REPLY}`);
+    t.log.length = 0;
+    t.feed('\u001a');
+    expect(t.delivered.filter((event) => event.type === 'key')).toEqual([ctrlZ]);
+    expect(t.kills).toEqual([]);
+    expect(t.log).toEqual([]);
+  });
+
+  it('setKeysToChild: the predicate is read at each key, and its cleanup returns to suspending', () => {
+    const t = withEveryMode();
+    let focused = true;
+    const clear = t.layer.setKeysToChild(() => focused);
+    t.feed('\u001a');
+    expect(t.kills).toEqual([]);
+    focused = false;
+    t.feed('\u001a');
+    expect(t.kills).toEqual(['SIGSTOP']);
+    t.raise('SIGCONT');
+    focused = true;
+    t.feed('\u001a');
+    expect(t.kills).toEqual(['SIGSTOP']);
+    clear();
+    t.feed('\u001a');
+    expect(t.kills).toEqual(['SIGSTOP', 'SIGSTOP']);
+    expect(t.delivered.filter((event) => event.type === 'key')).toEqual([ctrlZ, ctrlZ]);
+  });
+
+  it('the predicate does not change Ctrl+C: it is delivered either way, and alone through the too-small gate', () => {
+    const t = fakes({ keysToChild: () => true });
+    t.layer.start();
+    t.feed('\u0003');
+    expect(t.delivered).toEqual([ctrlC]);
+    t.resize(19, 24);
+    t.feed('a\u001a\u0003');
+    expect(t.delivered).toEqual([ctrlC, ctrlC]);
+    expect(t.kills).toEqual([]);
+  });
+
+  it('no focus mode is entered for the pane: a predicate that answers true writes nothing', () => {
+    const t = fakes();
+    t.layer.start();
+    t.feed(`${MOUSE_REPLY}${DA1_REPLY}`);
+    t.writes.length = 0;
+    t.layer.setKeysToChild(() => true);
+    t.feed('a\u001a');
+    expect(t.writes).toEqual([]);
+    expect(t.layer.state().enabled).not.toContain('focus');
   });
 });
 

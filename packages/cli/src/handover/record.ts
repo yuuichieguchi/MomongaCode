@@ -36,6 +36,8 @@ export type HandoverInput = { text: string; cursor: number; historyIndex: number
 
 export type HandoverAttachment = { file: string; sha256: string };
 
+export type HandoverTerminal = { focused: boolean };
+
 type Common = { format: typeof HANDOVER_FORMAT; fromVersion: string; toVersion: string; session: string; lastSeq: Record<string, number> };
 
 export type TuiRecord = Common & {
@@ -50,6 +52,7 @@ export type TuiRecord = Common & {
   attachments: HandoverAttachment[];
   notes: HandoverNote[];
   clientId?: string;
+  terminal?: HandoverTerminal;
 };
 
 export type AcpRecord = Common & { kind: 'acp'; initialize: unknown; sessions: string[]; clientIds?: string[]; input: string };
@@ -198,6 +201,7 @@ const tuiOf = (fields: Fields): TuiRecord => {
     attachments: listOf(fields, 'attachments', (attachment) => ({ file: textOf(attachment, 'file'), sha256: textOf(attachment, 'sha256') })),
     notes: listOf(fields, 'notes', noteOf),
     ...(fields['clientId'] === undefined ? {} : { clientId: textOf(fields, 'clientId') }),
+    ...(fields['terminal'] === undefined ? {} : { terminal: { focused: flagOf(objectOf(fields, 'terminal'), 'focused') } }),
   };
 };
 

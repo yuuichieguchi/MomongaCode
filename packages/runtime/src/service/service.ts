@@ -16,7 +16,7 @@ import { asError } from '../process/as-error.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import type { EvidenceRun } from '../memory/evidence.ts';
 import type { SkillFileSystem } from '../memory/skill-promotion.ts';
-import type { AgentCatalogPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { AgentCatalogPort, SkillsPort, TerminalPort, UserInputPort } from '../ports.ts';
 import { createRunRoutes } from './app.ts';
 import { startClientSweeper } from './client-sweeper.ts';
 import { startHookHost } from './hook-host.ts';
@@ -79,6 +79,7 @@ export type RunServiceOptions = {
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   sessionMessaging?: SessionMessagingService;
   userInput: UserInputPort;
+  terminal: TerminalPort;
   gateway: SuggestionGateway;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
@@ -213,6 +214,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     mandateVerification: options.mandateVerification,
     gatewayStanding: options.gatewayStanding,
     userInput: options.userInput,
+    terminal: options.terminal,
     evidenceRun: options.evidenceRun,
     issues: options.issues,
     skillFiles: options.skillFiles,

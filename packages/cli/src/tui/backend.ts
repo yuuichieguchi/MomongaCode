@@ -50,10 +50,11 @@ import { cachedProgramSearch, copyThroughRoutes, readClipboardThroughRoutes } fr
 import type { ClipboardContent, CopyOutcome } from './screen/clipboard.ts';
 import { readImageAttachment } from '../images.ts';
 import { pendingProjectServerOf } from './project-items.ts';
-import { connectSessionRuntime, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
+import { connectSessionRuntime, continuedWithTerminalAsTyped, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from './screen/file-links.ts';
 import type { FileLinkPlace, FileLinkPorts, FileLinks } from './screen/file-links.ts';
+import type { AttachTake, AttachmentOwner, TerminalAttachment } from '@momonga/terminal';
 
 export type SandboxUsability = { usable: true } | { usable: false; reason: string };
 
@@ -79,6 +80,44 @@ export type UserInputBackend = {
 };
 
 export type { SandboxKind, SignInListener, StartSignInListener };
+
+export type TerminalPaneLocation = { terminalId: string; socket: string; version: string };
+
+export type TerminalPaneOpened = { location: TerminalPaneLocation; notices?: { rules: true; unprotected?: string } };
+
+export type TerminalPaneAttachRequest = { cols: number; rows: number; take: AttachTake };
+
+export type TerminalPanePort = {
+  lookup(sessionId: string, signal: AbortSignal): Promise<TerminalPaneLocation | undefined>;
+  open(sessionId: string, size: { cols: number; rows: number }, signal: AbortSignal): Promise<TerminalPaneOpened>;
+  close(sessionId: string, signal: AbortSignal): Promise<boolean>;
+  live(signal: AbortSignal): Promise<ReadonlySet<string>>;
+  attach(location: TerminalPaneLocation, request: TerminalPaneAttachRequest, owner: AttachmentOwner, signal: AbortSignal): Promise<TerminalAttachment>;
+};
+
+export const createTerminalPanePort = (runtime: () => Pick<RuntimeClient, 'terminal' | 'openTerminal' | 'closeTerminal' | 'terminals'>, ports: Pick<CliPorts, 'personCapability' | 'terminalHost'>, home: string): TerminalPanePort => ({
+  lookup: async (sessionId, signal) => {
+    const found = await runtime().terminal(sessionId, signal);
+    return found === null ? undefined : found;
+  },
+  open: async (sessionId, size, signal) => {
+    const opened = await runtime().openTerminal(sessionId, size, signal);
+    return { location: opened.terminal, ...(opened.notices === undefined ? {} : { notices: opened.notices }) };
+  },
+  close: (sessionId, signal) => runtime().closeTerminal(sessionId, signal),
+  live: async (signal) => new Set((await runtime().terminals(signal)).map((terminal) => terminal.sessionId)),
+  attach: async (location, request, owner, signal) => {
+    const capability = await ports.personCapability(home);
+    const client = await ports.terminalHost.connect({ socketPath: location.socket, capability }, signal);
+    if (signal.aborted) {
+      client.dispose();
+      signal.throwIfAborted();
+    }
+    const attachment = client.attach({ terminalId: location.terminalId, ...request }, owner);
+    signal.addEventListener('abort', () => client.dispose(), { once: true });
+    return attachment;
+  },
+});
 
 export type TuiBackend = {
   readonly cwd: string;
@@ -132,6 +171,7 @@ export type TuiBackend = {
   fileLinks(candidates: readonly string[], signal: AbortSignal): Promise<FileLinks>;
   checkReadableFile?(filePath: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
   copyToClipboard(text: string): Promise<CopyOutcome>;
+  terminal: TerminalPanePort;
   skills(): Promise<SkillsResponse>;
   agents(): Promise<AgentsResponse>;
   network(signal: AbortSignal): Promise<NetworkView>;
@@ -254,6 +294,8 @@ export const createTuiBackend = (
 
   const conversationRuns = (sessionId: string): Promise<RunView[]> => ownRunsOf(runtime(), sessionId);
 
+  const terminalPane = createTerminalPanePort(runtime, ports, paths.home);
+
   const adopt = (view: SessionView): SessionView => {
     session = view;
     return view;
@@ -365,8 +407,8 @@ export const createTuiBackend = (
     },
     resumeSession: async (id, screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen)),
     locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
-    continueSession: async (screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options, screen)),
-    sessions: () => listedSessions(runtime(), ports.cwd, closing.signal),
+    continueSession: async (screen) => adopt(await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen)),
+    sessions: async () => listedSessions(runtime(), ports.cwd, closing.signal, await terminalPane.live(closing.signal)),
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
     toolResult: (runId, callId, offset) => runtime().toolResult(runId, callId, offset),
@@ -494,6 +536,7 @@ export const createTuiBackend = (
         return { ok: false, message: `cannot polish ${filePath}: file does not exist or is not readable` };
       }
     },
+    terminal: terminalPane,
     copyToClipboard: async (text) => {
       const terminal = ports.terminal;
       if (terminal === undefined) throw new Error('the clipboard request needs a terminal');

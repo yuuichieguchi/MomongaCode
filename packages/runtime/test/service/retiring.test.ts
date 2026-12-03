@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { GenerationRole } from '@momonga/foundation';
+import type { TerminalPort } from '@momonga/runtime';
 import { mutableRole } from '../shared/mutable-role.ts';
 import { startService } from './helpers.ts';
 import type { JsonResponse } from './helpers.ts';
@@ -169,5 +170,78 @@ describe('the open non-stream requests of the service (20.31, 20.46)', () => {
     await expect.poll(() => env.service.openRequests()).toBe(0);
     expect(ended).toBe(endedBefore + 1);
     stream.close();
+  });
+});
+
+describe('the terminal routes by role', () => {
+  const PLACE = { terminalId: 't1', sessionId: 's1', socket: '/run/terminal-host-v2.0.0.sock', version: '2.0.0' };
+
+  const terminalPort = () => ({
+    find: vi.fn<TerminalPort['find']>(async () => PLACE),
+    findAll: vi.fn<TerminalPort['findAll']>(async () => [PLACE]),
+    all: vi.fn<TerminalPort['all']>(async () => [PLACE]),
+    open: vi.fn<TerminalPort['open']>(async () => ({ place: PLACE, existing: true })),
+    close: vi.fn<TerminalPort['close']>(async () => true),
+  });
+
+  const terminalServiceIn = async (role: GenerationRole, draining = false) => {
+    const state = mutableRole('serving');
+    const terminal = terminalPort();
+    const env = await startService({ fakeTimers: true, role: state.port, terminal, platform: 'darwin' });
+    const session = await env.createSession();
+    state.set(role);
+    env.service.applyRole();
+    if (draining) env.service.beginDraining();
+    return { env, session, terminal, state };
+  };
+
+  it('P3 POST terminal answers moved while retiring and contacts nothing', async () => {
+    const { env, session, terminal } = await terminalServiceIn('retiring');
+    expectMoved(await env.http('POST', `/v1/sessions/${session.id}/terminal`, { body: { cols: 80, rows: 24 } }));
+    expect(terminal.open).not.toHaveBeenCalled();
+  });
+
+  it('P3 the refusal comes before an unknown session and an invalid body', async () => {
+    const { env } = await terminalServiceIn('retiring');
+    expectMoved(await env.http('POST', '/v1/sessions/nope/terminal', { body: { cols: 0 } }));
+  });
+
+  it('P4 POST terminal while draining', async () => {
+    const { env, session, terminal } = await terminalServiceIn('serving', true);
+    const response = await env.http('POST', `/v1/sessions/${session.id}/terminal`, { body: { cols: 80, rows: 24 } });
+    expect({ status: response.status, code: response.json?.error?.code, retryAfter: response.headers['retry-after'] }).toEqual({ status: 503, code: 'draining', retryAfter: '1' });
+    expect(terminal.open).not.toHaveBeenCalled();
+  });
+
+  it('P5 POST terminal while starting is served', async () => {
+    const { env, session, terminal } = await terminalServiceIn('starting');
+    expect((await env.http('POST', `/v1/sessions/${session.id}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(200);
+    expect(terminal.open).toHaveBeenCalledOnce();
+  });
+
+  it('P17 the role is checked again before the create', async () => {
+    const { env, session, terminal, state } = await terminalServiceIn('serving');
+    terminal.open.mockImplementation(async (_session, _size, io) => {
+      state.set('retiring');
+      env.service.applyRole();
+      io.admit();
+      return { place: PLACE, existing: false };
+    });
+    expectMoved(await env.http('POST', `/v1/sessions/${session.id}/terminal`, { body: { cols: 80, rows: 24 } }));
+  });
+
+  it.for([['starting'], ['retiring'], ['serving', true]] as const)('G6 GET terminal is served (%s)', async ([role, draining]) => {
+    const { env, session } = await terminalServiceIn(role, draining === true);
+    expect((await env.http('GET', `/v1/sessions/${session.id}/terminal`)).json).toEqual({ terminal: { terminalId: 't1', socket: PLACE.socket, version: '2.0.0' } });
+  });
+
+  it.for([['starting'], ['retiring'], ['serving', true]] as const)('D8 DELETE terminal is served (%s)', async ([role, draining]) => {
+    const { env, session } = await terminalServiceIn(role, draining === true);
+    expect((await env.http('DELETE', `/v1/sessions/${session.id}/terminal`)).json).toEqual({ closed: true });
+  });
+
+  it.for([['starting'], ['retiring'], ['serving', true]] as const)('T4 GET terminals is served (%s)', async ([role, draining]) => {
+    const { env } = await terminalServiceIn(role, draining === true);
+    expect((await env.http('GET', '/v1/terminals')).status).toBe(200);
   });
 });

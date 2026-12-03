@@ -74,5 +74,18 @@ export const continuedSession = async (client: StoredSessions, cwd: string): Pro
   return workedInLast.session;
 };
 
+type ContinueCandidate = { session: SessionView; at: number };
+
+const latestFirst = (left: ContinueCandidate, right: ContinueCandidate): number => right.at - left.at || (left.session.id < right.session.id ? 1 : -1);
+
+export const continuedSessionWithTerminal = async (client: StoredSessions, cwd: string, live: ReadonlySet<string>): Promise<SessionView> => {
+  const sessions = await client.listSessions(cwd);
+  const worked = runsNewestFirst(sessions, 'latest').map(({ session, at }) => ({ session, at }));
+  const runlessLive = sessions.filter((session) => !hasRun(session) && live.has(session.id)).map((session) => ({ session, at: session.createdAt }));
+  const [latest] = [...worked, ...runlessLive].sort(latestFirst);
+  if (latest === undefined) throw new SessionRefused(messageOf('noSessionToContinue', 'cli', { folder: cwd }));
+  return latest.session;
+};
+
 export const reopenedSession = (client: StoredSessions, cwd: string, platform: NodeJS.Platform, reopen: HeadlessReopen, folderExists: FolderExists): Promise<SessionView> =>
   reopen.kind === 'id' ? resolveSession(client, cwd, reopen.id, platform, folderExists) : continuedSession(client, cwd);

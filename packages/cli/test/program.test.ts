@@ -19,7 +19,7 @@ const harness = () => {
     received[name] = io.argv;
     return 7;
   };
-  const entries: DaemonEntries = { supervise: entryFor('supervise'), gateway: entryFor('gateway'), runtime: entryFor('runtime') };
+  const entries: DaemonEntries = { supervise: entryFor('supervise'), gateway: entryFor('gateway'), runtime: entryFor('runtime'), terminalHost: entryFor('terminalHost') };
   const ports = { handover: fakeHandoverHost(), version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: undefined, stdin: { isTerminal: true, bytes: async function* () {} } } as unknown as CliPorts;
   const program = buildProgram({
     ports,
@@ -51,10 +51,20 @@ describe('internal daemon commands', () => {
     expect(completed).toEqual([7]);
   });
 
+  it('__terminal-host receives its relay flag untouched', async () => {
+    const { program, received, completed } = harness();
+
+    await run(program, '__terminal-host', '--relay=/x/momonga-pty-relay');
+
+    expect(received['terminalHost']).toEqual(['--relay=/x/momonga-pty-relay']);
+    expect(completed).toEqual([7]);
+  });
+
   it('keeps them out of the help', async () => {
     const { program, out } = harness();
     await run(program, '--help').catch(() => undefined);
     expect(out.join('')).not.toContain('__gateway');
+    expect(out.join('')).not.toContain('__terminal-host');
     expect(out.join('')).toContain('attach');
     expect(out.join('')).toContain('gateway');
   });

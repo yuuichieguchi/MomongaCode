@@ -65,6 +65,13 @@ describe('the sessions of the sidebar keep the newest-first order whichever one 
     expect(idsOf(sidebarRowsOf(factsOf({ currentSessionId: 's-empty', currentCreatedAt: 4000 })))).toEqual(['s-new', 's-mid', 's-old']);
   });
 
+  it('shows one selected row, no duplicate, for an open session with no run that the list holds for its live terminal', () => {
+    const live: SessionSummary = { id: 's-live', createdAt: 2500, runs: 0, firstPrompt: '' };
+    const rows = sessionRowsOf(sidebarRowsOf(factsOf({ sessions: [NEWEST, live, MIDDLE, OLDEST], currentSessionId: 's-live', currentCreatedAt: 2500, currentLive: true })));
+    expect(rows.map((row) => (row.target?.kind === 'session' ? row.target.id : ''))).toEqual(['s-new', 's-live', 's-mid', 's-old']);
+    expect(rows.map((row) => row.selected === true)).toEqual([false, true, false, false]);
+  });
+
   it('shows only the sessions that fit, newest first, so an open session past the fit has no row', () => {
     const many = Array.from({ length: 40 }, (_, index) => summary(`s-${index}`, 10_000 - index, `task ${index}`));
     const open = many[35];

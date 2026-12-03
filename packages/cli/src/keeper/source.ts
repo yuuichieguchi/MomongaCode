@@ -2,16 +2,21 @@ import path from 'node:path';
 import {
   LINUX_SOCKET_GUARD_MANIFEST_ASSET,
   LinuxSocketGuardDistributionError,
+  PTY_RELAY_MANIFEST_ASSET,
+  PtyRelayDistributionError,
   WINDOWS_KEEPER_COMPILER_MISSING_EXIT,
   WINDOWS_KEEPER_MANIFEST_ASSET,
   WindowsKeeperDistributionError,
   checkedLinuxSocketGuard,
+  checkedPtyRelay,
   checkedWindowsKeeper,
   claimPathOf,
   ensureBundledLinuxSocketGuard,
+  ensureBundledPtyRelay,
   ensureBundledWindowsKeeper,
   lockFormOf,
   parseLinuxSocketGuardManifest,
+  parsePtyRelayManifest,
   parseWindowsKeeperManifest,
   sha256Hex,
   sweepLeftovers,
@@ -93,6 +98,20 @@ const LINUX_SOCKET_GUARD_FROM_SOURCE: SourceBuiltHelper = {
   failure: (message) => new LinuxSocketGuardDistributionError(message),
 };
 
+const PTY_RELAY_FROM_SOURCE: SourceBuiltHelper = {
+  what: 'terminal relay',
+  executable: 'terminal relay executable',
+  source: 'native/pty-relay/relay.c',
+  folder: 'pty-relay',
+  manifestAsset: PTY_RELAY_MANIFEST_ASSET,
+  compiler: 'cc',
+  neededBy: 'a from-source run',
+  parse: parsePtyRelayManifest,
+  ensure: ensureBundledPtyRelay,
+  checked: checkedPtyRelay,
+  failure: (message) => new PtyRelayDistributionError(message),
+};
+
 const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string): Promise<() => string> => {
   const { files, executablesRoot, random, lock } = ports;
   const manifest = helper.parse(new TextDecoder().decode(files.read(path.join(built, helper.manifestAsset))));
@@ -129,15 +148,13 @@ const builtHelper = async (helper: SourceBuiltHelper, ports: SourceKeeperPorts):
   }
 };
 
-const prebuiltHelper = async (ports: PrebuiltPorts): Promise<() => string> => {
-  const built = path.join(ports.builtDirectory, LINUX_SOCKET_GUARD_FROM_SOURCE.folder);
-  const manifest = path.join(built, LINUX_SOCKET_GUARD_FROM_SOURCE.manifestAsset);
+const prebuiltHelper = async (helper: SourceBuiltHelper, ports: PrebuiltPorts): Promise<() => string> => {
+  const built = path.join(ports.builtDirectory, helper.folder);
+  const manifest = path.join(built, helper.manifestAsset);
   if (!ports.files.exists(manifest)) {
-    throw new LinuxSocketGuardDistributionError(
-      `the socket guard executable is not built: ${manifest} is missing; the packaging step builds it with node ${ports.builder}`,
-    );
+    throw helper.failure(`the ${helper.executable} is not built: ${manifest} is missing; the packaging step builds it with node ${ports.builder}`);
   }
-  return checkedFrom(LINUX_SOCKET_GUARD_FROM_SOURCE, ports, built);
+  return checkedFrom(helper, ports, built);
 };
 
 const memoized = (prepare: () => Promise<() => string>): (() => Promise<() => string>) => {
@@ -151,4 +168,6 @@ const memoized = (prepare: () => Promise<() => string>): (() => Promise<() => st
 export const sourceBuiltWindowsKeeper = (ports: SourceKeeperPorts): (() => Promise<() => string>) =>
   memoized(() => builtHelper(WINDOWS_KEEPER_FROM_SOURCE, ports));
 
-export const prebuiltLinuxSocketGuard = (ports: PrebuiltPorts): (() => Promise<() => string>) => memoized(() => prebuiltHelper(ports));
+export const prebuiltLinuxSocketGuard = (ports: PrebuiltPorts): (() => Promise<() => string>) => memoized(() => prebuiltHelper(LINUX_SOCKET_GUARD_FROM_SOURCE, ports));
+
+export const prebuiltPtyRelay = (ports: PrebuiltPorts): (() => Promise<() => string>) => memoized(() => prebuiltHelper(PTY_RELAY_FROM_SOURCE, ports));

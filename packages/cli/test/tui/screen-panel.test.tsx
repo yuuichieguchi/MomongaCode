@@ -34,6 +34,7 @@ const screenOf = (allocation: RowAllocation, panel: ReactNode | undefined, trans
     rows={ROWS}
     panelFollows={undefined}
     allocation={allocation}
+    paneRows={0}
     panel={panel}
     host="conversation"
     regions={{ header: null, transcript: transcriptOf(transcriptRows), waiting: null, invitation: null, chips: null, card: <Text>the input</Text>, keptDraft: null, footer: <Text>the footer</Text>, subagents: null }}

@@ -48,7 +48,7 @@ const IO = { name: 'io' } as unknown as EntryIo;
 
 const run = async (...argv: string[]): Promise<void> => {
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/work/project', env: {}, platform: process.platform, terminal: { isTerminal: true }, stdin: { isTerminal: true, bytes: async function* () {} }, stdout: { write: () => true }, stderr: { write: () => true } } as unknown as CliPorts;
   const program = buildProgram(
     {

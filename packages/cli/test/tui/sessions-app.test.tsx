@@ -219,6 +219,10 @@ describe('/resume (9.1, 4.3)', () => {
     expect(conversationRow({ id: 'x', createdAt: NOW - 30_000, runs: 1, firstPrompt: 'two\nlines' }, NOW, 80)).toBe('two lines · just now · 1 run');
     expect(conversationRow({ id: 'x', createdAt: NOW - 5 * 60_000, runs: 1, firstPrompt: 'short' }, NOW, 80)).toBe('short · 5m ago · 1 run');
   });
+
+  it('leaves out an empty first prompt with its separator (terminal-pane D19a)', () => {
+    expect(conversationRow({ id: 'x', createdAt: NOW - 3 * 60_000, runs: 0, firstPrompt: '' }, NOW, 80)).toBe('3m ago · 0 runs');
+  });
 });
 
 describe('the session named at exit (9.3)', () => {

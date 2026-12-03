@@ -130,7 +130,7 @@ const heldFailure = (health: SupervisorHealth): string | undefined => {
   return held === undefined ? undefined : `${held.role} is held by its configuration: ${held.heldReason ?? 'no reason reported'}`;
 };
 
-const STOP_WAIT_DESCRIPTION = 'the daemon to stop';
+export const STOP_WAIT_DESCRIPTION = 'the daemon to stop';
 
 const exitDescription = (exit: DetachedExit): string => (exit.code === null ? `signal ${exit.signal}` : `exit code ${exit.code}`);
 
@@ -180,13 +180,15 @@ export const generationLabel = (health: SupervisorHealth): string => `v${health.
 
 export const runtimeCountsNotKnown = (health: SupervisorHealth): boolean => health.countsNotKnown?.includes('runtime') === true;
 
-export class DaemonStopTimeout extends PollTimeout {
-  readonly remaining: readonly SupervisorHealth[];
+export type StopRemaining = { version: string; pid: number | undefined };
 
-  constructor(remaining: readonly SupervisorHealth[], boundMs: number) {
+export class DaemonStopTimeout extends PollTimeout {
+  readonly remaining: readonly StopRemaining[];
+
+  constructor(remaining: readonly StopRemaining[], boundMs: number) {
     super(STOP_WAIT_DESCRIPTION, boundMs);
     this.name = 'DaemonStopTimeout';
-    this.message = remaining.map((health) => `the daemon (v${health.version}, pid ${health.pid}) did not stop within ${boundMs} ms`).join('; ');
+    this.message = remaining.map((left) => `the daemon (v${left.version}, pid ${left.pid ?? 'unknown'}) did not stop within ${boundMs} ms`).join('; ');
     this.remaining = remaining;
   }
 }

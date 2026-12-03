@@ -78,6 +78,7 @@ export const contextOf = (overrides: Partial<SlashContext> = {}, backendOptions:
     clipboard: { selected: () => undefined, lastAnswer: () => undefined },
     refusedWhileRunning: () => false,
     status: () => [],
+    pane: { open: () => undefined, close: () => undefined },
     ...overrides,
   };
   return { context, recorded, backend };

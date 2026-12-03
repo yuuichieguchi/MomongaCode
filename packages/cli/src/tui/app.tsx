@@ -83,7 +83,15 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { LAYOUT_CHIPS_ROWS, allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { useTerminalPane } from './screen/use-terminal-pane.ts';
+import type { TerminalPaneView } from './screen/use-terminal-pane.ts';
+import { useTerminalPointer } from './screen/use-terminal-pointer.ts';
+import type { Emulator } from '@momonga/terminal';
+import { scrolledBy } from './screen/pane-scroll.ts';
+import { SEND_PREFIX, encodeKey, encodePaste } from './terminal/pane-keys.ts';
+import { approvalWaitingIndicator } from './terminal-pane-texts.ts';
+import { PaneCursor, TerminalPaneRegion } from './screen/terminal-pane.tsx';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
@@ -141,7 +149,7 @@ import type { HistoryFeed } from './screen/history-feed.ts';
 import { FOLLOWING } from './screen/viewport.ts';
 import type { Position } from './screen/viewport.ts';
 
-export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen };
+export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen; terminalLive?: true };
 
 export type AppProps = {
   backend: TuiBackend;
@@ -219,6 +227,8 @@ const USAGE_LIMIT_SCREEN = 'usage-limit';
 const PLAN_BLOCK_SCREEN = 'plan-block';
 const TOOL_VIEW_SCREEN = 'tool-view';
 const SETTINGS_SCREEN = 'settings';
+const TERMINAL_SCREEN = 'terminal';
+const TERMINAL_CONTEXTS = ['terminal'] as const;
 const SWAPPING_SCREEN = 'swapping';
 const EMPTY_SCREEN = '\u001b[H\u001b[J';
 
@@ -263,7 +273,7 @@ const errorOf = (error: unknown): Error => (error instanceof Error ? error : new
 
 type Replay = { queue: ReplayQueue; before: number; notes: NoteReplay | undefined };
 
-type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void> };
+type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void>; terminalPane: Pick<TerminalPaneView, 'attached' | 'focused'> };
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 
@@ -527,7 +537,7 @@ export function App(props: AppProps) {
   const busyRef = useRef(false);
   const promptNotes = useRef<readonly string[]>([]);
   const sentMessages = useRef(new Map<string, { message: HeldMessage; attachments: readonly Attachment[] }>());
-  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush });
+  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: { attached: () => false, focused: () => false } });
   const [handover] = useState(() => {
     let suspended = false;
     let undrawn: LocalNote[] = [];
@@ -568,6 +578,7 @@ export function App(props: AppProps) {
         input: { text: current.text, cursor: current.cursor, historyIndex: current.historyIndex ?? null, draft: current.draft, draftPastes: current.draftPastes.map((paste) => ({ ...paste })), pastes: current.pastes.map((paste) => ({ ...paste })), pasteCount: current.pasteCount, shell: current.shell, draftShell: current.draftShell },
         attachments: heldAttachments(attachmentsRef.current, current.pastes).map((attachment) => ({ file: attachment.file, sha256: attachmentDigest(attachment.image) })),
         notes: origins.notes(),
+        ...(facts.current.terminalPane.attached() ? { terminal: { focused: facts.current.terminalPane.focused() } } : {}),
       };
     };
     const quiet = (own: OwnGeneration): boolean => {
@@ -668,7 +679,9 @@ export function App(props: AppProps) {
     exitDecided.current ??= (async () => {
       const decided = detach === undefined ? outcome : await backend.detachClient(detach).then(() => outcome, (error: unknown): TuiOutcome => ({ error: errorOf(error) }));
       const opened = openedSession.current;
-      onExit(decided.relaunchResuming === undefined && opened?.hasRun === true ? { ...decided, reopen: opened.id } : decided);
+      const terminalLive = pane.live();
+      pane.sessionLeft();
+      onExit(decided.relaunchResuming === undefined && opened !== undefined && (opened.hasRun || terminalLive) ? { ...decided, reopen: opened.id, ...(terminalLive ? { terminalLive: true } : {}) } : decided);
       exit();
     })();
     return exitDecided.current;
@@ -991,8 +1004,10 @@ export function App(props: AppProps) {
     );
   };
 
-  const showSession = async (session: SessionView): Promise<void> => {
+  const showSession = async (session: SessionView, paneFocused: boolean): Promise<void> => {
+    pane.sessionLeft();
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
+    pane.sessionShown(session.id, paneFocused);
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
@@ -1028,8 +1043,8 @@ export function App(props: AppProps) {
     beginModelRead(announce);
   };
 
-  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<boolean> => {
-    await showSession(session);
+  const enterFirstSession = async (session: SessionView, paneFocused: boolean, afterReplay?: Promise<void>): Promise<boolean> => {
+    await showSession(session, paneFocused);
     const announce = !startsFromRecord.current;
     startsFromRecord.current = false;
     const history = await backend.loadHistory();
@@ -1084,7 +1099,7 @@ export function App(props: AppProps) {
   };
 
   const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<void> => {
-    const announce = await enterFirstSession(await backend.openSession(chosen, undefined, effort));
+    const announce = await enterFirstSession(await backend.openSession(chosen, undefined, effort), false);
     await attachClient('startup');
     drawStartWarnings(announce);
   };
@@ -1171,7 +1186,7 @@ export function App(props: AppProps) {
   };
 
   const dropUpVisibleCap = (): number => {
-    const cap = Math.max(menuRowsCap(terminal.state().size.rows), 7);
+    const cap = Math.max(menuRowsCap(terminal.state().size.rows - pane.region), 7);
     return Math.max(1, cap >= 3 ? cap - 2 : cap);
   };
 
@@ -1333,7 +1348,7 @@ export function App(props: AppProps) {
     terminal: columnTerminal,
     keepTyped: (text) => replaceEditor(typedIntoDraft(editorRef.current, text)),
     columns: hostColumnsNow,
-    panelRows: panelRowsCap(rows),
+    panelRows: () => panelRowsCap(layoutRows),
     keys,
     screenReader: a11y.screenReader,
     interruptRun: () => cancelAndArmExit('prompt.interrupt'),
@@ -1682,7 +1697,7 @@ export function App(props: AppProps) {
     const session = await backend.openSession(sessionModelRef.current, mode);
     const shown = async (): Promise<void> => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
     };
     await Promise.all([attachClient('clear'), shown()]);
     readBranchWhenTrusted();
@@ -1700,7 +1715,7 @@ export function App(props: AppProps) {
     if (read.kind === 'cancelled') return;
     await readConversation(read.value, async (session) => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
       await attachClient('resume');
     });
     readBranchWhenTrusted();
@@ -1734,7 +1749,7 @@ export function App(props: AppProps) {
   const adoptSession = async ({ record, attached }: TuiAdoption): Promise<void> => {
     const replayed = Promise.withResolvers<void>();
     const enter = async (session: SessionView): Promise<void> => {
-      const announce = await enterFirstSession(session, replayed.promise);
+      const announce = await enterFirstSession(session, record.terminal?.focused === true, replayed.promise);
       restoreInput(record.input);
       if (record.clientId === undefined) await attachClient('resume');
       else await adoptClient(record.clientId);
@@ -1767,7 +1782,7 @@ export function App(props: AppProps) {
     }
     const screen: SessionScreen = props.screen ?? 'new';
     await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id, screen) : await backend.continueSession(screen), async (session) => {
-      const announce = await enterFirstSession(session);
+      const announce = await enterFirstSession(session, false);
       await attachClient('resume');
       drawStartWarnings(announce);
     });
@@ -1939,13 +1954,34 @@ export function App(props: AppProps) {
 
   const runCompaction = (instructions: string | undefined): Promise<void> => runStarted(() => ({ start: () => backend.compact(instructions), resubmit: undefined }), true);
 
+  const pane = useTerminalPane({
+    backend,
+    sessionId: () => openedSession.current?.id,
+    fullscreen: terminalState.screen === 'fullscreen',
+    screenReader: a11y.screenReader,
+    tooSmall: terminalState.tooSmall,
+    rows,
+    columns: hostWidth('conversation', terminalState, sidebarOn && !a11y.screenReader),
+    note: (text) => note(text),
+    unprotectedWarning: (reason) => showUnprotected(reason),
+    reportError: (error) => reportError(error),
+    focusInput: () => {
+      focusSidebar(undefined);
+      chooseRow(undefined);
+    },
+    indicator: waitingNotice() !== undefined || transcript.subagents.some((subagent) => subagent.awaitingApproval) ? approvalWaitingIndicator(keys) : undefined,
+  });
+  const paneRows = pane.region;
+  const paneHasKeys = useEffectEvent((): boolean => pane.focused());
+  useEffect(() => terminal.setKeysToChild(() => paneHasKeys()), [terminal]);
+  const layoutRows = rows - paneRows;
   const inspector = useInspector({
     backend,
     keys,
     timers,
     now,
     columns: hostWidth('replacing', terminalState),
-    rows,
+    rows: layoutRows,
     fullscreen: terminalState.screen === 'fullscreen',
     overlays: overlayPorts,
     compact: runCompaction,
@@ -2046,6 +2082,7 @@ export function App(props: AppProps) {
         if (phaseRef.current !== 'starting') inspector.open(tab);
       },
       openSettings: (live) => settings.open(context, live),
+      pane: { open: () => pane.open('command'), close: () => pane.close() },
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));
@@ -2289,13 +2326,13 @@ export function App(props: AppProps) {
 
   const imageInput = capabilities?.imageInput === true;
 
-  const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: rows });
+  const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: layoutRows });
   const shellDraft = editor.shell;
   const atMenu = useAtMenu({
     editor,
     active: phase.kind === 'ready' && !shellDraft,
     attachOn,
-    rowsCap: menuRowsCap(rows),
+    rowsCap: menuRowsCap(layoutRows),
     keys,
     candidates: (signal) => backend.userInput.fileCandidates(signal),
     pause: () => new Promise<void>((resolve) => void timers.setTimeout(resolve, 0)),
@@ -2621,6 +2658,11 @@ export function App(props: AppProps) {
       toggleSidebar();
       return;
     }
+    if (action === 'terminal.toggle') {
+      if (sessionModel === undefined) note(NEEDS_SESSION_NOTE);
+      else pane.open('chord');
+      return;
+    }
     if (action === 'sidebar.focus') {
       if (sidebarShownRef.current) {
         const first = sidebarTargetsOf(sidebarFactsNow())[0];
@@ -2689,6 +2731,7 @@ export function App(props: AppProps) {
   };
 
   const baseRouteFacts = (): Omit<KeyRouteFacts, 'suggestionShown'> => ({
+    terminalFocused: pane.focused(),
     trust: phase.kind === 'trust',
     toolView: toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching),
     overlay: prompts.overlayKind(),
@@ -2781,10 +2824,40 @@ export function App(props: AppProps) {
     onEditorAction(action, typed);
   };
 
+  const focusedEmulator = (): Emulator => {
+    const emulator = pane.emulator();
+    if (emulator === undefined) throw new Error('a focused terminal pane has an emulator');
+    return emulator;
+  };
+
+  const onTerminalKey = (event: KeyEvent, pressed: KeyTable): void => {
+    const action = pressed.actionOf(TERMINAL_CONTEXTS, event);
+    if (action === 'terminal.toggle') {
+      pane.unfocus();
+      return;
+    }
+    if (action === 'terminal.copy') {
+      panePointer.copySelection();
+      return;
+    }
+    const emulator = focusedEmulator();
+    const encoded = encodeKey(action === 'terminal.sendPrefix' ? SEND_PREFIX : event, emulator.modes());
+    if (encoded.kind === 'send') {
+      pane.send(encoded.bytes);
+      pane.userInput();
+    } else if (encoded.kind === 'scroll') {
+      const page = emulator.size().rows - 1;
+      pane.scrollTo(scrolledBy(pane.view(), emulator, encoded.direction === 'up' ? -page : page));
+    }
+  };
+
   const routeKey = (route: KeyRoute, event: KeyEvent, pressed: KeyTable): void => {
     const action = pressed.actionOf(EDITOR_CONTEXTS, event);
     const typed = pressed.typedOf(event);
     switch (route) {
+      case 'terminal':
+        onTerminalKey(event, pressed);
+        return;
       case 'trust':
         if (phase.kind === 'trust') prompts.trustKey(phase.path, event, pressed);
         return;
@@ -2826,6 +2899,7 @@ export function App(props: AppProps) {
   };
 
   const screenNow = (): string => {
+    if (pane.focused()) return TERMINAL_SCREEN;
     if (toolView.shown) return TOOL_VIEW_SCREEN;
     if (settings.shown() && prompts.overlayKind() === undefined) return SETTINGS_SCREEN;
     const base = prompts.screenId(phase.kind === 'trust');
@@ -2890,6 +2964,7 @@ export function App(props: AppProps) {
 
   const deliverEsc = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
+      if (screenNow() === TERMINAL_SCREEN && screenNow() !== judgedScreen()) return;
       if (screenNow() !== judgedScreen() && (isLaunchScreen() || prompts.isProductPanel(phase.kind === 'trust'))) {
         prompts.undrawnKey(event, pressed);
         return;
@@ -2901,6 +2976,7 @@ export function App(props: AppProps) {
   const onImmediateKey = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
       if (screenNow() !== judgedScreen()) {
+        if (screenNow() === TERMINAL_SCREEN) return;
         if (isPlainKey(event, 'escape') && !isLaunchScreen() && !prompts.isProductPanel(phase.kind === 'trust')) {
           actOnKey(event, pressed);
           markAnswer(event, pressed, arrival);
@@ -3007,6 +3083,12 @@ export function App(props: AppProps) {
 
   const deliverPaste = (text: string): void => {
     const activeScreen = screenNow();
+    if (activeScreen === TERMINAL_SCREEN) {
+      if (activeScreen !== drawnScreen.current) return;
+      pane.send(encodePaste(text, focusedEmulator().modes()));
+      pane.userInput();
+      return;
+    }
     if (activeScreen !== drawnScreen.current && !returningToPrompt()) {
       prompts.undrawnPaste(text);
       return;
@@ -3114,6 +3196,11 @@ export function App(props: AppProps) {
     typedRef.current = true;
     replaceEditor(applyEarlyInput(editorRef.current, extra));
   });
+  const onPaneKeys = useEffectEvent((event: TerminalEvent): boolean => {
+    if (!pane.focused() || (event.type !== 'key' && event.type !== 'paste')) return false;
+    return onTyped(event);
+  });
+  useEffect(() => terminal.input.claim('terminal-keys', (event) => onPaneKeys(event)), [terminal]);
   useEffect(() => {
     const stopTyping = terminal.input.claim('typing', (event) => onTyped(event));
     stopEarly();
@@ -3211,16 +3298,16 @@ export function App(props: AppProps) {
     suggestionHint: ghost === undefined ? 0 : 1,
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
     panel: shownPanel?.rows,
-    chips: chipsShown ? 2 : 0,
+    chips: chipsShown ? LAYOUT_CHIPS_ROWS : 0,
     spacer: 1,
   };
-  const allocation = allocate(rows, rowRequests);
-  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(rows - 1), border: false };
+  const allocation = allocate(layoutRows, rowRequests);
+  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(layoutRows - 1), border: false };
   const slotToolView = fullscreen || panel !== undefined ? undefined : toolViewWindow(toolViewOpening, viewedLive, slotFrame, switching);
-  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(rows - 1) : slotToolView?.rows;
-  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(rows, rowRequests, slotRows);
-  const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(rows));
-  const settingsAllocation: RowAllocation = { header: 0, viewport: rows - settingsPanelRows, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: settingsPanelRows, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
+  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(layoutRows - 1) : slotToolView?.rows;
+  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(layoutRows, rowRequests, slotRows);
+  const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(layoutRows));
+  const settingsAllocation: RowAllocation = { header: 0, viewport: layoutRows - settingsPanelRows, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: settingsPanelRows, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
   const listFacts = { ...listBase, rows: regionAllocation.subagents };
   const listTargets = agentListDrawn(transcript.subagents, shownAgent?.runId) ? viewTargetsOf(transcript.subagents) : [];
   const listRowsKey = listTargets.map((target) => (target.kind === 'main' ? 'main' : target.runId)).join(' ');
@@ -3230,7 +3317,7 @@ export function App(props: AppProps) {
   const agentFeed = useMemo(() => createHistoryFeed(), [shownAgent, historyGeneration]);
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   shownFeedRef.current = shownFeed;
-  const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
+  const transcriptAllocation = panel === undefined ? allocation : allocate(layoutRows, { ...rowRequests, panel: 0 });
   const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
   const listFollows = followedStart !== undefined;
   const figureFits = followedStart === undefined ? true : bannerRows({ ...followedStart, figure: true }, transcriptWidth).length <= allocation.viewport;
@@ -3251,6 +3338,7 @@ export function App(props: AppProps) {
     fullscreen: fullscreen && !switching,
     width: transcriptWidth,
     allocation,
+    paneRows,
     viewport: transcriptAllocation.viewport,
     copyOnSelect,
     now,
@@ -3272,6 +3360,21 @@ export function App(props: AppProps) {
     reprintGeneration: historyGeneration,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
+  const paneTop = settingsShown ? settingsAllocation.viewport : allocation.header + (panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport));
+  const panePointer = useTerminalPointer({
+    terminal: columnTerminal,
+    pane,
+    paneTop,
+    columns: hostWidth('conversation', terminalState, sidebarOn && !a11y.screenReader),
+    fullscreen,
+    copyOnSelect,
+    dropUpOpen: () => dropUpRef.current !== undefined,
+    now,
+    copy: (text) => backend.copyToClipboard(text),
+    openLink: (url) => backend.openUrl(url, untilNextKey(terminal.input), (message) => reportError(new Error(message))),
+    showToast: (text) => view.showToast(text),
+    reportError,
+  });
   shownSourceRef.current = view.source;
   const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
   const reprintBlank = reprintWanted && !settingsShown;
@@ -3314,6 +3417,7 @@ export function App(props: AppProps) {
     yielded: panel !== undefined || switching,
     window: fullscreen && !switching ? view.window : undefined,
     allocation,
+    paneRows,
     readStoredResult: (stored, offset) => backend.toolResult(stored.runId, stored.callId, offset),
     reportError,
   });
@@ -3386,13 +3490,14 @@ export function App(props: AppProps) {
           ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to)
           : infoAnchorLayout.model?.to;
   const dropUpAlign = dropUpShown?.kind === 'mode' ? 'left' : 'right';
-  const dropUpAnchorRow = infoRowOf(regionAllocation);
-  const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(rows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
+  const dropUpAnchorRow = infoRowOf(regionAllocation, paneRows);
+  const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(layoutRows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
   const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows, dropUpAlign);
   usePromptPointer({
     terminal: columnTerminal,
     active: fullscreen && !switching,
     allocation: pointerAllocation,
+    paneRows,
     panelOpen: panel !== undefined,
     menuOpen: inputShown && completionOpen && !settingsShown,
     panelPress: (row, col) => {
@@ -3412,12 +3517,12 @@ export function App(props: AppProps) {
   });
   const infoAt = (event: MouseEvent): InfoControl | undefined => {
     if (!segmentsShown || cardForm === 'bare') return undefined;
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     return hit?.region === 'info' ? infoControlAt(footerFacts, columns, filled, event.col) : undefined;
   };
   const homeCardHitAt = (event: MouseEvent): number | undefined => {
     if (!homeShown) return undefined;
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     return hit?.region === 'viewport' ? homeCardAt(columns, allocation.viewport, homeFolderRef.current, homeNoticesCountRef.current, hit.row + 1, event.col) : undefined;
   };
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
@@ -3466,7 +3571,7 @@ export function App(props: AppProps) {
     if (event.kind !== 'press') return false;
     homePress.current = undefined;
     infoPress.current = undefined;
-    const hit = inputShown ? regionAt(allocation, event.row) : undefined;
+    const hit = inputShown ? regionAt(allocation, event.row, paneRows) : undefined;
     if (dropUpRef.current !== undefined) {
       const activeDropUp = dropUpRef.current;
       if (dropUpRenderedPlacement !== undefined) {
@@ -3557,14 +3662,14 @@ export function App(props: AppProps) {
   useEffect(() => terminal.input.claim('sidebar-pointer', (event) => onSidebarPointer(event)), [terminal]);
   const onSettingsPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (event.type !== 'mouse' || !settings.shown()) return false;
-    if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row)?.region === 'input') return false;
+    if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row, paneRows)?.region === 'input') return false;
     if (settingsPointerTakes()) settings.pointer(event);
     return true;
   });
   useEffect(() => columnTerminal.input.claim('settings', (event) => onSettingsPointer(event)), [columnTerminal]);
   const listTargetAt = (screenRow: number): ViewTarget | undefined => {
     if (sidebarShown) return undefined;
-    const hit = regionAt(allocation, screenRow);
+    const hit = regionAt(allocation, screenRow, paneRows);
     return hit?.region === 'subagents' ? listLines[hit.row]?.target : undefined;
   };
   const onListPointer = useEffectEvent((event: TerminalEvent): boolean => {
@@ -3594,16 +3699,16 @@ export function App(props: AppProps) {
       const homeCard = homeCardHitAt(event);
       if (homeCard !== undefined) return { place: 'home', row: homeCard, range: undefined };
     }
-    const listed = regionAt(allocation, event.row);
+    const listed = regionAt(allocation, event.row, paneRows);
     if (listed !== undefined && listTargetAt(event.row) !== undefined) return { place: 'agents', row: listed.row, range: undefined };
     const shown = view.hoverAt(event);
     if (shown !== undefined) return { place: 'viewport', row: shown.row, range: shown.range };
-    const expand = regionAt(allocation, event.row);
+    const expand = regionAt(allocation, event.row, paneRows);
     return expand?.region === 'viewport' && toolView.expandsAt(event.row) ? { place: 'viewport', row: expand.row, range: undefined } : undefined;
   };
   const hoverAt = (event: MouseEvent): Pointed | undefined => {
     if (!fullscreen || switching || toolView.shown) return undefined;
-    const pointed = regionAt(pointerAllocation, event.row);
+    const pointed = regionAt(pointerAllocation, event.row, paneRows);
     if (settingsShown) {
       if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row, event.col) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
       if (prompts.overlayKind() === undefined) settings.hover(event.row);
@@ -3769,11 +3874,12 @@ export function App(props: AppProps) {
   };
   const inspectorCloseHint = keys.keyHint('inspector.close');
   const inspectorInputHint = inspector.shown ? (inspectorCloseHint === '' ? 'inspector open' : `${inspectorCloseHint} to return`) : undefined;
-  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush };
+  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: pane };
   feedRef.current = feed;
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = swappingScreens ? SWAPPING_SCREEN : screenNow();
+  const paneCursor = pane.cursorAt(paneTop, place.offset);
   renderedReprint.current = reprintBlank;
   return (
     <TailPoseContext value={tailPose}>
@@ -3786,9 +3892,10 @@ export function App(props: AppProps) {
         fullWidthHeader={chatHeaderShown}
         fullWidthFooter={fullscreen && !a11y.screenReader}
         allocation={regionAllocation}
+        paneRows={paneRows}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
-        settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
+        settings={settingsShown ? settings.view(layoutRows - settingsPanelRows, columns) : undefined}
         regions={{
           sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusedRow} hoveredRow={sidebarHoveredRow} /> : undefined,
           header:
@@ -3842,10 +3949,11 @@ export function App(props: AppProps) {
                     mark={cardMark}
                     columns={columns}
                     left={place.offset}
-                    top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, top: cardForm === 'bare' ? 0 : regionAllocation.top, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length })}
+                    top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, top: cardForm === 'bare' ? 0 : regionAllocation.top, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length }, paneRows)}
                     rows={regionAllocation.input}
                     inactiveHint={inspectorInputHint}
                     ghost={ghost}
+                    caret={!pane.focused()}
                   />
                 ),
                 spacer: <Text> </Text>,
@@ -3876,6 +3984,8 @@ export function App(props: AppProps) {
                 {suggestionHintText(keys)}
               </Text>
             ),
+          terminal: paneRows === 0 ? null : <TerminalPaneRegion border={pane.border} lines={pane.lines()} />,
+          terminalCursor: paneCursor === undefined ? null : <PaneCursor at={paneCursor} />,
           floating:
             dropUpShown !== undefined && dropUpRenderedPlacement !== undefined && dropUpRenderedPlacement.visibleRows > 0 ? (
               <DropUpView items={dropUpShown.items} index={dropUpShown.index} top={dropUpShown.top} placement={dropUpRenderedPlacement} screenOffset={place.offset} filled={filled} />

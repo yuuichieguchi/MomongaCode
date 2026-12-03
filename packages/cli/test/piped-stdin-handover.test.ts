@@ -54,7 +54,7 @@ describe('a headless run started from piped standard input that hands over', () 
       },
     } as unknown as HandoverHost;
     const entry = async (): Promise<number> => 0;
-    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+    const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
     const codes: number[] = [];
     const ports = { ...run.ports, home, cwd: home, env: {}, platform: process.platform, interrupt: new AbortController().signal, version: '1.2.4', stdin: AT_ITS_END, handover, process: { pid: 4242 } } as CliPorts;
     const program = buildProgram(

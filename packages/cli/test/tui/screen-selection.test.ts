@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
 import { DOUBLE_CLICK_MS } from '../../src/tui/screen/constants.ts';
 import { createRowCache as createRowCacheWith } from '../../src/tui/screen/row-cache.ts';
-import { createClickCounter, extractSelection, lineSelection, selectedColumns, wordSelection } from '../../src/tui/screen/selection.ts';
+import { createClickCounter, extractSelection, lineSelection, samePoint, selectedColumns, wordSelection } from '../../src/tui/screen/selection.ts';
 import type { Selection } from '../../src/tui/screen/selection.ts';
 import { createTranscriptStore } from '../../src/tui/screen/store.ts';
 import { sourceOf } from '../../src/tui/screen/viewport.ts';
@@ -93,7 +93,7 @@ describe('selection', () => {
 
   it('counts clicks on one cell that follow each other within the double-click gap', () => {
     let now = 0;
-    const count = createClickCounter(() => now);
+    const count = createClickCounter(() => now, samePoint);
     const point = { entryId: 1, rowIndex: 0, col: 3 };
     expect(count(point)).toBe(1);
     now += DOUBLE_CLICK_MS;

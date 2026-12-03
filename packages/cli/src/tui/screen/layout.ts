@@ -1,3 +1,4 @@
+import { MIN_ROWS } from '../terminal/constants.ts';
 import { INPUT_BOX_FRAME_ROWS, INPUT_CARD_INFO_ROWS, SUBAGENT_ROWS_MAX } from './constants.ts';
 
 export type RowRequests = { header: number; waiting: number; inputRows: number; invitation: number; menu: number; subagents: number; footerSecond: number; suggestionHint: number; lines: number; panel: number | undefined; chips: number; spacer: number };
@@ -53,6 +54,23 @@ export const allocate = (height: number, requests: RowRequests): RowAllocation =
   return { header, viewport: VIEWPORT_ROWS + left, waiting, invitation, chips, top: edge, menu, lines, input: reservedInput + inputExtra, spacer, info, bottom: edge, footer: FOOTER_ROWS + footerSecond, subagents, suggestionHint };
 };
 
+export const PANE_BORDER_ROWS = 1;
+
+export const PANE_MIN_CHILD_ROWS = 3;
+
+export const LAYOUT_CHIPS_ROWS = 2;
+const LAYOUT_SPACER_ROWS = 1;
+
+export const PANE_BASE_REQUESTS: RowRequests = { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: LAYOUT_CHIPS_ROWS, spacer: LAYOUT_SPACER_ROWS };
+
+export const paneBaseViewport = (rows: number): number => allocate(rows, PANE_BASE_REQUESTS).viewport;
+
+export const paneRowsOf = (rows: number): number => Math.floor(paneBaseViewport(rows) / 2);
+
+export const paneFits = (rows: number): boolean => paneRowsOf(rows) - PANE_BORDER_ROWS >= PANE_MIN_CHILD_ROWS && rows - paneRowsOf(rows) >= MIN_ROWS;
+
+export const layoutRowsOf = (rows: number, shown: boolean): number => (shown ? rows - paneRowsOf(rows) : rows);
+
 export const cutLive = (total: number, budget: number, markerRows: number): { first: number; earlier: number } => {
   if (total <= budget) return { first: 0, earlier: 0 };
   const listRows = budget - markerRows;
@@ -77,16 +95,19 @@ export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'hea
   chips: requests.chips,
 });
 
-export const inputTopOf = (rows: RowsAboveInput): number => rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
+export const inputTopOf = (rows: RowsAboveInput, paneRows: number): number => rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
 
-export const infoRowOf = (rows: RowAllocation): number =>
-  rows.header + rows.viewport + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
+export const infoRowOf = (rows: RowAllocation, paneRows: number): number =>
+  rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
 
-export const regionAt = (rows: RowAllocation, screenRow: number): { region: Region; row: number } | undefined => {
+export const regionAt = (rows: RowAllocation, screenRow: number, paneRows: number): { region: Region; row: number } | undefined => {
   let top = 1;
   for (const region of REGIONS) {
     if (screenRow >= top && screenRow < top + rows[region]) return { region, row: screenRow - top };
     top += rows[region];
+    if (region !== 'viewport') continue;
+    if (screenRow >= top && screenRow < top + paneRows) return undefined;
+    top += paneRows;
   }
   return undefined;
 };

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionView } from '../src/client/views.ts';
 import { messageOf, reopenSessionCommand } from '@momonga/protocol';
-import { SessionRefused, continuedSession, resolveSession } from '../src/run/resolve-session.ts';
+import { SessionRefused, continuedSession, continuedSessionWithTerminal, resolveSession } from '../src/run/resolve-session.ts';
 import { SESSION } from './fake-backend.ts';
+import { continuedWithTerminalAsTyped } from '../src/run/open-session.ts';
 
 const stored = (sessions: readonly SessionView[]) => ({ listSessions: async (cwd?: string) => sessions.filter((session) => cwd === undefined || session.cwd === cwd) });
 
@@ -120,5 +121,40 @@ describe('--continue (9.1)', () => {
 
   it('refuses when this folder has no session', async () => {
     await expect(continuedSession(stored([session('empty', { latestRunId: null, latestRunAt: null })]), HERE)).rejects.toThrow(new SessionRefused('No session to continue in the folder /work/project.'));
+  });
+});
+
+describe('a session with a live terminal and no run (terminal-pane H3, D19)', () => {
+  const runless = (id: string, createdAt: number, cwd = HERE): SessionView => session(id, { createdAt, cwd, latestRunId: null, latestRunAt: null });
+
+  it('H3 a run-less session is resolved by id', async () => {
+    expect((await resolveSession(stored([runless('0123456789abcdef', 1)]), HERE, '01234567', 'linux', FOLDERS_EXIST)).id).toBe('0123456789abcdef');
+  });
+
+  it('H4 a run-less session with a live terminal ranks by createdAt against the latest run of the others', async () => {
+    const sessions = stored([session('worked', { createdAt: 1, latestRunAt: 9 }), runless('live-later', 10), runless('dead-latest', 20), runless('live-elsewhere', 30, '/work/other')]);
+    const live = new Set(['live-later', 'live-elsewhere']);
+
+    expect((await continuedSessionWithTerminal(sessions, HERE, live)).id).toBe('live-later');
+    expect((await continuedSessionWithTerminal(stored([session('worked', { createdAt: 1, latestRunAt: 9 }), runless('live-earlier', 5)]), HERE, live.add('live-earlier'))).id).toBe('worked');
+  });
+
+  it('refuses when this folder has neither a run nor a live terminal', async () => {
+    await expect(continuedSessionWithTerminal(stored([runless('dead', 1)]), HERE, new Set(['other']))).rejects.toThrow(new SessionRefused('No session to continue in the folder /work/project.'));
+  });
+
+  it('-p --continue ignores terminals: continuedSession takes no live set and skips a run-less session', async () => {
+    expect((await continuedSession(stored([session('worked', { createdAt: 1, latestRunAt: 9 }), runless('live-later', 10)]), HERE)).id).toBe('worked');
+  });
+
+  it('the TUI continue applies the typed options to the run-less session it chose', async () => {
+    const updates: unknown[] = [];
+    const client = { ...stored([runless('live', 10)]), updateSession: async (id: string, update: { model?: string }) => {
+      updates.push({ id, update });
+      return { ...runless(id, 10), ...(update.model === undefined ? {} : { model: update.model }) };
+    } };
+
+    expect((await continuedWithTerminalAsTyped(client, HERE, new Set(['live']), { model: 'other-model' }, 'new')).model).toBe('other-model');
+    expect(updates).toEqual([{ id: 'live', update: { model: 'other-model', screen: 'new' } }]);
   });
 });

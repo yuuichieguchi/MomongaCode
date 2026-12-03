@@ -14,6 +14,7 @@ const startLayer = () => {
   const raw: boolean[] = [];
   const flow: string[] = [];
   const events: TerminalEvent[] = [];
+  const kills: string[] = [];
   const layer = createTerminalLayer({
     input: {
       setRawMode: (on) => raw.push(on),
@@ -23,7 +24,7 @@ const startLayer = () => {
       off: (event, listener) => terminalInput.off(event, listener),
     },
     output: { writeSync: (text) => written.push(text), size: () => ({ columns: 100, rows: 30 }), onResize: () => () => undefined },
-    process: { on: () => undefined, off: () => undefined, kill: () => undefined, deliverable: () => true },
+    process: { on: () => undefined, off: () => undefined, kill: (signal) => void kills.push(signal), deliverable: () => true },
     timers: manualClock().timers,
     screen: 'fullscreen',
     screenSetByUser: true,
@@ -39,8 +40,27 @@ const startLayer = () => {
   const feed = (text: string): boolean => terminalInput.emit('data', Buffer.from(text, 'utf8'));
   feed(`${ESC}[?1;2c`);
   events.length = 0;
-  return { layer, written, raw, flow, events, requests, feed };
+  return { layer, written, raw, flow, events, requests, feed, kills };
 };
+
+describe('Ctrl+Z and the terminal pane predicate, at the program level', () => {
+  it('while the predicate answers true Ctrl+Z reaches the program as a key and the terminal keeps every mode; when it answers false it stops the process', () => {
+    const t = startLayer();
+    let paneFocused = true;
+    t.layer.setKeysToChild(() => paneFocused);
+    t.written.length = 0;
+    t.feed('\u001a');
+    expect(t.events).toEqual([{ type: 'key', text: 'z', ctrl: true, alt: false, shift: false, super: false, hyper: false, meta: false }]);
+    expect(t.written).toEqual([]);
+    expect(t.raw).toEqual([true]);
+    expect(t.kills).toEqual([]);
+    paneFocused = false;
+    t.feed('\u001a');
+    expect(t.events).toHaveLength(1);
+    expect(t.raw).toEqual([true, false]);
+    expect(t.kills).toEqual(['SIGSTOP']);
+  });
+});
 
 describe('leaving the screen for a program that takes the terminal', () => {
   it('restores every mode, stops reading, and on return enters the same modes, reads again and asks for a redraw', async () => {

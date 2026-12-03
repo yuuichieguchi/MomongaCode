@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { CLI_BUNDLE, CLI_FAKES_BUNDLE, cliEnv, commandOf, fakePortsEnv } from './cli.ts';
 import { SIDEBAR_WIDTH } from '../../packages/cli/src/tui/screen/surface.ts';
+import { PANE_BORDER_ROWS } from '../../packages/cli/src/tui/screen/layout.ts';
 import { registerE2eCleanup } from './home.ts';
 import { requirePosixHost } from './posix-host.ts';
 import type { E2eHome } from './home.ts';
@@ -27,8 +28,10 @@ export const KEYS = {
   down: '\u001b[B',
   pageUp: '\u001b[5~',
   pageDown: '\u001b[6~',
+  shiftPageUp: '\u001b[5;2~',
   ctrlC: '\u0003',
   ctrlD: '\u0004',
+  ctrlX: '\u0018',
   ctrlJ: '\n',
   ctrlHome: '\u001b[1;5H',
   ctrlEnd: '\u001b[1;5F',
@@ -40,7 +43,7 @@ export type Choice = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 
 export type PtyExit = { code: number | null; signal: NodeJS.Signals | null };
 
-export const REGIONS = ['screen', 'transcript', 'input', 'footer'] as const;
+export const REGIONS = ['screen', 'transcript', 'terminal', 'input', 'footer'] as const;
 
 export type Region = (typeof REGIONS)[number];
 
@@ -62,11 +65,15 @@ export type PtySession = {
   paste(text: string, options: WaitOptions & { readonly until: Proof }): Promise<Frame>;
   key(key: KeyName | Choice, options: WaitOptions & { readonly until: 'exit' }): Promise<Exited>;
   key(key: KeyName | Choice, options: WaitOptions & { readonly until: Proof }): Promise<Frame>;
+  press(parts: readonly (KeyName | string)[], options: WaitOptions & { readonly until: 'exit' }): Promise<Exited>;
+  press(parts: readonly (KeyName | string)[], options: WaitOptions & { readonly until: Proof }): Promise<Frame>;
   waitFor(proof: Proof, options?: WaitOptions): Promise<Frame>;
   waitForGone(pattern: Pattern, options?: WaitOptions & { readonly in?: Region }): Promise<Frame>;
   waitForPrompt(pattern: Pattern, options?: WaitOptions): Promise<Frame>;
   exit(options?: WaitOptions): Promise<Exited>;
   reportFocus(direction: 'in' | 'out'): Promise<void>;
+  click(row: number, column: number): Promise<void>;
+  pane(): string[];
   written(): Promise<string>;
 };
 
@@ -76,6 +83,7 @@ const BOX_BOTTOM = '╰';
 const FILLED_TOP = '▗';
 const FILLED_BOTTOM = '▝';
 const FILLED_SIDE_PADDING = 2;
+const PANE_BORDER_ROW = /^(?:─{3}|─ .+? ─{3})/;
 const BOX_SIDE = /^│ ?|\s?│\s*$/g;
 const SETTLED_PROMPT_HINT = /to choose|to move|to confirm the value/;
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
@@ -83,6 +91,7 @@ const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
 const FOCUS_IN = '\u001b[I';
 const FOCUS_OUT = '\u001b[O';
+const SGR_MOUSE = '\u001b[<';
 
 const lastIndexWhere = (rows: readonly string[], before: number, test: (row: string) => boolean): number => {
   for (let index = before - 1; index >= 0; index -= 1) if (test(rows[index] ?? '')) return index;
@@ -99,6 +108,12 @@ const isCardBottom = (row: string): boolean => {
   return trimmed.startsWith(BOX_BOTTOM) || trimmed.startsWith(FILLED_BOTTOM);
 };
 
+const splitPane = (rows: readonly string[]): { transcript: string[]; terminal: string[] } => {
+  const borderAt = rows.findLastIndex((row) => PANE_BORDER_ROW.test(row));
+  if (borderAt === -1) return { transcript: [...rows], terminal: [] };
+  return { transcript: rows.slice(0, borderAt), terminal: trimTrailingBlank(rows.slice(borderAt)) };
+};
+
 const regionsOf = (rows: readonly string[]): Record<Exclude<Region, 'screen'>, string[]> => {
   const mainRows = hasSidebarIn(rows) ? rows.map((row) => row.slice(SIDEBAR_WIDTH)) : [...rows];
   const tokenFooterAt = mainRows.findLastIndex((row) => FOOTER_ROW.test(row));
@@ -113,17 +128,17 @@ const regionsOf = (rows: readonly string[]): Record<Exclude<Region, 'screen'>, s
   const isFilled = bottomTrimmed.startsWith(FILLED_BOTTOM);
   const topMark = isOutlined ? BOX_TOP : isFilled ? FILLED_TOP : undefined;
   const topAt = topMark === undefined ? -1 : lastIndexWhere(mainRows, bottomAt, (row) => row.trimStart().startsWith(topMark));
-  if (topAt === -1) return { transcript: mainRows.slice(0, above).map((row) => row.trimEnd()), input: [], footer };
+  if (topAt === -1) return { transcript: mainRows.slice(0, above).map((row) => row.trimEnd()), terminal: [], input: [], footer };
   const cardIndent = Math.max(0, mainRows[bottomAt]?.search(/\S/) ?? 0);
   const unindent = (row: string): string => row.slice(Math.min(cardIndent, row.search(/\S|$/))).trimEnd();
   const transcript = mainRows.slice(0, topAt).map(unindent);
   const input = isOutlined
     ? mainRows.slice(topAt + 1, bottomAt).map((row) => row.trimStart().replace(BOX_SIDE, '').trimEnd())
     : mainRows.slice(topAt + 1, bottomAt).map((row) => row.slice(cardIndent + FILLED_SIDE_PADDING).trimEnd());
-  return { transcript, input, footer };
+  return { ...splitPane(transcript), input, footer };
 };
 
-const frameOf = (rows: readonly string[], lines: readonly string[], caretRow: number): Frame => {
+export const frameOf = (rows: readonly string[], lines: readonly string[], caretRow: number): Frame => {
   const regions = regionsOf(rows);
   return { rows, lines, caretRow, region: (name) => (name === 'screen' ? [...lines] : [...regions[name]]) };
 };
@@ -247,6 +262,18 @@ export const attachPtySession = ({ input, output, closed, terminal }: PtyIo): Pt
     return awaitChecks(checks, boundMs);
   };
 
+  function press(parts: readonly (KeyName | string)[], options: WaitOptions & { readonly until: 'exit' }): Promise<Exited>;
+  function press(parts: readonly (KeyName | string)[], options: WaitOptions & { readonly until: Proof }): Promise<Frame>;
+  async function press(parts: readonly (KeyName | string)[], options: WaitOptions & { readonly until: Proof | 'exit' }): Promise<Frame | Exited> {
+    const bytes = parts.map((part) => (part in KEYS ? KEYS[part as KeyName] : part)).join('');
+    const boundMs = options.boundMs ?? E2E_RUN_COMPLETED_BOUND_MS;
+    if (options.until === 'exit') {
+      await send(bytes);
+      return exit({ boundMs });
+    }
+    return sendProven(bytes, options.until, boundMs);
+  }
+
   function key(name: KeyName | Choice, options: WaitOptions & { readonly until: 'exit' }): Promise<Exited>;
   function key(name: KeyName | Choice, options: WaitOptions & { readonly until: Proof }): Promise<Frame>;
   async function key(name: KeyName | Choice, options: WaitOptions & { readonly until: Proof | 'exit' }): Promise<Frame | Exited> {
@@ -272,17 +299,21 @@ export const attachPtySession = ({ input, output, closed, terminal }: PtyIo): Pt
     },
     paste: async (text, { until: proof, boundMs = E2E_RUN_COMPLETED_BOUND_MS }) => sendProven(`${PASTE_START}${text}${PASTE_END}`, proof, boundMs),
     key,
+    press,
     waitFor: (proof, { boundMs = E2E_RUN_COMPLETED_BOUND_MS } = {}) => awaitChecks(checksOf(proof), boundMs),
     waitForGone: (pattern, { boundMs = E2E_RUN_COMPLETED_BOUND_MS, in: region = 'screen' } = {}) => awaitChecks(checksOf({ lacks: pattern, in: region }), boundMs),
     waitForPrompt: (pattern, { boundMs = E2E_RUN_COMPLETED_BOUND_MS } = {}) => awaitChecks([promptCheck(pattern)], boundMs),
     exit,
     reportFocus: (direction) => send(direction === 'in' ? FOCUS_IN : FOCUS_OUT),
+    click: (row, column) => send(`${SGR_MOUSE}0;${column};${row}M${SGR_MOUSE}0;${column};${row}m`),
+    pane: () => frameOf(terminal.text(), terminal.everyLine(), terminal.cursor().row).region('terminal').slice(PANE_BORDER_ROWS),
     written: async () => {
       await rendering;
       return writtenBytes;
     },
   };
 };
+
 
 const WAITING_ROW = /\d+s · esc to cancel/;
 
@@ -301,17 +332,20 @@ const hostPids = new WeakMap<PtySession, number>();
 
 export const ptyHostPidOf = (session: PtySession): number | undefined => hostPids.get(session);
 
-export const spawnPty = async (home: E2eHome, args: readonly string[], env: Readonly<Record<string, string>> = {}, options: { fakes?: true; bundle?: string; executable?: string } = {}): Promise<PtySession> => {
+export type PtySize = { readonly columns: number; readonly rows: number };
+
+export const spawnPty = async (home: E2eHome, args: readonly string[], env: Readonly<Record<string, string>> = {}, options: { fakes?: true; bundle?: string; executable?: string; size?: PtySize } = {}): Promise<PtySession> => {
   requirePosixHost('the pty helper (e2e/support/pty.ts)');
   const [file, argv] = commandOf(options, args, options.fakes === true ? CLI_FAKES_BUNDLE : CLI_BUNDLE);
   const childEnv = options.fakes === true ? { ...fakePortsEnv(home), ...env } : env;
   const ptyEnv = { ...cliEnv(home, childEnv), TERM: 'xterm-256color' };
+  const { columns, rows } = options.size ?? { columns: PTY_COLUMNS, rows: PTY_ROWS };
   const child: ChildProcessByStdio<Writable, Readable, null> = spawn(
     PYTHON_BINARY,
-    [PTY_HOST, String(PTY_COLUMNS), String(PTY_ROWS), file, ...argv],
+    [PTY_HOST, String(columns), String(rows), file, ...argv],
     { cwd: home.project, env: ptyEnv, detached: true, stdio: ['pipe', 'pipe', 'ignore'] },
   );
-  const terminal = createTerminalScreen({ columns: PTY_COLUMNS, rows: PTY_ROWS });
+  const terminal = createTerminalScreen({ columns, rows });
   const closed = new Promise<PtyExit>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));

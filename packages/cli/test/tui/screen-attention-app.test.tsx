@@ -918,7 +918,7 @@ const onLayer = async (notify: ResolvedTuiSettings['notify'] | undefined, attent
     <TerminalFrame layer={layer}>
       <App
         backend={backend}
-        terminal={{ state: layer.state, subscribe: layer.subscribe, subscribeScreen: layer.subscribeScreen, setScreen: layer.setScreen, setTitle: layer.setTitle, bell: layer.bell, desktopNotification: layer.desktopNotification, enable: layer.enable, disable: layer.disable, input }}
+        terminal={{ state: layer.state, subscribe: layer.subscribe, subscribeScreen: layer.subscribeScreen, setScreen: layer.setScreen, setTitle: layer.setTitle, bell: layer.bell, desktopNotification: layer.desktopNotification, enable: layer.enable, disable: layer.disable, setKeysToChild: layer.setKeysToChild, input }}
         now={clock.now}
         timers={routed(settleAtOnce(systemTiming), manual)}
         initialMode={undefined}

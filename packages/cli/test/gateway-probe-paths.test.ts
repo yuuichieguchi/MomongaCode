@@ -46,7 +46,7 @@ const runCli = async (home: string, args: readonly string[], overrides: Partial<
     ...overrides,
   };
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const program = buildProgram({
     ports,
     entries,

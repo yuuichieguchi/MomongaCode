@@ -187,6 +187,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 ### Interface, models & tools
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
+- **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
 - **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
 - **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `ReadOutput`, `UpdatePlan`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
@@ -243,6 +244,7 @@ The commands you will use most:
 | `/sessions` | List live sessions, send asynchronous plain-text messages, set inbound policy, or approve held messages. |
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
 | `/copy` | Copy the selected text, or the last answer when nothing is selected. |
+| `/terminal` | Open or focus the terminal pane, a real shell in the session's folder; `/terminal close` ends it (see [Terminal pane](#terminal-pane)). |
 | `/exit` | Leave; a run that is working continues in the daemon. |
 
 **Model and behaviour**
@@ -290,6 +292,29 @@ The commands you will use most:
 | `/delegate <mandate> <request>` | Hand a request over under a mandate of your settings. |
 
 [Slash commands](reference.md#slash-commands) in the reference lists every command with its arguments and subcommands. To view or edit model settings, open `/model` and choose `Model settings…`, or open `Models` inside `/config`.
+
+### Terminal pane
+
+`/terminal` opens a real terminal inside the fullscreen terminal UI: a pane in the lower half of the area that shows the session's messages, running your `$SHELL` as a login shell (the shell of `!` commands when `SHELL` is not set) in the session's folder, with `TERM=xterm-256color`. The keys move to the pane. Each session has one terminal; `/terminal` while the pane is open gives it the keys.
+
+- **Keys.** While the pane has the keys, every key goes to the program in it, Esc, Ctrl+C and Ctrl+Z included. Only `ctrl+x` is kept: `ctrl+x t` returns to the input (and from the input gives the keys to the pane again), `ctrl+x ctrl+x` sends `ctrl+x` to the program, and `ctrl+x c` copies the pane's selection. `/keybindings` changes these keys.
+- **Approvals.** An approval that arrives while the pane has the keys does not take them: its panel is shown, the pane's top border shows `Approval waiting · ctrl+x t`, and typed keys keep going to the program until you press `ctrl+x t`.
+- **Mouse.** A click on the pane gives it the keys. When the program asked for the mouse, it gets it. Otherwise the wheel scrolls the pane's history (1000 lines), also when the pane does not have the keys, and a drag selects text; the selection is copied on release when copy on select is on (`/tui copy-on-select on|off`), and `ctrl+x c` copies it. A click on a link the program wrote as an OSC 8 link opens it when it is an `http` or `https` address. Shift+PageUp and Shift+PageDown scroll the history too. With the mouse turned off (`/tui mouse off`, which applies from the next start) the pane has keys only.
+- **What you see.** The program's title is shown on the pane's top border. The session's messages keep the upper half; when the window is resized, the program's terminal size follows.
+- **It keeps running.** Leaving the terminal UI (`/exit`) does not end the terminal, and after the reopen line the exit prints `A terminal is still running in this session; /terminal close ends it.` Reopening the session (`/resume`, `momonga --resume <id>`) shows the pane again with its current screen, and a session that has a running terminal can be reopened even if it has no run yet. `/resume` and `/clear` show the terminal of the session you switch to; the other one keeps running. An update moves the terminal UI to the new version, which attaches again; the terminal goes on, and a pane that had the keys has them again.
+- **How it ends.** `/terminal close` ends the session's terminal without asking, even while something runs in it. When the program in the pane ends, the pane closes, the keys return to the input, and one line says how it ended: `Terminal ended (exit N)`, `Terminal ended (signal SIGNAME)` (`Terminal ended (signal N)` for a signal with no name), or `Terminal ended unexpectedly: <cause>`. When the daemon stops, the terminal ends with `Terminal ended (the terminal host stopped)`.
+- **Permission rules.** Commands typed in the terminal are not checked one by one against your permission rules; the protection of `!` commands applies (MomongaCode's home folder, your keychains, and MomongaCode's own programs and temporary folders stay out of reach). Each time a terminal is created, a line says so: `Your permission rules do not apply to commands typed in this terminal; the product's home and your keychains stay protected.` When that protection is not available on the computer, the warning that `!` commands show is printed after that line (as for `!`, once while the terminal UI runs), and the terminal opens.
+- **The model** receives nothing from the terminal pane.
+
+What it does not do:
+
+- Not on Windows yet: `/terminal` answers `The terminal pane is not available on Windows yet`.
+- Fullscreen only: in scrollback mode `/terminal` answers `The terminal pane needs fullscreen: /tui fullscreen`, and switching to scrollback hides an open pane until you switch back.
+- Not in screen-reader mode: `/terminal` answers `The terminal pane is not available in screen-reader mode`.
+- A window too small for the pane: `/terminal` answers `The window is too small for the terminal pane`; a running terminal stays, and its pane returns when the window is larger.
+- Only OSC 8 links are links; text that merely looks like an address is not. Links already on the screen when the pane is shown again (a reopen, an update, a second terminal UI) are drawn but cannot be clicked.
+- A program writing the clipboard with OSC 52 is ignored.
+- The program gets the legacy xterm key encoding, not the kitty keyboard protocol; F13 and above and the keypad keys do not reach it.
 
 ### Resuming a session
 

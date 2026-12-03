@@ -1,9 +1,10 @@
 import type { KeyContext } from '../keys/table.ts';
 import type { Overlay } from '../picker.tsx';
 
-export type KeyRoute = 'trust' | 'tool-view' | 'overlay' | 'settings' | 'inspector' | 'welcome' | 'prompt' | 'sidebar' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
+export type KeyRoute = 'terminal' | 'trust' | 'tool-view' | 'overlay' | 'settings' | 'inspector' | 'welcome' | 'prompt' | 'sidebar' | 'agents' | 'shell' | 'menu' | 'suggestion' | 'editor';
 
 export type KeyRouteFacts = {
+  readonly terminalFocused?: boolean;
   readonly trust: boolean;
   readonly toolView: boolean;
   readonly overlay: Overlay['kind'] | undefined;
@@ -21,6 +22,7 @@ export type KeyRouteFacts = {
 };
 
 export const keyRouteOf = (facts: KeyRouteFacts): KeyRoute => {
+  if (facts.terminalFocused) return 'terminal';
   if (facts.trust) return 'trust';
   if (facts.toolView) return 'tool-view';
   if (facts.overlay !== undefined) return 'overlay';
@@ -41,6 +43,7 @@ const LINE_ENTRY: readonly KeyContext[] = ['select', 'chat'];
 const NO_CONTEXT: readonly KeyContext[] = [];
 const EDITOR: readonly KeyContext[] = ['chat', 'global'];
 const SETTINGS: readonly KeyContext[] = ['settings'];
+const TERMINAL: readonly KeyContext[] = ['terminal'];
 
 const OVERLAY_CONTEXTS: Readonly<Record<Overlay['kind'], readonly KeyContext[]>> = { pick: LIST, text: LINE_ENTRY, waiting: LINE_ENTRY, loading: LIST, capture: NO_CONTEXT, kept: LIST };
 
@@ -51,6 +54,8 @@ const draftContexts = (facts: KeyRouteFacts, first: readonly KeyContext[]): read
 export const chordContextsOf = (facts: KeyRouteFacts): readonly KeyContext[] => {
   const route = keyRouteOf(facts);
   switch (route) {
+    case 'terminal':
+      return TERMINAL;
     case 'trust':
       return listContexts(facts);
     case 'tool-view':

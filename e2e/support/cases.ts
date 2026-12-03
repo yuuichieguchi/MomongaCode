@@ -27,6 +27,7 @@ export type E2eCaseFile =
   | 'cli-pty.test.ts'
   | 'tui-negotiation-pty.test.ts'
   | 'notify-pty.test.ts'
+  | 'terminal-pane-pty.test.ts'
   | 'product-cli.test.ts'
   | 'product-pty.test.ts'
   | 'memory.test.ts'
@@ -259,6 +260,20 @@ export const E2E_CASES = [
   { id: 'notify-pty-late-focus', file: 'notify-pty.test.ts', title: 'notify pty: a focus-out that arrives after the run ended writes nothing, and the next run that ends while unfocused writes exactly one notification', needsBash: false },
   { id: 'notify-pty-exit-idle-title', file: 'notify-pty.test.ts', title: 'notify pty: after an exit at idle the output ends with the title stack popped, with no title and no push after the last pop', needsBash: false },
   { id: 'notify-pty-exit-working-title', file: 'notify-pty.test.ts', title: 'notify pty: after an exit while a run is working the output has no title and no push after the last pop, and as many pops as pushes', needsBash: false },
+  { id: 'terminal-pane-open', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: /terminal opens the pane with the permission rules notice, and a command typed in it shows its output in the pane', needsBash: false },
+  { id: 'terminal-pane-toggle', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: ctrl+x t returns the keys to the input, where typed text lands in the draft, and gives them back to the pane', needsBash: false },
+  { id: 'terminal-pane-approval', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: an approval that arrives while the pane is focused shows the approval indicator on the border, a typed key goes to the shell, and after ctrl+x t the approval is answered', needsBash: false },
+  { id: 'terminal-pane-exit', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: exit in the shell closes the pane and prints the exit line with code 0', needsBash: false },
+  { id: 'terminal-pane-reopen', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: leaving the terminal UI with a terminal running prints the reopen line and the still-running line, resuming the session shows the pane with its screen, and /terminal close ends it', needsBash: false },
+  { id: 'terminal-pane-daemon-stop', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a daemon stop while the pane is open closes it with the terminal host stopped line', needsBash: false },
+  { id: 'terminal-pane-refusals', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: in scrollback mode /terminal answers that it needs fullscreen, and in a window too small for the pane it answers that the window is too small', needsBash: false },
+  { id: 'terminal-pane-chord-one-write', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: from the input, ctrl+x t followed at once by text in the same write focuses the pane, and the text reaches neither the shell nor the draft', needsBash: false },
+  { id: 'terminal-pane-mouse-off', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: after /tui mouse off and a new start the screen asks the terminal for no mouse reports, and the pane opens and takes keys', needsBash: false },
+  { id: 'terminal-pane-paste', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a paste into the focused pane reaches the shell plain with new lines as carriage returns, and bracketed once the program asked for bracketed paste', needsBash: false },
+  { id: 'terminal-pane-scroll', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: shift+page up scrolls the pane back by its rows less one, and a command typed then returns it to the bottom', needsBash: false },
+  { id: 'terminal-pane-environment', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: the shell in the pane runs with SHELL /bin/sh, the fresh home and the stand-in browser of the test', needsBash: false },
+  { id: 'terminal-pane-link', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a click on a link printed in the pane opens it through the stand-in opener once and starts nothing else', needsBash: false },
+  { id: 'terminal-pane-scrollback-shown', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: /tui scrollback while the pane is shown hides it and gives the keys to the input while the shell runs on, /terminal there answers that it needs fullscreen, and /tui fullscreen shows the pane again with its screen and the keys still at the input', needsBash: false },
 ] as const satisfies readonly { id: string; file: E2eCaseFile; title: string; needsBash: boolean }[];
 
 export type E2eCase = (typeof E2E_CASES)[number];

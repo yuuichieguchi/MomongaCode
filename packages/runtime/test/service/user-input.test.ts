@@ -25,12 +25,15 @@ const echoShell: UserInputPort['shell'] = async (_session, command, io) => {
 
 const unusedAttach: UserInputPort['attach'] = () => Promise.reject(new Error('no file is attached in this test'));
 
+const noTerminal: UserInputPort['terminal'] = () => Promise.reject(new Error('no terminal is opened in this test'));
+
 const shellOf = (env: ServiceEnv, sessionId: string, command: string, include: boolean): Promise<JsonResponse> =>
   env.http('POST', `/v1/sessions/${sessionId}/user-shell`, { body: { command, include } });
 
 describe('a command the person typed (design 5.9)', () => {
   it('streams the output, ends with the stored record, and lists it until the next run carries it', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: echoShell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: echoShell } });
     const session = await env.createSession();
 
     const response = await shellOf(env, session.id, 'ls', true);
@@ -49,7 +52,8 @@ describe('a command the person typed (design 5.9)', () => {
   });
 
   it('gives the model the output of ! with the next message and never the output of !!', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: echoShell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: echoShell } });
     const kit = attachWorkerKit(env);
     const session = await env.createSession();
     await shellOf(env, session.id, 'make test', true);
@@ -72,7 +76,8 @@ describe('a command the person typed (design 5.9)', () => {
   });
 
   it('keeps the stored record in the session event stream after a run has carried it', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: echoShell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: echoShell } });
     const kit = attachWorkerKit(env);
     const session = await env.createSession();
     await shellOf(env, session.id, 'ls', true);
@@ -86,7 +91,8 @@ describe('a command the person typed (design 5.9)', () => {
   });
 
   it('carries a record into one run only', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: echoShell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: echoShell } });
     const kit = attachWorkerKit(env);
     const session = await env.createSession();
     await shellOf(env, session.id, 'ls', true);
@@ -103,6 +109,7 @@ describe('a command the person typed (design 5.9)', () => {
     let started = 0;
     const env = await startService({
       userInput: {
+        terminal: noTerminal,
         attach: unusedAttach,
         shell: (session, command, io) => {
           started += 1;
@@ -124,7 +131,8 @@ describe('a command the person typed (design 5.9)', () => {
       io.onOutput(`ran ${command}\n`);
       return { kind: 'ran', exitCode: 0, output: `ran ${command}` };
     };
-    const env = await startService({ userInput: { attach: unusedAttach, shell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell } });
     const session = await env.createSession();
     const frames = framesOf(await shellOf(env, session.id, 'ls', true));
     expect(frames.map((frame) => frame.type)).toEqual(['unprotected', 'output', 'exit']);
@@ -132,7 +140,8 @@ describe('a command the person typed (design 5.9)', () => {
   });
 
   it('tells a refused command with its reason and stores nothing', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: async () => ({ kind: 'refused', reason: 'denied by rule Bash(rm:*)' }) } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: async () => ({ kind: 'refused', reason: 'denied by rule Bash(rm:*)' }) } });
     const session = await env.createSession();
 
     expect(framesOf(await shellOf(env, session.id, 'rm -rf x', true))).toEqual([{ type: 'refused', reason: 'denied by rule Bash(rm:*)' }]);
@@ -146,6 +155,7 @@ describe('a command the person typed (design 5.9)', () => {
     });
     const env = await startService({
       userInput: {
+        terminal: noTerminal,
         attach: unusedAttach,
         shell: (_session, _command, io) =>
           new Promise((resolve) => {
@@ -167,7 +177,8 @@ describe('a command the person typed (design 5.9)', () => {
   });
 
   it('answers 404 for an unknown session and 400 for a body outside the schema', async () => {
-    const env = await startService({ userInput: { attach: unusedAttach, shell: echoShell } });
+    const env = await startService({ userInput: {
+        terminal: noTerminal, attach: unusedAttach, shell: echoShell } });
     const session = await env.createSession();
     expectError(await shellOf(env, 'nope', 'ls', true), 404, 'not_found');
     expectError(await env.http('POST', `/v1/sessions/${session.id}/user-shell`, { body: { command: '', include: true } }), 400, 'invalid_request');
@@ -179,6 +190,7 @@ describe('files named with @ in a message (design 5.8)', () => {
   const attachingService = (seen: { text: string; terms: AttachTerms }[]) =>
     startService({
       userInput: {
+        terminal: noTerminal,
         shell: echoShell,
         attach: async (_session, text, terms) => {
           seen.push({ text, terms });
@@ -230,7 +242,8 @@ describe('files named with @ in a message (design 5.8)', () => {
     const session = await env.createSession();
 
     const plain = await env.createRun(session.id, { input: 'explain @src/app.tsx' });
-    const second = await startService({ userInput: { shell: echoShell, attach: unusedAttach } });
+    const second = await startService({ userInput: {
+        terminal: noTerminal, shell: echoShell, attach: unusedAttach } });
     const other = await second.createSession();
     const none = await second.createRun(other.id, { input: 'no file here', attachMentions: true });
 

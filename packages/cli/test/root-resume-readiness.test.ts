@@ -36,7 +36,7 @@ const IO = { name: 'io' } as unknown as EntryIo;
 
 const runRoot = async (runtime: RealRuntime, ...argv: string[]): Promise<{ completed: number[]; failure: unknown }> => {
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const completed: number[] = [];
   const program = buildProgram(
     {

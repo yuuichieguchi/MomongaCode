@@ -29,7 +29,7 @@ const ISSUE_URL = 'https://github.com/acme/widgets/issues/7';
 
 const program = () => {
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const ports = { handover: fakeHandoverHost(), version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: {} } as unknown as CliPorts;
   const built = buildProgram({
     ports,

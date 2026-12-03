@@ -70,6 +70,7 @@ export type TerminalLayerOptions = {
   onEvents(events: readonly TerminalEvent[]): void;
   onArrival?(): void;
   onFailure(error: unknown): void;
+  keysToChild?: () => boolean;
 };
 
 export type TerminalLayer = {
@@ -81,6 +82,7 @@ export type TerminalLayer = {
   close(): Promise<void>;
   release(): void;
   suspend(): void;
+  setKeysToChild(predicate: () => boolean): () => void;
   leaveForProgram(): Promise<() => Promise<void>>;
   attachInk(ink: InkTerminal): () => void;
   enable(mode: TerminalModeName): void;
@@ -312,6 +314,9 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     publish();
   };
 
+  const givenKeysToChild = options.keysToChild ?? ((): boolean => false);
+  let keysToChild = givenKeysToChild;
+
   const deliver = (events: readonly TerminalEvent[]): void => {
     const delivered: TerminalEvent[] = [];
     for (const event of events) {
@@ -323,7 +328,7 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
       }
       if (isTooSmall(size) && !isCtrl(event, 'c')) continue;
       if (event.type === 'paste' && event.overflow) request({ type: 'notice', text: PASTE_TOO_LARGE_NOTICE });
-      else if (isCtrl(event, 'z')) suspend();
+      else if (isCtrl(event, 'z') && !keysToChild()) suspend();
       else delivered.push(event);
     }
     if (delivered.length > 0) options.onEvents(delivered);
@@ -475,6 +480,12 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     close,
     release,
     suspend,
+    setKeysToChild: (predicate) => {
+      keysToChild = predicate;
+      return () => {
+        if (keysToChild === predicate) keysToChild = givenKeysToChild;
+      };
+    },
     leaveForProgram,
     attachInk: (next) => {
       ink = next;

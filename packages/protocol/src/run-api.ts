@@ -41,7 +41,7 @@ import { APPROVAL_BASES, PERMISSION_DENIAL_SOURCES } from './permission-denial.t
 import { BUDGET_CAUSES, BUDGET_DIMENSIONS, HELD_OUTCOMES, MAX_COST_USD } from './budget.ts';
 import { RECOVERY_CAUSES, RECOVERY_OUTCOMES, REPORT_PAGE_ROWS } from './reliability.ts';
 import { FILE_ACCESSES } from './working-facts.ts';
-import { APPROVAL_STATUSES, OPERATION_EFFECT_OUTCOMES, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_MAX_PENDING, INBOX_STATES, JOB_STATUSES, isInheritedReference, MODEL_REJECTION_REASONS, PERMISSION_MODES, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
+import { APPROVAL_STATUSES, OPERATION_EFFECT_OUTCOMES, IMAGE_MEDIA_TYPES, INBOX_DELIVERIES, INBOX_MAX_PENDING, INBOX_STATES, JOB_STATUSES, isInheritedReference, TERMINAL_DIMENSION_MAX, MODEL_REJECTION_REASONS, PERMISSION_MODES, RUN_STATUSES, SIDE_EFFECTS, STOP_REASONS, TOOL_KINDS, USAGE_CHARGE_PURPOSES, USER_SHELL_COMMAND_CHARS, PROMPT_TEXT_MAX_CHARS } from './run-types.ts';
 import type { ImageMediaType, InboxDelivery, InboxRowView, MessageAttachment, UserShellRecord, RunEvent, RunEventEnvelope, RunEventPayload, SessionEvent, SessionEventPayload } from './run-types.ts';
 import type { ReflectionJobView } from './memory.ts';
 import { UNPRICED_CODES } from './token-anatomy.ts';
@@ -1668,6 +1668,18 @@ export type UserShellRequest = { command: string; include: boolean };
 
 export type CompactSessionRequest = { instructions?: string };
 
+export type TerminalView = { terminalId: string; socket: string; version: string };
+
+export type OpenTerminalRequest = { cols: number; rows: number };
+
+export type TerminalResponse = { terminal: TerminalView | null };
+
+export type OpenTerminalResponse = { terminal: TerminalView; notices?: { rules: true; unprotected?: string } };
+
+export type CloseTerminalResponse = { closed: boolean };
+
+export type TerminalsResponse = { terminals: Array<TerminalView & { sessionId: string }> };
+
 export type UserShellPendingResponse = { pending: UserShellRecord[] };
 
 export type UserShellFrame = { type: 'unprotected'; reason: string } | { type: 'output'; text: string } | { type: 'refused'; reason: string } | { type: 'exit'; record: UserShellRecord };
@@ -1711,6 +1723,10 @@ export type DetachClientRequest = { reason: SessionEndReason };
 export type MoveClientRequest = { moving: true };
 
 const clientIdText: JsonSchema = { type: 'string', minLength: 1 };
+
+const terminalViewFields = { terminalId: string, socket: string, version: string };
+
+const terminalView = closed(terminalViewFields, ['terminalId', 'socket', 'version']);
 
 export type CarriedScreen = { carry: string };
 
@@ -1800,6 +1816,11 @@ export const RUN_API_SCHEMAS = {
   CompactSessionRequest: root(closed({ instructions: PROMPT_TEXT }, [])),
   UserShellRequest: root(closed({ command: { type: 'string', minLength: 1, maxLength: USER_SHELL_COMMAND_CHARS }, include: boolean }, ['command', 'include'])),
   UserShellPendingResponse: root(closed({ pending: { type: 'array', items: userShellRecord } }, ['pending'])),
+  OpenTerminalRequest: root(closed({ cols: boundedInteger(1, TERMINAL_DIMENSION_MAX), rows: boundedInteger(1, TERMINAL_DIMENSION_MAX) }, ['cols', 'rows'])),
+  TerminalResponse: root(closed({ terminal: nullable(terminalView) }, ['terminal'])),
+  OpenTerminalResponse: root(closed({ terminal: terminalView, notices: closed({ rules: { type: 'boolean', const: true }, unprotected: string }, ['rules']) }, ['terminal'])),
+  CloseTerminalResponse: root(closed({ closed: boolean }, ['closed'])),
+  TerminalsResponse: root(closed({ terminals: { type: 'array', items: closed({ ...terminalViewFields, sessionId: string }, ['terminalId', 'socket', 'version', 'sessionId']) } }, ['terminals'])),
   UserShellFrame: root({
     anyOf: [
       closed({ type: constant('unprotected'), reason: string }, ['type', 'reason']),

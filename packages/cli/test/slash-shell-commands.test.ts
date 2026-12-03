@@ -55,7 +55,7 @@ const shellPort = () => {
   const entry = async (): Promise<number> => 0;
   return createShellPort({
     ports,
-    entries: { supervise: entry, gateway: entry, runtime: entry },
+    entries: { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry },
     update: () => ({ ports: { self: { kind: 'script', execPath: '/node', script: '/main.js' } } as unknown as UpdatePorts, build: { repo: undefined, teamId: undefined, publicKey: undefined }, endpoints: GITHUB_ENDPOINTS }),
     interrupt: new AbortController().signal,
     helper: NO_HELPER,
@@ -301,5 +301,56 @@ describe('the shell commands that have a slash form', () => {
     await run('/gateway probe fm', context);
     await Promise.all(backgrounds.map((entry) => entry.done));
     expect(seen).toBe(controller.signal);
+  });
+});
+
+describe('/terminal and /terminal close (terminal-pane-tui D20, D21)', () => {
+  const paneContext = () => {
+    const { context, infos, backgrounds } = slashContext();
+    const asked: string[] = [];
+    const pane = { open: () => void asked.push('open'), close: () => void asked.push('close') };
+    return { context: { ...context, pane } as unknown as SlashContext, infos, backgrounds, asked };
+  };
+
+  it('is registered once, standalone, with the descriptions of D20, one subcommand close, and the default needsSession', () => {
+    const found = DEFAULT_SLASH_COMMANDS.filter((command) => command.name === 'terminal' || (command.otherNames ?? []).includes('terminal'));
+    expect(found).toHaveLength(1);
+    const [terminal] = found;
+    expect(terminal?.description).toBe('Open or focus the terminal pane');
+    expect(terminal?.standalone).toBe(true);
+    expect(terminal?.needsSession).toBeUndefined();
+    expect(terminal?.usage).toBe('[close]');
+    expect(terminal?.subcommands).toEqual([{ name: 'close', description: "End this session's terminal" }]);
+    expect(createSlashRegistry(DEFAULT_SLASH_COMMANDS).find('terminal')).toBe(terminal);
+  });
+
+  it('/terminal opens or focuses the pane and prints nothing of its own', async () => {
+    const { context, infos, backgrounds, asked } = paneContext();
+    await run('/terminal', context);
+    expect(asked).toEqual(['open']);
+    expect(infos).toEqual([]);
+    expect(backgrounds).toEqual([]);
+  });
+
+  it('/terminal close ends the terminal and prints nothing of its own, also when there is no terminal', async () => {
+    const { context, infos, backgrounds, asked } = paneContext();
+    await run('/terminal close', context);
+    expect(asked).toEqual(['close']);
+    expect(infos).toEqual([]);
+    expect(backgrounds).toEqual([]);
+  });
+
+  it('judges the first word only, as the subcommand rule does', async () => {
+    const { context, infos, asked } = paneContext();
+    await run('/terminal close now', context);
+    expect(asked).toEqual(['close']);
+    expect(infos).toEqual([]);
+  });
+
+  it('an unknown word is refused with the subcommand rows of the slash-menu rule and does nothing', async () => {
+    const { context, infos, asked } = paneContext();
+    await run('/terminal nope', context);
+    expect(asked).toEqual([]);
+    expect(infos).toEqual(["/terminal has no subcommand nope; it has these subcommands:\n  /terminal close  End this session's terminal\nusage: /terminal [close]"]);
   });
 });

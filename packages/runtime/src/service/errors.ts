@@ -1,5 +1,5 @@
 import { GENERATION_STARTING_CODE, MOVED_CODE } from '@momonga/foundation';
-import { SERVICE_UNAVAILABLE_STATUS, TARGET_NOT_READY, TARGET_PROBE_FAILED, measuringLineOf, measuringWireOf, messageOf } from '@momonga/protocol';
+import { SERVICE_UNAVAILABLE_STATUS, TARGET_NOT_READY, TERMINAL_START_FAILED_CODE, TERMINAL_UNSUPPORTED_PLATFORM_CODE, TARGET_PROBE_FAILED, measuringLineOf, measuringWireOf, messageOf } from '@momonga/protocol';
 import type { Measuring, MeasuringWire } from '@momonga/protocol';
 import { MODEL_NOT_FOUND_CODE } from '../gateway-client.ts';
 
@@ -108,6 +108,12 @@ export const idempotencyKeyReused = (): ApiError =>
 
 export const issueUnreadable = (url: string, reason: string): ApiError =>
   new ApiError({ status: 502, type: 'server_error', code: 'issue_unreadable', message: `the issue ${url} could not be read from its forge: ${reason}` });
+
+export const terminalUnsupportedPlatform = (): ApiError =>
+  new ApiError({ status: 501, type: 'server_error', code: TERMINAL_UNSUPPORTED_PLATFORM_CODE, message: 'The terminal pane is not available on Windows yet' });
+
+export const terminalStartFailed = (cause: string): ApiError =>
+  new ApiError({ status: 502, type: 'server_error', code: TERMINAL_START_FAILED_CODE, message: `Could not start a terminal: ${cause}` });
 
 export const serviceUnavailable = (code: 'draining' | 'gateway_unavailable', message: string): ApiError =>
   new ApiError({ status: SERVICE_UNAVAILABLE_STATUS, type: 'server_error', code, message, headers: { 'retry-after': '1' } });

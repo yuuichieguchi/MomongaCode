@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STYLE, STYLE_TOKEN_NAMES, THEMES, THEME_IDS, appearanceOf, applyTheme, backgroundOf, borderOf, colorLevelOfDepth, currentTheme, isThemeId, lumaOfReply, noColorAsked, styleOf, styleOfToken } from '../../src/tui/screen/theme.ts';
+import { STYLE, STYLE_TOKEN_NAMES, THEMES, THEME_IDS, appearanceOf, applyTheme, backgroundOf, borderOf, colorLevelOfDepth, currentTheme, isThemeId, lumaOfReply, nearest16, nearest256, noColorAsked, paneColourOf, styleOf, styleOfToken } from '../../src/tui/screen/theme.ts';
 import type { Appearance, ColorLevel, Paint, StyleToken, TokenStyle } from '../../src/tui/screen/theme.ts';
 import * as tokens from '../../src/tui/screen/tokens.ts';
 
@@ -271,5 +271,79 @@ describe('the five built-in sets', () => {
     expect(borderOf('border', on('dark', 3))).toEqual({ borderColor: '#57606a' });
     applyTheme('auto');
     expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#56b6c2' });
+  });
+});
+
+describe('the colours of a terminal pane cell (terminal-pane-tui.md table 4.3)', () => {
+  const OWN_16 = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'blackBright', 'redBright', 'greenBright', 'yellowBright', 'blueBright', 'magentaBright', 'cyanBright', 'whiteBright'];
+  const level = (shown: ColorLevel, noColor = false): Appearance => ({ background: 'dark', level: shown, noColor });
+  const ALL_LEVELS: readonly ColorLevel[] = [0, 1, 2, 3];
+
+  it('gives the default colour no colour at every level, with and without NO_COLOR', () => {
+    for (const shown of ALL_LEVELS) for (const noColor of [false, true]) expect(paneColourOf({ mode: 'default' }, level(shown, noColor))).toBeUndefined();
+  });
+
+  it('gives no colour at level 0 or with NO_COLOR, for every palette index and an rgb colour', () => {
+    for (let index = 0; index < 256; index += 1) {
+      expect(paneColourOf({ mode: 'palette', index }, level(0))).toBeUndefined();
+      for (const shown of ALL_LEVELS) expect(paneColourOf({ mode: 'palette', index }, level(shown, true))).toBeUndefined();
+    }
+    for (const shown of ALL_LEVELS) expect(paneColourOf({ mode: 'rgb', rgb: 0x123456 }, level(shown, true))).toBeUndefined();
+    expect(paneColourOf({ mode: 'rgb', rgb: 0x123456 }, level(0))).toBeUndefined();
+  });
+
+  it('gives palette 0-15 the terminal\'s own 16 colours by name at levels 1, 2 and 3', () => {
+    for (const shown of [1, 2, 3] as const) for (let index = 0; index < 16; index += 1) expect(paneColourOf({ mode: 'palette', index }, level(shown))).toBe(OWN_16[index]);
+  });
+
+  it('gives palette 16-255 ansi256 at levels 2 and 3, and the nearest of the 16 by name at level 1', () => {
+    for (let index = 16; index < 256; index += 1) {
+      expect(paneColourOf({ mode: 'palette', index }, level(2))).toBe(`ansi256(${index})`);
+      expect(paneColourOf({ mode: 'palette', index }, level(3))).toBe(`ansi256(${index})`);
+      expect(OWN_16).toContain(paneColourOf({ mode: 'palette', index }, level(1)));
+    }
+    expect(paneColourOf({ mode: 'palette', index: 16 }, level(1))).toBe('black');
+    expect(paneColourOf({ mode: 'palette', index: 196 }, level(1))).toBe('red');
+    expect(paneColourOf({ mode: 'palette', index: 231 }, level(1))).toBe('whiteBright');
+    expect(paneColourOf({ mode: 'palette', index: 244 }, level(1))).toBe('magenta');
+  });
+
+  it('gives an rgb colour hex at level 3, ansi256 of the nearest of the 256 at level 2, and the nearest of the 16 at level 1', () => {
+    expect(paneColourOf({ mode: 'rgb', rgb: 0x0ac81e }, level(3))).toBe('#0ac81e');
+    expect(paneColourOf({ mode: 'rgb', rgb: 0x000000 }, level(3))).toBe('#000000');
+    expect(paneColourOf({ mode: 'rgb', rgb: 0xff0000 }, level(2))).toBe('ansi256(196)');
+    expect(paneColourOf({ mode: 'rgb', rgb: 0xff0000 }, level(1))).toBe('red');
+    expect(paneColourOf({ mode: 'rgb', rgb: 0x0ac81e }, level(2))).toBe(`ansi256(${nearest256(0x0ac81e)})`);
+    expect(paneColourOf({ mode: 'rgb', rgb: 0x0ac81e }, level(1))).toBe(OWN_16[nearest16(0x0ac81e)]);
+  });
+
+  it('finds the nearest of xterm\'s 6x6x6 cube and grey ramp by squared RGB distance, ties to the lower index', () => {
+    expect(nearest256(0x000000)).toBe(16);
+    expect(nearest256(0xffffff)).toBe(231);
+    expect(nearest256(0xff0000)).toBe(196);
+    expect(nearest256(0x5f87af)).toBe(67);
+    expect(nearest256(0x080808)).toBe(232);
+    expect(nearest256(0xeeeeee)).toBe(255);
+    expect(nearest256(0x767676)).toBe(243);
+    expect(nearest256(0x2f2f2f)).toBe(236);
+    expect(nearest256(0x5a5a5a)).toBe(240);
+    for (let rgb = 0; rgb <= 0xffffff; rgb += 0x0f0f0f) {
+      const index = nearest256(rgb);
+      expect(index).toBeGreaterThanOrEqual(16);
+      expect(index).toBeLessThanOrEqual(255);
+    }
+  });
+
+  it('finds the nearest of the 16 colours of xterm.js\'s default palette by squared RGB distance, ties to the lower index', () => {
+    expect(nearest16(0x2e3436)).toBe(0);
+    expect(nearest16(0x000000)).toBe(0);
+    expect(nearest16(0xcc0000)).toBe(1);
+    expect(nearest16(0x4e9a06)).toBe(2);
+    expect(nearest16(0xd3d7cf)).toBe(7);
+    expect(nearest16(0x555753)).toBe(8);
+    expect(nearest16(0xff0000)).toBe(1);
+    expect(nearest16(0xef2929)).toBe(9);
+    expect(nearest16(0x34e2e2)).toBe(14);
+    expect(nearest16(0xffffff)).toBe(15);
   });
 });
