@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadSettings } from '@momonga/config';
@@ -5,7 +6,7 @@ import type { PermissionRule } from '@momonga/config';
 import { distrusting, makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
 import type { Tree } from './helpers.ts';
 
-const load = (tree: Tree, trust = trusting(tree)) => loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust });
+const load = (tree: Tree, trust = trusting(tree)) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust });
 
 const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> =>
   promise.then(

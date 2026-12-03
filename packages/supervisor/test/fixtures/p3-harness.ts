@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { AsyncResource } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -466,7 +467,7 @@ export const startHarness = async (context: CleanupContext, options: HarnessOpti
     const closing = settledFlag(realWork.run(() => process.abort()));
     await pumpUntil(timers, () => closing.settled(), { realWork, maxMs: HARNESS_CLOSE_BOUND_MS, description: 'harness abort settles' });
   };
-  const started = await registerOwned(context, () => realWork.run(() => startSupervisor({
+  const started = await registerOwned(context, () => realWork.run(() => startSupervisor({ planProfiles: PLAN_PROFILES,
     lockMechanism: testKernelLock(),
     inspector: testProcessInspector(),
     home,

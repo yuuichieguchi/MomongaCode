@@ -23,7 +23,7 @@ export const unknownEffortText = (word: string, modelName: string, accepted: rea
 
 export const writeModelEffort = async (context: { readonly backend: Pick<TuiBackend, 'modelsHost'>; info(text: string): void; wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> }, model: string, level: ReasoningEffort | undefined): Promise<void> => {
   const host = context.backend.modelsHost(new AbortController().signal, context.info);
-  await context.wait(SAVING_EFFORT, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setModelField', model, path: ['effort'], value: level }], { lock: host.lock(), signal }));
+  await context.wait(SAVING_EFFORT, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setModelField', model, path: ['effort'], value: level }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
 };
 
 export type EffortContext = Pick<SlashContext, 'effort' | 'shownModel' | 'setEffort' | 'info' | 'wait'> & { readonly backend: Pick<TuiBackend, 'models' | 'modelsHost'>; readonly overlays: Pick<OverlayPorts, 'choose'> & Partial<Pick<OverlayPorts, 'closeScreen'>> };

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../../../gateway/src/process-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,7 +59,7 @@ beforeAll(async () => {
     (cleanup) => {
       closeGateway = cleanup;
     },
-    () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
+    () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
     locks: testLocks(),
     generation: FIRST_GENERATION,
     home,

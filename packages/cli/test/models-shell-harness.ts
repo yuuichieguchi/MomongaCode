@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TestContext } from 'vitest';
-import type { ResolvedModel } from '@momonga/config';
+import { PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfiles, ResolvedModel } from '@momonga/config';
 import { momongaLayout } from '@momonga/foundation';
 import { SAMPLING_FIELDS } from '@momonga/protocol';
 import type { ReasoningEffort, Capabilities, ChainMemberEntry, LocalServerDetection, MomongaModelEntry, MomongaModelList, UnavailableCapabilities } from '@momonga/protocol';
@@ -115,8 +116,8 @@ const startEffortOf = (resolved: { effort?: ReasoningEffort; efforts: ReadonlyMa
   return level === undefined ? {} : { effort: level };
 };
 
-export const listingOf = (home: string): MomongaModelList => {
-  const { resolved } = userModelsAt(home);
+export const listingOf = (home: string, planProfiles: PlanProfiles): MomongaModelList => {
+  const { resolved } = userModelsAt(home, planProfiles);
   const modelOf = (canon: string): ResolvedModel => resolved.models.get(canon) as ResolvedModel;
   const data = [...resolved.models.values()].map(
     (model): MomongaModelEntry => ({
@@ -145,6 +146,7 @@ export type ShellFakes = {
   interrupt?: AbortSignal;
   describe?: ModelsShell['describe'];
   serviceModels?: ModelsShell['serviceModels'];
+  planProfiles?: PlanProfiles;
 };
 
 export const shellOf = ({ home, settingsFile }: ShellHome, fakes: ShellFakes = {}): ShellHarness => {
@@ -157,6 +159,7 @@ export const shellOf = ({ home, settingsFile }: ShellHome, fakes: ShellFakes = {
     stdout: { write: (text) => void stdout.push(text) },
     stderr: { write: (text) => void stderr.push(text) },
     home,
+    planProfiles: fakes.planProfiles ?? PLAN_PROFILES,
     lock: testKernelLock,
     settingsFile,
     platform: 'linux',
@@ -167,7 +170,7 @@ export const shellOf = ({ home, settingsFile }: ShellHome, fakes: ShellFakes = {
     },
     listing: async () => {
       listings.push(listings.length);
-      return (fakes.listing ?? (() => listingOf(home)))();
+      return (fakes.listing ?? (() => listingOf(home, shell.planProfiles)))();
     },
     detect: async (request) => {
       detections.push(request);

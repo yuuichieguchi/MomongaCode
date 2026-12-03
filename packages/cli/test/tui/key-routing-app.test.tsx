@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { exitHint } from '../../src/tui/app.tsx';
 import { NOT_NOW_LABEL, invitationLine } from '../../src/tui/screen/menu.tsx';
 import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
@@ -10,7 +11,7 @@ import { runStarted } from '../tui-harness.tsx';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
-const LINE = invitationLine({ profile: CHATGPT }, DEFAULT_KEY_TABLE);
+const LINE = invitationLine({ profile: CHATGPT.id, title: planProfileOf(PLAN_PROFILES, CHATGPT.id).messages.inviteTitle }, DEFAULT_KEY_TABLE);
 
 const PAGE_UP = '\u001b[5~';
 const PAGE_DOWN = '\u001b[6~';
@@ -139,7 +140,7 @@ describe('the loading overlay has a key that leaves it and is closed by the flow
     await untilFrame(app, READING);
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => !shown.includes(READING));
-    answer.resolve(await read());
+    answer.resolve(await read({ kind: 'all' }));
     app.stdin.write('typed');
     expect(await untilFrame(app, 'typed')).not.toContain('Connect a model');
     app.unmount();

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { displayMapOf } from '@momonga/protocol';
 import type { PlanModelsResponse, PlanProfileView, TargetHealth } from '@momonga/protocol';
 import { systemTiming } from '@momonga/foundation';
@@ -35,9 +35,11 @@ const CONTINUE = 'Continue with another model';
 const EMPTY_LINE = 'No other model can answer now. Add one in Model settings…';
 
 const CLAUDE_VIEW: PlanProfileView = (() => {
-  const shipped = planProfileOf('claude-code');
+  const shipped = planProfileOf(PLAN_PROFILES, 'claude-code');
   return {
     id: shipped.id,
+    kind: 'externalCli',
+    connected: true,
     usageUrl: shipped.usageUrl,
     loginLabel: shipped.loginLabel,
     messages: shipped.messages,
@@ -51,7 +53,7 @@ const CLAUDE_ACCOUNT = account({ profile: 'claude-code', label: 'claude-code', e
 const QWEN = 'ollama/qwen3.8:27b';
 const LUNA = 'chatgpt/gpt-6-luna';
 const KEYED = 'openai/gpt-keyed';
-const CHATGPT_MESSAGES = planProfileOf('chatgpt').messages;
+const CHATGPT_MESSAGES = planProfileOf(PLAN_PROFILES, 'chatgpt').messages;
 const PAUSED: TargetHealth = {
   ok: false,
   breaker: 'closed',

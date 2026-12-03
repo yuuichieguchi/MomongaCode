@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -31,7 +32,7 @@ describe('the start route file facts hold every text the start sources of the te
     const skills = createSkillsPort({ loader: createSkillLoader({ home, fileSystem: createNodeSkillFileSystem() }), settings: f.composition.settings });
     const agents = createAgentsPort({ home, fileSystem: createNodeSkillFileSystem(), settings: f.composition.settings, runs: createChildRuns({ store: f.store, listing: async () => ({ models: [], views: { models: [] } as never }) }) });
 
-    const settingsSource = (await loadUserSettings({ env: {}, home, signal: signalNever() })).warnings;
+    const settingsSource = (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: {}, home, signal: signalNever() })).warnings;
     const skillSource = (await skills.load(session, signalNever())).warnings;
     const agentSource = (await agents.load(session, signalNever())).warnings;
     const mcpSource = (await loadSessionMcpServers({ home, settings: f.composition }, session, await f.composition.envFor(session, signalNever()), await f.composition.admitUserSnapshot(signalNever()), 'admit', signalNever(), {})).warnings;

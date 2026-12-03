@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import * as config from '@momonga/config';
 import { loadUserSettings } from '@momonga/config';
@@ -21,7 +22,7 @@ const declaredServers = async (): Promise<ManagedServerDescription[]> => {
   writeSettings(home, {
     models: modelsOf({ bench: { adapter: 'managed', server: DECLARED_ID, model: 'bench-1' } }, { servers: { [DECLARED_ID]: { command: DECLARED_COMMAND, args: ['{socket}'], readyPath: '/health' } } }),
   });
-  const { settings } = await loadUserSettings({ env: process.env, home, signal: new AbortController().signal });
+  const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal });
   const registry = settings.models.servers;
   return [...registeredServersOf(registry)];
 };

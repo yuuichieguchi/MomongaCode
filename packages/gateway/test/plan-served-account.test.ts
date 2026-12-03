@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { createOpenResponsesAdapter } from '@momonga/gateway';
 import { PLAN_ROUTES } from '@momonga/protocol';
 import type { AdapterRequest, AdapterTarget, PlanAccountRef } from '@momonga/protocol';
@@ -37,7 +37,7 @@ const planAdapter = async (authSource: (target: AdapterTarget) => FakeAuth, scri
     capabilities: async () => PLAN_CAPABILITIES,
     clock: createFakeClock(START_MS),
     authSource,
-    errorRules: planProfileOf('chatgpt').errorRules,
+    errorRules: planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules,
   });
   registerCleanup(() => adapter.close());
   return adapter;

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +12,7 @@ describe('the settings of a project are loaded under the signal of the asker', (
     fs.mkdirSync(extra);
     writeJson(userSettingsPath(tree), { permissions: { additionalDirectories: ['./extra'] } });
     const reason = new Error('the request ended');
-    await expect(loadSettings({ env: process.env, signal: AbortSignal.abort(reason), home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) })).rejects.toBe(reason);
+    await expect(loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: AbortSignal.abort(reason), home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) })).rejects.toBe(reason);
   });
 
   it('hands the signal of the asker to the trust decision', async () => {
@@ -24,8 +25,8 @@ describe('the settings of a project are loaded under the signal of the asker', (
         return false;
       },
     };
-    await loadSettings({ env: process.env, signal, home: tree.home, projectDir: tree.project, cli: {}, trust });
-    await loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust, env: {}, referenceEnv: {} });
+    await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal, home: tree.home, projectDir: tree.project, cli: {}, trust });
+    await loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust, env: {}, referenceEnv: {} });
     expect(asked).toEqual([signal, signal, signal]);
   });
 

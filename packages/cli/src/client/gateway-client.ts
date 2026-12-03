@@ -1,7 +1,7 @@
 import { GENERATION_RETIRED_CODE, HOST_READ_BOUND_MS, JsonDepthError, createUdsClient, isRecord, parseOutsideJson } from '@momonga/foundation';
 import type { SocketResolver, UdsClient } from '@momonga/foundation';
 import { checkTraceContent } from './contract.ts';
-import { MODEL_NAMINGS, MODEL_OUTPUT_KINDS, isReasoningEffort, JSON_MODES, MODEL_ENTRY_STATES, PLAN_ACCOUNT_STATES, PLAN_API_PREFIX, PLAN_REVOCATIONS, PLAN_ROUTES, TARGET_ANSWERS, TARGET_BILLINGS, TARGET_HEALTH_REASONS, displayMapOf, isConversationCapabilities, isNotListedCapabilities, isToolCallingState, modelRequestRefusal, notListedMessage, planAccountRefOf, INVALID_GRANT_REASON, PLAN_DISABLED_STATE, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
+import { MODEL_NAMINGS, MODEL_OUTPUT_KINDS, isReasoningEffort, JSON_MODES, MODEL_ENTRY_STATES, PLAN_ACCOUNT_STATES, PLAN_API_PREFIX, PLAN_REVOCATIONS, PLAN_ROUTES, TARGET_ANSWERS, TARGET_BILLINGS, TARGET_HEALTH_REASONS, displayMapOf, isConversationCapabilities, isNotListedCapabilities, isToolCallingState, modelRequestRefusal, notListedMessage, planAccountRefOf, INVALID_GRANT_REASON, PLAN_DISABLED_STATE, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME, PLAN_PROFILE_SHARED_MESSAGE_KEYS } from '@momonga/protocol';
 import type {
   TraceContentPage,
   Capabilities,
@@ -12,6 +12,7 @@ import type {
   ModelViews,
   PlanAccountView,
   PlanAccountsResponse,
+  PlanAgentAccountsResponse,
   PlanActiveRequest,
   PlanRenameRequest,
   PlanRenameResponse,
@@ -21,6 +22,9 @@ import type {
   PlanModelsRequest,
   PlanModelsResponse,
   PlanProfileView,
+  AgentAccountView,
+  AgentProfileView,
+  RequestProfileView,
   PlanResumeRequest,
   PlanResumeResponse,
   PlanSignInBeginRequest,
@@ -79,8 +83,9 @@ const answerBodyOf = (sent: Sent): GatewayAnswerBody | undefined => {
   return isRecord(error) && typeof error['code'] === 'string' && typeof error['message'] === 'string' ? { code: error['code'], message: error['message'] } : undefined;
 };
 
+export const GATEWAY_ACCOUNTS: unique symbol = Symbol('the raw account list, read only by the account-list reader');
+
 export type PlanGatewayClient = {
-  accounts(): Promise<PlanAccountsResponse>;
   signInBegin(request: PlanSignInBeginRequest): Promise<PlanSignInBeginResponse>;
   signInComplete(request: PlanSignInCompleteRequest): Promise<PlanSignInCompleteResponse>;
   signInCancel(request: PlanSignInCancelRequest): Promise<void>;
@@ -102,6 +107,7 @@ export type GatewayClient = {
   contentOf(runId: string, request: { after: number; limit: number }): Promise<TraceContentPage>;
   health(): Promise<GatewayHealth>;
   readonly plan: PlanGatewayClient;
+  [GATEWAY_ACCOUNTS](): Promise<PlanAccountsResponse>;
   close(): Promise<void>;
 };
 
@@ -240,23 +246,33 @@ const isGatewayHealth = (value: unknown): value is GatewayHealth =>
   oneOf(value['state'], ['running', 'retiring', 'draining']) &&
   typeof value['activeRequests'] === 'number';
 
-const isProfileMessages = (value: unknown): boolean =>
-  isRecord(value) &&
-  ['identityLabel', 'pickerLabel', 'apiKeyLabel', 'inviteTitle', 'description', 'planInUseLabel', 'manageUsageLabel', 'usageLimitMessage', 'signInExpiredMessage', 'signInRequiredMessage', 'planNotEnabledMessage', 'notEligibleMessage'].every((key) => isString(value[key])) &&
-  isRecord(value['firstSignIn']) &&
-  ['title', 'body', 'action'].every((key) => isRecord(value['firstSignIn']) && isString(value['firstSignIn'][key]));
+const REQUEST_ONLY_MESSAGE_KEYS = ['identityLabel', 'apiKeyLabel', 'manageUsageLabel', 'usageLimitMessage', 'signInExpiredMessage', 'planNotEnabledMessage', 'notEligibleMessage'] as const;
+
+const isFirstSignIn = (value: unknown): boolean => isRecord(value) && ['title', 'body', 'action'].every((key) => isString(value[key]));
+
+const isAgentProfileMessages = (value: unknown): boolean => isRecord(value) && PLAN_PROFILE_SHARED_MESSAGE_KEYS.every((key) => isString(value[key]));
+
+const isRequestProfileMessages = (value: unknown): boolean => isAgentProfileMessages(value) && isRecord(value) && REQUEST_ONLY_MESSAGE_KEYS.every((key) => isString(value[key])) && isFirstSignIn(value['firstSignIn']);
 
 const isExternalCliView = (value: unknown): boolean =>
   isRecord(value) && isString(value['command']) && isString(value['loginCommand']) && isString(value['installHint']);
 
-const isProfileView = (value: unknown): value is PlanProfileView =>
+const isProfileViewCommon = (value: Record<string, unknown>): boolean => isString(value['id']) && typeof value['connected'] === 'boolean' && isString(value['loginLabel']);
+
+const isAgentProfileView = (value: unknown): value is AgentProfileView =>
+  isRecord(value) && value['kind'] === 'acpAgent' && isProfileViewCommon(value) && isAgentProfileMessages(value['messages']) && value['usageUrl'] === undefined && value['externalCli'] === undefined;
+
+const isRequestProfileView = (value: unknown): value is RequestProfileView =>
   isRecord(value) &&
-  isString(value['id']) &&
+  (value['kind'] === 'oauth' ? value['externalCli'] === undefined : value['kind'] === 'externalCli' && isExternalCliView(value['externalCli'])) &&
+  isProfileViewCommon(value) &&
   isString(value['usageUrl']) &&
-  isString(value['loginLabel']) &&
-  isProfileMessages(value['messages']) &&
-  (value['usesHostIdentity'] === undefined || typeof value['usesHostIdentity'] === 'boolean') &&
-  (value['externalCli'] === undefined || isExternalCliView(value['externalCli']));
+  typeof value['usesHostIdentity'] === 'boolean' &&
+  isRequestProfileMessages(value['messages']);
+
+const isProfileView = (value: unknown): value is PlanProfileView => isRequestProfileView(value) || isAgentProfileView(value);
+
+const isAgentModel = (value: unknown): boolean => isRecord(value) && isString(value['id']) && isString(value['name']);
 
 const isAccountView = (value: unknown): value is PlanAccountView =>
   isRecord(value) &&
@@ -268,9 +284,18 @@ const isAccountView = (value: unknown): value is PlanAccountView =>
   Array.isArray(value['pinnedBy']) &&
   value['pinnedBy'].every(isString) &&
   isOptional(value['paused'], (paused) => isRecord(paused) && isOptional(paused['until'], isString)) &&
-  isOptional(value['cause'], isString);
+  isOptional(value['cause'], isString) &&
+  isOptional(value['models'], (models) => Array.isArray(models) && models.every(isAgentModel)) &&
+  isOptional(value['reported'], Array.isArray);
 
 const isListProblem = (value: unknown): boolean => isRecord(value) && isString(value['file']) && isString(value['cause']);
+
+const isAgentAccountView = (value: unknown): value is AgentAccountView =>
+  isAccountView(value) &&
+  ((value.state === 'active' && value.models !== undefined && value.reported !== undefined) || (value.state === 'needs_sign_in' && value.cause !== undefined));
+
+export const isAgentAccountsResponse = (value: unknown): value is PlanAgentAccountsResponse =>
+  isRecord(value) && Array.isArray(value['profiles']) && value['profiles'].every(isAgentProfileView) && Array.isArray(value['accounts']) && value['accounts'].every(isAgentAccountView);
 
 const isAccountsResponse = (value: unknown): value is PlanAccountsResponse =>
   isRecord(value) &&
@@ -373,8 +398,9 @@ export const createGatewayClient = (options: { resolveSocket: SocketResolver }):
     return answered.value;
   };
 
+  const accounts = (): Promise<PlanAccountsResponse> => checked('GET', `${PLAN_API_PREFIX}${PLAN_ROUTES.accounts}`, undefined, isAccountsResponse, 'an account list');
+
   const plan: PlanGatewayClient = {
-    accounts: () => checked('GET', `${PLAN_API_PREFIX}${PLAN_ROUTES.accounts}`, undefined, isAccountsResponse, 'an account list'),
     signInBegin: (request) => checked('POST', `${PLAN_API_PREFIX}${PLAN_ROUTES.signInBegin}`, request, isBeginResponse, 'a sign-in attempt'),
     signInComplete: (request) => checked('POST', `${PLAN_API_PREFIX}${PLAN_ROUTES.signInComplete}`, request, isCompleteResponse, 'a sign-in outcome'),
     signInCancel: async (request) => {
@@ -422,5 +448,5 @@ export const createGatewayClient = (options: { resolveSocket: SocketResolver }):
     return checkTraceContent(await getJson(path, 'a trace content page'), `GET ${path}`);
   };
 
-  return { modelList, models, modelOf, capabilitiesOf, contextWindowOf, contentOf, health, plan, close: () => http.close() };
+  return { modelList, models, modelOf, capabilitiesOf, contextWindowOf, contentOf, health, plan, [GATEWAY_ACCOUNTS]: accounts, close: () => http.close() };
 };

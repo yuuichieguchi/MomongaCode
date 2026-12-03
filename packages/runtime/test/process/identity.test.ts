@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { StoreIdentityError } from '@momonga/store';
@@ -103,10 +104,10 @@ describe('database identity check (fake timers and fake clock, in-process gatewa
       if (msg === 'startup.step' && step === 'timers') replaceFile(stack.temp.paths.databases.runtime);
     });
     const stdout = captureStream();
-    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, clock, timers, logger, stdout })));
+    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, clock, timers, logger, stdout })));
     expect(error).toBeInstanceOf(StoreIdentityError);
     expect(stepsLogged(logger).at(-1)).toBe('ready');
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(stdout.chunks).toEqual([]);
     expect(await isLockFree(firstGeneration(stack.temp.paths).locks.runtime)).toBe(true);
     expect(timers.pending()).toEqual([]);
@@ -157,7 +158,7 @@ describe('database identity check (fake timers and fake clock, in-process gatewa
       if (msg === 'startup.step' && step === 'ready') spy = injectStatFailure(stack.temp.paths.databases.runtime, injected);
     });
     try {
-      const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, clock, timers, logger, stdout: captureStream() })));
+      const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, clock, timers, logger, stdout: captureStream() })));
       expect(error).toBe(injected);
       expect(error).not.toBeInstanceOf(StoreIdentityError);
     } finally {

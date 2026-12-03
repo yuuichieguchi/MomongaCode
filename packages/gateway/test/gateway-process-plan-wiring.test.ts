@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -140,7 +141,7 @@ describe('models.billingChanges of the user settings reaches the alias walk (P5a
         { fallbackTo: ['paid'], ...(billingChanges === undefined ? {} : { billingChanges }) },
       ),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     return { serving, post: async () => readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: 'free/m', input: userInput('hi') })) };
   };
 

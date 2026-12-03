@@ -1,7 +1,7 @@
 import { zstdDecompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { createOpenResponsesAdapter } from '@momonga/gateway';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { SESSION_ID_HEADER } from '@momonga/protocol';
 import { PLAN_RESPONSES_PATH, UNCONFIGURED_NETWORK, UNDICI_DEFAULT_LIVENESS, createFakeClock, openResponsesTextReply, startFakePlanResponses } from '@momonga/testkit';
 import type { FakePlanResponses, FakeUpstreamReply } from '@momonga/testkit';
@@ -9,7 +9,7 @@ import type { PlanRequestWire } from '../src/adapters/open-responses/types.ts';
 import { START_MS, postJson, readJson, registerCleanup, startGateway, userInput } from './gateway-helpers.ts';
 import { PLAN_CAPABILITIES, fakeAuth, posts } from './plan-auth-support.ts';
 
-const PROFILE_WIRE = planProfileOf('chatgpt').requestWire;
+const PROFILE_WIRE = planProfileOf(PLAN_PROFILES, 'chatgpt').requestWire;
 
 const SESSION_HEADERS = ['session-id', 'thread-id', 'x-client-request-id'];
 
@@ -24,7 +24,7 @@ const startRoute = async (script: FakeUpstreamReply[], requestWire: PlanRequestW
     capabilities: async () => PLAN_CAPABILITIES,
     clock: createFakeClock(START_MS),
     authSource: () => fakeAuth(),
-    errorRules: planProfileOf('chatgpt').errorRules,
+    errorRules: planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules,
     ...(requestWire === undefined ? {} : { requestWire }),
   });
   registerCleanup(() => adapter.close());

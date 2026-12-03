@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { loadUserSettings } from '@momonga/config';
@@ -23,7 +24,7 @@ const listedCounters = async (socketPath: string): Promise<Record<string, string
   return listedCountersOf(models.body, 'primary/system');
 };
 
-const resolvedSettings = async (home: string) => (await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings;
+const resolvedSettings = async (home: string) => (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings;
 
 const resolvedPrimary = async (home: string) => {
   const target = (await resolvedSettings(home)).models.models.get('primary/system');
@@ -38,7 +39,7 @@ describe('the counters a started gateway lists', () => {
     const fake = await startFake({ scenario: 'tools-ok' });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ primary: ccTarget(fake.socketPath, { toolCalling: 'native' }) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const counters = await listedCounters(handle.socketPath);
 
@@ -53,10 +54,10 @@ describe('the counters a started gateway lists', () => {
     const secondHome = makeHome();
     writeSettings(secondHome, settings);
 
-    const first = await launchGateway({ generation: FIRST_GENERATION, home: firstHome, env: baseEnv(firstHome, { [KEY_VARIABLE]: 'first-value-of-the-key' }), version: PROCESS_VERSION });
+    const first = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: firstHome, env: baseEnv(firstHome, { [KEY_VARIABLE]: 'first-value-of-the-key' }), version: PROCESS_VERSION });
     const firstCounters = await listedCounters(first.socketPath);
     await first.close();
-    const second = await launchGateway({ generation: FIRST_GENERATION, home: secondHome, env: baseEnv(secondHome, { [KEY_VARIABLE]: 'second-value-of-the-key' }), version: PROCESS_VERSION });
+    const second = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: secondHome, env: baseEnv(secondHome, { [KEY_VARIABLE]: 'second-value-of-the-key' }), version: PROCESS_VERSION });
     const secondCounters = await listedCounters(second.socketPath);
 
     expect(firstCounters['primary/system']).toMatch(/^[0-9a-f]{64}$/);
@@ -71,7 +72,7 @@ describe('the counters a started gateway lists', () => {
       writeSettings(home, settings);
       const host = await fakeSecretHost(makeHome(), KEYCHAIN_HOST);
       const security = portOnSecretHost(createFakeSecurityPort(() => ({ [SECRET_NAME]: value })), KEYCHAIN_HOST, host);
-      const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home, host.env), version: PROCESS_VERSION, execWithStdin: security });
+      const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home, host.env), version: PROCESS_VERSION, execWithStdin: security });
       const counters = await listedCounters(handle.socketPath);
       await handle.close();
       return { counters, reads: security.calls };
@@ -94,7 +95,7 @@ describe('the counters a started gateway lists', () => {
       const home = makeHome();
       writeSettings(home, settings);
       await saveEndpointRecord(path.join(homePaths(home).root, 'state', 'probe'), key, identity, IDENTITY_FIELDS, makeReport(1, 1), CURRENT_DIALECTS, testKernelLock());
-      const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+      const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
       const counters = await listedCounters(handle.socketPath);
       await handle.close();
       return { counters, target: await resolvedPrimary(home), outputPolicy: await resolvedOutputPolicy(home) };
@@ -115,7 +116,7 @@ describe('the counters a started gateway lists', () => {
     const launchWith = async (effort: Record<string, unknown>, every: Record<string, unknown>) => {
       const home = makeHome();
       writeSettings(home, { models: modelsOf({ primary: ccTarget(fake.socketPath, { toolCalling: 'native', capabilities: reasoning, ...effort }) }, every) });
-      const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+      const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
       const listed = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
       const entry = (listed.body as { data: { id: string; effort?: string }[] }).data.find((candidate) => candidate.id === 'primary/system');
       const counters = listedCountersOf(listed.body, 'primary/system');

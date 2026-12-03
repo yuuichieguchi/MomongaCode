@@ -1,3 +1,4 @@
+import type { PlanClient } from '../src/plan/account-list.ts';
 import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +7,7 @@ import { fixedSocket } from '@momonga/foundation';
 import type { MomongaModelEntry, MomongaModelList } from '@momonga/protocol';
 import { registerCleanup, withTempDir } from '@momonga/testkit';
 import { createGatewayClient } from '../src/client/gateway-client.ts';
-import type { GatewayClient, PlanGatewayClient } from '../src/client/gateway-client.ts';
+import type { GatewayClient } from '../src/client/gateway-client.ts';
 import { authStatus } from '../src/commands/auth.ts';
 import { formatModels, modelsDocumentOf } from '../src/commands/models.ts';
 import { CHATGPT } from './fake-plan-gateway.tsx';
@@ -117,7 +118,7 @@ describe('the CLI shows a model that is not listed with capabilities by its stat
 
   it('auth status prints the model line of an unavailable model', async () => {
     const written: string[] = [];
-    const plan = { accounts: async () => ({ profiles: [CHATGPT], accounts: [] }) } as unknown as PlanGatewayClient;
+    const plan = { accounts: async () => ({ profiles: [CHATGPT], accounts: [] }) } as unknown as PlanClient;
     expect(await authStatus({ stdout: { write: (text: string) => void written.push(text) }, plan, listing: async () => LISTED }, { json: false, model: 'plan-model' })).toBe(0);
     expect(written.join('').split('\n')).toContain('model: plan-model (plan)');
   });

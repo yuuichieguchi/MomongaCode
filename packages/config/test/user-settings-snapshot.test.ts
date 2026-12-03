@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -24,7 +25,7 @@ const writeTextAt = (file: string, text: string, at: Date): void => {
 
 const cacheFor = (tree: Tree) => {
   const warnings: string[] = [];
-  const cache = createUserSettingsCache({ env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
+  const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
   return { cache, warnings };
 };
 
@@ -163,7 +164,7 @@ describe('loaders taking a user layer', () => {
     writeAt(file, { env: { TZ: 'snapshot' }, autoUpdates: false }, T0);
     const user = await snapshotUser(tree);
     fs.rmSync(file);
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree), user });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree), user });
     expect(result.settings.env).toEqual({ TZ: 'snapshot' });
     expect(result.settings.autoUpdates).toBe(false);
     expect(result.files).toContain(file);
@@ -175,14 +176,14 @@ describe('loaders taking a user layer', () => {
     writeAt(file, { env: { TZ: 'snapshot' } }, T0);
     const user = await snapshotUser(tree);
     writeAt(file, { env: { TZ: 'rewritten' } }, T1);
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree), user });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree), user });
     expect(result.settings.env).toEqual({ TZ: 'snapshot' });
   });
 
   it('loadSettings without a user layer still reads the user settings file', async () => {
     const tree = makeTree();
     writeAt(userSettingsPath(tree), { env: { TZ: 'file' } }, T0);
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.env).toEqual({ TZ: 'file' });
   });
 
@@ -192,7 +193,7 @@ describe('loaders taking a user layer', () => {
     writeAt(file, { mcpServers: { snap: { command: 'snap-server' } } }, T0);
     const user = await snapshotUser(tree);
     fs.rmSync(file);
-    const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user });
+    const result = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user });
     expect(result.enabled.map((entry) => [entry.name, entry.scope, entry.config])).toEqual([['snap', 'user', { command: 'snap-server' }]]);
   });
 });

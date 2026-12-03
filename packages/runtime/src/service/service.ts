@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import http from 'node:http';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
@@ -48,6 +49,7 @@ const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const TWO_MIB = 2 * 1024 * 1024;
 
 export type RunServiceOptions = {
+  planProfiles: PlanProfiles;
   startSignal?: AbortSignal;
   markerOwners?: MarkerOwners;
   store: RuntimeStore;
@@ -98,6 +100,7 @@ export type RunServiceOptions = {
   reportCost: ReportRouteDeps['reportCost'];
   runTraceContent: ReportRouteDeps['runTraceContent'];
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
+  agentAccounts: RunAppDeps['agentAccounts'];
   mcp: McpAdminPort;
   fileFacts: RunAppDeps['fileFacts'];
   modelReasoningNotices: RunAppDeps['modelReasoningNotices'];
@@ -197,6 +200,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     store: options.store,
     clock: options.clock,
     home: options.home,
+    planProfiles: options.planProfiles,
     personCapability,
     version: options.version,
     modelListing: options.modelListing,
@@ -241,6 +245,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     reportCost: options.reportCost,
     runTraceContent: options.runTraceContent,
     recomputeFacts: options.recomputeFacts,
+    agentAccounts: options.agentAccounts,
     mcp: options.mcp,
     fileFacts: options.fileFacts,
     modelReasoningNotices: options.modelReasoningNotices,

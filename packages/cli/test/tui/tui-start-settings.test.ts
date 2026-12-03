@@ -1,10 +1,11 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readTuiStart, setByPerson } from '../../src/tui/tui-start-settings.ts';
 import { freshPlace, localFileOf, writeSettings } from './settings-harness.tsx';
 
-const read = (place: ReturnType<typeof freshPlace>) => readTuiStart({ env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => false });
+const read = (place: ReturnType<typeof freshPlace>) => readTuiStart({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => false });
 
 describe('the terminal settings at the start', () => {
   it('notify when a run ends or needs you with auto when nothing is stored', async () => {
@@ -35,11 +36,11 @@ describe('the terminal settings at the start', () => {
   it('apply the project layer of a trusted folder at the start, and do not apply it when the folder is not trusted', async () => {
     const place = freshPlace();
     writeSettings(place.projectFile, { tui: { theme: 'light' } });
-    const trusted = await readTuiStart({ env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
+    const trusted = await readTuiStart({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
     if (trusted.kind !== 'loaded') throw new Error('expected the settings to load');
     expect(trusted.settings.theme).toBe('light');
     expect(trusted.sources.theme).toBe('project');
-    const untrusted = await readTuiStart({ env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => false });
+    const untrusted = await readTuiStart({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => false });
     if (untrusted.kind !== 'loaded') throw new Error('expected the settings to load');
     expect(untrusted.settings.theme).toBe('auto');
   });
@@ -68,7 +69,7 @@ describe('the terminal settings at the start', () => {
   it('do not count a screen mode, mouse or copy on select stored in a trusted project file as set by the person, even when it equals the value in force', async () => {
     const place = freshPlace();
     writeSettings(place.projectFile, { tui: { screen: 'fullscreen', mouse: true, copyOnSelect: true } });
-    const start = await readTuiStart({ env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
+    const start = await readTuiStart({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
     if (start.kind !== 'loaded') throw new Error(`expected the settings to load: ${start.message}`);
     expect([start.sources.screen, start.sources.mouse, start.sources.copyOnSelect]).toEqual(['default', 'default', 'default']);
     expect([setByPerson(start, 'screen'), setByPerson(start, 'mouse'), setByPerson(start, 'copyOnSelect')]).toEqual([false, false, false]);
@@ -89,7 +90,7 @@ describe('the terminal settings at the start', () => {
     const place = freshPlace();
     writeSettings(place.userFile, { tui: { mouse: true, copyOnSelect: true } });
     writeSettings(place.projectFile, { tui: { mouse: true, copyOnSelect: true } });
-    const start = await readTuiStart({ env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
+    const start = await readTuiStart({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, projectDir: place.project, userFile: place.userFile, signal: new AbortController().signal, isTrusted: async () => true });
     if (start.kind !== 'loaded') throw new Error(`expected the settings to load: ${start.message}`);
     expect([start.sources.mouse, start.sources.copyOnSelect]).toEqual(['user', 'user']);
     expect([setByPerson(start, 'mouse'), setByPerson(start, 'copyOnSelect')]).toEqual([true, true]);

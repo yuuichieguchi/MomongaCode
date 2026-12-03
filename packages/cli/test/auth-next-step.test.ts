@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { EXIT_OK, systemTiming } from '@momonga/foundation';
 import type { PlanSignInCompleteResponse } from '@momonga/protocol';
@@ -11,7 +12,7 @@ const login = async (complete: PlanSignInCompleteResponse): Promise<string> => {
   const written: string[] = [];
   const backend = fakePlanBackend({ accounts: [], complete });
   const code = await authLogin(
-    {
+    { planProfiles: PLAN_PROFILES,
       stdout: { write: (text) => void written.push(text) },
       stderr: { write: () => undefined },
       plan: backend.plan,

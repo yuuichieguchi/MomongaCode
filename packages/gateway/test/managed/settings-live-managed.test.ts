@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../../src/process-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,7 +97,7 @@ const trailIn = (home: string): Trail => {
 
 const launch = async (home: string, trail?: Trail) => {
   const output = trail === undefined ? { stdout: { write: () => true } } : { stdout: trail.stream, logger: createJsonLogger({ service: 'gateway', clock: systemClock, stream: trail.stream, level: 'debug' }) };
-  const handle = await registerOwned(registerCleanup, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  locks: testLocks(), ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, ...output }));
+  const handle = await registerOwned(registerCleanup, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  locks: testLocks(), ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, ...output }));
   registerCleanup(async () => {
     await handle.close({ ...DEFAULT_STOP_VALUES, closeGraceMs: 0, managedServerStopGraceMs: 0 });
   });

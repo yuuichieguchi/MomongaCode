@@ -1,8 +1,9 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { assertPlanProfile, planProfileOf } from '../src/plan-profiles.ts';
 
 const withOAuth = (change: Record<string, string>): unknown => {
-  const shipped = structuredClone(planProfileOf('chatgpt')) as unknown as { oauth: Record<string, unknown> };
+  const shipped = structuredClone(planProfileOf(PLAN_PROFILES, 'chatgpt')) as unknown as { oauth: Record<string, unknown> };
   return { ...shipped, oauth: { ...shipped.oauth, ...change } };
 };
 

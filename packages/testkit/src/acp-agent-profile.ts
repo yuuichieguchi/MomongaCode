@@ -10,6 +10,7 @@ export const testAgentProfileData = (): Record<string, unknown> => ({
     description: 'Runs each session in the local Test Agent program.',
     planInUseLabel: 'Using Test Agent plan',
     signInRequiredMessage: 'Not signed in to Test Agent',
+    inviteTitle: 'Use your Test Agent plan in this app.',
   },
   acpAgent: {
     command: 'test-agent-program-never-started',

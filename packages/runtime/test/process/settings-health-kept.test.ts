@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createUserSettingsCache, noKeptRecords } from '@momonga/config';
@@ -22,7 +23,7 @@ describe('the last good copy survives a restart (SettingsHealth Persist, restart
     expect((await f.composition.settings.rules(session, new AbortController().signal)).map((rule) => rule.text)).toEqual(['Bash(ls)']);
 
     breakProjectFile(f.temp.project);
-    const restarted = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache: makeCache(f.temp.home), store: f.store });
+    const restarted = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache: makeCache(f.temp.home), store: f.store });
 
     expect((await restarted.settings.rules(session, new AbortController().signal)).map((rule) => rule.text)).toEqual(['Bash(ls)']);
   });
@@ -56,8 +57,8 @@ describe('every settings file reports a kept copy the same way: one file warning
     await f.store.trust.setAsked(f.temp.project, 'trusted', NEVER_CANCELLED);
     writeProjectSettings(f.temp.project, {});
     const warnings: string[] = [];
-    const cache = createUserSettingsCache({ env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: noKeptRecords });
-    const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache, store: f.store });
+    const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: noKeptRecords });
+    const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache, store: f.store });
     const session = createSession(f.store, f.temp.project, { env: { PLAIN: '1' } });
     await composition.settings.rules(session, new AbortController().signal);
 

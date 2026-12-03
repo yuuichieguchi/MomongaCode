@@ -279,7 +279,7 @@ describe('7: a panel that appears on its own at launch takes no key pressed befo
     await completing.promise;
     await driver.pause(500);
     expect(driver.app.frames.some((frame) => frame.includes('Save this account'))).toBe(false);
-    expect((await driver.backend.plan.accounts()).accounts.filter((listed) => listed.state === 'active')).toEqual([]);
+    expect((await driver.backend.plan.accounts({ kind: 'none' })).accounts.filter((listed) => listed.state === 'active')).toEqual([]);
     driver.app.unmount();
   });
 

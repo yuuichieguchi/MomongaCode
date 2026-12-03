@@ -1,3 +1,5 @@
+import { createAccountListReader } from '../src/plan/account-list.ts';
+import { GATEWAY_ACCOUNTS } from '../src/client/gateway-client.ts';
 import type { TestContext } from 'vitest';
 import type { GatewayHealth, LocalServerDetection, PlanAccountsResponse } from '@momonga/protocol';
 import { serviceModelsReader } from '../src/commands/models.ts';
@@ -86,6 +88,7 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
       modelsHost: (signal) => ({
         home: harness.shell.home,
         settingsFile: harness.shell.settingsFile,
+        planProfiles: harness.shell.planProfiles,
         lock: harness.shell.lock,
         platform: harness.shell.platform,
         files: harness.shell.files,
@@ -113,7 +116,7 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
         fakes.holdHealth === true
           ? new Promise<never>(() => undefined)
           : { ok: true, models: fakes.health ?? {}, version: '0.0.0', apiVersion: 1, pid: 1, startedAt: '2026-11-10T00:00:00.000Z', state: 'running', activeRequests: 0 },
-      plan: { accounts: async () => fakes.accounts ?? { profiles: [], accounts: [] } } as ModelsFlowContext['backend']['plan'],
+      plan: createAccountListReader({ gateway: (use) => use({ [GATEWAY_ACCOUNTS]: async () => fakes.accounts ?? { profiles: [], accounts: [] } }), agents: async () => ({ profiles: [], accounts: [] }) }),
     },
     overlays: { choose, promptText },
     found: createFoundServers(),

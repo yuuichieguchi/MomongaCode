@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import path from 'node:path';
 import { INHERITED_CLASSIFIER, appendPermissionRule, approveProjectItems, autoFitKeyOf, readClassifierProbeKeys, ConfigError, settingsWriterPorts, systemFileLockPorts, credentialNamesOf, loadSettings, stripCredentialEnv } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, FlagApproval, KeptLayers, LoadSettingsResult, ResolvedSettings, SettingsUse, TrustOracle, UserLayer, UserSettingsCache } from '@momonga/config';
@@ -15,6 +16,7 @@ const hasCredentialRules = (rules: CredentialRules): boolean => Object.values(ru
 export type UserSnapshot = { settings: ResolvedSettings; user: UserLayer };
 
 export type SettingsCompositionOptions = {
+  planProfiles: PlanProfiles;
   home: string;
   platform: NodeJS.Platform;
   cache: UserSettingsCache;
@@ -23,6 +25,7 @@ export type SettingsCompositionOptions = {
 };
 
 export type SettingsComposition = {
+  planProfiles: PlanProfiles;
   settings: SettingsPort;
   sessionCreateSettings(cwd: string, signal: AbortSignal): Promise<SessionCreateSettings>;
   sessionReadSettings(cwd: string, signal: AbortSignal): Promise<SessionCreateSettings>;
@@ -40,7 +43,7 @@ export type SettingsComposition = {
   admitted<T>(admit: () => Promise<T> | T): Promise<T>;
 };
 
-export const createSettingsComposition = ({ home, platform, cache, store, lock }: SettingsCompositionOptions): SettingsComposition => {
+export const createSettingsComposition = ({ home, platform, cache, store, lock, planProfiles }: SettingsCompositionOptions): SettingsComposition => {
   if (!path.isAbsolute(home)) throw new TypeError(`home must be an absolute path, got ${home}`);
 
   const trustOracle: TrustOracle = { isTrusted: async (dir, signal) => (await store.trust.decisionAsked(dir, signal)).decision === 'trusted' };
@@ -79,7 +82,7 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock }
   const keptLayers = (use: SettingsUse): KeptLayers => ({ store: cache.kept, use });
 
   const settingsFor = (cwd: string, snapshot: UserSnapshot, use: SettingsUse, signal: AbortSignal, sandboxNetwork: SandboxNetworkSetting | null = null): Promise<LoadSettingsResult> =>
-    loadSettings({ env: process.env, home, projectDir: cwd, cli: sandboxNetwork === null ? {} : { sandboxNetwork }, trust: trustOracle, signal, user: snapshot.user, kept: keptLayers(use) });
+    loadSettings({ planProfiles, env: process.env, home, projectDir: cwd, cli: sandboxNetwork === null ? {} : { sandboxNetwork }, trust: trustOracle, signal, user: snapshot.user, kept: keptLayers(use) });
 
   const loadSessionSettings = (cwd: string, snapshot: UserSnapshot, signal: AbortSignal): Promise<LoadSettingsResult> => settledOrAborted(settingsFor(cwd, snapshot, 'read', signal), signal);
 
@@ -165,5 +168,5 @@ export const createSettingsComposition = ({ home, platform, cache, store, lock }
   const recordFlagApprovals = (projectDir: string, approved: readonly FlagApproval[], signal: AbortSignal): Promise<void> =>
     approveProjectItems(home, projectDir, approved.map((item) => ({ kind: 'mcp', name: item.name, config: item.config, digest: item.digest })), settingsWriterPorts(home, { lock, ports: systemFileLockPorts, signal }));
 
-  return { settings, sessionCreateSettings, sessionReadSettings, autoModeKey, keptLayers, recordFlagApprovals, envFor, referenceEnvFor, takeUserSnapshot, userSnapshot, admitUserSnapshot, loadSessionSettings, sandboxNetwork: sessionSandboxNetwork, trustOracle, admitted };
+  return { planProfiles, settings, sessionCreateSettings, sessionReadSettings, autoModeKey, keptLayers, recordFlagApprovals, envFor, referenceEnvFor, takeUserSnapshot, userSnapshot, admitUserSnapshot, loadSessionSettings, sandboxNetwork: sessionSandboxNetwork, trustOracle, admitted };
 };

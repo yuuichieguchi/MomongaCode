@@ -45,7 +45,7 @@ export type McpAdminOptions = {
   timers: ServiceTimers;
   logger: JsonLogger;
   report(error: unknown): void;
-  settings: Pick<SettingsComposition, 'envFor' | 'referenceEnvFor' | 'admitUserSnapshot' | 'keptLayers' | 'trustOracle' | 'recordFlagApprovals'>;
+  settings: Pick<SettingsComposition, 'envFor' | 'referenceEnvFor' | 'admitUserSnapshot' | 'keptLayers' | 'trustOracle' | 'recordFlagApprovals' | 'planProfiles'>;
   helper: HeadersHelperHost;
   remote: Omit<McpRemotePorts, 'network'>;
   network: NetworkOf;
@@ -68,7 +68,7 @@ type Attempt = {
 };
 
 export const loadSessionMcpServers = (
-  options: { home: string; settings: Pick<SettingsComposition, 'trustOracle' | 'keptLayers' | 'referenceEnvFor' | 'recordFlagApprovals'> },
+  options: { home: string; settings: Pick<SettingsComposition, 'trustOracle' | 'keptLayers' | 'referenceEnvFor' | 'recordFlagApprovals' | 'planProfiles'> },
   session: Pick<Session, 'cwd' | 'mcpServers' | 'env'>,
   env: ToolEnv,
   snapshot: UserSnapshot,
@@ -78,6 +78,7 @@ export const loadSessionMcpServers = (
 ): ReturnType<typeof loadMcpServers> =>
   options.settings.referenceEnvFor(session, snapshot, signal).then((referenceEnv) => loadMcpServers({
     home: options.home,
+    planProfiles: options.settings.planProfiles,
     projectDir: session.cwd,
     trust: options.settings.trustOracle,
     env,

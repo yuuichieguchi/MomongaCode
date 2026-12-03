@@ -63,8 +63,8 @@ export type CliSession = {
   close(): Promise<void>;
 };
 
-export const environmentSnapshot = async (ports: Pick<CliPorts, 'env' | 'home'>, signal: AbortSignal): Promise<Record<string, string>> => {
-  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal });
+export const environmentSnapshot = async (ports: Pick<CliPorts, 'env' | 'home' | 'planProfiles'>, signal: AbortSignal): Promise<Record<string, string>> => {
+  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal, planProfiles: ports.planProfiles });
   const defined = Object.fromEntries(Object.entries(ports.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
   return stripCredentialEnv(defined, credentialEnvNames(settings.models), settings.credentials).env;
 };

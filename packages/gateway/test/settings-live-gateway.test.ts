@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../src/process-ports.ts';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -62,7 +63,7 @@ const startStack = async (context: CleanupContext, settings: unknown, env: Recor
   prepareHome(home);
   replaceSettings(home, settings);
   const chunks: string[] = [];
-  const handle = await registerOwned(context, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
+  const handle = await registerOwned(context, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
     locks: testLocks(),
     generation: FIRST_GENERATION,
     home,
@@ -390,7 +391,7 @@ const startKeyedStack = async (context: CleanupContext, fake: FakeChatCompletion
   prepareHome(home);
   await beforeStart(home);
   replaceSettings(home, keyedTarget(fake));
-  const handle = await registerOwned(context, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform, locks: testLocks(), generation: FIRST_GENERATION, home, env: baseEnv(home, env), version: PROCESS_VERSION, stdout: { write: () => true } }));
+  const handle = await registerOwned(context, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform, locks: testLocks(), generation: FIRST_GENERATION, home, env: baseEnv(home, env), version: PROCESS_VERSION, stdout: { write: () => true } }));
   registerCleanup(context, async () => {
     await handle.close(NO_GRACE);
   });
@@ -459,7 +460,7 @@ describe('S8 gateway: every supervisor reply that is not a value is unset, and i
     await replyingSupervisor(context, home, status, body);
     replaceSettings(home, keyedTarget(a));
     const chunks: string[] = [];
-    const handle = await registerOwned(context, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
+    const handle = await registerOwned(context, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
       locks: testLocks(),
       generation: FIRST_GENERATION,
       home,

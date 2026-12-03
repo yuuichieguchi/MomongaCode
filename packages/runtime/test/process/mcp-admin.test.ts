@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { approvalDigestOf } from '@momonga/config';
@@ -89,7 +90,7 @@ const setup = async (remoteUrl: string = REMOTE_URL) => {
     report: reporter.report,
     readCloseGraceMs: () => CLOSE_GRACE_MS,
     readConnectTimeoutMs: () => CONNECT_TIMEOUT_MS,
-    settings: {
+    settings: { planProfiles: PLAN_PROFILES,
       envFor: async () => ({}),
       referenceEnvFor: async () => ({}),
       admitUserSnapshot: async (signal) => {

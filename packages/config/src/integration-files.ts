@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import path from 'node:path';
 import { canonicalJson, sha256Hex } from '@momonga/foundation';
 import type { HooksSettings } from '@momonga/protocol';
@@ -87,9 +88,9 @@ const hooksFileOf = (settings: Settings, source: string): HooksFile => ({ source
 
 const mcpFileOf = (settings: Settings, source: string): McpFile => ({ source, servers: settings.mcpServers ?? {} });
 
-export const readIntegrationFiles = async (home: string, { hooks, mcp }: IntegrationSelection, asker: Asker): Promise<IntegrationFiles> => ({
-  hooks: hooks ? await readKind(hooksDirectoryOf(home), asker, hooksFileOf, assertHooksFile) : NOT_READ,
-  mcp: mcp ? await readKind(mcpDirectoryOf(home), asker, mcpFileOf, assertMcpFile) : NOT_READ,
+export const readIntegrationFiles = async (home: string, { hooks, mcp }: IntegrationSelection, asker: Asker, planProfiles: PlanProfiles): Promise<IntegrationFiles> => ({
+  hooks: hooks ? await readKind(hooksDirectoryOf(home), asker, hooksFileOf, (value, source) => assertHooksFile(value, source, planProfiles)) : NOT_READ,
+  mcp: mcp ? await readKind(mcpDirectoryOf(home), asker, mcpFileOf, (value, source) => assertMcpFile(value, source, planProfiles)) : NOT_READ,
 });
 
 export const withIntegrationKey = (settingsKey: string, { hooks, mcp }: IntegrationFiles): string =>

@@ -72,7 +72,6 @@ const NAMED_ONLY_BY_TESTS: readonly string[] = [
   'LoopbackRedirect',
   'MARKER_KINDS',
   'MAX_SYMLINK_HOPS',
-  'MINIMAL_CHILD_PATH',
   'ManagedInstance',
   'MomongaDirectoryError',
   'NETWORK_SCOPE_KINDS',

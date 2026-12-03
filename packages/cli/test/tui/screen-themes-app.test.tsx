@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import path from 'node:path';
@@ -44,7 +45,7 @@ const settingsFileOf = (home: string): string => momongaLayout(home, process.pla
 const storedIn = (home: string): unknown => JSON.parse(fs.readFileSync(settingsFileOf(home), 'utf8'));
 
 const portOf = async (home: string): Promise<TuiSettingsPort> => ({
-  initial: (await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings.tui,
+  initial: (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings.tui,
   save: (name, value, signal) => writeTuiSetting(home, settingsFileOf(home), name, value, { lock: testKernelLock(), signal }),
 });
 
@@ -140,7 +141,7 @@ describe('/theme', () => {
     first.app.stdin.write(KEYS.enter);
     await untilOutput(first.app, 'theme: dark');
     first.app.unmount();
-    expect((await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings.tui.theme).toBe('dark');
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings.tui.theme).toBe('dark');
     const second = await startIn(home, TRUECOLOR, LIGHT);
     await paints(second.app, USER_PAINT.dark);
     second.app.unmount();

@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import path from 'node:path';
 import type { Context } from 'hono';
 import { pendingProjectItems } from '@momonga/config';
@@ -47,7 +48,7 @@ const NOTHING_APPROVED: ProjectAgentApproved = () => false;
 
 const shownChange = (change: PendingChange, now: unknown): TrustItemChange => (change.kind === 'changed' ? { kind: 'changed', diff: diffOfContents(shownContent(change.earlier), shownContent(now)) } : change);
 
-export const registerTrustRoutes = (route: RouteRegistrar, deps: { store: Pick<RuntimeStore, 'trust'>; maxBodyBytes: number; home: string }): void => {
+export const registerTrustRoutes = (route: RouteRegistrar, deps: { store: Pick<RuntimeStore, 'trust'>; maxBodyBytes: number; home: string; planProfiles: PlanProfiles }): void => {
   const { store } = deps;
   const agentLoader = createAgentLoader({ home: deps.home, fileSystem: createNodeSkillFileSystem() });
   const projectAgents: ProjectAgentsLister = async (projectDir, signal) =>
@@ -93,7 +94,7 @@ export const registerTrustRoutes = (route: RouteRegistrar, deps: { store: Pick<R
     }
     const trust = { isTrusted: async (folder: string, asked: AbortSignal): Promise<boolean> => (await store.trust.decisionAsked(folder, asked)).decision === 'trusted' };
     const askedServer = new URL(context.req.url).searchParams.get('server');
-    const pending = await pendingProjectItems({ env: process.env, home: deps.home, projectDir: result.path, trust, agents: projectAgents, signal, ...(askedServer === null ? {} : { askedServer }) });
+    const pending = await pendingProjectItems({ planProfiles: deps.planProfiles, env: process.env, home: deps.home, projectDir: result.path, trust, agents: projectAgents, signal, ...(askedServer === null ? {} : { askedServer }) });
     const view: TrustItemsView = { items: pending.items.map((item) => ({ ...item, change: shownChange(item.change, contentOf(item)) })), refused: pending.refused };
     return json(view, 200);
   };

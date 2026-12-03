@@ -177,7 +177,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const onExit = (result: TuiOutcome): void => {
     decided ??= result;
   };
-  const readStart = (): Promise<TuiStart> => readTuiStart({ env: ports.env, home: paths.home, projectDir: ports.cwd, userFile: paths.settingsFile, signal: ports.interrupt, isTrusted: async () => (await backend.boot()).decision === 'trusted' });
+  const readStart = (): Promise<TuiStart> => readTuiStart({ planProfiles: ports.planProfiles, env: ports.env, home: paths.home, projectDir: ports.cwd, userFile: paths.settingsFile, signal: ports.interrupt, isTrusted: async () => (await backend.boot()).decision === 'trusted' });
   let firstStart: TuiStart;
   try {
     firstStart = await readStart();

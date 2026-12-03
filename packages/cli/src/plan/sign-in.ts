@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { IDENTITY_UNCONFIRMED_OUTCOME, PLAN_SIGN_IN_FAILURE } from '@momonga/protocol';
 import { AUTHORIZATION_WAIT_MS, OAuthAuthorizationError, startLoopbackRedirect } from '@momonga/foundation';
 import type { LoopbackRedirectOptions } from '@momonga/foundation';
@@ -48,7 +49,8 @@ export type SignInWaitTimers = Pick<Timing, 'setTimeout' | 'clearTimeout'>;
 export type SignInShown = { url: URL; state: string };
 
 export type SignInPorts = {
-  plan: PlanGatewayClient;
+  planProfiles: PlanProfiles;
+  plan: Pick<PlanGatewayClient, 'signInBegin' | 'signInComplete' | 'signInCancel'>;
   startListener: StartSignInListener;
   authorize(shown: SignInShown, waiting: AbortSignal): Promise<void>;
   pasted(state: string, signal: AbortSignal): Promise<string>;
@@ -112,9 +114,9 @@ export class SignInRefusedError extends SignInNotFinishedError {
 
 const ATTEMPT_NOT_FOUND = PLAN_SIGN_IN_FAILURE.attemptNotFound;
 
-export const callbackPathOf = (profile: string): string => planProfileOf(profile).oauth?.callbackPath ?? '/callback';
+export const callbackPathOf = (profiles: PlanProfiles, profile: string): string => planProfileOf(profiles, profile).oauth?.callbackPath ?? '/callback';
 
-export const callbackPortOf = (profile: string): number | undefined => planProfileOf(profile).oauth?.callbackPort;
+export const callbackPortOf = (profiles: PlanProfiles, profile: string): number | undefined => planProfileOf(profiles, profile).oauth?.callbackPort;
 
 const firstValue = async (sources: readonly ((signal: AbortSignal) => Promise<string>)[], signal: AbortSignal): Promise<string> => {
   const losers = new AbortController();
@@ -128,7 +130,7 @@ const firstValue = async (sources: readonly ((signal: AbortSignal) => Promise<st
   }
 };
 
-const completed = async (plan: PlanGatewayClient, request: PlanSignInCompleteRequest): Promise<PlanSignInCompleteResponse> => {
+const completed = async (plan: Pick<PlanGatewayClient, 'signInComplete'>, request: PlanSignInCompleteRequest): Promise<PlanSignInCompleteResponse> => {
   try {
     return await plan.signInComplete(request);
   } catch (error) {
@@ -168,7 +170,7 @@ const afterConfirmation = async (ports: SignInPorts, waitingAnswer: PlanSignInId
 export const signIn = async (ports: SignInPorts, request: SignInRequest): Promise<PlanSignInCompleteResponse> => {
   let listener: SignInListener;
   try {
-    listener = await ports.startListener(callbackPathOf(request.profile), callbackPortOf(request.profile));
+    listener = await ports.startListener(callbackPathOf(ports.planProfiles, request.profile), callbackPortOf(ports.planProfiles, request.profile));
   } catch (error) {
     throw new SignInListenerError(error);
   }

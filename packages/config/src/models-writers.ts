@@ -24,6 +24,7 @@ import { settingsWriterPorts } from './file-lock.ts';
 import { userModelsOf } from './layers.ts';
 import { refusingOwnSockets } from './models.ts';
 import type { PlanProfiles, ResolvedModels } from './models.ts';
+import type { PlanProfile } from './plan-profiles.ts';
 import { endpointKeyOf } from './probe-record-key.ts';
 import { providerNameOf, reservedNameProblem, serverKindOf } from './provider-name.ts';
 import type { ProviderNameInput } from './provider-name.ts';
@@ -66,7 +67,7 @@ export type ModelsEditPlan = { document: Record<string, unknown>; references: Mo
 
 export type ModelsEditResult = { wrote: boolean; summaries: string[]; model?: string };
 
-export type ModelsEditPorts = { kinds: ServerKinds; planProfiles?: PlanProfiles };
+export type ModelsEditPorts = { kinds: ServerKinds; planProfiles: PlanProfiles };
 
 export class ModelsEditRefused extends Error {
   readonly code: ModelsEditRefusalCode;
@@ -134,7 +135,7 @@ const loadedOf = (document: Json, ports: ModelsEditPorts): Loaded => {
   }
   const warnings: string[] = [];
   try {
-    const resolved = userModelsOf(settings, { source: SOURCE, warnings, kinds: ports.kinds, ...(ports.planProfiles === undefined ? {} : { planProfiles: ports.planProfiles }) });
+    const resolved = userModelsOf(settings, { source: SOURCE, warnings, kinds: ports.kinds, planProfiles: ports.planProfiles });
     return { resolved, warnings: warnings.map(sentenceOf) };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
@@ -846,7 +847,7 @@ export const planModelsEdit = (document: unknown, operations: ModelsOperations, 
   }
 };
 
-export type EditModelsSettingsOptions = { lock: KernelLockMechanism; signal: AbortSignal; planProfiles?: PlanProfiles };
+export type EditModelsSettingsOptions = { lock: KernelLockMechanism; signal: AbortSignal; planProfiles: PlanProfiles };
 
 const refuseOwnSockets = async (document: Json, home: string, { paths, signal }: Asker): Promise<void> => {
   const connections = writtenConnections(document).map((connection) => ({ socketPath: isRecord(connection) ? writtenText(connection['socketPath']) : undefined }));
@@ -864,7 +865,7 @@ export const editModelsSettings = async (home: string, settingsFile: string, ope
   await editUserSettings(
     settingsFile,
     async (document) => {
-      const plan = planModelsEdit(document, operations, { kinds: SERVER_KINDS, ...(options.planProfiles === undefined ? {} : { planProfiles: options.planProfiles }) });
+      const plan = planModelsEdit(document, operations, { kinds: SERVER_KINDS, planProfiles: options.planProfiles });
       if ('refused' in plan) throw new ModelsEditRefused(plan.refused.code, plan.refused.message);
       await refuseOwnSockets(plan.document, home, asker);
       const wrote = JSON.stringify(plan.document) !== JSON.stringify(document);
@@ -890,4 +891,12 @@ export const serverNameFromCommand = (command: string, taken: ReadonlySet<string
   let suffix = 2;
   while (taken.has(`${name}-${suffix}`)) suffix += 1;
   return `${name}-${suffix}`;
+};
+
+export type PlanModelChoice = { adapter: PlanProfile['adapter']; profile: string; model: string };
+
+export const addPlanModel = async (home: string, settingsFile: string, choice: PlanModelChoice, options: EditModelsSettingsOptions): Promise<string> => {
+  const { model } = await editModelsSettings(home, settingsFile, [{ kind: 'addModel', choice: { connection: { adapter: choice.adapter, plan: { profile: choice.profile } }, model: { id: choice.model } } }], options);
+  if (model === undefined) throw new TypeError(`the settings writer added the plan model ${choice.model} without naming it`);
+  return model;
 };

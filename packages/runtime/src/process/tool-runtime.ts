@@ -81,7 +81,7 @@ export type ToolRuntimeOptions = {
   forgeFetch?: ForgeFetch;
   helperSelf: HelperSelf;
   shellHost: ShellHost;
-  settings: Pick<SettingsComposition, 'envFor' | 'referenceEnvFor' | 'takeUserSnapshot' | 'userSnapshot' | 'admitUserSnapshot' | 'keptLayers' | 'loadSessionSettings' | 'trustOracle' | 'sandboxNetwork' | 'recordFlagApprovals'>;
+  settings: Pick<SettingsComposition, 'envFor' | 'referenceEnvFor' | 'takeUserSnapshot' | 'userSnapshot' | 'admitUserSnapshot' | 'keptLayers' | 'loadSessionSettings' | 'trustOracle' | 'sandboxNetwork' | 'recordFlagApprovals' | 'planProfiles'>;
   reapTiming: Timing;
   leaseMs: number;
   heartbeatMs: number;

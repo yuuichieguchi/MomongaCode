@@ -274,7 +274,7 @@ export const runModelsHub = async (context: ModelsFlowContext): Promise<void> =>
     const opened = await openEdit(context);
     const read = await cancellable(context, CHECKING_PHASE, (signal) =>
       untilAborted(signal, (async () => {
-        const [listing, health, { accounts }] = await Promise.all([context.backend.modelList(), context.backend.health(), context.backend.plan.accounts()]);
+        const [listing, health, { accounts }] = await Promise.all([context.backend.modelList(), context.backend.health(), context.backend.plan.accounts({ kind: 'none' })]);
         const document = modelsDocumentOf(listing, addressesOf(opened.edit.resolved), notListed, configuredWindowsOf(opened.edit.resolved));
         return { health, accounts, document, serverStates: await serverStatesOf(context, signal, opened, document, health) };
       })()),

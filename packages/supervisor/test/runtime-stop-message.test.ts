@@ -8,7 +8,7 @@ import { createManagerHarness } from './support/p2-manager-harness.ts';
 import type { ManagerHarness } from './support/p2-manager-harness.ts';
 
 const VALUES: StopValues = { closeGraceMs: 1200, managedServerStopGraceMs: 300, drainTimeoutMs: 4000, mcpCloseGraceMs: 50 };
-const TEARDOWN_MS = 10_000 + 6 * 50 + 10_125 + 3 * (2000 + 25) + 5000;
+const TEARDOWN_MS = 10_000 + 6 * 50 + 10_125 + 3 * (2000 + 25) + 5000 + 2000 + (2000 + 5000 + 2 * 25) + 2000 + 3 * (2000 + 25) + 5000;
 const DERIVED_ABORT_BUDGET_MS = 2000 + 1000 + 5000 + 2 * 25;
 const RUNTIME_TERM_BUDGET_MS = 4000 + DERIVED_ABORT_BUDGET_MS + TEARDOWN_MS + 5000;
 const RUNTIME_SIGINT_BUDGET_MS = DERIVED_ABORT_BUDGET_MS + TEARDOWN_MS + 5000;
@@ -42,13 +42,13 @@ const runtimeHarness = async (context: Parameters<typeof createManagerHarness>[0
 describe('the stop budget of each child is derived from the four values of its stop', () => {
   it('a runtime under term has runtimeStopBudgetMs of the values: drain + abort + derived teardown + margin', async () => {
     expect(stopBudgetMs('runtime', 'term', VALUES)).toBe(RUNTIME_TERM_BUDGET_MS);
-    expect(stopBudgetMs('runtime', 'term', { ...VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(8050 + 31_200 + 5000);
+    expect(stopBudgetMs('runtime', 'term', { ...VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(8050 + 53_325 + 5000);
   });
 
   it('a runtime under int has the derived abort budget 8050 plus the derived teardown plus the margin, with no drain (design 2.6)', async () => {
     expect(RUNTIME_ABORT_BUDGET_MS).toBe(DERIVED_ABORT_BUDGET_MS);
     expect(stopBudgetMs('runtime', 'int', VALUES)).toBe(RUNTIME_SIGINT_BUDGET_MS);
-    expect(stopBudgetMs('runtime', 'int', { ...VALUES, drainTimeoutMs: 300_000, mcpCloseGraceMs: 30_000 })).toBe(8050 + 211_200 + 5000);
+    expect(stopBudgetMs('runtime', 'int', { ...VALUES, drainTimeoutMs: 300_000, mcpCloseGraceMs: 30_000 })).toBe(8050 + 233_325 + 5000);
   });
 
   it('a gateway budget ignores the runtime values', async () => {

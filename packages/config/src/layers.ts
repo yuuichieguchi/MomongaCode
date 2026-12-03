@@ -17,7 +17,6 @@ import type { SettingsUse } from './last-good.ts';
 import type { JsonFile } from './json-file.ts';
 import { layoutOf } from './layout.ts';
 import { refusingOwnSockets, resolveModels } from './models.ts';
-import { PLAN_PROFILES } from './plan-profiles.ts';
 import { serverRegistryOf } from './server-registry.ts';
 import type { PlanProfiles, ResolvedModels } from './models.ts';
 import { localSettingsFileForRoot, pathExists, worktreeRootFromResolved } from './local-settings.ts';
@@ -39,7 +38,7 @@ export type LoadedLayers = { layers: Layer[]; models: ResolvedModels; files: str
 
 export type KeptLayers = { store: KeptSettings; use: SettingsUse };
 
-export type LayerOptions = { home: string; projectDir: string; trust: TrustOracle; asker: Asker; integration: IntegrationSelection; user?: UserLayer; kept?: KeptLayers };
+export type LayerOptions = { home: string; projectDir: string; trust: TrustOracle; asker: Asker; integration: IntegrationSelection; planProfiles: PlanProfiles; user?: UserLayer; kept?: KeptLayers };
 
 const PROJECT_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
   'NODE_ENV', 'RUST_LOG', 'RUST_BACKTRACE', 'LOG_LEVEL', 'DEBUG', 'TZ', 'LANG', 'LANGUAGE', 'CI', 'FORCE_COLOR', 'NO_COLOR', 'TERM',
@@ -194,7 +193,7 @@ const buildLayer = (
   ruleRoot: string,
   restricted: boolean,
   warnings: string[],
-  planProfiles: PlanProfiles = PLAN_PROFILES,
+  planProfiles: PlanProfiles,
 ): Layer | undefined => {
   if (!read.found) return undefined;
   assertRipgrepSetting(read.value, file);
@@ -215,11 +214,12 @@ const readLayer = async (
   warnings: string[],
   kept: KeptLayers | undefined,
   asker: Asker,
+  planProfiles: PlanProfiles,
   confineTo?: string,
 ): Promise<Layer | undefined> => {
   try {
     const read = await readJsonFile(file, asker, confineTo === undefined ? {} : { confine: { to: confineTo, paths: asker.paths } });
-    const layer = buildLayer(read, file, origin, root, root, true, warnings);
+    const layer = buildLayer(read, file, origin, root, root, true, warnings, planProfiles);
     await kept?.store.remember(file, read, asker.signal);
     return layer;
   } catch (error) {
@@ -228,12 +228,12 @@ const readLayer = async (
     if (kept === undefined) throw failure;
     const copy = keptOrThrow(kept.use, await kept.store.recall(file, asker.signal), failure);
     if (failure instanceof ConfigError) warnings.push(kept.store.report(file, { kind: 'invalid', error: failure, identity: '' }));
-    return buildLayer(copy, file, origin, root, root, true, warnings);
+    return buildLayer(copy, file, origin, root, root, true, warnings, planProfiles);
   }
 };
 
-export const repositoryLayerFrom = (document: unknown, file: string, origin: RuleOrigin, root: string, warnings: string[]): Layer | undefined =>
-  buildLayer({ found: true, value: document }, file, origin, root, root, true, warnings);
+export const repositoryLayerFrom = (document: unknown, file: string, origin: RuleOrigin, root: string, warnings: string[], planProfiles: PlanProfiles): Layer | undefined =>
+  buildLayer({ found: true, value: document }, file, origin, root, root, true, warnings, planProfiles);
 
 export type UserLayer = { layer: Layer | undefined; models: ResolvedModels; warnings: string[]; mcpWarnings: string[]; files: string[] };
 
@@ -294,14 +294,14 @@ export const readUserJsonFile = async (home: string, asker: Asker): Promise<Json
   }
 };
 
-export type UserModelsSource = { source: string; warnings: string[]; planProfiles?: PlanProfiles; kinds?: ServerKinds };
+export type UserModelsSource = { source: string; warnings: string[]; planProfiles: PlanProfiles; kinds?: ServerKinds };
 
-export const userModelsOf = (settings: Pick<Settings, 'models' | 'autoMode' | 'memory'> | undefined, { source, warnings, planProfiles = PLAN_PROFILES, kinds = SERVER_KINDS }: UserModelsSource): ResolvedModels => {
+export const userModelsOf = (settings: Pick<Settings, 'models' | 'autoMode' | 'memory'> | undefined, { source, warnings, planProfiles, kinds = SERVER_KINDS }: UserModelsSource): ResolvedModels => {
   const declared = settings?.models;
   return resolveModels(declared, { source, warnings, servers: serverRegistryOf(declared?.servers, source), planProfiles, classifier: settings?.autoMode?.classifier, memoryReviewModel: settings?.memory?.autoReviewModel, kinds });
 };
 
-export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: PlanProfiles, sections?: SectionSelection, integration: IntegrationFiles = NO_INTEGRATION_FILES): PathAsking<UserLayer> {
+export function* userLayerFrom(home: string, read: JsonFile, planProfiles: PlanProfiles, sections?: SectionSelection, integration: IntegrationFiles = NO_INTEGRATION_FILES): PathAsking<UserLayer> {
   try {
     const warnings: string[] = [];
     const mcpWarnings = integration.mcp.notices.map((notice) => notice.text);
@@ -311,8 +311,8 @@ export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: Plan
     const layer = withIntegrationFiles(written, home, integration, mcpWarnings);
     const includeModels = sections === undefined || sections.models !== undefined;
     const models = includeModels
-      ? userModelsOf(written?.settings, { source: file, warnings, ...(planProfiles === undefined ? {} : { planProfiles }) })
-      : userModelsOf(undefined, { source: file, warnings: [] });
+      ? userModelsOf(written?.settings, { source: file, warnings, planProfiles })
+      : userModelsOf(undefined, { source: file, warnings: [], planProfiles });
     if (includeModels) yield* refusingOwnSockets(models, home, file);
     const files = [...(written === undefined ? [] : [written.source]), ...integration.hooks.files.map(({ source }) => source), ...integration.mcp.files.map(({ source }) => source)];
     return { layer, models, warnings: [...warnings, ...integration.hooks.notices.map((notice) => notice.text)], mcpWarnings, files };
@@ -322,10 +322,10 @@ export function* userLayerFrom(home: string, read: JsonFile, planProfiles?: Plan
   }
 }
 
-export const readUserLayer = async (home: string, asker: Asker, selection: IntegrationSelection): Promise<UserLayer> => {
+export const readUserLayer = async (home: string, asker: Asker, selection: IntegrationSelection, planProfiles: PlanProfiles): Promise<UserLayer> => {
   const read = await readUserJsonFile(home, asker);
-  const integration = await readIntegrationFiles(home, selection, asker);
-  return answeredLater(userLayerFrom(home, read, undefined, undefined, integration), asker.paths, asker.signal);
+  const integration = await readIntegrationFiles(home, selection, asker, planProfiles);
+  return answeredLater(userLayerFrom(home, read, planProfiles, undefined, integration), asker.paths, asker.signal);
 };
 
 const realpath = async (target: string, asker: Asker): Promise<string> => {
@@ -348,9 +348,9 @@ export const exists = async (file: string, asker: Asker): Promise<boolean> => {
   }
 };
 
-export const loadLayers = async ({ home, projectDir, trust, asker, integration, user: snapshot, kept }: LayerOptions): Promise<LoadedLayers> => {
+export const loadLayers = async ({ home, projectDir, trust, asker, integration, planProfiles, user: snapshot, kept }: LayerOptions): Promise<LoadedLayers> => {
   asker.signal.throwIfAborted();
-  const user = snapshot ?? (await readUserLayer(home, asker, integration));
+  const user = snapshot ?? (await readUserLayer(home, asker, integration, planProfiles));
   const warnings = [...user.warnings];
   const layers: Layer[] = user.layer === undefined ? [] : [user.layer];
   const result = (): LoadedLayers => ({ layers, models: user.models, files: [...user.files, ...layers.filter((layer) => layer !== user.layer).map((layer) => layer.source)], warnings, mcpWarnings: user.mcpWarnings });
@@ -375,12 +375,12 @@ export const loadLayers = async ({ home, projectDir, trust, asker, integration, 
   }
 
   if (await trust.isTrusted(projectDir, asker.signal)) {
-    const project = await readLayer(projectFile, 'project', projectDir, warnings, kept, asker, projectDir);
+    const project = await readLayer(projectFile, 'project', projectDir, warnings, kept, asker, planProfiles, projectDir);
     if (project !== undefined) layers.push(project);
   } else if (await exists(projectFile, asker)) {
     warnings.push(`project ${projectDir} is not trusted; skipped settings files: ${projectFile}`);
   }
-  const local = await readLayer(localFile, 'local', localRoot, warnings, kept, asker);
+  const local = await readLayer(localFile, 'local', localRoot, warnings, kept, asker, planProfiles);
   if (local !== undefined) layers.push(local);
 
   return result();

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,6 +16,6 @@ describe('the environment snapshot of a session', () => {
     const reason = new Error('the snapshot is cancelled');
     controller.abort(reason);
 
-    await expect(environmentSnapshot({ home, env: {} }, controller.signal)).rejects.toBe(reason);
+    await expect(environmentSnapshot({ planProfiles: PLAN_PROFILES, home, env: {} }, controller.signal)).rejects.toBe(reason);
   });
 });

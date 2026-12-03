@@ -325,6 +325,9 @@
       "packages/foundation/src/file-rules.ts": {
         "directory": 2
       },
+      "packages/foundation/src/host-read-bound.ts": {
+        "limit": 1
+      },
       "packages/foundation/src/json-depth.ts": {
         "limit": 1
       },
@@ -442,9 +445,6 @@
       },
       "packages/gateway/src/plan/profiles.ts": {
         "profile": 1
-      },
-      "packages/gateway/src/plan/request-limit.ts": {
-        "limit": 1
       },
       "packages/gateway/src/plan/session.ts": {
         "limit": 2,

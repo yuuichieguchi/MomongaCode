@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import http from 'node:http';
 import path from 'node:path';
 import { createFakeClock, createFakeTimers, registerCleanup, withTempDir } from '@momonga/testkit';
@@ -19,7 +20,7 @@ type Asked = { question: string; choices: readonly string[] };
 
 const SAVE_COMMAND = 'momonga auth login chatgpt --account chatgpt';
 
-const headlessPorts = (backend: FakePlanBackend, out: ReturnType<typeof writer>, err: ReturnType<typeof writer>): AuthLoginPorts => ({
+const headlessPorts = (backend: FakePlanBackend, out: ReturnType<typeof writer>, err: ReturnType<typeof writer>): AuthLoginPorts => ({ planProfiles: PLAN_PROFILES,
   stdout: out,
   stderr: err,
   plan: backend.plan,

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROJECT_ENV_NAMES, editSettings, loadSettings, readSettingsSnapshot } from '@momonga/config';
@@ -640,7 +641,7 @@ describe('the flows of the Models screen, one per row of 4.9.1', () => {
     const harness = flowOf(context, threeModels(), []);
     const project = path.join(harness.place.home, 'project');
     fs.mkdirSync(project);
-    const snapshot = await readSettingsSnapshot({ env: process.env, home: harness.place.home, projectDir: project, trusted: true, signal: new AbortController().signal });
+    const snapshot = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home: harness.place.home, projectDir: project, trusted: true, signal: new AbortController().signal });
     expect(settingsFileLines(snapshot)[0]).toBe(`Settings file: ${harness.place.settingsFile}`);
   });
 
@@ -832,7 +833,7 @@ describe('the row Auto review of the settings screen, section Memory', () => {
   it('lists the row Auto review under the heading Memory', async () => {
     const place = freshPlace();
     writeSettings(place.userFile, threeModels());
-    const snapshot = await readSettingsSnapshot({ env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
+    const snapshot = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
     const items = listedItems(settingsEntries(snapshot, [], undefined), 'advanced', '');
     const memory = items.findIndex((item) => item.kind === 'heading' && item.label === 'Memory');
     const row = items.findIndex((item) => item.kind === 'row' && item.entry.label === 'Auto review');
@@ -898,7 +899,7 @@ describe('the row Auto review of the settings screen, section Memory', () => {
   });
 
   const entryOf = async (place: Place, label: string): Promise<{ value: string; source: string }> => {
-    const snapshot = await readSettingsSnapshot({ env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
+    const snapshot = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home: place.home, projectDir: place.project, trusted: true, signal: new AbortController().signal });
     const entry = settingsEntries(snapshot, [], undefined).find((candidate) => candidate.label === label);
     if (entry === undefined || entry.target.kind !== 'setting') throw new Error(`no setting row ${label}`);
     return { value: entry.value, source: currentOf(snapshot, entry.target.leaf.path).source };
@@ -1092,7 +1093,7 @@ describe('every row of the settings screen shows the value the loader has in for
     const home = createTempDir();
     try {
       const place = { home, projectDir: home };
-      await editSettings(place, 'user', { kind: 'set', path: leaf.path, value }, { env: process.env, trusted: true, lock: testKernelLock(), signal: signal() });
+      await editSettings(place, 'user', { kind: 'set', path: leaf.path, value }, { planProfiles: PLAN_PROFILES, env: process.env, trusted: true, lock: testKernelLock(), signal: signal() });
       return undefined;
     } catch (error) {
       return (error instanceof Error ? error.message : String(error)).replaceAll(home, '<home>');
@@ -1104,7 +1105,7 @@ describe('every row of the settings screen shows the value the loader has in for
   type Checked = { key: string; label: string; expected: string; received: string };
 
   const rowOf = async (home: string, project: string, label: string): Promise<string | undefined> => {
-    const snapshot = await readSettingsSnapshot({ env: process.env, home, projectDir: project, trusted: true, signal: signal() });
+    const snapshot = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, trusted: true, signal: signal() });
     return settingsEntries(snapshot, [], undefined).find((entry) => entry.label === label)?.value;
   };
 
@@ -1115,10 +1116,10 @@ describe('every row of the settings screen shows the value the loader has in for
       const project = path.join(root, 'project');
       fs.mkdirSync(home);
       fs.mkdirSync(project);
-      const before = await readSettingsSnapshot({ env: process.env, home, projectDir: project, trusted: true, signal: signal() });
+      const before = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, trusted: true, signal: signal() });
       const untouched = await rowOf(home, project, label);
       let chosen: { value: unknown } | undefined;
-      const inForce = valueAt((await loadSettings({ env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() })).settings, leaf.path);
+      const inForce = valueAt((await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() })).settings, leaf.path);
       let refusal = 'no candidate';
       for (const candidate of candidatesOf(leaf, valueAt(before.defaults, leaf.path)).filter((value) => JSON.stringify(value) !== JSON.stringify(inForce))) {
         const refused = await refusalOf(leaf, candidate);
@@ -1131,7 +1132,7 @@ describe('every row of the settings screen shows the value the loader has in for
       if (chosen === undefined) return { skipped: refusal };
       fs.mkdirSync(path.join(project, '.momonga'));
       fs.writeFileSync(path.join(project, '.momonga', 'settings.json'), `${JSON.stringify(nested(leaf.path, chosen.value), null, 2)}\n`);
-      const loaded = await loadSettings({ env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
+      const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
       const honoured = JSON.stringify(valueAt(loaded.settings, leaf.path)) === JSON.stringify(chosen.value);
       const received = (await rowOf(home, project, label)) ?? '';
       const expected = honoured ? `${shownValue(chosen.value)} (project file)` : (untouched ?? 'no row');
@@ -1149,8 +1150,8 @@ describe('every row of the settings screen shows the value the loader has in for
       fs.mkdirSync(home);
       fs.mkdirSync(path.join(project, '.momonga'), { recursive: true });
       fs.writeFileSync(path.join(project, '.momonga', 'settings.json'), `${JSON.stringify({ permissions: { defaultMode: mode } }, null, 2)}\n`);
-      const loaded = await loadSettings({ env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
-      const snapshot = await readSettingsSnapshot({ env: process.env, home, projectDir: project, trusted: true, signal: signal() });
+      const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
+      const snapshot = await readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, trusted: true, signal: signal() });
       expect(loaded.settings.permissions.defaultMode === mode).toBe(honoured);
       expect(currentOf(snapshot, ['permissions', 'defaultMode'])).toEqual(honoured ? { value: mode, source: 'project' } : { value: loaded.settings.permissions.defaultMode, source: 'default' });
     } finally {
@@ -1182,7 +1183,7 @@ describe('every row of the settings screen shows the value the loader has in for
       fs.mkdirSync(path.join(project, '.momonga'), { recursive: true });
       const untouched = await rowOf(home, project, 'Environment variables');
       fs.writeFileSync(path.join(project, '.momonga', 'settings.json'), `${JSON.stringify({ env: { VALUE: 'value' } }, null, 2)}\n`);
-      const loaded = await loadSettings({ env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
+      const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, projectDir: project, cli: {}, trust: { isTrusted: () => true }, signal: signal() });
       expect(loaded.settings.env['VALUE']).toBeUndefined();
       expect(await rowOf(home, project, 'Environment variables')).toBe(untouched);
     } finally {

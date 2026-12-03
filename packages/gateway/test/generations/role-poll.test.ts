@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION, GENERATION_ROLE_UNREADABLE_EVENT, SWEEP_INTERVAL_MS, createJsonLogger, generationLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
@@ -16,7 +17,7 @@ const launch = async () => {
   const timers = createFakeTimers(clock);
   const logLines: string[] = [];
   const logger = createJsonLogger({ service: 'gateway', clock, stream: { write: (line: string) => logLines.push(line) > 0 } });
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers, logger, runtimeHealth: async () => 'busy' });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers, logger, runtimeHealth: async () => 'busy' });
   const client = clientFor(handle.socketPath);
   const paths = momongaPaths(home, process.platform, {});
   const pollArmed = (): boolean => timers.pending().some((timer) => timer.delayMs === SWEEP_INTERVAL_MS);

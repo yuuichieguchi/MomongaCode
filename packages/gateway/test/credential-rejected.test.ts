@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ClassifiedError } from '@momonga/protocol';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { applyCredentialEffect } from '../src/adapters/shared/auth.ts';
 import { PROFILE_ID, signedIn, startHarness } from './plan-support.ts';
 import type { Harness } from './plan-support.ts';
@@ -21,7 +21,7 @@ const rejectedAfterForcedRefresh: ClassifiedError = {
 
 const DEVELOPER_PHRASES = ['POST /v1', 'route', 'grant', 'API-key', 'target', 'only after a confirmed revocation'];
 
-const rules = planProfileOf('chatgpt').errorRules;
+const rules = planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules;
 
 describe('a credential the provider rejects after a forced refresh', () => {
   it('marks the account sign-in expired and its health not ok', async () => {
@@ -37,7 +37,7 @@ describe('a credential the provider rejects after a forced refresh', () => {
     expect(source.status().state).toBe('needs_sign_in');
     const health = source.health();
     expect(health.ok).toBe(false);
-    expect(health.detail).toContain(planProfileOf('chatgpt').messages.signInExpiredMessage);
+    expect(health.detail).toContain(planProfileOf(PLAN_PROFILES, 'chatgpt').messages.signInExpiredMessage);
   });
 
   it('the rule text of a rejected credential states the expiry with no command: the surface adds its own sign-in command', () => {

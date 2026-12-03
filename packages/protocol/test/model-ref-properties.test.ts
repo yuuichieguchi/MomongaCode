@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -104,7 +105,7 @@ const loadModels = async (home: string, models: unknown): Promise<LoadedModels> 
   const file = momongaLayout(home, process.platform, process.env).settingsFile;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify({ models }), { mode: 0o600 });
-  return (await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings.models as unknown as LoadedModels;
+  return (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings.models as unknown as LoadedModels;
 };
 
 const entriesOf = (ids: readonly string[]): unknown[] => ids.map((id) => ({ id, capabilities: CAPABILITIES }));

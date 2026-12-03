@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,7 +40,7 @@ const generationTargets = (home: string): { sockets: string; markers: string } =
 };
 
 const launch = (home: string, extra: Record<string, unknown> = {}) =>
-  launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, ...extra } as GatewayProcessOptions);
+  launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, ...extra } as GatewayProcessOptions);
 
 describe('each managed target has its own serving instance, named by the target (design-managed-servers section 17, item 19; test T1)', () => {
   it('runs two servers for two targets of server "fm", on run/g<N>/targets/<target>-<k>.sock with markers under markers/g<N>/targets/<target>-<k> (rule 18.2.1, design-settings-live 3.1)', async () => {

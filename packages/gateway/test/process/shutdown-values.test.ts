@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ const gatewayWithHeldCall = async () => {
   const clock = createFakeClock(Date.now());
   const timers = createFakeTimers(clock);
   const delays: number[] = [];
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

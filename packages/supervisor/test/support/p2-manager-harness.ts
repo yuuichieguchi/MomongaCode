@@ -1,7 +1,7 @@
 import { secretStoreEnvFor } from '@momonga/foundation';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ConfigError, createKeptSettings, noKeptRecords, userSettingsOfText } from '@momonga/config';
+import { PLAN_PROFILES, ConfigError, createKeptSettings, noKeptRecords, userSettingsOfText } from '@momonga/config';
 import type { UserSettingsCache, UserSettingsSnapshot } from '@momonga/config';
 import { FIRST_GENERATION, answeredNow, createJsonLogger, generationLayout, momongaPaths, roleEndpoint, syncPaths } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
@@ -49,7 +49,7 @@ export type SettingsDouble = UserSettingsCache & {
 export const settingsOnDisk = (home: string): UserSettingsSnapshot => {
   const file = momongaPaths(home, process.platform, {}).settingsFile;
   try {
-    return answeredNow(userSettingsOfText(home, process.env, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined), syncPaths);
+    return answeredNow(userSettingsOfText(home, process.env, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined, PLAN_PROFILES), syncPaths);
   } catch (error) {
     if (error instanceof ConfigError) return { error };
     throw error;

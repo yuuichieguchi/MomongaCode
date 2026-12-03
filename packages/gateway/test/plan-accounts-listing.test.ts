@@ -46,6 +46,16 @@ const hold = (): { reached: Promise<void>; reach(): void; released: Promise<void
 };
 
 describe('the accounts the gateway lists are the record files of plan-sessions (O-R5-6 D)', () => {
+  it('marks a profile connected exactly when the list holds a row of it', async () => {
+    const gateway = await startPlanGateway();
+    const before = await gateway.get(PLAN_ROUTES.accounts);
+    expect((before.body.profiles as { id: string; connected: boolean }[]).find((profile) => profile.id === PROFILE_ID)?.connected).toBe(false);
+    await signInAs(gateway, ACCOUNT);
+    const after = await gateway.get(PLAN_ROUTES.accounts);
+    expect((after.body.profiles as { id: string; connected: boolean }[]).find((profile) => profile.id === PROFILE_ID)?.connected).toBe(true);
+    await gateway.close();
+  });
+
   it('lists an untouched account after a restart when the records are in the plaintext form', async () => {
     const gateway = await startPlanGateway({ plaintextTokenFiles: true });
     await signInAs(gateway, ACCOUNT);

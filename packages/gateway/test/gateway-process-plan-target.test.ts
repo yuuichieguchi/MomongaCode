@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION, createFileCredentialStore, momongaLayout } from '@momonga/foundation';
@@ -14,7 +15,7 @@ const planSettings = (account?: string) => ({
 });
 
 const targetHealth = async (home: string) => {
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, secretStore: createFakeSecretStore({}) });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, secretStore: createFakeSecretStore({}) });
   const health = await getJson(clientFor(handle.socketPath), '/v1/momonga/health');
   expect(health.status).toBe(200);
   return health.body.models['gpt/gpt-fake'];

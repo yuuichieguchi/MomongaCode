@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION } from '@momonga/foundation';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, fakeExec } from '@momonga/testkit';
@@ -15,7 +16,7 @@ const launchWith = async (target: Record<string, unknown>) => launchServers({ lo
 
 const launchServers = async (servers: Record<string, Record<string, unknown>>, home = makeHome()) => {
   writeSettings(home, { models: modelsOf(servers) });
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

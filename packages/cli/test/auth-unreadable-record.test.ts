@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { EXIT_FAILURE, EXIT_OK, systemTiming } from '@momonga/foundation';
 import { authLogin, authLogout } from '../src/commands/auth.ts';
@@ -17,7 +18,7 @@ const UNREADABLE_NOTICE =
 const login = async (backend: FakePlanBackend, label: string) => {
   const out = writer();
   const err = writer();
-  const ports: AuthLoginPorts = {
+  const ports: AuthLoginPorts = { planProfiles: PLAN_PROFILES,
     stdout: out,
     stderr: err,
     plan: backend.plan,

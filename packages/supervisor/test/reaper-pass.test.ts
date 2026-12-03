@@ -202,21 +202,21 @@ describe('the wait of the reaper pass for a dead generation takes the values of 
 
   it('waits the runtime close bound of the values the dead generation recorded when its stop began', async (context) => {
     const reapedAt = await daemonReapTime(context, (stopRecord) => writeStopRecord(stopRecord, 1, PREDECESSOR, testKernelLock()));
-    expect(runtimeMaxCloseMs(PREDECESSOR)).toBe(7000 + 6 * 40 + 39_250);
+    expect(runtimeMaxCloseMs(PREDECESSOR)).toBe(7000 + 6 * 40 + 61_375);
     expect(reapedAt).toBeGreaterThanOrEqual(runtimeMaxCloseMs(PREDECESSOR));
     expect(reapedAt).toBeLessThanOrEqual(runtimeMaxCloseMs(PREDECESSOR) + ORPHAN_POLL_MS);
   });
 
   it('waits the runtime close bound of the allowed maxima when the dead generation left no record', async (context) => {
     const reapedAt = await daemonReapTime(context, async () => undefined);
-    expect(runtimeMaxCloseMs(MAXIMUM_STOP_VALUES)).toBe(519_250);
-    expect(reapedAt).toBeGreaterThanOrEqual(519_250);
-    expect(reapedAt).toBeLessThanOrEqual(519_250 + ORPHAN_POLL_MS);
+    expect(runtimeMaxCloseMs(MAXIMUM_STOP_VALUES)).toBe(541_375);
+    expect(reapedAt).toBeGreaterThanOrEqual(541_375);
+    expect(reapedAt).toBeLessThanOrEqual(541_375 + ORPHAN_POLL_MS);
   });
 
   it('waits the bound of the allowed maxima when the record is invalid or names another generation', async (context) => {
     const reapedAt = await daemonReapTime(context, async (stopRecord) => fs.writeFileSync(stopRecord, `${JSON.stringify({ generation: 2, values: PREDECESSOR })}\n`, { mode: 0o600 }));
-    expect(reapedAt).toBeGreaterThanOrEqual(519_250);
+    expect(reapedAt).toBeGreaterThanOrEqual(541_375);
   });
 
   it('the entry builds the wait from the reaper\'s own options: the bound of the allowed maxima by default, and the reaper option where one is given', async (context) => {

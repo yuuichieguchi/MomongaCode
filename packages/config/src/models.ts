@@ -27,7 +27,6 @@ import type { ChainMember } from './chain-room.ts';
 import { checkModelDialects, resolveDialects } from './dialects.ts';
 import { layoutOf } from './layout.ts';
 import { FIVE_MINUTES_MS } from './setting-defaults.ts';
-import { PLAN_PROFILES } from './plan-profiles.ts';
 import { ADAPTERS } from './adapters.ts';
 import type { AdapterKind, AdapterTraits, ConversationAdapter, WireFacts } from './adapters.ts';
 import { addressProblem, withDefaultAddress } from './probe-record-key.ts';
@@ -111,7 +110,7 @@ export type ResolveModelsOptions = {
   source: string;
   warnings: string[];
   servers: ServerRegistry;
-  planProfiles?: PlanProfiles;
+  planProfiles: PlanProfiles;
   classifier?: string | undefined;
   memoryReviewModel?: string | undefined;
   kinds?: ServerKinds;
@@ -704,7 +703,7 @@ const warnUnallowedBillingChanges = (changes: readonly BillingChange[], { models
   }
 };
 
-export const resolveModels = (models: ModelsSettings | undefined, { source, warnings, servers, planProfiles = PLAN_PROFILES, classifier, memoryReviewModel, kinds = SERVER_KINDS }: ResolveModelsOptions): ResolvedModels => {
+export const resolveModels = (models: ModelsSettings | undefined, { source, warnings, servers, planProfiles, classifier, memoryReviewModel, kinds = SERVER_KINDS }: ResolveModelsOptions): ResolvedModels => {
   const dialects = resolveDialects(models?.dialects, source);
   const configured = resolveConnections((models?.connections ?? []).map(withDefaultAddress), source, kinds, { servers, profiles: planProfiles });
   const displays = displayMapOf(configured.views);

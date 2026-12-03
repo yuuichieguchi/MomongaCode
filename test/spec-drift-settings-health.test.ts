@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { moduleHeaderOf } from './formal/manifest.ts';
@@ -183,7 +184,7 @@ describe('the user settings cache does what SettingsHealth.tla states, on the ed
       const tree = makeTree();
       const file = userSettingsPath(tree);
       const kept = memoryKeptRecords();
-      const cacheOf = () => createUserSettingsCache({ env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: kept });
+      const cacheOf = () => createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: kept });
       writeJson(file, { env: { TZ: 'v1' } });
       let cache = cacheOf();
       await cache.loadOrKeep(signal);

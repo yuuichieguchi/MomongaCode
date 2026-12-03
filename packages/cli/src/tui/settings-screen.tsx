@@ -800,7 +800,7 @@ export const DIALECTS_KEY = 'models.dialects';
 
 const writeEveryModelEffort = async (context: SlashContext, effort: ReasoningEffort | undefined): Promise<Outcome> => {
   const host = context.backend.modelsHost(new AbortController().signal, context.info);
-  await context.background(SAVING_SETTING, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setEffort', effort }], { lock: host.lock(), signal }));
+  await context.background(SAVING_SETTING, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setEffort', effort }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
   await context.refreshConnection();
   return { kind: 'written' };
 };
@@ -818,7 +818,7 @@ const OWN_WRITERS: Readonly<Record<string, (context: SlashContext, value: unknow
 const writeDialects = async (context: SlashContext, dialects: object): Promise<Refusal | undefined> => {
   const host = context.backend.modelsHost(new AbortController().signal, context.info);
   try {
-    await context.background(SAVING_SETTING, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setDialects', dialects }], { lock: host.lock(), signal }));
+    await context.background(SAVING_SETTING, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setDialects', dialects }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
     return undefined;
   } catch (error) {
     if (!(error instanceof ModelsEditRefused)) throw error;

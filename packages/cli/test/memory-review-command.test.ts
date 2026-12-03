@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { testKernelLock } from '@momonga/testkit';
 import { testEndpointScope } from '@momonga/testkit';
 import fs from 'node:fs';
@@ -396,7 +397,7 @@ describe('the TUI start note', () => {
   });
 
   it('is one of the default sources', () => {
-    const defaults = notices.defaultNoticeSources({ env: {}, home: '/h', interrupt: new AbortController().signal }, {} as never, () => testKernelLock());
+    const defaults = notices.defaultNoticeSources({ planProfiles: PLAN_PROFILES, env: {}, home: '/h', interrupt: new AbortController().signal }, {} as never, () => testKernelLock());
     expect(defaults).toContain(source());
   });
 });

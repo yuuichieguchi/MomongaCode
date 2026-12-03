@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { MODEL_ROLES, loadSettings, loadUserModels } from '@momonga/config';
 import { CALL_ROLES } from '@momonga/protocol';
@@ -22,7 +23,7 @@ describe('the roles a setting can pin', () => {
   });
 });
 
-const load = (tree: Tree) => loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+const load = (tree: Tree) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
 
 const loadWithModels = (tree: Tree, models: Record<string, unknown>) => {
   writeJson(userSettingsPath(tree), { models });
@@ -56,7 +57,7 @@ describe('models.roles in user settings', () => {
   it('guards the same roles reaching the CLI: loadUserModels carries them', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { models: { connections: CONNECTIONS, roles: { analysis: 'little' } } });
-    expect((await loadUserModels({ home: tree.home, signal: new AbortController().signal })).resolved.roles).toEqual({ analysis: LITTLE });
+    expect((await loadUserModels({ planProfiles: PLAN_PROFILES, home: tree.home, signal: new AbortController().signal })).resolved.roles).toEqual({ analysis: LITTLE });
   });
 
   it.each(['compaction', 'reflection', 'analysis', 'subagent'])('guards a call sent to nowhere: %s naming a model that is not configured is refused with the sentence of its key', async (role) => {

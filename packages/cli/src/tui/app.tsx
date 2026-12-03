@@ -18,7 +18,7 @@ import { isTerminalStatus } from '../run/follow.ts';
 import { describeRunEnd, endReasonLines } from '../run/headless.ts';
 import { externalLoginCommandOf } from '../policy-messages.ts';
 import type { Reopen } from '../run/resolve-session.ts';
-import { accountsOf, profileOf } from '../plan/accounts.ts';
+import { profileOf, requestProfilesOf, usageLines } from '../plan/accounts.ts';
 import type { StartRunOptions, TuiBackend } from './backend.ts';
 import { createBackgroundTasks } from './background-tasks.ts';
 import type { BackgroundTasks } from './background-tasks.ts';
@@ -87,7 +87,7 @@ import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, pane
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
-import { InvitationLine, invitationKeyOf, invitationRows, isMenuAction, useSlashMenu } from './screen/menu.tsx';
+import { InvitationLine, invitationOf, invitationRows, isInvited, isMenuAction, useSlashMenu } from './screen/menu.tsx';
 import { Screen } from './screen/screen.tsx';
 import { createTranscriptStore } from './screen/store.ts';
 import type { TranscriptStore } from './screen/store.ts';
@@ -360,7 +360,7 @@ export function App(props: AppProps) {
   const visible = store.shown();
   useSyncExternalStore(visible.subscribe, visible.version);
   const transcript = visible.state();
-  const [agents, setAgents] = useState(createAgentViews);
+  const [agents, setAgents] = useState(() => createAgentViews(backend.planProfiles));
   const agentsRef = useRef(agents);
   const inspectorRef = useRef<InspectorController | undefined>(undefined);
   useSyncExternalStore(agents.subscribe, agents.version);
@@ -911,7 +911,7 @@ export function App(props: AppProps) {
       modelReadingRef.current = false;
       setModelReading(false);
     }
-    const fresh = createAgentViews();
+    const fresh = createAgentViews(backend.planProfiles);
     agentsRef.current = fresh;
     setAgents(fresh);
     seenRootRuns.current.clear();
@@ -1267,7 +1267,7 @@ export function App(props: AppProps) {
 
   const refreshConnection = (): Promise<void> =>
     changeSessionModel(async () => {
-      rememberProfiles(await backend.plan.accounts());
+      rememberProfiles(await backend.plan.accounts({ kind: 'none' }));
       const current = sessionModelRef.current;
       if (current !== undefined) {
         unconfiguredModel.current = !(await readDisplays()).has(current);
@@ -1368,9 +1368,9 @@ export function App(props: AppProps) {
   const flows: PlanFlows = createPlanFlows({ ...overlayPorts, backend, info: note, failed: failedNote, toast: (text) => view.showToast(text), warn: warningNote, connected: connectModel, switchedThen: switchModelThen, effort: () => sessionEffortRef.current, setEffort: applyEffort, shownModel, timers, refreshConnection, signedIn: resubmitAfterSignIn, found, model: () => sessionModelRef.current, wait: waitFor, cancellable: runCancellable, invitationAnswered: () => prompts.dismissInvitation(), untilNextKey: () => untilNextKey(terminal.input) });
 
   const showUsageLimit = async (stopped: RunErrorView, plan: PlanAccountRef): Promise<void> => {
-    const listed = await backend.plan.accounts();
+    const listed = await backend.plan.accounts({ kind: 'none' });
     rememberProfiles(listed);
-    const profile = profileOf(listed.profiles, plan.profile);
+    const profile = profileOf(requestProfilesOf(listed.profiles), plan.profile);
     const resetLine = stopped.resetsAt === undefined ? undefined : resetLineOf(stopped.resetsAt, now(), props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
     append({ kind: 'notice', level: 'warning', text: [profile.messages.identityLabel, profile.messages.usageLimitMessage, ...(resetLine === undefined ? [] : [resetLine])].join('\n') });
     if (stopped.code !== USAGE_PAUSED_CODE) await prompts.raise(USAGE_LIMIT_SCREEN, () => flows.usageLimit(profile));
@@ -1383,10 +1383,10 @@ export function App(props: AppProps) {
   };
 
   const showPlanBlock = async (error: { code: string; message: string }, plan: PlanAccountRef): Promise<void> => {
-    const listed = await backend.plan.accounts();
+    const listed = await backend.plan.accounts({ kind: 'none' });
     rememberProfiles(listed);
-    const profile = profileOf(listed.profiles, plan.profile);
-    const loginCommand = externalLoginCommandOf(profile.id);
+    const profile = profileOf(requestProfilesOf(listed.profiles), plan.profile);
+    const loginCommand = externalLoginCommandOf(backend.planProfiles, profile.id);
     const otherAccountLine = error.code === PLAN_NOT_ELIGIBLE_CODE && loginCommand !== undefined ? [`Run ${loginCommand} in a terminal to use another account.`] : [];
     append({ kind: 'notice', level: 'error', text: [profile.messages.identityLabel, error.message, ...otherAccountLine].join('\n') });
     await prompts.raise(PLAN_BLOCK_SCREEN, () => (error.code === PLAN_USE_NOT_ENABLED_CODE ? flows.planUseNotEnabled(profile, plan.account) : flows.notEligible(profile)));
@@ -1394,9 +1394,9 @@ export function App(props: AppProps) {
 
   const offerInvitation = async (listed: PlanAccountsResponse): Promise<void> => {
     const dismissed = await backend.dismissedNotices();
-    const invited = listed.profiles.find((profile) => accountsOf(profile.id, listed.accounts).length === 0 && !Object.hasOwn(dismissed, invitationKeyOf(profile.id)));
+    const invited = listed.profiles.find((profile) => isInvited(profile, dismissed));
     if (invited === undefined || typedRef.current) return;
-    prompts.invite({ profile: invited });
+    prompts.invite(invitationOf(invited));
   };
 
   const connectAtLaunch = async (): Promise<void> => {
@@ -1409,7 +1409,7 @@ export function App(props: AppProps) {
       const check = proposal.ask ? await askProjectCheck(proposal.checks, overlayPorts) : undefined;
       if (check !== undefined) await backend.answerCheck(check);
     });
-    const [entries, listed] = await Promise.all([backend.models(), backend.plan.accounts()]);
+    const [entries, listed] = await Promise.all([backend.models(), backend.plan.accounts({ kind: 'none' })]);
     rememberProfiles(listed);
     if (entries.length > 0) {
       await openAtLaunch();
@@ -1547,8 +1547,8 @@ export function App(props: AppProps) {
   };
 
   const showRunEnd = (run: RunView): void => {
-    if (run.status === 'CANCELLED') append({ kind: 'notice', level: 'info', text: describeRunEnd(run, 'tui') });
-    else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui') });
+    if (run.status === 'CANCELLED') append({ kind: 'notice', level: 'info', text: describeRunEnd(run, 'tui', backend.planProfiles) });
+    else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui', backend.planProfiles) });
   };
 
   const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
@@ -1559,7 +1559,7 @@ export function App(props: AppProps) {
     if (run.parentRunId === null) refreshSidebarSessions();
     await replay?.queue.drained();
     setReconnectingSince(undefined);
-    attention.runEnded(run.status === 'COMPLETED' ? { kind: 'done', elapsedMs: now() - followedAt } : run.status === 'FAILED' ? { kind: 'error', reason: endReasonLines(run, 'tui')[0] } : undefined);
+    attention.runEnded(run.status === 'COMPLETED' ? { kind: 'done', elapsedMs: now() - followedAt } : run.status === 'FAILED' ? { kind: 'error', reason: endReasonLines(run, 'tui', backend.planProfiles)[0] } : undefined);
     const stopped = run.error;
     if (run.status === 'FAILED' && stopped?.code === SIGN_IN_REQUIRED_CODE && resubmit !== undefined) signInFailedRun.current = resubmit;
     const plan = stopped?.plan;
@@ -3119,7 +3119,7 @@ export function App(props: AppProps) {
   const servedMember = model?.chain.find((member) => member.model === servedTarget);
   const servedPlan = servedMember?.billing === 'plan' ? servedMember.plan : undefined;
   const servedProfile = servedPlan === undefined ? undefined : profiles.find((profile) => profile.id === servedPlan.profile);
-  const planRow = phase.kind !== 'ready' || servedProfile === undefined ? undefined : `${sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel)} · ${servedProfile.messages.planInUseLabel} · ${servedProfile.messages.manageUsageLabel}: ${servedProfile.usageUrl}`;
+  const planRow = phase.kind !== 'ready' || servedProfile === undefined ? undefined : [sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel), servedProfile.messages.planInUseLabel, ...usageLines(servedProfile)].join(' · ');
   const fullscreen = terminalState.screen === 'fullscreen';
   const panelFacts = { trustPath: phase.kind === 'trust' ? phase.path : undefined, ready: phase.kind === 'ready' };
   const settingsShown = settings.shown();

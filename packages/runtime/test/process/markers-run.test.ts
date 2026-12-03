@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { spawn } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -165,7 +166,7 @@ describe('startup marker reaping through startRuntimeProcess (real processes, sy
     control.lookupError = injected;
     const logger = hookLogger(() => undefined);
     const stdout = captureStream();
-    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, logger, stdout })));
+    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, logger, stdout })));
     expect(error).toBe(injected);
     expect(stepsLogged(logger).at(-1)).toBe('tool-markers');
     expect(stepsLogged(logger, 'teardown.step')).toEqual(['store', 'sandbox', 'lock']);

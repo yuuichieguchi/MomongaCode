@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { TEST_HELPER_SELF } from '../../../tools/test/writer-launch.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -88,7 +89,7 @@ export const chatTargetSettings = (apiKeyEnv: string): Record<string, unknown> =
 export type CountingCache = UserSettingsCache & { snapshots: number };
 
 export const makeCache = (home: string): CountingCache => {
-  const inner = createUserSettingsCache({ env: process.env, home, onWarning: () => undefined, keptRecords: diskKeptRecords(nodeFileSystem, systemRandom, keptSettingsDirectory(home), testKernelLock()) });
+  const inner = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home, onWarning: () => undefined, keptRecords: diskKeptRecords(nodeFileSystem, systemRandom, keptSettingsDirectory(home), testKernelLock()) });
   const cache: CountingCache = {
     snapshots: 0,
     get: () => inner.get(),
@@ -270,7 +271,7 @@ export const makeRuntimeFixture = async (options: RuntimeFixtureOptions = {}): P
   const reporter = makeReporter();
   const pools = makeFakePoolFactory();
   const reapTiming = recordingReapTiming(fixture.clock, fixture.timers);
-  const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: temp.home, platform: process.platform, cache, store: fixture.store });
+  const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: temp.home, platform: process.platform, cache, store: fixture.store });
   fs.mkdirSync(temp.paths.jobs, { recursive: true, mode: 0o700 });
   const toolRuntime = runtime.createToolRuntime({ helperSelf: TEST_HELPER_SELF, mcpLaunch: TEST_STDIO_LAUNCH, childLaunch: TEST_UNPROTECTED_LAUNCH, hostParallelism: 8,
     kernelLock: testKernelLock(),

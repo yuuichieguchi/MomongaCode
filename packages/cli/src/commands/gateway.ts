@@ -74,7 +74,7 @@ export const restartDaemon = async (ports: Pick<CliPorts, 'stdout'> & DaemonPort
 };
 
 export const probeModel = async (ports: CliPorts, paths: MomongaPaths, text: string, options: ProbeOptions): Promise<number> => {
-  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal: options.interrupt });
+  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal: options.interrupt, planProfiles: ports.planProfiles });
   announcePlainHttp(ports, settings.models.plainHttp);
   const subject = probeSubjectOf(settings.models, text);
   const { model } = subject;

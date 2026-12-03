@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { checkRun, checkRunEvent, checkSession } from '../packages/cli/src/client/contract.ts';
 import { assertMcpServer, assertMcpServersFile, assertSettings } from '../packages/config/src/settings.ts';
@@ -32,13 +33,13 @@ const UNKNOWN_EVENT = { id: 8, sessionId: 'sess-1', createdAt: 1800000000000, ty
 
 describe('settings and MCP config errors keep a specific message', () => {
   it('names the enum that failed', () => {
-    expect(thrown(() => assertSettings({ permissions: { defaultMode: 'bogus' } }, 'settings.json')).message).toBe(
+    expect(thrown(() => assertSettings({ permissions: { defaultMode: 'bogus' } }, 'settings.json', PLAN_PROFILES)).message).toBe(
       'settings.json: invalid settings at /permissions/defaultMode: must be equal to one of the allowed values',
     );
   });
 
   it('names the tag of a connection whose adapter is unknown, not the count of variants', () => {
-    const message = thrown(() => assertSettings({ models: { connections: [{ ...OLLAMA_CONNECTION, adapter: 'nope' }] } }, 'settings.json')).message;
+    const message = thrown(() => assertSettings({ models: { connections: [{ ...OLLAMA_CONNECTION, adapter: 'nope' }] } }, 'settings.json', PLAN_PROFILES)).message;
     expect(message).toMatch(/^settings\.json: invalid settings at \/models\/connections\/0/);
     expect(message).toContain('adapter');
     expect(message).not.toMatch(FLATTENED_VARIANTS);
@@ -46,14 +47,14 @@ describe('settings and MCP config errors keep a specific message', () => {
 
   it('names the property a model entry of a tagged connection is missing', () => {
     const { capabilities: _capabilities, ...withoutCapabilities } = OLLAMA_ENTRY;
-    const message = thrown(() => assertSettings({ models: { connections: [{ ...OLLAMA_CONNECTION, adapter: 'chat-completions', models: [withoutCapabilities] }] } }, 'settings.json')).message;
+    const message = thrown(() => assertSettings({ models: { connections: [{ ...OLLAMA_CONNECTION, adapter: 'chat-completions', models: [withoutCapabilities] }] } }, 'settings.json', PLAN_PROFILES)).message;
     expect(message).toMatch(/^settings\.json: invalid settings at \/models\/connections\/0\/models\/0/);
     expect(message).toContain("must have required property 'capabilities'");
     expect(message).not.toMatch(FLATTENED_VARIANTS);
   });
 
   it('refuses the keys of an earlier build with the sentence that says what replaces each, before the schema', () => {
-    const old = (models: unknown): string => thrown(() => assertSettings({ models }, 'settings.json')).message;
+    const old = (models: unknown): string => thrown(() => assertSettings({ models }, 'settings.json', PLAN_PROFILES)).message;
     expect(old({ targets: { local: { ...OLLAMA_ENTRY, adapter: 'ollama' } } })).toBe('settings.json: invalid settings at /models/targets: is not a setting any more; declare each server under models.connections with its models (see README, Models).');
     expect(old({ connections: [OLLAMA_CONNECTION], aliases: { default: ['local'] } })).toBe(
       'settings.json: invalid settings at /models/aliases: is not a setting any more; list the models to try after the model in models.fallback and choose the first with models.start (see README, Models).',

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadSettings } from '@momonga/config';
 import { connectionOf, makeTree, modelOf, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -21,7 +22,7 @@ const targetOf = (adapter: Adapter, promptCache: unknown): Record<string, unknow
 const load = (adapter: Adapter, promptCache: unknown) => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', targetOf(adapter, promptCache))] } });
-  return { tree, loaded: loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) }) };
+  return { tree, loaded: loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) }) };
 };
 
 const BREAKPOINTS = { kind: 'breakpoints', maxBreakpoints: 4 };

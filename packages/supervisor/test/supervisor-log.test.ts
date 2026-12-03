@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,7 +38,7 @@ describe('supervisor.log and role logs with real children', () => {
     const logger = createJsonLogger({ service: 'supervisor', clock: systemClock, stream: { write: (chunk) => (sink.write(chunk), true) } });
     const port = trackedSpawnPort(context);
     prepareGenerationForTest(home, FIRST_GENERATION, '0.0.0-e2e');
-    const supervisor = await registerOwned(context, () => startSupervisor({
+    const supervisor = await registerOwned(context, () => startSupervisor({ planProfiles: PLAN_PROFILES,
       inspector: testProcessInspector(),
       lockMechanism: testKernelLock(),
       home,

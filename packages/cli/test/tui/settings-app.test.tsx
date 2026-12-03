@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadUserSettings, writeTuiSetting } from '@momonga/config';
@@ -38,7 +39,7 @@ const noticeOf = (frame: string): string => {
 const backToTheScreen = (frame: string): boolean => frame.includes(LIST_HINT) || frame.includes('esc: clear the search');
 
 const realPort = async (place: Place): Promise<TuiSettingsPort> => ({
-  initial: (await loadUserSettings({ env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui,
+  initial: (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui,
   save: (name, value, signal) => writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal }),
 });
 
@@ -424,7 +425,7 @@ describe('/config, the settings screen', () => {
       await press(started, KEYS.escape, (shown) => searchBoxOf(shown).trim() === SEARCH_PLACEHOLDER);
     }
     expect(stored(place.userFile)).toEqual({ tui: { mouse: false, copyOnSelect: false, screen: 'scrollback' } });
-    expect((await loadUserSettings({ env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ mouse: false, copyOnSelect: false, screen: 'scrollback' });
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui).toMatchObject({ mouse: false, copyOnSelect: false, screen: 'scrollback' });
     started.app.unmount();
   });
 

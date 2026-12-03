@@ -1,3 +1,4 @@
+import { GATEWAY_ACCOUNTS } from '../src/client/gateway-client.ts';
 import http from 'node:http';
 import path from 'node:path';
 import { registerCleanup, withTempDir } from '@momonga/testkit';
@@ -39,7 +40,7 @@ type Site = { name: string; call: (client: GatewayClient) => Promise<unknown>; t
 
 const SITES: readonly Site[] = [
   { name: 'sign-in/begin', call: (client) => client.plan.signInBegin({ profile: 'chatgpt', account: 'work', port: 1455 }), text: 'POST /v1/momonga/plan/sign-in/begin answered a body that is not a sign-in attempt' },
-  { name: 'accounts', call: (client) => client.plan.accounts(), text: 'GET /v1/momonga/plan/accounts answered a body that is not an account list' },
+  { name: 'accounts', call: (client) => client[GATEWAY_ACCOUNTS](), text: 'GET /v1/momonga/plan/accounts answered a body that is not an account list' },
   {
     name: 'the model catalog of an account (its route has a query)',
     call: (client) => client.plan.accountModels('work', { profile: 'leaked-body', refresh: true }),

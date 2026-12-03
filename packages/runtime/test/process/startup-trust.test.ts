@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
@@ -25,7 +26,7 @@ describe('runtime process start', () => {
     const pem = fs.readFileSync(FIXTURE, 'utf8');
     expect(installed(pem)).toBe(false);
 
-    await registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
+    await registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
     expect(installed(pem)).toBe(true);
   });
 });

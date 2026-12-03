@@ -6,7 +6,7 @@ export type { ApprovedItem, EditProjectMandateOptions, ProjectMandateEdit } from
 export type { EditUserSettingsOptions, SettingsEdit } from './edit-user-settings.ts';
 export { settingsFileLock, settingsWriterPorts } from './file-lock.ts';
 export type { SettingsFileLockOptions, SettingsLockPort, SettingsWriterOptions, SettingsWriterPorts } from './file-lock.ts';
-export { EVERY_MODEL_EFFORT_LABEL, ModelsEditRefused, durationText, editModelsSettings, fieldLabel, fieldValueText, planModelsEdit, serverNameFromCommand, settableFieldPath } from './models-writers.ts';
+export { EVERY_MODEL_EFFORT_LABEL, ModelsEditRefused, durationText, editModelsSettings, addPlanModel, fieldLabel, fieldValueText, planModelsEdit, serverNameFromCommand, settableFieldPath } from './models-writers.ts';
 export type {
   ModelsEditPlan,
   ModelsEditPorts,
@@ -66,7 +66,7 @@ export { modelNamingOf } from './model-naming.ts';
 export { chainOf, credentialEnvNames, outputBoundFieldOf, plainHttpWarningText, resolveModels } from './models.ts';
 export { PROJECT_MANDATE_FILE, PROJECT_MANDATE_USER_ONLY_KEYS, loadProjectMandate, parseProjectMandate, projectMandateState } from './project-mandate.ts';
 export type { ProjectMandate, ProjectMandateInput, ProjectMandateState, ProjectMandateStateInput } from './project-mandate.ts';
-export { PLAN_PROFILES, assertPlanProfile, assertRequestPlanProfile, planProfileOf, requestPlanProfilesOf } from './plan-profiles.ts';
+export { PLAN_PROFILES, assertPlanProfile, assertRequestPlanProfile, planProfileOf, requestPlanProfilesOf, agentPlanProfilesOf } from './plan-profiles.ts';
 export type { AcpAgentPlanProfile, AcpAgentProfileMessages, PlanProfile, PlanProfileAcpAgent, RequestPlanProfile, RequestPlanProfiles, PlanProfileCapabilities, PlanProfileCatalog, PlanProfileCatalogReasoning, PlanProfileCatalogUnusableRule, PlanProfileExternalCli, PlanProfileOAuth, PlanProfileOAuthClient, PlanProfileRequestWire, PlanRequestEncoding } from './plan-profiles.ts';
 export type { PlanProfiles, ResolveModelsOptions, ResolvedConnection, ResolvedModel, ResolvedModels } from './models.ts';
 export { firstOfferedEndpointForm, registeredIds, registeredServer, registeredServers, requireOfferedEndpointForm, serverRegistryOf } from './server-registry.ts';

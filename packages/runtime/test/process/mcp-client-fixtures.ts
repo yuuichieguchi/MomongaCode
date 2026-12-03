@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { TEST_HELPER_SELF } from '../../../tools/test/writer-launch.ts';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -102,7 +103,7 @@ export const clientFixture = async (setup: { user: unknown | ((temp: TempHome) =
   const sandbox = recordingSandbox(setup.script ?? [], setup.sandboxKind);
   const runPools: McpPoolOptions[] = [];
   const adminPools: McpPoolOptions[] = [];
-  const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: temp.home, platform: process.platform, cache, store: fixture.store });
+  const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: temp.home, platform: process.platform, cache, store: fixture.store });
   fs.mkdirSync(temp.paths.jobs, { recursive: true, mode: 0o700 });
   const toolRuntime = runtime.createToolRuntime({
     helperSelf: TEST_HELPER_SELF,

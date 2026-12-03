@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { momongaPaths, FIRST_GENERATION } from '@momonga/foundation';
 import { endpointKeyOf, probeOllamaTarget } from '@momonga/gateway';
@@ -36,7 +37,7 @@ const gatewayOverProbedOllama = async (showCapabilities: readonly string[], repl
     contextWindow: CONTEXT_WINDOW,
   });
   fake.requests.length = 0;
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
   return { fake, client: clientFor(handle.socketPath) };
 };
 

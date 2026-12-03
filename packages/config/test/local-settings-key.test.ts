@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { execFileSync } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +31,7 @@ const persist = (home: string, projectDir: string, rule: string): Promise<void> 
 
 const localRules = async (home: string, projectDir: string): Promise<PermissionRule[]> => {
   const trust = { isTrusted: (): boolean => true };
-  const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home, projectDir, cli: {}, trust });
+  const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home, projectDir, cli: {}, trust });
   return result.rules.filter((rule) => rule.origin === 'local');
 };
 

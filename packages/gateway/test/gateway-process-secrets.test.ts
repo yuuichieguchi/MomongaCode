@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../src/process-ports.ts';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -118,7 +119,7 @@ const startStack = async (
   const control: FakeControl = { ...READY_CONTROL, ...options.control };
   const security = portOnSecretHost(createFakeSecurityPort(() => options.secrets, undefined, { control: () => control }), store, host);
   const lines: string[] = [];
-  const handle = await registerOwned(context, async () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal, platform: process.platform,
+  const handle = await registerOwned(context, async () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal, platform: process.platform,
     locks: testLocks(),
     generation: FIRST_GENERATION,
     home,
@@ -260,7 +261,7 @@ describe.each(HOST_STORES)('stored secrets in the gateway process, $label found 
         }),
     });
     let portCalls = 0;
-    const handle = await registerOwned(context, async () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal, platform: process.platform,
+    const handle = await registerOwned(context, async () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal, platform: process.platform,
       locks: testLocks(),
       generation: FIRST_GENERATION,
       home,
@@ -297,7 +298,7 @@ describe.each(HOST_STORES)('stored secrets in the gateway process, $label found 
       models: modelsOf({ local: { adapter: 'open-responses', provider: 'fake', model: 'm', socketPath: openResponses.socketPath, capabilities: CAPABILITIES } }),
     });
     const security = createFakeSecurityPort(() => ({}));
-    const handle = await registerOwned(context, async () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal, platform: process.platform, locks: testLocks(), generation: FIRST_GENERATION, home, env: baseEnv(home, (await fakeHostPath(context, store)).env), version: PROCESS_VERSION, execWithStdin: security, stdout: { write: () => true } }));
+    const handle = await registerOwned(context, async () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal, platform: process.platform, locks: testLocks(), generation: FIRST_GENERATION, home, env: baseEnv(home, (await fakeHostPath(context, store)).env), version: PROCESS_VERSION, execWithStdin: security, stdout: { write: () => true } }));
     registerCleanup(context, async () => {
       await handle.close();
     });

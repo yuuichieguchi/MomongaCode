@@ -58,7 +58,7 @@ const folderRuntime = async (ports: CliPorts, paths: MomongaPaths, signal: Abort
   };
   let record: ClientRecord;
   try {
-    record = await ownClientRecord(ports, paths.home, { client, kind: 'command', follows: false, reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home }, stderrStopNotice(ports)), restoreConnection: restoreDaemon(ports, paths), signal: recordLife.signal });
+    record = await ownClientRecord(ports, paths.home, { client, kind: 'command', follows: false, reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home, planProfiles: ports.planProfiles }, stderrStopNotice(ports)), restoreConnection: restoreDaemon(ports, paths), signal: recordLife.signal });
     await record.open({ source: 'command' });
   } catch (error) {
     await closeClient();

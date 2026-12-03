@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STARTUP_TIMEOUT_MS, ensureMomongaDirs, generationLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
@@ -34,7 +35,7 @@ const setup = async (context: TestContext) => {
     running.push(supervisor);
     return supervisor;
   };
-  const portsWith = (spawn: DaemonPorts['spawnDetached'], version = VERSION): DaemonPorts => ({ files: nodeFilesLockedBy(testKernelLock), version, env: { PATH: '/usr/bin' }, home, clock: virtualClock(work), self: SELF, spawnDetached: spawn, process: fakeSupervisorProcesses(() => running), ...installedProgram(version).ports });
+  const portsWith = (spawn: DaemonPorts['spawnDetached'], version = VERSION): DaemonPorts => ({ planProfiles: PLAN_PROFILES, files: nodeFilesLockedBy(testKernelLock), version, env: { PATH: '/usr/bin' }, home, clock: virtualClock(work), self: SELF, spawnDetached: spawn, process: fakeSupervisorProcesses(() => running), ...installedProgram(version).ports });
   const counter = path.join(paths.run, 'generation.counter');
   return { home, paths, start, portsWith, counter };
 };

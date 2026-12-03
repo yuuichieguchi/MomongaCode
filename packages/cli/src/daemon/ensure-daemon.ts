@@ -51,7 +51,7 @@ export class DaemonStartError extends Error {
   }
 }
 
-export type DaemonPorts = Pick<CliPorts, 'version' | 'env' | 'home' | 'clock' | 'self' | 'spawnDetached' | 'exec' | 'timers' | 'endpointScope' | 'files' | 'process' | 'stderr'>;
+export type DaemonPorts = Pick<CliPorts, 'planProfiles' | 'version' | 'env' | 'home' | 'clock' | 'self' | 'spawnDetached' | 'exec' | 'timers' | 'endpointScope' | 'files' | 'process' | 'stderr'>;
 
 export type DaemonConnection = { health: SupervisorHealth; clientIsOlder: boolean };
 
@@ -93,8 +93,8 @@ export const readyBoundOfStallMs = async (startupTimeoutMs: number): Promise<num
   return Math.max(supervisorStartBoundMs(resolveStartTiming({ startupTimeoutMs })), childRestartBoundMs({ policy: DEFAULT_RESTART_POLICY, startupTimeoutMs, stdioFlushMs: STDIO_FLUSH_MS }));
 };
 
-export const daemonReadyBoundMs = async (ports: Pick<DaemonPorts, 'env' | 'home'>, onNotice: StopNotice): Promise<number> => {
-  const startupTimeoutMs = await readUserStartupStallMsBounded({ env: ports.env, home: ports.home, signal: new AbortController().signal, onNotice });
+export const daemonReadyBoundMs = async (ports: Pick<DaemonPorts, 'env' | 'home' | 'planProfiles'>, onNotice: StopNotice): Promise<number> => {
+  const startupTimeoutMs = await readUserStartupStallMsBounded({ planProfiles: ports.planProfiles, env: ports.env, home: ports.home, signal: new AbortController().signal, onNotice });
   return readyBoundOfStallMs(startupTimeoutMs);
 };
 
@@ -110,10 +110,10 @@ const NO_NOTICE_CHANNEL: StopNotice = (message) => {
 
 const STOP_VALUES_READ = 'the read of the stop values from the user settings';
 
-const readStopValues = async (ports: Pick<DaemonPorts, 'env' | 'home'>, onNotice: StopNotice): Promise<StopValues> => {
+const readStopValues = async (ports: Pick<DaemonPorts, 'env' | 'home' | 'planProfiles'>, onNotice: StopNotice): Promise<StopValues> => {
   const limit = operationLimit(new AbortController().signal, HOST_READ_BOUND_MS, STOP_VALUES_READ);
   try {
-    return await readUserStopValuesOrDefault({ env: ports.env, home: ports.home, signal: limit.signal, onNotice });
+    return await readUserStopValuesOrDefault({ planProfiles: ports.planProfiles, env: ports.env, home: ports.home, signal: limit.signal, onNotice });
   } finally {
     limit.dispose();
   }

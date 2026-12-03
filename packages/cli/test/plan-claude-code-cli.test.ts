@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { planProfileOf } from '@momonga/config';
 import { EXIT_FAILURE, EXIT_OK, systemTiming } from '@momonga/foundation';
@@ -6,9 +7,11 @@ import { authLogin, authResetHost } from '../src/commands/auth.ts';
 import { CHATGPT, account, fakePlanBackend } from './fake-plan-gateway.tsx';
 
 const CLAUDE_VIEW: PlanProfileView = (() => {
-  const shipped = planProfileOf('claude-code');
+  const shipped = planProfileOf(PLAN_PROFILES, 'claude-code');
   return {
     id: shipped.id,
+    kind: 'externalCli',
+    connected: true,
     usageUrl: shipped.usageUrl,
     loginLabel: shipped.loginLabel,
     messages: shipped.messages,
@@ -36,7 +39,7 @@ describe('Claude Code external CLI auth commands', () => {
       accounts: [account({ profile: 'claude-code', label: 'claude-code', email: 'dev@example.com', state: 'active' })],
     });
     const code = await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,
@@ -67,7 +70,7 @@ describe('Claude Code external CLI auth commands', () => {
       accounts: [account({ profile: 'claude-code', label: 'claude-code', state: 'needs_sign_in', cause: 'Not signed in; run claude auth login' })],
     });
     const code = await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { loadMcpServers, loadUserSettings } from '@momonga/config';
 import { integrationHooksFile, integrationMcpFile } from './shown-fixtures.ts';
 import { freshPlace, writeSettings } from './tui/settings-harness.tsx';
 
-const startUpWarnings = async (home: string): Promise<readonly string[]> => (await loadUserSettings({ env: {}, home, signal: new AbortController().signal })).warnings;
+const startUpWarnings = async (home: string): Promise<readonly string[]> => (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: {}, home, signal: new AbortController().signal })).warnings;
 
 const writeText = (file: string, text: string): void => {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -27,7 +28,7 @@ describe('the user settings warnings, which the start route gives as file facts,
     writeSettings(file, { mcpServers: { host: { type: 'http', url: 'https://host.example/mcp', unknownKey: true } } });
     const settingsLines = await startUpWarnings(place.home);
     expect(settingsLines.filter((warning) => warning.includes(file))).toEqual([]);
-    const servers = await loadMcpServers({ signal: new AbortController().signal, home: place.home, projectDir: place.project, trust: { isTrusted: () => false }, env: {}, referenceEnv: {} });
+    const servers = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: place.home, projectDir: place.project, trust: { isTrusted: () => false }, env: {}, referenceEnv: {} });
     const mcpLines = servers.warnings;
     expect(mcpLines.filter((warning) => warning.startsWith(`Ignored ${file}: `))).toHaveLength(1);
     expect(mcpLines.filter((warning) => warning.includes(file))).toHaveLength(1);

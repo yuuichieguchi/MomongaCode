@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -72,7 +73,7 @@ describe('createPolicyFor builds the file rules of the batch', () => {
     const { temp, store, policyFor } = await setup();
     fs.mkdirSync(path.join(temp.project, '.momonga'), { recursive: true });
     fs.writeFileSync(path.join(temp.project, '.momonga', 'settings.json'), JSON.stringify({ permissions: { deny: ['Read(.env)'] } }));
-    const loaded = await loadSettings({ env: process.env, signal: new AbortController().signal, home: temp.home, projectDir: temp.project, cli: {}, trust: { isTrusted: () => trusted } });
+    const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: temp.home, projectDir: temp.project, cli: {}, trust: { isTrusted: () => trusted } });
     const session = createSession(store, temp.project);
     const policy = (await policyFor(session, { signal: NEVER_CANCELLED, env: env(), rules: loaded.rules } as Parameters<typeof policyFor>[1])) as unknown as PolicyWithFileRules;
     const projectEntries = (await policy.sandboxPolicy.fileRules).entries.filter((entry) => entry.provenance.layer === 'project');

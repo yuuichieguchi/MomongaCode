@@ -299,7 +299,7 @@ const askKeyField = async (context: ModelsFlowContext, edit: ModelsEdit, connect
 };
 
 const askAccount = async (context: ModelsFlowContext, row: FieldRow, connection: Readonly<Record<string, unknown>>): Promise<Asked> => {
-  const listed = await context.backend.plan.accounts();
+  const listed = await context.backend.plan.accounts({ kind: 'none' });
   const profile = valueAt(connection, ['plan', 'profile']);
   const labels = accountsOf(String(profile), listed.accounts).map((account) => account.label);
   const index = await chosenOf(context, { title: row.label, rows: [...labels.map((label) => ({ label })), { label: ANY_ACCOUNT }] });

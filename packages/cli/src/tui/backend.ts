@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import path from 'node:path';
 import type { MomongaPaths } from '@momonga/foundation';
 import { createOutboundDispatcher, findOutboundError, findProgramOnPath, hostPaths, outboundFetch, resolveLayoutLocks, routeOf } from '@momonga/foundation';
@@ -11,13 +12,15 @@ import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, Gatewa
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
+import { createAccountListReader } from '../plan/account-list.ts';
+import type { PlanClient } from '../plan/account-list.ts';
 import { approveProjectItems, editProjectMandate, writeProjectMcpServer, recordProjectCheck, editSettings, loadSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { AcceptedCheck, ApprovedItem, CheckProposal, ProjectMandateState, SettingsLayer, SettingsOperation, SettingsSnapshot, TrustOracle } from '@momonga/config';
 import { modelDescriber, networkServiceModels, programModelOf, serversDetector } from '../commands/models.ts';
 import type { ModelsHost } from '../commands/models.ts';
 import { storeSecretValue } from '../commands/secret.ts';
 import { createGatewayClient } from '../client/gateway-client.ts';
-import type { GatewayClient, PlanGatewayClient } from '../client/gateway-client.ts';
+import type { GatewayClient } from '../client/gateway-client.ts';
 import { withIdentityReadFetch } from '../network.ts';
 import { loopbackSignInListener } from '../plan/sign-in.ts';
 import type { SandboxKind, SignInListener, SignInWaitTimers, StartSignInListener } from '../plan/sign-in.ts';
@@ -79,7 +82,10 @@ export type UserInputBackend = {
 
 export type { SandboxKind, SignInListener, StartSignInListener };
 
+export type PlanBackend = PlanClient;
+
 export type TuiBackend = {
+  readonly planProfiles: PlanProfiles;
   readonly cwd: string;
   readonly gitHeadFiles: GitHeadPorts;
   attachClient(source: 'startup' | 'resume' | 'clear'): Promise<void>;
@@ -164,7 +170,7 @@ export type TuiBackend = {
   readImage(file: string): Promise<ImageAttachment>;
   loadHistory(): Promise<readonly string[]>;
   recordHistory(text: string): Promise<void>;
-  readonly plan: PlanGatewayClient;
+  readonly plan: PlanBackend;
   health(): Promise<GatewayHealth>;
   sandbox(): Promise<SandboxKind>;
   sandboxUsability(kind: SandboxKind, signal: AbortSignal): Promise<SandboxUsability>;
@@ -258,8 +264,11 @@ export const createTuiBackend = (
     return view;
   };
 
-  const plan: PlanGatewayClient = {
-    accounts: () => withGateway((gateway) => gateway.plan.accounts()),
+  const accountList = createAccountListReader({ gateway: (use) => withGateway(use), agents: (checking) => runtime().agentAccounts(checking) });
+
+  const plan: PlanBackend = {
+    accounts: (checking) => accountList.accounts(checking),
+    agentRow: (profile, listed) => accountList.agentRow(profile, listed),
     signInBegin: (request) => withGateway((gateway) => gateway.plan.signInBegin(request)),
     signInComplete: (request) => withGateway((gateway) => gateway.plan.signInComplete(request)),
     signInCancel: (request) => withGateway((gateway) => gateway.plan.signInCancel(request)),
@@ -277,6 +286,7 @@ export const createTuiBackend = (
   return {
     cwd: ports.cwd,
     gitHeadFiles: { lstat: (file) => ports.files.lstat(file), readRegularFileHead: (file, maxBytes) => ports.files.readRegularFileHead(file, maxBytes) },
+    planProfiles: ports.planProfiles,
     plan,
     health: () => withGateway((gateway) => gateway.health()),
     sandbox: async () => (await runtime().health()).sandbox,
@@ -294,6 +304,7 @@ export const createTuiBackend = (
       return {
         home: paths.home,
         settingsFile: paths.settingsFile,
+        planProfiles: ports.planProfiles,
         lock: () => resolveLayoutLocks(paths).mechanism,
         platform: ports.platform,
         interrupt,
@@ -308,11 +319,11 @@ export const createTuiBackend = (
     storeSecret: (name, value, signal) => storeSecretValue(ports, name, value, AbortSignal.any([closing.signal, signal])),
     dismissedNotices: () => readDismissedNotices(ports.files, paths.state, onNotice),
     dismissNotice: (key) => dismissNotice(ports.files, paths.state, key, new Date(ports.clock.now()), closing.signal, onNotice),
-    settings: async () => readSettingsSnapshot({ env: ports.env, home: paths.home, projectDir: ports.cwd, trusted: (await runtime().trust(ports.cwd)).decision === 'trusted', signal: closing.signal }),
-    editSettings: async (layer, operation, signal) => editSettings({ home: paths.home, projectDir: ports.cwd }, layer, operation, { env: ports.env, lock: resolveLayoutLocks(paths).mechanism, trusted: (await runtime().trust(ports.cwd)).decision === 'trusted', signal }),
+    settings: async () => readSettingsSnapshot({ planProfiles: ports.planProfiles, env: ports.env, home: paths.home, projectDir: ports.cwd, trusted: (await runtime().trust(ports.cwd)).decision === 'trusted', signal: closing.signal }),
+    editSettings: async (layer, operation, signal) => editSettings({ home: paths.home, projectDir: ports.cwd }, layer, operation, { planProfiles: ports.planProfiles, env: ports.env, lock: resolveLayoutLocks(paths).mechanism, trusted: (await runtime().trust(ports.cwd)).decision === 'trusted', signal }),
     mcpServers: () => runtime().mcpServers(current().id),
     folderMcpServers: async () => runtime().folderMcpServers({ cwd: ports.cwd, env: await environmentSnapshot(ports, closing.signal) }),
-    pendingProjectServer: (name) => pendingProjectServerOf({ home: paths.home, projectDir: ports.cwd, trust: trustOracle, signal: closing.signal }, name),
+    pendingProjectServer: (name) => pendingProjectServerOf({ home: paths.home, projectDir: ports.cwd, trust: trustOracle, signal: closing.signal, planProfiles: ports.planProfiles }, name),
     initInstruction: async () => (await import('@momonga/runtime')).INIT_INSTRUCTION,
     boot: () => {
       booting ??= (async () => {
@@ -330,14 +341,14 @@ export const createTuiBackend = (
     approveProjectItems: (approval) => approveProjectItems(paths.home, ports.cwd, approval, settingsWriterPorts(paths.home, { lock: resolveLayoutLocks(paths).mechanism, signal: closing.signal })),
     checkProposal: async () => {
       const trusted = await trustOracle.isTrusted(ports.cwd, closing.signal);
-      const loaded = await loadSettings({ env: ports.env, home: paths.home, projectDir: ports.cwd, cli: {}, trust: trustOracle, signal: closing.signal });
+      const loaded = await loadSettings({ env: ports.env, home: paths.home, projectDir: ports.cwd, cli: {}, trust: trustOracle, signal: closing.signal, planProfiles: ports.planProfiles });
       const { checkProposalOf } = await import('@momonga/runtime');
       return checkProposalOf({ projectDir: ports.cwd, trusted, settings: loaded.settings, signal: closing.signal });
     },
     answerCheck: (answer) => recordProjectCheck(paths.home, ports.cwd, answer, settingsWriterPorts(paths.home, { lock: resolveLayoutLocks(paths).mechanism, signal: closing.signal })),
-    projectMandate: async () => projectMandateState({ projectDir: ports.cwd, approvals: (await loadUserSettings({ env: ports.env, home: paths.home, signal: closing.signal })).settings.projectApprovals, signal: closing.signal }),
+    projectMandate: async () => projectMandateState({ projectDir: ports.cwd, approvals: (await loadUserSettings({ env: ports.env, home: paths.home, signal: closing.signal, planProfiles: ports.planProfiles })).settings.projectApprovals, signal: closing.signal }),
     writeProjectMcpServer: (name, server, signal) =>
-      writeProjectMcpServer(ports.cwd, name, server, { env: ports.env, home: paths.home, trust: trustOracle, ...settingsWriterPorts(paths.home, { lock: resolveLayoutLocks(paths).mechanism, signal: AbortSignal.any([closing.signal, signal]) }) }),
+      writeProjectMcpServer(ports.cwd, name, server, { planProfiles: ports.planProfiles, env: ports.env, home: paths.home, trust: trustOracle, ...settingsWriterPorts(paths.home, { lock: resolveLayoutLocks(paths).mechanism, signal: AbortSignal.any([closing.signal, signal]) }) }),
     writeProjectMandate: (document, signal) =>
       editProjectMandate(ports.cwd, replacedBy(document), { home: paths.home, trust: trustOracle, ...settingsWriterPorts(paths.home, { lock: resolveLayoutLocks(paths).mechanism, signal: AbortSignal.any([closing.signal, signal]) }) }),
     clearTrust: async () => {
@@ -500,7 +511,7 @@ export const createTuiBackend = (
     skills: () => runtime().skills(current().id),
     agents: () => runtime().agents(current().id),
     network: async (signal) => ({
-      settings: (await loadUserSettings({ env: ports.env, home: paths.home, signal })).settings.network,
+      settings: (await loadUserSettings({ env: ports.env, home: paths.home, signal, planProfiles: ports.planProfiles })).settings.network,
       env: ports.env,
       trust: await withOutboundNetwork(ports, signal, async (network) => network.trust),
     }),

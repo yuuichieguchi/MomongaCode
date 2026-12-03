@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { PRECONDITION_FAILED_CODE } from '@momonga/protocol';
 import type { PublicRunEvent } from '@momonga/protocol';
@@ -10,7 +11,7 @@ import { runView } from './fake-backend.ts';
 
 let sequence = 0;
 
-const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC');
+const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC', PLAN_PROFILES);
 
 const frame = (event: Record<string, unknown>): RunEventFrame => {
   sequence += 1;
@@ -426,12 +427,12 @@ describe('a usage stop of a service that is not a plan, at the end of a headless
     runView({ status: 'STOPPED', stopReason: 'usage_limit' as never, error: { code: 'provider_rate_limited', message: MESSAGE, ...(resetsAt === undefined ? {} : { resetsAt }) } as never });
 
   it('prints the message, the cause and the reset line', () => {
-    expect(describeEnd(rateLimited(Date.parse('2026-12-01T13:01:00Z')), NOW, 'Asia/Tokyo')).toBe(
+    expect(describeEnd(rateLimited(Date.parse('2026-12-01T13:01:00Z')), NOW, 'Asia/Tokyo', PLAN_PROFILES)).toBe(
       ['momonga: run run-1 STOPPED (Resource has been exhausted (e.g. check quota).', 'cause: provider_rate_limited', 'Resets at 22:01 (Asia/Tokyo).)'].join('\n'),
     );
   });
 
   it('prints no reset line without a resetsAt', () => {
-    expect(describeEnd(rateLimited(), NOW, 'Asia/Tokyo')).toBe(['momonga: run run-1 STOPPED (Resource has been exhausted (e.g. check quota).', 'cause: provider_rate_limited)'].join('\n'));
+    expect(describeEnd(rateLimited(), NOW, 'Asia/Tokyo', PLAN_PROFILES)).toBe(['momonga: run run-1 STOPPED (Resource has been exhausted (e.g. check quota).', 'cause: provider_rate_limited)'].join('\n'));
   });
 });

@@ -30,7 +30,7 @@ type Step = {
   readonly escapeIgnored?: boolean;
 };
 
-const signedIn = async (backend: FakePlanBackend): Promise<string[]> => (await backend.plan.accounts()).accounts.filter((listed) => listed.state === 'active').map((listed) => listed.label);
+const signedIn = async (backend: FakePlanBackend): Promise<string[]> => (await backend.plan.accounts({ kind: 'none' })).accounts.filter((listed) => listed.state === 'active').map((listed) => listed.label);
 
 const accountsReadLater = (backend: FakePlanBackend): Held => hold(backend.plan, 'accountModels');
 

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,7 +97,7 @@ const closeWhileProbing = async (probePhase: ProbePhase, values: StopValues): Pr
   registerCleanup(async () => {
     await Promise.all([...serves.managed, ...serves.probe].map((server) => server.close()));
   });
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     ...FM_HOST, generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

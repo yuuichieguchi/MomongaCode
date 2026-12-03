@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../../../gateway/src/process-ports.ts';
 import { nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import fs from 'node:fs';
@@ -63,7 +64,7 @@ const startFmGateway = async (temp: RunHome): Promise<void> => {
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((() => true) as typeof process.stdout.write);
   try {
     await prepareGeneration(temp);
-    const gateway = await registerOwned(onCleanup, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  ...FM_HOST, locks: testLocks(), generation: FIRST_GENERATION, home: temp.home, env: sessionEnvFor(temp.home), version: GATEWAY_VERSION }));
+    const gateway = await registerOwned(onCleanup, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  ...FM_HOST, locks: testLocks(), generation: FIRST_GENERATION, home: temp.home, env: sessionEnvFor(temp.home), version: GATEWAY_VERSION }));
     onCleanup(async () => {
       await gateway.close();
     });

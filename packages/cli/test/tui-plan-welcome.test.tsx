@@ -110,7 +110,7 @@ describe('the welcome actions', () => {
     await submitLine(app, 'EXAMPLE_API_KEY');
     const named = await untilFrame(app, 'Name of the service');
     expect(named).not.toContain('takes an API key in one of two ways');
-    expect(backend.planCalls.map((call) => call.route).filter((route) => route !== 'accounts')).toEqual([]);
+    expect(backend.planCalls.map((call) => call.route).filter((route) => route !== 'accounts' && route !== 'agent-accounts')).toEqual([]);
     app.unmount();
   });
 });

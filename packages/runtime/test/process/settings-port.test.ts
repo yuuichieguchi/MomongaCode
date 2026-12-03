@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -95,7 +96,7 @@ describe('settings composition hooks and auto mode', () => {
     const binary = path.join(makeDir(f.temp.home, 'bin'), 'fm');
     fs.writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     writeUserSettings(f.temp.home, { autoMode: { classifier: 'system' }, models: { connections: [{ adapter: 'managed', server: 'fm', binary, models: [{ id: 'system', toolCalling: 'native' }] }] } });
-    const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: 'aix', cache: makeCache(f.temp.home), store: f.store });
+    const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: 'aix', cache: makeCache(f.temp.home), store: f.store });
     const created = await composition.sessionCreateSettings(f.temp.project, signalNever());
     expect(created.autoModeClassifier).toBe('apple/system');
     expect(created).not.toHaveProperty('autoModeKey');
@@ -367,7 +368,7 @@ describe('settings composition (fake timers, not used by the code under test)', 
     const temp = await makeTempHome();
     const { store } = openStore(temp);
 
-    const error = await thrownBy(() => runtime.createSettingsComposition({ lock: testKernelLock(), home: 'relative/home', platform: process.platform, cache: makeCache(temp.home), store }));
+    const error = await thrownBy(() => runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: 'relative/home', platform: process.platform, cache: makeCache(temp.home), store }));
 
     expect(error).toBeInstanceOf(TypeError);
     expect((error as Error).message).toContain('relative/home');
@@ -387,7 +388,7 @@ describe('the model reasoning notices of the settings composition', () => {
         ],
       }),
     );
-    const { settings: loaded } = await loadUserSettings({ env: { [DECLARED_CREDENTIAL]: 'value' }, home: f.temp.home, signal: signalNever() });
+    const { settings: loaded } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: { [DECLARED_CREDENTIAL]: 'value' }, home: f.temp.home, signal: signalNever() });
     const resolved = [...loaded.models.models.entries()];
     const undeclared = resolved.find(([, model]) => model.ownName === 'undeclared');
     if (undeclared?.[1].reasoningNotice === undefined) throw new Error('the config package gave the undeclared model no reasoning notice');

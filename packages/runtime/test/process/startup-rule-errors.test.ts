@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, registerOwned } from '@momonga/testkit';
@@ -22,7 +23,7 @@ describe('startup with an unusable path rule in user settings (system timers)', 
     const temp = makeRunHome();
     fs.mkdirSync(temp.paths.root, { recursive: true, mode: 0o700 });
     writeUserSettings(temp.home, { sandbox: 'none', permissions: { deny: ['Read(a[b)'] } });
-    const started = registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
+    const started = registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
     const error = await failureOrClose(started);
     expect(error).toBeInstanceOf(ConfigError);
     expect((error as Error).message).toContain(temp.paths.settingsFile);

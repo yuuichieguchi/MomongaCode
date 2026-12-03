@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadSettings } from '@momonga/config';
 import { connectionOf, makeTree, modelOf, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -15,7 +16,7 @@ const anthropicTarget = (reasoning?: Record<string, unknown>): Record<string, un
 const load = async (target: Record<string, unknown>) => {
   const tree = makeTree();
   const file = writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', target)] } });
-  return { file, ...(await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) })) };
+  return { file, ...(await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) })) };
 };
 
 const UNDECLARED_REASONING = 'capabilities.reasoning is not declared, so no thinking form is known and the model is sent no thinking request; declare { control: "thinking", form: "adaptive" | "budget" } to enable it';
@@ -23,7 +24,7 @@ const UNDECLARED_REASONING = 'capabilities.reasoning is not declared, so no thin
 const expectRejected = async (target: Record<string, unknown>, ...fragments: (string | RegExp)[]): Promise<void> => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', target)] } });
-  const failure = loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+  const failure = loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
   await expect(failure).rejects.toThrow(userSettingsPath(tree));
   for (const fragment of fragments) await expect(failure).rejects.toThrow(fragment);
 };

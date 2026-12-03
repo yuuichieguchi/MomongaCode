@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -54,7 +55,7 @@ export const productWrittenPlanModels = (context: TestContext): UserModels => {
   const file = momongaLayout(home, process.platform, process.env).settingsFile;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify({ models: { connections: [PRODUCT_WRITTEN_PLAN_CONNECTION] } }), { mode: 0o600 });
-  return userModelsAt(home);
+  return userModelsAt(home, PLAN_PROFILES);
 };
 
 export const listingEntry = (id: string, memberCapabilities: Record<string, unknown>) => {

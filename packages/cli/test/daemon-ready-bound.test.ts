@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withTempDir } from '@momonga/testkit';
@@ -25,7 +26,7 @@ const homeWithSettings = (context: TestContext, settings: string | undefined): s
 };
 
 const readyBoundIn = (context: TestContext, settings?: string, onNotice: (message: string) => void = refuseNotice): Promise<number> =>
-  daemonReadyBoundMs({ home: homeWithSettings(context, settings), env: {} }, onNotice);
+  daemonReadyBoundMs({ planProfiles: PLAN_PROFILES, home: homeWithSettings(context, settings), env: {} }, onNotice);
 
 describe('the client ready bound', () => {
   it('is the larger of the first-start bound and the crash-restart bound', async (context) => {

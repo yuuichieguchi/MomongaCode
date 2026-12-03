@@ -814,7 +814,7 @@ describe('one delivery path: a receiver that throws while the connection ends ma
     const wire = rawAgent();
     const { connection, kinds } = throwingOnEnd(wire.link);
     connection.close();
-    const ended = await connection.ended;
+    await connection.ended;
     expect(connection.prompt(SID, [{ type: 'text', text: 'late' }])).toEqual({ kind: 'ended' });
     expect(kinds).toEqual(['ended']);
   });

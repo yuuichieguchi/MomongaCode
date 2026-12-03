@@ -1,3 +1,5 @@
+import type { PlanClient } from '../src/plan/account-list.ts';
+import { PLAN_PROFILES } from '@momonga/config';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { PlanAccountView } from '@momonga/protocol';
@@ -5,7 +7,6 @@ import { createFakeClock, createFakeTimers } from '@momonga/testkit';
 import type { FakeTimers } from '@momonga/testkit';
 import * as authCommands from '../src/commands/auth.ts';
 import { describeRunError } from '../src/policy-messages.ts';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { AUTHORIZATION_URL, CHATGPT, LISTENER_PORT, account, eventually } from './fake-plan-gateway.tsx';
 
 const PASTE_PROMPT = 'On a remote machine? Paste the redirect URL here, then press Enter. Otherwise finish the sign-in in the browser.';
@@ -72,7 +73,7 @@ const harness = (options: HarnessOptions = {}) => {
       called('sign-in/cancel', request);
       if (options.cancelFails !== undefined) throw options.cancelFails;
     },
-  } as unknown as PlanGatewayClient;
+  } as unknown as PlanClient;
   const startListener = async (path: string) => {
     listenerStarts += 1;
     if (options.listenerFails !== undefined) throw options.listenerFails;
@@ -100,6 +101,7 @@ const harness = (options: HarnessOptions = {}) => {
   const stdout = writer();
   const stderr = writer();
   const ports = {
+    planProfiles: PLAN_PROFILES,
     stdout,
     stderr,
     plan,
@@ -377,14 +379,14 @@ describe('describeRunError for plan_use_not_enabled and plan_not_eligible in a h
   const plan = { profile: 'chatgpt', account: 'work' };
 
   it('plan_use_not_enabled names the reconsent command, then the cause', () => {
-    expect(describeRunError({ code: 'plan_use_not_enabled', message: 'Plan use is not enabled.', plan }, 'cli')).toEqual([
+    expect(describeRunError({ code: 'plan_use_not_enabled', message: 'Plan use is not enabled.', plan }, 'cli', PLAN_PROFILES)).toEqual([
       'Plan use is not enabled. · Run momonga auth login chatgpt --account work --reconsent to enable it',
       'cause: plan_use_not_enabled',
     ]);
   });
 
   it('plan_not_eligible prints the message, the cause, then the way to another account or an API key', () => {
-    const lines = describeRunError({ code: 'plan_not_eligible', message: 'Not eligible.', plan }, 'cli');
+    const lines = describeRunError({ code: 'plan_not_eligible', message: 'Not eligible.', plan }, 'cli', PLAN_PROFILES);
     expect(lines).toHaveLength(3);
     expect(lines.slice(0, 2)).toEqual(['Not eligible.', 'cause: plan_not_eligible']);
     expect(lines[2]?.startsWith('Run momonga auth login chatgpt --account ')).toBe(true);
@@ -392,11 +394,11 @@ describe('describeRunError for plan_use_not_enabled and plan_not_eligible in a h
   });
 
   it.each(['plan_use_not_enabled', 'plan_not_eligible'])('%s keeps the default line when the error carries no plan', (code) => {
-    expect(describeRunError({ code, message: 'text' }, 'cli')).toEqual([`${code}: text`]);
+    expect(describeRunError({ code, message: 'text' }, 'cli', PLAN_PROFILES)).toEqual([`${code}: text`]);
   });
 
   it('the usage codes keep the default line', () => {
-    expect(describeRunError({ code: 'plan_usage_limit', message: 'Manage usage', plan }, 'cli')).toEqual(['plan_usage_limit: Manage usage']);
+    expect(describeRunError({ code: 'plan_usage_limit', message: 'Manage usage', plan }, 'cli', PLAN_PROFILES)).toEqual(['plan_usage_limit: Manage usage']);
   });
 });
 
@@ -407,7 +409,7 @@ describe('momonga auth status shows the files the gateway could not list (O-R5-6
   it('prints could not list <file name>: <cause> after the profile block', async () => {
     const plan = {
       accounts: async () => ({ profiles: [CHATGPT], accounts: [account({ label: 'work' })], listProblems: [{ file: 'abc123.json', cause: 'the file mode is 644' }] }),
-    } as unknown as PlanGatewayClient;
+    } as unknown as PlanClient;
     const stdout = writer();
     expect(await authCommands.authStatus({ stdout, plan, listing: async () => ({ object: 'list', data: [], start: null, roles: {} } as const) }, { json: false })).toBe(0);
     const lines = stdout.text().split('\n');
@@ -419,7 +421,7 @@ describe('momonga auth status shows the files the gateway could not list (O-R5-6
     const other = { ...CHATGPT, id: 'other', messages: { ...CHATGPT.messages, pickerLabel: 'Other plan' } };
     const plan = {
       accounts: async () => ({ profiles: [CHATGPT, other], accounts: [account({ label: 'work' })], listProblems: [{ file: 'abc123.json', cause: 'the file mode is 644' }] }),
-    } as unknown as PlanGatewayClient;
+    } as unknown as PlanClient;
     const stdout = writer();
     expect(await authCommands.authStatus({ stdout, plan, listing: async () => ({ object: 'list', data: [], start: null, roles: {} } as const) }, { json: false })).toBe(0);
     const lines = stdout.text().split('\n');

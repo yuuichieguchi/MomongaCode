@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,7 +25,7 @@ const launchWith = async (target: Record<string, unknown>) => {
     measured.push(key);
     return new Promise<T>(() => undefined);
   };
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

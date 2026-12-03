@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveModels, viewsOf } from '@momonga/config';
 import { displayOf, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText } from '@momonga/protocol';
@@ -68,7 +69,7 @@ describe('I-N19: resolution over the listing equals resolution over the settings
     async () => {
       for (let seed = 1; seed <= SEEDS; seed += 1) {
         const settings = settingsOf(seed);
-        const resolved = resolveModels(settings.models as never, { source: 'settings.json', warnings: [], servers: {} });
+        const resolved = resolveModels(settings.models as never, { planProfiles: PLAN_PROFILES, source: 'settings.json', warnings: [], servers: {} });
         const views = viewsOf(resolved);
         const listed = await listedViewsOf(resolved);
         expect(listed, `seed ${seed}`).toEqual(views);

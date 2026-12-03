@@ -11,8 +11,8 @@ import type { ShownModel } from '../memory/format.ts';
 import type { CliPorts } from '../ports.ts';
 import { connectRuntime } from '../run/open-session.ts';
 
-const userShownModel = (ports: Pick<CliPorts, 'home' | 'interrupt'>): Promise<ShownModel> =>
-  loadUserModels({ home: ports.home, signal: ports.interrupt }).then(
+const userShownModel = (ports: Pick<CliPorts, 'home' | 'interrupt' | 'planProfiles'>): Promise<ShownModel> =>
+  loadUserModels({ home: ports.home, signal: ports.interrupt, planProfiles: ports.planProfiles }).then(
     ({ resolved }) => shownModelIn(displayMapOf(resolved.views)),
     () => shownModelIn(new Map()),
   );

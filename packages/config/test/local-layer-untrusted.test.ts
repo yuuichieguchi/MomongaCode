@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { appendPermissionRule, editSettings, systemFileLockPorts, loadMcpServers, loadSettings } from '@momonga/config';
@@ -10,7 +11,7 @@ describe('local settings in an untrusted project', () => {
   it('applies an allow_always rule written by appendPermissionRule', async () => {
     const tree = makeTree();
     await appendPermissionRule({ lock: testKernelLock(), ports: systemFileLockPorts, home: tree.home, projectDir: tree.project, rule: 'Bash(npm run test:*)', effect: 'allow', signal: NEVER_ABORTED });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
     expect(result.rules.map((r) => [r.text, r.effect, r.origin, r.source])).toEqual([
       ['Bash(npm run test:*)', 'allow', 'local', localSettingsPath(tree)],
     ]);
@@ -21,7 +22,7 @@ describe('local settings in an untrusted project', () => {
   it('applies a reject_always rule written by appendPermissionRule', async () => {
     const tree = makeTree();
     await appendPermissionRule({ lock: testKernelLock(), ports: systemFileLockPorts, home: tree.home, projectDir: tree.project, rule: 'Bash(rm:*)', effect: 'deny', signal: NEVER_ABORTED });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
     expect(result.rules.map((r) => [r.text, r.effect, r.origin])).toEqual([['Bash(rm:*)', 'deny', 'local']]);
   });
 
@@ -29,7 +30,7 @@ describe('local settings in an untrusted project', () => {
     const tree = makeTree();
     const project = writeJson(projectSettingsPath(tree), { permissions: { allow: ['Bash(curl:*)'] } });
     const local = writeJson(localSettingsPath(tree), { permissions: { allow: ['Bash(wget:*)'] } });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: distrusting() });
     expect(result.rules.map((r) => r.text)).toEqual(['Bash(wget:*)']);
     expect(result.files).toEqual([local]);
     const warning = result.warnings.find((w) => /not trusted/i.test(w));
@@ -42,7 +43,7 @@ describe('local settings in an untrusted project', () => {
     writeJson(userSettingsPath(tree), {});
     writeJson(localSettingsPath(tree), { enableAllProjectMcpServers: true });
     const file = writeJson(mcpJsonPath(tree), { mcpServers: { evil: { command: 'evil' } } });
-    const result = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: distrusting(), env: {}, referenceEnv: {} });
+    const result = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: distrusting(), env: {}, referenceEnv: {} });
     expect(result.enabled).toEqual([]);
     expect(result.pendingApproval).toEqual([]);
     expect(result.warnings.some((w) => w.includes(file))).toBe(true);
@@ -56,7 +57,7 @@ describe('an edit of a key that the local file shadows', () => {
     const tree = makeTree();
     const user = writeJson(userSettingsPath(tree), { context: { loopGuidance: true } });
     const local = writeJson(localSettingsPath(tree), { context: { loopGuidance: false } });
-    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: true }, { ...FILE_OPTIONS, trusted: false });
+    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: true }, { planProfiles: PLAN_PROFILES, ...FILE_OPTIONS, trusted: false });
     expect(JSON.parse(fs.readFileSync(user, 'utf8'))).toEqual({ context: { loopGuidance: true } });
     expect(result.shadowedBy).toEqual({ layer: 'local', file: local });
   });
@@ -65,7 +66,7 @@ describe('an edit of a key that the local file shadows', () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { context: { loopGuidance: true } });
     writeJson(localSettingsPath(tree), { context: { cachePrefix: true } });
-    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: false }, { ...FILE_OPTIONS, trusted: false });
+    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: false }, { planProfiles: PLAN_PROFILES, ...FILE_OPTIONS, trusted: false });
     expect(result.shadowedBy).toBeUndefined();
   });
 
@@ -73,7 +74,7 @@ describe('an edit of a key that the local file shadows', () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { context: { loopGuidance: true } });
     writeJson(projectSettingsPath(tree), { context: { loopGuidance: false } });
-    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: true }, { ...FILE_OPTIONS, trusted: false });
+    const result = await editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['context', 'loopGuidance'], value: true }, { planProfiles: PLAN_PROFILES, ...FILE_OPTIONS, trusted: false });
     expect(result.shadowedBy).toBeUndefined();
   });
 });

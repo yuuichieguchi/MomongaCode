@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -47,7 +48,7 @@ const launch = async (kind: Kind, fallbackTo: readonly string[], extraServers: R
   const home = makeHome();
   const servers = { local: target, ...extraServers };
   writeSettings(home, { models: modelsOf(servers, { fallbackTo }) });
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

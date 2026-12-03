@@ -1,5 +1,5 @@
 import { PLAN_DISABLED_STATE, PLAN_STORE_UNREADABLE_STATE, PLAN_STORE_UNWRITABLE_STATE } from '@momonga/protocol';
-import type { PlanAccountState, PlanAccountView, PlanProfileView } from '@momonga/protocol';
+import type { ExternalCliProfileView, PlanAccountState, PlanAccountView, PlanAccountsResponse, PlanProfileView, RequestProfileView } from '@momonga/protocol';
 
 const STATE_WORDS: Readonly<Record<PlanAccountState, string>> = {
   active: 'active',
@@ -47,7 +47,9 @@ export const profileStateText = (profile: PlanProfileView, records: readonly Pla
   return active.state === 'active' && active.paused === undefined ? `signed in as ${active.label}` : accountStateWord(active);
 };
 
-export const profileOf = (profiles: readonly PlanProfileView[], id: string): PlanProfileView => {
+export const requestProfilesOf = (profiles: readonly PlanProfileView[]): RequestProfileView[] => profiles.filter((profile): profile is RequestProfileView => profile.kind !== 'acpAgent');
+
+export const profileOf = <P extends PlanProfileView>(profiles: readonly P[], id: string): P => {
   const found = profiles.find((profile) => profile.id === id);
   if (found === undefined) throw new Error(`unknown subscription provider ${JSON.stringify(id)}; the providers are ${profiles.map((profile) => profile.id).join(', ')}`);
   return found;
@@ -58,3 +60,19 @@ export const SANDBOX_OFF_NOTICE: readonly string[] = [
   'What still protects it: each command needs your approval unless a rule allows it, and the deny rules refuse commands whose text reads the MomongaCode state directory.',
   'What does not: a disguised command that the auto mode classifier approves.',
 ];
+
+export type SignInProfileView = RequestProfileView;
+
+export const usageLines = (profile: PlanProfileView): string[] => (profile.kind === 'acpAgent' ? [] : [`${profile.messages.manageUsageLabel}: ${profile.usageUrl}`]);
+
+export const externalCliNotConnectedLines = (profile: ExternalCliProfileView, account: PlanAccountView | undefined): string[] => [account?.cause ?? `${profile.messages.signInRequiredMessage}. Run ${profile.externalCli.loginCommand}`, profile.externalCli.installHint];
+
+export const agentNotConnectedLines = (row: { readonly cause: string }): string[] => [row.cause];
+
+export type SignOutChoice = { readonly account: PlanAccountView; readonly profile: RequestProfileView };
+
+export const signOutAccounts = (listed: PlanAccountsResponse): SignOutChoice[] =>
+  listed.accounts.flatMap((account) => {
+    const profile = listed.profiles.find((candidate) => candidate.id === account.profile);
+    return profile === undefined || profile.kind === 'acpAgent' ? [] : [{ account, profile }];
+  });

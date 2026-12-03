@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { GENERATION_RETIRED_CODE, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
+import { GENERATION_RETIRED_CODE, momongaPaths, publishCurrentGeneration, systemClock } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import { registerCleanup, testKernelLock, withTempDir } from '@momonga/testkit';
 import { describe, expect, it, vi } from 'vitest';
@@ -43,8 +43,8 @@ const gateway = async (context: TestContext, name: string, answerOf: (request: s
   return { socketPath, requests };
 };
 
-const publish = async (paths: MomongaPaths, generation: number, gatewaySocket: string): Promise<void> => {
-  expect(await publishCurrentGeneration(paths, { generation, version: '1.0.0', sockets: { gateway: gatewaySocket, runtime: `${gatewaySocket}.runtime`, supervisor: `${gatewaySocket}.supervisor` } }, { lock: testKernelLock() })).toBe('published');
+const publish = async (paths: MomongaPaths, generation: number, gatewaySocket: string, runtimeSocket: string): Promise<void> => {
+  expect(await publishCurrentGeneration(paths, { generation, version: '1.0.0', sockets: { gateway: gatewaySocket, runtime: runtimeSocket, supervisor: `${gatewaySocket}.supervisor` } }, { lock: testKernelLock() })).toBe('published');
 };
 
 describe('the auth commands reach the gateway of the current generation (gateway-accounts C44, P-242)', () => {
@@ -55,16 +55,18 @@ describe('the auth commands reach the gateway of the current generation (gateway
     const serving = await gateway(context, 'second.sock', async (request) =>
       request.startsWith('GET ') ? { status: 200, body: { profiles: [CHATGPT], accounts: [] } } : { status: 200, body: { hostId: 'host-2' } },
     );
+    const runtime = await gateway(context, 'runtime.sock', async () => ({ status: 200, body: { profiles: [], accounts: [] } }));
     const retired = await gateway(context, 'first.sock', async () => {
-      await publish(paths, 2, serving.socketPath);
+      await publish(paths, 2, serving.socketPath, runtime.socketPath);
       return RETIRED;
     });
-    await publish(paths, 1, retired.socketPath);
+    await publish(paths, 1, retired.socketPath, runtime.socketPath);
     const written: string[] = [];
-    const ports = { stdout: { write: (text: string) => void written.push(text) }, stderr: { write: () => undefined }, terminal: undefined } as unknown as CliPorts;
+    const ports = { stdout: { write: (text: string) => void written.push(text) }, stderr: { write: () => undefined }, terminal: undefined, clock: systemClock, personCapability: async () => 'person-capability' } as unknown as CliPorts;
     expect(await runAuthResetHost(ports, paths, true, new AbortController().signal)).toBe(0);
     expect(retired.requests).toEqual(['GET /v1/momonga/plan/accounts']);
     expect(serving.requests).toEqual(['GET /v1/momonga/plan/accounts', 'POST /v1/momonga/plan/host/reset']);
+    expect(runtime.requests).toEqual(['GET /v1/plan/agent-accounts']);
     expect(written.join('')).toContain('This computer is now the host host-2');
   });
 });

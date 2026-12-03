@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { acceptedCheckOf, loadUserSettings } from '@momonga/config';
@@ -17,7 +18,7 @@ const setup = async () => {
   await ensureMomongaDirs(paths);
   const stdout: string[] = [];
   const ports = { home, cwd: folder, interrupt: new AbortController().signal, stdout: { write: (text: string) => (stdout.push(text), true) } } as unknown as CliPorts;
-  const stored = async () => acceptedCheckOf((await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings, canonical);
+  const stored = async () => acceptedCheckOf((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings, canonical);
   return { ports, paths, stdout, canonical, stored };
 };
 

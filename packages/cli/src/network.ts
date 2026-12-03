@@ -7,7 +7,7 @@ import { escapedLines } from './terminal-writer.ts';
 
 const TRUST_READ_LABEL = 'the read of the trusted certificates';
 
-type NetworkPorts = Pick<CliPorts, 'home' | 'env' | 'stderr' | 'files' | 'timers'>;
+type NetworkPorts = Pick<CliPorts, 'home' | 'env' | 'stderr' | 'files' | 'timers' | 'planProfiles'>;
 
 const warn = (ports: NetworkPorts, message: string): void => {
   ports.stderr.write(`${escapedLines([`momonga: ${message}`])}\n`);
@@ -29,7 +29,7 @@ const networksOf = (ports: NetworkPorts): PinnedDerivation<OutboundNetwork> => {
   const known = networksByHome.get(ports.home);
   if (known !== undefined) return known;
   const created = createPinnedDerivation<OutboundNetwork>({
-    cache: createUserSettingsCache({ env: ports.env, home: ports.home, onWarning: (message) => warn(ports, message), keptRecords: noKeptRecords, sections: { network: true } }),
+    cache: createUserSettingsCache({ planProfiles: ports.planProfiles, env: ports.env, home: ports.home, onWarning: (message) => warn(ports, message), keptRecords: noKeptRecords, sections: { network: true } }),
     signal: processLifetime.signal,
     inputsOf: derivedInputsOf('D4'),
     derive: (settings, _previous, signal) => resolveAndInstall(ports, settings, signal),

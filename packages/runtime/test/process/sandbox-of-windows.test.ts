@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -192,7 +193,7 @@ describe('the live-change row explicit mxc on a machine that cannot use it, thro
       retire: () => undefined,
       onWarning: (text) => settingsWarnings.push(text),
     });
-    const composition = createSettingsComposition({ home: host.home, platform: 'win32', cache: cache as UserSettingsCache, store: {} as never, lock: testKernelLock() });
+    const composition = createSettingsComposition({ planProfiles: PLAN_PROFILES, home: host.home, platform: 'win32', cache: cache as UserSettingsCache, store: {} as never, lock: testKernelLock() });
     const running = await sandboxes.acquire(signal());
     const applied = running.value as Record<string, unknown>;
     expect((applied['sandbox'] as { kind: string }).kind).toBe('none');

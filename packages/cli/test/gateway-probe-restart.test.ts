@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +33,7 @@ const setup = async (context: TestContext) => {
     return supervisor;
   };
   const printed: string[] = [];
-  const portsWith = (spawn: DaemonPorts['spawnDetached'], version = VERSION): Pick<CliPorts, 'stdout'> & DaemonPorts => ({
+  const portsWith = (spawn: DaemonPorts['spawnDetached'], version = VERSION): Pick<CliPorts, 'stdout'> & DaemonPorts => ({ planProfiles: PLAN_PROFILES,
     files: nodeFilesLockedBy(testKernelLock),
     version,
     env: { PATH: '/usr/bin' },

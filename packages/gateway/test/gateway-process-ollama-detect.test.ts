@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, createFakeClock, createFakeTimers, driveFakeTime, startLoopbackServer } from '@momonga/testkit';
 import { GATEWAY_CONFIG_DEFAULTS } from '../src/defaults.ts';
@@ -25,7 +26,7 @@ const startedWith = async (adapter: 'chat-completions' | 'open-responses', optio
   const fake = await startFakeOllama(options);
   const home = makeHome();
   writeSettings(home, { models: modelsOf({ local: v1Target(adapter, fake.origin) }) });
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
   return { fake, handle };
 };
 
@@ -66,7 +67,7 @@ describe('decision 3: a chat-completions or open-responses target whose server i
     });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: v1Target('chat-completions', server.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const response = await ask(handle.socketPath);
     await server.close();
@@ -123,7 +124,7 @@ describe('decision 3: a chat-completions or open-responses target whose server i
     const clock = createFakeClock(Date.now());
     const timers = createFakeTimers(clock);
     const startedAt = clock.now();
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers, random: () => 0.5 });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers, random: () => 0.5 });
 
     const pending = ask(handle.socketPath);
     let settled = false;

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../src/process-ports.ts';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -106,7 +107,7 @@ const remoteOAuth: Partial<PlanProfileOAuth> = {
 };
 
 const profileWith = (oauth: Partial<PlanProfileOAuth>): RequestPlanProfile => {
-  const shipped = planProfileOf(PROFILE_ID);
+  const shipped = planProfileOf(PLAN_PROFILES, PROFILE_ID);
   return { ...shipped, oauth: { ...shipped.oauth!, ...oauth }, targetDefaults: { ...shipped.targetDefaults, baseUrl: REMOTE_RESOURCE } };
 };
 
@@ -517,7 +518,7 @@ describe('O-R5-6 L3: the served account, the reported numbers and the output pol
     const models = modelsOf({ probed: ccTarget(fake.socketPath, { toolCalling: 'auto' }), keyed: ccTarget(fake.socketPath, { toolCalling: 'native' }) });
     writeSettings(home, { models, context: { unboundedOutputReserve: false } });
     await saveEndpointRecord(path.join(homePaths(home).root, 'state', 'probe'), { endpoint: `unix:${fake.socketPath}`, model: 'system' }, 'identity-one', ['id', 'object', 'owned_by'], makeReport(1, 1) as never, CURRENT_DIALECTS, testKernelLock());
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const countersOf = async (): Promise<Record<string, string>> => {
       const listed = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
       expect(listed.status).toBe(200);

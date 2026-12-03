@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createOpenResponsesAdapter } from '@momonga/gateway';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { PLAN_CREDENTIAL_UNAVAILABLE_CODE } from '@momonga/protocol';
 import type { AdapterRequest, AdapterTarget, StreamEvent } from '@momonga/protocol';
 import { UNCONFIGURED_NETWORK, UNDICI_DEFAULT_LIVENESS, createFakeClock, planErrorHttpReply, planErrorStreamReply, startFakePlanResponses } from '@momonga/testkit';
@@ -36,7 +36,7 @@ const failureOf = async (auth: AuthSource, reply: FakeUpstreamReply): Promise<un
     capabilities: async () => PLAN_CAPABILITIES,
     clock: createFakeClock(START_MS),
     authSource: () => auth,
-    errorRules: planProfileOf('chatgpt').errorRules,
+    errorRules: planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules,
   });
   registerCleanup(() => adapter.close());
   const seen: StreamEvent[] = [];

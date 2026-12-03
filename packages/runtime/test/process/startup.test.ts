@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { spawn } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -129,7 +130,7 @@ const spawnDetachedSleeper = (): number => {
 const startBare = (temp: RunHome, extra: Record<string, unknown> = {}) => {
   const logger = hookLogger(() => undefined);
   const stdout = captureStream();
-  return { logger, stdout, started: registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, ...extra })) };
+  return { logger, stdout, started: registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, ...extra })) };
 };
 
 const sandboxNoneHome = (): RunHome => {
@@ -392,7 +393,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     expect(error).not.toBeInstanceOf(AggregateError);
     expect((error as Error).message).toBe(`${firstGeneration(temp.paths).sockets.runtime} exists and is not a socket`);
     expect(stepsLogged(logger).at(-1)).toBe('service');
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(control.events).toEqual(['trace-store.close', 'store.close']);
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);
     expect(stdout.chunks).toEqual([]);
@@ -431,7 +432,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     expect(await failureOf(started)).toBe(fatal);
     expect(logger.entries).toContainEqual(expect.objectContaining({ level: 'error', msg: 'runtime.fatal', fields: expect.objectContaining({ err: fatal }) }));
     expect(stepsLogged(logger)).toEqual([...STARTUP_STEPS]);
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(control.events.at(-1)).toBe('store.close');
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);
     expect(stdout.chunks).toEqual([]);
@@ -478,7 +479,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     const stack = await prepareStack();
     const link = path.join(stack.temp.root, 'link');
     fs.symlinkSync(stack.temp.home, link);
-    const viaLink = await registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: link, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
+    const viaLink = await registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: link, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
     expect(viaLink.ready.socketPath).toBe(firstGeneration(stack.temp.paths).sockets.runtime);
     expect(fs.existsSync(stack.temp.paths.databases.runtime)).toBe(true);
     expect(fs.existsSync(lockFileOf(testKernelLock(), firstGeneration(stack.temp.paths).locks.runtime))).toBe(true);
@@ -487,7 +488,7 @@ describe('startRuntimeProcess startup (system timers)', () => {
     await viaLink.close();
     const upper = path.join(path.dirname(stack.temp.home), path.basename(stack.temp.home).toUpperCase());
     if (fs.existsSync(upper)) {
-      const viaCase = await registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: upper, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
+      const viaCase = await registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: upper, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream() }));
       expect(viaCase.ready.socketPath).toBe(generationLayout(stack.temp.home, FIRST_GENERATION).sockets.runtime);
     }
   });
@@ -512,7 +513,7 @@ describe('startup cancellation through signal (system timers)', () => {
     ['lock', ['lock']],
     ['store', ['store', 'sandbox', 'lock']],
     ['telemetry', ['telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
-    ['workers', ['workers', 'service', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
+    ['workers', ['workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']],
   ] as const)(
     'a signal aborted by the logger hook during step %s unwinds the registered cleanups and throws the reason unchanged, with no ready line and the lock free',
     async (step, teardown) => {
@@ -523,7 +524,7 @@ describe('startup cancellation through signal (system timers)', () => {
         if (msg === 'startup.step' && logged === step) controller.abort(reason);
       });
       const stdout = captureStream();
-      const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, signal: controller.signal })));
+      const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, signal: controller.signal })));
       expect(error).toBe(reason);
       expect(stepsLogged(logger).at(-1)).toBe(step);
       expect(stepsLogged(logger, 'teardown.step')).toEqual([...teardown]);
@@ -540,10 +541,10 @@ describe('startup cancellation through signal (system timers)', () => {
       if (msg === 'startup.step' && logged === 'ready') controller.abort(reason);
     });
     const stdout = captureStream();
-    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, signal: controller.signal })));
+    const error = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout, signal: controller.signal })));
     expect(error).toBe(reason);
     expect(stepsLogged(logger)).toEqual([...STARTUP_STEPS]);
-    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
+    expect(stepsLogged(logger, 'teardown.step')).toEqual(['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'sandbox', 'lock']);
     expect(stdout.chunks).toEqual([]);
     expect(entriesNamed(logger, 'runtime ready')).toEqual([]);
     expect(await isLockFree(firstGeneration(temp.paths).locks.runtime)).toBe(true);
@@ -578,7 +579,7 @@ describe('startup cancellation through signal (system timers)', () => {
     const logger = hookLogger((logged, msg) => {
       if (msg === 'startup.step' && logged === 'settings') controller.abort(reason);
     });
-    const second = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout: captureStream(), signal: controller.signal })));
+    const second = await failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger, stdout: captureStream(), signal: controller.signal })));
     expect(second).toBe(reason);
     expect(second).not.toBeInstanceOf(ConfigError);
     expect(second).not.toBeInstanceOf(ProcessLockHeldError);

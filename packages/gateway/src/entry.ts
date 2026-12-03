@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { ConfigError, createStopValuesReader } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
 import { CHILD_ENTRY_FLAGS, EntryUsageError, gatewayMaxCloseMs, generationLayout, momongaPaths, runDaemonEntry, homeLayout } from '@momonga/foundation';
@@ -37,6 +38,7 @@ export const runGatewayEntry = (io: EntryIo, deps: GatewayEntryDeps): Promise<nu
         throw new EntryUsageError('--debug-tcp-port and --debug-tcp-token-file must be given together');
       }
       const handle = await startGatewayProcess({
+        planProfiles: PLAN_PROFILES,
         ...systemProcessPorts,
         home: home,
         generation: flags.generation,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { createMemoryCredentialStore } from '@momonga/foundation';
 import type { ListableCredentialStore } from '@momonga/foundation';
 import { createFakeClock } from '@momonga/testkit';
@@ -7,7 +7,7 @@ import { catalogKey, createPlanCatalog } from '../src/plan/catalog.ts';
 import { fakeAuth } from './plan-auth-support.ts';
 import { NEVER_ENDED, PROFILE_ID, START_MS, errno } from './plan-support.ts';
 
-const profile = planProfileOf(PROFILE_ID);
+const profile = planProfileOf(PLAN_PROFILES, PROFILE_ID);
 
 const KEY = catalogKey(PROFILE_ID, 'work');
 

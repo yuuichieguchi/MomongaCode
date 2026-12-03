@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { FIRST_GENERATION, STARTUP_TIMEOUT_MS, generationLayout } from '@momonga/foundation';
@@ -24,7 +25,7 @@ const homeWith = (settings: Record<string, unknown>) => {
 
 const start = (home: string, clientReadyBoundOfStallMs: BoundOfStall, stdout: CapturedStdout = captureStream()) =>
   registerOwned(onCleanup, () =>
-    startRuntimeProcess({ generation: FIRST_GENERATION, home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout, clientReadyBoundOfStallMs }),
+    startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout, clientReadyBoundOfStallMs }),
   );
 
 const recordingBound = (answer: () => Promise<number>) => {

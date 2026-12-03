@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { liveSettingsFor, pinnedModelOf } from '../src/eval/context-host.ts';
 import { THREE_DISPLAYS, homeWith, threeModels } from './models-shell-harness.ts';
@@ -5,7 +6,7 @@ import { userModelsAt } from './user-models.ts';
 
 describe('the settings of a case home', () => {
   it('are written through the writer operations and hold the servers that the chain of the pinned model needs, in the new shape', (context) => {
-    const user = userModelsAt(homeWith(context, threeModels({ fallback: ['lmstudio/gemma-3-4b'] })).home);
+    const user = userModelsAt(homeWith(context, threeModels({ fallback: ['lmstudio/gemma-3-4b'] })).home, PLAN_PROFILES);
 
     const live = liveSettingsFor(user, ['ollama/qwen3.8:27b']);
 
@@ -21,7 +22,7 @@ describe('the settings of a case home', () => {
   });
 
   it('an unknown --model is refused with the sentence that lists the configured models', (context) => {
-    const user = userModelsAt(homeWith(context, threeModels()).home);
+    const user = userModelsAt(homeWith(context, threeModels()).home, PLAN_PROFILES);
 
     expect(pinnedModelOf(user, 'qwen3.8:27b')).toBe('ollama/qwen3.8:27b');
     expect(() => pinnedModelOf(user, 'nope')).toThrow(`The model "nope" is not configured. Configured models: ${THREE_DISPLAYS}.`);

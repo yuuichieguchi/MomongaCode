@@ -10,15 +10,19 @@ import type { SlashCommand, SlashSubcommand } from '../slash.ts';
 import { menuRowsCap } from './layout.ts';
 import { inertText, wrapLine } from './wrap.ts';
 
-export type Invitation = { profile: PlanProfileView };
+export type Invitation = { profile: string; title: string };
+
+export const invitationOf = (profile: PlanProfileView): Invitation => ({ profile: profile.id, title: profile.messages.inviteTitle });
 
 export const NOT_NOW_LABEL = 'Not now';
 
 export const invitationKeyOf = (profile: string): string => `invite:${profile}`;
 
+export const isInvited = (profile: PlanProfileView, dismissed: Readonly<Record<string, unknown>>): boolean => !profile.connected && !Object.hasOwn(dismissed, invitationKeyOf(profile.id));
+
 export const invitationLine = (invitation: Invitation, keys: KeyTable): string => {
   const hide = keys.keyHint('run.stop');
-  return `${invitation.profile.messages.inviteTitle} /login connects it${hide === '' ? '' : ` · ${hide} hides this line`}`;
+  return `${invitation.title} /login connects it${hide === '' ? '' : ` · ${hide} hides this line`}`;
 };
 
 export const invitationRows = (invitation: Invitation, keys: KeyTable, columns: number): string[] => wrapLine(inertText(invitationLine(invitation, keys)), columns).map((row) => row.text.trimEnd());

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadUserSettings, readSettingsSnapshot } from '@momonga/config';
@@ -16,14 +17,14 @@ const item = (command: string, extra: Record<string, unknown> = {}) => ({ type: 
 type Place = 'home' | 'repository';
 
 const snapshotOf = (tree: Tree, place: Place): Promise<SettingsSnapshot> =>
-  readSettingsSnapshot({ env: process.env, home: tree.home, projectDir: place === 'home' ? tree.home : tree.project, trusted: true, ...UNABORTED });
+  readSettingsSnapshot({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, projectDir: place === 'home' ? tree.home : tree.project, trusted: true, ...UNABORTED });
 
 const hookFilesOf = async (tree: Tree, place: Place): Promise<SettingsSnapshot['hookFiles']> => (await snapshotOf(tree, place)).hookFiles;
 
 const honouredAlone = async (document: Record<string, unknown>) => {
   const alone = makeTree();
   writeJson(hooksFile(alone, 'only.json'), document);
-  const loaded = await loadUserSettings({ home: alone.home, env: process.env, signal });
+  const loaded = await loadUserSettings({ planProfiles: PLAN_PROFILES, home: alone.home, env: process.env, signal });
   return loaded.settings.hooks;
 };
 

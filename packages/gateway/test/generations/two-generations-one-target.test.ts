@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -57,7 +58,7 @@ describe('two generations serve one managed target, each with its own instance (
     prepareHome(home, 2);
     writeSettings(home, { models: modelsOf({ apple: { adapter: 'managed', server: 'fm', model: 'system', binary: fm.binaryPath, ...DECLARED } }) });
     const paths = momongaPaths(home, FM_HOST.platform, {});
-    const launch = (generation: number) => launchGateway({ ...FM_HOST, generation, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const launch = (generation: number) => launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const first = await launch(1);
     expect((await readJson(await postJson(clientFor(first.socketPath), '/v1/responses', ASK))).status).toBe(200);

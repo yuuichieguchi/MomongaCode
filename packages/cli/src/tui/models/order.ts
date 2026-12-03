@@ -54,7 +54,7 @@ export const runStartFlow = async (context: ModelsFlowContext): Promise<boolean>
 
 export const writeStart = async (context: Pick<ModelsFlowContext, 'backend' | 'info' | 'wait'>, model: string): Promise<void> => {
   const host = context.backend.modelsHost(new AbortController().signal, context.info);
-  await context.wait(SAVING_PHASE, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setStart', model }], { lock: host.lock(), signal }));
+  await context.wait(SAVING_PHASE, (signal) => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setStart', model }], { lock: host.lock(), signal, planProfiles: host.planProfiles }));
 };
 
 export const sessionChainText = (edit: ModelsEdit, model: string | undefined): string | undefined => {
@@ -208,7 +208,7 @@ export const savingIn =
   (work) =>
     context.wait(SAVING_PHASE, work);
 
-const writeMemoryReviewModel = ({ host }: Opened, model: string, signal: AbortSignal): Promise<ModelsEditResult> => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: host.lock(), signal });
+const writeMemoryReviewModel = ({ host }: Opened, model: string, signal: AbortSignal): Promise<ModelsEditResult> => editModelsSettings(host.home, host.settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: host.lock(), signal, planProfiles: host.planProfiles });
 
 const writeMemoryReviewSwitch = ({ host }: Opened, value: boolean, signal: AbortSignal): Promise<void> => writeMemoryAutoReview(host.home, host.settingsFile, value, { lock: host.lock(), signal });
 

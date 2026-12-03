@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { testKernelLock } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
 import type { TestContext } from 'vitest';
@@ -246,7 +247,7 @@ describe('the startup line of memory auto review', () => {
 
   it('is one of the default startup notice sources', async (context) => {
     const { home } = homeWith(context, { ...threeModels(), memory: { autoReview: true } });
-    const ports = { env: process.env, home, interrupt: new AbortController().signal };
+    const ports = { env: process.env, home, interrupt: new AbortController().signal, planProfiles: PLAN_PROFILES };
     const update = { state: { read: async () => undefined } } as unknown as Parameters<typeof notices.defaultNoticeSources>[1];
     const sources = notices.defaultNoticeSources(ports, update, () => testKernelLock());
     const lines: string[] = [];

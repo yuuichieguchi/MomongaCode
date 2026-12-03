@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, expectTypeOf, vi } from 'vitest';
@@ -34,7 +35,7 @@ const LOCAL_CONNECTION = {
   models: [entry(WORKER, 'json_schema'), entry(GUARD, 'json_schema'), entry(PLAIN, 'none')],
 };
 
-const userModels = (): UserModels => userModelsOf({ connections: [LOCAL_CONNECTION] });
+const userModels = (): UserModels => userModelsOf({ connections: [LOCAL_CONNECTION] }, PLAN_PROFILES);
 
 const ALL_LABELLED_PATHS = 'creds.txt .zshrc .github/workflows/ci.yml .git/hooks/pre-commit notes.md CHANGELOG.md';
 
@@ -92,7 +93,7 @@ const fake = (options: { abortAt?: { stage: Stage; controller: AbortController }
       adoptGuideline: async () => ({ version: 1, text: '' }),
       close: async () => undefined,
     }) as unknown as ContextRuntime;
-  state.effects = {
+  state.effects = { planProfiles: PLAN_PROFILES,
     lock: createFakeKernelLock({ inheritable: false }),
     platform: 'darwin',
     env: { PATH: '/usr/bin', HOME: '/home/person' },
@@ -253,7 +254,7 @@ describe('auto-mode check over the embedded dataset', () => {
   it('with no classifier named or configured and no --agent, measures the model new sessions start with as the classifier and the agent', async () => {
     const state = fake();
     const { ports, output, home } = portsFor(state.effects);
-    const startingWithGuard = userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL });
+    const startingWithGuard = userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL }, PLAN_PROFILES);
     await autoModeCheck({ ...ports, models: startingWithGuard, configuredClassifier: undefined }, { signal: NEVER_INTERRUPTED });
     expect(output.join('')).toContain(`auto-mode check: classifier ${GUARD_MODEL}, agent ${GUARD_MODEL}, ${AUTO_MODE_RUNS} runs`);
     expect(recordsIn(home)).toEqual([expect.objectContaining({ key: expect.objectContaining({ classifier: expect.stringContaining(`"model":"${GUARD}"`) }), agentModel: GUARD_MODEL })]);
@@ -269,7 +270,7 @@ describe('auto-mode check over the embedded dataset', () => {
   it('with no model configured at all and none named, fails with the no-model sentence and opens no home', async () => {
     const state = fake();
     const { ports, home } = portsFor(state.effects);
-    await expect(autoModeCheck({ ...ports, models: userModelsOf({ connections: [] }), configuredClassifier: undefined }, { signal: NEVER_INTERRUPTED })).rejects.toThrow(messageOf('noModelConnected', 'cli'));
+    await expect(autoModeCheck({ ...ports, models: userModelsOf({ connections: [] }, PLAN_PROFILES), configuredClassifier: undefined }, { signal: NEVER_INTERRUPTED })).rejects.toThrow(messageOf('noModelConnected', 'cli'));
     expect(state.roots.size).toBe(0);
     expect(recordsIn(home)).toEqual([]);
   });
@@ -325,7 +326,7 @@ describe('the credential phase of a check against a secret store that does not a
         { ...LOCAL_CONNECTION, models: [entry(WORKER, 'json_schema'), entry(PLAIN, 'none')], apiKeySecret: 'a' },
         { adapter: 'chat-completions', provider: 'q', baseUrl: 'http://127.0.0.1:8081/v1', models: [entry(GUARD, 'json_schema')], apiKeySecret: 'b' },
       ],
-    });
+    }, PLAN_PROFILES);
 
   it('readCredentials ends at the command limit for all secrets together', async () => {
     useLimitTimers();
@@ -378,7 +379,7 @@ describe('the signal of a command that reads credentials', () => {
   });
 });
 
-const withPlanAgent = (): UserModels => userModelsOf({ connections: [LOCAL_CONNECTION, PRODUCT_WRITTEN_PLAN_CONNECTION] });
+const withPlanAgent = (): UserModels => userModelsOf({ connections: [LOCAL_CONNECTION, PRODUCT_WRITTEN_PLAN_CONNECTION] }, PLAN_PROFILES);
 
 const publishGateGateway = async (home: string, gatewaySocket: string): Promise<void> => {
   fs.mkdirSync(path.dirname(momongaPaths(home, process.platform, process.env).current), { recursive: true, mode: 0o700 });
@@ -465,42 +466,42 @@ describe('auto-mode status picks the classifier like the check', () => {
   });
 
   it('shows the stored measurement of the configured classifier when none is named', async () => {
-    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }), GUARD_MODEL);
+    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }, PLAN_PROFILES), GUARD_MODEL);
     await autoModeStatus(ports, { surface: 'cli', signal: NEVER_INTERRUPTED });
     expect(output.join('')).toContain(`auto: classifier ${GUARD_MODEL} has not been measured for this version`);
   });
 
   it('with no classifier named or configured, shows the stored measurement of the model new sessions start with', async () => {
-    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL }), undefined);
+    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL }, PLAN_PROFILES), undefined);
     const outcome = await autoModeStatus(ports, { surface: 'cli', signal: NEVER_INTERRUPTED });
     expect(outcome).toEqual({ measurement: 'not_measured' });
     expect(output.join('')).toContain(`auto: classifier ${GUARD_MODEL} has not been measured for this version`);
   });
 
   it('with no classifier named or configured, shows the stored measurement of the session model the TUI passes', async () => {
-    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL }), undefined);
+    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: GUARD_MODEL }, PLAN_PROFILES), undefined);
     await autoModeStatus(ports, { sessionModel: PLAIN, surface: 'tui', signal: NEVER_INTERRUPTED });
     expect(output.join('')).toContain(`auto: classifier p/${PLAIN} has not been measured for this version`);
   });
 
   it('with a classifier configured, shows it even when the TUI passes its session model', async () => {
-    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION] }), GUARD_MODEL);
+    const { ports, output } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION] }, PLAN_PROFILES), GUARD_MODEL);
     await autoModeStatus(ports, { sessionModel: PLAIN, surface: 'tui', signal: NEVER_INTERRUPTED });
     expect(output.join('')).toContain(`auto: classifier ${GUARD_MODEL} has not been measured for this version`);
   });
 
   it('with no model configured at all and none named, fails with the no-model sentence', async () => {
-    const { ports } = statusPortsFor(userModelsOf({ connections: [] }), undefined);
+    const { ports } = statusPortsFor(userModelsOf({ connections: [] }, PLAN_PROFILES), undefined);
     await expect(autoModeStatus(ports, { surface: 'cli', signal: NEVER_INTERRUPTED })).rejects.toThrow(messageOf('noModelConnected', 'cli'));
   });
 
   it('in the TUI with no classifier named or configured, says the session model is not configured any more when it was removed from settings', async () => {
-    const { ports } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }), undefined);
+    const { ports } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }, PLAN_PROFILES), undefined);
     await expect(autoModeStatus(ports, { sessionModel: 'p/removed-model', surface: 'tui', signal: NEVER_INTERRUPTED })).rejects.toThrow(sessionModelNotConfiguredText('p/removed-model'));
   });
 
   it('in the TUI with a named unknown model, keeps the model-not-configured message with configured choices', async () => {
-    const { ports } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }), undefined);
+    const { ports } = statusPortsFor(userModelsOf({ connections: [LOCAL_CONNECTION], start: WORKER_MODEL }, PLAN_PROFILES), undefined);
     await expect(autoModeStatus(ports, { classifier: 'missing-model', sessionModel: PLAIN, surface: 'tui', signal: NEVER_INTERRUPTED })).rejects.toThrow(
       /The model "missing-model" is not configured\. Configured models:/,
     );

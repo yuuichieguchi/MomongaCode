@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -8,7 +9,7 @@ import { makeDir, makeTree, projectSettingsPath, trusting, userSettingsPath, wri
 const signal = new AbortController().signal;
 
 const loadedFor = async (tree: ReturnType<typeof makeTree>, projectDir = tree.project) =>
-  loadSettings({ env: process.env, signal, home: tree.home, projectDir, cli: {}, trust: trusting(tree) });
+  loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal, home: tree.home, projectDir, cli: {}, trust: trusting(tree) });
 
 describe('declaredChecksOf', () => {
   it('reads scripts.test of package.json as npm test', async () => {

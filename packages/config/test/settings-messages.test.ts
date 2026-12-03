@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { assertMcpServer, assertMcpServersFile, assertSettings } from '../src/settings.ts';
 
@@ -27,7 +28,7 @@ describe('settings messages name the file, the pointer and the reason in one for
     ['schema', { permissions: { defaultMode: 'nope' } }, '/permissions/defaultMode', /./u],
     ['tools', { tools: 5 }, '/tools', /./u],
   ])('%s', (_kind, value, pointer, reason) => {
-    const parts = partsOf(messageOf(() => assertSettings(value, '/home/u/.momonga/settings.json')));
+    const parts = partsOf(messageOf(() => assertSettings(value, '/home/u/.momonga/settings.json', PLAN_PROFILES)));
     expect(parts.file).toBe('/home/u/.momonga/settings.json');
     expect(parts.pointer).toBe(pointer);
     expect(parts.reason).toMatch(reason);
@@ -35,7 +36,7 @@ describe('settings messages name the file, the pointer and the reason in one for
   });
 
   it('a file with more than one error names the count of the others and the first key', () => {
-    const message = messageOf(() => assertSettings({ permissions: { defaultMode: 'nope' }, tools: 5, forges: 3 }, 'settings.json'));
+    const message = messageOf(() => assertSettings({ permissions: { defaultMode: 'nope' }, tools: 5, forges: 3 }, 'settings.json', PLAN_PROFILES));
     const parts = partsOf(message);
     expect(parts.file).toBe('settings.json');
     expect(['/permissions/defaultMode', '/tools', '/forges']).toContain(parts.pointer);
@@ -43,7 +44,7 @@ describe('settings messages name the file, the pointer and the reason in one for
   });
 
   it('a file with one error names no count', () => {
-    expect(messageOf(() => assertSettings({ tools: 5 }, 'settings.json'))).not.toMatch(/more error/u);
+    expect(messageOf(() => assertSettings({ tools: 5 }, 'settings.json', PLAN_PROFILES))).not.toMatch(/more error/u);
   });
 
   it('the MCP server file and one MCP server use the same form', () => {

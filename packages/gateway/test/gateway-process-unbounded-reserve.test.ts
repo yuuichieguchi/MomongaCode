@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION } from '@momonga/foundation';
@@ -21,7 +22,7 @@ describe('the gateway reads context.unboundedOutputReserve from user settings pe
     const models = modelsOf({ primary: ccTarget(fake.socketPath, { toolCalling: 'auto' }) });
     writeSettings(home, { models });
     await saveEndpointRecord(path.join(homePaths(home).root, 'state', 'probe'), { endpoint: `unix:${fake.socketPath}`, model: 'system' }, 'identity-one', ['id', 'object', 'owned_by'], honoursNoBound as never, CURRENT_DIALECTS, testKernelLock());
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const listed = async () => {
       const response = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
       expect(response.status).toBe(200);

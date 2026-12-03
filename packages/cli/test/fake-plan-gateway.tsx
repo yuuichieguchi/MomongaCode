@@ -1,10 +1,14 @@
 import { settleAtOnce } from './ink-helpers.ts';
 import { PLAN_PROFILES } from '@momonga/config';
 import type {
+  AgentChecking,
   DetectedLocalServer,
   GatewayHealth,
   MomongaModelEntry,
   PlanAccountView,
+  PlanAccountsResponse,
+  AgentProfileView,
+  PlanAgentAccountsResponse,
   PlanModelsResponse,
   PlanProfileView,
   PlanSignInCompleteResponse,
@@ -14,7 +18,10 @@ import type {
 } from '@momonga/protocol';
 import { App } from '../src/tui/app.tsx';
 import type { AppProps, TuiOutcome } from '../src/tui/app.tsx';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
+import type { PlanBackend } from '../src/tui/backend.ts';
+import { createAccountListReader } from '../src/plan/account-list.ts';
+import { GATEWAY_ACCOUNTS } from '../src/client/gateway-client.ts';
+import type { SignInProfileView } from '../src/plan/accounts.ts';
 import type { SignInListener, TuiBackend } from '../src/tui/backend.ts';
 import type { SignInWaitTimers, StartSignInListener } from '../src/plan/sign-in.ts';
 import { createFakeClock, createFakeTimers, pollUntil } from '@momonga/testkit';
@@ -29,7 +36,9 @@ import { systemTiming } from '@momonga/foundation';
 const shipped = PLAN_PROFILES['chatgpt'];
 if (shipped === undefined) throw new Error('the chatgpt profile is not shipped');
 
-export const CHATGPT: PlanProfileView = { id: shipped.id, usageUrl: shipped.usageUrl, messages: shipped.messages, loginLabel: shipped.loginLabel };
+const SHIPPED_USAGE_URL = shipped.usageUrl;
+
+export const CHATGPT: SignInProfileView = { id: shipped.id, kind: 'oauth', connected: false, usageUrl: shipped.usageUrl, messages: shipped.messages, loginLabel: shipped.loginLabel, usesHostIdentity: shipped.oauth?.client.kind === 'dynamic_registration' };
 
 export const LISTENER_PORT = 49152;
 export const PLAN_TEST_TIMEOUT_MS = FRAME_BOUND_MS * 4;
@@ -56,6 +65,8 @@ export type PlanCall = { route: string; body?: unknown };
 
 export type FakePlanOptions = FakeBackendOptions & {
   accounts?: readonly PlanAccountView[];
+  agentAccounts?: PlanAgentAccountsResponse;
+  agentProfiles?: readonly AgentProfileView[];
   profiles?: readonly PlanProfileView[];
   catalogs?: Readonly<Record<string, PlanModelsResponse>>;
   catalogFailures?: Readonly<Record<string, Error>>;
@@ -78,7 +89,7 @@ export type FakePlanOptions = FakeBackendOptions & {
 };
 
 export type FakePlanBackend = FakeBackend & {
-  readonly plan: PlanGatewayClient;
+  readonly plan: PlanBackend;
   readonly planCalls: PlanCall[];
   readonly dismissals: string[];
   readonly listenerPaths: string[];
@@ -114,11 +125,28 @@ export const fakePlanBackend = (options: FakePlanOptions = {}): FakePlanBackend 
     });
     return { ...entry, billing: chain[0]?.billing ?? entry.billing, chain };
   };
-  const plan: PlanGatewayClient = {
-    accounts: async () => {
-      called('accounts');
-      return { profiles: [...(options.profiles ?? [CHATGPT])], accounts: [...accounts], ...(options.listProblems === undefined ? {} : { listProblems: [...options.listProblems] }) };
+  const listed = (): PlanAccountsResponse => ({ profiles: (options.profiles ?? [CHATGPT]).map((profile) => ({ ...profile, connected: accounts.some((row) => row.profile === profile.id) })), accounts: [...accounts], ...(options.listProblems === undefined ? {} : { listProblems: [...options.listProblems] }) });
+  const agentProfiles = (): readonly AgentProfileView[] => options.agentProfiles ?? options.agentAccounts?.profiles ?? [];
+  const checks = (checking: AgentChecking): boolean => checking.kind === 'all' || (checking.kind === 'profile' && agentProfiles().some((profile) => profile.id === checking.profile));
+  const accountList = createAccountListReader({
+    gateway: (use) =>
+      use({
+        [GATEWAY_ACCOUNTS]: async () => {
+          called('accounts');
+          return listed();
+        },
+      }),
+    agents: async (checking) => {
+      called('agent-accounts');
+      if (!checks(checking)) return { profiles: [...agentProfiles()], accounts: [] };
+      called('checked-accounts');
+      const checked = (options.agentAccounts?.accounts ?? []).filter((row) => checking.kind === 'all' || (checking.kind === 'profile' && row.profile === checking.profile));
+      return { profiles: [...agentProfiles()], accounts: checked };
     },
+  });
+  const plan: PlanBackend = {
+    accounts: (checking) => accountList.accounts(checking),
+    agentRow: (profile, listed) => accountList.agentRow(profile, listed),
     signInBegin: async (request) => {
       called('sign-in/begin', request);
       return { attemptId: 'attempt-1', authorizationUrl: AUTHORIZATION_URL, state: 'st-1', expiresAt: '2026-11-10T00:05:00.000Z' };
@@ -139,7 +167,7 @@ export const fakePlanBackend = (options: FakePlanOptions = {}): FakePlanBackend 
     signOut: async (request) => {
       called('sign-out', request);
       accounts = accounts.map((existing) => (existing.label === request.account ? { ...existing, state: 'registered', active: false } : existing));
-      return { revocation: options.signOutRevocation ?? 'confirmed', usageUrl: CHATGPT.usageUrl };
+      return { revocation: options.signOutRevocation ?? 'confirmed', usageUrl: SHIPPED_USAGE_URL };
     },
     rename: async (request) => {
       called('accounts/rename', request);

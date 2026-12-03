@@ -81,7 +81,7 @@ export type PlanProfileAcpAgent = {
   signInText: string;
 };
 
-export type AcpAgentProfileMessages = Pick<PlanProfileMessages, 'pickerLabel' | 'description' | 'planInUseLabel' | 'signInRequiredMessage'>;
+export type AcpAgentProfileMessages = Pick<PlanProfileMessages, 'pickerLabel' | 'description' | 'planInUseLabel' | 'signInRequiredMessage' | 'inviteTitle'>;
 
 type PlanProfileCommon = {
   id: string;
@@ -125,6 +125,8 @@ const PLAN_PROFILE_KIND_NAMES = Object.keys(PLAN_PROFILE_KINDS) as PlanProfileKi
 const isRequestPlanProfile = (profile: PlanProfile): profile is RequestPlanProfile => profile.acpAgent === undefined;
 
 export type RequestPlanProfiles = Readonly<Record<string, RequestPlanProfile>>;
+
+export const agentPlanProfilesOf = (profiles: Readonly<Record<string, PlanProfile>>): AcpAgentPlanProfile[] => Object.values(profiles).filter((profile): profile is AcpAgentPlanProfile => !isRequestPlanProfile(profile));
 
 export const requestPlanProfilesOf = (profiles: Readonly<Record<string, PlanProfile>>): RequestPlanProfiles =>
   Object.fromEntries(Object.entries(profiles).filter((entry): entry is [string, RequestPlanProfile] => isRequestPlanProfile(entry[1])));
@@ -209,6 +211,7 @@ const MESSAGES_SCHEMA = {
 
 const ACP_AGENT_MESSAGES_SCHEMA = object({
   pickerLabel: NON_EMPTY_STRING,
+  inviteTitle: NON_EMPTY_STRING,
   description: NON_EMPTY_STRING,
   planInUseLabel: NON_EMPTY_STRING,
   signInRequiredMessage: NON_EMPTY_STRING,
@@ -830,8 +833,8 @@ const SHIPPED_PROFILES: readonly RequestPlanProfile[] = [
 
 export const PLAN_PROFILES: RequestPlanProfiles = Object.fromEntries(SHIPPED_PROFILES.map((profile) => [profile.id, profile]));
 
-export const planProfileOf = (id: string): RequestPlanProfile => {
-  const profile = Object.hasOwn(PLAN_PROFILES, id) ? PLAN_PROFILES[id] : undefined;
-  if (profile === undefined) throw new Error(`unknown plan profile ${JSON.stringify(id)}; the shipped profiles are ${Object.keys(PLAN_PROFILES).map((known) => JSON.stringify(known)).join(', ')}`);
+export const planProfileOf = <Profile extends PlanProfile>(profiles: Readonly<Record<string, Profile>>, id: string): Profile => {
+  const profile = Object.hasOwn(profiles, id) ? profiles[id] : undefined;
+  if (profile === undefined) throw new Error(`unknown plan profile ${JSON.stringify(id)}; the known profiles are ${Object.keys(profiles).map((known) => JSON.stringify(known)).join(', ')}`);
   return profile;
 };

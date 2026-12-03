@@ -1,11 +1,12 @@
-import { ModelsEditRefused, editModelsSettings } from '@momonga/config';
-import type { RequestPlanProfile } from '@momonga/config';
-import { isRecord } from '@momonga/foundation';
+import { ModelsEditRefused, addPlanModel } from '@momonga/config';
+import type { PlanProfiles, RequestPlanProfile } from '@momonga/config';
+import { PLAN_OPERATION_LIMIT, isRecord } from '@momonga/foundation';
 import type { Clock, KernelLockMechanism, LimitTiming } from '@momonga/foundation';
-import { PLAN_ACCOUNT_NOT_FOUND_CODE, PLAN_ACCOUNT_NOT_SELECTABLE_CODE, PLAN_LABEL_REFUSAL, isPlanLabel, RETRY_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
+import { profileRowPinnedBy, PLAN_ACCOUNT_NOT_FOUND_CODE, PLAN_ACCOUNT_NOT_SELECTABLE_CODE, PLAN_LABEL_REFUSAL, isPlanLabel, RETRY_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
 import type {
+  RequestProfileView,
   NamedPlanAccountRef,
-  PlanAccountRef,
+  PlanTargetRef,
   PlanAccountView,
   PlanAccountsResponse,
   PlanActiveResponse,
@@ -22,7 +23,7 @@ import type {
 import { GatewayError, invalidRequest, notFound, statusFor } from '../core/errors.ts';
 import { retryAfterSeconds } from '../core/retry.ts';
 import { PlanCredentialError, credentialErrorType, statusOf } from './auth-source.ts';
-import { PLAN_OPERATION_LIMIT, limitFailureOf, withinRequestLimit } from './request-limit.ts';
+import { limitFailureOf, withinRequestLimit } from './request-limit.ts';
 import type { AccountView } from './auth-source.ts';
 import { unusableReasonOf } from './catalog.ts';
 import { CONFLICT_STATUS, INVALID_REQUEST_STATUS, RETRYABLE_STATUS } from './http-status.ts';
@@ -36,7 +37,6 @@ import { checkExternalCliStatus } from '../adapters/cli-subprocess/status.ts';
 import type { ExternalCliStatusExec } from '../adapters/cli-subprocess/status.ts';
 import { createExternalCliStatusExec } from '../process-ports.ts';
 
-export type PlanTargetRef = PlanAccountRef & { name: string };
 
 export type PlanApi = {
   accounts(targets: readonly PlanTargetRef[], signal: AbortSignal): Promise<PlanAccountsResponse>;
@@ -54,6 +54,7 @@ export type PlanApi = {
 
 export type PlanApiOptions = {
   profiles: Readonly<Record<string, RequestPlanProfile>>;
+  planProfiles: PlanProfiles;
   sessions: PlanSessions;
   signIn: PlanSignIn;
   clock: Clock;
@@ -175,7 +176,7 @@ export const createPlanApi = (options: PlanApiOptions): PlanApi => {
         .filter((profile) => profile.externalCli !== undefined)
         .map(async (profile): Promise<PlanAccountView> => {
           const status = await checkExternalCliStatus(profile.externalCli!, signal, statusExec);
-          const pinned = targets.filter((target) => target.profile === profile.id && (target.account === undefined || target.account === profile.id)).map((target) => target.name);
+          const pinned = profileRowPinnedBy(targets, profile.id);
           return {
             profile: profile.id,
             label: profile.id,
@@ -187,32 +188,29 @@ export const createPlanApi = (options: PlanApiOptions): PlanApi => {
           };
         }),
     );
-    return {
-      ...(listProblems.length === 0 ? {} : { listProblems }),
-      profiles: Object.values(options.profiles).map((profile) => ({
-        id: profile.id,
-        usageUrl: profile.usageUrl,
-        messages: profile.messages,
-        loginLabel: profile.loginLabel,
-        usesHostIdentity: profile.oauth?.client.kind === 'dynamic_registration',
-        ...(profile.externalCli === undefined
-          ? {}
-          : {
-              externalCli: {
-                command: profile.externalCli.command,
-                loginCommand: profile.externalCli.loginCommand,
-                installHint: profile.externalCli.installHint,
-              },
-            }),
-      })),
-      accounts: [
+    const listedAccounts: PlanAccountView[] = [
         ...known.flatMap((entry) => {
         const ref = { profile: entry.profile, account: entry.account };
         const view = accountViewOf(ref, entry.view, active.get(entry.profile) === entry.account, pinnedBy(ref, targets), options.clock.now());
         return view === undefined ? [] : [view];
       }),
         ...externalAccounts,
-      ],
+      ];
+    return {
+      ...(listProblems.length === 0 ? {} : { listProblems }),
+      profiles: Object.values(options.profiles).map((profile): RequestProfileView => {
+        const common = {
+          id: profile.id,
+          connected: listedAccounts.some((row) => row.profile === profile.id),
+          usageUrl: profile.usageUrl,
+          messages: profile.messages,
+          loginLabel: profile.loginLabel,
+          usesHostIdentity: profile.oauth?.client.kind === 'dynamic_registration',
+        };
+        if (profile.externalCli === undefined) return { ...common, kind: 'oauth' };
+        return { ...common, kind: 'externalCli', externalCli: { command: profile.externalCli.command, loginCommand: profile.externalCli.loginCommand, installHint: profile.externalCli.installHint } };
+      }),
+      accounts: listedAccounts,
     };
   };
 
@@ -226,12 +224,8 @@ export const createPlanApi = (options: PlanApiOptions): PlanApi => {
     return { profile: chosen, account };
   };
 
-  const addedModelOf = async (profile: string, slug: string, signal: AbortSignal): Promise<string> => {
-    const connection = { adapter: profileOf(profile).adapter, plan: { profile } };
-    const { model } = await editModelsSettings(options.home, options.settingsFile, [{ kind: 'addModel', choice: { connection, model: { id: slug } } }], { lock: options.lock, signal, planProfiles: options.profiles });
-    if (model === undefined) throw new TypeError(`the settings writer added the plan model ${slug} without naming it`);
-    return model;
-  };
+  const addedModelOf = (profile: string, slug: string, signal: AbortSignal): Promise<string> =>
+    addPlanModel(options.home, options.settingsFile, { adapter: profileOf(profile).adapter, profile, model: slug }, { lock: options.lock, signal, planProfiles: options.planProfiles });
 
   const models = (account: string, query: { profile: string | undefined; refresh: string | undefined }, signal: AbortSignal): Promise<PlanModelsResponse> =>
     translated(async () => {

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { defaultSandboxSetting, loadSettings, loadUserSettings } from '@momonga/config';
 import { askerOf } from '../src/asker.ts';
@@ -8,10 +9,10 @@ type Tree = ReturnType<typeof makeTree>;
 
 const signal = (): AbortSignal => new AbortController().signal;
 
-const userLoad = (tree: Tree) => loadUserSettings({ env: process.env, home: tree.home, signal: signal() });
+const userLoad = (tree: Tree) => loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: signal() });
 
 const fullLoad = (tree: Tree, cli: Record<string, unknown> = {}) =>
-  loadSettings({ env: process.env, signal: signal(), home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
+  loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: signal(), home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
 
 const ROWS: ReadonlyArray<readonly [string, Record<string, unknown> | undefined, string, boolean]> = [
   ['no file', undefined, defaultSandboxSetting(), false],
@@ -45,7 +46,7 @@ describe('sandboxWritten', () => {
 
   it('(㉒A) defaultUserSettings gives the host default sandbox, not written', async () => {
     const tree = makeTree();
-    const settings = await defaultUserSettings(tree.home, process.env, askerOf(signal()));
+    const settings = await defaultUserSettings(tree.home, process.env, askerOf(signal()), PLAN_PROFILES);
     expect(settings.sandbox).toBe(defaultSandboxSetting());
     expect(settings.sandboxWritten).toBe(false);
   });

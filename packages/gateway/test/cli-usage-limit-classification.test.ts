@@ -1,13 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { createFakeClock, createFakeTimers } from '@momonga/testkit';
 import type { AdapterContext, ClassifiedError, ProviderAdapter, StreamEvent } from '@momonga/protocol';
 import { createCliSubprocessAdapter } from '../src/adapters/cli-subprocess/adapter.ts';
 import type { CliChildProcess } from '../src/adapters/cli-subprocess/adapter.ts';
 
-const CLAUDE_PROFILE = planProfileOf('claude-code');
+const CLAUDE_PROFILE = planProfileOf(PLAN_PROFILES, 'claude-code');
 const CLAUDE_CLI = CLAUDE_PROFILE.externalCli!;
 const NOW_MS = 1_800_000_000_000;
 const USAGE_MESSAGE = 'Usage limit reached — Review your plan or usage in Claude settings.';

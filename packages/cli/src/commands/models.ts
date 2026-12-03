@@ -1,6 +1,7 @@
+import type { PlanClient } from '../plan/account-list.ts';
 import { nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import { ConfigError, INHERITED_CLASSIFIER, ModelsEditRefused, resolvedBillingOf, durationText, editModelsSettings, emptyUserModels, fieldLabel, fieldValueText, isServerListable, loadUserModels, loadUserSettings, planModelsEdit, providerNameOf, registeredServer, serverKindOf, modelNamingOf, serverNameFromCommand, serverRegistryOf, settableFieldPath } from '@momonga/config';
-import type { ConnectionDraft, ModelEntry, ModelsEditPlan, ModelsEditPorts, ModelsOperation, ModelsOperations, ModelsReference, ProviderNameInput, ResolvedConnection, ResolvedModels } from '@momonga/config';
+import type { PlanProfiles, ConnectionDraft, ModelEntry, ModelsEditPlan, ModelsEditPorts, ModelsOperation, ModelsOperations, ModelsReference, ProviderNameInput, ResolvedConnection, ResolvedModels } from '@momonga/config';
 import { EXIT_FAILURE, EXIT_USAGE, currentSocketResolver, isRecord, parseOutsideJson, resolveLayoutLocks, layoutProcessInspector } from '@momonga/foundation';
 import type { KernelLockMechanism, MomongaPaths, OutboundFetch, Timing } from '@momonga/foundation';
 import {
@@ -28,7 +29,6 @@ import {
 } from '@momonga/protocol';
 import type { DetectedLocalServer, DetectedManagedServer, DetectedModel, LocalServerDetection, ModelEntryState, ModelView, ModelViews, MomongaModelEntry, MomongaModelList, MomongaModelRoles, PlanAccountView, PlanCatalogEntry, Readiness, ServerKind, ServerKindAdapter, TargetBilling } from '@momonga/protocol';
 import { createGatewayClient, listingViewsOf } from '../client/gateway-client.ts';
-import type { PlanGatewayClient } from '../client/gateway-client.ts';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import { formatTokens } from '../format-tokens.ts';
 import { localManagedPorts } from '../local-managed-ports.ts';
@@ -65,6 +65,7 @@ export type ModelsShell = {
   stderr: Writer;
   home: string;
   settingsFile: string;
+  planProfiles: PlanProfiles;
   lock(): KernelLockMechanism;
   platform: NodeJS.Platform;
   interrupt: AbortSignal;
@@ -343,10 +344,10 @@ export const detectModels = async (shell: ModelsShell, options: { typed: readonl
   return 0;
 };
 
-export type CatalogPorts = { stdout: Writer; stderr: Writer; plan: PlanGatewayClient };
+export type CatalogPorts = { stdout: Writer; stderr: Writer; plan: PlanClient };
 
 const catalogAccount = async (ports: CatalogPorts, account: string | undefined): Promise<PlanAccountView | undefined> => {
-  const listed = await ports.plan.accounts();
+  const listed = await ports.plan.accounts({ kind: 'none' });
   const candidates = account === undefined ? listed.accounts.filter((entry) => entry.active) : listed.accounts.filter((entry) => entry.label === account);
   const [only, ...others] = candidates;
   if (only !== undefined && others.length === 0) return only;
@@ -422,11 +423,11 @@ export type ModelsProposal = { operations: ModelsOperations; confirm(plan: Accep
 
 const loadedModelsOf = async (shell: ModelsHost): Promise<{ resolved: ResolvedModels; unloaded?: string }> => {
   try {
-    const { resolved } = await loadUserModels({ home: shell.home, signal: shell.interrupt });
+    const { resolved } = await loadUserModels({ home: shell.home, signal: shell.interrupt, planProfiles: shell.planProfiles });
     return { resolved };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    return { resolved: emptyUserModels().resolved, unloaded: error.message };
+    return { resolved: emptyUserModels(shell.planProfiles).resolved, unloaded: error.message };
   }
 };
 
@@ -435,7 +436,7 @@ export const modelsEditOf = async (shell: ModelsHost): Promise<ModelsEdit> => {
   const document: unknown = text === undefined ? {} : parseOutsideJson(text);
   if (!isRecord(document)) throw new ShellRefusal(`${shell.settingsFile}: settings must be a JSON object`);
   const { resolved, unloaded } = await loadedModelsOf(shell);
-  return { document, resolved, ...(unloaded === undefined ? {} : { unloaded }), displays: displayMapOf(resolved.views), ports: { kinds: SERVER_KINDS } };
+  return { document, resolved, ...(unloaded === undefined ? {} : { unloaded }), displays: displayMapOf(resolved.views), ports: { kinds: SERVER_KINDS, planProfiles: shell.planProfiles } };
 };
 
 export const displayIn = (edit: ModelsEdit, canon: string): string => edit.displays.get(canon) ?? canon;
@@ -1049,7 +1050,7 @@ const proposeAndWrite = async (shell: ModelsShell, edit: ModelsEdit, proposal: M
     print(shell.stderr, [RUN_AGAIN_WITH_YES_TEXT]);
     return EXIT_USAGE;
   }
-  const result = await editModelsSettings(shell.home, shell.settingsFile, proposal.operations, { lock: shell.lock(), signal: shell.interrupt });
+  const result = await editModelsSettings(shell.home, shell.settingsFile, proposal.operations, { lock: shell.lock(), signal: shell.interrupt, planProfiles: shell.planProfiles });
   print(shell.stdout, result.summaries);
   return 0;
 };
@@ -1088,7 +1089,7 @@ export const runModelsForm = async (shell: ModelsShell, form: ModelsForm, input:
 
 export const programModelOf = async (ports: CliPorts, paths: MomongaPaths, program: ServerProgram, signal: AbortSignal, onWarning: (message: string) => void): Promise<string> => {
   const { listManagedModel, systemProcessFiles } = await import('@momonga/gateway');
-  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal });
+  const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal, planProfiles: ports.planProfiles });
   const declared = 'builtIn' in program ? undefined : { [program.id]: { command: program.command, args: [...program.args], readyPath: program.readyPath, ...(program.modelFile === undefined ? {} : { modelFile: program.modelFile }) } };
   const description = registeredServer(serverRegistryOf(declared, paths.settingsFile), program.id);
   if (description === undefined) throw new TypeError(`the server program ${program.id} is not in the registry of server programs`);
@@ -1113,7 +1114,7 @@ export const programModelOf = async (ports: CliPorts, paths: MomongaPaths, progr
 };
 
 export const serversDetector =
-  (ports: Pick<CliPorts, 'env' | 'home' | 'exec' | 'files'>, fetch: OutboundFetch | typeof globalThis.fetch): ModelsShell['detect'] =>
+  (ports: Pick<CliPorts, 'env' | 'home' | 'exec' | 'files' | 'planProfiles'>, fetch: OutboundFetch | typeof globalThis.fetch): ModelsShell['detect'] =>
   async (request) => {
     const { detectLocalServers } = await import('@momonga/gateway');
     if (request.candidates.length === 0) {
@@ -1125,7 +1126,7 @@ export const serversDetector =
         exists: async () => false,
       });
     }
-    const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal: request.signal });
+    const { settings } = await loadUserSettings({ env: ports.env, home: ports.home, signal: request.signal, planProfiles: ports.planProfiles });
     return detectLocalServers({ ...request, fetch, ...localManagedPorts(settings.models.servers, ports) });
   };
 
@@ -1202,6 +1203,7 @@ export const modelsShellOf = (ports: CliPorts, paths: MomongaPaths, interrupt: A
   stderr: ports.stderr,
   home: ports.home,
   settingsFile: paths.settingsFile,
+  planProfiles: ports.planProfiles,
   lock: () => resolveLayoutLocks(paths).mechanism,
   platform: ports.platform,
   interrupt,

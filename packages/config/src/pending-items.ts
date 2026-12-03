@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import { isRecord } from '@momonga/foundation';
 import type { LayoutEnvironment } from '@momonga/foundation';
 import { ConfigError } from './config-error.ts';
@@ -15,7 +16,7 @@ export type ProjectAgentFile = { name: string; text: string; source: string };
 
 export type ProjectAgentsLister = (projectDir: string, signal: AbortSignal) => Promise<readonly ProjectAgentFile[]>;
 
-export type PendingItemsInput = { env: LayoutEnvironment; home: string; projectDir: string; trust: TrustOracle; agents: ProjectAgentsLister; signal: AbortSignal; askedServer?: string };
+export type PendingItemsInput = { planProfiles: PlanProfiles; env: LayoutEnvironment; home: string; projectDir: string; trust: TrustOracle; agents: ProjectAgentsLister; signal: AbortSignal; askedServer?: string };
 
 export type PendingChange = { kind: 'new' } | { kind: 'changed'; earlier: unknown } | { kind: 'not-recorded' };
 
@@ -61,12 +62,12 @@ const agentChange = (name: string, held: readonly AgentApproval[]): PendingChang
   return earlier === undefined ? { kind: 'new' } : { kind: 'changed', earlier: earlier.text };
 };
 
-export const pendingProjectItems = async ({ env, home, projectDir, trust, agents, signal, askedServer }: PendingItemsInput): Promise<PendingProjectItems> => {
+export const pendingProjectItems = async ({ env, home, projectDir, trust, agents, signal, askedServer, planProfiles }: PendingItemsInput): Promise<PendingProjectItems> => {
   if (!(await trust.isTrusted(projectDir, signal))) return { items: [], refused: [] };
   const refused: string[] = [];
   const items: PendingProjectItem[] = [];
-  const loaded = await refusalOf(refused, () => loadSettings({ env, home, projectDir, cli: {}, trust, signal }));
-  const approvals: ProjectApprovalsSettings | undefined = loaded === undefined ? (await loadUserSettings({ env, home, signal })).settings.projectApprovals : loaded.settings.projectApprovals;
+  const loaded = await refusalOf(refused, () => loadSettings({ env, home, projectDir, cli: {}, trust, signal, planProfiles }));
+  const approvals: ProjectApprovalsSettings | undefined = loaded === undefined ? (await loadUserSettings({ env, home, signal, planProfiles })).settings.projectApprovals : loaded.settings.projectApprovals;
   const folderApprovals = approvals?.[await hostPaths(signal).canonicalPath(projectDir)];
   const held = folderApprovals?.hooks ?? [];
   const pendingHooks = loaded?.settings.pendingHooks ?? [];
@@ -74,7 +75,7 @@ export const pendingProjectItems = async ({ env, home, projectDir, trust, agents
   for (const pending of pendingHooks) items.push({ kind: 'hook', event: pending.event, group: pending.group, digest: pending.digest, source: pending.source, change: hookChange(pending.event, pending.group, held, current) });
   const mandate = await refusalOf(refused, () => projectMandateState({ projectDir, approvals, signal }));
   if (mandate?.found === true && mandate.approval !== 'approved') items.push({ kind: 'mandate', document: mandate.document, digest: mandate.digest, source: mandate.file, change: mandateChange(mandate.approval, mandate.earlier) });
-  const servers = await refusalOf(refused, () => loadMcpServers({ home, projectDir, trust, env: {}, referenceEnv: {}, signal }));
+  const servers = await refusalOf(refused, () => loadMcpServers({ home, projectDir, trust, env: {}, referenceEnv: {}, signal, planProfiles }));
   const disabled = new Set(loaded?.settings.disabledMcpjsonServers ?? []);
   const serverApprovals = loaded?.settings.enabledMcpjsonServers ?? [];
   const mcpJson = path.join(projectDir, '.mcp.json');

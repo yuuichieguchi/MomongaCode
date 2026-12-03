@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { approvalDigestOf, loadMcpServers } from '@momonga/config';
 import { makeTree, mcpJsonPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -7,7 +8,7 @@ const signal = new AbortController().signal;
 const FAKE_TOKEN = 'fake-token-for-tests';
 
 const loadWith = (tree: ReturnType<typeof makeTree>, env: Record<string, string>, referenceEnv: Record<string, string>) =>
-  loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env, referenceEnv });
+  loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env, referenceEnv });
 
 describe('an MCP credential is a reference', () => {
   it('passes a ${NAME} the person wrote in a user server from the environment the references read, while the stripped environment keeps it out', async () => {

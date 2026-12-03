@@ -1,9 +1,9 @@
+import type { PlanClient } from '../src/plan/account-list.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PlanCatalogEntry } from '@momonga/protocol';
 import { withTempDir } from '@momonga/testkit';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { modelsCatalog, runModelsForm } from '../src/commands/models.ts';
 import type { FormInput, ModelsForm } from '../src/commands/models.ts';
 import { LLAMA_SERVER, OLLAMA_ADDRESS, S4, THREE_DISPLAYS, bytesOf, documentOf, homeWith, ollamaFound, shellOf, threeModels } from './models-shell-harness.ts';
@@ -395,11 +395,11 @@ const CATALOG: readonly PlanCatalogEntry[] = [
   { slug: 'gpt-old', displayName: 'GPT Old', usable: false, reason: 'the list reports no context window' },
 ];
 
-const planOf = (): PlanGatewayClient =>
+const planOf = (): PlanClient =>
   ({
     accounts: async () => ({ profiles: [], accounts: [{ profile: 'chatgpt', label: 'chatgpt', state: 'signed_in', active: true, pinnedBy: [] }] }),
     accountModels: async () => ({ readAt: '2026-11-10T00:00:00.000Z', models: CATALOG }),
-  }) as unknown as PlanGatewayClient;
+  }) as unknown as PlanClient;
 
 type PrintingCase = { form: ModelsForm; settings: unknown; prints: string };
 

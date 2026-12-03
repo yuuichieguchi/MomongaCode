@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { loadUserSettings, writeOutputStyleSetting } from '@momonga/config';
 import { DEFAULT_OUTPUT_STYLE, OUTPUT_STYLES, isOutputStyle } from '@momonga/protocol';
 import type { OutputStyle } from '@momonga/protocol';
@@ -74,9 +75,9 @@ export const chooseStyle = async (overlays: Pick<OverlayPorts, 'choose'>, inForc
   return { style, scope: choice.alt ? 'session' : 'saved' };
 };
 
-const savedOutputStyleOf = async (home: string, signal: AbortSignal): Promise<OutputStyle | undefined> => {
+const savedOutputStyleOf = async (home: string, planProfiles: PlanProfiles, signal: AbortSignal): Promise<OutputStyle | undefined> => {
   try {
-    const loaded = await loadUserSettings({ home, env: {}, signal });
+    const loaded = await loadUserSettings({ home, env: {}, signal, planProfiles });
     const style = loaded.settings.output?.style;
     return isOutputStyle(style) ? style : undefined;
   } catch {
@@ -111,7 +112,7 @@ export const styleCommand: SlashCommand = {
     const signal = new AbortController().signal;
     const inForce =
       context.outputStyle ??
-      (await savedOutputStyleOf(context.backend.modelsHost(signal, context.info).home, signal)) ??
+      (await savedOutputStyleOf(context.backend.modelsHost(signal, context.info).home, context.backend.modelsHost(signal, context.info).planProfiles, signal)) ??
       DEFAULT_OUTPUT_STYLE;
     const chosen = await chooseStyle(context.overlays, inForce);
     if (chosen === undefined) return;

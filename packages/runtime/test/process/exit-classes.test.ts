@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { spawn } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,7 +27,7 @@ const spawnDetachedSleeper = (): number => {
 };
 
 const startFailure = (temp: RunHome, extra: Record<string, unknown> = {}): Promise<unknown> =>
-  failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream(), ...extra })));
+  failureOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout: captureStream(), ...extra })));
 
 describe('exit classes of startRuntimeProcess errors (system timers)', () => {
   it('exit 77 applies only when the error is a ProcessLockHeldError with lockPath equal to paths.locks.runtime', async () => {

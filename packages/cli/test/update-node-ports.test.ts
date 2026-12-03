@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -33,7 +34,7 @@ const unusedPort = (name: string): never =>
   }) as never;
 
 const cliPortsFor = (home: string): CliPorts =>
-  ({
+  ({ planProfiles: PLAN_PROFILES,
     version: '1.0.0',
     interrupt: new AbortController().signal,
     platform: 'linux',
@@ -235,7 +236,7 @@ describe('daemon probe', () => {
     const home = withTempDir(context, { asHome: true });
     const paths = momongaPaths(home, process.platform, process.env);
     fs.mkdirSync(paths.run, { recursive: true, mode: 0o700 });
-    const probe = nodeDaemonProbe(paths, { clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock());
+    const probe = nodeDaemonProbe(paths, { planProfiles: PLAN_PROFILES, clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock());
     expect(await probe.running()).toBe(false);
 
     const supervisor = await startFakeSupervisor({ paths, version: '1.0.0', children: readyChildren() });
@@ -252,7 +253,7 @@ describe('daemon probe', () => {
     const ended = await startFakeSupervisor({ paths, version: '1.1.0', generation: 2, children: readyChildren() });
     await ended.stop();
 
-    expect(await nodeDaemonProbe(paths, { clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).running()).toBe(true);
+    expect(await nodeDaemonProbe(paths, { planProfiles: PLAN_PROFILES, clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).running()).toBe(true);
   });
 
   it('sums the work of the live generations below the serving one, with their versions (20.72)', async (context) => {
@@ -264,12 +265,12 @@ describe('daemon probe', () => {
       registerCleanup(context, () => supervisor.stop());
     }
 
-    expect(await nodeDaemonProbe(paths, { clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).retiring()).toEqual({ steps: 2, jobs: 1, versions: ['0.9.0', '1.0.0'], notKnown: [] });
+    expect(await nodeDaemonProbe(paths, { planProfiles: PLAN_PROFILES, clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).retiring()).toEqual({ steps: 2, jobs: 1, versions: ['0.9.0', '1.0.0'], notKnown: [] });
   });
 
   it('gives the ready bound of the daemon as the wait of the start after an install (20.72)', async (context) => {
     const home = withTempDir(context, { asHome: true });
-    expect(await nodeDaemonProbe(momongaPaths(home, process.platform, process.env), { clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).readyBoundMs()).toBe(await daemonReadyBoundMs({ env: {}, home }, (message) => expect.unreachable(message)));
+    expect(await nodeDaemonProbe(momongaPaths(home, process.platform, process.env), { planProfiles: PLAN_PROFILES, clock: virtualClock(), endpointScope: testEndpointScope, env: {}, home, stderr: unexpectedStderr }, testKernelLock()).readyBoundMs()).toBe(await daemonReadyBoundMs({ planProfiles: PLAN_PROFILES, env: {}, home }, (message) => expect.unreachable(message)));
   });
 });
 

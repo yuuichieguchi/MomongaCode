@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { INHERITED_CLASSIFIER, SETTINGS_SCHEMA, loadSettings } from '@momonga/config';
@@ -11,7 +12,7 @@ const chatModel = (model: string): Record<string, unknown> => ({
   capabilities: { contextWindow: 128000, maxOutputTokens: 4096 },
 });
 
-const load = (tree: Tree) => loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+const load = (tree: Tree) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
 
 const loadWith = (tree: Tree, written: Record<string, unknown>) => {
   writeJson(userSettingsPath(tree), written);

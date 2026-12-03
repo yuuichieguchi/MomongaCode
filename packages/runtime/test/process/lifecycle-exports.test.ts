@@ -9,10 +9,10 @@ describe('runtime lifecycle exports (system timers, none used)', () => {
   });
 
   it.each([
-    [0, 0, 39_250],
-    [1, 0, 39_251],
-    [30_000, 1000, 75_250],
-    [0, 30_000, 219_250],
+    [0, 0, 61_375],
+    [1, 0, 61_376],
+    [30_000, 1000, 97_375],
+    [0, 30_000, 241_375],
   ])('runtimeMaxCloseMs at drain %i and MCP grace %i is d + 8050 + 10000 + 6g + 125 + 2K = %i', (drainTimeoutMs, mcpCloseGraceMs, expected) => {
     expect(runtimeMaxCloseMs({ closeGraceMs: 300_000, managedServerStopGraceMs: 60_000, drainTimeoutMs, mcpCloseGraceMs })).toBe(expected);
   });

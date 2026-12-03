@@ -1,4 +1,4 @@
-import type { RequestPlanProfile } from '@momonga/config';
+import type { AcpAgentPlanProfile, RequestPlanProfile } from '@momonga/config';
 import { FIRST_GENERATION, createJsonLogger, generationLayout, momongaLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
 import type { JsonLogger, ListableCredentialStore } from '@momonga/foundation';
 import { PLAN_API_PREFIX, PLAN_ROUTES } from '@momonga/protocol';
@@ -70,6 +70,7 @@ export type PlanGatewayOptions = {
   planStore?: (store: ListableCredentialStore) => ListableCredentialStore;
   pinned?: boolean;
   timers?: GatewayTimers;
+  agentProfile?: AcpAgentPlanProfile;
 };
 
 export const holdNextExchange = (gateway: PlanGateway): { reached: Promise<void>; release(): void } => {
@@ -105,19 +106,21 @@ export const startPlanGateway = async (options: PlanGatewayOptions = {}): Promis
     ...(options.catalogListKey === undefined ? {} : { catalog: { ...shipped.catalog, listKey: options.catalogListKey } }),
   };
   const secretStore = createFakeSecretStore({});
+  const models = modelsOf({
+    gpt: {
+      adapter: 'open-responses',
+      model: 'plan-model',
+      ...(options.declaredCapabilities === false ? {} : { capabilities: typeof options.declaredCapabilities === 'object' ? options.declaredCapabilities : { contextWindow: 128000, maxOutputTokens: 16000 } }),
+      plan: options.pinned === false ? { profile: PROFILE_ID } : { profile: PROFILE_ID, account: ACCOUNT },
+      ...options.targetExtra,
+    },
+  }, options.modelsRest);
+  const agentConnections = options.agentProfile === undefined ? [] : [{ adapter: 'acp-agent', plan: { profile: options.agentProfile.id }, models: [{ id: 'agent-model' }] }];
   writeSettings(home, {
     ...(options.plaintextTokenFiles === true ? { credentials: { plaintextTokenFiles: true } } : {}),
-    models: modelsOf({
-        gpt: {
-          adapter: 'open-responses',
-          model: 'plan-model',
-          ...(options.declaredCapabilities === false ? {} : { capabilities: typeof options.declaredCapabilities === 'object' ? options.declaredCapabilities : { contextWindow: 128000, maxOutputTokens: 16000 } }),
-          plan: options.pinned === false ? { profile: PROFILE_ID } : { profile: PROFILE_ID, account: ACCOUNT },
-          ...options.targetExtra,
-        },
-      }, options.modelsRest),
+    models: { ...models, connections: [...models.connections, ...agentConnections] },
   });
-  const launchOnly = () => launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, secretStore, planProfiles: { [PROFILE_ID]: profile }, ...(options.clock === undefined ? {} : { clock: options.clock }), ...(options.logger === undefined ? {} : { logger: options.logger }), ...(options.planStore === undefined ? {} : { planStore: options.planStore }), ...(options.timers === undefined ? {} : { timers: options.timers }) });
+  const launchOnly = () => launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, secretStore, planProfiles: { [PROFILE_ID]: profile, ...(options.agentProfile === undefined ? {} : { [options.agentProfile.id]: options.agentProfile }) }, ...(options.clock === undefined ? {} : { clock: options.clock }), ...(options.logger === undefined ? {} : { logger: options.logger }), ...(options.planStore === undefined ? {} : { planStore: options.planStore }), ...(options.timers === undefined ? {} : { timers: options.timers }) });
   const launch = async () => {
     const launched = await launchOnly();
     await publishCurrentGeneration(momongaPaths(home, process.platform, {}), {

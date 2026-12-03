@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -17,9 +18,9 @@ const mcpFile = (tree: Tree, name: string): string => path.join(mcpDir(tree), na
 const group = (command: string): HookMatcherGroup => ({ hooks: [{ type: 'command', command, timeout: 5 }] });
 const remote = (url: string) => ({ type: 'http', url });
 
-const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
+const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
 
-const serversOf = (tree: Tree) => loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
+const serversOf = (tree: Tree) => loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
 
 const commandsOf = (groups: readonly HookMatcherGroup[] | undefined): string[] => (groups ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
 
@@ -30,7 +31,7 @@ const memoryRecords = (): KeptRecords => {
 
 const keepingCache = (tree: Tree) => {
   const warnings: string[] = [];
-  const cache = createUserSettingsCache({ env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: memoryRecords() });
+  const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: memoryRecords() });
   return { cache, warnings };
 };
 
@@ -144,7 +145,7 @@ describe('A.3 files names only source files that exist (2.1)', () => {
     const tree = makeTree();
     writeJson(hooksFile(tree, 'h.json'), { hooks: { Stop: [group('h')] } });
     const settings = await settingsOf(tree);
-    const user = await loadUserSettings({ home: tree.home, env: process.env, signal });
+    const user = await loadUserSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal });
     expect(settings.settings.hooks.Stop).toBeDefined();
     expect(settings.files.filter((file) => !fs.existsSync(file))).toEqual([]);
     expect(user.files.filter((file) => !fs.existsSync(file))).toEqual([]);
@@ -264,13 +265,13 @@ describe('B.9 userSettingsChangeKey (2.1)', () => {
   it('is the key of main when no integration file exists, and changes on each add, change and remove', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { autoUpdates: false });
-    const absent = await userSettingsChangeKey(tree.home, signal);
+    const absent = await userSettingsChangeKey(tree.home, signal, PLAN_PROFILES);
     fs.mkdirSync(hooksDir(tree), { recursive: true });
     fs.mkdirSync(mcpDir(tree), { recursive: true });
-    expect(await userSettingsChangeKey(tree.home, signal)).toBe(absent);
+    expect(await userSettingsChangeKey(tree.home, signal, PLAN_PROFILES)).toBe(absent);
     const seen = new Set([absent]);
     const step = async (): Promise<void> => {
-      const key = await userSettingsChangeKey(tree.home, signal);
+      const key = await userSettingsChangeKey(tree.home, signal, PLAN_PROFILES);
       expect(seen.has(key)).toBe(false);
       seen.add(key);
     };
@@ -285,7 +286,7 @@ describe('B.9 userSettingsChangeKey (2.1)', () => {
     fs.rmSync(hooks);
     await step();
     fs.rmSync(mcp);
-    expect(await userSettingsChangeKey(tree.home, signal)).toBe(absent);
+    expect(await userSettingsChangeKey(tree.home, signal, PLAN_PROFILES)).toBe(absent);
   });
 });
 

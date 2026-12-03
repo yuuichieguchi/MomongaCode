@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ const compositionWithAManagedClassifier = async (): Promise<{ composition: runti
   const binary = path.join(makeDir(f.temp.home, 'bin'), 'fm');
   fs.writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeUserSettings(f.temp.home, { autoMode: { classifier: 'system' }, models: { connections: [{ adapter: 'managed', server: 'fm', binary, models: [{ id: 'system', toolCalling: 'native' }] }] } });
-  const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: 'darwin', cache: makeCache(f.temp.home), store: f.store });
+  const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: 'darwin', cache: makeCache(f.temp.home), store: f.store });
   const { autoModeClassifier } = await composition.sessionReadSettings(f.temp.project, new AbortController().signal);
   if (autoModeClassifier === undefined) throw new Error('the fixture names no classifier');
   return { composition, classifier: autoModeClassifier };

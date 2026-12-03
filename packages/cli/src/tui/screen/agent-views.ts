@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import type { PublicRunEvent, ReasoningEffort } from '@momonga/protocol';
 import { effortLine, effortValue, modelWithEffort } from '../effort.ts';
 import type { ShownEffort } from '../effort.ts';
@@ -43,13 +44,13 @@ export const agentHeader = ({ agent, state, model, effort }: AgentHeaderFacts, c
 
 export const endStateOf = (end: ChildEnd): string => (end.kind === 'finished' ? end.run.status : 'FAILED');
 
-const endEntryOf = (end: ChildEnd): Entry => {
+const endEntryOf = (end: ChildEnd, planProfiles: PlanProfiles): Entry => {
   if (end.kind === 'failed') return { kind: 'error', text: end.error instanceof Error ? end.error.message : String(end.error) };
-  const text = describeRunEnd(end.run, 'tui');
+  const text = describeRunEnd(end.run, 'tui', planProfiles);
   return end.run.status === 'COMPLETED' || end.run.status === 'CANCELLED' ? { kind: 'notice', level: 'info', text } : { kind: 'error', text };
 };
 
-export const createAgentViews = (): AgentViews => {
+export const createAgentViews = (planProfiles: PlanProfiles): AgentViews => {
   const views = new Map<string, Kept>();
   const listeners = new Set<() => void>();
   const watchers = new Set<StoreWatcher>();
@@ -101,7 +102,7 @@ export const createAgentViews = (): AgentViews => {
       caughtUp(view);
       view.end = end;
       closeAssistant(view.store);
-      if (shownRunId === runId) appendEntry(view.store, endEntryOf(end));
+      if (shownRunId === runId) appendEntry(view.store, endEntryOf(end, planProfiles));
       else drop(view);
       tell();
     },

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { nodeFileSystemSync, systemRandom } from '@momonga/foundation';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -85,7 +86,7 @@ const setup = async (options: SetupOptions = {}) => {
   registerCleanup(() => killGroupsForCleanup(launched().map((record) => record.pid)));
   const probes = (): DumpRecord[] => launched().filter((record) => path.basename(record.argv[record.argv.indexOf('--socket') + 1] ?? '').startsWith('_probe-'));
   const servings = (): DumpRecord[] => launched().filter((record) => !path.basename(record.argv[record.argv.indexOf('--socket') + 1] ?? '').startsWith('_probe-'));
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     ...FM_HOST,
     generation: FIRST_GENERATION,
     home,

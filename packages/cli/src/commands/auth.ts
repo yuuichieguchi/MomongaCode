@@ -1,13 +1,15 @@
+import type { AccountListReader, PlanClient } from '../plan/account-list.ts';
+import type { PlanProfiles } from '@momonga/config';
 import { PLAN_LABEL_REFUSAL, displayMapOf, messageOf, isPlanLabel, PLAN_DISABLED_STATE, RETRY_OUTCOME, SIGNED_IN_OUTCOME, IDENTITY_UNCONFIRMED_OUTCOME } from '@momonga/protocol';
-import type { MomongaModelList, PlanAccountView, PlanAccountsResponse, PlanProfileView, PlanSignInCompleteResponse, PlanSignInIdentity, TargetBilling } from '@momonga/protocol';
+import type { MomongaModelList, PlanAccountView, PlanAccountsResponse, PlanProfileView, RequestProfileView, PlanSignInCompleteResponse, PlanSignInIdentity, TargetBilling } from '@momonga/protocol';
 import { EXIT_FAILURE, EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE } from '@momonga/foundation';
 import type { OpenUrl } from '@momonga/foundation';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import { describeFailure } from '../failure.ts';
-import type { PlanGatewayClient } from '../client/gateway-client.ts';
 import { listedModelOf } from './models.ts';
 import { createInterface } from 'node:readline';
-import { SANDBOX_OFF_NOTICE, accountStateWord, accountsOf, nextAccountLabel, profileOf, savedAccountAction } from '../plan/accounts.ts';
+import { SANDBOX_OFF_NOTICE, accountStateWord, accountsOf, agentNotConnectedLines, externalCliNotConnectedLines, nextAccountLabel, profileOf, savedAccountAction, signOutAccounts, usageLines } from '../plan/accounts.ts';
+import type { SignInProfileView, SignOutChoice } from '../plan/accounts.ts';
 import {
   PASTE_LABEL,
   SignInListenerError,
@@ -33,7 +35,7 @@ const accountLines = (account: PlanAccountView): string[] => [
   ...(account.cause === undefined ? [] : [`    cause: ${account.cause}`]),
 ];
 
-export type AuthStatusPorts = { stdout: Writer; plan: PlanGatewayClient; listing(): Promise<MomongaModelList> };
+export type AuthStatusPorts = { stdout: Writer; plan: AccountListReader; listing(): Promise<MomongaModelList> };
 
 export type ModelLine = { name: string; canon: string; billing: TargetBilling } | null;
 
@@ -49,7 +51,7 @@ export const modelLineText = (line: ModelLine): string => (line === null ? `mode
 type ModelRead = { kind: 'read'; model: ModelLine } | { kind: 'unknown'; cause: string };
 
 export const authStatus = async (ports: AuthStatusPorts, options: { json: boolean; model?: string }): Promise<number> => {
-  const listed = await ports.plan.accounts();
+  const listed = await ports.plan.accounts({ kind: 'all' });
   const read: ModelRead = await ports.listing().then(
     (listing) => ({ kind: 'read', model: modelLineOf(listing, options.model) }),
     (error: unknown) => ({ kind: 'unknown', cause: describeFailure(error) }),
@@ -64,7 +66,7 @@ export const authStatus = async (ports: AuthStatusPorts, options: { json: boolea
     return [
       `${profile.messages.pickerLabel} (${profile.id})`,
       ...(accounts.length === 0 ? ['  not signed in'] : accounts.flatMap(accountLines)),
-      `${profile.messages.manageUsageLabel}: ${profile.usageUrl}`,
+      ...usageLines(profile),
     ];
   });
   print(ports.stdout, [
@@ -84,9 +86,10 @@ export type PasteTerminal = { stdin: NodeJS.ReadableStream; stdout: NodeJS.Writa
 type LoginTerminalPorts = { isTerminal: false } | { isTerminal: true; choose: Choose; terminal: PasteTerminal };
 
 export type AuthLoginPorts = {
+  planProfiles: PlanProfiles;
   stdout: Writer;
   stderr: Writer;
-  plan: PlanGatewayClient;
+  plan: PlanClient;
   startListener: StartSignInListener;
   openUrl: OpenUrl;
   sandbox(): Promise<SandboxKind>;
@@ -139,7 +142,7 @@ const chosenProfile = async (ports: AuthLoginPorts, listed: PlanAccountsResponse
   return index === undefined ? undefined : listed.profiles[index];
 };
 
-const outcomeLines = (profile: PlanProfileView, account: string, answer: PlanSignInCompleteResponse): string[] => {
+const outcomeLines = (profile: SignInProfileView, account: string, answer: PlanSignInCompleteResponse): string[] => {
   switch (answer.outcome) {
     case RETRY_OUTCOME:
       return [codeNotAcceptedLine('cli', profile, account)];
@@ -161,30 +164,37 @@ const outcomeLines = (profile: PlanProfileView, account: string, answer: PlanSig
 
 export const authLogin = async (ports: AuthLoginPorts, options: AuthLoginOptions): Promise<number> => {
   if (options.account !== undefined && !isPlanLabel(options.account)) throw new UsageError(PLAN_LABEL_REFUSAL);
-  const listed = await ports.plan.accounts();
+  const listed = await ports.plan.accounts(options.provider === undefined ? { kind: 'all' } : { kind: 'profile', profile: options.provider });
   if (listed.profiles.length === 0) {
     print(ports.stderr, [NO_PROVIDER_TEXT]);
     return EXIT_FAILURE;
   }
-  const profile = await chosenProfile(ports, listed, options.provider);
-  if (profile === undefined) return EXIT_USAGE;
-  if (profile.externalCli !== undefined) {
-    const account = savedUnder(listed, profile.id, profile.id);
-    if (account?.state === 'active') {
-      const inUse = account.pinnedBy.length > 0;
-      print(ports.stdout, [
-        signedInLine(account),
-        ...(inUse ? [] : [messageOf('accountWithoutModel', 'cli', { provider: profile.id, account: account.label })]),
-        `${profile.messages.manageUsageLabel}: ${profile.usageUrl}`,
-      ]);
+  const chosenView = await chosenProfile(ports, listed, options.provider);
+  if (chosenView === undefined) return EXIT_USAGE;
+  const connectedLines = (account: PlanAccountView): string[] => [
+    signedInLine(account),
+    ...(account.pinnedBy.length > 0 ? [] : [messageOf('accountWithoutModel', 'cli', { provider: chosenView.id, account: account.label })]),
+    ...usageLines(chosenView),
+  ];
+  if (chosenView.kind === 'acpAgent') {
+    const row = await ports.plan.agentRow(chosenView, listed);
+    if (row.state === 'active') {
+      print(ports.stdout, connectedLines(row));
       return EXIT_OK;
     }
-    print(ports.stderr, [
-      account?.cause ?? `${profile.messages.signInRequiredMessage}. Run ${profile.externalCli.loginCommand}`,
-      profile.externalCli.installHint,
-    ]);
+    print(ports.stderr, agentNotConnectedLines(row));
     return EXIT_FAILURE;
   }
+  if (chosenView.kind === 'externalCli') {
+    const account = savedUnder(listed, chosenView.id, chosenView.id);
+    if (account?.state === 'active') {
+      print(ports.stdout, connectedLines(account));
+      return EXIT_OK;
+    }
+    print(ports.stderr, externalCliNotConnectedLines(chosenView, account));
+    return EXIT_FAILURE;
+  }
+  const profile = chosenView;
   const account = options.account ?? nextAccountLabel(profile.id, listed.accounts);
   const saved = savedUnder(listed, profile.id, account);
   const savedAction = saved === undefined ? undefined : savedAccountAction(saved);
@@ -211,6 +221,7 @@ export const authLogin = async (ports: AuthLoginPorts, options: AuthLoginOptions
   try {
     answer = await signIn(
       {
+        planProfiles: ports.planProfiles,
         plan: ports.plan,
         startListener: ports.startListener,
         signal: ports.signal,
@@ -252,45 +263,45 @@ export const authLogin = async (ports: AuthLoginPorts, options: AuthLoginOptions
   return signedIn ? EXIT_OK : EXIT_FAILURE;
 };
 
-export type AuthLogoutPorts = { stdout: Writer; stderr: Writer; plan: PlanGatewayClient } & TerminalPorts;
+export type AuthLogoutPorts = { stdout: Writer; stderr: Writer; plan: PlanClient } & TerminalPorts;
 
-const accountNamed = (accounts: readonly PlanAccountView[], label: string): PlanAccountView => {
-  const matching = accounts.filter((account) => account.label === label);
+const accountNamed = (choices: readonly SignOutChoice[], label: string): SignOutChoice => {
+  const matching = choices.filter((choice) => choice.account.label === label);
   const [only, ...others] = matching;
   if (only === undefined) throw new Error(`no saved account is labelled ${JSON.stringify(label)}; momonga auth status lists them`);
-  if (others.length > 0) throw new Error(`the label ${JSON.stringify(label)} is saved for several providers: ${matching.map((account) => account.profile).join(', ')}`);
+  if (others.length > 0) throw new Error(`the label ${JSON.stringify(label)} is saved for several providers: ${matching.map((choice) => choice.account.profile).join(', ')}`);
   return only;
 };
 
 export const authLogout = async (ports: AuthLogoutPorts, options: { account?: string }): Promise<number> => {
-  const listed = await ports.plan.accounts();
-  let chosen: PlanAccountView;
-  if (options.account !== undefined) chosen = accountNamed(listed.accounts, options.account);
+  const listed = await ports.plan.accounts({ kind: 'none' });
+  let chosen: SignOutChoice;
+  if (options.account !== undefined) chosen = accountNamed(signOutAccounts(listed), options.account);
   else if (!ports.isTerminal) {
     print(ports.stderr, [SIGN_OUT_LABEL_NEEDED_LINE]);
     return EXIT_USAGE;
-  } else if (listed.accounts.length === 0) {
+  } else if (signOutAccounts(listed).length === 0) {
     print(ports.stderr, [NO_ACCOUNT_SAVED_TEXT]);
     return EXIT_FAILURE;
   } else {
-    const index = await ports.choose('Sign out which account?', listed.accounts.map((account) => `${account.label} · ${account.email ?? ''} · ${accountStateWord(account)}`));
-    const picked = index === undefined ? undefined : listed.accounts[index];
+    const offered = signOutAccounts(listed);
+    const index = await ports.choose('Sign out which account?', offered.map(({ account }) => `${account.label} · ${account.email ?? ''} · ${accountStateWord(account)}`));
+    const picked = index === undefined ? undefined : offered[index];
     if (picked === undefined) return EXIT_USAGE;
     chosen = picked;
   }
-  const report = await ports.plan.signOut({ profile: chosen.profile, account: chosen.label });
-  const profile = profileOf(listed.profiles, chosen.profile);
-  print(ports.stdout, signedOutLines(profile, chosen.label, report));
+  const report = await ports.plan.signOut({ profile: chosen.profile.id, account: chosen.account.label });
+  print(ports.stdout, signedOutLines(chosen.profile, chosen.account.label, report));
   return EXIT_OK;
 };
 
-export type AuthResumePorts = { stdout: Writer; stderr: Writer; plan: PlanGatewayClient };
+export type AuthResumePorts = { stdout: Writer; stderr: Writer; plan: PlanClient };
 
 export const authResume = async (ports: AuthResumePorts, options: { account: string }): Promise<number> => {
-  const listed = await ports.plan.accounts();
-  const chosen = accountNamed(listed.accounts, options.account);
-  const answer = await ports.plan.resume(chosen.label, { profile: chosen.profile });
-  print(ports.stdout, [resumeLine(chosen.label, answer.resumed)]);
+  const listed = await ports.plan.accounts({ kind: 'none' });
+  const { account } = accountNamed(signOutAccounts(listed), options.account);
+  const answer = await ports.plan.resume(account.label, { profile: account.profile });
+  print(ports.stdout, [resumeLine(account.label, answer.resumed)]);
   return EXIT_OK;
 };
 
@@ -298,19 +309,19 @@ const RESET_HOST_CONFIRM = 'Register this computer as a new host';
 
 const RESET_HOST_CHOICES = ['Cancel', RESET_HOST_CONFIRM] as const;
 
-export type AuthResetHostPorts = { stdout: Writer; stderr: Writer; plan: PlanGatewayClient } & TerminalPorts;
+export type AuthResetHostPorts = { stdout: Writer; stderr: Writer; plan: PlanClient } & TerminalPorts;
 
 export const authResetHost = async (ports: AuthResetHostPorts, options: { yes: boolean }): Promise<number> => {
   if (!options.yes && !ports.isTerminal) {
     print(ports.stderr, ['momonga auth reset-host needs --yes when it does not run in a terminal']);
     return EXIT_USAGE;
   }
-  const { profiles } = await ports.plan.accounts();
+  const { profiles } = await ports.plan.accounts({ kind: 'none' });
   if (profiles.length === 0) {
     print(ports.stderr, [NO_PROVIDER_TEXT]);
     return EXIT_FAILURE;
   }
-  const hostProfiles = profiles.filter((profile) => profile.usesHostIdentity !== false);
+  const hostProfiles = profiles.filter((profile): profile is RequestProfileView => profile.kind !== 'acpAgent' && profile.usesHostIdentity);
   if (hostProfiles.length > 0) print(ports.stdout, [resetHostWarning(hostProfiles)]);
   if (!options.yes && ports.isTerminal) {
     const chosen = await ports.choose('Reset the host identity?', RESET_HOST_CHOICES);

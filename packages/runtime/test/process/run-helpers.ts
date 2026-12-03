@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { systemProcessPorts } from '../../../gateway/src/process-ports.ts';
 import type { HelperSelf } from '@momonga/foundation';
 import { TEST_HELPER_SELF } from '../../../tools/test/writer-launch.ts';
@@ -15,6 +16,7 @@ import type { McpAuthorizingPool, McpPoolOptions } from '@momonga/mcp';
 import type { ShellHost } from '@momonga/tools';
 import { afterMicrotasks, driveFakeTime, fakeUsageOfRequest, modelSettings as settingsOfModels, startFakeChatCompletions, firstGeneration, createTempDir, prepareGenerationForTest, registerOwned, removeTempDir, testLocks, testKernelLock, pollUntil, hostBuiltSocketGuard } from '@momonga/testkit';
 import type { ModelSpec } from '@momonga/testkit';
+import type { PlanProfiles } from '@momonga/config';
 
 import type { FakeChatCompletionsOptions, FakeChatCompletionsServer, FakeFixedUsage, FakeResponseHold, FakeTimers, FakeUsageOfRequest } from '@momonga/testkit';
 import { makeLogger, onCleanup, writeUserSettings } from './helpers.ts';
@@ -49,7 +51,7 @@ export const STARTUP_STEPS = [
   'timers',
   'ready',
 ] as const;
-export const TEARDOWN_ORDER = ['timers', 'workers', 'service', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'lock'] as const;
+export const TEARDOWN_ORDER = ['timers', 'workers', 'service', 'agent-checks', 'cancel-upstream', 'mcp-pools', 'agents-markers', 'background-jobs', 'tool-markers', 'gateway-client', 'telemetry', 'trace-store', 'store', 'lock'] as const;
 export const HOUR_MS = 3_600_000;
 export const FIVE_MINUTES_MS = 300_000;
 export const STORE_IDENTITY_CHECK_MS = 5000;
@@ -88,6 +90,8 @@ export type StartRuntimeProcessOptions = {
   stdout?: TextStream;
   gatewaySocketPath?: string;
   sandboxExecPath?: string;
+  planCommandPath?: string;
+  planProfiles?: PlanProfiles;
   shellHost?: ShellHost;
   platform?: NodeJS.Platform;
   workerCount?: number;
@@ -189,7 +193,7 @@ export const startGateway = async (temp: RunHome, options: StartGatewayOptions =
   await prepareGeneration(temp);
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((() => true) as typeof process.stdout.write);
   try {
-    await registerOwned(onCleanup, () => startGatewayProcess({...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
+    await registerOwned(onCleanup, () => startGatewayProcess({ planProfiles: PLAN_PROFILES, ...systemProcessPorts, signal: new AbortController().signal,  platform: process.platform,
       locks: testLocks(),
       generation: FIRST_GENERATION,
       home: temp.home,
@@ -305,6 +309,7 @@ export const launchRuntime = async (temp: RunHome, options: LaunchOptions = {}):
     onCleanup,
     () =>
       startRuntimeProcess({
+        planProfiles: PLAN_PROFILES,
         home: temp.home,
         generation,
         version: RUNTIME_VERSION,

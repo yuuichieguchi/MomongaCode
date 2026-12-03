@@ -1,5 +1,5 @@
 import type { Capabilities, ChainCapabilities, ChainMemberEntry, ListedCapabilities, ModelEntryState, MomongaModelEntry, ReasoningEffort, UnavailableCapabilities } from '@momonga/protocol';
-import { CONVERSATION_CAPABILITIES, isChainCapabilities, isConversationCapabilities, isUnavailableCapabilities, outputKindOf } from '@momonga/protocol';
+import { CONVERSATION_CAPABILITIES, isChainCapabilities, isUnavailableCapabilities, outputKindOf } from '@momonga/protocol';
 import { ClientDisconnectedError, GatewayError } from '../core/errors.ts';
 import { UpstreamFailure, failureFrom, plainError } from '../core/retry.ts';
 import { mergeCapabilities } from '../core/router.ts';

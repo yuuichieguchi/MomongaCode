@@ -1,10 +1,11 @@
+import type { PlanClient } from '../src/plan/account-list.ts';
+import { PLAN_PROFILES } from '@momonga/config';
 import { messageOf } from '@momonga/protocol';
 import { describe, expect, it } from 'vitest';
 import type { MomongaModelList, PlanAccountView, PlanModelsResponse, PlanProfileView } from '@momonga/protocol';
 import * as authCommands from '../src/commands/auth.ts';
 import * as modelCommands from '../src/commands/models.ts';
 import * as signInModule from '../src/plan/sign-in.ts';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { runModelsForm } from '../src/commands/models.ts';
 import { CHATGPT, account } from './fake-plan-gateway.tsx';
 import { S3, documentOf, homeWith, listingOf, shellOf } from './models-shell-harness.ts';
@@ -50,7 +51,7 @@ const fakePlan = (options: { accounts?: readonly PlanAccountView[]; profiles?: r
       record('addTarget', label, request);
       return { model: 'chatgpt/gpt-wide' };
     },
-  } as unknown as PlanGatewayClient;
+  } as unknown as PlanClient;
   return { plan, calls };
 };
 
@@ -151,7 +152,7 @@ describe('the auth status model line (O-R5-4 S8)', () => {
   it('ends with model: <name> (<billing>) for the model new sessions start with', async (context) => {
     const { plan } = fakePlan();
     const stdout = writer();
-    const listing = listingOf(homeWith(context, S3).home);
+    const listing = listingOf(homeWith(context, S3).home, PLAN_PROFILES);
     await authCommands.authStatus({ stdout, plan, listing: async () => listing }, { json: false });
     expect(stdout.text().trimEnd().split('\n').at(-1)).toBe('model: chatgpt/gpt-5.5 (plan)');
   });
@@ -162,7 +163,7 @@ describe('the auth status model line (O-R5-4 S8)', () => {
     await authCommands.authStatus({ stdout, plan, listing: async () => EMPTY }, { json: false });
     expect(stdout.text().trimEnd().split('\n').at(-1)).toBe(`model: none (${messageOf('noModelConnected', 'cli')})`);
     const json = writer();
-    const listing = listingOf(homeWith(context, S3).home);
+    const listing = listingOf(homeWith(context, S3).home, PLAN_PROFILES);
     await authCommands.authStatus({ stdout: json, plan, listing: async () => listing }, { json: true });
     expect(JSON.parse(json.text()).model).toEqual({ name: 'chatgpt/gpt-5.5', canon: 'chatgpt/gpt-5.5', billing: 'plan' });
     const none = writer();

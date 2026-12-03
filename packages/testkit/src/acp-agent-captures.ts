@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { FakeAcpAnswer, FakeAcpReaction, FakeAcpStep, JsonObject, JsonValue } from './fake-acp-agent-engine.ts';
 
 export const AGY_INITIALIZE_RESULT: JsonObject = {

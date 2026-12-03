@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ResolvedModel, UserModels } from '@momonga/config';
-import { probeRecordKeyOf } from '@momonga/config';
+import { PLAN_PROFILES, probeRecordKeyOf } from '@momonga/config';
 import { endpointRecordFileName } from '@momonga/gateway';
 import { nodeFiles } from '../src/node-ports.ts';
 import { copyEndpointProbeRecord } from '../src/eval/context-effects.ts';
@@ -29,7 +29,7 @@ const configurations: readonly Configuration[] = [
   ['ollama over a socket', { adapter: 'ollama', socketPath: '/s/ollama.sock', models: [{ id: 'qwen3', capabilities }] }, ['endpoint unix:/s/ollama.sock qwen3:latest']],
 ];
 
-const modelsWith = (connection: Record<string, unknown>): UserModels => userModelsOf({ connections: [connection] });
+const modelsWith = (connection: Record<string, unknown>): UserModels => userModelsOf({ connections: [connection] }, PLAN_PROFILES);
 
 const copiedRecordsOf = (models: UserModels): string[] => {
   const settings = liveSettingsFor(models, [firstModelOf(models).canon]);

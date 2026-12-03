@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +42,7 @@ const targetMarkers = (home: string, stem: string): string => path.join(momongaP
 const probeDir = (home: string): string => momongaPaths(home, FM_HOST.platform, {}).probe;
 const recordFiles = (home: string): string[] => (fs.existsSync(probeDir(home)) ? fs.readdirSync(probeDir(home)).filter((name) => name.endsWith('.json')).sort() : []);
 
-const launch = (home: string) => launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION } as GatewayProcessOptions);
+const launch = (home: string) => launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION } as GatewayProcessOptions);
 
 type Kind = {
   label: string;
@@ -93,7 +94,7 @@ const KINDS: Kind[] = [
 
 const descriptionIn = async (home: string, id: string): Promise<ManagedServerDescription> => {
   if (id === FM_SERVER.id) return FM_SERVER;
-  const { settings } = await loadUserSettings({ env: process.env, home, signal: new AbortController().signal });
+  const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal });
   const found = registryOf(settings.models).find((server) => server.id === id);
   if (found === undefined) throw new Error(`the loaded registry has no server ${JSON.stringify(id)}`);
   return found;

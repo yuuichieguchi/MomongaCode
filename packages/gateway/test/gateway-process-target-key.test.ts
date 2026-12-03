@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION } from '@momonga/foundation';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, openResponsesTextReply, startFakeOpenResponses } from '@momonga/testkit';
@@ -20,7 +21,7 @@ describe('the models listing names the key group of every API-key target, never 
           open: { adapter: 'open-responses', provider: 'local-lab', model: 'm', socketPath: fake.socketPath, capabilities: CAPABILITIES },
         }, { fallbackTo: ['open'] }),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home, { [KEY_VARIABLE]: 'key-value-for-test' }), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home, { [KEY_VARIABLE]: 'key-value-for-test' }), version: PROCESS_VERSION });
     const listed = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
     const members = listedMembersOf(listed.body, 'acme/m');
     expect(Object.fromEntries(Object.entries(members).map(([model, member]) => [model, member.key]))).toEqual({ 'acme/m': { group: 'acme' }, 'local-lab/m': undefined });

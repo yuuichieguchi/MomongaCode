@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,7 +27,7 @@ const servedOnce = async (target: Record<string, unknown>, recorded: boolean): P
   const home = makeHome();
   writeSettings(home, { models: modelsOf({ apple: { adapter: 'managed', server: 'fm', model: 'system', binary: fm.binaryPath, toolCalling: 'native', ...target } }) });
   if (recorded) await saveFakeFmRecord(home, fm.binaryPath, makeReport(1, 1), typeof target['model'] === 'string' ? target['model'] : undefined);
-  const handle = await launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION } as GatewayProcessOptions);
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION } as GatewayProcessOptions);
   const answered = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: 'apple/system', input: userInput('hello') }));
   expect(answered.status).toBe(200);
   await handle.close();

@@ -41,7 +41,7 @@ describe('a plan connection must use the adapter of its plan profile, checked wh
 
   it('refuses a mismatch on the command line with the same sentence', async () => {
     const tree = makeTree();
-    const caught = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: { models: { connections: [{ adapter: 'acp-agent', plan: { profile: 'chatgpt' }, models: [{ id: 'm' }] }] } }, trust: trusting(tree) }).then(
+    const caught = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: { models: { connections: [{ adapter: 'acp-agent', plan: { profile: 'chatgpt' }, models: [{ id: 'm' }] }] } }, trust: trusting(tree) }).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -53,7 +53,7 @@ describe('a plan connection must use the adapter of its plan profile, checked wh
     const tree = makeTree();
     writeJson(userSettingsPath(tree), {});
     const projectFile = writeJson(projectSettingsPath(tree), { models: { connections: [MISMATCHES[0]?.connection] } });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.warnings).toContain(`${projectFile}: models.connections is only honored in user settings; discarded`);
   });
 });

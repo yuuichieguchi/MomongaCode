@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -45,7 +46,7 @@ describe('the forms of momonga models map every outside text to their own errors
 
   it('prints the state word of a plan model from the health the gateway reports', async (context) => {
     const home = homeWith(context, S3);
-    const listed = listingOf(home.home);
+    const listed = listingOf(home.home, PLAN_PROFILES);
     const harness = shellOf(home, { listing: () => ({ ...listed, data: listed.data.map((entry) => (entry.billing === 'plan' ? { ...entry, state: 'degraded' as const } : entry)) }) });
 
     await listModels(harness.shell, { json: false });

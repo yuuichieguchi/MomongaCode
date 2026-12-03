@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import * as runtime from '@momonga/runtime';
 import type { Session } from '@momonga/store';
@@ -9,7 +10,7 @@ type Asked = { dir: string; signal: AbortSignal };
 const compositionAsking = async (asked: Asked[]): Promise<{ settings: runtime.SettingsPort; session: Session }> => {
   const f = await makeRuntimeFixture();
   const trust = f.store.trust;
-  const composition = runtime.createSettingsComposition({
+  const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES,
     lock: testKernelLock(),
     
     home: f.temp.home,

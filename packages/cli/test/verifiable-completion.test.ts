@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { RequestError } from '@agentclientprotocol/sdk';
 import type { EntryIo } from '@momonga/foundation';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,7 +27,7 @@ vi.mock('../src/run/headless.ts', async (importOriginal) => {
   };
 });
 
-const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC');
+const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(run, 0, 'UTC', PLAN_PROFILES);
 
 const harness = () => {
   const out: string[] = [];

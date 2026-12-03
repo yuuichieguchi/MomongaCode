@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultOutputSettings, mergeOutputSettings, writeOutputStyleSetting } from '@momonga/config';
+import { PLAN_PROFILES, defaultOutputSettings, mergeOutputSettings, writeOutputStyleSetting } from '@momonga/config';
 import { createTempDir, testKernelLock } from '@momonga/testkit';
 import { assertSettings } from '../src/settings.ts';
 
@@ -19,8 +19,8 @@ describe('output.style setting', () => {
   });
 
   it('validates output.style in settings schema', () => {
-    expect(assertSettings({ output: { style: 'explanatory' } }, 'test').output).toEqual({ style: 'explanatory' });
-    expect(() => assertSettings({ output: { style: 'verbose' } }, 'test')).toThrow(/invalid settings/);
+    expect(assertSettings({ output: { style: 'explanatory' } }, 'test', PLAN_PROFILES).output).toEqual({ style: 'explanatory' });
+    expect(() => assertSettings({ output: { style: 'verbose' } }, 'test', PLAN_PROFILES)).toThrow(/invalid settings/);
   });
 
   it('writes and removes output.style in user settings.json', async () => {

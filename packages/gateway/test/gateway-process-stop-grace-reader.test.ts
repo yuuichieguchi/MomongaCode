@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createJsonLogger, FIRST_GENERATION } from '@momonga/foundation';
@@ -41,7 +42,7 @@ describe('the gateway process wires the settings file into its managed server st
     writeSettings(home, settingsWith(700));
     await placeFakeFm(home, fm.binaryPath);
     const clock = createFakeClock(START_MS);
-    const handle = await launchGateway({
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
       generation: FIRST_GENERATION,
       home,
       env: baseEnv(home),

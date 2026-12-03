@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../src/plan/sign-in.ts';
 import type { SignInPorts } from '../src/plan/sign-in.ts';
@@ -17,7 +18,7 @@ const portsWith = (overrides: { authorize: SignInPorts['authorize']; cancel: () 
     signInBegin: vi.fn(async () => beginAnswer),
     signInCancel: vi.fn(overrides.cancel),
   } as unknown as PlanGatewayClient;
-  return {
+  return { planProfiles: PLAN_PROFILES,
     plan,
     startListener: async () => ({
       port: 49152,

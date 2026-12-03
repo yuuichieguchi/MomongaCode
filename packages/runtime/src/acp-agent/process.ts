@@ -1,6 +1,6 @@
 import type { ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
-import { ABANDON_KILL_GRACE_MS, GENERATION_MARKER_LABELS, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, stopMarkedGroup, systemTiming } from '@momonga/foundation';
+import { ABANDON_KILL_GRACE_MS, GENERATION_MARKER_LABELS, hostProcessGroupPort, launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup, systemTiming } from '@momonga/foundation';
 import type { ChildProtection, FileSystem, GroupLaunchHost, LeaderExit, MarkedGroupTerminate, ProcessInspector, Timing } from '@momonga/foundation';
 
 export type AgentProgramLaunch = { protection: ChildProtection; commandOf(argv: readonly string[]): { file: string; args: string[] } };
@@ -23,6 +23,7 @@ export type AgentProgram = {
   readonly pgid: number;
   readonly marker: string;
   readonly exited: Promise<LeaderExit>;
+  stderrFailure(): Error | undefined;
   stop(): Promise<void>;
 };
 
@@ -47,6 +48,13 @@ export const startAgentProgram = async (host: AgentProgramHost, command: AgentPr
   });
   const { launched, pgid, marker, exited } = launch;
   const child = launched.child as ChildProcessByStdio<Writable, Readable, Readable>;
+  let stderrFailure: Error | undefined;
+  child.stderr.once('error', (error) => {
+    stderrFailure = error;
+  });
+  const stderrClosed = new Promise<void>((resolve) => {
+    child.stderr.once('close', resolve);
+  });
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
@@ -59,6 +67,7 @@ export const startAgentProgram = async (host: AgentProgramHost, command: AgentPr
         timing,
         names: AGENT_GROUP_NAMES,
         sweep: { marker, label: GENERATION_MARKER_LABELS.agents, inspector: host.markers.inspector, onWarning: host.markers.onWarning },
+        settle: () => settledWithin(stderrClosed, ABANDON_KILL_GRACE_MS, timing),
         ...(host.terminate === undefined ? {} : { terminate: host.terminate }),
       });
     })();
@@ -74,5 +83,5 @@ export const startAgentProgram = async (host: AgentProgramHost, command: AgentPr
     if (stopped !== undefined) throw new AggregateError([error, stopped], `the group of the acp agent ${command.file} could not be recorded in its marker, and stopping it failed`);
     throw error;
   }
-  return { child, pgid, marker, exited, stop };
+  return { child, pgid, marker, exited, stderrFailure: () => stderrFailure, stop };
 };

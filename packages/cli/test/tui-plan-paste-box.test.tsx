@@ -149,7 +149,7 @@ describe('the paste box of the sign-in waiting screen (P6.6, D11, O-R5-4 S2)', (
     release();
     await held;
     await Promise.resolve();
-    await pollUntil(async () => (await backend.plan.accounts()).accounts.every((listed) => listed.state !== 'active'), { description: 'the sign-in not kept', boundMs: 10_000 });
+    await pollUntil(async () => (await backend.plan.accounts({ kind: 'none' })).accounts.every((listed) => listed.state !== 'active'), { description: 'the sign-in not kept', boundMs: 10_000 });
     expect(app.frames.some((shown) => shown.includes('Signed in as chatgpt'))).toBe(false);
     app.unmount();
   });
@@ -164,7 +164,7 @@ describe('the paste box of the sign-in waiting screen (P6.6, D11, O-R5-4 S2)', (
     expect(frame).not.toContain(PASTE_LABEL);
     app.stdin.write(KEYS.escape);
     await untilFrame(app, (shown) => !shown.includes('Finishing the sign-in…'));
-    expect((await backend.plan.accounts()).accounts.filter((listed) => listed.state === 'active')).toEqual([]);
+    expect((await backend.plan.accounts({ kind: 'none' })).accounts.filter((listed) => listed.state === 'active')).toEqual([]);
     app.unmount();
   });
 

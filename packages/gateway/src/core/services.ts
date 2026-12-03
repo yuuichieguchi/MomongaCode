@@ -7,7 +7,7 @@ import type { ReasoningOriginCodec } from './reasoning-origin.ts';
 import type { Redactor } from './redaction.ts';
 import type { Router } from './router.ts';
 import type { GatewayStore } from './store.ts';
-import type { PlanTargetRef } from '../plan/api.ts';
+import type { PlanTargetRef } from '@momonga/protocol';
 import type { GatewayLimits, GatewayTimers } from '../types.ts';
 
 export type GatewayEpoch = {

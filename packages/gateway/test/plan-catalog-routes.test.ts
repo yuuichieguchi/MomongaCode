@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { assertPlanProfile } from '@momonga/config';
 import { createFileCredentialStore, credentialFileFor, momongaLayout } from '@momonga/foundation';
 import { PLAN_ROUTES } from '@momonga/protocol';
-import { PLAN_HIDDEN_MODELS, REAL_PROCESS_TEST_TIMEOUT_MS, createFakeClock, planModelLongTexts, testKernelLock } from '@momonga/testkit';
+import { PLAN_HIDDEN_MODELS, REAL_PROCESS_TEST_TIMEOUT_MS, TEST_AGENT_PROFILE_ID, testAgentProfileData, createFakeClock, planModelLongTexts, testKernelLock } from '@momonga/testkit';
 import { getJson, listedEntryOf } from './gateway-helpers.ts';
 import { clientFor } from './gateway-process-helpers.ts';
 import { ACCOUNT, accountRoute, recordingLogger, signIn, startPlanGateway } from './plan-signin-support.ts';
@@ -211,6 +212,21 @@ describe('accounts/{account}/targets adds a model of the plan through the one se
     const again = await add(gateway, 'reported-model');
     expect(again.body).toEqual({ model: 'chatgpt/reported-model' });
     expect(fs.readFileSync(path.join(gateway.home, '.momonga', 'settings.json'), 'utf8')).toBe(before);
+    await gateway.close();
+  });
+
+  it('adds the model when the settings also hold a target of an agent-kind profile of the set the gateway was given, and keeps that target', async () => {
+    const agentProfile = assertPlanProfile(testAgentProfileData(), 'test profile');
+    if (agentProfile.adapter !== 'acp-agent') throw new Error('the test profile is not of the agent kind');
+    const gateway = await startPlanGateway({ models: LISTED, agentProfile });
+    await signIn(gateway);
+    await gateway.get(modelsRoute());
+    const created = await add(gateway, 'reported-model');
+    expect({ status: created.status, body: created.body }).toEqual({ status: 200, body: { model: 'chatgpt/reported-model' } });
+    expect(settingsOf(gateway).models.connections).toEqual(expect.arrayContaining([
+      { adapter: 'acp-agent', plan: { profile: TEST_AGENT_PROFILE_ID }, models: [{ id: 'agent-model' }] },
+      { adapter: 'open-responses', plan: { profile: 'chatgpt' }, models: [{ id: 'reported-model' }] },
+    ]));
     await gateway.close();
   });
 

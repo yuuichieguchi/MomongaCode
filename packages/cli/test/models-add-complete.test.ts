@@ -1,8 +1,10 @@
+import { PLAN_PROFILES, assertPlanProfile } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import type { TestContext } from 'vitest';
 import { maxOutputTokensFor } from '@momonga/protocol';
 import type { MomongaModelList } from '@momonga/protocol';
-import { startFakeGemini } from '@momonga/testkit';
+import { TEST_AGENT_PROFILE_ID, startFakeGemini, testAgentProfileData } from '@momonga/testkit';
 import type { FakeGeminiModel } from '@momonga/testkit';
 import { listModels, modelDescriber, runModelsForm, serviceModelsReader } from '../src/commands/models.ts';
 import type { FormInput } from '../src/commands/models.ts';
@@ -43,6 +45,17 @@ describe('momonga models add writes a complete entry from what the server report
     expect(await runModelsForm(harness.shell, 'add', input([], { model: 'long:7b', yes: true }))).toBe(0);
 
     expect(connectionModels(home.settingsFile)).toEqual([{ id: 'long:7b' }]);
+  });
+
+  it('adds the picked Ollama model beside a target of an agent-kind profile of the set the shell was given, and keeps that target', async (context) => {
+    const planProfiles: PlanProfiles = { ...PLAN_PROFILES, [TEST_AGENT_PROFILE_ID]: assertPlanProfile(testAgentProfileData(), 'test profile') };
+    const agentConnection = { adapter: 'acp-agent', plan: { profile: TEST_AGENT_PROFILE_ID }, models: [{ id: 'agent-model' }] };
+    const home = homeWith(context, { models: { connections: [agentConnection] } });
+    const harness = shellOf(home, { found: FOUND, describe: modelDescriber(showFetch), planProfiles });
+
+    expect(await runModelsForm(harness.shell, 'add', input([], { model: 'long:7b', yes: true }))).toBe(0);
+
+    expect(connectionModels(home.settingsFile)).toEqual([{ id: 'agent-model' }, { id: 'long:7b' }]);
   });
 
   it('writes the window given with --window for the picked Ollama model', async (context) => {
@@ -125,7 +138,7 @@ describe('momonga models add writes a complete entry from what the server report
   it('shows the window a model is configured with while the gateway measures it', async (context) => {
     const home = homeWith(context, { models: { connections: [{ adapter: 'ollama', baseUrl: OLLAMA_ADDRESS, models: [{ id: 'qwen3.8:27b', capabilities: { contextWindow: 32768, maxOutputTokens: 8192 } }] }] } });
     const measuring = { toolCalling: { state: 'probing', message: 'measuring', retryAfterSeconds: 120, measuring: { fields: ['toolCalling'], step: null, elapsedSeconds: 0, declaration: 'declare toolCalling for the model in its settings' } }, source: 'unprobed' } as const;
-    const listed = listingOf(home.home);
+    const listed = listingOf(home.home, PLAN_PROFILES);
     const listing: MomongaModelList = { ...listed, data: listed.data.map((entry) => ({ ...entry, capabilities: measuring })) };
     const harness = shellOf(home, { listing: () => listing });
 

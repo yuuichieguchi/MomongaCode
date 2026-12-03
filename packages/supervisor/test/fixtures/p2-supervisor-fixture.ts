@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { FIRST_GENERATION } from '@momonga/foundation';
 import { prepareGenerationForTest } from '@momonga/testkit/first-generation';
@@ -33,7 +34,7 @@ const closeOnSigterm = (close: () => Promise<void>): void => {
   });
 };
 
-await registerOwned(closeOnSigterm, () => startSupervisor({
+await registerOwned(closeOnSigterm, () => startSupervisor({ planProfiles: PLAN_PROFILES,
   inspector: testProcessInspector(),
   lockMechanism: testKernelLock(),
   home,

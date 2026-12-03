@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ const WRITERS: Writer[] = [
   {
     name: 'the settings editor of /config',
     fileOf: userSettingsPath,
-    write: (tree) => editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['autoUpdates'], value: false }, { env: process.env, trusted: true, lock: testKernelLock(), signal }),
+    write: (tree) => editSettings({ home: tree.home, projectDir: tree.project }, 'user', { kind: 'set', path: ['autoUpdates'], value: false }, { planProfiles: PLAN_PROFILES, env: process.env, trusted: true, lock: testKernelLock(), signal }),
     expected: { kept: true, autoUpdates: false },
   },
   {
@@ -28,7 +29,7 @@ const WRITERS: Writer[] = [
   {
     name: 'the models writer of /models and of sign-in',
     fileOf: userSettingsPath,
-    write: (tree, file) => editModelsSettings(tree.home, file, [{ kind: 'setTimeouts', headersTimeoutMs: 60_000 }], { lock: testKernelLock(), signal }),
+    write: (tree, file) => editModelsSettings(tree.home, file, [{ kind: 'setTimeouts', headersTimeoutMs: 60_000 }], { planProfiles: PLAN_PROFILES, lock: testKernelLock(), signal }),
     expected: { kept: true, models: { headersTimeoutMs: 60_000 } },
   },
   {

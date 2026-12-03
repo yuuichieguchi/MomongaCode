@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Worker, WorkerOptions } from '@momonga/runtime';
 import { RUNTIME_VERSION, captureStream, hookLogger, isLockFree, startRuntimeProcess, startStack } from './run-helpers.ts';
@@ -54,7 +55,7 @@ describe('fatal at the ready line (system timers, in-process gateway)', () => {
         else queueMicrotask(fire);
         return written;
       };
-      const outcome = await outcomeOf(registerOwned(onCleanup, () => startRuntimeProcess({ generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout })));
+      const outcome = await outcomeOf(registerOwned(onCleanup, () => startRuntimeProcess({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: stack.temp.home, version: RUNTIME_VERSION, logger: hookLogger(() => undefined), stdout })));
       if ('error' in outcome) {
         expect(outcome.error).toBe(fatal);
         expect(await isLockFree(firstGeneration(stack.temp.paths).locks.runtime)).toBe(true);

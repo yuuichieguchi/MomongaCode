@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError, createUserSettingsCache, loadMcpServers, loadSettings, loadUserSettings, noKeptRecords } from '@momonga/config';
@@ -25,7 +26,7 @@ const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> => {
   throw new Error('expected a rejection');
 };
 
-const load = (tree: Tree) => loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+const load = (tree: Tree) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
 
 describe('config transient errno propagation', () => {
   for (const code of ['EMFILE', 'EIO']) {
@@ -53,7 +54,7 @@ describe('config transient errno propagation', () => {
       const file = writeJson(mcpJsonPath(tree), { mcpServers: { demo: { command: '/bin/echo' } } });
       const injected = errnoError(code);
       failAsyncRead(file, injected);
-      const error = await rejectionOf(loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { PATH: '/usr/bin:/bin' }, referenceEnv: { PATH: '/usr/bin:/bin' } }));
+      const error = await rejectionOf(loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { PATH: '/usr/bin:/bin' }, referenceEnv: { PATH: '/usr/bin:/bin' } }));
       expect(error).toBe(injected);
     });
 
@@ -62,8 +63,8 @@ describe('config transient errno propagation', () => {
       const file = writeJson(userSettingsPath(tree), { permissions: { allow: ['Read'] } });
       const injected = errnoError(code);
       failAsyncRead(file, injected);
-      expect(await rejectionOf(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal }))).toBe(injected);
-      const cache = createUserSettingsCache({ env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: noKeptRecords });
+      expect(await rejectionOf(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal }))).toBe(injected);
+      const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: noKeptRecords });
       expect(await rejectionOf(cache.load(new AbortController().signal))).toBe(injected);
     });
   }
@@ -82,8 +83,8 @@ describe('config transient errno propagation', () => {
     const tree = makeTree();
     const file = writeJson(userSettingsPath(tree), {});
     failAsyncRead(file, errnoError('EACCES'));
-    expect(await rejectionOf(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal }))).toBeInstanceOf(ConfigError);
-    const snapshot = await createUserSettingsCache({ env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: noKeptRecords }).load(new AbortController().signal);
+    expect(await rejectionOf(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal }))).toBeInstanceOf(ConfigError);
+    const snapshot = await createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: () => undefined, keptRecords: noKeptRecords }).load(new AbortController().signal);
     expect('error' in snapshot && snapshot.error).toBeInstanceOf(ConfigError);
   });
 });

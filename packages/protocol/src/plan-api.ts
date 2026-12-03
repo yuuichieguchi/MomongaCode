@@ -1,5 +1,5 @@
 import type { ErrorType } from './open-responses.ts';
-import type { NamedPlanAccountRef } from './plan-account.ts';
+import type { NamedPlanAccountRef, PlanAccountRef } from './plan-account.ts';
 
 export type { PlanAccountRef } from './plan-account.ts';
 
@@ -113,6 +113,8 @@ export const PLAN_ROUTES = {
   hostReset: '/host/reset',
 } as const;
 
+export type PlanAgentModel = { id: string; name: string };
+
 export type PlanAccountView = {
   profile: string;
   label: string;
@@ -122,11 +124,65 @@ export type PlanAccountView = {
   pinnedBy: readonly string[];
   paused?: { until?: string };
   cause?: string;
+  models?: readonly PlanAgentModel[];
+  reported?: readonly unknown[];
 };
 
 export type PlanExternalCliView = { command: string; loginCommand: string; installHint: string };
 
-export type PlanProfileView = { id: string; usageUrl: string; messages: PlanProfileMessages; loginLabel: string; usesHostIdentity?: boolean; externalCli?: PlanExternalCliView };
+export const PLAN_PROFILE_VIEW_KINDS = ['oauth', 'externalCli', 'acpAgent'] as const;
+export type PlanProfileViewKind = (typeof PLAN_PROFILE_VIEW_KINDS)[number];
+
+export const PLAN_PROFILE_SHARED_MESSAGE_KEYS = ['pickerLabel', 'description', 'planInUseLabel', 'signInRequiredMessage', 'inviteTitle'] as const;
+type SharedMessageKey = (typeof PLAN_PROFILE_SHARED_MESSAGE_KEYS)[number];
+
+export type AgentProfileViewMessages = Pick<PlanProfileMessages, SharedMessageKey>;
+
+type ProfileViewCommon = { id: string; connected: boolean; loginLabel: string };
+
+export type OAuthProfileView = ProfileViewCommon & { kind: 'oauth'; usageUrl: string; messages: PlanProfileMessages; usesHostIdentity: boolean };
+
+export type ExternalCliProfileView = ProfileViewCommon & { kind: 'externalCli'; usageUrl: string; messages: PlanProfileMessages; usesHostIdentity: boolean; externalCli: PlanExternalCliView };
+
+export type AgentProfileView = ProfileViewCommon & { kind: 'acpAgent'; messages: AgentProfileViewMessages };
+
+export type RequestProfileView = OAuthProfileView | ExternalCliProfileView;
+
+export type PlanProfileView = RequestProfileView | AgentProfileView;
+
+export const AGENT_ACCOUNTS_PATH = '/v1/plan/agent-accounts';
+
+export const AGENT_CHECK_PARAM = 'check';
+
+export const AGENT_CHECK_ALL = '*';
+
+export type AgentChecking = { readonly kind: 'all' } | { readonly kind: 'none' } | { readonly kind: 'profile'; readonly profile: string };
+
+export const agentAccountsTargetOf = (checking: AgentChecking): string => {
+  if (checking.kind === 'none') return AGENT_ACCOUNTS_PATH;
+  const value = checking.kind === 'all' ? AGENT_CHECK_ALL : checking.profile;
+  return `${AGENT_ACCOUNTS_PATH}?${new URLSearchParams({ [AGENT_CHECK_PARAM]: value }).toString()}`;
+};
+
+export const agentCheckingOf = (values: readonly string[]): AgentChecking | undefined => {
+  const [value, ...rest] = values;
+  if (rest.length > 0) return undefined;
+  if (value === undefined) return { kind: 'none' };
+  if (value === AGENT_CHECK_ALL) return { kind: 'all' };
+  return value === '' ? undefined : { kind: 'profile', profile: value };
+};
+
+export type AgentAccountView = PlanAccountView & ({ state: 'active'; models: readonly PlanAgentModel[]; reported: readonly unknown[] } | { state: 'needs_sign_in'; cause: string });
+
+export type PlanAgentAccountsResponse = { profiles: readonly AgentProfileView[]; accounts: readonly AgentAccountView[] };
+
+export type PlanTargetRef = PlanAccountRef & { name: string };
+
+export const planTargetRefsOf = (targets: Iterable<readonly [string, PlanAccountRef | undefined]>): PlanTargetRef[] =>
+  [...targets].flatMap(([name, plan]) => (plan === undefined ? [] : [{ name, profile: plan.profile, ...(plan.account === undefined ? {} : { account: plan.account }) }]));
+
+export const profileRowPinnedBy = (targets: readonly PlanTargetRef[], profile: string): string[] =>
+  targets.filter((target) => target.profile === profile && (target.account === undefined || target.account === profile)).map((target) => target.name);
 
 export type PlanListProblem = { file: string; cause: string };
 

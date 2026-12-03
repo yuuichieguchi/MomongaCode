@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { createOpenResponsesAdapter, unauthenticatedSource } from '@momonga/gateway';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { UNDICI_DEFAULT_LIVENESS, createFakeClock, createFakeTimers, openResponsesTextReply, startFakeOpenResponses } from '@momonga/testkit';
 import { createCliSubprocessAdapter } from '../src/adapters/cli-subprocess/adapter.ts';
 import type { CliChildProcess } from '../src/adapters/cli-subprocess/adapter.ts';
@@ -10,7 +10,7 @@ import { START_MS, postJson, readSse, registerCleanup, startGateway, userInput }
 import type { ConfigOverrides } from './gateway-helpers.ts';
 import { REMOTE_CAPABILITIES } from './upstream-gateway-support.ts';
 
-const CLAUDE_PROFILE = planProfileOf('claude-code');
+const CLAUDE_PROFILE = planProfileOf(PLAN_PROFILES, 'claude-code');
 const CLAUDE_CLI = CLAUDE_PROFILE.externalCli!;
 const CLAUDE_MODEL = 'claude-code/sonnet';
 const SECOND_MODEL = 'secondary/upstream-model';

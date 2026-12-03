@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BASH_DRAIN_IDLE_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, loadSettings, loadUserSettings } from '@momonga/config';
 import { makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -40,7 +41,7 @@ describe('the defaults of the two core areas are on (design core-on 1, test 1)',
 describe('loadSettings with the core areas on by default (design core-on 1, test 2)', () => {
   it('resolves the on values when no settings file exists', async () => {
     const tree = makeTree();
-    const { settings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const { settings } = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(settings.context).toEqual(ON_CONTEXT);
     expect(settings.tools).toEqual(ON_TOOLS);
     expect(settings.memory).toEqual(ON_MEMORY);
@@ -49,7 +50,7 @@ describe('loadSettings with the core areas on by default (design core-on 1, test
   it('turns off exactly the keys a user layer turns off', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { context: { outputFormatters: [], cachePrefix: false }, memory: { reflection: { enabled: false } } });
-    const { settings } = await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal });
     expect(settings.context).toEqual({ ...ON_CONTEXT, outputFormatters: [], cachePrefix: false });
     expect(settings.tools).toEqual(ON_TOOLS);
     expect(settings.memory).toEqual({ ...ON_MEMORY, reflection: { enabled: false } });
@@ -59,7 +60,7 @@ describe('loadSettings with the core areas on by default (design core-on 1, test
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { context: { cachePrefix: false } });
     writeJson(projectSettingsPath(tree), { context: { outputFormatters: ['log'] }, tools: { deferral: false }, memory: { repositoryFacts: false } });
-    const { settings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const { settings } = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(settings.context).toEqual({ ...ON_CONTEXT, cachePrefix: false, outputFormatters: ['log'] });
     expect(settings.tools).toEqual({ ...ON_TOOLS, deferral: false });
     expect(settings.memory).toEqual({ ...ON_MEMORY, repositoryFacts: false });

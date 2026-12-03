@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createUserSettingsCache, declaredEnvNamesOf, hookGroupApprovalDigestOf, loadMcpServers, loadSettings, loadUserSettings, noKeptRecords, readUserAutoUpdates } from '@momonga/config';
@@ -16,10 +17,10 @@ const shownForms = (tree: Tree, relative: string): string[] => [`~/.momonga/${re
 
 const group = (command: string): HookMatcherGroup => ({ hooks: [{ type: 'command', command, timeout: 5 }] });
 
-const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
+const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
 
 const serversOf = (tree: Tree, referenceEnv: Record<string, string> = {}, clientValues?: Record<string, string>) =>
-  loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: referenceEnv, referenceEnv, ...(clientValues === undefined ? {} : { clientValues }) });
+  loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: referenceEnv, referenceEnv, ...(clientValues === undefined ? {} : { clientValues }) });
 
 const commandsOf = (groups: readonly HookMatcherGroup[] | undefined): string[] => (groups ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
 
@@ -33,7 +34,7 @@ const expectIgnored = (warnings: readonly string[], tree: Tree, relative: string
 
 const cacheFor = (tree: Tree) => {
   const warnings: string[] = [];
-  const cache = createUserSettingsCache({ env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
+  const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
   return { cache, warnings };
 };
 
@@ -431,7 +432,7 @@ describe('the user snapshot reads the integration files (2.1, 2.4)', () => {
     const file = writeJson(mcpFile(tree, 'host.json'), { mcpServers: { host: { type: 'http', url: 'https://host.example/mcp' } } });
     const { cache } = cacheFor(tree);
     await cache.load(signal);
-    const result = await loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user: cache.read().user });
+    const result = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user: cache.read().user });
     expect(result.enabled).toEqual([{ name: 'host', scope: 'user', source: file, config: { type: 'http', url: 'https://host.example/mcp' } }]);
   });
 
@@ -452,7 +453,7 @@ describe('the user snapshot reads the integration files (2.1, 2.4)', () => {
   it('loadUserSettings includes the hooks files', async () => {
     const tree = makeTree();
     writeJson(hooksFile(tree, 'host.json'), { hooks: { Stop: [group('host')] } });
-    const result = await loadUserSettings({ home: tree.home, env: process.env, signal });
+    const result = await loadUserSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal });
     expect(commandsOf(result.settings.hooks.Stop)).toEqual(['host']);
   });
 
@@ -461,12 +462,12 @@ describe('the user snapshot reads the integration files (2.1, 2.4)', () => {
     writeJson(userSettingsPath(tree), { autoUpdates: false });
     writeText(hooksFile(tree, 'bad.json'), '{');
     writeText(mcpFile(tree, 'bad.json'), '{');
-    const result = await loadUserSettings({ home: tree.home, env: process.env, signal, sections: { autoUpdates: true } });
+    const result = await loadUserSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal, sections: { autoUpdates: true } });
     expect(result.settings.autoUpdates).toBe(false);
     expect(ignoredWarnings(result.warnings)).toEqual([]);
     expect(result.settings.hooks).toEqual({});
-    expect(await readUserAutoUpdates({ home: tree.home, env: process.env, signal })).toBe(false);
-    const whole = await loadUserSettings({ home: tree.home, env: process.env, signal });
+    expect(await readUserAutoUpdates({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal })).toBe(false);
+    const whole = await loadUserSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal });
     expect(ignoredWarnings(whole.warnings)).toHaveLength(1);
     expectIgnored(whole.warnings, tree, 'hooks/bad.json');
   });
@@ -481,14 +482,14 @@ describe('the user snapshot reads the integration files (2.1, 2.4)', () => {
     await cache.load(signal);
     await cache.load(signal);
     expect(warnings).toEqual([]);
-    expect((await loadUserSettings({ home: tree.home, env: process.env, signal })).warnings).toEqual([]);
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: process.env, signal })).warnings).toEqual([]);
     expect((await settingsOf(tree)).warnings).toEqual([]);
     const user = cache.read().user;
     expect(user.mcpWarnings).toHaveLength(2);
     expectIgnored(user.mcpWarnings, tree, 'mcp/bad.json');
     expect(user.mcpWarnings.filter((warning: string) => warning.startsWith('MCP server "host" in '))).toHaveLength(1);
     expect(user.warnings).toEqual([]);
-    const result = await loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user });
+    const result = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, user });
     expect(result.warnings).toEqual(user.mcpWarnings);
   });
 

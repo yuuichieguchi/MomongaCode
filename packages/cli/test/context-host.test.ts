@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import type { UserModels } from '@momonga/config';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ const upstream = (connection: Entry = {}, entry: Entry = {}): Entry => ({
   ],
 });
 
-const userModels = (connection: Entry = upstream()): UserModels => userModelsOf({ connections: [connection] });
+const userModels = (connection: Entry = upstream()): UserModels => userModelsOf({ connections: [connection] }, PLAN_PROFILES);
 
 const withSecret = (): UserModels => userModels(upstream({ apiKeyEnv: undefined, apiKeySecret: 'work-key' }));
 
@@ -158,7 +159,7 @@ const harness = (behaviour: Behaviour = {}) => {
     };
     return runtime as unknown as ContextRuntime;
   };
-  const effects: ContextHostEffects = {
+  const effects: ContextHostEffects = { planProfiles: PLAN_PROFILES,
     lock,
     platform: 'darwin',
     env: { PATH: '/usr/bin', HOME: '/home/person', XDG_CACHE_HOME: '/home/person/cache', UPSTREAM_KEY: 'k' },

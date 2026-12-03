@@ -66,8 +66,8 @@ describe('HB8: the database wait, the lease and the previous close', () => {
       const drain = arith.int('d');
       arith.given(drain.ge(0));
       const close = drain.add(RUNTIME_ABORT_BUDGET_MS).add(RUNTIME_TEARDOWN_BUDGET_MS);
-      expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(39_250);
-      expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 7, mcpCloseGraceMs: 0 })).toBe(39_257);
+      expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(61_375);
+      expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 7, mcpCloseGraceMs: 0 })).toBe(61_382);
       expect(await satisfiable(arith)).toBe(true);
       expect(await prove(arith, close.ge(15_000))).toEqual({ status: 'proved' });
     },

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -29,7 +30,7 @@ describe('an fm target renders no sampling field', () => {
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ 'local-fm': { adapter: 'managed', server: 'fm', model: 'system', toolCalling: 'native' } }) });
     await placeFakeFm(home, fm.binaryPath);
-    const handle = await launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home, { PATH: MINIMAL_PATH }), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home, { PATH: MINIMAL_PATH }), version: PROCESS_VERSION });
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: 'local-fm/system', input: userInput('hello fm'), temperature: 0.2 }));
     expect(response.status).toBe(400);
     expect(response.body.error.type).toBe('invalid_request');

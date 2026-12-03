@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { TARGET_PROBING_MESSAGE, messageOf } from '@momonga/protocol';
 import type { MomongaModelList } from '@momonga/protocol';
@@ -27,7 +28,7 @@ describe('momonga models', () => {
 
   it('prints the window a measured model is configured with', async (context) => {
     const at = homeWith(context, S2);
-    const listed = listingOf(at.home);
+    const listed = listingOf(at.home, PLAN_PROFILES);
     const measuring = { toolCalling: { state: 'probing', message: TARGET_PROBING_MESSAGE, retryAfterSeconds: 120, measuring: { fields: ['toolCalling'], step: null, elapsedSeconds: 0, declaration: 'declare toolCalling for the model in its settings' } }, source: 'unprobed' } as const;
     const harness = shellOf(at, { listing: () => ({ ...listed, data: listed.data.map((entry) => (entry.provider === 'lmstudio' ? { ...entry, capabilities: measuring } : entry)) }) });
 

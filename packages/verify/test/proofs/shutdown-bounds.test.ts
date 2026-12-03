@@ -48,7 +48,8 @@ const MANAGED_REAP_FIXED_MS = MANAGED_REAP_GRACE_WINDOWS * POLL_INTERVAL_MS + KI
 const MCP_CLOSE_FIXED_MS = (GROUP_TERMINATION_POLLS + MANAGED_REAP_GRACE_WINDOWS) * POLL_INTERVAL_MS + 2 * KILL_CONFIRM_MS;
 const AGENTS_SWEEP_ABANDON_GRACE_MS = 2000;
 const AGENTS_SWEEP_MS = MANAGED_REAP_GRACE_WINDOWS * (AGENTS_SWEEP_ABANDON_GRACE_MS + POLL_INTERVAL_MS) + KILL_CONFIRM_MS;
-const RUNTIME_CLOSE_FIXED_MS = RUNTIME_ABORT_BUDGET_MS + RUNTIME_TEARDOWN_BUDGET_MS + MCP_CLOSE_FIXED_MS + AGENTS_SWEEP_MS;
+const AGENT_CHECK_STOP_MS = AGENTS_SWEEP_ABANDON_GRACE_MS + AGENTS_SWEEP_ABANDON_GRACE_MS + KILL_CONFIRM_MS + GROUP_TERMINATION_POLLS * POLL_INTERVAL_MS + AGENTS_SWEEP_ABANDON_GRACE_MS + AGENTS_SWEEP_MS;
+const RUNTIME_CLOSE_FIXED_MS = RUNTIME_ABORT_BUDGET_MS + RUNTIME_TEARDOWN_BUDGET_MS + MCP_CLOSE_FIXED_MS + AGENTS_SWEEP_MS + AGENT_CHECK_STOP_MS;
 const SUPERVISOR_FIXED_CLOSE_MS =
   SHUTDOWN_DRAIN_BOUND_MS +
   RUNTIME_CLOSE_FIXED_MS +
@@ -123,14 +124,14 @@ describe('shutdown and start-up bounds (design-probe-timeout Z3 item 3; the clos
     expect(POLL_INTERVAL_MS).toBe(25);
     expect(KILL_CONFIRM_MS).toBe(5000);
     expect(RUNTIME_ABORT_BUDGET_MS).toBe(8050);
-    expect(SUPERVISOR_FIXED_CLOSE_MS).toBe(87_400);
+    expect(SUPERVISOR_FIXED_CLOSE_MS).toBe(109_525);
     for (const values of SAMPLED_VALUES) {
       const { closeGraceMs: c, managedServerStopGraceMs: m, drainTimeoutMs: d, mcpCloseGraceMs: g } = values;
       expect(managedServerStopBoundMs(m)).toBe(MANAGED_STOP_GRACE_WINDOWS * m + MANAGED_STOP_FIXED_MS);
       expect(managedServerReapBoundMs(values)).toBe(markerReapClockBoundMs(m));
       expect(managedServerReapBoundMs(values)).toBe(MANAGED_REAP_GRACE_WINDOWS * m + MANAGED_REAP_FIXED_MS);
       expect(mcpPoolCloseBoundMs(g)).toBe(MCP_CLOSE_GRACE_WINDOWS * g + MCP_CLOSE_FIXED_MS);
-      expect(runtimeTeardownBudgetMs(g)).toBe(RUNTIME_TEARDOWN_BUDGET_MS + MCP_CLOSE_GRACE_WINDOWS * g + MCP_CLOSE_FIXED_MS + AGENTS_SWEEP_MS);
+      expect(runtimeTeardownBudgetMs(g)).toBe(RUNTIME_TEARDOWN_BUDGET_MS + MCP_CLOSE_GRACE_WINDOWS * g + MCP_CLOSE_FIXED_MS + AGENTS_SWEEP_MS + AGENT_CHECK_STOP_MS);
       expect(runtimeMaxCloseMs(values)).toBe(d + MCP_CLOSE_GRACE_WINDOWS * g + RUNTIME_CLOSE_FIXED_MS);
       expect(runtimeStopBudgetMs(values)).toBe(runtimeMaxCloseMs(values) + SHUTDOWN_MARGIN_MS);
       expect(gatewayMaxCloseMs(values)).toBe(c + managedServerStopBoundMs(m));
@@ -140,7 +141,7 @@ describe('shutdown and start-up bounds (design-probe-timeout Z3 item 3; the clos
       expect(daemonStopBoundMs(values)).toBe(supervisorMaxCloseMs(values) + ENTRY_HARD_EXIT_MARGIN_MS);
       expect(shutdownStepBoundsMs(values).reduce((total, bound) => total + bound, 0)).toBe(supervisorMaxCloseMs(values));
     }
-    expect(daemonStopBoundMs(MAXIMUM_STOP_VALUES)).toBe(1_290_400);
+    expect(daemonStopBoundMs(MAXIMUM_STOP_VALUES)).toBe(1_312_525);
     expect(SHUTDOWN_SETTING_LIMITS.managedServerStopGraceMs.max).toBe(STARTUP_TIMEOUT_MS);
     expect(SHUTDOWN_MARGIN_MS + ENTRY_HARD_EXIT_MARGIN_MS).toBe(8000);
   });
@@ -238,9 +239,9 @@ describe('read-at-stop: the values a stop carries bound every wait of that stop 
     const defaults = constantValues(arith, DEFAULT_STOP_VALUES);
     const { ctx } = arith;
     expect(await prove(arith, ctx.And(
-      runtimeCloseOf(arith, defaults).eq(constant(arith, 75_250)),
-      supervisorCloseOf(arith, defaults).eq(constant(arith, 154_400)),
-      daemonStopOf(arith, defaults).eq(constant(arith, 157_400)),
+      runtimeCloseOf(arith, defaults).eq(constant(arith, 97_375)),
+      supervisorCloseOf(arith, defaults).eq(constant(arith, 176_525)),
+      daemonStopOf(arith, defaults).eq(constant(arith, 179_525)),
     ))).toEqual({ status: 'proved' });
   }, SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS);
 });

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { SANDBOX_LAUNCHERS, SANDBOX_MECHANISM_OF_OS, SETTINGS_SCHEMA, defaultSandboxSetting, loadSettings, loadUserSettings } from '@momonga/config';
 import { localSettingsPath, makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -11,7 +12,7 @@ describe('sandbox setting', () => {
   it('resolves mxc from user settings without a warning', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { sandbox: 'mxc' });
-    const result = await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    const result = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal });
     expect(result.settings.sandbox).toBe('mxc');
     expect(result.warnings).toEqual([]);
   });
@@ -34,14 +35,14 @@ describe('sandbox setting', () => {
 
   it('defaults to the platform sandbox for user settings', async () => {
     const tree = makeTree();
-    const result = await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    const result = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal });
     expect(result.settings.sandbox).toBe(defaultSandboxSetting());
   });
 
   it('resolves none from user settings', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { sandbox: 'none' });
-    const result = await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    const result = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal });
     expect(result.settings.sandbox).toBe('none');
     expect(result.warnings).toEqual([]);
   });
@@ -49,28 +50,28 @@ describe('sandbox setting', () => {
   it('rejects an unknown sandbox value in user settings naming the pointer', async () => {
     const tree = makeTree();
     const file = writeJson(userSettingsPath(tree), { sandbox: 'docker' });
-    const failure = loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal });
+    const failure = loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal });
     await expect(failure).rejects.toThrow(file);
     await expect(failure).rejects.toThrow('/sandbox');
   });
 
   it('defaults to the platform sandbox in loadSettings', async () => {
     const tree = makeTree();
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.sandbox).toBe(defaultSandboxSetting());
   });
 
   it('honours user settings in loadSettings', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { sandbox: 'none' });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.sandbox).toBe('none');
   });
 
   it('drops sandbox from project settings with a warning naming the file', async () => {
     const tree = makeTree();
     const file = writeJson(projectSettingsPath(tree), { sandbox: 'none' });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.sandbox).toBe(defaultSandboxSetting());
     expect(result.warnings.filter((w) => w.includes(file) && w.includes('sandbox'))).toHaveLength(1);
   });
@@ -78,7 +79,7 @@ describe('sandbox setting', () => {
   it('drops sandbox from local settings with a warning naming the file', async () => {
     const tree = makeTree();
     const file = writeJson(localSettingsPath(tree), { sandbox: 'none' });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.sandbox).toBe(defaultSandboxSetting());
     expect(result.warnings.filter((w) => w.includes(file) && w.includes('sandbox'))).toHaveLength(1);
   });
@@ -88,7 +89,7 @@ describe('sandbox setting', () => {
     writeJson(userSettingsPath(tree), { sandbox: 'none' });
     writeJson(projectSettingsPath(tree), { sandbox: 'seatbelt' });
     writeJson(localSettingsPath(tree), { sandbox: 'seatbelt' });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.sandbox).toBe('none');
     expect(result.warnings.filter((w) => w.includes('sandbox'))).toHaveLength(2);
   });

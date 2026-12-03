@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { createUserSettingsCache, loadSettings, loadUserSettings, noKeptRecords, pendingProjectItems, readProjectCheck, settingsWriterPorts, writeProjectMcpServer } from '@momonga/config';
 import type { LayoutEnvironment } from '@momonga/foundation';
@@ -39,7 +40,7 @@ describe('config takes the key store from the environment it is given, never fro
     layoutCalls.whole.length = 0;
     const tree = makeTree();
     withKeyStoreReached(tree);
-    await loadSettings({ env: FAKE_ENV, signal: NEVER_ABORTED, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    await loadSettings({ planProfiles: PLAN_PROFILES, env: FAKE_ENV, signal: NEVER_ABORTED, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expectKeyStoreFromArgument(FAKE_ENV);
   });
 
@@ -47,10 +48,10 @@ describe('config takes the key store from the environment it is given, never fro
     layoutCalls.whole.length = 0;
     const tree = makeTree();
     withKeyStoreReached(tree);
-    await loadUserSettings({ env: FAKE_ENV, home: tree.home, signal: NEVER_ABORTED });
+    await loadUserSettings({ planProfiles: PLAN_PROFILES, env: FAKE_ENV, home: tree.home, signal: NEVER_ABORTED });
     expectKeyStoreFromArgument(FAKE_ENV);
     layoutCalls.whole.length = 0;
-    await createUserSettingsCache({ env: FAKE_ENV, home: tree.home, onWarning: () => {}, keptRecords: noKeptRecords }).load(NEVER_ABORTED);
+    await createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: FAKE_ENV, home: tree.home, onWarning: () => {}, keptRecords: noKeptRecords }).load(NEVER_ABORTED);
     expectKeyStoreFromArgument(FAKE_ENV);
   });
 
@@ -58,13 +59,13 @@ describe('config takes the key store from the environment it is given, never fro
     layoutCalls.whole.length = 0;
     const tree = makeTree();
     withKeyStoreReached(tree);
-    await pendingProjectItems({ env: FAKE_ENV, home: tree.home, projectDir: tree.project, trust: trusting(tree), agents: async () => [], signal: NEVER_ABORTED });
+    await pendingProjectItems({ planProfiles: PLAN_PROFILES, env: FAKE_ENV, home: tree.home, projectDir: tree.project, trust: trusting(tree), agents: async () => [], signal: NEVER_ABORTED });
     expectKeyStoreFromArgument(FAKE_ENV);
     layoutCalls.whole.length = 0;
-    await writeProjectMcpServer(tree.project, 'docs', { type: 'stdio', command: 'npx' }, { env: FAKE_ENV, home: tree.home, trust: trusting(tree), ...settingsWriterPorts(tree.home, { lock: testKernelLock(), signal: NEVER_ABORTED }) });
+    await writeProjectMcpServer(tree.project, 'docs', { type: 'stdio', command: 'npx' }, { planProfiles: PLAN_PROFILES, env: FAKE_ENV, home: tree.home, trust: trusting(tree), ...settingsWriterPorts(tree.home, { lock: testKernelLock(), signal: NEVER_ABORTED }) });
     expectKeyStoreFromArgument(FAKE_ENV);
     layoutCalls.whole.length = 0;
-    await readProjectCheck({ env: FAKE_ENV, home: tree.home, projectDir: tree.project, signal: NEVER_ABORTED });
+    await readProjectCheck({ planProfiles: PLAN_PROFILES, env: FAKE_ENV, home: tree.home, projectDir: tree.project, signal: NEVER_ABORTED });
     expectKeyStoreFromArgument(FAKE_ENV);
   });
 });

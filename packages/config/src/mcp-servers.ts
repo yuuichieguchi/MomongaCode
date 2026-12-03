@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { askerOf, rethrowIfUnread } from './asker.ts';
@@ -32,6 +33,7 @@ export type PendingMcpServer = McpServerEntry & { digest: string; changed: boole
 export type FlagApproval = { name: string; digest: string; config: McpServerConfig };
 
 export type LoadMcpServersOptions = {
+  planProfiles: PlanProfiles;
   home: string;
   projectDir: string;
   trust: TrustOracle;
@@ -248,9 +250,9 @@ export const assertSessionMcpServers = (value: unknown): Record<string, McpServe
 
 const MCP_FILES_ONLY = { hooks: false, mcp: true } as const;
 
-export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEnv, clientValues = {}, signal, user, kept, sessionServers, recordFlagApprovals }: LoadMcpServersOptions): Promise<LoadMcpServersResult> => {
+export const loadMcpServers = async ({ home, projectDir, trust, env, referenceEnv, clientValues = {}, signal, user, kept, sessionServers, recordFlagApprovals, planProfiles }: LoadMcpServersOptions): Promise<LoadMcpServersResult> => {
   const asker = askerOf(signal);
-  const loaded = await loadLayersForUser({ home, projectDir, trust, asker, integration: MCP_FILES_ONLY, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
+  const loaded = await loadLayersForUser({ home, projectDir, trust, asker, planProfiles, integration: MCP_FILES_ONLY, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
   const warnings = [...loaded.mcpWarnings];
   const userSettings = loaded.layers.find((layer) => layer.origin === 'user');
   const approvingSettings = loaded.layers.filter((layer) => layer.origin === 'user' || layer.origin === 'local').map((layer) => layer.settings);

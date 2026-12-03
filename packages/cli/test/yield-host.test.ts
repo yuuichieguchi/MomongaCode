@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import type { UserModels } from '@momonga/config';
 import { YIELD_ACCEPTANCE, YIELD_DATASET_FORMAT, YIELD_REPORT_KIND, buildYieldReport, formatYieldReport, judgeYield, parseYieldDataset } from '@momonga/eval';
@@ -40,7 +41,7 @@ const dataset = () => parseYieldDataset(DATASET_TEXT, 'yield.json');
 const userModels = (): UserModels =>
   userModelsOf({
     connections: [{ adapter: 'chat-completions', provider: 'p', baseUrl: 'https://upstream.invalid/v1', apiKeyEnv: 'UPSTREAM_KEY', models: [{ id: 'm', capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } }] }],
-  });
+  }, PLAN_PROFILES);
 
 const memoryView = (id: string, text: string, runId: string, state: string, project: string): MemoryView =>
   ({
@@ -118,7 +119,7 @@ const harness = (behaviour: Behaviour = {}) => {
     };
     return runtime as unknown as YieldRuntime;
   };
-  const effects: YieldHostEffects = {
+  const effects: YieldHostEffects = { planProfiles: PLAN_PROFILES,
     lock: createFakeKernelLock({ inheritable: false }),
     platform: 'darwin',
     env: { PATH: '/usr/bin', HOME: '/home/person', UPSTREAM_KEY: 'k' },

@@ -62,7 +62,7 @@ export const leasedUpdateHttp = (lease: NetworkLease, options: OutboundOptions, 
 
 const cliUpdateHttp = (ports: CliPorts): UpdateHttp => ({
   get: async (url, options) => {
-    const { stallTimeoutMs } = await readUserUpdateSettings({ env: process.env, home: ports.home, signal: options.signal });
+    const { stallTimeoutMs } = await readUserUpdateSettings({ env: process.env, home: ports.home, signal: options.signal, planProfiles: ports.planProfiles });
     return leasedUpdateHttp((signal, use) => withOutboundNetwork(ports, signal, use), transferOptionsOf(stallTimeoutMs), (error) => {
       ports.stderr.write(`momonga: the update connection could not be closed: ${error instanceof Error ? error.message : String(error)}\n`);
     }).get(url, options);
@@ -157,7 +157,7 @@ export const nodeUpdateState = (paths: MomongaPaths, lock: KernelLockMechanism):
   };
 };
 
-export const nodeDaemonProbe = (paths: MomongaPaths, ports: Pick<CliPorts, 'clock' | 'endpointScope' | 'env' | 'home' | 'stderr'>, lock: KernelLockMechanism): DaemonProbe => ({
+export const nodeDaemonProbe = (paths: MomongaPaths, ports: Pick<CliPorts, 'clock' | 'endpointScope' | 'env' | 'home' | 'stderr' | 'planProfiles'>, lock: KernelLockMechanism): DaemonProbe => ({
   running: async () => (await listGenerations(paths, { lock })).some((listed) => listed.live),
   retiring: async () => retiringWorkOf(await listLiveGenerations(ports, paths, { lock })),
   readyBoundMs: () => daemonReadyBoundMs(ports, stderrStopNotice(ports)),
@@ -212,7 +212,7 @@ export const nodeUpdatePorts = (ports: CliPorts, paths: MomongaPaths, lock: Kern
   lock: nodeUpdateLock(paths, lock),
   state: nodeUpdateState(paths, lock),
   daemon: nodeDaemonProbe(paths, ports, lock),
-  autoUpdates: () => readUserAutoUpdates({ env: process.env, home: ports.home, signal: ports.interrupt }),
+  autoUpdates: () => readUserAutoUpdates({ env: process.env, home: ports.home, signal: ports.interrupt, planProfiles: ports.planProfiles }),
   spawnDetached: ports.spawnDetached,
   stderr: ports.stderr,
   watch: nodeUpdateWatch(paths),

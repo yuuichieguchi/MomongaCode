@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import { hostPaths, isRecord } from '@momonga/foundation';
 import type { LayoutEnvironment } from '@momonga/foundation';
 import { acceptedCheckOf } from './declared-checks.ts';
@@ -7,8 +8,8 @@ import type { SettingsWriterPorts } from './file-lock.ts';
 import { layoutOf } from './layout.ts';
 import { loadUserSettings } from './user-settings.ts';
 
-export const readProjectCheck = async ({ env, home, projectDir, signal }: { env: LayoutEnvironment; home: string; projectDir: string; signal: AbortSignal }): Promise<AcceptedCheck | undefined> =>
-  acceptedCheckOf((await loadUserSettings({ env, home, signal })).settings, await hostPaths(signal).canonicalPath(projectDir));
+export const readProjectCheck = async ({ env, home, projectDir, signal, planProfiles }: { env: LayoutEnvironment; home: string; projectDir: string; signal: AbortSignal; planProfiles: PlanProfiles }): Promise<AcceptedCheck | undefined> =>
+  acceptedCheckOf((await loadUserSettings({ env, home, signal, planProfiles })).settings, await hostPaths(signal).canonicalPath(projectDir));
 
 export const forgetProjectCheck = async (home: string, projectDir: string, ports: SettingsWriterPorts): Promise<void> => {
   const folder = await hostPaths(ports.signal).canonicalPath(projectDir);

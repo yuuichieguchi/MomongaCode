@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +50,7 @@ const setup = async (context: TestContext) => {
     }
     return supervisor;
   };
-  const ports: DaemonPorts = { files: nodeFilesLockedBy(testKernelLock), version: VERSION, env: { PATH: '/usr/bin' }, home, clock: oversleepingClock(), self: SELF, spawnDetached: recordingSpawn(() => undefined).spawn, process: fakeSupervisorProcesses(() => started), ...installedProgram(VERSION).ports };
+  const ports: DaemonPorts = { planProfiles: PLAN_PROFILES, files: nodeFilesLockedBy(testKernelLock), version: VERSION, env: { PATH: '/usr/bin' }, home, clock: oversleepingClock(), self: SELF, spawnDetached: recordingSpawn(() => undefined).spawn, process: fakeSupervisorProcesses(() => started), ...installedProgram(VERSION).ports };
   return { paths, ports, start, writeUserSettings };
 };
 
@@ -75,7 +76,7 @@ describe('daemon stop carries the values it read', () => {
     const timeout = await timeoutOf(stopping);
     await edited;
     expect(supervisor.shutdownBodies.map((body) => JSON.parse(body) as unknown)).toEqual([{ closeGraceMs: 2000, managedServerStopGraceMs: 500, drainTimeoutMs: 7000, mcpCloseGraceMs: 40 }]);
-    expect(timeout.boundMs).toBe(7000 + 2000 + 7 * 500 + 6 * 40 + 90_400);
+    expect(timeout.boundMs).toBe(7000 + 2000 + 7 * 500 + 6 * 40 + 112_525);
   });
 
   it('posts the defaults when the user settings set nothing', async (context) => {
@@ -83,7 +84,7 @@ describe('daemon stop carries the values it read', () => {
     const supervisor = await start({ version: VERSION, keepsLock: true });
     const timeout = await timeoutOf(stopDaemon(ports, paths));
     expect(supervisor.shutdownBodies.map((body) => JSON.parse(body) as unknown)).toEqual([{ closeGraceMs: 10_000, managedServerStopGraceMs: 3000, drainTimeoutMs: 30_000, mcpCloseGraceMs: 1000 }]);
-    expect(timeout.boundMs).toBe(157_400);
+    expect(timeout.boundMs).toBe(179_525);
   });
 
   it('waits on a stop it did not begin for the bound the draining supervisor reports', async (context) => {
@@ -105,8 +106,8 @@ describe('daemon stop carries the values it read', () => {
     const { paths, ports, start } = await setup(context);
     await start({ version: VERSION, phase: 'draining' });
     const timeout = await timeoutOf(stopDaemon(ports, paths));
-    expect(STOP_WAIT_WHEN_UNKNOWN_MS).toBe(1_290_400);
-    expect(timeout.boundMs).toBe(1_290_400);
+    expect(STOP_WAIT_WHEN_UNKNOWN_MS).toBe(1_312_525);
+    expect(timeout.boundMs).toBe(1_312_525);
   });
 });
 
@@ -129,6 +130,6 @@ describe('the wait over several generations', () => {
   });
 
   it('counts a generation that reports no bound at the allowed maxima', () => {
-    expect(stopWaitBoundMs([healthReporting(90_000), healthReporting(undefined)])).toBe(1_290_400);
+    expect(stopWaitBoundMs([healthReporting(90_000), healthReporting(undefined)])).toBe(1_312_525);
   });
 });

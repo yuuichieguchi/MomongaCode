@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { MODEL_SETTINGS_ROW, messageOf } from '@momonga/protocol';
 import { MODELS_TITLE, START_ONE_TEXT } from '../src/tui/models/texts.ts';
@@ -18,12 +19,12 @@ const NO_HEALTH = { models: {} };
 
 const rowsOf = (listing: MomongaModelList, current?: string): string[] => modelListRows({ listing, current, health: NO_HEALTH, found: [], plan: [] }).rows.map((row) => row.label);
 
-const listingWith = (context: TestContext, settings: unknown): MomongaModelList => listingOf(flowOf(context, settings, []).place.home);
+const listingWith = (context: TestContext, settings: unknown): MomongaModelList => listingOf(flowOf(context, settings, []).place.home, PLAN_PROFILES);
 
 const pickerOf = (harness: FlowHarness, connected: string[] = []) => {
   const { choose, promptText } = harness.context.overlays;
   return createPlanFlows({
-    backend: { ...harness.context.backend, ...folderTrustFakes({ settingsPlace: () => ({ home: harness.place.home, projectDir: harness.place.home }), trust: undefined, trustItems: undefined, cwd: () => harness.place.home, record: () => undefined }), models: async () => (await harness.context.backend.modelList()).data } as unknown as TuiBackend,
+    backend: { ...harness.context.backend, ...folderTrustFakes({ settingsPlace: () => ({ home: harness.place.home, projectDir: harness.place.home }), trust: undefined, trustItems: undefined, cwd: () => harness.place.home, record: () => undefined, planProfiles: PLAN_PROFILES }), models: async () => (await harness.context.backend.modelList()).data } as unknown as TuiBackend,
     pick: async (request) => (await choose(request))?.index,
     choose,
     promptText,
@@ -133,10 +134,10 @@ describe('the /model list (6.2)', () => {
     const harness = flowOf(context, threeModels(), []);
     const set: string[] = [];
     const slash = { ...harness.context, setModel: async (model: string) => void set.push(model), toast: harness.context.info } as unknown as SlashContext;
-    await switchModel('gemma-3-4b', listingOf(harness.place.home).data, slash);
+    await switchModel('gemma-3-4b', listingOf(harness.place.home, PLAN_PROFILES).data, slash);
     expect(harness.infos).toEqual(['The model "gemma-3-4b" is served by two servers: ollama/gemma-3-4b, lmstudio/gemma-3-4b. Write one of them.']);
     expect(set).toEqual([]);
-    await switchModel('qwen3.8:27b --start', listingOf(harness.place.home).data, slash);
+    await switchModel('qwen3.8:27b --start', listingOf(harness.place.home, PLAN_PROFILES).data, slash);
     expect(set).toEqual(['ollama/qwen3.8:27b']);
     expect((harness.written() as { models: { start: string } }).models.start).toBe('ollama/qwen3.8:27b');
     expect(harness.infos.at(-1)).toBe('Starting model set to ollama/qwen3.8:27b');

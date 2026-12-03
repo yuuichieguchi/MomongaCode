@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import * as runtime from '@momonga/runtime';
 import { testKernelLock } from '@momonga/testkit';
@@ -8,7 +9,7 @@ const compositionOf = async (user: unknown, project: unknown): Promise<{ composi
   writeUserSettings(f.temp.home, user);
   writeProjectSettings(f.temp.project, project);
   await f.store.trust.setAsked(f.temp.project, 'trusted', new AbortController().signal);
-  const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache: makeCache(f.temp.home), store: f.store });
+  const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache: makeCache(f.temp.home), store: f.store });
   return { composition, cwd: f.temp.project };
 };
 

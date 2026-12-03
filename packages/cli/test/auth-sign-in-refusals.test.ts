@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import http from 'node:http';
 import path from 'node:path';
 import { registerCleanup, withTempDir } from '@momonga/testkit';
@@ -27,6 +28,7 @@ const login = async (options: FakePlanOptions, ports: Partial<AuthLoginPorts> = 
   const backend: FakePlanBackend = fakePlanBackend({ accounts: [], ...options });
   const code = await authLogin(
     {
+      planProfiles: PLAN_PROFILES,
       stdout: out,
       stderr: err,
       plan: backend.plan,
@@ -146,7 +148,7 @@ describe('the hint for a browser that does not open repeats the options the pers
     const err = writer();
     const backend: FakePlanBackend = fakePlanBackend({ accounts: [] });
     await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,

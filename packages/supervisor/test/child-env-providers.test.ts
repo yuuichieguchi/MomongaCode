@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadUserSettings } from '@momonga/config';
@@ -30,7 +31,7 @@ const settingsWithProviders = async () => {
         }),
       ),
     );
-    return (await loadUserSettings({ env: process.env, home, signal: new AbortController().signal })).settings;
+    return (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings;
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

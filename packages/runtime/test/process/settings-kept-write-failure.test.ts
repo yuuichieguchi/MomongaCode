@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createUserSettingsCache } from '@momonga/config';
@@ -18,7 +19,7 @@ describe('a failed write of the kept copy never fails the read that triggered it
     const f = await makeRuntimeFixture();
     writeUserSettings(f.temp.home, { permissions: { defaultMode: 'plan' } });
     const warnings: string[] = [];
-    const cache = createUserSettingsCache({ env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: failingRecords() });
+    const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: failingRecords() });
 
     const snapshot = await cache.load(new AbortController().signal);
     expect('error' in snapshot ? snapshot.error.message : snapshot.settings.permissions.defaultMode).toBe('plan');
@@ -37,8 +38,8 @@ describe('a failed write of the kept copy never fails the read that triggered it
     await f.store.trust.setAsked(f.temp.project, 'trusted', NEVER_CANCELLED);
     writeProjectSettings(f.temp.project, { permissions: { allow: ['Bash(ls)'] } });
     const warnings: string[] = [];
-    const cache = createUserSettingsCache({ env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: failingRecords() });
-    const composition = runtime.createSettingsComposition({ lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache, store: f.store });
+    const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: f.temp.home, onWarning: (warning) => warnings.push(warning), keptRecords: failingRecords() });
+    const composition = runtime.createSettingsComposition({ planProfiles: PLAN_PROFILES, lock: testKernelLock(), home: f.temp.home, platform: process.platform, cache, store: f.store });
     const session = createSession(f.store, f.temp.project, { env: { PLAIN: '1' } });
 
     expect((await composition.settings.rules(session, new AbortController().signal)).map((rule) => rule.text)).toEqual(['Bash(ls)']);

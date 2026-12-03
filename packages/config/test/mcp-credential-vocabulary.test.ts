@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadMcpServers, stripCredentialEnv } from '@momonga/config';
 import { makeTree, mcpJsonPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -8,7 +9,7 @@ const load = async (variable: string, secret: string) => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), { enableAllProjectMcpServers: true });
   writeJson(mcpJsonPath(tree), { mcpServers: { s: { command: 's', args: [`\${${variable}}`] } } });
-  return loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { [variable]: secret }, referenceEnv: { [variable]: secret } });
+  return loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { [variable]: secret }, referenceEnv: { [variable]: secret } });
 };
 
 describe('the security vocabulary decides which variables a project .mcp.json may reference', () => {

@@ -16,13 +16,13 @@ export type OwnRecordPlace = {
   readonly signal: AbortSignal;
 };
 
-export const ownReportOf = async (ports: Pick<CliPorts, 'env' | 'process'>, home: string, signal: AbortSignal): Promise<() => ClientReport> => {
-  const { settings } = await loadUserSettings({ env: ports.env, home, signal, sections: { hooks: true, mcpServers: true } });
+export const ownReportOf = async (ports: Pick<CliPorts, 'env' | 'process' | 'planProfiles'>, home: string, signal: AbortSignal): Promise<() => ClientReport> => {
+  const { settings } = await loadUserSettings({ env: ports.env, home, signal, planProfiles: ports.planProfiles, sections: { hooks: true, mcpServers: true } });
   const declaredNames = [...declaredEnvNamesOf({ layer: { settings } })];
   return () => clientReportOf({ declaredNames, env: ports.env, pid: ports.process.pid, timeOrigin: performance.timeOrigin });
 };
 
-export const ownClientRecord = async (ports: Pick<CliPorts, 'env' | 'process' | 'clock' | 'random'>, home: string, place: OwnRecordPlace): Promise<ClientRecord> =>
+export const ownClientRecord = async (ports: Pick<CliPorts, 'env' | 'process' | 'clock' | 'random' | 'planProfiles'>, home: string, place: OwnRecordPlace): Promise<ClientRecord> =>
   createClientRecord({
     client: place.client,
     kind: place.kind,

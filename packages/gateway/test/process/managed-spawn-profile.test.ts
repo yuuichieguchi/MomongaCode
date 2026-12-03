@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -108,7 +109,7 @@ describe('every managed model server is spawned with the self-protection of the 
     writeSettings(home, { models: modelsOf({ apple: { adapter: 'managed', server: 'fm', model: 'system' } }) });
     await placeFakeFm(home, fm.binaryPath);
     const clock = createFakeClock(START_MS);
-    await launchGateway({
+    await launchGateway({ planProfiles: PLAN_PROFILES,
       generation: FIRST_GENERATION,
       home,
       env: baseEnv(home),

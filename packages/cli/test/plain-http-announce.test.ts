@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { listModels, runModelsForm } from '../src/commands/models.ts';
 import { announcePlainHttp, shellModelsOf } from '../src/plain-http.ts';
@@ -16,7 +17,7 @@ const LOCAL = {
 describe('plain http to another computer, in the shell commands and headless', () => {
   it('prints the sentence once on stderr for a server, however often it is announced', () => {
     const written: string[] = [];
-    const ports = { home: '/homes/once', stderr: { write: (text: string) => void written.push(text) } };
+    const ports = { home: '/homes/once', planProfiles: PLAN_PROFILES, stderr: { write: (text: string) => void written.push(text) } };
     announcePlainHttp(ports, ['gpu-box']);
     announcePlainHttp(ports, ['gpu-box']);
     expect(written).toEqual([TEXT]);
@@ -33,7 +34,7 @@ describe('plain http to another computer, in the shell commands and headless', (
   it('is printed by the load of headless and of the other shell commands', async (context) => {
     const { home } = homeWith(context, PLAIN);
     const written: string[] = [];
-    const models = await shellModelsOf({ home, stderr: { write: (text) => void written.push(text) } }, new AbortController().signal);
+    const models = await shellModelsOf({ planProfiles: PLAN_PROFILES, home, stderr: { write: (text) => void written.push(text) } }, new AbortController().signal);
     expect([...models.resolved.models.keys()]).toEqual(['gpu-box/m']);
     expect(written).toEqual([TEXT]);
   });

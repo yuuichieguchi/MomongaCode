@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -98,31 +99,31 @@ describe('describeRunError names the command of the surface for plan errors', ()
   const expired = { code: 'sign_in_required', message: 'ChatGPT sign-in expired' };
 
   it('names /login in the TUI and keeps the cause code on a second line', () => {
-    const lines = describeRunError(expired, 'tui');
+    const lines = describeRunError(expired, 'tui', PLAN_PROFILES);
     expect(lines[0]).toBe('ChatGPT sign-in expired · Run /login to sign in again');
     expect(lines[1]).toContain('sign_in_required');
   });
 
   it('names the sign-in command of the surface for a credential the upstream refused, from the same plan data', () => {
     const rejected = { code: 'plan_credential_rejected', message: 'The sign-in of this account has expired', plan: { profile: 'chatgpt', account: 'chatgpt' } };
-    expect(describeRunError(rejected, 'tui')[0]).toBe('The sign-in of this account has expired · Run /login to sign in again');
-    expect(describeRunError(rejected, 'cli')[0]).toBe('The sign-in of this account has expired · Run momonga auth login chatgpt --account chatgpt to sign in again');
+    expect(describeRunError(rejected, 'tui', PLAN_PROFILES)[0]).toBe('The sign-in of this account has expired · Run /login to sign in again');
+    expect(describeRunError(rejected, 'cli', PLAN_PROFILES)[0]).toBe('The sign-in of this account has expired · Run momonga auth login chatgpt --account chatgpt to sign in again');
   });
 
   it('names momonga auth login with the profile and label from the error plan data in a headless run', () => {
-    const lines = describeRunError({ ...expired, plan: { profile: 'chatgpt', account: 'chatgpt' } }, 'cli');
+    const lines = describeRunError({ ...expired, plan: { profile: 'chatgpt', account: 'chatgpt' } }, 'cli', PLAN_PROFILES);
     expect(lines[0]).toBe('ChatGPT sign-in expired · Run momonga auth login chatgpt --account chatgpt to sign in again');
     expect(lines[1]).toContain('sign_in_required');
   });
 
   it('names momonga auth login with the profile alone when the plan names no account', () => {
     const profileOnly = { profile: 'chatgpt' };
-    expect(describeRunError({ ...expired, plan: profileOnly }, 'cli')[0]).toBe('ChatGPT sign-in expired · Run momonga auth login chatgpt to sign in again');
-    expect(describeRunError({ code: 'plan_use_not_enabled', message: 'Plan use is not enabled.', plan: profileOnly }, 'cli')).toEqual([
+    expect(describeRunError({ ...expired, plan: profileOnly }, 'cli', PLAN_PROFILES)[0]).toBe('ChatGPT sign-in expired · Run momonga auth login chatgpt to sign in again');
+    expect(describeRunError({ code: 'plan_use_not_enabled', message: 'Plan use is not enabled.', plan: profileOnly }, 'cli', PLAN_PROFILES)).toEqual([
       'Plan use is not enabled. · Run momonga auth login chatgpt --reconsent to enable it',
       'cause: plan_use_not_enabled',
     ]);
-    expect(describeRunError({ code: 'plan_not_eligible', message: 'Not eligible.', plan: profileOnly }, 'cli')).toEqual([
+    expect(describeRunError({ code: 'plan_not_eligible', message: 'Not eligible.', plan: profileOnly }, 'cli', PLAN_PROFILES)).toEqual([
       'Not eligible.',
       'cause: plan_not_eligible',
       'Run momonga auth login chatgpt --account <new label> to use another account, or use an API key.',
@@ -136,13 +137,13 @@ describe('describeRunError names the command of the surface for plan errors', ()
   });
 
   it('names plain momonga auth login when the error carries no plan data', () => {
-    const lines = describeRunError(expired, 'cli');
+    const lines = describeRunError(expired, 'cli', PLAN_PROFILES);
     expect(lines[0]).toBe('ChatGPT sign-in expired · Run momonga auth login to sign in again');
     expect(lines[1]).toContain('sign_in_required');
   });
 
   it('leaves other codes as they were', () => {
-    expect(describeRunError({ code: 'provider_unavailable', message: 'down' }, 'tui')).toEqual(['provider_unavailable: down']);
+    expect(describeRunError({ code: 'provider_unavailable', message: 'down' }, 'tui', PLAN_PROFILES)).toEqual(['provider_unavailable: down']);
   });
 });
 
@@ -201,6 +202,7 @@ describe('momonga auth login', () => {
     return {
       opened,
       ports: {
+        planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,

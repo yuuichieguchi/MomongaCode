@@ -1,9 +1,10 @@
+import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
 import type { CarriedScreen, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
-import { CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
-import type { AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
+import { agentAccountsTargetOf, CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
+import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
   checkActiveSessions,
@@ -185,6 +186,7 @@ export type RuntimeClient = {
   detachClient(clientId: string, reason: SessionEndReason): Promise<void>;
   announceClientMove(clientId: string): Promise<void>;
   health(): Promise<RunHealth>;
+  agentAccounts(checking: AgentChecking): Promise<PlanAgentAccountsResponse>;
   createSession(input: CreateSessionInput): Promise<CreatedSession>;
   getSession(id: string): Promise<SessionView>;
   listSessions(cwd?: string): Promise<SessionView[]>;
@@ -463,6 +465,13 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
   const health = async (): Promise<RunHealth> => {
     const { body } = await send('GET', '/v1/health', [200]);
     return checkHealth(body, 'GET /v1/health');
+  };
+
+  const agentAccounts = async (checking: AgentChecking): Promise<PlanAgentAccountsResponse> => {
+    const target = agentAccountsTargetOf(checking);
+    const { body } = await send('GET', target, [200]);
+    if (!isAgentAccountsResponse(body)) throw new Error(malformedAnswerText('GET', target, 'an account list'));
+    return body;
   };
 
   const createSession = async (input: CreateSessionInput): Promise<CreatedSession> => {
@@ -1116,6 +1125,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     detachClient,
     announceClientMove,
     health,
+    agentAccounts,
     createSession,
     getSession,
     setEffort,

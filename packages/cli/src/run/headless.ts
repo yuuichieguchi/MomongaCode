@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { EXIT_CONFIG, EXIT_FAILURE, EXIT_INTERRUPTED, EXIT_OK, EXIT_WAITING_FOR_APPROVAL, isRecord } from '@momonga/foundation';
 import type { MomongaPaths, SandboxNetworkSetting } from '@momonga/foundation';
 import { PROVIDER_RATE_LIMITED_CODE, TARGET_NOT_READY, WORDS, agentReadiness, displayMapOf, approvalEndingText, approvalShownLines, attachRunCommand, budgetSentence, fallbackNoticeTextOn, heldEndOf, isOpaqueEvent, messageOf, readinessShownText, unknownEffectLines, unknownEffectTitle, usdOfNano } from '@momonga/protocol';
@@ -129,8 +130,8 @@ export const resultOf = (run: RunView, result: string): RunResult => ({
   ...(run.report === undefined ? {} : { report: run.report }),
 });
 
-export const endReasonLines = (run: RunView, surface: Surface): string[] => {
-  if (run.error !== undefined) return describeRunError(run.error, surface);
+export const endReasonLines = (run: RunView, surface: Surface, planProfiles: PlanProfiles): string[] => {
+  if (run.error !== undefined) return describeRunError(run.error, surface, planProfiles);
   if (run.stopReason === undefined) return [];
   return run.stopReason === 'conditions_unmet' && run.report !== undefined ? [run.stopReason, ...unmetConditionLines(run.report)] : [run.stopReason];
 };
@@ -141,9 +142,9 @@ const providerResetLines = (run: RunView, nowMs: number, timeZone: string): stri
   return line === undefined ? [] : [line];
 };
 
-export const describeEnd = (run: RunView, nowMs: number, timeZone: string): string => enclosedEnd(run, [...endReasonLines(run, 'cli'), ...providerResetLines(run, nowMs, timeZone)]);
+export const describeEnd = (run: RunView, nowMs: number, timeZone: string, planProfiles: PlanProfiles): string => enclosedEnd(run, [...endReasonLines(run, 'cli', planProfiles), ...providerResetLines(run, nowMs, timeZone)]);
 
-export const describeRunEnd = (run: RunView, surface: Surface): string => enclosedEnd(run, endReasonLines(run, surface));
+export const describeRunEnd = (run: RunView, surface: Surface, planProfiles: PlanProfiles): string => enclosedEnd(run, endReasonLines(run, surface, planProfiles));
 
 const enclosedEnd = (run: RunView, reason: readonly string[]): string => {
   const head = `momonga: run ${run.id} ${run.status}`;
@@ -567,7 +568,7 @@ export const watchRun = async (ports: CliPorts, paths: MomongaPaths, options: Wa
   if (options.format === 'text') writeTexts(run.status === 'COMPLETED' ? ports.stdout : ports.stderr);
   else ports.stdout.write(`${JSON.stringify(resultOf(run, sink.finalText()))}\n`);
   if (run.status === 'COMPLETED') return EXIT_OK;
-  ports.stderr.write(`${describeEnd(run, ports.clock.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)}\n`);
+  ports.stderr.write(`${describeEnd(run, ports.clock.now(), Intl.DateTimeFormat().resolvedOptions().timeZone, ports.planProfiles)}\n`);
   return run.status === 'CANCELLED' ? EXIT_INTERRUPTED : EXIT_FAILURE;
 };
 
@@ -624,7 +625,7 @@ const adoptedPrintRecord = async (ports: CliPorts, paths: MomongaPaths, client: 
     client,
     kind: 'print',
     follows: false,
-    reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home }, stderrStopNotice(ports)),
+    reconnectBoundMs: await daemonReadyBoundMs({ env: ports.env, home: paths.home, planProfiles: ports.planProfiles }, stderrStopNotice(ports)),
     restoreConnection: restoreDaemon(ports, paths, newerListenerOf(ports)),
     signal,
   });

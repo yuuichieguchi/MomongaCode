@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { loadUserSettings } from '@momonga/config';
@@ -65,7 +66,7 @@ const entriesOf = (home: string): unknown[] => {
 };
 
 const canonOf = async (home: string): Promise<string> => {
-  const { settings } = await loadUserSettings({ env: { HOME: home }, home, signal: new AbortController().signal });
+  const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: { HOME: home }, home, signal: new AbortController().signal });
   const [model] = settings.models.models.values();
   if (model === undefined) throw new Error('the settings resolved no model');
   return model.canon;
@@ -86,7 +87,7 @@ const addedHome = async (fake: FakeOllama, extra: readonly string[]): Promise<st
 };
 
 const askTwice = async (home: string, canon: string) => {
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
   const first = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: canon, input: userInput('hi'), max_output_tokens: 100 }));
   const second = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: canon, input: userInput('again'), max_output_tokens: 100 }));
   return { handle, answers: [first, second] };
@@ -158,7 +159,7 @@ describe('an Ollama model added without a window is sent no context size, and Ol
     const fake = await startFakeOllama({ chat: [{ kind: 'error', status: 400, body: { error: overflow } }] });
     const home = await addedHome(fake, []);
     fake.requests.length = 0;
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const answer = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: await canonOf(home), input: userInput('hi') }));
 
@@ -186,7 +187,7 @@ describe('a metered Ollama model with no stated window is measured within the bo
     const fake = await startFakeOllama({ show: METERED_SHOW });
     const bound = measurementBoundOf(131072, DEFAULT_SAMPLES);
     const servedHome = meteredHome(fake.origin);
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home: servedHome, env: baseEnv(servedHome), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home: servedHome, env: baseEnv(servedHome), version: PROCESS_VERSION });
 
     const refused = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `paid/${OLLAMA_LISTED}`, input: userInput('hi') }));
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { PLAN_LABEL_REFUSAL } from '@momonga/protocol';
 import type { PlanModelsResponse, PlanProfileView } from '@momonga/protocol';
 import { runView } from './fake-backend.ts';
@@ -134,7 +134,7 @@ describe('choosing a saved account in the picker', () => {
     await untilPromptDrawn(app);
     await untilTypedAfter(app);
     expect(bodyOf(backend, 'accounts/active')).toEqual({ profile: 'chatgpt', account: 'work' });
-    expect(routesOf(backend).filter((route) => route !== 'accounts' && route !== 'accounts/active')).toEqual([]);
+    expect(routesOf(backend).filter((route) => route !== 'accounts' && route !== 'agent-accounts' && route !== 'accounts/active')).toEqual([]);
     expect(backend.listenerPaths).toEqual([]);
     app.unmount();
   });
@@ -164,7 +164,7 @@ describe('choosing a saved account in the picker', () => {
     const shown = flat(await untilOutput(app, 'The saved record of work'));
     expect(shown).toContain('The saved record of work cannot be read (bad tag). Run /login to replace it with a new sign-in, or /logout to forget it on this computer; forgetting it does not revoke the session at the provider.');
     await eventually(() => routesOf(backend).includes('sign-in/begin'), 'the sign-in start');
-    expect(routesOf(backend).filter((route) => route !== 'accounts')[0]).toBe('sign-in/begin');
+    expect(routesOf(backend).filter((route) => route !== 'accounts' && route !== 'agent-accounts')[0]).toBe('sign-in/begin');
     expect(routesOf(backend).filter((route) => route === 'sign-in/begin')).toHaveLength(1);
     expect(backend.listenerPaths).toHaveLength(1);
     expect(bodyOf(backend, 'sign-in/begin')).toMatchObject({ profile: 'chatgpt', account: 'work' });
@@ -339,9 +339,11 @@ describe('an account that becomes the one in use', () => {
   });
 
   it('external CLI plan (/login claude-code) cancels silently on Esc when unconfigured', async () => {
-    const shipped = planProfileOf('claude-code');
+    const shipped = planProfileOf(PLAN_PROFILES, 'claude-code');
     const claudeView: PlanProfileView = {
       id: shipped.id,
+      kind: 'externalCli',
+      connected: true,
       usageUrl: shipped.usageUrl,
       loginLabel: shipped.loginLabel,
       messages: shipped.messages,
@@ -377,9 +379,11 @@ describe('an account that becomes the one in use', () => {
   });
 
   it('external CLI plan (/login claude-code) opens the catalog when unconfigured and switches the session on Enter', async () => {
-    const shipped = planProfileOf('claude-code');
+    const shipped = planProfileOf(PLAN_PROFILES, 'claude-code');
     const claudeView: PlanProfileView = {
       id: shipped.id,
+      kind: 'externalCli',
+      connected: true,
       usageUrl: shipped.usageUrl,
       loginLabel: shipped.loginLabel,
       messages: shipped.messages,

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import fs from 'node:fs';
 import { ensureMomongaDirs, momongaPaths, readCurrentGeneration } from '@momonga/foundation';
@@ -45,7 +46,7 @@ describe('ensureDaemon and run/current', () => {
       });
       return undefined;
     });
-    const ports: DaemonPorts = { files: nodeFilesLockedBy(testKernelLock), version: VERSION, env: { PATH: '/usr/bin' }, home, clock, self: SELF, spawnDetached: spawn, process: fakeSupervisorProcesses(() => (supervisor === undefined ? [] : [supervisor])), ...installedProgram(VERSION).ports };
+    const ports: DaemonPorts = { planProfiles: PLAN_PROFILES, files: nodeFilesLockedBy(testKernelLock), version: VERSION, env: { PATH: '/usr/bin' }, home, clock, self: SELF, spawnDetached: spawn, process: fakeSupervisorProcesses(() => (supervisor === undefined ? [] : [supervisor])), ...installedProgram(VERSION).ports };
 
     let returned = false;
     const pending = ensureDaemon(ports, paths, { bounds: BOUNDS }).finally(() => {

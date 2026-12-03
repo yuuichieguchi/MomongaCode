@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import path from 'node:path';
 import { testKernelLock } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
@@ -31,7 +32,7 @@ describe('the start sources leave the file facts to the start route (warnings on
       mcpWarnings: async () => (asked.push('mcpWarnings'), ['Ignored /h/.momonga/mcp/bad.json: Unexpected end of JSON input']),
       memories: async () => [],
     } as unknown as RuntimeClient;
-    const sources = defaultNoticeSources({ env: {}, home: place.home, interrupt: new AbortController().signal }, {} as never, () => testKernelLock(), { updateSource: async () => ['momonga: momonga 2.0.0 was installed'] });
+    const sources = defaultNoticeSources({ planProfiles: PLAN_PROFILES, env: {}, home: place.home, interrupt: new AbortController().signal }, {} as never, () => testKernelLock(), { updateSource: async () => ['momonga: momonga 2.0.0 was installed'] });
 
     const shown = (await Promise.all(sources.map((source) => source({ runtime, session: { ...SESSION, model: null } as never })))).flat();
 

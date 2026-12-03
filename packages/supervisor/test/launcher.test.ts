@@ -1,3 +1,4 @@
+import { testHostPath } from '@momonga/testkit';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,7 +120,7 @@ describe('spawn options', () => {
     const call = harness.port.calls[0];
     expect(call?.options.cwd).toBe(harness.home);
     expect(call?.command).toBe(process.execPath);
-    expect(call?.args).toEqual(['/opt/momonga/fixture-bin.ts', `--home=${harness.home}`, '--generation=1', '--lifeline-fd=3', '--log-target=file']);
+    expect(call?.args).toEqual(['/opt/momonga/fixture-bin.ts', `--home=${harness.home}`, '--generation=1', '--lifeline-fd=3', '--log-target=file', `--plan-command-path=${testHostPath('/usr/bin:/bin')}`]);
   });
 
   it('children are spawned detached: the real child leads its own group', async (context) => {

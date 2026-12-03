@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { CHANGE_NOT_SHOWN_LEAD } from '@momonga/protocol';
 import type { TrustItem } from '@momonga/protocol';
 import { diffRows } from './screen/diff.ts';
@@ -56,7 +57,7 @@ export const askTrustItems = async (items: readonly TrustItem[], choose: Overlay
   return chosen;
 };
 
-export type ProjectServerQuery = { home: string; projectDir: string; trust: TrustOracle; signal: AbortSignal };
+export type ProjectServerQuery = { home: string; projectDir: string; trust: TrustOracle; signal: AbortSignal; planProfiles: PlanProfiles };
 
 export const pendingProjectServerOf = async (query: ProjectServerQuery, name: string): Promise<ApprovedItem | undefined> => {
   const pending = (await loadMcpServers({ ...query, env: {}, referenceEnv: {} })).pendingApproval.find((server) => server.name === name);

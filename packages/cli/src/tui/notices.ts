@@ -16,18 +16,18 @@ export type NoticeContext = { runtime: RuntimeClient; session: SessionView };
 export type NoticeSource = (context: NoticeContext) => Promise<readonly string[]>;
 
 export const memoryAutoReviewNoticeSource =
-  (ports: Pick<CliPorts, 'env' | 'home' | 'interrupt'>, lock: ModelsHost['lock']): NoticeSource =>
+  (ports: Pick<CliPorts, 'env' | 'home' | 'interrupt' | 'planProfiles'>, lock: ModelsHost['lock']): NoticeSource =>
   async ({ session }) => {
-    const { memory } = (await loadUserSettings({ env: ports.env, home: ports.home, signal: ports.interrupt })).settings;
+    const { memory } = (await loadUserSettings({ env: ports.env, home: ports.home, signal: ports.interrupt, planProfiles: ports.planProfiles })).settings;
     const model = sessionModelOf(session.model);
     if (!memory.autoReview || memory.autoReviewModel !== undefined || model === undefined) return [];
     try {
-      await editModelsSettings(ports.home, homeLayout(ports.home).settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: lock(), signal: ports.interrupt });
+      await editModelsSettings(ports.home, homeLayout(ports.home).settingsFile, [{ kind: 'setMemoryReviewModel', model }], { lock: lock(), signal: ports.interrupt, planProfiles: ports.planProfiles });
     } catch (error) {
       if (!isModelsRefusal(error)) throw error;
       return [error.message];
     }
-    const { resolved } = await loadUserModels({ home: ports.home, signal: ports.interrupt });
+    const { resolved } = await loadUserModels({ home: ports.home, signal: ports.interrupt, planProfiles: ports.planProfiles });
     return [memoryAutoReviewText({ on: true, model }, displayMapOf(resolved.views))];
   };
 
@@ -50,7 +50,7 @@ export const resumedInNoticeSource =
 export type NoticeSourcesOptions = { updateSource?: NoticeSource; resumedIn?: string };
 
 export const defaultNoticeSources = (
-  ports: Pick<CliPorts, 'env' | 'home' | 'interrupt'>,
+  ports: Pick<CliPorts, 'env' | 'home' | 'interrupt' | 'planProfiles'>,
   update: UpdateWiring,
   lock: ModelsHost['lock'],
   options: NoticeSourcesOptions = {},

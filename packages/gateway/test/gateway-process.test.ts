@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -41,7 +42,7 @@ describe('startGatewayProcess', () => {
   it('listens on its generation\'s run/g1/gateway.sock and prints exactly one ready line', async () => {
     const { home } = await ccHome();
     const stdout = captureStdout();
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     expect(handle.socketPath).toBe(homePaths(home).socket);
     const lines = stdout.lines();
     expect(lines).toHaveLength(1);
@@ -59,7 +60,7 @@ describe('startGatewayProcess', () => {
     const paths = homePaths(home);
     fs.mkdirSync(path.dirname(paths.lock), { recursive: true, mode: 0o700 });
     const holder = (await startLockHolder(context, paths.lock)).pid;
-    await expect(launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(String(holder));
+    await expect(launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(String(holder));
     expect(fs.existsSync(paths.db)).toBe(false);
     expect(fs.existsSync(paths.key)).toBe(false);
     expect(await inspectProcessLock(paths.lock, { mechanism: testKernelLock() })).toEqual({ state: 'held', pid: holder });
@@ -67,9 +68,9 @@ describe('startGatewayProcess', () => {
 
   it('refuses a second live instance on the same home', async () => {
     const { home } = await ccHome();
-    await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const dbStat = fs.statSync(homePaths(home).db);
-    await expect(launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(String(process.pid));
+    await expect(launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(String(process.pid));
     expect(fs.statSync(homePaths(home).db).mtimeMs).toBe(dbStat.mtimeMs);
   });
 
@@ -77,7 +78,7 @@ describe('startGatewayProcess', () => {
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ '9-bad-name': { adapter: 'managed', server: 'fm', model: 'system' } }) });
     const paths = homePaths(home);
-    const failure = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION }).then(
+    const failure = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION }).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -90,24 +91,24 @@ describe('startGatewayProcess', () => {
   it('creates a 32-byte 0600 key file once and reuses it on restart', async () => {
     const { home } = await ccHome();
     const paths = homePaths(home);
-    const first = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const first = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const stat = fs.lstatSync(paths.key);
     expect(stat.isFile()).toBe(true);
     expect(stat.mode & 0o777).toBe(0o600);
     expect(stat.size).toBe(32);
     const original = fs.readFileSync(paths.key);
     await first.close();
-    await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     expect(fs.readFileSync(paths.key).equals(original)).toBe(true);
   });
 
   it('refuses to start when gateway.db exists but gateway.key is missing', async () => {
     const { home } = await ccHome();
     const paths = homePaths(home);
-    const first = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const first = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     await first.close();
     fs.rmSync(paths.key);
-    await expect(launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(
+    await expect(launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION })).rejects.toThrow(
       `gateway.db exists but gateway.key is missing at ${paths.key}; stored compaction items can no longer be verified. Move ${paths.db} aside to start fresh.`,
     );
     expect(fs.existsSync(paths.key)).toBe(false);
@@ -117,13 +118,13 @@ describe('startGatewayProcess', () => {
   it('close() releases the lock and removes the socket, and is idempotent', async () => {
     const { home } = await ccHome();
     const paths = homePaths(home);
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     expect(await inspectProcessLock(paths.lock, { mechanism: testKernelLock() })).toEqual({ state: 'held', pid: process.pid });
     await handle.close();
     expect((await inspectProcessLock(paths.lock, { mechanism: testKernelLock() })).state).toBe('free');
     expect(fs.existsSync(paths.socket)).toBe(false);
     await handle.close();
-    const again = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const again = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     expect(again.socketPath).toBe(paths.socket);
   });
 
@@ -131,7 +132,7 @@ describe('startGatewayProcess', () => {
     const { fake, home } = await ccHome();
     const clock = createFakeClock(START_MS);
     const timers = createFakeTimers(clock);
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, clock, timers });
     const client = clientFor(handle.socketPath);
     const key = { 'idempotency-key': 'ttl-default' };
     const first = await readJson(await postJson(client, '/v1/responses', body, key));
@@ -155,7 +156,7 @@ describe('startGatewayProcess credentials', () => {
     writeSettings(home, {
       models: modelsOf({ primary: ccTarget(fake.socketPath, { apiKeyEnv: 'MOMONGA_TEST_KEY' }) }),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home, { MOMONGA_TEST_KEY: API_KEY_VALUE }), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home, { MOMONGA_TEST_KEY: API_KEY_VALUE }), version: PROCESS_VERSION });
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', body));
     expect(response.status).toBe(200);
     expect(outputText(response.body)).toBe(FAKE_DETERMINISTIC_REPLY);
@@ -173,7 +174,7 @@ describe('startGatewayProcess credentials', () => {
     writeSettings(home, {
       models: modelsOf({ keyed: ccTarget(keyed.socketPath, { apiKeyEnv: 'MOMONGA_MISSING_KEY' }), backup: ccTarget(backup.socketPath) }, { fallbackTo: ['backup'] }),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home, extraEnv), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home, extraEnv), version: PROCESS_VERSION });
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { ...body, model: 'keyed/system' }));
     expect(response.status).toBe(200);
     expect(response.body.momonga.target).toBe('backup/system');
@@ -188,7 +189,7 @@ describe('startGatewayProcess credentials', () => {
     writeSettings(home, {
       models: modelsOf({ keyed: ccTarget(keyed.socketPath, { apiKeyEnv: 'MOMONGA_MISSING_KEY' }) }),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { ...body, model: 'keyed/system' }));
     expect(response.status).toBe(401);
     expectErrorBody(response.body, { type: 'invalid_request', code: 'missing_api_key', param: 'MOMONGA_MISSING_KEY' });
@@ -203,7 +204,7 @@ describe('startGatewayProcess credentials', () => {
     writeSettings(home, {
       models: modelsOf({ one: ccTarget(one.socketPath), two: ccTarget(two.socketPath) }),
     });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
     const client = clientFor(handle.socketPath);
     expect((await readJson(await postJson(client, '/v1/responses', { ...body, model: 'two/system' }))).status).toBe(200);
     expect(completions(one)).toHaveLength(0);

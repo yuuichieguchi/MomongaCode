@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { planProfileOf } from '@momonga/config';
 import { EXIT_OK, systemTiming } from '@momonga/foundation';
@@ -7,9 +8,11 @@ import { callbackPathOf, callbackPortOf, loopbackSignInListener } from '../src/p
 import { fakePlanBackend } from './fake-plan-gateway.tsx';
 
 const GROK_VIEW: PlanProfileView = (() => {
-  const shipped = planProfileOf('grok');
+  const shipped = planProfileOf(PLAN_PROFILES, 'grok');
   return {
     id: shipped.id,
+    kind: 'oauth',
+    connected: false,
     displayName: shipped.displayName,
     usageUrl: shipped.usageUrl,
     loginLabel: shipped.loginLabel,
@@ -25,10 +28,10 @@ const writer = () => {
 
 describe('Grok subscription CLI sign-in integration', () => {
   it('reads callbackPath and callbackPort from the shipped plan profiles', () => {
-    expect(callbackPathOf('grok')).toBe('/callback');
-    expect(callbackPortOf('grok')).toBe(56121);
-    expect(callbackPathOf('chatgpt')).toBe('/auth/callback');
-    expect(callbackPortOf('chatgpt')).toBeUndefined();
+    expect(callbackPathOf(PLAN_PROFILES, 'grok')).toBe('/callback');
+    expect(callbackPortOf(PLAN_PROFILES, 'grok')).toBe(56121);
+    expect(callbackPathOf(PLAN_PROFILES, 'chatgpt')).toBe('/auth/callback');
+    expect(callbackPortOf(PLAN_PROFILES, 'chatgpt')).toBeUndefined();
   });
 
   it('loopbackSignInListener binds an explicit port when requested and uses an ephemeral port when omitted', async () => {
@@ -51,7 +54,7 @@ describe('Grok subscription CLI sign-in integration', () => {
     const out = writer();
     const err = writer();
     const code = await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,

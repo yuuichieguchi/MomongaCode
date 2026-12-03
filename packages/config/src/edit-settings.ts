@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import path from 'node:path';
 import { answeredLater, canonicalJson, isRecord, systemFileLockPorts } from '@momonga/foundation';
 import type { FileLockPorts, KernelLockMechanism, LayoutEnvironment } from '@momonga/foundation';
@@ -32,7 +33,7 @@ export type SettingsOperation =
 
 export type SettingsPlace = { readonly home: string; readonly projectDir: string };
 
-export type EditSettingsOptions = { env: LayoutEnvironment; lock: KernelLockMechanism; ports?: FileLockPorts; lockTimeoutMs?: number; trusted: boolean; signal: AbortSignal };
+export type EditSettingsOptions = { planProfiles: PlanProfiles; env: LayoutEnvironment; lock: KernelLockMechanism; ports?: FileLockPorts; lockTimeoutMs?: number; trusted: boolean; signal: AbortSignal };
 
 export type SettingsShadow = { readonly layer: SettingsLayer; readonly file: string };
 
@@ -70,14 +71,14 @@ const locate = async (place: SettingsPlace, layer: SettingsLayer, asker: Asker):
   return { file: localSettingsFileForRoot(place.home, root), root };
 };
 
-const loaderWarnings = async (place: SettingsPlace, env: LayoutEnvironment, layer: SettingsLayer, located: Located, document: unknown, asker: Asker): Promise<string[]> => {
-  if (layer === 'user') return userDocumentWarnings(place.home, env, document, asker);
+const loaderWarnings = async (place: SettingsPlace, env: LayoutEnvironment, layer: SettingsLayer, located: Located, document: unknown, asker: Asker, planProfiles: PlanProfiles): Promise<string[]> => {
+  if (layer === 'user') return userDocumentWarnings(place.home, env, document, asker, planProfiles);
   try {
     const warnings: string[] = [];
-    const built = repositoryLayerFrom(document, located.file, layer, located.root, warnings);
+    const built = repositoryLayerFrom(document, located.file, layer, located.root, warnings, planProfiles);
     if (built === undefined) return warnings;
     parseLayerRules(built, place.home, place.projectDir, warnings);
-    const { models } = await defaultUserSettings(place.home, env, asker);
+    const { models } = await defaultUserSettings(place.home, env, asker, planProfiles);
     await answeredLater(mergingLayers([built], models, place.home, place.projectDir, warnings, env), asker.paths, asker.signal);
     return warnings;
   } catch (error) {
@@ -89,9 +90,9 @@ const loaderWarnings = async (place: SettingsPlace, env: LayoutEnvironment, laye
 
 type WrittenLoad = { readonly loads: true; readonly warnings: readonly string[] } | { readonly loads: false };
 
-const writtenLoadOf = async (place: SettingsPlace, env: LayoutEnvironment, layer: SettingsLayer, located: Located, document: unknown, asker: Asker): Promise<WrittenLoad> => {
+const writtenLoadOf = async (place: SettingsPlace, env: LayoutEnvironment, layer: SettingsLayer, located: Located, document: unknown, asker: Asker, planProfiles: PlanProfiles): Promise<WrittenLoad> => {
   try {
-    return { loads: true, warnings: await loaderWarnings(place, env, layer, located, document, asker) };
+    return { loads: true, warnings: await loaderWarnings(place, env, layer, located, document, asker, planProfiles) };
   } catch (error) {
     if (error instanceof ConfigError) return { loads: false };
     throw error;
@@ -201,10 +202,10 @@ export const editSettings = async (settingsPlace: SettingsPlace, layer: Settings
     located.file,
     async (document) => {
       const before = canonicalJson(document);
-      const written = await writtenLoadOf(settingsPlace, options.env, layer, located, document, asker);
+      const written = await writtenLoadOf(settingsPlace, options.env, layer, located, document, asker, options.planProfiles);
       apply(document, located.file, operation);
       if (canonicalJson(document) === before) return false;
-      const refusal = discardedByLoader(written, await loaderWarnings(settingsPlace, options.env, layer, located, document, asker));
+      const refusal = discardedByLoader(written, await loaderWarnings(settingsPlace, options.env, layer, located, document, asker, options.planProfiles));
       if (refusal !== undefined) throw new ConfigError(refusal);
       return true;
     },
@@ -220,7 +221,7 @@ const documentOf = async (file: string, asker: Asker): Promise<Record<string, un
   return read.value;
 };
 
-export type SettingsSnapshotRequest = SettingsPlace & { readonly env: LayoutEnvironment; readonly trusted: boolean; readonly signal: AbortSignal };
+export type SettingsSnapshotRequest = SettingsPlace & { readonly planProfiles: PlanProfiles; readonly env: LayoutEnvironment; readonly trusted: boolean; readonly signal: AbortSignal };
 
 const ONLY_HOOK_FILES: IntegrationSelection = { hooks: true, mcp: false };
 
@@ -237,9 +238,9 @@ export const readSettingsSnapshot = async (settingsPlace: SettingsSnapshotReques
     return {
       layers,
       targets: shown,
-      defaults: await defaultUserSettings(settingsPlace.home, settingsPlace.env, asker),
+      defaults: await defaultUserSettings(settingsPlace.home, settingsPlace.env, asker, settingsPlace.planProfiles),
       mcpFile: repository ? projectMcpServersFile(settingsPlace.projectDir) : undefined,
-      hookFiles: (await readIntegrationFiles(settingsPlace.home, ONLY_HOOK_FILES, asker)).hooks.files.map(({ source, hooks }) => ({ file: source, hooks: honouredUserHooksOf(hooks, source) })),
+      hookFiles: (await readIntegrationFiles(settingsPlace.home, ONLY_HOOK_FILES, asker, settingsPlace.planProfiles)).hooks.files.map(({ source, hooks }) => ({ file: source, hooks: honouredUserHooksOf(hooks, source) })),
     };
   }, asker);
 };

@@ -6,7 +6,6 @@ import { OPERATION_RULE_TOOLS, priceTableProblem } from '@momonga/protocol';
 import { ConfigError } from './config-error.ts';
 import { escapePointerSegment } from './json-file.ts';
 import { MCP_EXPANSION_PATTERN, mcpServerNameProblem, mcpServerUrlProblem } from './mcp-server-rules.ts';
-import { PLAN_PROFILES } from './plan-profiles.ts';
 import type { PlanProfile } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
@@ -711,7 +710,7 @@ const assertStopValues = (value: unknown, source: string): void => {
   }
 };
 
-export const assertSettings = (value: unknown, source: string, planProfiles: Readonly<Record<string, PlanProfile>> = PLAN_PROFILES): Settings => {
+export const assertSettings = (value: unknown, source: string, planProfiles: Readonly<Record<string, PlanProfile>>): Settings => {
   if (isRecord(value) && isRecord(value['mcpServers'])) {
     for (const [name, server] of Object.entries(value['mcpServers'])) assertNotHttpSse(server, source, name);
   }
@@ -778,16 +777,16 @@ export const assertMcpServersFile = (value: unknown, source: string): McpServers
   throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
 };
 
-export const assertHooksFile = (value: unknown, source: string): Settings => {
+export const assertHooksFile = (value: unknown, source: string, planProfiles: Readonly<Record<string, PlanProfile>>): Settings => {
   const verdict = validateHooksFile(value);
   if (!verdict.valid) throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
-  return assertSettings(value, source);
+  return assertSettings(value, source, planProfiles);
 };
 
-export const assertMcpFile = (value: unknown, source: string): Settings => {
+export const assertMcpFile = (value: unknown, source: string, planProfiles: Readonly<Record<string, PlanProfile>>): Settings => {
   const verdict = validateMcpFile(value);
   if (!verdict.valid) throw new ConfigError(`${source}: invalid settings at ${describeSchemaErrors(verdict.errors)}`);
-  return assertSettings(value, source);
+  return assertSettings(value, source, planProfiles);
 };
 
 export const assertMcpServer = (value: unknown, source: string, name: string): McpServerConfig => {

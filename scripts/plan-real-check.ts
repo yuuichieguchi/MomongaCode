@@ -8,6 +8,7 @@ import { NoCurrentGenerationError, createUdsClient, currentSocketResolver, fixed
 import type { MomongaPaths, UdsClient } from '@momonga/foundation';
 import { settingsChangeWithin, writtenEntryOf } from './plan-real-check-settings.ts';
 import { SIGNED_IN_OUTCOME, WORKSPACE_USAGE_LIMIT_CODE, resolveTypedModelRef, typedModelText } from '@momonga/protocol';
+import { PLAN_PROFILES as SCRIPT_PLAN_PROFILES } from '@momonga/config';
 
 const REPORT_FORMAT = 'momonga-plan-real-check/1';
 
@@ -432,7 +433,7 @@ const readSettings = (paths: MomongaPaths): Record<string, unknown> => {
 };
 
 const planModelOf = async (paths: MomongaPaths, typed: string, signal: AbortSignal): Promise<PlanModel | undefined> => {
-  const { resolved } = await loadUserModels({ home: paths.home, signal });
+  const { resolved } = await loadUserModels({ home: paths.home, signal, planProfiles: SCRIPT_PLAN_PROFILES });
   const resolution = resolveTypedModelRef(typedModelText(typed), resolved.views);
   if (resolution.kind !== 'found') return undefined;
   const { canon } = resolution.model;
@@ -456,7 +457,7 @@ const changeSettings = async (paths: MomongaPaths, operations: ModelsOperations,
   const lock = resolveLayoutLocks(paths).mechanism;
   try {
     await settingsChangeWithin(signal, async (limited) => {
-      await editModelsSettings(paths.home, paths.settingsFile, operations, { lock, signal: limited });
+      await editModelsSettings(paths.home, paths.settingsFile, operations, { lock, signal: limited, planProfiles: SCRIPT_PLAN_PROFILES });
     });
   } catch (error) {
     throw new Refusal(`the settings file ${paths.settingsFile} could not be changed: ${causeText(error)}`);

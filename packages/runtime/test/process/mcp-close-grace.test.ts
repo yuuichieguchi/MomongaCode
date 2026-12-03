@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import type { McpAuthorizingPool, McpPool, McpPoolOptions } from '@momonga/mcp';
 import type { Run } from '@momonga/store';
@@ -95,7 +96,7 @@ const adminSetup = async () => {
     timers,
     logger: makeLogger(),
     report: makeReporter().report,
-    settings: {
+    settings: { planProfiles: PLAN_PROFILES,
       envFor: async () => ({}),
       referenceEnvFor: async () => ({}),
       admitUserSnapshot: async (signal) => {

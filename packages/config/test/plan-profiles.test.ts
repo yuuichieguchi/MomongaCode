@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PLAN_PROFILES, assertPlanProfile, planProfileOf } from '@momonga/config';
 import type { RequestPlanProfile } from '@momonga/config';
 
-const profile = (): RequestPlanProfile => planProfileOf('chatgpt');
+const profile = (): RequestPlanProfile => planProfileOf(PLAN_PROFILES, 'chatgpt');
 
 const clone = (): Record<string, unknown> => structuredClone(profile()) as unknown as Record<string, unknown>;
 
@@ -16,8 +16,8 @@ describe('the shipped plan profiles', () => {
   it('holds the shipped profiles keyed by their ids', () => {
     expect(Object.keys(PLAN_PROFILES)).toEqual(['chatgpt', 'grok', 'claude-code']);
     expect(profile().id).toBe('chatgpt');
-    expect(planProfileOf('grok').id).toBe('grok');
-    expect(planProfileOf('claude-code').id).toBe('claude-code');
+    expect(planProfileOf(PLAN_PROFILES, 'grok').id).toBe('grok');
+    expect(planProfileOf(PLAN_PROFILES, 'claude-code').id).toBe('claude-code');
   });
 
   it('names the adapter that carries the route for every shipped profile', () => {
@@ -28,7 +28,7 @@ describe('the shipped plan profiles', () => {
   });
 
   it('refuses an unknown profile id', () => {
-    expect(() => planProfileOf('nowhere')).toThrow(/nowhere/);
+    expect(() => planProfileOf(PLAN_PROFILES, 'nowhere')).toThrow(/nowhere/);
   });
 });
 
@@ -248,7 +248,7 @@ describe('the profile schema', () => {
 });
 
 describe('the Grok profile', () => {
-  const grok = (): RequestPlanProfile => planProfileOf('grok');
+  const grok = (): RequestPlanProfile => planProfileOf(PLAN_PROFILES, 'grok');
 
   it('holds the public OAuth endpoints, scopes, fixed callback port and sendResource: false', () => {
     expect(grok().oauth).toEqual({
@@ -319,7 +319,7 @@ describe('the Grok profile', () => {
 });
 
 describe('the Claude Code external CLI profile', () => {
-  const claude = (): RequestPlanProfile => planProfileOf('claude-code');
+  const claude = (): RequestPlanProfile => planProfileOf(PLAN_PROFILES, 'claude-code');
 
   it('uses externalCli with haiku, sonnet, opus, fable and low..max reasoning efforts', () => {
     expect(claude().oauth).toBeUndefined();

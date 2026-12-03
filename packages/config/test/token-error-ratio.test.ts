@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadSettings } from '@momonga/config';
 import { connectionOf, makeTree, modelOf, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -16,7 +17,7 @@ const targetWith = (capabilities: Record<string, unknown>) => ({
 const load = (models: Record<string, unknown>) => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), { models });
-  return { tree, loading: loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) }) };
+  return { tree, loading: loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) }) };
 };
 
 describe('capabilities.tokenErrorRatio in the settings', () => {

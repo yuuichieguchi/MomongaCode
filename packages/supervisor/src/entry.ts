@@ -1,3 +1,5 @@
+import { PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
 import { createStopValuesReader, readUserStartupStallMsOrDefault, readUserStopValuesOrDefault } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
 import {
@@ -20,7 +22,7 @@ import type { SupervisorOptions } from './start-supervisor.ts';
 
 export type SupervisorEntryDeps = Omit<
   SupervisorOptions,
-  'home' | 'env' | 'logger' | 'droppedLogLines' | 'stdout' | 'signal' | 'onShutdownRequested' | 'stopValues' | 'generation' | 'lockMechanism' | 'inspector'
+  'home' | 'env' | 'logger' | 'droppedLogLines' | 'stdout' | 'signal' | 'onShutdownRequested' | 'stopValues' | 'generation' | 'lockMechanism' | 'inspector' | 'planProfiles'
 > & { reaper?: EntryReaperOptions };
 
 export const SUPERVISE_ENTRY_FLAGS = { ...COMMON_ENTRY_FLAGS, generation: { kind: 'string' } } as const;
@@ -59,10 +61,12 @@ export const runSupervisorEntry = (io: EntryIo, deps: SupervisorEntryDeps): Prom
       const lockMechanism = context.locks.mechanism;
       const inspector = layoutProcessInspector(context.locks.capability);
       const stopValuesAtStart = stopValuesOf(context.logger);
-      const userSettingsRead = { env: process.env, home: context.home, signal: context.signal, onNotice: (message: string) => context.logger.warn(message) };
+      const planProfiles: PlanProfiles = PLAN_PROFILES;
+      const userSettingsRead = { planProfiles, env: process.env, home: context.home, signal: context.signal, onNotice: (message: string) => context.logger.warn(message) };
       stopValuesAtStart.remember(await readUserStopValuesOrDefault(userSettingsRead));
       const startupTimeoutMs = deps.startupTimeoutMs ?? (await readUserStartupStallMsOrDefault(userSettingsRead));
       const supervisor = await startSupervisor({
+        planProfiles,
         ...deps,
         startupTimeoutMs,
         reaperPass: deps.reaperPass ?? entryReaperPass({ ...deps, lockMechanism, inspector }, { home: context.home, env: context.env, clock, timers, logger, stopValues: stopValuesAtStart }),

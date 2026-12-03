@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { FIRST_GENERATION, momongaPaths, systemClock } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import { prepareGenerationForTest, registerOwned, withTempDir, testKernelLock, testProcessInspector } from '@momonga/testkit';
@@ -42,7 +43,7 @@ export const startSupervisorHarness = async (
     };
     await process.abort();
   };
-  const supervisor = await registerOwned(context, () => startSupervisor({
+  const supervisor = await registerOwned(context, () => startSupervisor({ planProfiles: PLAN_PROFILES,
     lockMechanism: testKernelLock(),
     inspector: testProcessInspector(),
     home,

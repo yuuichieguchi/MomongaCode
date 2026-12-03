@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -80,7 +81,7 @@ describe('the auth commands take their texts and exit codes from one source (gat
     const err = writer();
     const backend = fakePlanBackend({ accounts: [], profiles: [] });
     const code = await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: out,
         stderr: err,
         plan: backend.plan,

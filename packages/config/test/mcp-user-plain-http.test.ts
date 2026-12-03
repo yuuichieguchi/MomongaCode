@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadMcpServers, plainHttpWarningText } from '@momonga/config';
 import { makeTree, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -7,7 +8,7 @@ const ENV = {};
 const loadUserServers = async (mcpServers: Record<string, unknown>) => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), { mcpServers });
-  return loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
+  return loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: ENV, referenceEnv: ENV });
 };
 
 describe('a user-scope MCP server at a plain http address', () => {

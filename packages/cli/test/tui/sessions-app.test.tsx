@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { pollUntil } from '@momonga/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import type { PublicRunEvent } from '@momonga/protocol';
@@ -135,7 +136,7 @@ describe('reopening a session from the shell (9.1, 9.2)', () => {
   it('shows the end of a past run that did not complete, from its record (P-215)', async () => {
     const failed: FakeConversation = { session: { id: 'eeeeeeee55555555', createdAt: NOW }, firstPrompt: 'broken', runs: [{ id: 'failed-1', status: 'FAILED', frames: framesOf('failed-1', [{ type: 'user.message', text: 'broken' }]) }] };
     const { app } = await start({ conversations: [failed] }, { reopen: { kind: 'id', id: 'eeeeeeee' }, now: () => NOW });
-    await untilFrame(app, describeRunEnd(runView({ id: 'failed-1', status: 'FAILED', lastSeq: 1 }), 'tui'));
+    await untilFrame(app, describeRunEnd(runView({ id: 'failed-1', status: 'FAILED', lastSeq: 1 }), 'tui', PLAN_PROFILES));
     app.unmount();
   });
 });

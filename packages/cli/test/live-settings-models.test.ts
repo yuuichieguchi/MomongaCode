@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import type { UserModels } from '@momonga/config';
 import { liveSettingsFor } from '../src/eval/context-host.ts';
@@ -9,7 +10,7 @@ const GUARD = 'p/guard-model';
 const entry = (id: string) => ({ id, capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } });
 
 const userModels = (): UserModels =>
-  userModelsOf({ connections: [{ adapter: 'chat-completions', provider: 'p', baseUrl: 'http://127.0.0.1:8080/v1', models: [entry('worker-model'), entry('guard-model'), entry('plain-model')] }] });
+  userModelsOf({ connections: [{ adapter: 'chat-completions', provider: 'p', baseUrl: 'http://127.0.0.1:8080/v1', models: [entry('worker-model'), entry('guard-model'), entry('plain-model')] }] }, PLAN_PROFILES);
 
 const idsOf = (settings: ReturnType<typeof liveSettingsFor>): (string | undefined)[][] => (settings.models.connections ?? []).map((connection) => (connection.models ?? []).map((model) => model.id));
 

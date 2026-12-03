@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import {
   ADAPTERS,
@@ -29,7 +30,7 @@ const systemOneConnection = (extra: Record<string, unknown> = {}): ModelConnecti
   }) as unknown as ModelConnection;
 
 const resolve = (models: ModelsSettings, opts: { classifier?: string; memoryReviewModel?: string } = {}) =>
-  resolveModels(models, {
+  resolveModels(models, { planProfiles: PLAN_PROFILES,
     source: 'settings.json',
     warnings: [],
     servers: serverRegistryOf(undefined, 'settings.json'),
@@ -134,13 +135,13 @@ describe('resolveModels with choice-only models', () => {
   it('refuses writing a choice-only model to start/fallback/roles/billing via planModelsEdit', () => {
     const settings = { models: { connections: [textConnection(), systemOneConnection()] } };
     const jevCanon = 'srv-openrouter.ai-443/typesafe/jev-1.14';
-    const startPlan = planModelsEdit(settings, [{ kind: 'setStart', model: jevCanon }], { kinds: SERVER_KINDS });
+    const startPlan = planModelsEdit(settings, [{ kind: 'setStart', model: jevCanon }], { planProfiles: PLAN_PROFILES, kinds: SERVER_KINDS });
     expect('refused' in startPlan ? startPlan.refused.message : '').toContain(
       'typesafe/jev-1.14 only judges approvals; it cannot be the model for new sessions.',
     );
-    const clsPlan = planModelsEdit(settings, [{ kind: 'setClassifier', model: jevCanon }], { kinds: SERVER_KINDS });
+    const clsPlan = planModelsEdit(settings, [{ kind: 'setClassifier', model: jevCanon }], { planProfiles: PLAN_PROFILES, kinds: SERVER_KINDS });
     expect('refused' in clsPlan).toBe(false);
-    const memPlan = planModelsEdit(settings, [{ kind: 'setMemoryReviewModel', model: jevCanon }], { kinds: SERVER_KINDS });
+    const memPlan = planModelsEdit(settings, [{ kind: 'setMemoryReviewModel', model: jevCanon }], { planProfiles: PLAN_PROFILES, kinds: SERVER_KINDS });
     expect('refused' in memPlan).toBe(false);
   });
 });

@@ -19,13 +19,13 @@ import type { ResolvedSettings } from './load-settings.ts';
 import type { PlanProfiles, ResolvedModels } from './models.ts';
 import type { SandboxSetting } from './settings.ts';
 
-export type LoadUserSettingsOptions = { home: string; env: LayoutEnvironment; signal: AbortSignal; planProfiles?: PlanProfiles; files?: FileSystem; sections?: SectionSelection };
+export type LoadUserSettingsOptions = { home: string; env: LayoutEnvironment; signal: AbortSignal; planProfiles: PlanProfiles; files?: FileSystem; sections?: SectionSelection };
 
 export type LoadUserSettingsResult = { settings: ResolvedSettings; warnings: string[]; files: string[] };
 
 type UserSettingsLoad = { settings: ResolvedSettings; user: UserLayer; warnings: string[] };
 
-function* userSettingsFrom(home: string, env: LayoutEnvironment, read: JsonFile, planProfiles?: PlanProfiles, sections?: SectionSelection, integration: IntegrationFiles = NO_INTEGRATION_FILES): PathAsking<UserSettingsLoad> {
+function* userSettingsFrom(home: string, env: LayoutEnvironment, read: JsonFile, planProfiles: PlanProfiles, sections?: SectionSelection, integration: IntegrationFiles = NO_INTEGRATION_FILES): PathAsking<UserSettingsLoad> {
   try {
     const user = yield* userLayerFrom(home, read, planProfiles, sections, integration);
     const warnings = [...user.warnings];
@@ -39,34 +39,35 @@ function* userSettingsFrom(home: string, env: LayoutEnvironment, read: JsonFile,
   }
 }
 
-const userSettingsOf = (home: string, env: LayoutEnvironment, read: JsonFile, planProfiles: PlanProfiles | undefined, { paths, signal }: Asker, sections?: SectionSelection, integration?: IntegrationFiles): Promise<UserSettingsLoad> =>
+const userSettingsOf = (home: string, env: LayoutEnvironment, read: JsonFile, planProfiles: PlanProfiles, { paths, signal }: Asker, sections?: SectionSelection, integration?: IntegrationFiles): Promise<UserSettingsLoad> =>
   answeredLater(userSettingsFrom(home, env, read, planProfiles, sections, integration), paths, signal);
 
-export const userDocumentWarnings = async (home: string, env: LayoutEnvironment, document: unknown, asker: Asker): Promise<string[]> =>
-  (await userSettingsOf(home, env, { found: true, value: document }, undefined, asker)).warnings;
+export const userDocumentWarnings = async (home: string, env: LayoutEnvironment, document: unknown, asker: Asker, planProfiles: PlanProfiles): Promise<string[]> =>
+  (await userSettingsOf(home, env, { found: true, value: document }, planProfiles, asker)).warnings;
 
-export const defaultUserSettings = async (home: string, env: LayoutEnvironment, asker: Asker): Promise<ResolvedSettings> => (await userSettingsOf(home, env, { found: false }, undefined, asker)).settings;
+export const defaultUserSettings = async (home: string, env: LayoutEnvironment, asker: Asker, planProfiles: PlanProfiles): Promise<ResolvedSettings> => (await userSettingsOf(home, env, { found: false }, planProfiles, asker)).settings;
 
 export const loadUserSettings = async ({ home, env, signal, planProfiles, files, sections }: LoadUserSettingsOptions): Promise<LoadUserSettingsResult> => {
   const asker = askerOf(signal, files);
   const read = await readUserJsonFile(home, asker);
-  const integration = await readIntegrationFiles(home, integrationSelectionOf(sections), asker);
+  const integration = await readIntegrationFiles(home, integrationSelectionOf(sections), asker, planProfiles);
   const { settings, user, warnings } = await userSettingsOf(home, env, read, planProfiles, asker, sections, integration);
   return { settings, warnings, files: user.files };
 };
 
 const NO_INTEGRATION_SELECTION: IntegrationSelection = { hooks: false, mcp: false };
 
-export type UserModels = { resolved: ResolvedModels; sandbox?: SandboxSetting; autoModeClassifier?: string };
+export type UserModels = { resolved: ResolvedModels; planProfiles: PlanProfiles; sandbox?: SandboxSetting; autoModeClassifier?: string };
 
-export const emptyUserModels = (): UserModels => ({ resolved: userModelsOf(undefined, { source: 'settings', warnings: [] }) });
+export const emptyUserModels = (planProfiles: PlanProfiles): UserModels => ({ resolved: userModelsOf(undefined, { source: 'settings', warnings: [], planProfiles }), planProfiles });
 
-export const loadUserModels = async ({ home, signal, files }: Omit<LoadUserSettingsOptions, 'planProfiles' | 'env'>): Promise<UserModels> => {
-  const user = await readUserLayer(home, askerOf(signal, files), NO_INTEGRATION_SELECTION);
+export const loadUserModels = async ({ home, signal, files, planProfiles }: Omit<LoadUserSettingsOptions, 'env'>): Promise<UserModels> => {
+  const user = await readUserLayer(home, askerOf(signal, files), NO_INTEGRATION_SELECTION, planProfiles);
   const sandbox = user.layer?.settings.sandbox;
   const autoModeClassifier = user.models.classifier;
   return {
     resolved: user.models,
+    planProfiles,
     ...(sandbox === undefined ? {} : { sandbox }),
     ...(autoModeClassifier === undefined ? {} : { autoModeClassifier }),
   };
@@ -112,14 +113,14 @@ const unreadableRecordText = (file: string, reason: string): string => `the appl
 
 const APPLIED_RECORD_MODE = 0o600;
 
-export type AppliedRecordPorts = { signal: AbortSignal; random: Random; lock: KernelLockMechanism; files?: FileSystem; env: LayoutEnvironment };
+export type AppliedRecordPorts = { signal: AbortSignal; random: Random; lock: KernelLockMechanism; files?: FileSystem; env: LayoutEnvironment; planProfiles: PlanProfiles };
 
-export const writeAppliedRecord = async (home: string, record: string, lastWrittenSeq: number | undefined, { signal, random, lock, files, env }: AppliedRecordPorts): Promise<AppliedRecordWrite> => {
+export const writeAppliedRecord = async (home: string, record: string, lastWrittenSeq: number | undefined, { signal, random, lock, files, env, planProfiles }: AppliedRecordPorts): Promise<AppliedRecordWrite> => {
   const asker = askerOf(signal, files);
   let read: JsonFile;
   try {
     read = await readUserJsonFile(home, asker);
-    await userSettingsOf(home, env, read, undefined, asker);
+    await userSettingsOf(home, env, read, planProfiles, asker);
   } catch (error) {
     if (error instanceof ConfigError) return { kind: 'invalid' };
     throw error;
@@ -135,9 +136,9 @@ export const writeAppliedRecord = async (home: string, record: string, lastWritt
 
 export type UserSettingsLoaded = { settings: ResolvedSettings; user: UserLayer };
 
-export function* userSettingsOfText(home: string, env: LayoutEnvironment, text: string | undefined): PathAsking<UserSettingsLoaded> {
+export function* userSettingsOfText(home: string, env: LayoutEnvironment, text: string | undefined, planProfiles: PlanProfiles): PathAsking<UserSettingsLoaded> {
   const file = userSettingsFile(home);
-  const { settings, user } = yield* userSettingsFrom(home, env, parsedJsonOf(text === undefined ? { found: false } : { found: true, text }, file));
+  const { settings, user } = yield* userSettingsFrom(home, env, parsedJsonOf(text === undefined ? { found: false } : { found: true, text }, file), planProfiles);
   return { settings, user };
 }
 
@@ -149,7 +150,7 @@ export type UserSettingsCacheOptions = {
   onWarning: (message: string) => void;
   keptRecords: KeptRecords;
   appliedRecord?: string;
-  planProfiles?: PlanProfiles;
+  planProfiles: PlanProfiles;
   files?: FileSystem;
   sections?: SectionSelection;
   onLoaded?(loaded: UserSettingsLoaded): void;
@@ -164,10 +165,10 @@ export type UserSettingsCache = {
   kept: KeptSettings;
 };
 
-export const userSettingsChangeKey = async (home: string, signal: AbortSignal, files?: FileSystem): Promise<string> => {
+export const userSettingsChangeKey = async (home: string, signal: AbortSignal, planProfiles: PlanProfiles, files?: FileSystem): Promise<string> => {
   const asker = askerOf(signal, files);
   const settingsKey = contentKeyOf(await readJsonText(layoutOf(home).settingsFile, isMissingFileError, asker));
-  return withIntegrationKey(settingsKey, await readIntegrationFiles(home, READ_ALL_INTEGRATION_FILES, asker));
+  return withIntegrationKey(settingsKey, await readIntegrationFiles(home, READ_ALL_INTEGRATION_FILES, asker, planProfiles));
 };
 
 const READ_BEFORE_FIRST_LOAD = 'the user settings were read before their first load';
@@ -284,7 +285,7 @@ export const createUserSettingsCache = ({ home, env, onWarning, keptRecords, app
     let text: JsonText;
     try {
       text = await readJsonText(file, isMissingFileError, asker);
-      integration = await readIntegrationFiles(home, integrationSelectionOf(sections), asker);
+      integration = await readIntegrationFiles(home, integrationSelectionOf(sections), asker, planProfiles);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       seenKey = undefined;
@@ -334,24 +335,24 @@ export const stopValuesOfSettings = ({ gateway, runtime, mcp }: Pick<ResolvedSet
 
 const STOP_VALUE_SECTIONS: SectionSelection = { gateway: true, runtime: ['drainTimeoutMs'], mcp: ['closeGraceMs'] };
 
-export const readUserAutoUpdates = async ({ home, env, signal, files }: Omit<LoadUserSettingsOptions, 'planProfiles' | 'sections'>): Promise<boolean> =>
-  (await loadUserSettings({ home, env, signal, ...(files === undefined ? {} : { files }), sections: { autoUpdates: true } })).settings.autoUpdates;
+export const readUserAutoUpdates = async ({ home, env, signal, files, planProfiles }: Omit<LoadUserSettingsOptions, 'sections'>): Promise<boolean> =>
+  (await loadUserSettings({ home, env, signal, planProfiles, ...(files === undefined ? {} : { files }), sections: { autoUpdates: true } })).settings.autoUpdates;
 
-export const readUserUpdateSettings = async ({ home, env, signal, files }: Omit<LoadUserSettingsOptions, 'planProfiles' | 'sections'>): Promise<ResolvedSettings['update']> =>
-  (await loadUserSettings({ home, env, signal, ...(files === undefined ? {} : { files }), sections: { update: true } })).settings.update;
+export const readUserUpdateSettings = async ({ home, env, signal, files, planProfiles }: Omit<LoadUserSettingsOptions, 'sections'>): Promise<ResolvedSettings['update']> =>
+  (await loadUserSettings({ home, env, signal, planProfiles, ...(files === undefined ? {} : { files }), sections: { update: true } })).settings.update;
 
-export const readUserStopValues = async (home: string, env: LayoutEnvironment, signal: AbortSignal, files?: FileSystem): Promise<StopValues> =>
-  stopValuesOfSettings((await loadUserSettings({ home, env, signal, ...(files === undefined ? {} : { files }), sections: STOP_VALUE_SECTIONS })).settings);
+export const readUserStopValues = async (home: string, env: LayoutEnvironment, signal: AbortSignal, planProfiles: PlanProfiles, files?: FileSystem): Promise<StopValues> =>
+  stopValuesOfSettings((await loadUserSettings({ home, env, signal, planProfiles, ...(files === undefined ? {} : { files }), sections: STOP_VALUE_SECTIONS })).settings);
 
 export type StopNoticePort = { onNotice(message: string): void };
 
-export type UserStopValuesOptions = StopNoticePort & { home: string; env: LayoutEnvironment; signal: AbortSignal; files?: FileSystem };
+export type UserStopValuesOptions = StopNoticePort & { home: string; env: LayoutEnvironment; signal: AbortSignal; planProfiles: PlanProfiles; files?: FileSystem };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export const readUserStopValuesOrDefault = async ({ home, env, signal, files, onNotice }: UserStopValuesOptions): Promise<StopValues> => {
+export const readUserStopValuesOrDefault = async ({ home, env, signal, planProfiles, files, onNotice }: UserStopValuesOptions): Promise<StopValues> => {
   try {
-    return await readUserStopValues(home, env, signal, files);
+    return await readUserStopValues(home, env, signal, planProfiles, files);
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     onNotice(`the stop values could not be read from the user settings (${messageOf(error)}); the default values were used`);
@@ -361,12 +362,12 @@ export const readUserStopValuesOrDefault = async ({ home, env, signal, files, on
 
 const STARTUP_STALL = 'the start-up stall limit';
 
-export const readUserStartupStallMsOrDefault = async ({ home, env, signal, files, onNotice }: UserStopValuesOptions): Promise<number> => {
+export const readUserStartupStallMsOrDefault = async ({ home, env, signal, planProfiles, files, onNotice }: UserStopValuesOptions): Promise<number> => {
   try {
     const asker = askerOf(signal, files);
     const read = await readUserJsonFile(home, asker);
     if (!read.found) return STARTUP_TIMEOUT_MS;
-    return (await userSettingsOf(home, env, read, undefined, asker, { daemon: true })).settings.daemon.startupStallMs;
+    return (await userSettingsOf(home, env, read, planProfiles, asker, { daemon: true })).settings.daemon.startupStallMs;
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     onNotice(`${STARTUP_STALL} could not be read from the user settings (${messageOf(error)}); the default value was used`);

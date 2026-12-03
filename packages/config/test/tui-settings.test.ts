@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_THEMES, loadSettings, loadUserSettings, writeTuiSetting } from '@momonga/config';
@@ -9,7 +10,7 @@ const UNABORTED = { lock: testKernelLock(), signal: new AbortController().signal
 const userTui = async (tui: Record<string, unknown> | undefined) => {
   const tree = makeTree();
   writeJson(userSettingsPath(tree), tui === undefined ? {} : { tui });
-  return (await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui;
+  return (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui;
 };
 
 const A11Y_OFF = { screenReader: false, reducedMotion: false, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true };
@@ -40,26 +41,26 @@ describe('tui.theme and tui.notify', () => {
   it.each(['solarized', '', 'Dark', 7, null])('refuses the theme %o with the list of the five ids', async (theme) => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { theme } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`${userSettingsPath(tree)}: invalid settings at /tui/theme: must be one of auto, dark, light, dark-colorblind, light-colorblind; got ${JSON.stringify(theme)}`);
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`${userSettingsPath(tree)}: invalid settings at /tui/theme: must be one of auto, dark, light, dark-colorblind, light-colorblind; got ${JSON.stringify(theme)}`);
   });
 
   it.each(['osc9', true])('refuses the notification value %o with the list of the three', async (notify) => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { notify } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`${userSettingsPath(tree)}: invalid settings at /tui/notify: must be one of auto, bell, off; got ${JSON.stringify(notify)}`);
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`${userSettingsPath(tree)}: invalid settings at /tui/notify: must be one of auto, bell, off; got ${JSON.stringify(notify)}`);
   });
 
   it('refuses a key the tui object does not have', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { themes: 'dark' } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/themes');
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/themes');
   });
 
   it('lets a project layer set a key over the user layer, key by key', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { theme: 'dark', notify: 'bell' } });
     writeJson(projectSettingsPath(tree), { tui: { theme: 'light-colorblind' } });
-    const { settings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const { settings } = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(settings.tui).toEqual({ theme: 'light-colorblind', notify: 'bell', ...A11Y_OFF });
   });
 });
@@ -71,7 +72,7 @@ describe('writeTuiSetting', () => {
     writeJson(file, { autoUpdates: false, tui: { notify: 'bell' } });
     await writeTuiSetting(tree.home, file, 'theme', 'dark-colorblind', UNABORTED);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ autoUpdates: false, tui: { notify: 'bell', theme: 'dark-colorblind' } });
-    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui).toEqual({ theme: 'dark-colorblind', notify: 'bell', ...A11Y_OFF });
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui).toEqual({ theme: 'dark-colorblind', notify: 'bell', ...A11Y_OFF });
   });
 
   it('creates the file when there is none', async () => {
@@ -111,7 +112,7 @@ describe('tui.screenReader and tui.reducedMotion', () => {
   it.each(['screenReader', 'reducedMotion'] as const)('refuses a value of %s that is not a boolean', async (name) => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { [name]: 'on' } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`/tui/${name}`);
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(`/tui/${name}`);
   });
 
   it('are written by writeTuiSetting beside the other keys', async () => {
@@ -133,13 +134,13 @@ describe('tui.attachFileMentions', () => {
   it('refuses a value that is not a boolean', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { attachFileMentions: 'no' } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/attachFileMentions');
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/attachFileMentions');
   });
 
   it('is written by the settings writer', async () => {
     const tree = makeTree();
     await writeTuiSetting(tree.home, userSettingsPath(tree), 'attachFileMentions', false, UNABORTED);
-    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.attachFileMentions).toBe(false);
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.attachFileMentions).toBe(false);
   });
 });
 
@@ -149,7 +150,7 @@ describe('tui.promptSuggestions', () => {
     if (layers.user !== undefined) writeJson(userSettingsPath(tree), { tui: { promptSuggestions: layers.user } });
     if (layers.project !== undefined) writeJson(projectSettingsPath(tree), { tui: { promptSuggestions: layers.project } });
     if (layers.local !== undefined) writeJson(localSettingsPath(tree), { tui: { promptSuggestions: layers.local } });
-    const { settings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const { settings } = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     return settings.tui.promptSuggestions;
   };
 
@@ -179,13 +180,13 @@ describe('tui.promptSuggestions', () => {
   it('refuses a value that is not a boolean', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { promptSuggestions: 'on' } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/promptSuggestions');
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/promptSuggestions');
   });
 
   it('is written by the settings writer', async () => {
     const tree = makeTree();
     await writeTuiSetting(tree.home, userSettingsPath(tree), 'promptSuggestions', false, UNABORTED);
-    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.promptSuggestions).toBe(false);
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.promptSuggestions).toBe(false);
   });
 });
 
@@ -198,14 +199,14 @@ describe('tui.sidebar', () => {
   it('refuses a value that is not a boolean', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { tui: { sidebar: 'yes' } });
-    await expect(loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/sidebar');
+    await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow('/tui/sidebar');
   });
 
   it('cannot be set by a project or local file', async () => {
     const tree = makeTree();
     writeJson(projectSettingsPath(tree), { tui: { sidebar: false } });
     writeJson(localSettingsPath(tree), { tui: { sidebar: false } });
-    const { settings, warnings } = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const { settings, warnings } = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(settings.tui.sidebar).toBe(true);
     expect(warnings).toContain(`${projectSettingsPath(tree)}: tui.sidebar is only honored in user settings; discarded`);
     expect(warnings).toContain(`${localSettingsPath(tree)}: tui.sidebar is only honored in user settings; discarded`);
@@ -214,6 +215,6 @@ describe('tui.sidebar', () => {
   it('is written by writeTuiSetting', async () => {
     const tree = makeTree();
     await writeTuiSetting(tree.home, userSettingsPath(tree), 'sidebar', false, UNABORTED);
-    expect((await loadUserSettings({ env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.sidebar).toBe(false);
+    expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).settings.tui.sidebar).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import type { PlanProfiles } from './models.ts';
 import { approvalDigest } from './settings.ts';
 import path from 'node:path';
 import type { HooksSettings, PermissionMode, ResolvedSecuritySettings, SkillPolicySpec, VigilTraceCondition } from '@momonga/protocol';
@@ -111,6 +112,7 @@ export type LoadSettingsOptions = {
   user?: UserLayer;
   kept?: KeptLayers;
   files?: FileSystem;
+  planProfiles: PlanProfiles;
 };
 
 export type LoadSettingsResult = {
@@ -428,13 +430,13 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
 export const mergeLayers = (layers: Layer[], models: ResolvedModels, home: string, projectDir: string, warnings: string[], env: LayoutEnvironment, { signal, paths }: Asker): Promise<ResolvedSettings> =>
   answeredLater(mergingLayers(layers, models, home, projectDir, warnings, env), paths, signal);
 
-export const loadSettings = async ({ home, env, projectDir, cli, trust, signal, user, kept, files }: LoadSettingsOptions): Promise<LoadSettingsResult> => {
+export const loadSettings = async ({ home, env, projectDir, cli, trust, signal, user, kept, files, planProfiles }: LoadSettingsOptions): Promise<LoadSettingsResult> => {
   const asker = askerOf(signal, files);
-  const loaded = await loadLayers({ home, projectDir, trust, asker, integration: READ_ALL_INTEGRATION_FILES, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
+  const loaded = await loadLayers({ home, projectDir, trust, asker, planProfiles, integration: READ_ALL_INTEGRATION_FILES, ...(user === undefined ? {} : { user }), ...(kept === undefined ? {} : { kept }) });
   let cliSettings: Settings;
   const cliWarnings: string[] = [];
   try {
-    cliSettings = normalizeHooks(assertSettings(cli, 'cli'), 'cli', cliWarnings);
+    cliSettings = normalizeHooks(assertSettings(cli, 'cli', planProfiles), 'cli', cliWarnings);
   } catch (error) {
     rethrowIfTransient(error);
     throw toConfigError(error);

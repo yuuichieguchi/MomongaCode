@@ -1,5 +1,5 @@
 import type { ErrorShape } from './budget-constants.ts';
-import type { AdapterSampling, Capabilities, ChainCapabilities, ConversationCapabilities, HealthResult, ListedCapabilities, ProbingCapabilities, ReasoningEffort, TargetAnswers, TargetBilling, UnavailableCapabilities } from './capabilities.ts';
+import type { AdapterSampling, Capabilities, ConversationCapabilities, HealthResult, ListedCapabilities, ProbingCapabilities, ReasoningEffort, TargetAnswers, TargetBilling, UnavailableCapabilities } from './capabilities.ts';
 import type { FunctionTool, InputItem, ToolChoice } from './open-responses.ts';
 import type { PlanAccountRef } from './plan-account.ts';
 import type { ModelOutputKind } from './model-jobs.ts';

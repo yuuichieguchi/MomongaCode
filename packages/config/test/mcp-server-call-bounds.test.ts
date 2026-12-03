@@ -1,10 +1,11 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { approvalDigestOf, assertSessionMcpServers, loadMcpServers } from '@momonga/config';
 import { makeTree, mcpJsonPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
 
 const signal = new AbortController().signal;
 
-const loadWith = (tree: ReturnType<typeof makeTree>) => loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
+const loadWith = (tree: ReturnType<typeof makeTree>) => loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
 
 describe('the per-server MCP call bounds: mcpServers.<name>.timeoutMs and mcpServers.<name>.idleTimeoutMs (host-bounds 4.5.2)', () => {
   it('keeps both keys of a user server, on a command server and on a URL server', async () => {

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -29,7 +30,7 @@ const runThroughFakeFm = async (settings: unknown, model: string) => {
   const home = makeHome();
   writeSettings(home, settings);
   await placeFakeFm(home, fm.binaryPath);
-  const handle = await launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
   return readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model, input: userInput('hello fm') }));
 };
 

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { EXIT_FAILURE, systemTiming } from '@momonga/foundation';
@@ -16,7 +17,7 @@ describe("momonga auth login: a pasted redirect that carries error= is the gatew
     echoed.resume();
     const denied = 'http://127.0.0.1:49152/auth/callback?error=access_denied&state=st-1';
     const code = await authLogin(
-      {
+      { planProfiles: PLAN_PROFILES,
         stdout: { write: (text) => void stdout.push(text) },
         stderr: { write: (text) => void stderr.push(text) },
         plan: backend.plan,

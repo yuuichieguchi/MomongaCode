@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -17,7 +18,7 @@ const resolvedTarget = async (target: Record<string, unknown>) => {
   const home = makeDir();
   fs.mkdirSync(path.join(home, '.momonga'), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(home, '.momonga', 'settings.json'), JSON.stringify({ models: modelsOf({ only: target }) }), { mode: 0o600 });
-  const { settings } = await loadUserSettings({ env: process.env, home, signal: new AbortController().signal });
+  const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal });
   const [resolved] = [...settings.models.models.values()];
   if (resolved === undefined) throw new Error('the settings resolved no model');
   return resolved;

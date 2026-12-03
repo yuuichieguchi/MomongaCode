@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +10,7 @@ import type { Tree } from './helpers.ts';
 const signal = new AbortController().signal;
 const DOCS = { type: 'stdio', command: 'npx', args: ['docs-server'] };
 
-const optionsOf = (tree: Tree, trust = trusting(tree)) => ({ env: {}, home: tree.home, trust, ...settingsWriterPorts(tree.home, { lock: testKernelLock(), signal }) });
+const optionsOf = (tree: Tree, trust = trusting(tree)) => ({ planProfiles: PLAN_PROFILES, env: {}, home: tree.home, trust, ...settingsWriterPorts(tree.home, { lock: testKernelLock(), signal }) });
 const mcpFile = (tree: Tree): string => path.join(tree.project, '.mcp.json');
 
 describe('writeProjectMcpServer: the one writer of the project .mcp.json', () => {
@@ -18,9 +19,9 @@ describe('writeProjectMcpServer: the one writer of the project .mcp.json', () =>
     writeJson(mcpFile(tree), { mcpServers: { wiki: { command: 'wiki' } } });
     await writeProjectMcpServer(tree.project, 'docs', DOCS, optionsOf(tree));
     expect(JSON.parse(fs.readFileSync(mcpFile(tree), 'utf8'))).toEqual({ mcpServers: { wiki: { command: 'wiki' }, docs: DOCS } });
-    const loaded = await loadMcpServers({ home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, signal });
+    const loaded = await loadMcpServers({ planProfiles: PLAN_PROFILES, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {}, signal });
     expect(loaded.enabled.map((server) => server.name)).toEqual(['docs']);
-    const pending = await pendingProjectItems({ env: {}, home: tree.home, projectDir: tree.project, trust: trusting(tree), agents: async () => [], signal });
+    const pending = await pendingProjectItems({ planProfiles: PLAN_PROFILES, env: {}, home: tree.home, projectDir: tree.project, trust: trusting(tree), agents: async () => [], signal });
     expect(pending.items.map((item) => (item.kind === 'mcp' ? item.name : item.kind))).toEqual(['wiki']);
   });
 

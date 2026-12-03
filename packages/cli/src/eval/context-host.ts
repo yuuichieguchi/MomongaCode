@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import path from 'node:path';
 import {
   MANAGED_SERVERS,
@@ -43,6 +44,7 @@ export type ContextRuntime = Pick<
 >;
 
 export type ContextHostEffects = {
+  planProfiles: PlanProfiles;
   lock: KernelLockMechanism;
   platform: NodeJS.Platform;
   env: Readonly<Record<string, string | undefined>>;
@@ -323,7 +325,7 @@ export const liveSettingsFor = (user: UserModels, models: readonly string[], rel
   }
   const [first, ...rest] = operations;
   if (first === undefined) throw new ContextHostError('a case home needs at least one model');
-  const plan = planModelsEdit({}, [first, ...rest], { kinds: SERVER_KINDS });
+  const plan = planModelsEdit({}, [first, ...rest], { kinds: SERVER_KINDS, planProfiles: user.planProfiles });
   if ('refused' in plan) throw new ContextHostError(`the settings of a case home could not be built: ${plan.refused.message}`);
   const written = plan.document['models'];
   if (!isRecord(written)) throw new TypeError('the planned settings of a case home hold no models');
@@ -517,7 +519,7 @@ export const createHomes = <Runtime extends ContextRuntime = ContextRuntime>(eff
     const follow: EventFollow = {
       clock: { now: () => effects.now(), sleep: (milliseconds, signal) => effects.after(milliseconds, signal ?? options.interrupt) },
       random: () => effects.random(),
-      reconnectBoundMs: await daemonReadyBoundMs({ home: root, env: daemonEnv }, refuseSettingsNotice),
+      reconnectBoundMs: await daemonReadyBoundMs({ home: root, env: daemonEnv, planProfiles: effects.planProfiles }, refuseSettingsNotice),
       restoreConnection: () => effects.startDaemon(root, paths, daemonEnv),
     };
     return {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import type { ClassifiedError, ErrorType } from '@momonga/protocol';
 import { createFakeClock } from '@momonga/testkit';
 import { CHAT_COMPLETIONS_VOCABULARY } from '../src/adapters/chat-completions/vocabulary.ts';
@@ -8,7 +8,7 @@ import { StreamFailure } from '../src/adapters/shared/failures.ts';
 import { httpErrorOf, nestedErrorDetail } from '../src/adapters/shared/http-error.ts';
 import { START_MS } from './gateway-helpers.ts';
 
-const RULES = planProfileOf('chatgpt').errorRules;
+const RULES = planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules;
 const classify = createUpstreamClassifier('plan route', RULES);
 
 type Decision = { type: ErrorType; code: string; retryable: boolean; verdict: 'failure' | 'neutral'; fallback: 'next' | 'stop'; credential: 'keep' | 'pause' | 'rejected' };

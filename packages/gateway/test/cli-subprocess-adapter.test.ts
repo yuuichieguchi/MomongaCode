@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { CREDENTIAL_CAPABILITY_ENV, EXTERNAL_CLI_PATH_ENV, externalCliEnv, hostUsername } from '@momonga/foundation';
 import { TEST_FENCE, createFakeClock, createFakeTimers } from '@momonga/testkit';
 import type { AdapterContext, AdapterRequest, StreamEvent } from '@momonga/protocol';
@@ -10,7 +10,7 @@ import type { CliChildProcess } from '../src/adapters/cli-subprocess/adapter.ts'
 import { parseExternalCliStatus } from '../src/adapters/cli-subprocess/status.ts';
 import { createRequestValidator } from '../src/core/validation.ts';
 
-const CLAUDE_PROFILE = planProfileOf('claude-code');
+const CLAUDE_PROFILE = planProfileOf(PLAN_PROFILES, 'claude-code');
 const CLAUDE_CLI = CLAUDE_PROFILE.externalCli!;
 
 const makeFakeChild = (script: { lines?: string[]; stderr?: string; code?: number | null; error?: NodeJS.ErrnoException; holdOpen?: boolean }) => {

@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { HEALTH_CHILD_COUNTS_BOUND_MS, syncPaths } from '@momonga/foundation';
 import path from 'node:path';
 import type fs from 'node:fs';
@@ -77,6 +78,7 @@ import type { SuccessorLauncher } from './successor.ts';
 
 export type SupervisorOptions = {
   home: string;
+  planProfiles: PlanProfiles;
   version: string;
   generation: number;
   launcher: Launcher;
@@ -285,12 +287,13 @@ export const startSupervisor = async (options: SupervisorOptions): Promise<Super
 
     const stopValues = options.stopValues ?? createStopValuesReader({ onNotice: (detail) => log(settingsWarning({ detail })) });
     const settings = createUserSettingsCache({ env: process.env,
+      planProfiles: options.planProfiles,
       home: canonicalHome,
       onWarning: (detail) => log(settingsWarning({ detail })),
       keptRecords: noKeptRecords,
       onLoaded: (loaded) => stopValues.remember(stopValuesOfSettings(loaded.settings)),
     });
-    const changeKey = (): Promise<string> => userSettingsChangeKey(canonicalHome, lifetime.signal);
+    const changeKey = (): Promise<string> => userSettingsChangeKey(canonicalHome, lifetime.signal, options.planProfiles);
 
     const endByItself = (): void => {
       if (ended || draining) return;
@@ -541,7 +544,7 @@ export const startSupervisor = async (options: SupervisorOptions): Promise<Super
     let lastWrittenSeq: number | undefined;
     const recordApplied = async (key: string | undefined): Promise<void> => {
       try {
-        const written = await writeAppliedRecord(canonicalHome, own.settingsApplied, lastWrittenSeq, { env: process.env, signal: lifetime.signal, random: systemRandom, lock: lockMechanism });
+        const written = await writeAppliedRecord(canonicalHome, own.settingsApplied, lastWrittenSeq, { env: process.env, signal: lifetime.signal, random: systemRandom, lock: lockMechanism, planProfiles: options.planProfiles });
         if (written.kind !== 'invalid') lastWrittenSeq = written.seq;
       } catch (error) {
         if (lifetime.signal.aborted || key === recordFailedKey) return;

@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { getRequestListener } from '@hono/node-server';
 import { HOST_READ_BOUND_MS, isLoopbackAddress, listenUnix, startDeadlineSignal } from '@momonga/foundation';
 import type { StopValues } from '@momonga/foundation';
+import { planTargetRefsOf } from '@momonga/protocol';
 import { createCompactionCodec } from '../core/compaction.ts';
 import { createFenceBoundary } from '../core/fence-boundary.ts';
 import { createReasoningOriginCodec } from '../core/reasoning-origin.ts';
@@ -93,7 +94,7 @@ const fixedEpochs = (options: FixedModelsOptions & Pick<GatewayOptions, 'clock' 
     router: createRouter({ config: options.config, adapters: options.adapters, clock: options.clock, timers: options.timers, ...shared }),
     priceTable: options.priceTable,
     telemetry: options.telemetry,
-    planTargets: Object.entries(targets).flatMap(([name, target]) => (target.plan === undefined ? [] : [{ name, ...target.plan }])),
+    planTargets: planTargetRefsOf(Object.entries(targets).map(([name, target]) => [name, target.plan] as const)),
   };
   return {
     epochs: { acquire: async () => ({ value: epoch, release: () => undefined }), close: async () => undefined },

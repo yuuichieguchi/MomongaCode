@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -43,7 +44,7 @@ const makeHome = () => {
 };
 
 const cacheOf = (home: string, appliedRecord?: string) =>
-  createUserSettingsCache({ env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords, ...(appliedRecord === undefined ? {} : { appliedRecord }) } as UserSettingsCacheOptions);
+  createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords, ...(appliedRecord === undefined ? {} : { appliedRecord }) } as UserSettingsCacheOptions);
 
 const modelOf = async (cache: ReturnType<typeof cacheOf>): Promise<string | undefined> => servedModelOf((await cache.loadOrKeep(NOT_ABORTED)).settings);
 

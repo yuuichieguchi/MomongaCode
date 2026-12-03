@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import * as config from '@momonga/config';
 import { loadUserSettings } from '@momonga/config';
@@ -135,7 +136,7 @@ describe('the server name derived from a connection (I-N11)', () => {
           );
           if (accepted) added += 1;
           else expect(textOf(home), `seed ${seed}`).toBe(before);
-          const views = ((await loadUserSettings({ env: process.env, home: home.tree.home, signal: new AbortController().signal })).settings.models as unknown as { views: readonly { provider: string; canon: string }[] }).views;
+          const views = ((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: home.tree.home, signal: new AbortController().signal })).settings.models as unknown as { views: readonly { provider: string; canon: string }[] }).views;
           expect(new Set(views.map((view) => view.canon)).size, `seed ${seed}`).toBe(views.length);
         }
       }

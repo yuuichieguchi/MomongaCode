@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,7 +22,7 @@ const trustedFolder = async (f: Fixture): Promise<void> => {
 
 const settingsOf = async (f: Fixture) =>
   (
-    await loadSettings({ env: process.env,
+    await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env,
       home: f.temp.home,
       projectDir: f.temp.project,
       cli: {},

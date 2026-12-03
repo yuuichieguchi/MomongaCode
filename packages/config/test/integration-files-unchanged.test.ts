@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { approvalDigestOf, createUserSettingsCache, hookGroupApprovalDigestOf, loadMcpServers, loadSettings, noKeptRecords } from '@momonga/config';
 import type { HookMatcherGroup } from '@momonga/protocol';
@@ -8,10 +9,10 @@ const signal = new AbortController().signal;
 
 const group = (command: string): HookMatcherGroup => ({ hooks: [{ type: 'command', command, timeout: 5 }] });
 
-const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
+const settingsOf = (tree: Tree, cli: Record<string, unknown> = {}) => loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal, home: tree.home, projectDir: tree.project, cli, trust: trusting(tree) });
 
 const serversOf = (tree: Tree, referenceEnv: Record<string, string> = {}) =>
-  loadMcpServers({ signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: referenceEnv, referenceEnv });
+  loadMcpServers({ planProfiles: PLAN_PROFILES, signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: referenceEnv, referenceEnv });
 
 const commandsOf = (groups: readonly HookMatcherGroup[] | undefined): string[] => (groups ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
 
@@ -93,7 +94,7 @@ describe('with no hooks or mcp files and no new keys, the settings load as on ma
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { hooks: { Stop: [group('user')] } });
     const warnings: string[] = [];
-    const cache = createUserSettingsCache({ env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
+    const cache = createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, onWarning: (message) => warnings.push(message), keptRecords: noKeptRecords });
     await cache.load(signal);
     expect(commandsOf(cache.read().settings.hooks.Stop)).toEqual(['user']);
     expect(warnings).toEqual([]);

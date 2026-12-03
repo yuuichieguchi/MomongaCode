@@ -1,5 +1,5 @@
 import { HOOK_STOPPED_CODE, hookDisplayOf, PLAN_CREDENTIAL_REJECTED_CODE, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PRECONDITION_FAILED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_COMMAND, SIGN_IN_REQUIRED_CODE, TARGET_NOT_READY, TUI_SIGN_IN_COMMAND, USER_PROMPT_BLOCKED_CODE } from '@momonga/protocol';
-import { PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
 import type { HookExecution, PlanAccountRef, Surface } from '@momonga/protocol';
 import type { PermissionDenial, PermissionDenialSource, PublicRunEvent, ResidualRiskCode, RunReport } from '@momonga/protocol';
 
@@ -137,7 +137,7 @@ const planRunErrorLines = (error: { code: string; message: string }, plan: PlanA
   }
 };
 
-export const externalLoginCommandOf = (profile: string): string | undefined => (Object.hasOwn(PLAN_PROFILES, profile) ? PLAN_PROFILES[profile]?.externalCli?.loginCommand : undefined);
+export const externalLoginCommandOf = (profiles: PlanProfiles, profile: string): string | undefined => (Object.hasOwn(profiles, profile) ? profiles[profile]?.externalCli?.loginCommand : undefined);
 
 const SIGN_IN_CODES: ReadonlySet<string> = new Set([SIGN_IN_REQUIRED_CODE, PLAN_CREDENTIAL_REJECTED_CODE]);
 
@@ -147,8 +147,8 @@ const externalCliRunErrorLines = (error: { code: string; message: string }, surf
   return undefined;
 };
 
-export const describeRunError = (error: { code: string; message: string; plan?: PlanAccountRef }, surface: Surface): string[] => {
-  const loginCommand = error.plan === undefined ? undefined : externalLoginCommandOf(error.plan.profile);
+export const describeRunError = (error: { code: string; message: string; plan?: PlanAccountRef }, surface: Surface, planProfiles: PlanProfiles): string[] => {
+  const loginCommand = error.plan === undefined ? undefined : externalLoginCommandOf(planProfiles, error.plan.profile);
   const externalLines = loginCommand === undefined ? undefined : externalCliRunErrorLines(error, surface, loginCommand);
   if (externalLines !== undefined) return externalLines;
   const planLines = surface !== 'tui' && error.plan !== undefined ? planRunErrorLines(error, error.plan) : undefined;

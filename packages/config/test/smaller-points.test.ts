@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as config from '@momonga/config';
-import { telemetryWithReferences } from '@momonga/config';
+import { PLAN_PROFILES, telemetryWithReferences } from '@momonga/config';
 import { assertSettings } from '../src/settings.ts';
 
 const messageOf = (run: () => unknown): string => {
@@ -22,13 +22,13 @@ const connectionWith = (adapter: string, keys: Record<string, string>): unknown 
 
 describe('a connection with both or neither credential key names the other key (config-C24 R6)', () => {
   it.each(['chat-completions', 'anthropic'])('both keys on %s: set one of apiKeyEnv or apiKeySecret, not both', (adapter) => {
-    expect(messageOf(() => assertSettings(connectionWith(adapter, { apiKeyEnv: 'API_KEY', apiKeySecret: 'key' }), 'settings.json'))).toBe(
+    expect(messageOf(() => assertSettings(connectionWith(adapter, { apiKeyEnv: 'API_KEY', apiKeySecret: 'key' }), 'settings.json', PLAN_PROFILES))).toBe(
       'settings.json: invalid settings at /models/connections/0: set one of apiKeyEnv or apiKeySecret, not both',
     );
   });
 
   it('neither key where one is needed: needs apiKeyEnv or apiKeySecret', () => {
-    expect(messageOf(() => assertSettings(connectionWith('anthropic', {}), 'settings.json'))).toBe('settings.json: invalid settings at /models/connections/0: needs apiKeyEnv or apiKeySecret');
+    expect(messageOf(() => assertSettings(connectionWith('anthropic', {}), 'settings.json', PLAN_PROFILES))).toBe('settings.json: invalid settings at /models/connections/0: needs apiKeyEnv or apiKeySecret');
   });
 });
 

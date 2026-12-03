@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { USER_LAYER_ONLY_SETTINGS, loadSettings, mergeSkillPolicySpec } from '@momonga/config';
 import { localSettingsPath, makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -6,7 +7,7 @@ describe('security, skillPolicies, and tracePolicies settings', () => {
   it('defaults security.vigil to true and security.skillGuard to fractional', async () => {
     const tree = makeTree();
     writeJson(userSettingsPath(tree), { permissions: { allow: [] } });
-    const loaded = await loadSettings({ home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
+    const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
     expect(loaded.settings.security).toEqual({ vigil: true, skillGuard: 'fractional' });
     expect(loaded.settings.skillPolicies).toEqual({});
     expect(loaded.settings.tracePolicies).toEqual([]);
@@ -22,7 +23,7 @@ describe('security, skillPolicies, and tracePolicies settings', () => {
       security: { vigil: false, skillGuard: 'off' },
     });
     expect(USER_LAYER_ONLY_SETTINGS).toContain('security');
-    const loaded = await loadSettings({ home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
+    const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
     expect(loaded.settings.security).toEqual({ vigil: true, skillGuard: 'fractional' });
     expect(loaded.warnings).toContain(`${projectFile}: security is only honored in user settings; discarded`);
   });
@@ -53,7 +54,7 @@ describe('security, skillPolicies, and tracePolicies settings', () => {
       },
       tracePolicies: [{ kind: 'never_after', trigger: 'mcp', forbid: 'secret' }],
     });
-    const loaded = await loadSettings({ home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
+    const loaded = await loadSettings({ planProfiles: PLAN_PROFILES, home: tree.home, env: {}, projectDir: tree.project, cli: {}, trust: trusting(tree), signal: AbortSignal.timeout(5000) });
     expect(loaded.settings.skillPolicies['deploy']).toEqual({
       tools: ['Read', 'Bash'],
       deny: ['Bash(rm *)', 'Write(.env)'],

@@ -1,6 +1,5 @@
 import path from 'node:path';
 import {
-  PLAN_PROFILES,
   isConversationTarget,
   requestPlanProfilesOf,
   createPinnedDerivation,
@@ -25,7 +24,7 @@ import {
   upstreamEndpointOf,
 } from '@momonga/config';
 import type { ResolvedModel, ResolvedModels, ResolvedSettings } from '@momonga/config';
-import { CAPABILITIES_UNKNOWN_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_PAUSED_CODE, WORDS, displayMapOf, planAccountRefOf, PLAN_STORE_UNREADABLE_STATE, PLAN_STORE_UNWRITABLE_STATE } from '@momonga/protocol';
+import { CAPABILITIES_UNKNOWN_CODE, PLAN_USE_NOT_ENABLED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_PAUSED_CODE, WORDS, displayMapOf, planAccountRefOf, planTargetRefsOf, PLAN_STORE_UNREADABLE_STATE, PLAN_STORE_UNWRITABLE_STATE } from '@momonga/protocol';
 import type { ManagedServerDescription, PlanAccountRef, ReasoningCapability, ReasoningEffort, PlanHealthReason, TargetHealthReason, GatewayHealth } from '@momonga/protocol';
 import {
   acquireProcessLock,
@@ -149,7 +148,6 @@ import { createPlanSignIn } from './plan/signin.ts';
 import type { AuthSource, PlanHealth } from './plan/auth-source.ts';
 import type { PlanEvents } from './plan/events.ts';
 import type { PlanOutbound, PlanScope } from './plan/outbound.ts';
-import type { PlanTargetRef } from './plan/api.ts';
 import type { ProbeOutputPolicy } from './probe/decide.ts';
 import type { UpstreamEndpoint } from './adapters/shared/http-client.ts';
 import { GATEWAY_CONFIG_DEFAULTS, PLAN_SESSION_DEFAULTS } from './defaults.ts';
@@ -210,7 +208,7 @@ export type StartGatewayProcessOptions = ProcessPorts & {
   measureEndpoint?: MeasureEndpointPort<EndpointMeasurement>;
   measureOllama?: MeasureEndpointPort<OllamaMeasurement>;
   stopValues?: StopValuesReader;
-  planProfiles?: PlanProfiles;
+  planProfiles: PlanProfiles;
   planStore?: (store: ListableCredentialStore) => ListableCredentialStore;
   role?: RolePort;
   requestShutdown?: () => void;
@@ -887,9 +885,6 @@ const isPlanTarget = (target: ResolvedTarget): target is PlanTarget => 'plan' in
 
 const planTargetsOf = (settings: ResolvedSettings): PlanTarget[] => [...settings.models.models.values()].filter(isPlanTarget);
 
-const planTargetRefsOf = (settings: ResolvedSettings): PlanTargetRef[] =>
-  planTargetsOf(settings).map((target) => ({ name: target.canon, profile: target.plan.profile, ...(target.plan.account === undefined ? {} : { account: target.plan.account }) }));
-
 export const keyGroupOf = (target: ResolvedTarget): { keyGroup?: string } => {
   const fields: Readonly<Record<string, unknown>> = target;
   if (fields['apiKeyEnv'] === undefined && fields['apiKeySecret'] === undefined) return {};
@@ -1080,7 +1075,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
 
   try {
     signal?.throwIfAborted();
-    const planProfiles = options.planProfiles ?? PLAN_PROFILES;
+    const { planProfiles } = options;
     const requestProfiles = requestPlanProfilesOf(planProfiles);
     const cache = createUserSettingsCache({ env: process.env,
       home: options.home,
@@ -1244,6 +1239,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
       settingsFile: paths.settingsFile,
       lock: kernelLock,
       profiles: requestProfiles,
+      planProfiles,
       sessions,
       externalCliStatusExec,
       signIn: createPlanSignIn({
@@ -1555,7 +1551,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
         });
         for (const credential of credentialValuesOf(options.env, credentialEnvNames(current.models), new Map(), (message) => logger.warn(message), outbound.config)) shared.redactor.add(credential);
         epoch = {
-          gateway: { router, priceTable, telemetry: undefined, planTargets: planTargetRefsOf(current) },
+          gateway: { router, priceTable, telemetry: undefined, planTargets: planTargetRefsOf([...current.models.models.values()].map((target) => [target.canon, 'plan' in target ? target.plan : undefined] as const)) },
           priceTable,
           parts,
           network: outbound,

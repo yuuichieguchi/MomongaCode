@@ -395,12 +395,13 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
     handoff: LockHandoff | undefined,
   ): Promise<{ marker: DaemonMarker; handle: ChildHandle; capability: string | undefined }> => {
     const skippedNames: string[] = [];
+    const planCommandPath = typeof options.env['PATH'] === 'string' && options.env['PATH'] !== '' ? options.env['PATH'] : undefined;
     const resolved = resolveLaunch({
       role,
       launcher: options.launcher,
       home: options.home,
       generation: options.generation,
-      ...omitUndefined({ runtime: options.runtime, gateway: options.gateway }),
+      ...omitUndefined({ runtime: options.runtime, gateway: options.gateway, planCommandPath: role === 'runtime' ? planCommandPath : undefined }),
       baseEnv: definedEnv(options.env),
       separateEnv: (merged) =>
         role === 'gateway'
@@ -409,7 +410,6 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
     });
     if (role === 'gateway') reportSkippedNames(skippedNames);
     const spawnCapability = role === 'gateway' ? randomBytes(CAPABILITY_BYTES).toString('hex') : undefined;
-    const externalCliPath = role === 'gateway' && typeof options.env['PATH'] === 'string' && options.env['PATH'] !== '' ? options.env['PATH'] : undefined;
     const marker = openDaemonMarker(options.paths.markers.daemons, role, options.markerPorts?.files);
     try {
       const handle = await options.spawn(resolved.command, resolved.args, {
@@ -419,7 +419,7 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
           [SETTINGS_APPLIED_ENV]: generationLayout(options.home, options.generation).settingsApplied,
           ...(handoff === undefined ? {} : handoff.env),
           ...(spawnCapability === undefined ? {} : { [CREDENTIAL_CAPABILITY_ENV]: spawnCapability }),
-          ...(externalCliPath === undefined ? {} : { [EXTERNAL_CLI_PATH_ENV]: externalCliPath }),
+          ...(role === 'gateway' && planCommandPath !== undefined ? { [EXTERNAL_CLI_PATH_ENV]: planCommandPath } : {}),
         },
         markerFile: marker.path,
         stdio: childStdio(marker.fd, handoff?.descriptor),

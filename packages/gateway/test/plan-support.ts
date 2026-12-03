@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import type { RequestPlanProfile } from '@momonga/config';
 import { CredentialStoreError, createEncryptedCredentialStore, endedStoreCall, momongaLayout, nodeFileSystem, sleep, systemTiming } from '@momonga/foundation';
 import type { CredentialEntry, FileSystem, KernelLockMechanism, LimitTiming, ListableCredentialStore, SecretBackend, SecretStore } from '@momonga/foundation';
@@ -184,7 +184,7 @@ export type Harness = {
 export const recordKey = (account: string): string => `plan/${PROFILE_ID}/${account}`;
 
 export const profileFor = (auth: SiwcAuth): RequestPlanProfile => {
-  const shipped = planProfileOf(PROFILE_ID);
+  const shipped = planProfileOf(PLAN_PROFILES, PROFILE_ID);
   return {
     ...shipped,
     oauth: { ...shipped.oauth!, issuer: auth.issuer, discoveryUrl: auth.discoveryUrl, authorizeUrl: auth.authorizeUrl, tokenUrl: auth.tokenUrl, jwksUrl: auth.jwksUrl },

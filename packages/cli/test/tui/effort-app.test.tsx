@@ -1,6 +1,8 @@
 import { MODEL_SETTINGS_ROW } from '@momonga/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { SCRIPTED_MODEL } from '@momonga/testkit';
+import { PLAN_PROFILES, assertPlanProfile } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
+import { SCRIPTED_MODEL, TEST_AGENT_PROFILE_ID, testAgentProfileData } from '@momonga/testkit';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { freshPlace, stored, writeSettings } from './settings-harness.tsx';
 import type { Place } from './settings-harness.tsx';
@@ -102,6 +104,21 @@ describe('the effort line while the model is still measured', () => {
 });
 
 describe('/effort', () => {
+  it('starts and saves the level when the settings also hold a target of an agent-kind profile of the set the backend was given, and keeps that target', async () => {
+    const place = freshPlace();
+    settingsWith(place, {});
+    const agentConnection = { adapter: 'acp-agent', plan: { profile: TEST_AGENT_PROFILE_ID }, models: [{ id: 'agent-model' }] };
+    const written = stored(place.userFile) as { models: { connections: unknown[] } };
+    writeSettings(place.userFile, { ...written, models: { ...written.models, connections: [...written.models.connections, agentConnection] } });
+    const planProfiles: PlanProfiles = { ...PLAN_PROFILES, [TEST_AGENT_PROFILE_ID]: assertPlanProfile(testAgentProfileData(), 'test profile') };
+    const app = await started({ reasoning: DECLARED, planProfiles }, place);
+    await app.type('', shows('effort: medium'), 'the start figure is drawn');
+    await app.type(`/effort high${KEYS.enter}`, shows('effort: high for scripted-model; saved'), 'the level is set and saved');
+    expect(savedEffortOf(place, SCRIPTED_MODEL)).toBe('high');
+    expect((stored(place.userFile) as { models: { connections: unknown[] } }).models.connections).toContainEqual(agentConnection);
+    app.close();
+  });
+
   it('sets an accepted level from its argument, saves it for the model and rewrites the effort line of the start figure', async () => {
     const place = freshPlace();
     settingsWith(place, {});

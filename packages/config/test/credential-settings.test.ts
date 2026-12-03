@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { loadSettings } from '@momonga/config';
 import { makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
@@ -5,7 +6,7 @@ import { makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } 
 const CREDENTIALS = { env: ['MYCO_*', 'SERVICE_ID'], keep: ['SSH_AUTH_SOCK'], valuePatterns: ['^ghp_'] };
 
 const load = (tree: ReturnType<typeof makeTree>, cli: Record<string, unknown> = {}) =>
-  loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: cli as never, trust: trusting(tree) });
+  loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: cli as never, trust: trusting(tree) });
 
 const credentialsOf = (settings: unknown): unknown => (settings as { credentials?: unknown }).credentials;
 

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -42,7 +43,7 @@ const launch = async (target: Record<string, unknown>, extra: Partial<GatewayPro
   const role = switchableRole('serving');
   const runtime: { standing: RuntimeStanding; dials: number } = { standing: 'gone', dials: 0 };
   const shutdowns = { requested: 0 };
-  const handle = await launchGateway({
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
     generation: FIRST_GENERATION,
     home,
     env: baseEnv(home),

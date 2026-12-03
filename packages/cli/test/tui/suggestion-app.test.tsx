@@ -23,7 +23,7 @@ import { RESUME_PICKER_TITLE } from '../../src/tui/commands/resume.ts';
 import { busyHint } from '../../src/tui/busy-input.ts';
 import type { KeyName, TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { SCRIPTED_MODEL, testKernelLock } from '@momonga/testkit';
-import { writeTuiSetting } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf, writeTuiSetting } from '@momonga/config';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -281,7 +281,7 @@ describe('esc and the suggestion', () => {
     const plan = await startPlan({ accounts: [] }, { initialPrompt: 'fix the test' });
     const backend = plan.backend as unknown as FakeBackend;
     const replies = answering(backend);
-    const invitation = invitationLine({ profile: CHATGPT }, DEFAULT_KEY_TABLE);
+    const invitation = invitationLine({ profile: CHATGPT.id, title: planProfileOf(PLAN_PROFILES, CHATGPT.id).messages.inviteTitle }, DEFAULT_KEY_TABLE);
     await untilFrame(plan.app, () => backend.started.length === 1);
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Fixed it.' }));
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
@@ -855,7 +855,7 @@ describe('esc with a selection, the invitation line and the suggestion', () => {
     const plan = await startPlan({ accounts: [] }, { initialPrompt: 'fix the test' });
     const backend = plan.backend as unknown as FakeBackend;
     const replies = answering(backend);
-    const invitation = invitationLine({ profile: CHATGPT }, DEFAULT_KEY_TABLE);
+    const invitation = invitationLine({ profile: CHATGPT.id, title: planProfileOf(PLAN_PROFILES, CHATGPT.id).messages.inviteTitle }, DEFAULT_KEY_TABLE);
     await untilFrame(plan.app, () => backend.started.length === 1);
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Fixed it.' }));
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));

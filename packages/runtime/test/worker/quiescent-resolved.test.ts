@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadUserSettings } from '@momonga/config';
@@ -14,7 +15,7 @@ const settingsWith = async (env: Env, onQuiescent: 'report' | 'wait' | undefined
   fs.mkdirSync(directory, { recursive: true });
   const night = { ask: [`Write(/${path.join(env.project, 'out.txt')})`], ...(onQuiescent === undefined ? {} : { onQuiescent }) };
   fs.writeFileSync(path.join(directory, 'settings.json'), JSON.stringify({ mandates: { night } }));
-  return (await loadUserSettings({ env: process.env, home: env.home, signal: new AbortController().signal })).settings;
+  return (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: env.home, signal: new AbortController().signal })).settings;
 };
 
 const quiescentOf = async (onQuiescent: 'report' | 'wait' | undefined) => {

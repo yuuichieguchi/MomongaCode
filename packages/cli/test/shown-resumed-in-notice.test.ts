@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { testKernelLock } from '@momonga/testkit';
 import { messageOf } from '@momonga/protocol';
 import { describe, expect, it } from 'vitest';
@@ -20,7 +21,7 @@ const context: NoticeContext = { runtime: quietRuntime, session: { ...SESSION, c
 const shown = async (sources: readonly NoticeSource[]): Promise<string[]> => (await Promise.all(sources.map((source) => source(context)))).flat();
 
 const sourcesOf = (resumedIn: string | undefined): readonly NoticeSource[] =>
-  defaultNoticeSources({ env: {}, home: freshHome(), interrupt: new AbortController().signal }, {} as never, () => testKernelLock(), {
+  defaultNoticeSources({ planProfiles: PLAN_PROFILES, env: {}, home: freshHome(), interrupt: new AbortController().signal }, {} as never, () => testKernelLock(), {
     updateSource: async () => [],
     ...(resumedIn === undefined ? {} : { resumedIn }),
   });

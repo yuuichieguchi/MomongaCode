@@ -1,3 +1,4 @@
+import { GATEWAY_ACCOUNTS } from '../src/client/gateway-client.ts';
 import http from 'node:http';
 import path from 'node:path';
 import type { EntryIo } from '@momonga/foundation';
@@ -114,7 +115,7 @@ describe('every call of the CLI gateway client is sent once more when a retired 
     const reading = clientAcross(context, [retired.socketPath, serving.socketPath]);
     const writing = clientAcross(context, [retired.socketPath, serving.socketPath]);
 
-    expect(await reading.client.plan.accounts()).toEqual(ACCOUNTS);
+    expect(await reading.client[GATEWAY_ACCOUNTS]()).toEqual(ACCOUNTS);
     expect(await writing.client.plan.resetHost()).toEqual({ hostId: 'host-1' });
 
     expect(retired.requests).toHaveLength(2);

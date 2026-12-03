@@ -1,3 +1,4 @@
+import type { PlanProfiles } from '@momonga/config';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { MarkerOwners } from '@momonga/tools';
@@ -6,10 +7,10 @@ import type { ProjectMandate } from '@momonga/config';
 import type { AutoFitKey, CredentialRules, PermissionRule } from '@momonga/config';
 import { canonicalJson, createRedactor, hostPaths, sha256Hex } from '@momonga/foundation';
 import type { Clock, FileSystem, GenerationRole, PathResolver, Redactor } from '@momonga/foundation';
-import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, DEFAULT_SESSION_INBOUND_POLICY, SESSION_NAME_MAX_CHARS, AUTO_MODE_UNAVAILABLE, unknownClassifierMessage, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, RUN_STATUSES, messageOf, agentReadiness, canDoJob, isTargetProbeFailed, displayMapOf, startModelOf, isTargetProbing, modelJobRefusal, modelRefErrorOf, readinessText, resolveStoredModelRef, resolveTypedModelRef, storedModelRef, typedModelText, CLIENT_ID_HEADER, HOOK_BLOCKING_EXIT_CODE, INBOX_FULL_CODE, POLICY_REFUTED_CODE, USER_SHELL_RUN_ACTIVE_CODE, policyRefutedMessage, refusingRefutations, inboxFullMessage, outputReserveFor, interruptedWorkOf, approvalEndingText, SURFACES, SURFACE_HEADER, AGENT_ACCOUNTS_PATH, AGENT_CHECK_ALL, AGENT_CHECK_PARAM, agentCheckingOf } from '@momonga/protocol';
 import { ISSUE_PIN } from './issues.ts';
 import type { IssuePort, IssueRead } from './issues.ts';
-import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition } from '@momonga/protocol';
+import type { HooksSettings, IssueReference, Mandate, Capabilities, CostBreakdownView, GatewayCostReportView, ModelViews, PermissionMode, ResolvedSecuritySettings, RetentionStatusView, RunStatus, RunTraceView, CompactSessionRequest, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, SkillInspectEntry, SkillPolicySpec, SkillsInspectResponse, Surface, VigilTraceCondition, PlanAgentAccountsResponse, AgentChecking } from '@momonga/protocol';
 import { mentionsOf } from '@momonga/context';
 import type { AttachedMentions } from '@momonga/context';
 import { SkillActivationError, UnknownSkillError, narrowingNotesOf } from '@momonga/skills';
@@ -120,6 +121,7 @@ export type SessionCreateSettings = {
 };
 
 export type RunAppDeps = {
+  planProfiles: PlanProfiles;
   store: RuntimeStore;
   clock: Clock;
   home: string;
@@ -170,6 +172,7 @@ export type RunAppDeps = {
   reportCost: ReportRouteDeps['reportCost'];
   runTraceContent: ReportRouteDeps['runTraceContent'];
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
+  agentAccounts: (checking: AgentChecking, signal: AbortSignal) => Promise<PlanAgentAccountsResponse>;
   mcp: McpAdminPort;
   fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
   modelReasoningNotices: ModelNotices;
@@ -1127,12 +1130,19 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   route('/v1/runs/:id/trace', { GET: runTrace });
   registerToolResultRoutes(route, { store });
   route('/v1/cost', { GET: cost });
+  route(AGENT_ACCOUNTS_PATH, {
+    GET: async (context) => {
+      const checking = agentCheckingOf(context.req.queries(AGENT_CHECK_PARAM) ?? []);
+      if (checking === undefined) throw invalidRequest(`${AGENT_CHECK_PARAM} names one subscription provider or ${AGENT_CHECK_ALL}`, AGENT_CHECK_PARAM);
+      return json(await deps.agentAccounts(checking, context.req.raw.signal));
+    },
+  });
   route('/v1/runs/:id/approvals', { GET: listRunApprovals });
   route('/v1/runs/:id/events', { GET: runEvents });
   route('/v1/approvals/:id', { GET: getApproval, POST: resolveApproval }, { person: ['POST'] });
   registerReportRoutes(route, { store, now: () => deps.clock.now(), maxBodyBytes: deps.maxBodyBytes, reportCost: deps.reportCost, runTraceContent: deps.runTraceContent, recomputeFacts: deps.recomputeFacts });
   const inspectorState = deps.inspectorState ?? createSessionInspectorState(deps.clock);
-  registerTrustRoutes(route, { store, maxBodyBytes: deps.maxBodyBytes, home: deps.home });
+  registerTrustRoutes(route, { store, maxBodyBytes: deps.maxBodyBytes, home: deps.home, planProfiles: deps.planProfiles });
   registerMemoryRoutes(route, {
     store,
     views: createRecordViews({ store, evidenceRun: deps.evidenceRun }),

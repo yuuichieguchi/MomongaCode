@@ -1,5 +1,5 @@
 import { createOpenResponsesAdapter } from '@momonga/gateway';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import type { Capabilities, PlanAccountRef } from '@momonga/protocol';
 import { PLAN_RESPONSES_PATH, UNCONFIGURED_NETWORK, UNDICI_DEFAULT_LIVENESS, createFakeClock, startFakePlanResponses } from '@momonga/testkit';
 import type { FakePlanResponses, FakeUpstreamReply } from '@momonga/testkit';
@@ -58,8 +58,8 @@ export const startPlan = async (auth: AuthSource, accepted: (bearer: string | un
     capabilities: async () => PLAN_CAPABILITIES,
     clock: createFakeClock(START_MS),
     authSource: () => auth,
-    errorRules: planProfileOf('chatgpt').errorRules,
-    requestWire: planProfileOf('chatgpt').requestWire,
+    errorRules: planProfileOf(PLAN_PROFILES, 'chatgpt').errorRules,
+    requestWire: planProfileOf(PLAN_PROFILES, 'chatgpt').requestWire,
   });
   registerCleanup(() => adapter.close());
   const harness = await startGateway({ adapters: { 'scripted/plan-model': adapter }, config: { chains: { 'scripted/plan-model': ['scripted/plan-model'] }, targets: { 'scripted/plan-model': { billing: 'plan' } }, retry } });

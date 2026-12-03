@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ describe('a gateway start is bound to the signal of the asker that starts it (ga
     const asker = new AbortController();
     asker.abort(new Error('the asker is gone'));
     const start = registerOwned(registerCleanup, () =>
-      startGatewayProcess({
+      startGatewayProcess({ planProfiles: PLAN_PROFILES,
         ...systemProcessPorts,
         signal: asker.signal,
         platform: process.platform,

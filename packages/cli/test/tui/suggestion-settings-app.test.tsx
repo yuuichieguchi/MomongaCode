@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { loadUserSettings, writeTuiSetting } from '@momonga/config';
 import { testKernelLock } from '@momonga/testkit';
@@ -11,7 +12,7 @@ import { SEARCH_PLACEHOLDER, rowValueOf, searchBoxOf } from './settings-screen-h
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const realPort = async (place: Place): Promise<TuiSettingsPort> => ({
-  initial: (await loadUserSettings({ env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui,
+  initial: (await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: place.home, signal: new AbortController().signal })).settings.tui,
   save: (name, value, signal) => writeTuiSetting(place.home, place.userFile, name, value, { lock: testKernelLock(), signal }),
 });
 

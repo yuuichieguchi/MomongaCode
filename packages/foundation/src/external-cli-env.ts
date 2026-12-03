@@ -1,7 +1,7 @@
 import { NETWORK_ENV_NAMES } from './environment-variables.ts';
 import { EXTERNAL_CLI_PATH_ENV, minimalChildEnv } from './process-contract.ts';
 
-export const externalCliEnv = (env: NodeJS.ProcessEnv, currentUser: () => string | undefined): Record<string, string> => {
+export const planCommandEnv = (env: NodeJS.ProcessEnv, searchPath: string | undefined, currentUser: () => string | undefined): Record<string, string> => {
   const result: Record<string, string> = { ...minimalChildEnv(env) };
   for (const name of NETWORK_ENV_NAMES) {
     const value = env[name];
@@ -13,8 +13,9 @@ export const externalCliEnv = (env: NodeJS.ProcessEnv, currentUser: () => string
   if (logname !== undefined) result['LOGNAME'] = logname;
   const dbus = env['DBUS_SESSION_BUS_ADDRESS'];
   if (dbus !== undefined && dbus !== '') result['DBUS_SESSION_BUS_ADDRESS'] = dbus;
-  const cliPath = env[EXTERNAL_CLI_PATH_ENV] ?? env['PATH'];
-  if (cliPath !== undefined && cliPath !== '') result['PATH'] = cliPath;
+  if (searchPath !== undefined && searchPath !== '') result['PATH'] = searchPath;
   return result;
 };
+
+export const externalCliEnv = (env: NodeJS.ProcessEnv, currentUser: () => string | undefined): Record<string, string> => planCommandEnv(env, env[EXTERNAL_CLI_PATH_ENV] ?? env['PATH'], currentUser);
 

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ const statValuesOf = (file: string): string => {
   return `${stat.mtimeNs}:${stat.size}:${stat.ino}`;
 };
 
-const cacheOf = (home: string) => createUserSettingsCache({ env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords });
+const cacheOf = (home: string) => createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -37,21 +38,21 @@ describe('config: userSettingsChangeKey', () => {
     const firstFile = writeSettings(first, text);
     const secondFile = writeSettings(second, text);
     expect(statValuesOf(firstFile)).not.toBe(statValuesOf(secondFile));
-    expect(await userSettingsChangeKey(first, NOT_ABORTED)).toBe(await userSettingsChangeKey(second, NOT_ABORTED));
+    expect(await userSettingsChangeKey(first, NOT_ABORTED, PLAN_PROFILES)).toBe(await userSettingsChangeKey(second, NOT_ABORTED, PLAN_PROFILES));
   });
 
   it('changes when the file is rewritten in place with the same length and the same stat values', async (context) => {
     const home = withTempDir(context);
     const file = writeSettings(home, '{ "autoUpdates": false }\n');
     const statBefore = statValuesOf(file);
-    const before = await userSettingsChangeKey(home, NOT_ABORTED);
+    const before = await userSettingsChangeKey(home, NOT_ABORTED, PLAN_PROFILES);
     writeSettings(home, '{ "autoUpdates": true  }\n');
     expect(statValuesOf(file)).toBe(statBefore);
-    expect(await userSettingsChangeKey(home, NOT_ABORTED)).not.toBe(before);
+    expect(await userSettingsChangeKey(home, NOT_ABORTED, PLAN_PROFILES)).not.toBe(before);
   });
 
   it('is missing for a missing file', async (context) => {
-    expect((await userSettingsChangeKey(withTempDir(context), NOT_ABORTED))).toBe('missing');
+    expect((await userSettingsChangeKey(withTempDir(context), NOT_ABORTED, PLAN_PROFILES))).toBe('missing');
   });
 });
 

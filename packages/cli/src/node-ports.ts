@@ -1,3 +1,5 @@
+import type { PlanProfiles } from '@momonga/config';
+import { PLAN_PROFILES } from '@momonga/config';
 import { hostRunStateOf, syncPaths } from '@momonga/foundation';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -86,8 +88,8 @@ export const nodeWorkspaceSandbox = (input: WorkspaceSandboxInput | (() => Promi
   };
 };
 
-const settingsWorkspaceSandbox = (home: string, cwd: string, signal: AbortSignal, warn: (text: string) => void) => async (): Promise<WorkspaceSandboxInput> => {
-  const { settings } = await loadSettings({ env: process.env, home, projectDir: cwd, cli: {}, trust: { isTrusted: () => false }, signal });
+const settingsWorkspaceSandbox = (home: string, cwd: string, planProfiles: PlanProfiles, signal: AbortSignal, warn: (text: string) => void) => async (): Promise<WorkspaceSandboxInput> => {
+  const { settings } = await loadSettings({ env: process.env, home, projectDir: cwd, cli: {}, trust: { isTrusted: () => false }, signal, planProfiles });
   const mxcExecutor = embeddedMxcExecutorSource();
   return {
     home,
@@ -373,7 +375,9 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
   const locks = layoutLocksOf(home, process.platform, process.env);
   const lock = (): KernelLockMechanism => locks().mechanism;
   const endpointScopes = new Map<string, Promise<EndpointScope>>();
+  const planProfiles: PlanProfiles = PLAN_PROFILES;
   return {
+    planProfiles,
     version,
     interrupt,
     platform: process.platform,
@@ -400,7 +404,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       return noneSandboxLaunchOf({ home: launchHome, platform, env, paths: systemProcessFiles.paths(signal), isUsableBinary: systemProcessFiles.isUsableBinary });
     },
     probe(env) {
-      return nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, this.cwd, interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort())(env);
+      return nodeWorkspaceProbeOf(nodeWorkspaceSandbox(settingsWorkspaceSandbox(home, this.cwd, planProfiles, interrupt, (text) => streams.stderr.write(`${text}\n`))), hostProcessGroupPort())(env);
     },
     openUrl: createBrowserOpener({ env: process.env, launch: launchProgram, files: nodeFileSystem }),
     secretStore: () => createPlatformSecretStore(createExecWithStdin(undefined), process.env, { platform: process.platform, uid: process.getuid?.(), realPathOf: (file) => syncPaths.canonicalPath(file) }),
@@ -425,7 +429,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
     },
     async sandboxCheck({ signal }) {
       const { runSandboxCheck, formatSandboxCheckReport } = await import('@momonga/tools');
-      const { settings } = await loadSettings({ env: process.env, home, projectDir: this.cwd, cli: {}, trust: { isTrusted: () => false }, signal });
+      const { settings } = await loadSettings({ env: process.env, home, projectDir: this.cwd, cli: {}, trust: { isTrusted: () => false }, signal, planProfiles: planProfiles });
       const helperSelf = self.kind === 'single-binary' ? { execPath: self.execPath } : { execPath: self.execPath, script: self.script };
       const currentPlatform = hostPlatform();
       const checkBackend = currentPlatform === 'win32' ? 'mxc' : defaultSandboxSetting(currentPlatform);

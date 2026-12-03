@@ -14,7 +14,7 @@ export const RAW_STDERR_LINES = [
 export const STRAY_STDOUT_LINE = 'stray stdout line after ready';
 export const OWN_LOG_MSG = 'fixture.own_line';
 
-const FIXTURE_FLAGS = { ...CHILD_ENTRY_FLAGS, role: { kind: 'string' } } as const satisfies FlagSpec;
+const FIXTURE_FLAGS = { ...CHILD_ENTRY_FLAGS, role: { kind: 'string' }, 'plan-command-path': { kind: 'string' } } as const satisfies FlagSpec;
 
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 

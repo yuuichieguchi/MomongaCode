@@ -1,6 +1,7 @@
 import type { WorkspaceFiles, WorkspaceProbe } from '@momonga/eval';
 import type { ChildLaunch, FileSystem, HostExec, OpenUrl, ProcessPort, SecretStore, Timing, EndpointScope, MomongaPaths } from '@momonga/foundation';
 import type { PermissionMode } from '@momonga/protocol';
+import type { PlanProfiles } from '@momonga/config';
 import type { HandoverHost } from './handover/host.ts';
 
 export const POLICY_FILE_FORMATS = ['auto', 'settings-json', 'opencode-json'] as const;
@@ -83,6 +84,7 @@ export type CliFiles = Pick<FileSystem, 'readFile' | 'readTextFile' | 'stat' | '
 export type HostLaunch = (input: { home: string; platform: NodeJS.Platform; env: Readonly<Record<string, string | undefined>> }, signal: AbortSignal) => Promise<ChildLaunch>;
 
 export type CliPorts = {
+  planProfiles: PlanProfiles;
   version: string;
   platform: NodeJS.Platform;
   env: Readonly<Record<string, string | undefined>>;

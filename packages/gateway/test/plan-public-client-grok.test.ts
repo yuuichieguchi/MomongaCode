@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planProfileOf } from '@momonga/config';
+import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import type { RequestPlanProfile } from '@momonga/config';
 import { FIRST_GENERATION, generationLayout, momongaPaths, publishCurrentGeneration } from '@momonga/foundation';
 import { PLAN_API_PREFIX, PLAN_ROUTES } from '@momonga/protocol';
@@ -110,7 +110,7 @@ const startGrokGateway = async (options: {
   if (options.withheldScopes !== undefined) auth.withheldScopes = [...options.withheldScopes];
   registerCleanup(() => auth.close());
 
-  const shipped = planProfileOf(GROK_PROFILE_ID);
+  const shipped = planProfileOf(PLAN_PROFILES, GROK_PROFILE_ID);
   const profile: RequestPlanProfile = {
     ...shipped,
     oauth: {

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { REAL_PROCESS_TEST_TIMEOUT_MS, anthropicCountTokensReply, anthropicTextReply, startFakeAnthropic } from '@momonga/testkit';
 import { postJson, readJson, registerCleanup, userInput } from './gateway-helpers.ts';
@@ -25,7 +26,7 @@ const launchWith = async (apiVersion: string | undefined) => {
         },
       }),
   });
-  const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home, { [KEY_ENV]: FAKE_API_KEY }), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home, { [KEY_ENV]: FAKE_API_KEY }), version: PROCESS_VERSION });
   const client = clientFor(handle.socketPath);
   const created = await readJson(await postJson(client, '/v1/responses', { model: 'remote/model-a', input: userInput('hi') }));
   const counted = await readJson(await postJson(client, '/v1/momonga/count_tokens', { model: 'remote/model-a', input: userInput('hi') }));

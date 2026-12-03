@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import * as config from '@momonga/config';
 import { SERVER_KINDS } from '@momonga/protocol';
@@ -125,8 +126,8 @@ describe('a writer turns only a load error into a refusal; any other error leave
       }
       throw new Error('nothing was thrown');
     };
-    expect(caught(() => assertSettings({ tui: { theme: 'bogus' } }, 'settings'))).toBeInstanceOf(ConfigError);
-    expect(caught(() => assertSettings({ models: { connections: [{ adapter: 'chat-completions', models: [{ id: 'm' }] }] } }, 'settings'))).toBeInstanceOf(ConfigError);
+    expect(caught(() => assertSettings({ tui: { theme: 'bogus' } }, 'settings', PLAN_PROFILES))).toBeInstanceOf(ConfigError);
+    expect(caught(() => assertSettings({ models: { connections: [{ adapter: 'chat-completions', models: [{ id: 'm' }] }] } }, 'settings', PLAN_PROFILES))).toBeInstanceOf(ConfigError);
     expect(planModels({ models: { start: 'nowhere/none' } }, [op('setTimeouts', { idleTimeoutMs: 1000 })])).toEqual({
       refused: { code: 'would_not_load', message: 'Not saved: models.start: "nowhere/none" is not a configured model; no model is configured' },
     });

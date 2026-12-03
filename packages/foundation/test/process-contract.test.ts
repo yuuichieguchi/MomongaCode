@@ -261,9 +261,9 @@ describe('close budgets', () => {
   });
 
   it('runtimeMaxCloseMs equals drain + 8050 + 10000 + 6 x MCP grace + 125 + 2K', () => {
-    expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(39_250);
-    expect(runtimeMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(75_250);
-    expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 1, mcpCloseGraceMs: 0 })).toBe(39_251);
+    expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(61_375);
+    expect(runtimeMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(97_375);
+    expect(runtimeMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 1, mcpCloseGraceMs: 0 })).toBe(61_376);
   });
 
   it('pins the gateway close at the default stop values, the margins and the stdio flushes', () => {
@@ -292,8 +292,8 @@ describe('close budgets', () => {
   });
 
   it('supervisorMaxCloseMs counts every wait of the orderly shutdown once', () => {
-    expect(supervisorMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(154_400);
-    expect(supervisorMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(118_400);
+    expect(supervisorMaxCloseMs(DEFAULT_STOP_VALUES)).toBe(176_525);
+    expect(supervisorMaxCloseMs({ ...DEFAULT_STOP_VALUES, drainTimeoutMs: 0, mcpCloseGraceMs: 0 })).toBe(140_525);
     for (const drain of [1, 1000, 12_345]) {
       const values = { ...DEFAULT_STOP_VALUES, drainTimeoutMs: drain };
       const steps = [

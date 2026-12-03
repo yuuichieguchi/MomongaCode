@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { AUTHORIZATION_WAIT_MS } from '@momonga/foundation';
 import type { OpenUrl } from '@momonga/foundation';
@@ -63,6 +64,7 @@ const harness = (openUrl: (launches: Launch[]) => OpenUrl) => {
     sandbox: async () => 'seatbelt' as const,
     signal: interrupt.signal,
     timers,
+    planProfiles: PLAN_PROFILES,
     isTerminal: false as const,
   } as unknown as AuthLoginPorts;
   return { routes, launches, timers, stdout, stderr, ports, arrive };

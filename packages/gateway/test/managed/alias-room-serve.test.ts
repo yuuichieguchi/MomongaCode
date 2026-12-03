@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FIRST_GENERATION } from '@momonga/foundation';
@@ -30,7 +31,7 @@ const setup = async (appleReport: ProbeReport, bananaReport: ProbeReport) => {
   });
   await saveFakeFmRecord(home, appleFm.binaryPath, appleReport);
   await saveFakeFmRecord(home, bananaFm.binaryPath, bananaReport);
-  const handle = await launchGateway({ ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+  const handle = await launchGateway({ planProfiles: PLAN_PROFILES, ...FM_HOST, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
   return clientFor(handle.socketPath);
 };
 

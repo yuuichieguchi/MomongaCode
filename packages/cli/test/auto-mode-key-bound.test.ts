@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HOST_READ_BOUND_MS, OperationLimitError, STARTUP_TIMEOUT_MS } from '@momonga/foundation';
@@ -29,7 +30,7 @@ afterEach(() => {
 const statusPorts = (): AutoModeStatusPorts => {
   const { home, models } = homeWithAManagedModel();
   homes.push(home);
-  return { models: userModelsOf(models), configuredClassifier: MANAGED_CLASSIFIER, home, platform: 'darwin', write: () => undefined };
+  return { models: userModelsOf(models, PLAN_PROFILES), configuredClassifier: MANAGED_CLASSIFIER, home, platform: 'darwin', write: () => undefined };
 };
 
 describe('the classifier key read of auto-mode status is bounded by the command, with the one host read bound', () => {

@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,10 +27,10 @@ const socketTarget = (socketPath: string) => ({ adapter: 'chat-completions', pro
 
 const loadWithSocket = (tree: Tree, socketPath: string) => {
   writeJson(userSettingsPath(tree), { models: { connections: [connectionOf('remote', socketTarget(socketPath))] } });
-  return loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+  return loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
 };
 
-const loadMcp = (tree: Tree) => loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
+const loadMcp = (tree: Tree) => loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: {}, referenceEnv: {} });
 
 const approveAll = (tree: Tree): void => {
   writeJson(userSettingsPath(tree), { enableAllProjectMcpServers: true });
@@ -41,7 +42,7 @@ describe('project additionalDirectories containment', () => {
     const inside = path.join(tree.project, 'inside');
     fs.mkdirSync(inside);
     writeJson(projectSettingsPath(tree), { permissions: { additionalDirectories: [path.join(caseVariant(tree.project), 'INSIDE')] } });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: caseVariant(tree.project), cli: {}, trust: { isTrusted: () => true } });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: caseVariant(tree.project), cli: {}, trust: { isTrusted: () => true } });
     expect(result.settings.permissions.additionalDirectories).toEqual([inside]);
     expect(result.warnings.filter((warning) => warning.includes('additionalDirectories'))).toEqual([]);
   });
@@ -50,7 +51,7 @@ describe('project additionalDirectories containment', () => {
     const tree = makeTree();
     const outside = makeDir();
     const file = writeJson(projectSettingsPath(tree), { permissions: { additionalDirectories: [outside] } });
-    const result = await loadSettings({ env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
+    const result = await loadSettings({ planProfiles: PLAN_PROFILES, env: process.env, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, cli: {}, trust: trusting(tree) });
     expect(result.settings.permissions.additionalDirectories).toEqual([]);
     expect(result.warnings.some((warning) => warning.includes(file) && warning.includes('outside the project'))).toBe(true);
   });

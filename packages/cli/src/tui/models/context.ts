@@ -1,3 +1,4 @@
+import type { AccountListReader } from '../../plan/account-list.ts';
 import { editModelsSettings } from '@momonga/config';
 import type { ModelsEditResult } from '@momonga/config';
 import type { DetectedLocalServer } from '@momonga/protocol';
@@ -22,7 +23,7 @@ export const createFoundServers = (): FoundServers => {
 };
 
 export type ModelsFlowContext = {
-  readonly backend: Pick<TuiBackend, 'modelList' | 'modelsHost' | 'storeSecret' | 'health' | 'plan'>;
+  readonly backend: Pick<TuiBackend, 'modelList' | 'modelsHost' | 'storeSecret' | 'health'> & { readonly plan: AccountListReader };
   readonly overlays: Pick<OverlayPorts, 'choose' | 'promptText'> & Partial<Pick<OverlayPorts, 'closeScreen'>>;
   readonly found: FoundServers;
   readonly model: string | undefined;
@@ -90,7 +91,7 @@ export const refusedSentence = async <T>(context: ModelsFlowContext, work: () =>
 export const writeConfirmed = async ({ host }: Opened, context: ModelsFlowContext, proposal: ModelsProposal, before: () => Promise<void> = async () => undefined): Promise<ModelsEditResult | undefined> => {
   const written = await refusedSentence(context, async () => {
     await before();
-    return context.wait(SAVING_PHASE, (signal) => editModelsSettings(host.home, host.settingsFile, proposal.operations, { lock: host.lock(), signal }));
+    return context.wait(SAVING_PHASE, (signal) => editModelsSettings(host.home, host.settingsFile, proposal.operations, { lock: host.lock(), signal, planProfiles: host.planProfiles }));
   });
   if (written === undefined) return undefined;
   context.info(written.value.summaries.join('\n'));

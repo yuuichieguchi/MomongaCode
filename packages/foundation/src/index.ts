@@ -236,7 +236,7 @@ export { claimsLoopback, normalizedHost, redactedUrl, transportUrlMessage, trans
 export { matchesNoProxy, routeOf } from './network-route.ts';
 export { EDITOR_ENV_NAMES, ENVIRONMENT_VARIABLES, HOOK_FOLDER_ENV, NETWORK_ENV_NAMES, NO_COLOR_ENV, NO_MOTION_ENV, SCREEN_READER_ENV, TOOL_ENVIRONMENT_MARKER_ENV } from './environment-variables.ts';
 export type { EnvironmentVariableKind } from './environment-variables.ts';
-export { HOST_READ_BOUND_MS } from './host-read-bound.ts';
+export { HOST_READ_BOUND_MS, PLAN_OPERATION_LIMIT } from './host-read-bound.ts';
 export { startSharedCall } from './shared-call.ts';
 export type { SharedCall } from './shared-call.ts';
 export { OutboundConnectionError, createOutboundDispatcher, loopbackCheckedLookup, findOutboundError, installTrust, openOutboundTunnel, outboundFetch, outboundPlan, proxyHopError, proxyPasswordsOf, proxyReplyError, trustFailureText } from './outbound.ts';
@@ -268,6 +268,7 @@ export {
   SANDBOX_KILL_GRACE_MS,
   mcpPoolCloseBoundMs,
   runtimeTeardownBudgetMs,
+  agentChecksStepBoundMs,
   RUNTIME_STOP_SWEPT_MARKER_KINDS,
   runtimeAbortStopBudgetMs,
   STARTUP_TIMEOUT_MS,
@@ -430,7 +431,7 @@ export type { ProductSchema, ProductValidator } from './product-schema.ts';
 export { SHORT_TEMP_BASE, shortTempBase } from './short-temp-base.ts';
 export { readStopRecord, writeStopRecord } from './stop-record.ts';
 export { CREDENTIAL_CAPABILITY_ENV, CREDENTIAL_CAPABILITY_HEADER, EXTERNAL_CLI_PATH_ENV } from './process-contract.ts';
-export { externalCliEnv } from './external-cli-env.ts';
+export { externalCliEnv, planCommandEnv } from './external-cli-env.ts';
 export { launchMarkedGroup, recordLaunchedGroup, settledWithin, stopMarkedGroup } from './marked-group.ts';
 export type { MarkedGroupLaunch, MarkedGroupTerminate } from './marked-group.ts';
 export { SETTINGS_APPLIED_ENV, SETTINGS_APPLIED_FILE } from './momonga-paths.ts';

@@ -1,7 +1,8 @@
+import type { PlanClient } from '../src/plan/account-list.ts';
+import { PLAN_PROFILES } from '@momonga/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AUTHORIZATION_WAIT_MS, systemTiming } from '@momonga/foundation';
 import { createFakeClock, createFakeTimers } from '@momonga/testkit';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { authLogin } from '../src/commands/auth.ts';
 import type { AuthLoginPorts } from '../src/commands/auth.ts';
 import * as signInModule from '../src/plan/sign-in.ts';
@@ -49,7 +50,7 @@ const gateway = () => {
     signInCancel: async (request: unknown) => {
       calls.push({ route: 'sign-in/cancel', body: request });
     },
-  } as unknown as PlanGatewayClient;
+  } as unknown as PlanClient;
   const cancels = (): Call[] => calls.filter((call) => call.route === 'sign-in/cancel');
   return { calls, plan, cancels };
 };
@@ -66,7 +67,7 @@ const startSignIn = () => {
   const fake = gateway();
   const signInTimers = createFakeTimers(createFakeClock(START_MS));
   const outcome = signIn(
-    {
+    { planProfiles: PLAN_PROFILES,
       plan: fake.plan,
       startListener: loopbackSignInListener(systemTiming, new AbortController().signal),
       authorize: async () => undefined,
@@ -141,7 +142,7 @@ const startLogin = () => {
   const stdout = writer();
   const stderr = writer();
   const timers = createFakeTimers(createFakeClock(START_MS));
-  const ports: AuthLoginPorts = {
+  const ports: AuthLoginPorts = { planProfiles: PLAN_PROFILES,
     stdout,
     stderr,
     plan: fake.plan,
@@ -227,7 +228,7 @@ const orderedSignIn = (winner: 'listener' | 'paste' | 'none') => {
     signInCancel: async () => {
       order.push('cancel');
     },
-  } as unknown as PlanGatewayClient;
+  } as unknown as PlanClient;
   const ports = {
     plan,
     startListener: async () => ({
@@ -243,6 +244,7 @@ const orderedSignIn = (winner: 'listener' | 'paste' | 'none') => {
     pasted: (_state: string, signal: AbortSignal) => (winner === 'paste' ? Promise.resolve('https://elsewhere.example/x?code=pasted&state=st-1') : waitForAbort(signal)),
     signal: new AbortController().signal,
     timers: signInTimers,
+    planProfiles: PLAN_PROFILES,
     delivered: () => void order.push('delivered'),
   };
   const outcome = signIn(ports, { profile: 'chatgpt', account: 'work', reconsent: false });

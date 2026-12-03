@@ -1,4 +1,4 @@
-import { ConfigError, createStopValuesReader } from '@momonga/config';
+import { ConfigError, PLAN_PROFILES, createStopValuesReader } from '@momonga/config';
 import type { StopValuesReader } from '@momonga/config';
 import { CHILD_ENTRY_FLAGS, generationLayout, momongaPaths, runDaemonEntry, runtimeMaxCloseMs, homeLayout } from '@momonga/foundation';
 import type { EntryIo, FileSystem, FlagSpec, HelperSelf, JsonLogger } from '@momonga/foundation';
@@ -13,6 +13,7 @@ export const RUNTIME_ENTRY_FLAGS = {
   'lease-ms': { kind: 'int' },
   'worker-count': { kind: 'int' },
   'sandbox-exec-path': { kind: 'string' },
+  'plan-command-path': { kind: 'string' },
 } as const satisfies FlagSpec;
 
 export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource; clientReadyBoundOfStallMs: (startupTimeoutMs: number) => Promise<number> };
@@ -38,8 +39,10 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
         ...(flags['lease-ms'] === undefined ? {} : { leaseMs: flags['lease-ms'] }),
         ...(flags['worker-count'] === undefined ? {} : { workerCount: flags['worker-count'] }),
         ...(flags['sandbox-exec-path'] === undefined ? {} : { sandboxExecPath: flags['sandbox-exec-path'] }),
+        ...(flags['plan-command-path'] === undefined ? {} : { planCommandPath: flags['plan-command-path'] }),
       };
       const handle = await startRuntimeProcess({
+        planProfiles: PLAN_PROFILES,
         home,
         generation: flags.generation,
         version,

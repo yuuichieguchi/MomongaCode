@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import type { ReapMarkerDirectoryResult } from '@momonga/foundation';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -93,7 +94,7 @@ describe('startSupervisor', () => {
     const spawned = createFakeSpawn();
     const timers = createFakeTimers(clock);
     let settled = false;
-    const starting = registerOwned(context, () => startSupervisor({
+    const starting = registerOwned(context, () => startSupervisor({ planProfiles: PLAN_PROFILES,
       inspector: testProcessInspector(),
       lockMechanism: testKernelLock(),
       home: h.home,
@@ -139,7 +140,7 @@ describe('startSupervisor', () => {
     const clock = createFakeClock(0);
     const stdout = captureText();
     const fake = createFakeSpawn();
-    const attempt = registerOwned(context, () => startSupervisor({
+    const attempt = registerOwned(context, () => startSupervisor({ planProfiles: PLAN_PROFILES,
       inspector: testProcessInspector(),
       lockMechanism: testKernelLock(),
       home,

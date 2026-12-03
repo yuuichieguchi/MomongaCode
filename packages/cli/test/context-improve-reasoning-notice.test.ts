@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadUserModels } from '@momonga/config';
@@ -62,7 +63,7 @@ const homeWith = async (models: readonly Record<string, unknown>[], roles?: Reco
 };
 
 const noticeOf = async (home: string, own: string): Promise<string> => {
-  const { resolved } = await loadUserModels({ home, signal: new AbortController().signal });
+  const { resolved } = await loadUserModels({ planProfiles: PLAN_PROFILES, home, signal: new AbortController().signal });
   const model = [...resolved.models.values()].find((candidate) => candidate.ownName === own || candidate.canon.endsWith(own));
   const notice = model?.reasoningNotice;
   if (notice === undefined) throw new Error(`the fixture model ${own} carries no reasoning notice`);

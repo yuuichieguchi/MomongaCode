@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -100,7 +101,7 @@ describe('the gateway reaches timers and process facts only through its ports (g
     const timers = createFakeTimers(clock);
     const role = switchableRole('serving');
     const reads: AbortSignal[] = [];
-    const handle = await launchGateway({
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
       generation: FIRST_GENERATION,
       home,
       env: baseEnv(home),

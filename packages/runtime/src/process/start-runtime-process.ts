@@ -1,11 +1,15 @@
-import { availableParallelism } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
-import { loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings } from '@momonga/config';
-import type { ResolvedSettings, StopValuesReader } from '@momonga/config';
+import { loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings, agentPlanProfilesOf } from '@momonga/config';
+import type { PlanProfiles, ResolvedSettings, StopValuesReader } from '@momonga/config';
+import { planTargetRefsOf } from '@momonga/protocol';
+import type { PlanTargetRef } from '@momonga/protocol';
+import { AGENT_CLIENT_NAME, createAgentChecks } from '../acp-agent/check.ts';
+import { agentAccountsOf } from '../acp-agent/accounts.ts';
 import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf, sandboxBindingOf } from './sandbox-of.ts';
 import { installPowerShellGrammarAtStart } from './powershell-grammar-start.ts';
 import type { PowerShellGrammarSource } from './powershell-grammar-start.ts';
-import { canonicalHomeOf, installTrust, settledOrAborted, layoutProcessInspector, busyTimeoutMs, unixSocketPolicyOf } from '@momonga/foundation';
+import { canonicalHomeOf, installTrust, settledOrAborted, layoutProcessInspector, busyTimeoutMs, unixSocketPolicyOf, planCommandEnv, hostUsername, systemTiming, PLAN_OPERATION_LIMIT } from '@momonga/foundation';
 import {
   ABANDON_KILL_GRACE_MS,
   acquireProcessLock,
@@ -167,6 +171,8 @@ export type StartRuntimeProcessOptions = {
   stdout?: TextStream;
   gatewaySocketPath?: string;
   sandboxExecPath?: string;
+  planCommandPath?: string;
+  planProfiles: PlanProfiles;
   shellHost?: ShellHost;
   platform?: NodeJS.Platform;
   workerCount?: number;
@@ -264,6 +270,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
 
   const cleanups: TeardownStep[] = [];
   const lifetime = new AbortController();
+  const { planProfiles } = options;
   const markerOwners = createMarkerOwners();
   const workers: StartedWorker[] = [];
   const periodics: Periodic[] = [];
@@ -460,7 +467,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     cleanups.push({ name: 'lock', run: () => lock.release() });
     const othersLive = (await step('generations', () => otherGenerations(lifetime.signal))).map((other) => other.live);
     const clientReadyBoundMs = await step('client-ready-bound', async () => {
-      const startupTimeoutMs = await readUserStartupStallMsBounded({ home: canonicalHome, env: process.env, signal: lifetime.signal, onNotice: onWarning });
+      const startupTimeoutMs = await readUserStartupStallMsBounded({ planProfiles, home: canonicalHome, env: process.env, signal: lifetime.signal, onNotice: onWarning });
       return options.clientReadyBoundOfStallMs(startupTimeoutMs);
     });
 
@@ -470,6 +477,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         home: canonicalHome,
         onWarning,
         keptRecords: diskKeptRecords(fileSystem, systemRandom, keptSettingsDirectory(canonicalHome), kernelLock),
+        planProfiles,
         onLoaded: (loaded) => stopValuesReader.remember(stopValuesOfSettings(loaded.settings)),
         ...(appliedRecord === undefined ? {} : { appliedRecord }),
       });
@@ -671,7 +679,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     cleanups.push({ name: 'gateway-client', run: () => gatewayClient.destroy() });
 
     const ports = await step('ports', async () => {
-      const composition = createSettingsComposition({ home: canonicalHome, platform, cache, store, lock: kernelLock });
+      const composition = createSettingsComposition({ planProfiles, home: canonicalHome, platform, cache, store, lock: kernelLock });
       const runtime: ToolRuntime = createToolRuntime({
         hostParallelism: availableParallelism(),
         childLaunch,
@@ -815,8 +823,24 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       role: () => rolePort.current(),
     });
     const sessionMessagingPort = createSessionMessagingPort(sessionMessaging);
+    const agentProfileSet = agentPlanProfilesOf(planProfiles);
+    const agentPlanTargets = async (accountsSignal: AbortSignal): Promise<PlanTargetRef[]> => planTargetRefsOf([...(await settingsComposition.userSnapshot(accountsSignal)).settings.models.models.values()].map((target) => [target.canon, 'plan' in target ? target.plan : undefined] as const));
+    const agentChecks = createAgentChecks(
+      {
+        program: { files: fileSystem, launch: { protection: noneProtection, commandOf: (argv) => childLaunch.commandOf(argv, []) }, markers: { dir: paths.markers.agents, inspector, onWarning }, env: planCommandEnv(process.env, options.planCommandPath, hostUsername), timing: systemTiming },
+        searchPath: options.planCommandPath,
+        files: fileSystem,
+        tempRoot: tmpdir(),
+        clientInfo: { name: AGENT_CLIENT_NAME, version },
+        timing: systemTiming,
+        limit: PLAN_OPERATION_LIMIT,
+      },
+      lifetime.signal,
+    );
+    cleanups.push({ name: 'agent-checks', run: () => agentChecks.ended() });
     const runService = await step('service', () =>
       createRunService({
+        planProfiles,
         ...(signal === undefined ? {} : { startSignal: signal }),
         store,
         clock,
@@ -920,6 +944,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
             fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, signal),
           }),
         recomputeFacts: (runIds, signal) => recomputeFactsOf(journalThread, runIds, signal),
+        agentAccounts: agentAccountsOf({ profiles: agentProfileSet, checks: agentChecks, planTargets: agentPlanTargets }),
         reportCost: async (runIds) => reportCostOf(store, runIds),
         runTraceContent: async (runId, after, limit, requestSignal) => {
           requestSignal.throwIfAborted();

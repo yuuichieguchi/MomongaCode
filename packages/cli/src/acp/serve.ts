@@ -43,9 +43,9 @@ export const serveAcp = async (ports: CliPorts, paths: MomongaPaths, interrupt: 
     readinessOf: async (model) => agentReadiness(await gateway.capabilitiesOf(model)),
     models: async () => listingViewsOf(await gateway.models()),
     environment: () => environmentSnapshot(ports, interrupt),
-    classifier: async () => (await loadUserModels({ home: paths.home, signal: interrupt })).autoModeClassifier,
+    classifier: async () => (await loadUserModels({ home: paths.home, signal: interrupt, planProfiles: ports.planProfiles })).autoModeClassifier,
     setClassifier: async (model) => {
-      await editModelsSettings(paths.home, paths.settingsFile, [{ kind: 'setClassifier', model }], { lock: resolveLayoutLocks(paths).mechanism, signal: interrupt });
+      await editModelsSettings(paths.home, paths.settingsFile, [{ kind: 'setClassifier', model }], { lock: resolveLayoutLocks(paths).mechanism, signal: interrupt, planProfiles: ports.planProfiles });
     },
     canonicalCwd: (cwd) => hostPaths(interrupt).canonicalPath(cwd),
     daemonReady: async () => {

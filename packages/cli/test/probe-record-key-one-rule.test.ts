@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +96,7 @@ describe('the probe command writes the record under the key probeRecordKeyOf giv
     const fake = await startFakeOllama({ cacheProbe: 'none' });
     const home = freshHome();
     writeOllamaSettings(home, `${fake.origin}/`);
-    const { settings } = await loadUserSettings({ env: process.env, home, signal: new AbortController().signal });
+    const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal });
     const [resolved] = settings.models.models.values();
     if (resolved === undefined) throw new Error('the settings resolved no model');
     const key = endpointKeyFor(resolved);
@@ -120,7 +121,7 @@ const hostModels = (): UserModels =>
       { adapter: 'ollama', provider: 'sock', socketPath: '/s/ollama.sock', models: [{ id: 'qwen3', capabilities: declaredCapabilities }] },
     ],
     fallback: [SOCKET_MODEL],
-  });
+  }, PLAN_PROFILES);
 
 describe('the eval host carries the key probeRecordKeyOf gives instead of rebuilding it (W-5)', () => {
   it('carries the record key of a model of a TCP server with a trailing slash and of a model of a socket server', () => {

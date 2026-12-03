@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { KEYS as TABLE } from '../../src/tui/keys/table.ts';
 import { allocate } from '../../src/tui/screen/layout.ts';
@@ -314,7 +315,7 @@ describe('the conversations kept for the views', () => {
   const finished = (id: string) => ({ kind: 'finished', run: runView({ id, status: 'COMPLETED' }) }) as const;
 
   it('keeps one per running subagent and the one finished view being shown, and drops it when the view is left', () => {
-    const views = createAgentViews();
+    const views = createAgentViews(PLAN_PROFILES);
     views.started('reviewer', 'child-1', 0, SCRIPTED_MODEL, undefined);
     views.started('tester', 'child-2', 0, SCRIPTED_MODEL, undefined);
     views.ended('child-2', finished('child-2'));

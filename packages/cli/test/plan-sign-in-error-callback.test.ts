@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it } from 'vitest';
 import { EXIT_FAILURE, systemTiming } from '@momonga/foundation';
 import { createFakeClock, createFakeTimers } from '@momonga/testkit';
@@ -40,7 +41,7 @@ describe('a callback carrying error= reaches the gateway whole, which judges it 
     const answered: Promise<Response>[] = [];
     let callbackUrl = '';
     const outcome = await signIn(
-      {
+      { planProfiles: PLAN_PROFILES,
         plan: fake.plan,
         startListener: loopbackSignInListener(systemTiming, new AbortController().signal),
         authorize: async () => undefined,
@@ -66,7 +67,7 @@ describe('a callback carrying error= reaches the gateway whole, which judges it 
     const pastedUrl = `http://127.0.0.1:${LISTENER_PORT}/auth/callback?error=access_denied&state=st-1`;
     expect(pastedCallbackProblem(pastedUrl, 'st-1')).toBeUndefined();
     await signIn(
-      {
+      { planProfiles: PLAN_PROFILES,
         plan: fake.plan,
         startListener: async (path) => ({
           port: LISTENER_PORT,
@@ -111,6 +112,7 @@ describe('a callback carrying error= reaches the gateway whole, which judges it 
       sandbox: async () => 'seatbelt' as const,
       signal: new AbortController().signal,
       timers: createFakeTimers(createFakeClock(START_MS)),
+      planProfiles: PLAN_PROFILES,
       isTerminal: false as const,
     } as unknown as AuthLoginPorts;
     expect(await authLogin(ports, { provider: 'chatgpt', account: 'work', browser: false })).toBe(EXIT_FAILURE);

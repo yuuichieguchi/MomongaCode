@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import { describe, expect, it, vi } from 'vitest';
 import { loadUserSettings } from '@momonga/config';
 import { codeDigestOfRunningProcess, momongaPaths, FIRST_GENERATION } from '@momonga/foundation';
@@ -62,7 +63,7 @@ describe('an ollama target in a started gateway', () => {
     const fake = await startFakeOllama({ chat: [textReply('never sent')], show: SHOW_WITHOUT_CAPABILITIES });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: ollamaTarget(fake.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureEndpoint: () => new Promise(() => undefined), measureOllama: () => new Promise(() => undefined) });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureEndpoint: () => new Promise(() => undefined), measureOllama: () => new Promise(() => undefined) });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi') }));
 
@@ -73,7 +74,7 @@ describe('an ollama target in a started gateway', () => {
 
   it('answers through /api/chat with num_ctx equal to the configured contextWindow', async () => {
     const { fake, home } = await probedHome({ chat: [textReply('hello')] });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi'), max_output_tokens: 100 }));
 
@@ -88,7 +89,7 @@ describe('an ollama target in a started gateway', () => {
     const fake = await startFakeOllama({ chat: [textReply('hello')] });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: unstatedTarget(fake.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi'), max_output_tokens: 100 }));
 
@@ -108,7 +109,7 @@ describe('an ollama target in a started gateway', () => {
     const fake = await startFakeOllama({ chat: [textReply('hello')], showStatus: () => (showAnswers ? 200 : 500) });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: unstatedTarget(fake.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
     const ask = async () => readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi'), max_output_tokens: 100 }));
 
     const measuring = await ask();
@@ -126,7 +127,7 @@ describe('an ollama target in a started gateway', () => {
     const fake = await startFakeOllama({ chat: [textReply('never sent')], showStatus: () => 404, tags: () => ({ models: [] }) });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: unstatedTarget(fake.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi') }));
     const models = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
@@ -145,7 +146,7 @@ describe('an ollama target in a started gateway', () => {
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: { ...unstatedTarget(fake.origin), billing: 'metered' } }) });
     const measured: unknown[] = [];
-    const handle = await launchGateway({
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
       generation: FIRST_GENERATION,
       home,
       env: baseEnv(home),
@@ -179,7 +180,7 @@ describe('an ollama target in a started gateway', () => {
       const home = makeHome();
       writeSettings(home, { models: modelsOf({ local: { ...unstatedTarget(fake.origin), billing: 'metered' } }) });
       const measured: unknown[] = [];
-      const handle = await launchGateway({
+      const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
         generation: FIRST_GENERATION,
         home,
         env: baseEnv(home),
@@ -213,7 +214,7 @@ describe('an ollama target in a started gateway', () => {
     });
     probed = true;
     fake.requests.length = 0;
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi'), max_output_tokens: 100 }));
     const models = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
@@ -229,7 +230,7 @@ describe('an ollama target in a started gateway', () => {
     const fake = await startFakeOllama({ chat: [textReply('never sent')], show: SHOW_WITHOUT_LENGTH });
     const home = makeHome();
     writeSettings(home, { models: modelsOf({ local: unstatedTarget(fake.origin) }) });
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION, measureOllama: () => new Promise(() => undefined) });
 
     const response = await readJson(await postJson(clientFor(handle.socketPath), '/v1/responses', { model: `local/${OLLAMA_LISTED}`, input: userInput('hi') }));
     const models = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
@@ -244,11 +245,11 @@ remedy: declare capabilities.contextWindow`);
 
   it('derives the target counter from the digest of its probe record', async () => {
     const { home } = await probedHome({});
-    const handle = await launchGateway({ generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES, generation: FIRST_GENERATION, home, env: baseEnv(home), version: PROCESS_VERSION });
 
     const models = await getJson(clientFor(handle.socketPath), '/v1/momonga/models');
     const entry = models.body.data.find((model: { id: string }) => model.id === 'fast');
-    const { settings } = await loadUserSettings({ env: process.env, home, signal: new AbortController().signal });
+    const { settings } = await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal });
     const target = settings.models.models.get(`local/${OLLAMA_LISTED}`);
     if (target === undefined) throw new Error('the settings resolved no local target');
 
@@ -263,7 +264,7 @@ remedy: declare capabilities.contextWindow`);
     const { fake, home } = await probedHome({ tags: () => tagsWithDevstralDigest(digest), chat: [textReply('never sent')], show });
     delete show['capabilities'];
     const measured: unknown[] = [];
-    const handle = await launchGateway({
+    const handle = await launchGateway({ planProfiles: PLAN_PROFILES,
       generation: FIRST_GENERATION,
       home,
       env: baseEnv(home),

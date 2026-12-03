@@ -30,10 +30,11 @@ export const homeWith = (document?: unknown): Home => {
 };
 
 export const editModels = (home: Home, operations: readonly Operation[], signal: AbortSignal = new AbortController().signal, lock: KernelLockMechanism = testKernelLock()): Promise<EditResult> =>
-  exported<(home: string, file: string, operations: readonly Operation[], options: { lock: KernelLockMechanism; signal: AbortSignal }) => Promise<EditResult>>('editModelsSettings')(home.tree.home, home.file, operations, { lock, signal });
+  exported<(home: string, file: string, operations: readonly Operation[], options: { lock: KernelLockMechanism; signal: AbortSignal; planProfiles: config.PlanProfiles }) => Promise<EditResult>>('editModelsSettings')(home.tree.home, home.file, operations, { lock, signal, planProfiles: config.PLAN_PROFILES });
 
 export const planModels = (document: unknown, operations: readonly Operation[]): Plan =>
   exported<(document: unknown, operations: readonly Operation[], ports: unknown) => Plan>('planModelsEdit')(document, operations, {
+    planProfiles: config.PLAN_PROFILES,
     kinds: (protocol as Record<string, unknown>)['SERVER_KINDS'],
   });
 

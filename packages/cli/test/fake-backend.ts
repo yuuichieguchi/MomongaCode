@@ -5,13 +5,13 @@ import type { PublicRunEvent, ActiveSessionView, Capabilities, CapabilityOverrid
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
-import type { PlanGatewayClient } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
 import { continuedSession, locateSession, resolveSession } from '../src/run/resolve-session.ts';
-import type { FollowHandlers, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
+import type { FollowHandlers, PlanBackend, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
 import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
-import { INHERITED_CLASSIFIER, editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
+import { PLAN_PROFILES, INHERITED_CLASSIFIER, editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { CheckProposal } from '@momonga/runtime';
 import type { TrustItemsView } from '@momonga/protocol';
 import { hostPaths, momongaLayout, nodeFileSystem, readRegularFileHead, systemTiming } from '@momonga/foundation';
@@ -130,6 +130,7 @@ export type SessionStreamHandlers = {
 };
 
 export type FakeBackendOptions = {
+  planProfiles?: PlanProfiles;
   promptAttachments?: readonly Record<string, unknown>[];
   answerTimers?: { setTimeout(run: () => void, ms: number): unknown };
   storedResults?: Readonly<Record<string, string>>;
@@ -256,8 +257,9 @@ const noPlanRoute = (route: string) => async (): Promise<never> => {
   throw new Error(`the fake backend serves no plan route ${route}`);
 };
 
-const NO_PLAN: PlanGatewayClient = {
+const NO_PLAN: PlanBackend = {
   accounts: async () => ({ profiles: [], accounts: [] }),
+  agentRow: noPlanRoute('agent-accounts'),
   signInBegin: noPlanRoute('sign-in/begin'),
   signInComplete: noPlanRoute('sign-in/complete'),
   signInCancel: noPlanRoute('sign-in/cancel'),
@@ -286,9 +288,10 @@ export type FolderTrustFakeOptions = {
   trustItems: TrustItemsView | undefined;
   cwd: () => string;
   record: (call: string) => void;
+  planProfiles: PlanProfiles;
 };
 
-export const folderTrustFakes = ({ settingsPlace, trust, trustItems, cwd, record }: FolderTrustFakeOptions): Pick<TuiBackend, 'decideTrust' | 'trust' | 'clearTrust' | 'trustItems' | 'approveProjectItems' | 'projectMandate' | 'writeProjectMandate' | 'writeProjectMcpServer'> => {
+export const folderTrustFakes = ({ settingsPlace, trust, trustItems, cwd, record, planProfiles }: FolderTrustFakeOptions): Pick<TuiBackend, 'decideTrust' | 'trust' | 'clearTrust' | 'trustItems' | 'approveProjectItems' | 'projectMandate' | 'writeProjectMandate' | 'writeProjectMcpServer'> => {
   let trustNow: TrustView | undefined;
   return {
     decideTrust: async (decision) => {
@@ -307,7 +310,7 @@ export const folderTrustFakes = ({ settingsPlace, trust, trustItems, cwd, record
     approveProjectItems: async (approval) => {
       record(`approve:${JSON.stringify(approval)}`);
     },
-    projectMandate: async () => projectMandateState({ projectDir: settingsPlace().projectDir, approvals: (await loadUserSettings({ env: process.env, home: settingsPlace().home, signal: new AbortController().signal })).settings.projectApprovals, signal: new AbortController().signal }),
+    projectMandate: async () => projectMandateState({ projectDir: settingsPlace().projectDir, approvals: (await loadUserSettings({ planProfiles, env: process.env, home: settingsPlace().home, signal: new AbortController().signal })).settings.projectApprovals, signal: new AbortController().signal }),
     writeProjectMandate: (document, signal) =>
       editProjectMandate(
         settingsPlace().projectDir,
@@ -319,11 +322,12 @@ export const folderTrustFakes = ({ settingsPlace, trust, trustItems, cwd, record
         { home: settingsPlace().home, trust: { isTrusted: () => (trust?.decision ?? 'trusted') === 'trusted' }, ...settingsWriterPorts(settingsPlace().home, { lock: testKernelLock(), signal }) },
       ),
     writeProjectMcpServer: (name, server, signal) =>
-      writeProjectMcpServer(settingsPlace().projectDir, name, server, { env: process.env, home: settingsPlace().home, trust: { isTrusted: () => (trust?.decision ?? 'trusted') === 'trusted' }, ...settingsWriterPorts(settingsPlace().home, { lock: testKernelLock(), signal }) }),
+      writeProjectMcpServer(settingsPlace().projectDir, name, server, { planProfiles, env: process.env, home: settingsPlace().home, trust: { isTrusted: () => (trust?.decision ?? 'trusted') === 'trusted' }, ...settingsWriterPorts(settingsPlace().home, { lock: testKernelLock(), signal }) }),
   };
 };
 
 export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
+  const planProfiles = options.planProfiles ?? PLAN_PROFILES;
   const answerLater = (): Promise<void> => new Promise((resolve) => (options.answerTimers ?? systemTiming).setTimeout(resolve, FAKE_ANSWER_MS));
   const settingsPlace = (): { home: string; projectDir: string } => {
     if (options.settingsPlace === undefined) throw new Error('the fake backend was given no settings place');
@@ -396,7 +400,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   const listings: number[] = [];
   const writtenListing = (): MomongaModelList | undefined => {
     const readHome = modelsHome ?? options.settingsPlace?.home;
-    return readHome !== undefined && fs.existsSync(momongaLayout(readHome, process.platform, {}).settingsFile) ? listingOf(readHome) : undefined;
+    return readHome !== undefined && fs.existsSync(momongaLayout(readHome, process.platform, {}).settingsFile) ? listingOf(readHome, planProfiles) : undefined;
   };
   const writtenEntries = (): MomongaModelEntry[] => writtenListing()?.data ?? [];
   const configuredClassifier = (): string | undefined => {
@@ -492,7 +496,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     handlers.onEvent(frame);
   };
 
-  return {
+  return { planProfiles,
     cwd: session.cwd,
     gitHeadFiles: { lstat: (file) => nodeFileSystem.lstat(file), readRegularFileHead },
     calls,
@@ -545,7 +549,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record('boot');
       return options.trust ?? { path: session.cwd, decision: 'trusted' };
     },
-    ...folderTrustFakes({ settingsPlace, trust: options.trust, trustItems: options.trustItems, cwd: () => session.cwd, record }),
+    ...folderTrustFakes({ settingsPlace, trust: options.trust, trustItems: options.trustItems, cwd: () => session.cwd, record, planProfiles }),
     checkProposal: async () => options.checkProposal ?? { ask: false },
     answerCheck: async (answer) => {
       record(`check:${JSON.stringify(answer)}`);
@@ -601,6 +605,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     modelsHost: (signal) => ({
       home: homeOfModels(),
       settingsFile: modelsFile(),
+      planProfiles,
       lock: options.modelsLockFailure === undefined ? testKernelLock : () => {
         throw options.modelsLockFailure;
       },
@@ -1145,8 +1150,8 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     signInTimers: createFakeTimers(createFakeClock(0)),
     dismissedNotices: async () => ({}),
     dismissNotice: async () => undefined,
-    settings: async () => readSettingsSnapshot({ env: process.env, ...settingsPlace(), trusted: (options.trust?.decision ?? 'trusted') === 'trusted', signal: new AbortController().signal }),
-    editSettings: (layer, operation, signal) => editSettings(settingsPlace(), layer, operation, { env: process.env, trusted: (options.trust?.decision ?? 'trusted') === 'trusted', lock: testKernelLock(), signal }),
+    settings: async () => readSettingsSnapshot({ planProfiles, env: process.env, ...settingsPlace(), trusted: (options.trust?.decision ?? 'trusted') === 'trusted', signal: new AbortController().signal }),
+    editSettings: (layer, operation, signal) => editSettings(settingsPlace(), layer, operation, { planProfiles, env: process.env, trusted: (options.trust?.decision ?? 'trusted') === 'trusted', lock: testKernelLock(), signal }),
     mcpServers: async () => {
       record('mcpServers');
       return options.mcpServers ?? [];
@@ -1155,7 +1160,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       record('folderMcpServers');
       return options.mcpServers ?? [];
     },
-    pendingProjectServer: (name) => pendingProjectServerOf({ ...settingsPlace(), trust: { isTrusted: async () => (options.trust?.decision ?? 'trusted') === 'trusted' }, signal: new AbortController().signal }, name),
+    pendingProjectServer: (name) => pendingProjectServerOf({ planProfiles, ...settingsPlace(), trust: { isTrusted: async () => (options.trust?.decision ?? 'trusted') === 'trusted' }, signal: new AbortController().signal }, name),
     initInstruction: async () => FAKE_INIT_INSTRUCTION,
     close: async () => {
       record('close');

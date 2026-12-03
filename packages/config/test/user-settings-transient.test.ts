@@ -1,3 +1,4 @@
+import { PLAN_PROFILES } from '@momonga/config';
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError, createUserSettingsCache, loadMcpServers, noKeptRecords } from '@momonga/config';
@@ -44,7 +45,7 @@ const faultyFiles = (target: string, site: FaultSite, fault: Fault): FileSystem 
   };
 };
 
-const cacheWith = (home: string, files: FileSystem) => createUserSettingsCache({ env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords, files });
+const cacheWith = (home: string, files: FileSystem) => createUserSettingsCache({ planProfiles: PLAN_PROFILES, env: process.env, home, onWarning: () => undefined, keptRecords: noKeptRecords, files });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -103,7 +104,7 @@ describe('readProjectServers non-Error failures', () => {
     const real = fs.promises.readFile;
     vi.spyOn(fs.promises, 'readFile').mockImplementation(((target: fs.PathLike, options?: unknown) =>
       String(target) === file ? Promise.reject('a thrown string') : real(target, options as never)) as typeof fs.promises.readFile);
-    const outcome = await loadMcpServers({ signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { PATH: '/usr/bin:/bin' }, referenceEnv: { PATH: '/usr/bin:/bin' } }).then(
+    const outcome = await loadMcpServers({ planProfiles: PLAN_PROFILES, signal: new AbortController().signal, home: tree.home, projectDir: tree.project, trust: trusting(tree), env: { PATH: '/usr/bin:/bin' }, referenceEnv: { PATH: '/usr/bin:/bin' } }).then(
       () => undefined,
       (error: unknown) => error,
     );

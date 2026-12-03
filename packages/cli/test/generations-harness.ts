@@ -1,3 +1,5 @@
+import { PLAN_PROFILES } from '@momonga/config';
+import type { PlanProfiles } from '@momonga/config';
 import { nodeFilesLockedBy } from '../src/node-ports.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +42,6 @@ export const setupGenerations = async (context: TestContext, version: string, in
   const installed = installedProgram(() => ({ exitCode: 0, stdout: `${typeof installedVersion === 'string' ? installedVersion : installedVersion()}\n`, stderr: '' }));
   const stdout = sink();
   const stderr = sink();
-  const ports: DaemonPorts & { stdout: Sink; stderr: Sink } = { files: nodeFilesLockedBy(testKernelLock), version, env: { PATH: '/usr/bin' }, home, clock: virtualClock(work), self: SELF, spawnDetached: spawning.spawn, process: fakeSupervisorProcesses(() => running), ...installed.ports, stdout, stderr };
+  const ports: DaemonPorts & { planProfiles: PlanProfiles; stdout: Sink; stderr: Sink } = { planProfiles: PLAN_PROFILES, files: nodeFilesLockedBy(testKernelLock), version, env: { PATH: '/usr/bin' }, home, clock: virtualClock(work), self: SELF, spawnDetached: spawning.spawn, process: fakeSupervisorProcesses(() => running), ...installed.ports, stdout, stderr };
   return { home, paths, start, ports, spawned: spawning.spawned, asked: installed.asked, stdout, stderr };
 };
