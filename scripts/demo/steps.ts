@@ -44,14 +44,16 @@ const bytesOfOneKey = (name: string): string | undefined => {
   if (named !== undefined) return named;
   const ctrl = /^ctrl\+([a-z])$/.exec(name);
   if (ctrl?.[1] !== undefined) return String.fromCharCode(ctrl[1].charCodeAt(0) - 96);
-  if ([...name].length === 1 && !/^[0-9]$/.test(name)) return name;
+  if ([...name].length === 1) return name;
   return undefined;
 };
+
+const confirmsHighlightedRow = (bytes: string): boolean => bytes === '\r' || bytes === '\n' || bytes === '\t' || /^\p{Nd}$/u.test(bytes);
 
 export const keyChordOf = (key: string): readonly string[] => {
   const parts = key.trim().split(/\s+/);
   const bytes = parts.map(bytesOfOneKey);
-  if (key.trim() === '' || bytes.some((part) => part === undefined)) {
+  if (key.trim() === '' || bytes.some((part) => part === undefined || confirmsHighlightedRow(part))) {
     throw new DemoStepError(`unknown key ${JSON.stringify(key)}; expected up, down, left, right, escape, backspace, space, ctrl+<letter>, one character that is not a digit, or several of these separated by spaces (enter, tab and digits confirm the highlighted row: click the row's text instead)`);
   }
   return bytes as string[];
@@ -71,6 +73,7 @@ const stepIssue = (step: DemoStep): string | undefined => {
   if (step.do === 'hold') return Number.isFinite(step.ms) && step.ms >= 0 && step.ms <= 10_000 ? undefined : 'hold needs ms from 0 to 10000';
   if (step.do === 'type') {
     if (typeof step.text !== 'string' || step.text === '') return 'type needs a non-empty text';
+    if (/[\u0000-\u001f\u007f]/.test(step.text)) return 'type text must not contain control characters (enter, tab, escape); the step submits with enter itself';
     if (CLI_FIRST.test(step.text.trim())) return `types ${JSON.stringify(step.text)}; demos lead with TUI slash commands (/...) inside a running momonga session`;
     if (namesAnAccount(step.text)) return `types ${JSON.stringify(step.text)}, which names an account or a sign-in`;
     if (step.submit !== undefined && typeof step.submit !== 'boolean') return 'submit must be true or false';

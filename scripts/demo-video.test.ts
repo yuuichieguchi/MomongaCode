@@ -220,6 +220,10 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     await expectSceneStepError([{ do: 'key', key: 'down enter' }], 1, /click the row's text instead/);
   });
 
+  it('rejects a chord ending in ctrl+m and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'key', key: 'down ctrl+m' }], 2, /click the row's text instead/);
+  });
+
   it('rejects a key step that carries onRow', async () => {
     await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'key', key: 'down', onRow: 'acceptEdits' }], 2, /onRow is no longer used: a key step cannot confirm a row/);
   });
@@ -268,6 +272,32 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     });
   });
 
+  it('rejects a type step whose text contains a carriage return', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'type', text: 'x\r' }], 2, /control characters/);
+  });
+
+  it('rejects a type step whose text contains a tab', async () => {
+    await expectSceneStepError([{ do: 'type', text: '/pol\ticy' }], 1, /control characters/);
+  });
+
+  it('rejects a type step whose text contains an escape', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'hold', ms: 100 }, { do: 'type', text: '\u001b[A' }], 3, /control characters/);
+  });
+
+  it('accepts type steps with spaces, slashes, dots, dashes and digits', async () => {
+    await withRepo((root) => {
+      const scenes = [
+        sceneWith('ordinary-text', [
+          { do: 'type', text: '/policy verify --file .claude/settings.json' },
+          { do: 'type', text: 'node --test' },
+          { do: 'type', text: 'v0.5.0' },
+        ]),
+      ];
+      writeVersionFile(root, '0.5.0', { scenes });
+      expect(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])).scenes).toEqual(scenes);
+    });
+  });
+
   it('rejects a zoom above the maximum', async () => {
     await expectSceneStepError([{ do: 'type', text: '/policy verify', zoom: 2.5 }], 1, /zoom/);
   });
@@ -309,6 +339,23 @@ describe('demo-video key names and account words', () => {
     expect(() => keyChordOf('enter')).toThrow(DemoStepError);
     expect(() => keyChordOf('tab')).toThrow(DemoStepError);
     expect(() => keyChordOf('7')).toThrow(DemoStepError);
+  });
+
+  it('rejects ctrl chords whose bytes are enter, newline or tab with DemoStepError', () => {
+    expect(() => keyChordOf('ctrl+m')).toThrow(DemoStepError);
+    expect(() => keyChordOf('ctrl+j')).toThrow(DemoStepError);
+    expect(() => keyChordOf('ctrl+i')).toThrow(DemoStepError);
+    expect(() => keyChordOf('down ctrl+m')).toThrow(DemoStepError);
+  });
+
+  it('rejects a full-width digit with DemoStepError', () => {
+    expect(() => keyChordOf('７')).toThrow(DemoStepError);
+  });
+
+  it('still maps ctrl chords that are not enter, newline or tab to their bytes', () => {
+    expect(keyChordOf('ctrl+x t')).toEqual(['\u0018', 't']);
+    expect(keyChordOf('ctrl+a')).toEqual(['\u0001']);
+    expect(keyChordOf('ctrl+l')).toEqual(['\u000c']);
   });
 
   it('recognises text that names an account or a sign-in', () => {

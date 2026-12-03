@@ -664,6 +664,8 @@ export const recordDemoSession = async (
     const runType = async (step: Extract<DemoStep, { do: 'type' }>, startMs: number): Promise<RecordedSegment> => {
       await renderChain;
       const start = startCellOfTyping(step.at);
+      const rowBeforeTyping = accountRowOf(screenRows(terminal));
+      if (rowBeforeTyping !== undefined) throw new Error(`not typing: the screen shows ${JSON.stringify(rowBeforeTyping)}, which names an account or a sign-in`);
       for (const [index, character] of [...step.text].entries()) {
         send(character);
         await sleep(typingDelayMs(index));
@@ -832,7 +834,11 @@ export const recordDemoSession = async (
       problems.push(`removing the fake programs failed: ${messageOf(error)}`);
     }
   }
-  fs.rmSync(root, { recursive: true, force: true });
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch (error) {
+    problems.push(`removing the temporary home failed: ${messageOf(error)}`);
+  }
 
   if (!outcome.ok) {
     if (problems.length === 0) throw outcome.error;
