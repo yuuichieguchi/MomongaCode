@@ -24,7 +24,7 @@ import { loopbackSignInListener } from '../plan/sign-in.ts';
 import type { SandboxKind, SignInListener, SignInWaitTimers, StartSignInListener } from '../plan/sign-in.ts';
 import { dismissNotice, readDismissedNotices } from './dismissed-notices.ts';
 import { listedSessions, ownRunsOf } from './session-list.ts';
-import type { SessionSummary } from './session-list.ts';
+import type { SessionActivity, SessionSummary } from './session-list.ts';
 import type { DismissedNotices } from './dismissed-notices.ts';
 import type { MemoryFilter, RunEventFrame, RuntimeClient, UserShellEnd, UserShellIo } from '../client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../client/views.ts';
@@ -67,7 +67,7 @@ export type FollowHandlers = {
   onDaemonStopping(): void;
 };
 
-export type { SessionSummary };
+export type { SessionActivity, SessionSummary };
 
 export type StartRunOptions = { skill?: string; images?: readonly ImageAttachment[]; attachMentions?: boolean; mandate?: Mandate; synthetic?: 'command_prompt' };
 
@@ -159,7 +159,7 @@ export type TuiBackend = {
   setSessionInbound?(inbound: SessionInboundPolicy | null): Promise<SessionView>;
   startRun(text: string, options?: StartRunOptions): Promise<RunView>;
   compact(instructions?: string): Promise<RunView>;
-  follow(runId: string, handlers: FollowHandlers): Promise<RunView>;
+  follow(runId: string, handlers: FollowHandlers, signal?: AbortSignal): Promise<RunView>;
   cancel(runId: string): Promise<void>;
   suggest(runId: string, signal: AbortSignal): Promise<string | null>;
   readonly inbox: BusyInbox;
@@ -296,10 +296,14 @@ export const createTuiBackend = (
 
   const terminalPane = createTerminalPanePort(runtime, ports, paths.home);
 
+  let sessionSwitchSeq = 0;
+
   const adopt = (view: SessionView): SessionView => {
     session = view;
     return view;
   };
+
+  const adoptIfCurrent = (seq: number, view: SessionView): SessionView => (seq === sessionSwitchSeq ? adopt(view) : view);
 
   const plan: PlanGatewayClient = {
     accounts: () => withGateway((gateway) => gateway.plan.accounts()),
@@ -389,6 +393,7 @@ export const createTuiBackend = (
       await runtime().clearTrust(shown.inheritedFrom ?? shown.path);
     },
     openSession: async (model, permissionMode, effort) => {
+      const seq = ++sessionSwitchSeq;
       const chosen = model ?? options.model;
       const chosenEffort = effort ?? options.effort;
       const chosenMode = permissionMode ?? options.permissionMode;
@@ -403,11 +408,17 @@ export const createTuiBackend = (
         ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
         ...(session === undefined ? {} : { screen: { carry: session.id } }),
       });
-      return adopt(created.session);
+      return adoptIfCurrent(seq, created.session);
     },
-    resumeSession: async (id, screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen)),
+    resumeSession: async (id, screen) => {
+      const seq = ++sessionSwitchSeq;
+      return adoptIfCurrent(seq, await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen));
+    },
     locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
-    continueSession: async (screen) => adopt(await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen)),
+    continueSession: async (screen) => {
+      const seq = ++sessionSwitchSeq;
+      return adoptIfCurrent(seq, await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen));
+    },
     sessions: async () => listedSessions(runtime(), ports.cwd, closing.signal, await terminalPane.live(closing.signal)),
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
@@ -437,7 +448,7 @@ export const createTuiBackend = (
     setSessionInbound: async (inbound) => adopt(await runtime().setSessionInbound(current().id, inbound)),
     startRun: async (text, runOptions = {}) => (await runtime().createRun(current().id, text, { history: 'inherit', ...runBoundsOf(options), ...runOptions })).run,
     compact: (instructions) => runtime().compact(current().id, instructions),
-    follow: async (runId, handlers) =>
+    follow: async (runId, handlers, signal) =>
       followRun({
         client: runtime(),
         clock: ports.clock,
@@ -451,7 +462,7 @@ export const createTuiBackend = (
         onChildEnded: handlers.onChildEnded,
         onReconnecting: handlers.onReconnecting,
         onDaemonStopping: handlers.onDaemonStopping,
-        signal: closing.signal,
+        signal: signal === undefined ? closing.signal : AbortSignal.any([closing.signal, signal]),
       }),
     cancel: async (runId) => {
       await runtime().cancel(runId);

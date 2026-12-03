@@ -1,3 +1,4 @@
+import { pollUntil } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
 import type { FakeConversation } from '../fake-backend.ts';
 import { RESUME_PICKER_TITLE } from '../../src/tui/commands/resume.ts';
@@ -57,16 +58,16 @@ describe('/resume, unchanged (11)', () => {
     app.unmount();
   });
 
-  it('is refused while a run is working, for a session of another folder too, and nothing restarts', async () => {
+  it('switches to a session of another folder while a run is working without cancelling the running task', async () => {
     const { app, backend, outcomes } = await start({ conversations: [THERE] }, { now: () => NOW });
     await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
 
     await enter(app, '/resume fedcba98');
-    await untilFrame(app, 'A run is working. Esc stops it.');
+    await pollUntil(() => outcomes.length > 0, { description: 'relaunch outcome recorded', boundMs: 5000 });
 
-    expect(backend.calls).not.toContain('resume:fedcba98');
-    expect(outcomes).toEqual([]);
+    expect(outcomes[0]).toMatchObject({ relaunchResuming: 'fedcba9876543210' });
+    expect(backend.calls).not.toContain('cancel:run-1');
     app.unmount();
   });
 

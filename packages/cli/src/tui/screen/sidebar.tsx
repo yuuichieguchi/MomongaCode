@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import { escapeTerminalLine } from '@momonga/protocol';
-import type { SessionSummary } from '../session-list.ts';
+import type { SessionActivity, SessionSummary } from '../session-list.ts';
 import type { Subagent } from '../transcript.ts';
 import type { ViewTarget } from './subagents.tsx';
 import { spanAt, topFor } from '../select.tsx';
@@ -37,8 +37,10 @@ export type SidebarFacts = {
   readonly currentCreatedAt: number | undefined;
   readonly currentTitle: string | undefined;
   readonly currentLive: boolean;
+  readonly currentAwaiting?: boolean;
   readonly currentHasRuns: boolean;
   readonly sessions: readonly SessionSummary[];
+  readonly sessionActivity?: ReadonlyMap<string, SessionActivity>;
   readonly subagents: readonly Subagent[];
   readonly shownAgentId: string | undefined;
   readonly modelLabel: string;
@@ -53,6 +55,7 @@ export type SidebarTargetEntry = { readonly target: SidebarTarget; readonly sect
 const SIDEBAR_TITLE = 'MomongaCode';
 const SEARCH_GLYPH = '⌕';
 const LIVE_DOT = '●';
+const WAITING_MARK = '?';
 const SESSIONS_HEADING_ROW = 6;
 const MARKS_MIN_ROWS = 3;
 
@@ -65,7 +68,7 @@ const SEARCH_TARGET: SidebarTarget = { kind: 'action', action: 'resume' };
 
 const FIXED_TARGETS: readonly SidebarTarget[] = [SEARCH_TARGET, ...ACTIONS.map((item) => ({ kind: 'action', action: item.action }) as const)];
 
-type SessionItem = { readonly id: string; readonly title: string; readonly selected: boolean; readonly live: boolean };
+type SessionItem = { readonly id: string; readonly title: string; readonly selected: boolean; readonly activity: SessionActivity | undefined };
 type AgentItem = { readonly label: string; readonly active: boolean; readonly target: ViewTarget };
 
 export const openSessionIndexOf = (sessions: readonly SessionSummary[], id: string, createdAt: number | undefined): number => {
@@ -76,10 +79,13 @@ export const openSessionIndexOf = (sessions: readonly SessionSummary[], id: stri
 };
 
 const sessionItemsOf = (facts: SidebarFacts): SessionItem[] => {
-  const { currentSessionId, currentCreatedAt, currentTitle, currentLive, currentHasRuns, sessions } = facts;
-  const openItem = (id: string): SessionItem => ({ id, title: currentTitle || 'Current session', selected: true, live: currentLive });
+  const { currentSessionId, currentCreatedAt, currentTitle, currentLive, currentAwaiting, currentHasRuns, sessions, sessionActivity } = facts;
+  const currentActivity: SessionActivity | undefined = currentAwaiting === true ? 'waiting' : currentLive ? 'running' : undefined;
+  const openItem = (id: string): SessionItem => ({ id, title: currentTitle || 'Current session', selected: true, activity: currentActivity });
   const items: SessionItem[] = sessions.map((session) =>
-    session.id === currentSessionId ? openItem(session.id) : { id: session.id, title: session.firstPrompt || session.id.slice(0, 8), selected: false, live: false },
+    session.id === currentSessionId
+      ? openItem(session.id)
+      : { id: session.id, title: session.firstPrompt || session.id.slice(0, 8), selected: false, activity: sessionActivity?.get(session.id) ?? session.activity },
   );
   if (currentSessionId !== undefined && !sessions.some((session) => session.id === currentSessionId) && (currentHasRuns || currentTitle !== undefined)) {
     items.splice(openSessionIndexOf(sessions, currentSessionId, currentCreatedAt), 0, openItem(currentSessionId));
@@ -254,7 +260,11 @@ export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
 
   const sessionRows = sectionRows(layout.sessionItems, layout.sessions, 'sessions', (item) => ({
     left: escapeTerminalLine(item.title),
-    ...(item.live ? { right: LIVE_DOT, rightToken: 'accent' as const } : {}),
+    ...(item.activity === 'waiting'
+      ? { right: WAITING_MARK, rightToken: 'accent' as const }
+      : item.activity === 'running'
+        ? { right: LIVE_DOT, rightToken: 'accent' as const }
+        : {}),
     selected: item.selected,
     target: { kind: 'session', id: item.id },
   }));

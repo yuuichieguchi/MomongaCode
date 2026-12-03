@@ -200,3 +200,30 @@ describe('the sidebar sections scroll on their own', () => {
     });
   });
 });
+
+describe('background and awaiting indicators in sidebar sessions', () => {
+  it('shows ● for running background sessions and ? for awaiting sessions, with live sessionActivity taking precedence', () => {
+    const bgRun: SessionSummary = { id: 's-bg-run', createdAt: 3000, runs: 1, firstPrompt: 'bg run', activity: 'running' };
+    const bgWait: SessionSummary = { id: 's-bg-wait', createdAt: 2000, runs: 1, firstPrompt: 'bg wait', activity: 'running' };
+    const open: SessionSummary = { id: 's-open', createdAt: 1000, runs: 1, firstPrompt: 'open session' };
+    const rows = sessionRowsOf(
+      sidebarRowsOf(
+        factsOf({
+          sessions: [bgRun, bgWait, open],
+          currentSessionId: open.id,
+          currentCreatedAt: open.createdAt,
+          currentTitle: open.firstPrompt,
+          currentLive: true,
+          currentAwaiting: true,
+          currentHasRuns: true,
+          sessionActivity: new Map([['s-bg-wait', 'waiting']]),
+        }),
+      ),
+    );
+    expect(rows.map((row) => ({ id: row.target?.kind === 'session' ? row.target.id : '', right: row.right, rightToken: row.rightToken }))).toEqual([
+      { id: 's-bg-run', right: '●', rightToken: 'accent' },
+      { id: 's-bg-wait', right: '?', rightToken: 'accent' },
+      { id: 's-open', right: '?', rightToken: 'accent' },
+    ]);
+  });
+});
