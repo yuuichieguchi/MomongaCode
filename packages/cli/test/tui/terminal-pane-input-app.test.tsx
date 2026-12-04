@@ -1092,11 +1092,11 @@ describe('the sidebar pointer stands above the pane pointer (section 10, U9)', {
     const frame = started.frameNow();
     const row = frame.split('\n').findIndex((line) => line.includes('◇ manual'));
     started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
-    await started.untilShown('otherzq');
+    await started.untilShown('✓ Ollama');
     await started.settled();
     const over = sidebarTaskInPaneRows(started.frameNow());
     started.oneWrite(click({ col: 1, row: over.row }));
-    await started.untilShown((shown) => !shown.includes('otherzq'));
+    await started.untilShown((shown) => !shown.includes('✓ Ollama'));
     await started.settled();
     expect(inputsOf(attachment)).toEqual([]);
     expect(takes(attachment)).toBe(0);
@@ -1114,6 +1114,8 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     const frame = started.frameNow();
     const row = infoRow(frame);
     started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
+    await started.untilShown('✓ Ollama');
+    started.oneWrite(click(at(started, '✓ Ollama')));
     await started.untilShown('otherzq');
     await started.settled();
   };
@@ -1141,6 +1143,8 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     const frame = started.frameNow();
     const row = infoRow(frame);
     started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
+    await started.untilShown('✓ Ollama');
+    started.oneWrite(click(at(started, '✓ Ollama')));
     await started.untilShown('manyzq');
     await started.settled();
     const rows = started.frameNow().split('\n');
@@ -1163,6 +1167,8 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     const frame = started.frameNow();
     const row = infoRow(frame);
     started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
+    await started.untilShown('✓ Ollama');
+    started.oneWrite(click(at(started, '✓ Ollama')));
     await started.untilShown('manyzq');
     await started.settled();
     return started.frameNow().split('\n').findIndex((each) => each.includes('manyzq'));
@@ -1211,9 +1217,9 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     started.oneWrite(`${press(childCell(frame, 5, 3))}${release(control)}`);
     await started.until(() => inputsOf(attachment).length === 2, 'press and release reported');
     await started.settled();
-    expect(started.frameNow()).not.toContain('otherzq');
+    expect(started.frameNow()).not.toContain('✓ Ollama');
     started.oneWrite(click(control));
-    await started.untilShown('otherzq');
+    await started.untilShown('✓ Ollama');
     expect(inputsOf(attachment)).toHaveLength(2);
     started.app.unmount();
   });
@@ -1227,7 +1233,7 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     const control = { col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 };
     const cell = childCell(frame, 5, 3);
     started.oneWrite(`${click(control)}${press(cell)}`);
-    await started.untilShown('otherzq');
+    await started.untilShown('✓ Ollama');
     await started.settled();
     expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`]);
     started.oneWrite(release(cell));
@@ -1236,7 +1242,7 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     expect(inputsOf(attachment)).toEqual([`${ESC}[<0;5;3M`, `${ESC}[<0;5;3m`]);
     const outside = { col: childCell(frame, 5, 1).col, row: 3 };
     started.oneWrite(click(outside));
-    await started.untilShown((shown) => !shown.includes('otherzq'));
+    await started.untilShown((shown) => !shown.includes('✓ Ollama'));
     await started.settled();
     started.oneWrite(click(outside));
     await started.settled();
@@ -1251,13 +1257,15 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     const frame = started.frameNow();
     const row = infoRow(frame);
     started.oneWrite(click({ col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 }));
-    await started.untilShown('otherzq');
+    await started.untilShown('✓ Ollama');
     await started.settled();
     expect(takes(attachment)).toBe(1);
     started.app.stdin.write('j');
     await started.until(() => inputsOf(attachment).includes('j'), 'the key reaches the child');
     await started.settled();
-    expect(started.frameNow()).toContain('otherzq');
+    expect(started.frameNow()).toContain('✓ Ollama');
+    started.oneWrite(click(at(started, '✓ Ollama')));
+    await started.untilShown('otherzq');
     started.oneWrite(click(at(started, 'otherzq')));
     await started.untilShown((shown) => (shown.split('\n')[infoRow(shown)] ?? '').includes('otherzq'));
     await started.settled();
@@ -1316,7 +1324,7 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
     started.app.unmount();
   });
 
-  for (const [name, label, item] of [['model', 'qwen3.8:27b', 'otherzq'], ['effort', 'medium', 'high'], ['mode', 'manual', 'acceptEdits']] as const) {
+  for (const [name, label, item] of [['model', 'qwen3.8:27b', '✓ Ollama'], ['effort', 'medium', 'high'], ['mode', 'manual', 'acceptEdits']] as const) {
     it(`with the ${name} drop-up open, a press inside the pane closes it and does not focus the pane; the next press focuses it`, async () => {
       const started = await startWithLivePane({ options: DROP_OPTIONS });
       const attachment = await shownPane(started);
@@ -1394,7 +1402,7 @@ describe('review findings: no focus report on a re-attach; a gesture lives only 
     const row = frame.split('\n').findIndex((line) => line.includes('◇ manual'));
     const control = { col: (frame.split('\n')[row] ?? '').lastIndexOf('qwen3.8:27b') + 2, row: row + 1 };
     started.oneWrite(`${click(control)}${press(childCell(frame, 5, 3))}`);
-    await started.untilShown('otherzq');
+    await started.untilShown('✓ Ollama');
     await started.settled();
     expect(inputsOf(first).filter((input) => input.endsWith('M') || input.endsWith('m'))).toContain(`${ESC}[<0;5;3M`);
     first.push({ op: 'ended', reason: 'too-slow' });
@@ -1403,7 +1411,7 @@ describe('review findings: no focus report on a re-attach; a gesture lives only 
     second.push({ op: 'snapshot' }, `${ESC}[?1003h${ESC}[?1006hREATTACHED-ZQ`);
     await started.untilShown('REATTACHED-ZQ');
     await started.settled();
-    expect(started.frameNow()).toContain('otherzq');
+    expect(started.frameNow()).toContain('✓ Ollama');
     const cell = childCell(started.frameNow(), 6, 3);
     started.oneWrite(hover(cell));
     await started.settled();

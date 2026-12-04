@@ -11,6 +11,7 @@ import {
   applyServiceModels,
   buildModelDropUpProviders,
   entriesOwnedByProvider,
+  insertAcpDropUpProvider,
   unkeyedListableLocalAddresses,
 } from '../../src/tui/screen/model-drop-up.ts';
 import { cascadingDropUpHitAt, cascadingDropUpPlacement } from '../../src/tui/screen/drop-up.tsx';
@@ -293,6 +294,54 @@ describe('model-drop-up provider discovery and catalog merging', () => {
     });
     expect(allConfiguredMissingFromServer(providers, entries)).toBe(true);
   });
+
+  it('inserts an active unconfigured ACP agent provider after subscription rows and ignores signed-out or duplicate rows', () => {
+    const unconnectedAcp: AgentProfileView = { ...ACP_PROFILE, connected: false };
+    const listed: PlanAccountsResponse = {
+      profiles: [CHATGPT, unconnectedAcp],
+      accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' })],
+    };
+    const edit = makeEdit([{ provider: 'ollama', adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434' }]);
+    const ollamaServer: DetectedLocalServer = { kind: 'ollama', provider: 'ollama', address: 'http://127.0.0.1:11434', models: [{ id: 'qwen3.5:4b', tools: 'yes', contextWindow: 32768 }] };
+    const baseProviders = buildModelDropUpProviders({
+      entries: [listedEntryOf('ollama/qwen3.5:4b', capabilitiesOf())],
+      current: 'ollama/qwen3.5:4b',
+      shownModel: (id) => id,
+      listed,
+      edit,
+      detectedServers: [ollamaServer],
+    });
+    expect(baseProviders.map((p) => p.id)).toEqual(['plan:chatgpt:chatgpt', 'local:ollama:http://127.0.0.1:11434']);
+
+    const signedOutRow: AgentAccountView = {
+      profile: 'antigravity',
+      label: 'antigravity',
+      active: true,
+      pinnedBy: [],
+      state: 'needs_sign_in',
+      cause: 'Not signed in',
+    };
+    expect(insertAcpDropUpProvider(baseProviders, unconnectedAcp, listed, signedOutRow, [], 'ollama/qwen3.5:4b', (id) => id).map((p) => p.id)).toEqual([
+      'plan:chatgpt:chatgpt',
+      'local:ollama:http://127.0.0.1:11434',
+    ]);
+
+    const activeRow: AgentAccountView = {
+      profile: 'antigravity',
+      label: 'antigravity',
+      active: true,
+      pinnedBy: [],
+      state: 'active',
+      models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }],
+      reported: [],
+    };
+    const inserted = insertAcpDropUpProvider(baseProviders, unconnectedAcp, listed, activeRow, [], 'ollama/qwen3.5:4b', (id) => id);
+    expect(inserted.map((p) => p.id)).toEqual(['plan:chatgpt:chatgpt', 'acp:antigravity', 'local:ollama:http://127.0.0.1:11434']);
+    expect(inserted[1]?.models.map((m) => m.label)).toEqual(['Gemini 3 Pro']);
+
+    const duplicated = insertAcpDropUpProvider(inserted, unconnectedAcp, listed, activeRow, [], 'ollama/qwen3.5:4b', (id) => id);
+    expect(duplicated.map((p) => p.id)).toEqual(inserted.map((p) => p.id));
+  });
 });
 
 describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
@@ -322,35 +371,46 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
     },
   ];
 
-  it('places left provider pane and right model pane side by side aligned to anchor', () => {
-    const placement = cascadingDropUpPlacement(sampleProviders, 1, 'providers', 90, 76, 30, 10);
-    expect(placement.mode).toBe('two-pane');
-    if (placement.mode !== 'two-pane') throw new Error('expected two-pane');
-    expect(placement.providers.colTo).toBe(placement.models.colFrom);
-    expect(placement.models.colTo).toBe(76);
-    expect(placement.providers.rowTo).toBe(29);
-    expect(placement.models.rowTo).toBe(29);
-    expect(placement.providers.totalRows).toBe(4);
-    expect(placement.models.totalRows).toBe(5);
+  it('places only providers directly above the model button initially, keeps providers stationary when models open to the right into terminal margin, and checks hits', () => {
+    const anchor = { from: 68, to: 80 };
+    const closed = cascadingDropUpPlacement(sampleProviders, 1, 'providers', false, 90, 140, 25, anchor, 30, 10);
+    expect(closed.mode).toBe('two-pane');
+    if (closed.mode !== 'two-pane') throw new Error('expected two-pane');
+    expect(closed.models).toBeUndefined();
+    expect(closed.providers.colFrom).toBeLessThanOrEqual(anchor.from);
+    expect(closed.providers.colTo).toBeLessThanOrEqual(anchor.to);
+    expect(closed.providers.colFrom).toBeGreaterThanOrEqual(60);
+    expect(closed.providers.rowTo).toBe(29);
+    expect(closed.providers.totalRows).toBe(4);
 
-    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, placement, 27, placement.providers.colFrom + 2)).toEqual({
+    const opened = cascadingDropUpPlacement(sampleProviders, 1, 'providers', true, 90, 140, 25, anchor, 30, 10);
+    expect(opened.mode).toBe('two-pane');
+    if (opened.mode !== 'two-pane' || opened.models === undefined) throw new Error('expected two-pane with models');
+    expect(opened.providers).toEqual(closed.providers);
+    expect(opened.models.colFrom).toBe(opened.providers.colTo);
+    expect(opened.models.rowTo).toBe(29);
+    expect(opened.models.totalRows).toBe(5);
+
+    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, opened, 27, opened.providers.colFrom + 2)).toEqual({
       pane: 'providers',
       hit: { kind: 'item', index: 0 },
     });
-    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, placement, 27, placement.models.colFrom + 2)).toEqual({
+    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, opened, 27, opened.models.colFrom + 2)).toEqual({
       pane: 'models',
       hit: { kind: 'item', index: 1 },
     });
-    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, placement, 25, placement.providers.colFrom + 2)).toBe('outside');
+    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, closed, 27, opened.models.colFrom + 2)).toBe('outside');
+    expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, opened, 25, opened.providers.colFrom + 2)).toBe('outside');
   });
 
-  it('falls back to single-pane drill-down on narrow terminals with a back row', () => {
-    const providerPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'providers', 28, 22, 24, 8);
+  it('falls back to single-pane drill-down on narrow terminals or when < 12 cols remain to the right of providers', () => {
+    const narrowAnchor = { from: 12, to: 22 };
+    const providerPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'providers', false, 28, 28, 0, narrowAnchor, 24, 8);
     expect(providerPlacement.mode).toBe('single-pane');
     if (providerPlacement.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(providerPlacement.showing).toBe('providers');
 
-    const modelsPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'models', 28, 22, 24, 8);
+    const modelsPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'models', true, 28, 28, 0, narrowAnchor, 24, 8);
     expect(modelsPlacement.mode).toBe('single-pane');
     if (modelsPlacement.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(modelsPlacement.showing).toBe('models');
@@ -364,5 +424,11 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
       pane: 'models',
       hit: { kind: 'item', index: 0 },
     });
+
+    // Wide enough card, but model button sits near terminal right edge (< 12 cols to the right of providers)
+    const crampedRight = cascadingDropUpPlacement(sampleProviders, 1, 'models', true, 80, 80, 0, { from: 60, to: 72 }, 24, 8);
+    expect(crampedRight.mode).toBe('single-pane');
+    if (crampedRight.mode !== 'single-pane') throw new Error('expected single-pane');
+    expect(crampedRight.showing).toBe('models');
   });
 });

@@ -8,7 +8,7 @@ import { KEY_SETTLE_MS } from '../src/tui/terminal/constants.ts';
 
 export type Instance = ReturnType<typeof render>;
 
-type TypedInto = { emit(event: TerminalEvent): boolean; push?: (events: readonly TerminalEvent[]) => void; arrived?: () => void; framed?: () => void };
+type TypedInto = { emit(event: TerminalEvent): boolean; push?: (events: readonly TerminalEvent[]) => void; arrived?: () => void; framed?: () => void; state?: () => { readonly size: { readonly columns: number } } };
 
 const LONE_ESCAPE = '\u001b';
 const ESCAPE_KEY = '\u001b[27u';
@@ -22,8 +22,14 @@ const terminalOf = (node: unknown): TypedInto | undefined => {
 };
 
 export const renderObservable = (element: ReactElement): Instance => {
-  const instance = render(element);
   const terminal = terminalOf(element);
+  const instance = render(element);
+  if (terminal?.state !== undefined) {
+    Object.defineProperty(instance.stdout, 'columns', {
+      get: () => terminal.state!().size.columns,
+      configurable: true,
+    });
+  }
   if (terminal !== undefined) {
     const parser = createInputParser();
     const deliver = (events: readonly TerminalEvent[]): void => {

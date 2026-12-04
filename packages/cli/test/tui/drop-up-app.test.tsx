@@ -164,7 +164,7 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
         startedRuns: [{ modelSwitch: { from: MODEL_A, to: MODEL_B } }],
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 150, rows: 35 },
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
@@ -175,9 +175,9 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       const modelHit = hitCoords(app, 'alpha  medium', 1);
       terminal.emit(mouse('move', modelHit.row, modelHit.col, 'none'));
       click(terminal, modelHit.row, modelHit.col);
-      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha') && stripVTControlCharacters(shown).includes('beta'));
-      const openedLines = columnOf(stripVTControlCharacters(opened), 120);
-      const dropItemRow = openedLines.findIndex((line) => line.includes('✓ alpha'));
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ scripted'));
+      const openedLines = columnOf(stripVTControlCharacters(opened), 150);
+      const dropItemRow = openedLines.findIndex((line) => line.includes('✓ scripted'));
       const infoRowIndex = openedLines.findIndex((line) => line.includes('alpha  medium'));
       expect(dropItemRow).toBeGreaterThanOrEqual(0);
       expect(dropItemRow).toBeLessThan(infoRowIndex);
@@ -188,9 +188,13 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       expect(rowDirectlyAboveInfo).toContain('╰');
       expect(rowDirectlyAboveInfo).toContain('╯');
 
+      const scriptedHit = hitCoords(app, '✓ scripted', 1);
+      terminal.emit(mouse('move', scriptedHit.row, scriptedHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha') && stripVTControlCharacters(shown).includes('beta'));
+
       const betaHit = hitCoords(app, 'beta', 2);
       click(terminal, betaHit.row, betaHit.col);
-      await untilFrame(app, (shown) => shown.includes('beta  medium') && !stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilFrame(app, (shown) => shown.includes('beta  medium') && !stripVTControlCharacters(shown).includes('✓ scripted'));
       await untilOutput(app, 'model: beta (effort: medium); applies from the next run');
       expect(readStoredSettings(place.userFile).models.start).toBe(MODEL_B);
       expect(backend.calls.filter((call) => call === 'openSession')).toHaveLength(1);
@@ -228,10 +232,10 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
       const modelHit = hitCoords(app, 'alpha  medium', 1);
       click(terminal, modelHit.row, modelHit.col);
-      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ scripted'));
 
       click(terminal, 3, 40);
-      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('✓ scripted'));
 
       click(terminal, effortHit.row, effortHit.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ medium'));
@@ -288,7 +292,7 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
 
       const modelHit = hitCoords(app, `alpha  ${nextLevel}`, 1);
       click(terminal, modelHit.row, modelHit.col);
-      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ scripted'));
       app.stdin.write(KEYS.right);
       app.stdin.write(KEYS.down);
       app.stdin.write(KEYS.enter);
@@ -363,12 +367,15 @@ describe('live server availability in model drop-up', () => {
         detected: [ollamaFound(OLLAMA_ADDR, ['a:latest', 'c:latest'])],
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 140, rows: 35 },
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
+      const ollamaHit = hitCoords(app, '✓ Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
       const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a'));
       const plain = stripVTControlCharacters(opened);
       expect(plain).toContain('ollama/c');
@@ -388,12 +395,15 @@ describe('live server availability in model drop-up', () => {
         detected: [ollamaFound(OLLAMA_ADDR, ['b:latest'])],
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 180, rows: 35 },
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
+      const ollamaHit = hitCoords(app, '✓ Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a (not on server)'));
 
       const disabledHit = hitCoords(app, 'ollama/a (not on server)', 2);
@@ -422,12 +432,15 @@ describe('live server availability in model drop-up', () => {
         detected: [],
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 140, rows: 35 },
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
+      const ollamaHit = hitCoords(app, '✓ Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
       const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ ollama/a'));
       expect(stripVTControlCharacters(opened)).toContain('ollama/b');
     } finally {
@@ -505,9 +518,9 @@ describe('clicking mode pill in InfoRow opens a drop-up for the current session'
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual'));
       const modelHit = hitCoords(app, 'alpha  medium', 1);
       click(terminal, modelHit.row, modelHit.col);
-      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha') && !stripVTControlCharacters(shown).includes('✓ manual'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ scripted') && !stripVTControlCharacters(shown).includes('✓ manual'));
       click(terminal, modeHit.row, modeHit.col);
-      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual') && !stripVTControlCharacters(shown).includes('✓ alpha'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ manual') && !stripVTControlCharacters(shown).includes('✓ scripted'));
 
       const planHit = hitCoords(app, '  plan', 2);
       click(terminal, planHit.row, planHit.col);
@@ -616,7 +629,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
 
   const REAL_TIMING = { now: Date.now, timers: systemTiming };
 
-  it('opens providers on the left and current provider models on the right, switches on hover, and adds+switches an unconfigured subscription model without confirmation', async () => {
+  it('opens providers only directly above the model button, opens models to the right on hover without shifting providers, and adds+switches unconfigured models in the right margin', async () => {
     const place = freshPlace();
     fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
     fs.writeFileSync(
@@ -671,7 +684,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:grok': 'x' },
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 190, rows: 35 },
       REAL_TIMING,
     );
 
@@ -680,11 +693,24 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
 
+      // Clicking model button opens ONLY the provider list directly above it (no models box yet)
       const opened = await untilFrame(app, (shown) => {
         const plain = stripVTControlCharacters(shown);
-        return plain.includes('OpenAI') && plain.includes('Anthropic') && plain.includes('xAI') && plain.includes('Ollama') && plain.includes('openai-api (API)') && plain.includes('gpt-6-codex');
+        return plain.includes('OpenAI') && plain.includes('Anthropic') && plain.includes('xAI') && plain.includes('Ollama') && plain.includes('openai-api (API)');
       });
-      expect(stripVTControlCharacters(opened)).toContain('✓ gpt-6-luna');
+      expect(stripVTControlCharacters(opened)).not.toContain('gpt-6-codex');
+      const openAiInitial = hitCoords(app, 'OpenAI', 1);
+      expect(openAiInitial.col).toBeGreaterThanOrEqual(modelHit.col - 25);
+
+      // Hover OpenAI -> models pane opens to the RIGHT while OpenAI stays at exact same coordinates
+      terminal.emit(mouse('move', openAiInitial.row, openAiInitial.col, 'none'));
+      const hoveredOpenAi = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('gpt-6-codex'));
+      expect(stripVTControlCharacters(hoveredOpenAi)).toContain('✓ gpt-6-luna');
+      const openAiAfterHover = hitCoords(app, 'OpenAI', 1);
+      expect(openAiAfterHover).toEqual(openAiInitial);
+      const codexHit = hitCoords(app, 'gpt-6-codex', 5);
+      expect(codexHit.col).toBeGreaterThan(openAiInitial.col);
+      expect(codexHit.col).toBeGreaterThan(158); // Extends into terminal right margin beyond centered 96-col card (offset 62 + width 96 = 158)
 
       // Hover Anthropic -> right pane updates immediately to Claude models, showing disabled model too
       const anthropicHit = hitCoords(app, 'Anthropic', 1);
@@ -695,7 +721,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       });
       expect(stripVTControlCharacters(hoveredAnthropic)).not.toContain('gpt-6-codex');
 
-      // Hovering disabled model keeps it unchosen
+      // Hovering & clicking disabled model keeps it unchosen
       const disabledHit = hitCoords(app, 'claude-disabled (unavailable)', 2);
       terminal.emit(mouse('move', disabledHit.row, disabledHit.col, 'none'));
       click(terminal, disabledHit.row, disabledHit.col);
@@ -706,10 +732,11 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('ollama/llama3.2'));
 
-      // Hover Anthropic again and click unconfigured claude-sonnet-4-6 -> addTarget + switch + models.start
+      // Hover Anthropic again and click unconfigured claude-sonnet-4-6 in right margin -> addTarget + switch + models.start
       terminal.emit(mouse('move', anthropicHit.row, anthropicHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('claude-sonnet-4-6'));
-      const sonnetHit = hitCoords(app, 'claude-sonnet-4-6', 2);
+      const sonnetHit = hitCoords(app, 'claude-sonnet-4-6', 6);
+      expect(sonnetHit.col).toBeGreaterThan(158);
       click(terminal, sonnetHit.row, sonnetHit.col);
 
       await untilFrame(app, (shown) => shown.includes('claude-sonnet-4-6') && !stripVTControlCharacters(shown).includes('Anthropic'));
@@ -752,7 +779,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         dismissed: { 'invite:chatgpt': 'x' },
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 170, rows: 35 },
       REAL_TIMING,
     );
 
@@ -760,6 +787,11 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/qwen3.5:4b'));
       const modelHit = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Ollama'));
+      expect(stripVTControlCharacters(opened)).not.toContain('ollama/llama3.2');
+
+      const ollamaHit = hitCoords(app, 'Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('ollama/llama3.2'));
 
       const llamaHit = hitCoords(app, 'ollama/llama3.2', 2);
@@ -768,7 +800,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       await untilOutput(app, 'model: ollama/llama3.2');
       expect(readStoredSettings(place.userFile).models.start).toBe('ollama/llama3.2:latest');
 
-      // Now open again, switch to LM Studio, click mistral-7b -> prompts for context window, then adds & switches
+      // Now open again, hover LM Studio, click mistral-7b -> prompts for context window, then adds & switches
       const modelHit2 = hitCoords(app, 'ollama/llama3.2   ↑', 1);
       click(terminal, modelHit2.row, modelHit2.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('LM Studio'));
@@ -837,7 +869,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:grok': 'x', 'invite:antigravity': 'x' },
       },
       {},
-      { columns: 130, rows: 35 },
+      { columns: 170, rows: 35 },
       REAL_TIMING,
     );
 
@@ -846,7 +878,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
 
-      // Catalog failed -> shows error AND still keeps configured gpt-6-luna; paused/expired oauth accounts are shown disabled, unconfigured needs_sign_in externalCli is hidden; ACP not yet called
+      // Initially only providers shown; paused/expired oauth disabled; unconfigured needs_sign_in externalCli hidden; ACP not yet called
       await untilFrame(app, (shown) => {
         const plain = stripVTControlCharacters(shown);
         return (
@@ -854,12 +886,18 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
           plain.includes('OpenAI (personal) (paused by limit)') &&
           plain.includes('xAI (sign-in required)') &&
           !plain.includes('Anthropic (sign-in required)') &&
-          plain.includes('Google') &&
-          plain.includes('catalog unavailable') &&
-          plain.includes('gpt-6-luna')
+          plain.includes('Google')
         );
       });
       const agentCallsBefore = backend.planCalls.filter((call) => call.route === 'agent-accounts').length;
+
+      // Hover OpenAI (work) -> shows catalog error AND keeps configured gpt-6-luna on the right
+      const workHit = hitCoords(app, 'OpenAI (work)', 1);
+      terminal.emit(mouse('move', workHit.row, workHit.col, 'none'));
+      await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('catalog unavailable') && plain.includes('✓ gpt-6-luna');
+      });
 
       // Hover Google (ACP) -> triggers lazy agentRow fetch and caches it
       const googleHit = hitCoords(app, 'Google', 1);
@@ -869,12 +907,75 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       expect(agentCallsAfter).toBeGreaterThan(agentCallsBefore);
 
       // Hover away to OpenAI (work) and back to Google -> cached, no second ACP fetch
-      const workHit = hitCoords(app, 'OpenAI (work)', 1);
       terminal.emit(mouse('move', workHit.row, workHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('catalog unavailable'));
       terminal.emit(mouse('move', googleHit.row, googleHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Gemini 3 Pro'));
       expect(backend.planCalls.filter((call) => call.route === 'agent-accounts').length).toBe(agentCallsAfter);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('discovers signed-in ACP subscriptions (Google Antigravity) even when no ACP model is saved in settings.json', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'ollama/qwen3.5:4b',
+          models: [{ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const unconnectedAntigravity: AgentProfileView = { ...ANTIGRAVITY_PROFILE, connected: false };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b'],
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b'])],
+        agentProfiles: [unconnectedAntigravity],
+        agentAccounts: {
+          profiles: [unconnectedAntigravity],
+          accounts: [
+            {
+              profile: 'antigravity',
+              label: 'antigravity',
+              active: true,
+              pinnedBy: [],
+              state: 'active',
+              models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }],
+              reported: [],
+            },
+          ],
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'ollama/qwen3.5:4b' },
+        dismissed: { 'invite:antigravity': 'x' },
+      },
+      {},
+      { columns: 160, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/qwen3.5:4b'));
+      const modelHit = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+
+      // Background ACP probe discovers signed-in Google Antigravity and adds it to provider list
+      await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('Google') && plain.includes('Ollama');
+      });
+
+      const googleHit = hitCoords(app, 'Google', 1);
+      terminal.emit(mouse('move', googleHit.row, googleHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Gemini 3 Pro'));
     } finally {
       app.unmount();
     }
@@ -951,7 +1052,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       narrow.app.unmount();
     }
 
-    // 2. Wide terminal keyboard & wheel navigation across both panes
+    // 2. Wide terminal keyboard & wheel navigation across both panes (with models pane in right margin)
     const wide = await startPlan(
       {
         models: ['chatgpt/gpt-6-luna'],
@@ -967,7 +1068,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         dismissed: { 'invite:chatgpt': 'x', 'invite:grok': 'x' },
       },
       {},
-      { columns: 120, rows: 25 },
+      { columns: 160, rows: 25 },
       REAL_TIMING,
     );
 
@@ -975,19 +1076,21 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       await untilFrame(wide.app, (shown) => shown.includes('◇ manual') && shown.includes('gpt-6-luna   ↑'));
       const modelHit = hitCoords(wide.app, 'gpt-6-luna   ↑', 1);
       click(wide.terminal, modelHit.row, modelHit.col);
-      await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && stripVTControlCharacters(shown).includes('xAI'));
+      const openedWide = await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && stripVTControlCharacters(shown).includes('xAI'));
+      expect(stripVTControlCharacters(openedWide)).not.toContain('gpt-6-luna)');
 
-      // Down moves to xAI on left pane and shows model-00 on right
+      // Down moves to xAI on provider pane, Right opens models pane to the right and focuses it
       wide.app.stdin.write(KEYS.down);
+      wide.app.stdin.write(KEYS.right);
       await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('model-00'));
 
-      // Wheel scroll on right pane while left pane stays open
-      const m00 = hitCoords(wide.app, 'model-00', 1);
+      // Wheel scroll on right pane (in right margin) while provider pane stays open
+      const m00 = hitCoords(wide.app, 'model-00', 4);
+      expect(m00.col).toBeGreaterThan(143);
       wide.terminal.emit({ type: 'mouse', kind: 'wheel', button: 'wheel-down', row: m00.row, col: m00.col, ...PLAIN_MODIFIERS });
       await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('model-06'));
 
-      // Right enters right pane, down + enter picks model-01
-      wide.app.stdin.write(KEYS.right);
+      // Down + Enter picks model-01
       wide.app.stdin.write(KEYS.down);
       wide.app.stdin.write(KEYS.enter);
       await untilFrame(wide.app, (shown) => shown.includes('model-01') && !stripVTControlCharacters(shown).includes('OpenAI'));

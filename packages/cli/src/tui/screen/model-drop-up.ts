@@ -168,6 +168,20 @@ export const unkeyedListableLocalAddresses = (edit: ModelsEdit | undefined): str
     .map(([, address]) => address);
 };
 
+const acpDropUpProvider = (
+  profile: AgentProfileView,
+  listed: PlanAccountsResponse,
+  owned: readonly MomongaModelEntry[],
+  current: string | undefined,
+): ModelDropUpProvider => ({
+  id: `acp:${profile.id}`,
+  label: shortCompanyName(profile.messages.pickerLabel),
+  active: current !== undefined && owned.some((entry) => entry.id === current),
+  status: 'loading',
+  models: loadingModelsList(),
+  source: { kind: 'plan-acp', profile, listed },
+});
+
 /** Group subscriptions, API-key services, responding local servers, and remaining configured providers for the two-pane model drop-up. */
 export const buildModelDropUpProviders = ({ entries, current, shownModel, listed, edit, detectedServers }: BuildModelDropUpInput): ModelDropUpProvider[] => {
   const claimedEntries = new Set<string>();
@@ -222,14 +236,7 @@ export const buildModelDropUpProviders = ({ entries, current, shownModel, listed
     if (!profile.connected && !hasAccount && owned.length === 0) continue;
     for (const entry of owned) claimedEntries.add(entry.id);
 
-    providers.push({
-      id: `acp:${profile.id}`,
-      label: shortCompanyName(profile.messages.pickerLabel),
-      active: current !== undefined && owned.some((entry) => entry.id === current),
-      status: 'loading',
-      models: loadingModelsList(),
-      source: { kind: 'plan-acp', profile, listed },
-    });
+    providers.push(acpDropUpProvider(profile, listed, owned, current));
   }
 
   // 3. Configured API-key connections
@@ -491,6 +498,27 @@ export const applyServiceModels = (
     status: 'ready',
     models: items.length === 0 ? emptyModelsList() : items,
   };
+};
+
+export const insertAcpDropUpProvider = (
+  providers: readonly ModelDropUpProvider[],
+  profile: AgentProfileView,
+  listed: PlanAccountsResponse,
+  row: AgentAccountView,
+  entries: readonly MomongaModelEntry[],
+  current: string | undefined,
+  shownModel: (id: string) => string,
+): ModelDropUpProvider[] => {
+  if (row.state !== 'active') return [...providers];
+  const providerId = `acp:${profile.id}`;
+  if (providers.some((candidate) => candidate.id === providerId)) return [...providers];
+  const owned = entries.filter((entry) => entry.chain[0]?.plan?.profile === profile.id);
+  const populated = applyAcpAccountRow(acpDropUpProvider(profile, listed, owned, current), row, owned, current, shownModel);
+  const insertAt = providers.findIndex((candidate) => candidate.source.kind !== 'plan-request' && candidate.source.kind !== 'plan-acp');
+  const next = [...providers];
+  if (insertAt < 0) next.push(populated);
+  else next.splice(insertAt, 0, populated);
+  return next;
 };
 
 export const applyProviderError = (

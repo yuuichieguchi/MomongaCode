@@ -66,9 +66,7 @@ export type DropUpHit = 'outside' | 'frame' | 'more-up' | 'more-down' | { readon
 const MIN_DROP_UP_WIDTH = 14;
 const MIN_RIGHT_PANE_WIDTH = 18;
 const MIN_TWO_PANE_INNER = 30;
-const TWO_PANE_LEFT_MAX_SHARE = 0.42;
-const MIN_CLAMPED_LEFT_WIDTH = 12;
-const MIN_CLAMPED_RIGHT_WIDTH = 14;
+const MIN_CLAMPED_RIGHT_WIDTH = 12;
 const ACTIVE_MARK = '✓ ';
 const INACTIVE_MARK = '  ';
 const SUBMENU_ARROW = ' ›';
@@ -99,8 +97,10 @@ export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, a
   return placementAt(items.length, colFrom, boxWidth, anchorRow, maxRows);
 };
 
+export type ModelDropUpAnchor = { readonly from: number; readonly to: number };
+
 export type CascadingDropUpPlacement =
-  | { readonly mode: 'two-pane'; readonly providers: DropUpPlacement; readonly models: DropUpPlacement }
+  | { readonly mode: 'two-pane'; readonly providers: DropUpPlacement; readonly models: DropUpPlacement | undefined }
   | { readonly mode: 'single-pane'; readonly showing: 'providers' | 'models'; readonly pane: DropUpPlacement };
 
 export type CascadingDropUpHit =
@@ -120,8 +120,11 @@ export const cascadingDropUpPlacement = (
   providers: readonly ModelDropUpProvider[],
   providerIndex: number,
   activePane: 'providers' | 'models',
+  modelsOpen: boolean,
   columns: number,
-  anchor: number,
+  screenColumns: number,
+  screenOffset: number,
+  anchor: ModelDropUpAnchor,
   anchorRow: number,
   maxRows: number,
 ): CascadingDropUpPlacement => {
@@ -129,45 +132,36 @@ export const cascadingDropUpPlacement = (
   const selected = providers[providerIndex];
   const modelItems: readonly ModelDropUpModelItem[] = selected?.models ?? [];
 
-  if (inner < MIN_TWO_PANE_INNER) {
-    if (activePane === 'providers') {
-      const paddedProviders: DropUpItem[] = providers.map((provider) => ({
-        id: provider.id,
-        label: `${provider.label}${provider.disabled === true ? NO_SUBMENU_ARROW : SUBMENU_ARROW}`,
-        active: provider.active,
-        ...(provider.disabled === true ? { disabled: true } : {}),
-      }));
-      return { mode: 'single-pane', showing: 'providers', pane: dropUpPlacement(paddedProviders, columns, anchor, anchorRow, maxRows, 'right') };
-    }
-    return { mode: 'single-pane', showing: 'models', pane: dropUpPlacement(singlePaneModelItems(selected), columns, anchor, anchorRow, maxRows, 'right') };
-  }
-
-  const maxProviderLabel = Math.max(0, ...providers.map((provider) => displayWidth(escapeTerminalLine(provider.label))));
-  const idealLeftWidth = Math.max(MIN_DROP_UP_WIDTH, maxProviderLabel + SIDE_CHROME_WIDTH + MARK_WIDTH + ARROW_WIDTH);
-  const maxModelLabel = Math.max(0, ...modelItems.map((item) => displayWidth(escapeTerminalLine(item.label))));
-  const idealRightWidth = Math.max(MIN_RIGHT_PANE_WIDTH, maxModelLabel + SIDE_CHROME_WIDTH + MARK_WIDTH);
-
-  let leftWidth: number;
-  let rightWidth: number;
-  if (idealLeftWidth + idealRightWidth <= inner) {
-    leftWidth = idealLeftWidth;
-    rightWidth = idealRightWidth;
-  } else {
-    leftWidth = Math.min(idealLeftWidth, Math.max(MIN_CLAMPED_LEFT_WIDTH, Math.floor(inner * TWO_PANE_LEFT_MAX_SHARE)));
-    rightWidth = Math.max(MIN_CLAMPED_RIGHT_WIDTH, inner - leftWidth);
-  }
-
-  const totalWidth = leftWidth + rightWidth;
   const cardLeftCol = 1 + CARD_TEXT_LEFT;
   const cardRightCol = cardLeftCol + inner;
-  const combinedRight = Math.min(cardRightCol, Math.max(cardLeftCol + totalWidth, anchor));
-  const leftColFrom = combinedRight - totalWidth;
-  const rightColFrom = leftColFrom + leftWidth;
+  const terminalRightCol = Math.max(cardRightCol, screenColumns - screenOffset + 1);
+
+  const maxProviderLabel = Math.max(0, ...providers.map((provider) => displayWidth(escapeTerminalLine(provider.label))));
+  const leftWidth = Math.min(inner, Math.max(MIN_DROP_UP_WIDTH, maxProviderLabel + SIDE_CHROME_WIDTH + MARK_WIDTH + ARROW_WIDTH));
+  const leftColFrom = Math.max(cardLeftCol, Math.min(cardRightCol - leftWidth, Math.min(anchor.from, anchor.to - leftWidth)));
+  const providersPlacement = placementAt(providers.length, leftColFrom, leftWidth, anchorRow, maxRows);
+  const rightRoom = terminalRightCol - providersPlacement.colTo;
+
+  if (inner < MIN_TWO_PANE_INNER || rightRoom < MIN_CLAMPED_RIGHT_WIDTH) {
+    if (activePane === 'models' && modelsOpen) {
+      return { mode: 'single-pane', showing: 'models', pane: dropUpPlacement(singlePaneModelItems(selected), columns, anchor.to, anchorRow, maxRows, 'right') };
+    }
+    return { mode: 'single-pane', showing: 'providers', pane: providersPlacement };
+  }
+
+  if (!modelsOpen) {
+    return { mode: 'two-pane', providers: providersPlacement, models: undefined };
+  }
+
+  const maxModelLabel = Math.max(0, ...modelItems.map((item) => displayWidth(escapeTerminalLine(item.label))));
+  const idealRightWidth = Math.max(MIN_RIGHT_PANE_WIDTH, maxModelLabel + SIDE_CHROME_WIDTH + MARK_WIDTH);
+  const rightWidth = Math.min(idealRightWidth, rightRoom);
+  const modelsPlacement = placementAt(modelItems.length, providersPlacement.colTo, rightWidth, anchorRow, maxRows);
 
   return {
     mode: 'two-pane',
-    providers: placementAt(providers.length, leftColFrom, leftWidth, anchorRow, maxRows),
-    models: placementAt(modelItems.length, rightColFrom, rightWidth, anchorRow, maxRows),
+    providers: providersPlacement,
+    models: modelsPlacement,
   };
 };
 
@@ -186,8 +180,10 @@ export const cascadingDropUpHitAt = (
   if (placement.mode === 'two-pane') {
     const providerHit = dropUpHitAt(providers, providerTop, placement.providers, screenRow, col);
     if (providerHit !== 'outside') return { pane: 'providers', hit: providerHit };
-    const modelHit = dropUpHitAt(modelItems, modelTop, placement.models, screenRow, col);
-    if (modelHit !== 'outside') return { pane: 'models', hit: modelHit };
+    if (placement.models !== undefined) {
+      const modelHit = dropUpHitAt(modelItems, modelTop, placement.models, screenRow, col);
+      if (modelHit !== 'outside') return { pane: 'models', hit: modelHit };
+    }
     return 'outside';
   }
 
@@ -351,7 +347,7 @@ export function CascadingDropUpView({
         filled={filled}
         arrows
       />
-      {placement.models.visibleRows > 0 ? (
+      {placement.models !== undefined && placement.models.visibleRows > 0 ? (
         <DropUpView
           items={modelItems}
           index={activePane === 'models' ? modelIndex : -1}

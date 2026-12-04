@@ -8,7 +8,7 @@ import { addPlanModel, editModelsSettings } from '@momonga/config';
 import type { ResolvedConnection } from '@momonga/config';
 import { DEFAULT_PERMISSION_MODE, LOCAL_SERVER_CANDIDATES, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import { agentViewWithFact, answersRequest, canDoJob, modelJobRefusal, modelRequestRefusal } from '@momonga/protocol';
-import type { AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, DetectedLocalServer, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
+import type { AgentAccountView, AgentProfileView, AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, DetectedLocalServer, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
 import { resetLineOf } from './reset-line.ts';
@@ -67,7 +67,7 @@ import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
 import { CascadingDropUpView, DropUpView, cascadingDropUpHitAt, cascadingDropUpPlacement, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, nextEnabledDropUpIndex, singlePaneModelItems } from './screen/drop-up.tsx';
 import type { CascadingDropUpPlacement, DropUpItem, DropUpKind, DropUpPlacement } from './screen/drop-up.tsx';
-import { allConfiguredMissingFromServer, applyAcpAccountRow, applyPlanCatalog, applyProviderError, applyServiceModels, buildModelDropUpProviders, entriesOwnedByProvider, unkeyedListableLocalAddresses } from './screen/model-drop-up.ts';
+import { allConfiguredMissingFromServer, applyAcpAccountRow, applyPlanCatalog, applyProviderError, applyServiceModels, buildModelDropUpProviders, entriesOwnedByProvider, insertAcpDropUpProvider, unkeyedListableLocalAddresses } from './screen/model-drop-up.ts';
 import type { ModelDropUpAction, ModelDropUpModelItem, ModelDropUpProvider } from './screen/model-drop-up.ts';
 import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
 import type { ModelsEdit } from '../commands/models.ts';
@@ -303,6 +303,7 @@ type ModelDropUpState = {
   readonly modelIndex: number;
   readonly modelTop: number;
   readonly activePane: 'providers' | 'models';
+  readonly modelsOpen: boolean;
 };
 
 type DropUpState = SimpleDropUpState | ModelDropUpState;
@@ -1387,7 +1388,12 @@ export function App(props: AppProps) {
       });
   };
 
-  const selectModelDropUpProvider = (activeDropUp: ModelDropUpState, nextIndex: number, nextPane: 'providers' | 'models'): void => {
+  const selectModelDropUpProvider = (
+    activeDropUp: ModelDropUpState,
+    nextIndex: number,
+    nextPane: 'providers' | 'models',
+    modelsOpen: boolean = activeDropUp.modelsOpen,
+  ): void => {
     const nextProvider = activeDropUp.providers[nextIndex];
     if (nextProvider === undefined) return;
     const models = nextProvider.models;
@@ -1400,6 +1406,7 @@ export function App(props: AppProps) {
       modelIndex: nextModelIndex,
       modelTop: topFor(nextModelIndex, 0, models.length, cap),
       activePane: nextPane,
+      modelsOpen,
     });
     if (nextProvider.source.kind === 'plan-acp' && nextProvider.status === 'loading') {
       startProviderFetch(dropUpOpenSeq.current, nextProvider, dropUpEditRef.current);
@@ -1440,9 +1447,7 @@ export function App(props: AppProps) {
         detectedServers = [];
       }
       if (seq !== dropUpOpenSeq.current || controller.signal.aborted || unmounted.current || !dropUpAllowedRef.current) return;
-      dropUpCheckRef.current = undefined;
-      dropUpEditRef.current = edit;
-      const providers = buildModelDropUpProviders({
+      let providers = buildModelDropUpProviders({
         entries: entriesRef.current,
         current: sessionModelRef.current,
         shownModel,
@@ -1450,6 +1455,24 @@ export function App(props: AppProps) {
         edit,
         detectedServers,
       });
+      const uncheckedAcpProfiles: AgentProfileView[] = listed.profiles.flatMap((profile) =>
+        profile.kind === 'acpAgent' && !providers.some((provider) => provider.id === `acp:${profile.id}`) ? [profile] : [],
+      );
+      const checkedAcpIds = new Set<string>();
+      if (providers.length === 0 && uncheckedAcpProfiles.length > 0) {
+        const checked = await raceBounded(timers, DROP_UP_CATALOG_BOUND_MS, controller.signal, async () =>
+          Promise.allSettled(uncheckedAcpProfiles.map(async (profile) => ({ profile, row: await backend.plan.agentRow(profile, listed) }))),
+        ).catch((): PromiseSettledResult<{ readonly profile: AgentProfileView; readonly row: AgentAccountView }>[] => []);
+        if (seq !== dropUpOpenSeq.current || controller.signal.aborted || unmounted.current || !dropUpAllowedRef.current) return;
+        for (const outcome of checked) {
+          if (outcome.status === 'fulfilled') {
+            checkedAcpIds.add(outcome.value.profile.id);
+            providers = insertAcpDropUpProvider(providers, outcome.value.profile, listed, outcome.value.row, entriesRef.current, sessionModelRef.current, shownModel);
+          }
+        }
+      }
+      dropUpCheckRef.current = undefined;
+      dropUpEditRef.current = edit;
       if (allConfiguredMissingFromServer(providers, entriesRef.current)) {
         setDropUp(undefined);
         setHint('No configured model is on its server · /model');
@@ -1474,12 +1497,40 @@ export function App(props: AppProps) {
         modelIndex,
         modelTop: topFor(modelIndex, 0, modelItems.length, cap),
         activePane: 'providers',
+        modelsOpen: false,
       });
       for (const provider of providers) {
         if (provider.disabled === true) continue;
-        if (provider.source.kind === 'plan-request' || provider.source.kind === 'service-key' || (provider.source.kind === 'plan-acp' && provider.id === selectedProvider?.id)) {
+        if (provider.source.kind === 'plan-request' || provider.source.kind === 'service-key') {
           startProviderFetch(seq, provider, edit);
         }
+      }
+      for (const profile of uncheckedAcpProfiles) {
+        if (checkedAcpIds.has(profile.id)) continue;
+        const acpController = new AbortController();
+        const controllerKey = `acp-discover:${profile.id}`;
+        dropUpFetchControllersRef.current.set(controllerKey, acpController);
+        void raceBounded(timers, DROP_UP_CATALOG_BOUND_MS, acpController.signal, () => backend.plan.agentRow(profile, listed))
+          .then((row) => {
+            dropUpFetchControllersRef.current.delete(controllerKey);
+            const currentDropUp = dropUpRef.current;
+            if (seq !== dropUpOpenSeq.current || acpController.signal.aborted || unmounted.current || currentDropUp?.kind !== 'model') return;
+            if (row.state !== 'active') return;
+            const selectedId = currentDropUp.providers[currentDropUp.providerIndex]?.id;
+            const nextProviders = insertAcpDropUpProvider(currentDropUp.providers, profile, listed, row, entriesRef.current, sessionModelRef.current, shownModel);
+            if (nextProviders.length === currentDropUp.providers.length) return;
+            const preservedIndex = selectedId === undefined ? -1 : nextProviders.findIndex((candidate) => candidate.id === selectedId);
+            const nextProviderIndex = preservedIndex >= 0 ? preservedIndex : currentDropUp.providerIndex;
+            setDropUp({
+              ...currentDropUp,
+              providers: nextProviders,
+              providerIndex: nextProviderIndex,
+              providerTop: topFor(nextProviderIndex, currentDropUp.providerTop, nextProviders.length, dropUpVisibleCap()),
+            });
+          })
+          .catch(() => {
+            dropUpFetchControllersRef.current.delete(controllerKey);
+          });
       }
     })().catch(() => undefined);
   };
@@ -3371,7 +3422,7 @@ export function App(props: AppProps) {
           if (menuAction === 'menu.right') {
             const selected = activeDropUp.providers[activeDropUp.providerIndex];
             if (activeDropUp.activePane === 'providers' && selected !== undefined && selected.disabled !== true && selected.models.length > 0) {
-              setDropUp({ ...activeDropUp, activePane: 'models' });
+              selectModelDropUpProvider(activeDropUp, activeDropUp.providerIndex, 'models', true);
             }
             return;
           }
@@ -3380,7 +3431,7 @@ export function App(props: AppProps) {
             if (activeDropUp.activePane === 'providers') {
               if (activeDropUp.providers.length > 0) {
                 const nextIndex = nextEnabledDropUpIndex(activeDropUp.providers, activeDropUp.providerIndex, direction);
-                selectModelDropUpProvider(activeDropUp, nextIndex, 'providers');
+                selectModelDropUpProvider(activeDropUp, nextIndex, 'providers', activeDropUp.modelsOpen);
               }
             } else {
               const models = activeDropUp.providers[activeDropUp.providerIndex]?.models ?? [];
@@ -3399,7 +3450,7 @@ export function App(props: AppProps) {
             const selected = activeDropUp.providers[activeDropUp.providerIndex];
             if (activeDropUp.activePane === 'providers') {
               if (selected !== undefined && selected.disabled !== true && selected.models.length > 0) {
-                setDropUp({ ...activeDropUp, activePane: 'models' });
+                selectModelDropUpProvider(activeDropUp, activeDropUp.providerIndex, 'models', true);
               }
               return;
             }
@@ -4124,6 +4175,7 @@ export function App(props: AppProps) {
         : dropUpShown.kind === 'effort'
           ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to)
           : infoAnchorLayout.model?.to;
+  const dropUpModelAnchor = dropUpShown?.kind === 'model' ? infoAnchorLayout?.model : undefined;
   const dropUpAlign = dropUpShown?.kind === 'mode' ? 'left' : 'right';
   const dropUpAnchorRow = infoRowOf(regionAllocation, paneRows);
   const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(layoutRows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
@@ -4132,8 +4184,8 @@ export function App(props: AppProps) {
       ? dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows, dropUpAlign)
       : undefined;
   const cascadingDropUpRenderedPlacement: CascadingDropUpPlacement | undefined =
-    dropUpShown !== undefined && dropUpShown.kind === 'model' && dropUpAnchor !== undefined
-      ? cascadingDropUpPlacement(dropUpShown.providers, dropUpShown.providerIndex, dropUpShown.activePane, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows)
+    dropUpShown !== undefined && dropUpShown.kind === 'model' && dropUpModelAnchor !== undefined
+      ? cascadingDropUpPlacement(dropUpShown.providers, dropUpShown.providerIndex, dropUpShown.activePane, dropUpShown.modelsOpen, columns, screenColumns, place.offset, dropUpModelAnchor, dropUpAnchorRow, dropUpMaxRows)
       : undefined;
   usePromptPointer({
     terminal: columnTerminal,
@@ -4167,46 +4219,142 @@ export function App(props: AppProps) {
     const hit = regionAt(allocation, event.row, paneRows);
     return hit?.region === 'viewport' ? homeCardAt(columns, allocation.viewport, homeFolderRef.current, homeNoticesCountRef.current, hit.row + 1, event.col) : undefined;
   };
+  const handleDropUpHover = (screenRow: number, localCol: number): boolean => {
+    const activeDropUp = dropUpRef.current;
+    if (activeDropUp === undefined || dropUpShown === undefined) return false;
+    if (activeDropUp.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
+      const dropHit = cascadingDropUpHitAt(
+        activeDropUp.providers,
+        activeDropUp.providerIndex,
+        activeDropUp.providerTop,
+        activeDropUp.modelTop,
+        cascadingDropUpRenderedPlacement,
+        screenRow,
+        localCol,
+      );
+      if (dropHit === 'outside') return false;
+      if (dropHit.pane === 'providers') {
+        if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
+          const provider = activeDropUp.providers[dropHit.hit.index];
+          if (
+            provider !== undefined &&
+            provider.disabled !== true &&
+            (dropHit.hit.index !== activeDropUp.providerIndex || activeDropUp.activePane !== 'providers' || !activeDropUp.modelsOpen)
+          ) {
+            selectModelDropUpProvider(activeDropUp, dropHit.hit.index, 'providers', true);
+          }
+        }
+      } else if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
+        const item = activeDropUp.providers[activeDropUp.providerIndex]?.models[dropHit.hit.index];
+        if (item !== undefined && item.disabled !== true && (dropHit.hit.index !== activeDropUp.modelIndex || activeDropUp.activePane !== 'models')) {
+          setDropUp({ ...activeDropUp, modelsOpen: true, activePane: 'models', modelIndex: dropHit.hit.index });
+        }
+      }
+      return true;
+    }
+    if (activeDropUp.kind !== 'model' && simpleDropUpPlacement !== undefined) {
+      const dropHit = dropUpHitAt(activeDropUp.items, activeDropUp.top, simpleDropUpPlacement, screenRow, localCol);
+      if (dropHit === 'outside') return false;
+      if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== activeDropUp.index && activeDropUp.items[dropHit.index]?.disabled !== true) {
+        setDropUp({ ...activeDropUp, index: dropHit.index });
+      }
+      return true;
+    }
+    return false;
+  };
+  const handleDropUpWheel = (screenRow: number, localCol: number, button: 'wheel-up' | 'wheel-down'): boolean => {
+    const activeDropUp = dropUpRef.current;
+    if (activeDropUp === undefined || dropUpShown === undefined) return false;
+    const delta = button === 'wheel-up' ? -WHEEL_ROWS : WHEEL_ROWS;
+    if (activeDropUp.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
+      const dropHit = cascadingDropUpHitAt(
+        activeDropUp.providers,
+        activeDropUp.providerIndex,
+        activeDropUp.providerTop,
+        activeDropUp.modelTop,
+        cascadingDropUpRenderedPlacement,
+        screenRow,
+        localCol,
+      );
+      if (dropHit === 'outside') return false;
+      if (dropHit.pane === 'providers') {
+        const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
+        const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, delta);
+        if (nextTop !== activeDropUp.providerTop) setDropUp({ ...activeDropUp, providerTop: nextTop });
+      } else {
+        const selected = activeDropUp.providers[activeDropUp.providerIndex];
+        const modelCount = cascadingDropUpRenderedPlacement.mode === 'single-pane' ? singlePaneModelItems(selected).length : (selected?.models.length ?? 0);
+        const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? (cascadingDropUpRenderedPlacement.models?.visibleRows ?? 0) : cascadingDropUpRenderedPlacement.pane.visibleRows;
+        const nextTop = scrolledDropUpTop(activeDropUp.modelTop, modelCount, visibleRows, delta);
+        if (nextTop !== activeDropUp.modelTop) setDropUp({ ...activeDropUp, modelTop: nextTop });
+      }
+      return true;
+    }
+    if (activeDropUp.kind !== 'model' && simpleDropUpPlacement !== undefined) {
+      if (dropUpHitAt(activeDropUp.items, activeDropUp.top, simpleDropUpPlacement, screenRow, localCol) !== 'outside') {
+        const nextTop = scrolledDropUpTop(activeDropUp.top, activeDropUp.items.length, simpleDropUpPlacement.visibleRows, delta);
+        if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
+        return true;
+      }
+      return false;
+    }
+    return false;
+  };
+  const handleDropUpPress = (screenRow: number, localCol: number): boolean => {
+    const activeDropUp = dropUpRef.current;
+    if (activeDropUp === undefined || dropUpShown === undefined) return false;
+    if (activeDropUp.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
+      const dropHit = cascadingDropUpHitAt(
+        activeDropUp.providers,
+        activeDropUp.providerIndex,
+        activeDropUp.providerTop,
+        activeDropUp.modelTop,
+        cascadingDropUpRenderedPlacement,
+        screenRow,
+        localCol,
+      );
+      if (dropHit === 'outside') return false;
+      if (dropHit.pane === 'providers') {
+        if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
+          const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
+          const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, dropHit.hit === 'more-up' ? -1 : 1);
+          if (nextTop !== activeDropUp.providerTop) setDropUp({ ...activeDropUp, providerTop: nextTop });
+        } else if (dropHit.hit !== 'frame') {
+          const provider = activeDropUp.providers[dropHit.hit.index];
+          if (provider !== undefined && provider.disabled !== true) {
+            selectModelDropUpProvider(activeDropUp, dropHit.hit.index, 'models', true);
+          }
+        }
+      } else if (dropHit.hit === 'back') {
+        setDropUp({ ...activeDropUp, activePane: 'providers', modelsOpen: false });
+      } else if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
+        const selected = activeDropUp.providers[activeDropUp.providerIndex];
+        const modelCount = cascadingDropUpRenderedPlacement.mode === 'single-pane' ? singlePaneModelItems(selected).length : (selected?.models.length ?? 0);
+        const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? (cascadingDropUpRenderedPlacement.models?.visibleRows ?? 0) : cascadingDropUpRenderedPlacement.pane.visibleRows;
+        const nextTop = scrolledDropUpTop(activeDropUp.modelTop, modelCount, visibleRows, dropHit.hit === 'more-up' ? -1 : 1);
+        if (nextTop !== activeDropUp.modelTop) setDropUp({ ...activeDropUp, modelTop: nextTop });
+      } else if (dropHit.hit !== 'frame') {
+        const item = activeDropUp.providers[activeDropUp.providerIndex]?.models[dropHit.hit.index];
+        if (item !== undefined && item.disabled !== true && item.action !== undefined) chooseModelDropUpAction(item.action);
+      }
+      return true;
+    }
+    if (activeDropUp.kind !== 'model' && simpleDropUpPlacement !== undefined) {
+      const dropHit = dropUpHitAt(activeDropUp.items, activeDropUp.top, simpleDropUpPlacement, screenRow, localCol);
+      if (dropHit === 'outside') return false;
+      if (dropHit === 'more-up' || dropHit === 'more-down') {
+        const nextTop = scrolledDropUpTop(activeDropUp.top, activeDropUp.items.length, simpleDropUpPlacement.visibleRows, dropHit === 'more-up' ? -1 : 1);
+        if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
+      } else if (dropHit !== 'frame') {
+        const item = activeDropUp.items[dropHit.index];
+        if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
+      }
+      return true;
+    }
+    return false;
+  };
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
     if (!fullscreen || switching || panel !== undefined || inspector.shown) return false;
-    if (event.type === 'mouse' && (event.button === 'wheel-up' || event.button === 'wheel-down') && dropUpRef.current !== undefined) {
-      const activeDropUp = dropUpRef.current;
-      const delta = event.button === 'wheel-up' ? -WHEEL_ROWS : WHEEL_ROWS;
-      if (activeDropUp.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
-        const dropHit = cascadingDropUpHitAt(
-          activeDropUp.providers,
-          activeDropUp.providerIndex,
-          activeDropUp.providerTop,
-          activeDropUp.modelTop,
-          cascadingDropUpRenderedPlacement,
-          event.row,
-          event.col,
-        );
-        if (dropHit !== 'outside') {
-          if (dropHit.pane === 'providers') {
-            const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
-            const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, delta);
-            if (nextTop !== activeDropUp.providerTop) setDropUp({ ...activeDropUp, providerTop: nextTop });
-          } else {
-            const selected = activeDropUp.providers[activeDropUp.providerIndex];
-            const modelCount = cascadingDropUpRenderedPlacement.mode === 'single-pane' ? singlePaneModelItems(selected).length : (selected?.models.length ?? 0);
-            const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.models.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
-            const nextTop = scrolledDropUpTop(activeDropUp.modelTop, modelCount, visibleRows, delta);
-            if (nextTop !== activeDropUp.modelTop) setDropUp({ ...activeDropUp, modelTop: nextTop });
-          }
-          return true;
-        }
-        return false;
-      }
-      if (activeDropUp.kind !== 'model' && simpleDropUpPlacement !== undefined) {
-        if (dropUpHitAt(activeDropUp.items, activeDropUp.top, simpleDropUpPlacement, event.row, event.col) !== 'outside') {
-          const nextTop = scrolledDropUpTop(activeDropUp.top, activeDropUp.items.length, simpleDropUpPlacement.visibleRows, delta);
-          if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
-          return true;
-        }
-        return false;
-      }
-    }
     if (event.type !== 'mouse' || event.button !== 'left') return false;
     const pressedHome = homePress.current;
     if (event.kind === 'release' && pressedHome !== undefined) {
@@ -4242,56 +4390,6 @@ export function App(props: AppProps) {
     infoPress.current = undefined;
     const hit = inputShown ? regionAt(allocation, event.row, paneRows) : undefined;
     if (dropUpRef.current !== undefined) {
-      const activeDropUp = dropUpRef.current;
-      if (activeDropUp.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
-        const dropHit = cascadingDropUpHitAt(
-          activeDropUp.providers,
-          activeDropUp.providerIndex,
-          activeDropUp.providerTop,
-          activeDropUp.modelTop,
-          cascadingDropUpRenderedPlacement,
-          event.row,
-          event.col,
-        );
-        if (dropHit !== 'outside') {
-          if (dropHit.pane === 'providers') {
-            if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
-              const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
-              const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, dropHit.hit === 'more-up' ? -1 : 1);
-              if (nextTop !== activeDropUp.providerTop) setDropUp({ ...activeDropUp, providerTop: nextTop });
-            } else if (dropHit.hit !== 'frame') {
-              const provider = activeDropUp.providers[dropHit.hit.index];
-              if (provider !== undefined && provider.disabled !== true) {
-                selectModelDropUpProvider(activeDropUp, dropHit.hit.index, 'models');
-              }
-            }
-          } else if (dropHit.hit === 'back') {
-            setDropUp({ ...activeDropUp, activePane: 'providers' });
-          } else if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
-            const selected = activeDropUp.providers[activeDropUp.providerIndex];
-            const modelCount = cascadingDropUpRenderedPlacement.mode === 'single-pane' ? singlePaneModelItems(selected).length : (selected?.models.length ?? 0);
-            const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.models.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
-            const nextTop = scrolledDropUpTop(activeDropUp.modelTop, modelCount, visibleRows, dropHit.hit === 'more-up' ? -1 : 1);
-            if (nextTop !== activeDropUp.modelTop) setDropUp({ ...activeDropUp, modelTop: nextTop });
-          } else if (dropHit.hit !== 'frame') {
-            const item = activeDropUp.providers[activeDropUp.providerIndex]?.models[dropHit.hit.index];
-            if (item !== undefined && item.disabled !== true && item.action !== undefined) chooseModelDropUpAction(item.action);
-          }
-          return true;
-        }
-      } else if (activeDropUp.kind !== 'model' && simpleDropUpPlacement !== undefined) {
-        const dropHit = dropUpHitAt(activeDropUp.items, activeDropUp.top, simpleDropUpPlacement, event.row, event.col);
-        if (dropHit !== 'outside') {
-          if (dropHit === 'more-up' || dropHit === 'more-down') {
-            const nextTop = scrolledDropUpTop(activeDropUp.top, activeDropUp.items.length, simpleDropUpPlacement.visibleRows, dropHit === 'more-up' ? -1 : 1);
-            if (nextTop !== activeDropUp.top) setDropUp({ ...activeDropUp, top: nextTop });
-          } else if (dropHit !== 'frame') {
-            const item = activeDropUp.items[dropHit.index];
-            if (item !== undefined && item.disabled !== true) chooseDropUpItem(activeDropUp.kind, item);
-          }
-          return true;
-        }
-      }
       if (hit?.region === 'info') {
         const control = infoAt(event);
         if (control === 'mode' || control === 'model' || control === 'effort') {
@@ -4329,6 +4427,10 @@ export function App(props: AppProps) {
   const onSidebarPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (!fullscreen || switching || toolView.shown || inspector.shown || settingsShown) return false;
     if (event.type === 'mouse' && (event.button === 'wheel-up' || event.button === 'wheel-down')) {
+      if (panel === undefined && dropUpRef.current !== undefined) {
+        const localCol = event.col - placeNow().offset;
+        if (handleDropUpWheel(event.row, localCol, event.button)) return true;
+      }
       if (!sidebarShownRef.current || event.col > placeNow().sidebarWidth) return false;
       const facts = sidebarFactsNow();
       const section = sidebarSectionAt(facts, event.row - 1);
@@ -4341,6 +4443,10 @@ export function App(props: AppProps) {
     if (event.kind === 'press') {
       if (dropUpRef.current !== undefined) {
         const currentPlace = placeNow();
+        if (panel === undefined) {
+          const localCol = event.col - currentPlace.offset;
+          if (handleDropUpPress(event.row, localCol)) return true;
+        }
         const inMainColumn = event.col > currentPlace.offset && event.col <= currentPlace.offset + currentPlace.width;
         if (!inMainColumn) {
           setDropUp(undefined);
@@ -4418,41 +4524,6 @@ export function App(props: AppProps) {
       return undefined;
     }
     if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row, event.col) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
-    if (dropUpShown !== undefined && dropUpShown.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined) {
-      const dropHit = cascadingDropUpHitAt(
-        dropUpShown.providers,
-        dropUpShown.providerIndex,
-        dropUpShown.providerTop,
-        dropUpShown.modelTop,
-        cascadingDropUpRenderedPlacement,
-        event.row,
-        event.col,
-      );
-      if (dropHit !== 'outside') {
-        if (dropHit.pane === 'providers') {
-          if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
-            const provider = dropUpShown.providers[dropHit.hit.index];
-            if (provider !== undefined && provider.disabled !== true && (dropHit.hit.index !== dropUpShown.providerIndex || dropUpShown.activePane !== 'providers')) {
-              selectModelDropUpProvider(dropUpShown, dropHit.hit.index, 'providers');
-            }
-          }
-        } else if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
-          const item = dropUpShown.providers[dropUpShown.providerIndex]?.models[dropHit.hit.index];
-          if (item !== undefined && item.disabled !== true && (dropHit.hit.index !== dropUpShown.modelIndex || dropUpShown.activePane !== 'models')) {
-            setDropUp({ ...dropUpShown, activePane: 'models', modelIndex: dropHit.hit.index });
-          }
-        }
-        return { place: 'menu', row: event.row, range: undefined };
-      }
-    } else if (dropUpShown !== undefined && dropUpShown.kind !== 'model' && simpleDropUpPlacement !== undefined) {
-      const dropHit = dropUpHitAt(dropUpShown.items, dropUpShown.top, simpleDropUpPlacement, event.row, event.col);
-      if (dropHit !== 'outside') {
-        if (dropHit !== 'frame' && dropHit !== 'more-up' && dropHit !== 'more-down' && dropHit.index !== dropUpShown.index && dropUpShown.items[dropHit.index]?.disabled !== true) {
-          setDropUp({ ...dropUpShown, index: dropHit.index });
-        }
-        return { place: 'menu', row: event.row, range: undefined };
-      }
-    }
     if (pointed?.region === 'menu' && inputShown && completionOpen) return (atMenu.open ? atMenu.hover(editorRef.current, pointed.row) : slashMenu.hover(pointed.row, allocation.menu)) ? { place: 'menu', row: pointed.row, range: undefined } : undefined;
     const target = listTargetAt(event.row);
     const chosen = listFocusRef.current;
@@ -4475,6 +4546,14 @@ export function App(props: AppProps) {
       keepHover(undefined);
     }
     if (event.type !== 'mouse' || event.kind !== 'move' || event.button !== 'none') return;
+    if (fullscreen && !switching && !toolView.shown && !inspector.shown && !settingsShown && panel === undefined && dropUpShown !== undefined) {
+      const localCol = event.col - placeNow().offset;
+      if (handleDropUpHover(event.row, localCol)) {
+        setSidebarHoveredRow(undefined);
+        keepHover({ place: 'menu', row: event.row, range: undefined, screen: screenOfHover, at: { ...event, col: localCol } });
+        return;
+      }
+    }
     if (fullscreen && !switching && !toolView.shown && !inspector.shown && !settingsShown && sidebarShownRef.current && event.col <= placeNow().sidebarWidth) {
       setSidebarHoveredRow(sidebarHitAt(sidebarLinesRef.current, event.row)?.row);
       keepHover(undefined);
