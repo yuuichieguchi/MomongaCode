@@ -4185,7 +4185,7 @@ export function App(props: AppProps) {
       : undefined;
   const cascadingDropUpRenderedPlacement: CascadingDropUpPlacement | undefined =
     dropUpShown !== undefined && dropUpShown.kind === 'model' && dropUpModelAnchor !== undefined
-      ? cascadingDropUpPlacement(dropUpShown.providers, dropUpShown.providerIndex, dropUpShown.activePane, dropUpShown.modelsOpen, columns, screenColumns, place.offset, dropUpModelAnchor, dropUpAnchorRow, dropUpMaxRows)
+      ? cascadingDropUpPlacement(dropUpShown.providers, dropUpShown.providerIndex, dropUpShown.providerTop, dropUpShown.activePane, dropUpShown.modelsOpen, columns, screenColumns, place.offset, dropUpModelAnchor, dropUpAnchorRow, dropUpMaxRows)
       : undefined;
   usePromptPointer({
     terminal: columnTerminal,

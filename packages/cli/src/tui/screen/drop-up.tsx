@@ -85,6 +85,33 @@ const placementAt = (itemCount: number, colFrom: number, boxWidth: number, ancho
   return { rowFrom, rowTo, leftOffset: colFrom - (1 + CARD_TEXT_LEFT), boxWidth, colFrom, colTo: colFrom + boxWidth, visibleRows, totalRows, framed };
 };
 
+const selectedProviderRowOf = (providerCount: number, providerIndex: number, providerTop: number, placement: DropUpPlacement): number => {
+  const baseRow = placement.rowFrom + (placement.framed ? 1 : 0);
+  if (placement.visibleRows === 0) return baseRow;
+  const span = spanAt(providerCount, providerTop, placement.visibleRows);
+  const lead = span.start > 0 ? 1 : 0;
+  if (providerIndex >= span.start && providerIndex < span.end) {
+    return baseRow + lead + (providerIndex - span.start);
+  }
+  return baseRow;
+};
+
+const submenuPlacementAt = (itemCount: number, colFrom: number, boxWidth: number, targetRow: number, anchorRow: number, maxRows: number): DropUpPlacement => {
+  const availableRows = Math.max(0, Math.min(maxRows, anchorRow - 1));
+  const framed = availableRows >= 3;
+  const visibleRows = availableRows <= 0 || itemCount === 0 ? 0 : framed ? Math.max(1, Math.min(itemCount, availableRows - 2)) : Math.max(1, Math.min(itemCount, availableRows));
+  const totalRows = visibleRows === 0 ? 0 : visibleRows + (framed ? 2 : 0);
+  if (totalRows === 0) {
+    return { rowFrom: 0, rowTo: 0, leftOffset: colFrom - (1 + CARD_TEXT_LEFT), boxWidth, colFrom, colTo: colFrom + boxWidth, visibleRows: 0, totalRows: 0, framed };
+  }
+  const maxRowTo = anchorRow - 1;
+  const minRowFrom = maxRowTo - availableRows + 1;
+  const idealRowFrom = targetRow - (framed ? 1 : 0);
+  const rowFrom = Math.max(minRowFrom, Math.min(idealRowFrom, maxRowTo - totalRows + 1));
+  const rowTo = rowFrom + totalRows - 1;
+  return { rowFrom, rowTo, leftOffset: colFrom - (1 + CARD_TEXT_LEFT), boxWidth, colFrom, colTo: colFrom + boxWidth, visibleRows, totalRows, framed };
+};
+
 export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, anchor: number, anchorRow: number, maxRows: number, align: DropUpAlign = 'right'): DropUpPlacement => {
   const inner = cardInnerWidth(columns);
   const maxLabel = Math.max(0, ...items.map((item) => displayWidth(escapeTerminalLine(item.label))));
@@ -119,6 +146,7 @@ const clampedSinglePaneModelTop = (items: readonly DropUpItem[], top: number, vi
 export const cascadingDropUpPlacement = (
   providers: readonly ModelDropUpProvider[],
   providerIndex: number,
+  providerTop: number,
   activePane: 'providers' | 'models',
   modelsOpen: boolean,
   columns: number,
@@ -156,7 +184,8 @@ export const cascadingDropUpPlacement = (
   const maxModelLabel = Math.max(0, ...modelItems.map((item) => displayWidth(escapeTerminalLine(item.label))));
   const idealRightWidth = Math.max(MIN_RIGHT_PANE_WIDTH, maxModelLabel + SIDE_CHROME_WIDTH + MARK_WIDTH);
   const rightWidth = Math.min(idealRightWidth, rightRoom);
-  const modelsPlacement = placementAt(modelItems.length, providersPlacement.colTo, rightWidth, anchorRow, maxRows);
+  const targetRow = selectedProviderRowOf(providers.length, providerIndex, providerTop, providersPlacement);
+  const modelsPlacement = submenuPlacementAt(modelItems.length, providersPlacement.colTo, rightWidth, targetRow, anchorRow, maxRows);
 
   return {
     mode: 'two-pane',

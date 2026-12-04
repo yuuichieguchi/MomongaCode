@@ -373,7 +373,7 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
 
   it('places only providers directly above the model button initially, keeps providers stationary when models open to the right into terminal margin, and checks hits', () => {
     const anchor = { from: 68, to: 80 };
-    const closed = cascadingDropUpPlacement(sampleProviders, 1, 'providers', false, 90, 140, 25, anchor, 30, 10);
+    const closed = cascadingDropUpPlacement(sampleProviders, 1, 0, 'providers', false, 90, 140, 25, anchor, 30, 10);
     expect(closed.mode).toBe('two-pane');
     if (closed.mode !== 'two-pane') throw new Error('expected two-pane');
     expect(closed.models).toBeUndefined();
@@ -383,7 +383,7 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
     expect(closed.providers.rowTo).toBe(29);
     expect(closed.providers.totalRows).toBe(4);
 
-    const opened = cascadingDropUpPlacement(sampleProviders, 1, 'providers', true, 90, 140, 25, anchor, 30, 10);
+    const opened = cascadingDropUpPlacement(sampleProviders, 1, 0, 'providers', true, 90, 140, 25, anchor, 30, 10);
     expect(opened.mode).toBe('two-pane');
     if (opened.mode !== 'two-pane' || opened.models === undefined) throw new Error('expected two-pane with models');
     expect(opened.providers).toEqual(closed.providers);
@@ -403,14 +403,88 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
     expect(cascadingDropUpHitAt(sampleProviders, 1, 0, 0, opened, 25, opened.providers.colFrom + 2)).toBe('outside');
   });
 
+  it('aligns the first model row horizontally with the selected provider row and clamps to available vertical bounds', () => {
+    const threeProviders = [
+      {
+        id: 'p0',
+        label: 'Ollama',
+        active: true,
+        status: 'ready' as const,
+        models: [{ id: 'm0', label: 'ollama/qwen3.5:4b', active: true }],
+        source: { kind: 'configured-only' as const, provider: 'ollama' },
+      },
+      {
+        id: 'p1',
+        label: 'LM Studio',
+        active: false,
+        status: 'ready' as const,
+        models: [{ id: 'm1', label: 'lmstudio/mistral-7b', active: false }],
+        source: { kind: 'configured-only' as const, provider: 'lmstudio' },
+      },
+      {
+        id: 'p2',
+        label: 'Anthropic',
+        active: false,
+        status: 'ready' as const,
+        models: [
+          { id: 'c1', label: 'claude-opus-4-6', active: false },
+          { id: 'c2', label: 'claude-sonnet-4-6', active: false },
+          { id: 'c3', label: 'claude-haiku-4-6', active: false },
+        ],
+        source: { kind: 'configured-only' as const, provider: 'anthropic' },
+      },
+    ];
+    const anchor = { from: 68, to: 80 };
+
+    // 1. Top provider (index 0): first model row aligns with provider row 0 (NOT bottom-aligned)
+    const topPlaced = cascadingDropUpPlacement(threeProviders, 0, 0, 'providers', true, 90, 140, 25, anchor, 30, 10);
+    expect(topPlaced.mode).toBe('two-pane');
+    if (topPlaced.mode !== 'two-pane' || topPlaced.models === undefined) throw new Error('expected two-pane');
+    expect(topPlaced.providers.rowFrom).toBe(25);
+    expect(topPlaced.providers.rowTo).toBe(29);
+    expect(topPlaced.models.rowFrom).toBe(25);
+    expect(topPlaced.models.rowTo).toBe(27);
+    expect(topPlaced.models.rowFrom + 1).toBe(topPlaced.providers.rowFrom + 1);
+
+    // 2. Middle provider (index 1): first model row shifts down by 1 to match provider row 1
+    const midPlaced = cascadingDropUpPlacement(threeProviders, 1, 0, 'providers', true, 90, 140, 25, anchor, 30, 10);
+    expect(midPlaced.mode).toBe('two-pane');
+    if (midPlaced.mode !== 'two-pane' || midPlaced.models === undefined) throw new Error('expected two-pane');
+    expect(midPlaced.models.rowFrom).toBe(26);
+    expect(midPlaced.models.rowTo).toBe(28);
+    expect(midPlaced.models.rowFrom + 1).toBe(midPlaced.providers.rowFrom + 2);
+
+    // 3. Bottom provider (index 2) with 3 models clamps rowTo to anchorRow - 1 (29) without covering info row
+    const bottomPlaced = cascadingDropUpPlacement(threeProviders, 2, 0, 'providers', true, 90, 140, 25, anchor, 30, 10);
+    expect(bottomPlaced.mode).toBe('two-pane');
+    if (bottomPlaced.mode !== 'two-pane' || bottomPlaced.models === undefined) throw new Error('expected two-pane');
+    expect(bottomPlaced.models.rowTo).toBe(29);
+    expect(bottomPlaced.models.rowFrom).toBe(25);
+
+    // 4. Scrolled provider list (maxRows = 4 -> visibleRows = 2, providerTop = 1, providerIndex = 2):
+    // Row inside box: rowFrom+1 is "↑ 1 more", rowFrom+2 is index 1 (p1), wait: visibleRows = 2 with lead=1 only shows 1 item when scrolled -> check maxRows = 5 (visibleRows = 3):
+    // spanAt(3, 1, 3) => lead=1 ("↑ 1 more"), visible items index 1 and 2; index 2 sits at providers.rowFrom + 3.
+    const scrolledPlaced = cascadingDropUpPlacement(threeProviders, 2, 1, 'providers', true, 90, 140, 25, anchor, 30, 5);
+    expect(scrolledPlaced.mode).toBe('two-pane');
+    if (scrolledPlaced.mode !== 'two-pane' || scrolledPlaced.models === undefined) throw new Error('expected two-pane');
+    // p2 sits at row 28, models (3 items, clamped to visibleRows=3 -> totalRows=5) clamps rowFrom..rowTo to 25..29
+    expect(scrolledPlaced.models.rowTo).toBe(29);
+
+    // And for 1-model item p1 at index 1 with providerTop=1, maxRows=5 -> p1 sits at providers.rowFrom + 1(border) + 1(more-up) = rowFrom + 2 = 27
+    const scrolledMidPlaced = cascadingDropUpPlacement(threeProviders, 1, 1, 'providers', true, 90, 140, 25, anchor, 30, 5);
+    expect(scrolledMidPlaced.mode).toBe('two-pane');
+    if (scrolledMidPlaced.mode !== 'two-pane' || scrolledMidPlaced.models === undefined) throw new Error('expected two-pane');
+    expect(scrolledMidPlaced.models.rowFrom + 1).toBe(scrolledMidPlaced.providers.rowFrom + 2);
+  });
+
   it('falls back to single-pane drill-down on narrow terminals or when < 12 cols remain to the right of providers', () => {
     const narrowAnchor = { from: 12, to: 22 };
-    const providerPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'providers', false, 28, 28, 0, narrowAnchor, 24, 8);
+    const providerPlacement = cascadingDropUpPlacement(sampleProviders, 1, 0, 'providers', false, 28, 28, 0, narrowAnchor, 24, 8);
     expect(providerPlacement.mode).toBe('single-pane');
     if (providerPlacement.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(providerPlacement.showing).toBe('providers');
 
-    const modelsPlacement = cascadingDropUpPlacement(sampleProviders, 1, 'models', true, 28, 28, 0, narrowAnchor, 24, 8);
+    const modelsPlacement = cascadingDropUpPlacement(sampleProviders, 1, 0, 'models', true, 28, 28, 0, narrowAnchor, 24, 8);
     expect(modelsPlacement.mode).toBe('single-pane');
     if (modelsPlacement.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(modelsPlacement.showing).toBe('models');
@@ -426,7 +500,7 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
     });
 
     // Wide enough card, but model button sits near terminal right edge (< 12 cols to the right of providers)
-    const crampedRight = cascadingDropUpPlacement(sampleProviders, 1, 'models', true, 80, 80, 0, { from: 60, to: 72 }, 24, 8);
+    const crampedRight = cascadingDropUpPlacement(sampleProviders, 1, 0, 'models', true, 80, 80, 0, { from: 60, to: 72 }, 24, 8);
     expect(crampedRight.mode).toBe('single-pane');
     if (crampedRight.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(crampedRight.showing).toBe('models');

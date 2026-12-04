@@ -711,8 +711,9 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       const codexHit = hitCoords(app, 'gpt-6-codex', 5);
       expect(codexHit.col).toBeGreaterThan(openAiInitial.col);
       expect(codexHit.col).toBeGreaterThan(158); // Extends into terminal right margin beyond centered 96-col card (offset 62 + width 96 = 158)
+      expect(hitCoords(app, '✓ gpt-6-luna', 2).row).toBe(openAiInitial.row);
 
-      // Hover Anthropic -> right pane updates immediately to Claude models, showing disabled model too
+      // Hover Anthropic -> right pane updates immediately to Claude models, aligned vertically with Anthropic row
       const anthropicHit = hitCoords(app, 'Anthropic', 1);
       terminal.emit(mouse('move', anthropicHit.row, anthropicHit.col, 'none'));
       const hoveredAnthropic = await untilFrame(app, (shown) => {
@@ -720,6 +721,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         return plain.includes('claude-opus-4-6') && plain.includes('claude-sonnet-4-6') && plain.includes('claude-disabled (unavailable)');
       });
       expect(stripVTControlCharacters(hoveredAnthropic)).not.toContain('gpt-6-codex');
+      expect(hitCoords(app, 'claude-opus-4-6', 2).row).toBe(anthropicHit.row);
 
       // Hovering & clicking disabled model keeps it unchosen
       const disabledHit = hitCoords(app, 'claude-disabled (unavailable)', 2);
@@ -800,7 +802,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       await untilOutput(app, 'model: ollama/llama3.2');
       expect(readStoredSettings(place.userFile).models.start).toBe('ollama/llama3.2:latest');
 
-      // Now open again, hover LM Studio, click mistral-7b -> prompts for context window, then adds & switches
+      // Now open again, hover LM Studio, verify mistral-7b aligns with LM Studio row, click -> prompts for context window, then adds & switches
       const modelHit2 = hitCoords(app, 'ollama/llama3.2   ↑', 1);
       click(terminal, modelHit2.row, modelHit2.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('LM Studio'));
@@ -808,6 +810,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       terminal.emit(mouse('move', lmHit.row, lmHit.col, 'none'));
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('lmstudio/mistral-7b'));
       const mistralHit = hitCoords(app, 'lmstudio/mistral-7b', 2);
+      expect(mistralHit.row).toBe(lmHit.row);
       click(terminal, mistralHit.row, mistralHit.col);
 
       await untilFrame(app, 'Context window');
