@@ -66,6 +66,8 @@ const figureRules = (): string =>
     `.figure [data-pose="swing"]{animation:tail-swing ${WAG_MS}ms step-end 1}`,
     `.hub{--tail-x:${tailEndShare()}}`,
     '.hub .figure [data-pose]{animation:none}',
+    `.sidebar{--tail-x:${tailEndShare()}}`,
+    '.sidebar .figure [data-pose]{animation:none}',
     '@media (prefers-reduced-motion: reduce){.figure [data-pose]{animation:none}}',
   ].join('\n');
 

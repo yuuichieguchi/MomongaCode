@@ -908,29 +908,33 @@ describe('the website', () => {
     for (const key of pageKeys()) expect(text(key), key).not.toContain('class="index-list"');
   });
 
-  it('shows in every sidebar Guide as a label, Reference as a link to /docs/reference/ and Threat model as a label over a one-link list', () => {
+  it('shows in every sidebar the momonga figure over a tail-rooted tree with Guide as a label, Reference as a link to /docs/reference/ and Threat model as a solo branch', () => {
     const withSidebar = pageKeys().filter((key) => sidebarOf(text(key)) !== undefined);
     expect(withSidebar).toContain('docs/reference/index.html');
     expect(withSidebar).toContain('docs/threat-model.html');
     expect(withSidebar).not.toContain('docs/index.html');
     for (const key of withSidebar) {
       const nav = sidebarOf(text(key)) as string;
+      expect(nav, key).toContain(`<div class="sidebar-figure">${landingFigure()}</div>`);
+      expect(nav, key).toContain('<div class="sidebar-tree">');
       expect(nav, key).toContain('<p class="group" data-ui>Guide</p>');
       expect(nav, key).toMatch(/<a class="group" href="\/docs\/reference\/"[^>]*>Reference<\/a>/);
-      const threat = /<div class="sidebar-group"><p class="group" data-ui>Threat model<\/p><ul>([\s\S]*?)<\/ul><\/div>/.exec(nav);
+      const threat = /<div class="sidebar-group sidebar-solo">([\s\S]*?)<\/div>/.exec(nav);
       expect(threat, key).not.toBeNull();
-      const items = [...(threat?.[1] ?? '').matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1] as string);
-      expect(items, key).toHaveLength(1);
-      expect(hrefsOf(items[0] ?? ''), key).toEqual(['/docs/threat-model']);
-      expect(squash(stripTags(items[0] ?? '')), key).toBe('Threat model');
-      expect((items[0] ?? '').includes('aria-current="page"'), key).toBe(key === 'docs/threat-model.html');
-      expect(nav, key).not.toMatch(/<a class="group"[^>]*href="\/docs\/threat-model"/);
+      const solo = threat?.[1] ?? '';
+      expect(solo, key).not.toContain('<ul');
+      expect(hrefsOf(solo), key).toEqual(['/docs/threat-model']);
+      expect(squash(stripTags(solo)), key).toBe('Threat model');
+      expect(solo.includes('aria-current="page"'), key).toBe(key === 'docs/threat-model.html');
+      expect(solo, key).toContain('data-ui');
     }
   });
 
-  it('stops the tail wag of the hub figure in the built stylesheet', () => {
+  it('stops the tail wag of the hub and sidebar figures and wires --tail-x in the built stylesheet', () => {
     const css = [...site.keys()].filter((key) => /^assets\/site\..*\.css$/.test(key)).map(text).join('\n');
     expect(css).toMatch(/\.hub\s+\.figure\s+\[data-pose\]\s*\{\s*animation\s*:\s*none\s*;?\s*\}/);
+    expect(css).toMatch(/\.sidebar\s+\.figure\s+\[data-pose\]\s*\{\s*animation\s*:\s*none\s*;?\s*\}/);
+    expect(css).toMatch(/\.sidebar\s*\{\s*--tail-x\s*:/);
   });
 
   it('describes in site/docs/descriptions.json exactly every doc page in one sentence', () => {

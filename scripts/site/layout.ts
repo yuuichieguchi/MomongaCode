@@ -109,10 +109,21 @@ const groupLabel = (group: SidebarGroup, here: string): string => {
   return url === undefined ? ui('p', group.group, ' class="group"') : ui('a', group.group, ` class="group" href="${escapeHtml(url)}"${current(url, here)}`);
 };
 
+const sidebarGroup = (group: SidebarGroup, here: string): string => {
+  const [only, ...rest] = group.pages;
+  if (only !== undefined && rest.length === 0) {
+    return `<div class="sidebar-group sidebar-solo">${ui('a', group.group, ` class="group" href="${escapeHtml(only.url)}"${current(only.url, here)}`)}</div>`;
+  }
+  return `<div class="sidebar-group">${groupLabel(group, here)}${groupList(group.pages, here)}</div>`;
+};
+
 const sidebar = (chrome: Chrome, here: string): string =>
   [
     '<nav id="sidebar" class="sidebar">',
-    ...chrome.groups.map((group) => `<div class="sidebar-group">${groupLabel(group, here)}${groupList(group.pages, here)}</div>`),
+    `<div class="sidebar-figure">${landingFigure()}</div>`,
+    '<div class="sidebar-tree">',
+    ...chrome.groups.map((group) => sidebarGroup(group, here)),
+    '</div>',
     '</nav>',
   ].join('\n');
 
