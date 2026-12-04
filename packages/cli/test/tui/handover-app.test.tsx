@@ -312,10 +312,11 @@ describe('what the old process puts in the record, and what the new one restores
 
 describe('the fullscreen view across the move (16.6, red tests 21, 22 and 23)', () => {
   const SMALL = { columns: 80, rows: 24 };
+  const settled = (shown: string): boolean => read(shown) && shown.includes('context: 0%');
 
   const scrolledUp = async () => {
     const old = await open({ conversations: [LONG] }, { reopen: { kind: 'id', id: SESSION_ID } }, SMALL);
-    await untilFrame(old.app, (shown) => read(shown) && shown.includes('context: 0%'));
+    await untilFrame(old.app, settled);
     old.terminal.emit({ type: 'key', name: 'pageup', ...plain });
     old.terminal.emit({ type: 'key', name: 'pageup', ...plain });
     const frameBefore = await untilFrame(old.app, (shown) => !shown.includes('All green.'));
@@ -344,7 +345,7 @@ describe('the fullscreen view across the move (16.6, red tests 21, 22 and 23)', 
 
   it('follows the end when the record followed it', async () => {
     const old = await open({ conversations: [LONG] }, { reopen: { kind: 'id', id: SESSION_ID } }, SMALL);
-    const frameBefore = await untilFrame(old.app, read);
+    const frameBefore = await untilFrame(old.app, settled);
     const snapshot = old.move.surface().snapshot();
     old.app.unmount();
     expect(snapshot?.view?.following).toBe(true);
