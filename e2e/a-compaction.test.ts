@@ -37,15 +37,22 @@ import { startStack } from './support/stack.ts';
 import type { E2eStack } from './support/stack.ts';
 import { chatCompletions, reportedTokensOfRequest } from './support/upstream.ts';
 import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
-import { firstGeneration } from '@momonga/testkit';
+import { createBuiltinTools } from '@momonga/tools';
+import { TEST_BUILTIN_TOOL_OFFER, firstGeneration } from '@momonga/testkit';
 
 const PLANNED_CASE_TIMEOUT_MS = 4 * E2E_TEST_TIMEOUT_MS;
+const ALL_BUILTIN_NAMES = createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool) => tool.name);
 const MEMORY_DENY = ['MemorySave', 'MemorySearch'] as const;
 const HISTORY_DENY = ['HistorySearch', 'HistoryRead'] as const;
 const SESSIONS_DENY = ['ListSessions', 'SendMessage'] as const;
 const FULL_DENY = [] as const;
-const LEAN_DENY = ['Edit', 'Bash', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY] as const;
-const CONSTRAINED_DENY = ['Edit', 'Write', 'Bash', 'UpdatePlan', 'Glob', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY] as const;
+const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY] as const;
+const denyExcept = (keep: readonly string[]): readonly string[] => [
+  ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'KillBash'),
+  ...NON_BUILTIN_DENY,
+];
+const LEAN_DENY = denyExcept(['Read', 'Write', 'Glob', 'Grep', 'ReadOutput', 'UpdatePlan']);
+const CONSTRAINED_DENY = denyExcept(['Read', 'Grep', 'ReadOutput']);
 const FULL_LINE_CHARS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200] as const;
 const LEAN_LINE_CHARS = [90, 80, 70, 60, 50, 40, 30, 20, 10] as const;
 const EXPECTED_OUTPUT_RESERVE = 1024;
@@ -54,7 +61,7 @@ const LOW_COMPACT_AT_PERCENT = 30;
 const LOW_COMPACT_AT: Ratio = { num: LOW_COMPACT_AT_PERCENT, den: 100 };
 const COMPACT_AT_FILLERS = 16;
 const COMPACT_AT_LINE_CHARS = 10;
-const COMPACT_AT_WINDOW = 10_240;
+const COMPACT_AT_WINDOW = 12_288;
 
 type PlannedCase = { readonly id: E2eCaseId; readonly title: string; readonly spec: PlanCaseSpec };
 

@@ -24,6 +24,7 @@ import { SCRIPTED_USAGE, chatCompletions, reportedTokensOfRequest, textReply, to
 import { E2E_RUN_COMPLETED_BOUND_MS, e2eTestTimeoutMs } from './support/wait.ts';
 
 const STEPS = 14;
+const IMPROVE_CONTEXT_WINDOW = 32_768;
 const ANALYSIS_MODEL_ID = 'analyst';
 const ANALYSIS_MODEL = upstreamModelRef(ANALYSIS_MODEL_ID);
 const WALK_LINE = CALIBRATION_LINE;
@@ -245,7 +246,7 @@ describe('momonga context improve', () => {
       routes: [...routesWith(() => benchmarkStepText, () => candidateCallTokens), walkRoute(FOLLOW_UP_TASK, 'follow-up.txt', false, stepTextOf(() => followUpStepText))],
     });
     const settingsAnsweredBy = (answers: 'model' | 'script'): Record<string, unknown> =>
-      withStructuredRole(settingsWithModel(baseSettings(home, sandboxChoiceOf({ home }).kind), { answers }), 'analysis', ANALYSIS_MODEL_ID);
+      withStructuredRole(settingsWithModel(baseSettings(home, sandboxChoiceOf({ home }).kind), { answers, capabilities: { contextWindow: IMPROVE_CONTEXT_WINDOW, maxOutputTokens: 1024 } }), 'analysis', ANALYSIS_MODEL_ID);
     writeSettingsFile(home, settingsAnsweredBy('script'));
     expect(
       STEPS,
