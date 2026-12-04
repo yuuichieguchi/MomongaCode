@@ -10,6 +10,7 @@ export const INSPECTOR_TAB_TITLES: Readonly<Record<InspectorTab, string>> = {
 
 const STACK_GLYPHS = ['█', '▓', '▒', '▪', '·'] as const;
 const SPARK_GLYPHS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'] as const;
+export const INSPECTOR_TOOL_COL_WIDTH = 14;
 
 export const truncateText = (text: string, maxWidth: number): string => {
   if (maxWidth <= 0) return '';
@@ -177,11 +178,27 @@ export const formatCacheDiffSummaryRow = (diff: InspectorRequestCacheDiff): stri
     case 'item_changed': {
       const idx = diff.itemDiff?.index ?? diff.preservedItems;
       const where = diff.itemDiff?.previousLabel ?? diff.itemDiff?.currentLabel ?? `item #${idx}`;
-      return `[BREAK] item #${idx} (${where})  kept=${diff.preservedItems}/${diff.previousTotalItems} lost=~${formatTokens(diff.invalidatedEstimatedTokens)}t  (${diff.causes.join(',')})`;
+      const toolTag = cacheDiffToolSummaryTag(diff.itemDiff);
+      return `[BREAK] item #${idx} (${where}${toolTag})  kept=${diff.preservedItems}/${diff.previousTotalItems} lost=~${formatTokens(diff.invalidatedEstimatedTokens)}t  (${diff.causes.join(',')})`;
     }
     case 'unavailable':
       return `[N/A  ] body not recorded${diff.causes.length > 0 ? ` (${diff.causes.join(',')})` : ''}`;
   }
+};
+
+const cacheDiffToolSummaryTag = (itemDiff: InspectorRequestCacheDiff['itemDiff']): string => {
+  const prev = itemDiff?.previousToolName;
+  const curr = itemDiff?.currentToolName;
+  if (prev === undefined && curr === undefined) return '';
+  if (prev !== undefined && curr !== undefined && prev !== curr) return `, tool=${prev}->${curr}`;
+  return `, tool=${prev ?? curr}`;
+};
+
+const cacheDiffToolDetailText = (itemDiff: InspectorRequestCacheDiff['itemDiff']): string | undefined => {
+  const prev = itemDiff?.previousToolName;
+  const curr = itemDiff?.currentToolName;
+  if (prev === undefined && curr === undefined) return undefined;
+  return prev === curr ? prev : `${prev ?? '(none)'} -> ${curr ?? '(none)'}`;
 };
 
 export const formatCacheBoundaryLines = (diff: InspectorRequestCacheDiff): string[] => {
@@ -215,6 +232,8 @@ export const formatCacheBoundaryLines = (diff: InspectorRequestCacheDiff): strin
       const currLabel = diff.itemDiff?.currentLabel ?? '(removed)';
       lines.push(`--- cached prefix: preserved ${diff.preservedItems} item(s) 0..${Math.max(0, diff.preservedItems - 1)} (~${formatTokens(diff.preservedEstimatedTokens)} tok) ---`);
       lines.push(`--- DIVERGED AT item #${idx} (${prevLabel} -> ${currLabel}) ---`);
+      const toolDetail = cacheDiffToolDetailText(diff.itemDiff);
+      if (toolDetail !== undefined) lines.push(`Tool     : ${toolDetail}`);
       lines.push(`Causes   : ${diff.causes.join(', ')}`);
       lines.push(`Prev     : ${diff.itemDiff?.previousPreview ?? '(none)'}`);
       lines.push(`Curr     : ${diff.itemDiff?.currentPreview ?? '(removed)'}`);

@@ -284,6 +284,65 @@ describe('Agent Inspector protocol helpers', () => {
     expect(stoppedSnap.agent.status).toBe('STOPPED');
     expect(stoppedSnap.agent.stopReason).toBe('max_steps');
     expect(validateSnapshot(stoppedSnap).valid).toBe(true);
+
+    const withToolNames = {
+      ...stoppedSnap,
+      context: {
+        ...stoppedSnap.context,
+        items: [
+          {
+            id: 'output:c1:3',
+            category: 'history.toolOutputs' as const,
+            label: 'result:c1 #3',
+            tokens: 120,
+            share: 0.1,
+            source: 'tool:c1',
+            cached: 'dynamic' as const,
+            preview: 'file body',
+            callId: 'c1',
+            toolName: 'Read',
+            excludable: true,
+          },
+        ],
+      },
+      usage: {
+        ...stoppedSnap.usage,
+        cache: {
+          ...stoppedSnap.usage.cache,
+          diffs: [
+            {
+              requestId: 'run-1:2:1',
+              runId: 'run-1',
+              step: 2,
+              attempt: 1,
+              previousRequestId: 'run-1:1:1',
+              kind: 'item_changed' as const,
+              causes: ['eviction' as const],
+              preservedItems: 1,
+              previousTotalItems: 3,
+              currentTotalItems: 3,
+              currentToolCount: 1,
+              preservedEstimatedTokens: 100,
+              invalidatedEstimatedTokens: 200,
+              cachedInputTokens: 100,
+              cacheWriteInputTokens: 0,
+              uncachedInputTokens: 200,
+              itemDiff: {
+                index: 2,
+                previousLabel: 'function_call_output:c1',
+                currentLabel: 'function_call_output:c1',
+                previousToolName: 'Read',
+                currentToolName: 'Read',
+                previousPreview: 'full body',
+                currentPreview: '[omitted]',
+              },
+            },
+          ],
+        },
+      },
+    };
+    const toolNamedCheck = validateSnapshot(withToolNames);
+    expect(toolNamedCheck.valid, toolNamedCheck.valid ? '' : JSON.stringify(toolNamedCheck.errors)).toBe(true);
   });
 });
 

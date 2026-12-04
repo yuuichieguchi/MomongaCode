@@ -18,6 +18,7 @@ type WireShape = {
   readonly tools: readonly FunctionTool[];
   readonly itemTokens: readonly number[];
   readonly toolsTokens: number;
+  readonly toolNames: ReadonlyMap<string, string>;
 };
 
 const previewSlice = (text: string, maxWidth: number): string => {
@@ -62,6 +63,26 @@ const labelOfInputItem = (item: InputItem): string => {
   }
 };
 
+const toolNamesInInput = (input: readonly InputItem[]): Map<string, string> => {
+  const map = new Map<string, string>();
+  for (const item of input) {
+    if (item.type === 'function_call' && item.call_id !== '' && item.name !== '') {
+      map.set(item.call_id, item.name);
+    }
+  }
+  return map;
+};
+
+const toolNameOfInputItem = (
+  item: InputItem,
+  inputToolNames: ReadonlyMap<string, string>,
+  fallbackToolNames?: ReadonlyMap<string, string>,
+): string | undefined => {
+  if (item.type === 'function_call') return item.name === '' ? undefined : item.name;
+  if (item.type === 'function_call_output') return inputToolNames.get(item.call_id) ?? fallbackToolNames?.get(item.call_id);
+  return undefined;
+};
+
 const extractWireShape = (requestId: string, body: unknown): WireShape | undefined => {
   if (!isRecord(body)) return undefined;
   const rawInput = body['input'];
@@ -77,7 +98,7 @@ const extractWireShape = (requestId: string, body: unknown): WireShape | undefin
   const tools = rawTools as FunctionTool[];
   const itemTokens = input.map((item) => tokensForText(textOfInputItem(item)));
   const toolsTokens = tools.reduce((sum, tool) => sum + tokensForText(stringifyUnknown(tool)), 0);
-  return { requestId, input, tools, itemTokens, toolsTokens };
+  return { requestId, input, tools, itemTokens, toolsTokens, toolNames: toolNamesInInput(input) };
 };
 
 const diffTools = (
@@ -139,6 +160,7 @@ export const computeRequestCacheDiffs = (
   events: readonly RunEvent[],
   requests: readonly InspectorRequestEntry[],
   redact: (text: string) => string,
+  fallbackToolNames?: ReadonlyMap<string, string>,
 ): InspectorRequestCacheDiff[] => {
   const byRequestId = new Map<string, InspectorRequestEntry>(requests.map((req) => [req.id, req]));
   const diffs: InspectorRequestCacheDiff[] = [];
@@ -244,6 +266,8 @@ export const computeRequestCacheDiffs = (
     } else {
       const prevItem = previous.input[firstDiff]!;
       const currItem = firstDiff < current.input.length ? current.input[firstDiff] : undefined;
+      const prevTool = toolNameOfInputItem(prevItem, previous.toolNames, fallbackToolNames);
+      const currTool = currItem === undefined ? undefined : toolNameOfInputItem(currItem, current.toolNames, fallbackToolNames);
       diffs.push({
         requestId,
         runId: event.runId,
@@ -263,6 +287,8 @@ export const computeRequestCacheDiffs = (
           index: firstDiff,
           previousLabel: redact(labelOfInputItem(prevItem)),
           currentLabel: currItem === undefined ? null : redact(labelOfInputItem(currItem)),
+          ...(prevTool === undefined ? {} : { previousToolName: redact(prevTool) }),
+          ...(currTool === undefined ? {} : { currentToolName: redact(currTool) }),
           previousPreview: redact(previewSlice(textOfInputItem(prevItem), PREVIEW_LIMIT)),
           currentPreview: currItem === undefined ? null : redact(previewSlice(textOfInputItem(currItem), PREVIEW_LIMIT)),
         },

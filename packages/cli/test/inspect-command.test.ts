@@ -193,6 +193,8 @@ describe('momonga inspect formatters and command', () => {
           index: 2,
           previousLabel: 'function_call_output:c1',
           currentLabel: 'function_call_output:c1',
+          previousToolName: 'Read',
+          currentToolName: 'Read',
           previousPreview: 'full file body',
           currentPreview: '[omitted]',
         },
@@ -224,6 +226,7 @@ describe('momonga inspect formatters and command', () => {
     expect(cacheReport).toContain('--- DIVERGED AT TOOLS (before item #0) ---');
     expect(cacheReport).toContain('Added    : Grep');
     expect(cacheReport).toContain('--- DIVERGED AT item #2 (function_call_output:c1 -> function_call_output:c1) ---');
+    expect(cacheReport).toContain('Tool     : Read');
     expect(cacheReport).toContain('Cache    : read=not reported');
     expect(cacheReport).toContain('Wire boundary unavailable (request body not recorded)');
 
@@ -231,6 +234,24 @@ describe('momonga inspect formatters and command', () => {
     expect(summary).toContain('Session : sess-rich');
     expect(summary).toContain('Cache diffs (5):');
     expect(summary).toContain('[BREAK] tools (+Grep)');
+    expect(summary).toContain('[BREAK] item #2 (function_call_output:c1, tool=Read)');
+
+    const changedToolSnap = sampleSnapshot('sess-diff-tool', [
+      {
+        ...diffs[3]!,
+        itemDiff: {
+          index: 2,
+          previousLabel: 'function_call_output:c1',
+          currentLabel: 'function_call_output:c2',
+          previousToolName: 'Read',
+          currentToolName: 'Bash',
+          previousPreview: 'prev',
+          currentPreview: 'curr',
+        },
+      },
+    ]);
+    expect(formatInspectorCacheDiffReport(changedToolSnap)).toContain('Tool     : Read -> Bash');
+    expect(formatInspectorSummary(changedToolSnap)).toContain('[BREAK] item #2 (function_call_output:c1, tool=Read->Bash)');
   });
 
   it('resolves latest session of cwd and supports default, --cache-diff, --json, explicit sessionId, and missing-session error', async (context) => {

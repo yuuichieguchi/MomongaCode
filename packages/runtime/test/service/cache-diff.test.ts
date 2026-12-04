@@ -148,6 +148,8 @@ describe('computeRequestCacheDiffs', () => {
         index: 2,
         previousLabel: 'function_call:Read',
         currentLabel: 'function_call:Read',
+        previousToolName: 'Read',
+        currentToolName: 'Read',
         previousPreview: 'Read({"path":"a.ts"})',
         currentPreview: 'Read({"path":"[REDACTED]"})',
       },
@@ -203,5 +205,47 @@ describe('computeRequestCacheDiffs', () => {
     expect(diffs[1]!.itemDiff!.currentPreview!.length).toBeLessThanOrEqual(140);
     expect(diffs[1]!.itemDiff!.previousPreview).toMatch(/…$/);
     expect(diffs[1]!.itemDiff!.previousPreview).not.toContain('SECRET_TOKEN_XYZ');
+    expect(diffs[1]!.itemDiff!.previousToolName).toBeUndefined();
+    expect(diffs[1]!.itemDiff!.currentToolName).toBeUndefined();
+  });
+
+  it('populates previousToolName and currentToolName for function_call_output divergence from same-request calls or fallback map while preserving labels', () => {
+    const sys: InputItem = { type: 'message', role: 'system', content: 'sys' };
+    const callRead: InputItem = { type: 'function_call', call_id: 'c1', name: 'Read', arguments: '{"path":"a.ts"}' };
+    const outRead1: InputItem = { type: 'function_call_output', call_id: 'c1', output: 'body-1' };
+    const outRead2: InputItem = { type: 'function_call_output', call_id: 'c1', output: 'body-2' };
+    const outFallback: InputItem = { type: 'function_call_output', call_id: 'c-compacted', output: 'old' };
+    const outOther: InputItem = { type: 'function_call_output', call_id: 'c-bash-SECRET_TOKEN_XYZ', output: 'new' };
+
+    const diffs = computeRequestCacheDiffs(
+      [
+        requestedEvent(1, 1, 1, { input: [sys, callRead, outRead1], tools: [] }),
+        requestedEvent(2, 2, 1, { input: [sys, callRead, outRead2], tools: [] }, ['eviction']),
+        requestedEvent(3, 3, 1, { input: [sys, outFallback], tools: [] }),
+        requestedEvent(4, 4, 1, { input: [sys, outOther], tools: [] }),
+      ],
+      [],
+      redactSecret,
+      new Map([
+        ['c-compacted', 'Grep'],
+        ['c-bash-SECRET_TOKEN_XYZ', 'Bash-SECRET_TOKEN_XYZ'],
+      ]),
+    );
+
+    expect(diffs[1]!.itemDiff).toMatchObject({
+      index: 2,
+      previousLabel: 'function_call_output:c1',
+      currentLabel: 'function_call_output:c1',
+      previousToolName: 'Read',
+      currentToolName: 'Read',
+    });
+
+    expect(diffs[3]!.itemDiff).toMatchObject({
+      index: 1,
+      previousLabel: 'function_call_output:c-compacted',
+      currentLabel: 'function_call_output:c-bash-[REDACTED]',
+      previousToolName: 'Grep',
+      currentToolName: 'Bash-[REDACTED]',
+    });
   });
 });

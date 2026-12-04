@@ -107,6 +107,7 @@ export type InspectorContextItem = {
   readonly cached: 'prefix' | 'dynamic' | 'unknown';
   readonly preview: string;
   readonly callId?: string;
+  readonly toolName?: string;
   readonly handle?: string;
   readonly sizeBytes?: number;
   readonly evicted?: boolean;
@@ -287,6 +288,8 @@ export type InspectorCacheItemDiff = {
   readonly index: number;
   readonly previousLabel: string | null;
   readonly currentLabel: string | null;
+  readonly previousToolName?: string;
+  readonly currentToolName?: string;
   readonly previousPreview: string | null;
   readonly currentPreview: string | null;
 };

@@ -5,6 +5,7 @@ import type { KeyTable } from '../keys/table.ts';
 import { borderOf, styleOf } from '../screen/theme.ts';
 import {
   INSPECTOR_TAB_TITLES,
+  INSPECTOR_TOOL_COL_WIDTH,
   badgeForCondition,
   badgeForSeverity,
   badgeForToolStatus,
@@ -158,6 +159,7 @@ const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, in
       lines.push('Context item is no longer present.');
     } else {
       lines.push(`Category : ${item.category}`);
+      if (item.toolName !== undefined) lines.push(`Tool     : ${item.toolName}`);
       lines.push(`Label    : ${item.label}`);
       lines.push(`Source   : ${item.source}`);
       lines.push(`Tokens   : ${formatTokens(item.tokens)} (${formatPercent(windowShareOf(item.tokens, snapshot.context.contextWindow))})`);
@@ -462,7 +464,8 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
               const prefix = isRowSelected ? '>' : ' ';
               const excludedTag = item.evicted ? ' [EXCL]' : '';
               const pct = formatPercent(windowShareOf(item.tokens, snapshot.context.contextWindow));
-              const line = `${prefix} ${item.category.padEnd(18)} ${formatTokens(item.tokens).padStart(6)} ${pct.padStart(6)} ${item.label}${excludedTag}`;
+              const toolCol = truncateText(item.toolName ?? '', INSPECTOR_TOOL_COL_WIDTH).padEnd(INSPECTOR_TOOL_COL_WIDTH);
+              const line = `${prefix} ${item.category.padEnd(18)} ${formatTokens(item.tokens).padStart(6)} ${pct.padStart(6)} ${toolCol} ${item.label}${excludedTag}`;
               return (
                 <Text key={item.id} {...(isRowSelected ? styleOf(['choice.selected']) : {})} wrap="truncate">
                   {safe(line, innerWidth)}

@@ -70,6 +70,13 @@ describe('Agent Inspector & Memory PATCH HTTP routes', () => {
     expect(snap.execution.requirements).toContain('All tests pass');
     expect(snap.usage.totals.inputTokens).toBe(1200);
     expect(snap.usage.totals.cachedInputTokens).toBe(600);
+    const outputItem = snap.context.items.find((item) => item.category === 'history.toolOutputs');
+    expect(outputItem).toMatchObject({
+      callId: 'call-1',
+      label: expect.stringMatching(/^result:call-1 #\d+$/),
+      source: 'tool:call-1',
+      toolName: 'Write',
+    });
 
     // Exclude and then restore a tool output callId in session context.
     const ex = await env.http('POST', `/v1/sessions/${session.id}/inspector/context/exclude`, {
@@ -185,5 +192,46 @@ describe('Agent Inspector & Memory PATCH HTTP routes', () => {
     });
     expect(snap.usage.requests[1]!.cacheDiff?.kind).toBe('item_changed');
     expect(snap.usage.requests[2]!.cacheDiff?.toolDiff?.added).toEqual(['Bash']);
+  });
+
+  it('populates previousToolName and currentToolName on function_call_output cache diffs using session tool.call events even after compaction', async () => {
+    const env = await startService();
+    const session = await env.createSession();
+    const run = await env.createRun(session.id, { input: 'hello' });
+    const claim = env.claimRun(run.id);
+
+    const sysMsg = { type: 'message', role: 'system', content: 'sys' };
+    const outPrev = { type: 'function_call_output', call_id: 'fc_call-1', output: 'full output' };
+    const outCurr = { type: 'function_call_output', call_id: 'fc_call-1', output: '[omitted]' };
+    const toolA = { type: 'function', name: 'Write', description: 'write file', parameters: { type: 'object', properties: {} }, strict: true };
+
+    env.append(claim, [
+      { type: 'run.started', attempt: 1, now: env.clock.now(), pins: {} },
+      toolCallPayload('call-1', 'out.txt'),
+      { type: 'tool.started', callId: 'call-1', idemKey: 'idem-1' },
+      { type: 'tool.completed', callId: 'call-1', status: 'completed', output: 'ok' },
+      { type: 'model.requested', step: 1, attempt: 1, digest: 'd1', body: { input: [sysMsg, outPrev], tools: [toolA] } },
+      { type: 'model.responded', step: 1, attempt: 1, response: { status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110, input_tokens_details: { cached_tokens: 0 } } } },
+      { type: 'model.requested', step: 2, attempt: 1, digest: 'd2', body: { input: [sysMsg, outCurr], tools: [toolA] }, prefix: { preservedItems: 1, toolsChanged: false, causes: ['eviction'] } },
+      { type: 'model.responded', step: 2, attempt: 1, response: { status: 'completed', output: [], usage: { input_tokens: 80, output_tokens: 10, total_tokens: 90, input_tokens_details: { cached_tokens: 30 } } } },
+    ]);
+
+    const res = await env.http('GET', `/v1/sessions/${session.id}/inspector`);
+    expect(res.status).toBe(200);
+    const snap = res.json as InspectorSnapshot;
+    const validate = defineProductSchema<InspectorSnapshot>('InspectorSnapshot', RUN_API_SCHEMAS.InspectorSnapshot);
+    const checked = validate(snap);
+    expect(checked.valid, checked.valid ? '' : JSON.stringify(checked.errors)).toBe(true);
+
+    expect(snap.usage.cache.diffs?.[1]).toMatchObject({
+      kind: 'item_changed',
+      itemDiff: {
+        index: 1,
+        previousLabel: 'function_call_output:fc_call-1',
+        currentLabel: 'function_call_output:fc_call-1',
+        previousToolName: 'Write',
+        currentToolName: 'Write',
+      },
+    });
   });
 });

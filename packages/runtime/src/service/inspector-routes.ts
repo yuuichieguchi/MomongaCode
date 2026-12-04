@@ -306,6 +306,25 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
       }
     }
 
+    // Build tool-name lookup from session tool.call events and active history function_call items.
+    const toolNameByCallId = new Map<string, string>();
+    for (const event of allRunEvents) {
+      if (event.type !== 'tool.call') continue;
+      const redactedName = redact(event.name);
+      if (redactedName === '') continue;
+      if (event.callId !== '') toolNameByCallId.set(event.callId, redactedName);
+      if (event.providerCallId !== '') toolNameByCallId.set(event.providerCallId, redactedName);
+    }
+    if (runState !== undefined) {
+      for (const entry of runState.history) {
+        if (entry.item.type !== 'function_call') continue;
+        const redactedName = redact(entry.item.name);
+        if (redactedName === '') continue;
+        if (entry.item.call_id !== '') toolNameByCallId.set(entry.item.call_id, redactedName);
+        if (entry.callId !== undefined && entry.callId !== '') toolNameByCallId.set(entry.callId, redactedName);
+      }
+    }
+
     // Build non-overlapping Context Explorer items from runState.
     const rawItems: Omit<InspectorContextItem, 'share'>[] = [];
     if (runState !== undefined) {
@@ -383,21 +402,24 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
             excludable: false,
           });
         } else if (entry.item.type === 'function_call') {
+          const toolName = redact(entry.item.name);
           rawItems.push({
             id: `call:${entry.item.call_id}:${entry.seq}`,
             category: 'history.toolCalls',
-            label: `${redact(entry.item.name)}() #${entry.seq}`,
+            label: `${toolName}() #${entry.seq}`,
             tokens: itemTokens,
             seq: entry.seq,
-            source: redact(entry.item.name),
+            source: toolName,
             cached: 'dynamic',
             preview: previewText(text),
             callId: entry.item.call_id,
+            ...(toolName === '' ? {} : { toolName }),
             excludable: false,
           });
         } else if (entry.item.type === 'function_call_output') {
           const callId = entry.callId ?? entry.item.call_id;
           const isExcluded = evictedSet.has(callId);
+          const toolName = toolNameByCallId.get(callId) ?? toolNameByCallId.get(entry.item.call_id);
           rawItems.push({
             id: `output:${callId}:${entry.seq}`,
             category: 'history.toolOutputs',
@@ -408,6 +430,7 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
             cached: 'dynamic',
             preview: isExcluded ? `[excluded/evicted${entry.handle === undefined ? '' : ` handle:${entry.handle}`}]` : previewText(text),
             callId,
+            ...(toolName === undefined ? {} : { toolName }),
             ...(entry.handle === undefined ? {} : { handle: entry.handle }),
             sizeBytes: Buffer.byteLength(text, 'utf8'),
             evicted: isExcluded,
@@ -487,7 +510,7 @@ export const registerInspectorRoutes = (route: RouteRegistrar, deps: InspectorRo
           }
         : base.usage.totals;
 
-    const cacheDiffs = computeRequestCacheDiffs(allRunEvents, base.usage.requests, redact);
+    const cacheDiffs = computeRequestCacheDiffs(allRunEvents, base.usage.requests, redact, toolNameByCallId);
     const diffByRequestId = new Map(cacheDiffs.map((entry) => [entry.requestId, entry]));
 
     const usageCache = {

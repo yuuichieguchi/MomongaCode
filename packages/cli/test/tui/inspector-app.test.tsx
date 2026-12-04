@@ -69,6 +69,7 @@ const richSnapshot = (): InspectorSnapshot => {
           cached: 'dynamic',
           preview: 'Large grep output in repo',
           callId: 'call-big',
+          toolName: 'Grep',
           excludable: true,
           evicted: false,
         },
@@ -283,9 +284,14 @@ describe('Agent Inspector TUI', () => {
     started.app.stdin.write(KEYS.right);
     await untilFrame(started.app, '[explorer]');
     started.app.stdin.write(KEYS.down);
-    await untilFrame(started.app, '> history.toolOutputs');
+    const explorerFrame = await untilFrame(started.app, '> history.toolOutputs');
+    expect(explorerFrame).toMatch(/history\.toolOutputs\s+24,000\s+18\.8%\s+Grep\s+result:call-big #4/);
+    expect(explorerFrame).toMatch(/history\.user\s+16,000\s+12\.5%\s{16}user #1/);
     started.app.stdin.write(KEYS.enter);
-    await untilFrame(started.app, 'DETAIL VIEW');
+    const detailFrame = await untilFrame(started.app, 'DETAIL VIEW');
+    expect(detailFrame).toContain('Tool     : Grep');
+    expect(detailFrame).toContain('Label    : result:call-big #4');
+    expect(detailFrame).toContain('Call ID  : call-big');
     started.app.stdin.write(KEYS.backspace);
     await untilFrame(started.app, 'Explorer');
     started.app.stdin.write('x');
@@ -566,8 +572,10 @@ describe('Agent Inspector TUI', () => {
       uncachedInputTokens: 100,
       itemDiff: {
         index: 2,
-        previousLabel: 'message:user',
-        currentLabel: 'message:user',
+        previousLabel: 'function_call_output:call-big',
+        currentLabel: 'function_call_output:call-big',
+        previousToolName: 'Grep',
+        currentToolName: 'Grep',
         previousPreview: 'old AGENTS.md instruction text',
         currentPreview: 'updated AGENTS.md instruction text',
       },
@@ -594,13 +602,14 @@ describe('Agent Inspector TUI', () => {
     await untilFrame(started.app, '> Section:');
     started.app.stdin.write(KEYS.right);
     const cacheView = await untilFrame(started.app, 'Prompt-cache prefix diffs');
-    expect(cacheView).toContain('[BREAK] item #2');
+    expect(cacheView).toContain('[BREAK] item #2 (function_call_output:call-big, tool=Grep)');
     expect(cacheView).toContain('[WARM ]');
 
     started.app.stdin.write(KEYS.down);
     await untilFrame(started.app, '> s2.1');
     started.app.stdin.write(KEYS.enter);
     const detail = await untilFrame(started.app, 'DIVERGED AT item #2');
+    expect(detail).toContain('Tool     : Grep');
     expect(detail).toContain('preserved 2 item(s)');
     expect(detail).toContain('old AGENTS.md instruction text');
     expect(detail).toContain('updated AGENTS.md instruction text');
