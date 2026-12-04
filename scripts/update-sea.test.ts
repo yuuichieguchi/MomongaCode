@@ -248,7 +248,7 @@ describe.skipIf(!RUNS_MACOS_ARM64_ARTIFACTS)('self-update on built single execut
       JSON.stringify({
         autoUpdates: false,
         sandbox: 'none',
-        ...modelSettings({ start: 'fake/m', models: [{ provider: 'fake', id: 'm', baseUrl: 'http://127.0.0.1:9', capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } }] }),
+        ...modelSettings({ start: 'fake/m', models: [{ provider: 'fake', id: 'm', baseUrl: 'http://127.0.0.1:9', capabilities: { contextWindow: 16_384, maxOutputTokens: 1024 } }] }),
       }),
     );
     publishV2();

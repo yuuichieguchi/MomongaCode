@@ -54,7 +54,7 @@ describe.runIf(HAS_POSIX_SHELL && HOST_HAS_SEA_TARGET)('the single executable bu
     fs.writeFileSync(
       home.paths.settingsFile,
       JSON.stringify({
-        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: home.upstreamSocket, capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } }] }),
+        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: home.upstreamSocket, capabilities: { contextWindow: 16_384, maxOutputTokens: 1024 } }] }),
         sandbox: 'none',
       }),
     );

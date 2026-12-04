@@ -79,7 +79,7 @@ describe.skipIf(!RUNS_MACOS_ARM64_ARTIFACTS)('single executable built from the r
     fs.writeFileSync(
       paths.settingsFile,
       JSON.stringify({
-        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: path.join(root, 'u.sock'), capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } }] }),
+        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: path.join(root, 'u.sock'), capabilities: { contextWindow: 16_384, maxOutputTokens: 1024 } }] }),
         sandbox: 'none',
       }),
     );

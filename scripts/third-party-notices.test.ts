@@ -170,6 +170,16 @@ describe('the third-party notices of the released executable', () => {
     expect(read('scripts/third-party-licences/yoga-layout@3.2.1.txt')).toContain('Copyright (c) Facebook, Inc. and its affiliates.');
   });
 
+  it.each(['scripts/third-party-licences/@xterm__addon-serialize@0.13.0.txt', 'scripts/third-party-licences/@xterm__headless@5.5.0.txt'])(
+    'takes %s as its upstream xterm.js LICENSE at 5.5.0 has it, naming The xterm.js authors, SourceLair Private Company and Christopher Jeffrey',
+    (file) => {
+      const text = read(file);
+      expect(text).toContain('Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)');
+      expect(text).toContain('Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)');
+      expect(text).toContain('Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)');
+    },
+  );
+
   it('is the THIRD-PARTY-NOTICES.md of the repository', () => {
     expect(read('THIRD-PARTY-NOTICES.md')).toBe(generated);
   });

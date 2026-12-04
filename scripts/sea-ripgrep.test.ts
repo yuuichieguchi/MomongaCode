@@ -75,7 +75,7 @@ describe.skipIf(!RUNS_MACOS_ARM64_ARTIFACTS)('the built executable runs its embe
     fs.writeFileSync(
       paths.settingsFile,
       JSON.stringify({
-        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: path.join(root, 'u.sock'), capabilities: { contextWindow: 8192, maxOutputTokens: 1024 } }] }),
+        ...modelSettings({ start: 'fake/system', models: [{ provider: 'fake', id: 'system', socketPath: path.join(root, 'u.sock'), capabilities: { contextWindow: 16_384, maxOutputTokens: 1024 } }] }),
         sandbox: 'none',
       }),
     );
