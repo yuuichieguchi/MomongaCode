@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
+import { systemTiming } from '@momonga/foundation';
 import { acceptedReasoningEfforts } from '@momonga/protocol';
+import type { AgentProfileView, DetectedLocalServer, RequestProfileView } from '@momonga/protocol';
 import { modelSettings } from '@momonga/testkit';
 import { dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, modelDropUpItems, nextEnabledDropUpIndex } from '../../src/tui/screen/drop-up.tsx';
 import type { DropUpItem } from '../../src/tui/screen/drop-up.tsx';
 import { capabilitiesOf, listedEntryOf } from '../fake-backend.ts';
+import { CHATGPT, account, startPlan } from '../fake-plan-gateway.tsx';
 import { ollamaFound } from '../models-shell-harness.ts';
 import { infoControlAt, infoLayout } from '../../src/tui/screen/input-box.tsx';
 import type { FooterFacts } from '../../src/tui/screen/footer.tsx';
@@ -286,6 +289,7 @@ describe('clicking model and effort in InfoRow opens a drop-up and persists defa
       const modelHit = hitCoords(app, `alpha  ${nextLevel}`, 1);
       click(terminal, modelHit.row, modelHit.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ alpha'));
+      app.stdin.write(KEYS.right);
       app.stdin.write(KEYS.down);
       app.stdin.write(KEYS.enter);
       await untilFrame(app, (shown) => shown.includes('beta') && !shown.includes(`beta  ${nextLevel}`));
@@ -398,7 +402,7 @@ describe('live server availability in model drop-up', () => {
       expect(backend.calls.filter((call) => call.startsWith('model:'))).toEqual([]);
       expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('ollama/a (not on server)');
 
-      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.right);
       app.stdin.write(KEYS.enter);
       await untilFrame(app, (shown) => shown.includes('ollama/b') && !stripVTControlCharacters(shown).includes('(not on server)'));
       await untilOutput(app, 'model: ollama/b (effort: not available); applies from the next run');
@@ -571,6 +575,424 @@ describe('clicking mode pill in InfoRow opens a drop-up for the current session'
       expect(stripVTControlCharacters(unconnected.app.lastFrame() ?? '')).not.toContain('acceptEdits');
     } finally {
       unconnected.app.unmount();
+    }
+  });
+});
+
+describe('two-pane cascading model drop-up across subscriptions, local servers, and API keys', () => {
+  const OLLAMA_ADDR = 'http://127.0.0.1:11434';
+  const LM_STUDIO_ADDR = 'http://127.0.0.1:1234/v1';
+
+  const CLAUDE_PROFILE: RequestProfileView = {
+    ...CHATGPT,
+    id: 'claude-code',
+    kind: 'externalCli',
+    loginLabel: 'Use Claude Code',
+    externalCli: { command: 'claude', loginCommand: 'claude', installHint: 'install claude' },
+    messages: { ...CHATGPT.messages, pickerLabel: 'Anthropic (Claude Code subscription)', identityLabel: 'Claude Code' },
+  };
+
+  const GROK_PROFILE: RequestProfileView = {
+    ...CHATGPT,
+    id: 'grok',
+    kind: 'oauth',
+    loginLabel: 'Continue with Grok',
+    messages: { ...CHATGPT.messages, pickerLabel: 'xAI (Grok subscription)', identityLabel: 'Grok' },
+  };
+
+  const ANTIGRAVITY_PROFILE: AgentProfileView = {
+    id: 'antigravity',
+    kind: 'acpAgent',
+    connected: true,
+    loginLabel: 'Use Google Antigravity',
+    messages: {
+      pickerLabel: 'Google (Antigravity subscription)',
+      description: 'desc',
+      planInUseLabel: 'Using Google Antigravity plan',
+      signInRequiredMessage: 'Not signed in',
+      inviteTitle: 'Use Google Antigravity',
+    },
+  };
+
+  const REAL_TIMING = { now: Date.now, timers: systemTiming };
+
+  it('opens providers on the left and current provider models on the right, switches on hover, and adds+switches an unconfigured subscription model without confirmation', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'chatgpt/gpt-6-luna',
+          models: [
+            { adapter: 'open-responses', provider: 'chatgpt', plan: { profile: 'chatgpt' }, id: 'gpt-6-luna' },
+            { adapter: 'chat-completions', provider: 'openai-api', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', id: 'gpt-4o-mini' },
+          ],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const { app, backend, terminal } = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna', 'openai-api/gpt-4o-mini'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'chatgpt' } },
+        profiles: [CHATGPT, CLAUDE_PROFILE, GROK_PROFILE],
+        accounts: [
+          account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' }),
+          account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'active' }),
+          account({ profile: 'grok', label: 'grok', active: true, state: 'active' }),
+        ],
+        catalogs: {
+          chatgpt: {
+            readAt: '2026-12-04T00:00:00.000Z',
+            models: [
+              { slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 200000, maxOutputTokens: 16384 },
+              { slug: 'gpt-6-codex', displayName: 'GPT-6 Codex', usable: true, contextWindow: 200000, maxOutputTokens: 16384 },
+            ],
+          },
+          'claude-code': {
+            readAt: '2026-12-04T00:00:00.000Z',
+            models: [
+              { slug: 'claude-opus-4-6', displayName: 'Opus 4.6', usable: true, contextWindow: 200000, maxOutputTokens: 16384 },
+              { slug: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6', usable: true, contextWindow: 200000, maxOutputTokens: 16384 },
+              { slug: 'claude-disabled', displayName: 'Disabled', usable: false, reason: 'unavailable' },
+            ],
+          },
+          grok: {
+            readAt: '2026-12-04T00:00:00.000Z',
+            models: [{ slug: 'grok-4.7', displayName: 'Grok 4.7', usable: true, contextWindow: 131072, maxOutputTokens: 16384 }],
+          },
+        },
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b', 'llama3.2:latest'])],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:grok': 'x' },
+      },
+      {},
+      { columns: 120, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('gpt-6-luna'));
+      const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+
+      const opened = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('OpenAI') && plain.includes('Anthropic') && plain.includes('xAI') && plain.includes('Ollama') && plain.includes('openai-api (API)') && plain.includes('gpt-6-codex');
+      });
+      expect(stripVTControlCharacters(opened)).toContain('✓ gpt-6-luna');
+
+      // Hover Anthropic -> right pane updates immediately to Claude models, showing disabled model too
+      const anthropicHit = hitCoords(app, 'Anthropic', 1);
+      terminal.emit(mouse('move', anthropicHit.row, anthropicHit.col, 'none'));
+      const hoveredAnthropic = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('claude-opus-4-6') && plain.includes('claude-sonnet-4-6') && plain.includes('claude-disabled (unavailable)');
+      });
+      expect(stripVTControlCharacters(hoveredAnthropic)).not.toContain('gpt-6-codex');
+
+      // Hovering disabled model keeps it unchosen
+      const disabledHit = hitCoords(app, 'claude-disabled (unavailable)', 2);
+      terminal.emit(mouse('move', disabledHit.row, disabledHit.col, 'none'));
+      click(terminal, disabledHit.row, disabledHit.col);
+      expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('claude-sonnet-4-6');
+
+      // Hover Ollama -> right pane shows local Ollama models
+      const ollamaHit = hitCoords(app, 'Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('ollama/llama3.2'));
+
+      // Hover Anthropic again and click unconfigured claude-sonnet-4-6 -> addTarget + switch + models.start
+      terminal.emit(mouse('move', anthropicHit.row, anthropicHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('claude-sonnet-4-6'));
+      const sonnetHit = hitCoords(app, 'claude-sonnet-4-6', 2);
+      click(terminal, sonnetHit.row, sonnetHit.col);
+
+      await untilFrame(app, (shown) => shown.includes('claude-sonnet-4-6') && !stripVTControlCharacters(shown).includes('Anthropic'));
+      await untilOutput(app, 'model: claude-sonnet-4-6');
+      expect(backend.planCalls.some((call) => call.route === 'accounts/claude-code/targets')).toBe(true);
+      expect(readStoredSettings(place.userFile).models.start).toBe('claude-code/claude-sonnet-4-6');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('auto-adds a detected Ollama model on click without confirmation and prompts for window when LM Studio omits contextWindow', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'ollama/qwen3.5:4b',
+          models: [{ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const lmServer: DetectedLocalServer = {
+      kind: 'lmstudio',
+      provider: 'lmstudio',
+      address: LM_STUDIO_ADDR,
+      models: [{ id: 'mistral-7b', tools: 'yes', ceiling: 32768 }],
+    };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b'],
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b', 'llama3.2:latest']), lmServer],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'ollama/qwen3.5:4b' },
+        dismissed: { 'invite:chatgpt': 'x' },
+      },
+      {},
+      { columns: 120, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/qwen3.5:4b'));
+      const modelHit = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('ollama/llama3.2'));
+
+      const llamaHit = hitCoords(app, 'ollama/llama3.2', 2);
+      click(terminal, llamaHit.row, llamaHit.col);
+      await untilFrame(app, (shown) => shown.includes('ollama/llama3.2') && !stripVTControlCharacters(shown).includes('Ollama'));
+      await untilOutput(app, 'model: ollama/llama3.2');
+      expect(readStoredSettings(place.userFile).models.start).toBe('ollama/llama3.2:latest');
+
+      // Now open again, switch to LM Studio, click mistral-7b -> prompts for context window, then adds & switches
+      const modelHit2 = hitCoords(app, 'ollama/llama3.2   ↑', 1);
+      click(terminal, modelHit2.row, modelHit2.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('LM Studio'));
+      const lmHit = hitCoords(app, 'LM Studio', 1);
+      terminal.emit(mouse('move', lmHit.row, lmHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('lmstudio/mistral-7b'));
+      const mistralHit = hitCoords(app, 'lmstudio/mistral-7b', 2);
+      click(terminal, mistralHit.row, mistralHit.col);
+
+      await untilFrame(app, 'Context window');
+      app.stdin.write('16384');
+      app.stdin.write(KEYS.enter);
+
+      await untilFrame(app, (shown) => shown.includes('lmstudio/mistral-7b') && !shown.includes('Context window'));
+      await untilOutput(app, 'model: lmstudio/mistral-7b');
+      expect(readStoredSettings(place.userFile).models.start).toBe('lmstudio/mistral-7b');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('shows multi-account labels and disabled paused/expired accounts, lazily loads ACP on hover/selection, and falls back to configured models on catalog failure', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'chatgpt/gpt-6-luna',
+          models: [{ adapter: 'open-responses', provider: 'chatgpt', plan: { profile: 'chatgpt' }, id: 'gpt-6-luna' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const { app, backend, terminal } = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'work' } },
+        profiles: [CHATGPT, CLAUDE_PROFILE],
+        agentProfiles: [ANTIGRAVITY_PROFILE],
+        accounts: [
+          account({ profile: 'chatgpt', label: 'work', active: true, state: 'active' }),
+          account({ profile: 'chatgpt', label: 'personal', active: false, state: 'active', paused: {} }),
+          account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'needs_sign_in' }),
+        ],
+        agentAccounts: {
+          profiles: [ANTIGRAVITY_PROFILE],
+          accounts: [
+            {
+              profile: 'antigravity',
+              label: 'antigravity',
+              active: true,
+              pinnedBy: [],
+              state: 'active',
+              models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }],
+              reported: [],
+            },
+          ],
+        },
+        catalogFailures: { work: new Error('catalog unavailable') },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:antigravity': 'x' },
+      },
+      {},
+      { columns: 130, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('gpt-6-luna'));
+      const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+
+      // Catalog failed -> shows error AND still keeps configured gpt-6-luna; paused/needs_sign_in accounts are shown disabled; ACP not yet called
+      await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return (
+          plain.includes('OpenAI (work)') &&
+          plain.includes('OpenAI (personal) (paused by limit)') &&
+          plain.includes('Anthropic (sign-in required)') &&
+          plain.includes('Google') &&
+          plain.includes('catalog unavailable') &&
+          plain.includes('gpt-6-luna')
+        );
+      });
+      const agentCallsBefore = backend.planCalls.filter((call) => call.route === 'agent-accounts').length;
+
+      // Hover Google (ACP) -> triggers lazy agentRow fetch and caches it
+      const googleHit = hitCoords(app, 'Google', 1);
+      terminal.emit(mouse('move', googleHit.row, googleHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Gemini 3 Pro'));
+      const agentCallsAfter = backend.planCalls.filter((call) => call.route === 'agent-accounts').length;
+      expect(agentCallsAfter).toBeGreaterThan(agentCallsBefore);
+
+      // Hover away to OpenAI (work) and back to Google -> cached, no second ACP fetch
+      const workHit = hitCoords(app, 'OpenAI (work)', 1);
+      terminal.emit(mouse('move', workHit.row, workHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('catalog unavailable'));
+      terminal.emit(mouse('move', googleHit.row, googleHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Gemini 3 Pro'));
+      expect(backend.planCalls.filter((call) => call.route === 'agent-accounts').length).toBe(agentCallsAfter);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('uses single-pane drill-down on narrow terminals and supports keyboard & wheel navigation across both panes', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'chatgpt/gpt-6-luna',
+          models: [{ adapter: 'open-responses', provider: 'chatgpt', plan: { profile: 'chatgpt' }, id: 'gpt-6-luna' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const manyCatalog = Array.from({ length: 12 }, (_, idx) => ({
+      slug: `model-${String(idx).padStart(2, '0')}`,
+      displayName: `Model ${idx}`,
+      usable: true as const,
+      contextWindow: 128000,
+      maxOutputTokens: 16384,
+    }));
+
+    // 1. Narrow terminal single-pane drill-down (< 30 inner cols)
+    const narrow = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'chatgpt' } },
+        profiles: [CHATGPT, GROK_PROFILE],
+        accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' }), account({ profile: 'grok', label: 'grok', active: true, state: 'active' })],
+        catalogs: {
+          chatgpt: { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 128000, maxOutputTokens: 16384 }] },
+          grok: { readAt: '2026-12-04T00:00:00.000Z', models: manyCatalog },
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:grok': 'x' },
+      },
+      {},
+      { columns: 30, rows: 20 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(narrow.app, (shown) => shown.includes('gpt-6-lu'));
+      const modelHit = hitCoords(narrow.app, 'gpt-6-lu', 1);
+      click(narrow.terminal, modelHit.row, modelHit.col);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && stripVTControlCharacters(shown).includes('xAI'));
+      // Narrow screen: only providers pane shown until drilling in
+      expect(stripVTControlCharacters(narrow.app.lastFrame() ?? '')).not.toContain('model-00');
+
+      narrow.app.stdin.write(KEYS.down);
+      narrow.app.stdin.write(KEYS.enter);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('← xAI') && stripVTControlCharacters(shown).includes('model-00'));
+
+      // Wheel scroll inside narrow models pane
+      const m00 = hitCoords(narrow.app, 'model-00', 1);
+      narrow.terminal.emit({ type: 'mouse', kind: 'wheel', button: 'wheel-down', row: m00.row, col: m00.col, ...PLAIN_MODIFIERS });
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('model-04') && stripVTControlCharacters(shown).includes('↑ 3 more'));
+
+      // Left key returns to providers
+      narrow.app.stdin.write(KEYS.left);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && !stripVTControlCharacters(shown).includes('← xAI'));
+
+      // Esc closes
+      narrow.app.stdin.write(KEYS.escape);
+      await untilFrame(narrow.app, (shown) => !stripVTControlCharacters(shown).includes('OpenAI'));
+    } finally {
+      narrow.app.unmount();
+    }
+
+    // 2. Wide terminal keyboard & wheel navigation across both panes
+    const wide = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'chatgpt' } },
+        profiles: [CHATGPT, GROK_PROFILE],
+        accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' }), account({ profile: 'grok', label: 'grok', active: true, state: 'active' })],
+        catalogs: {
+          chatgpt: { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 128000, maxOutputTokens: 16384 }] },
+          grok: { readAt: '2026-12-04T00:00:00.000Z', models: manyCatalog },
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:grok': 'x' },
+      },
+      {},
+      { columns: 120, rows: 25 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(wide.app, (shown) => shown.includes('◇ manual') && shown.includes('gpt-6-luna   ↑'));
+      const modelHit = hitCoords(wide.app, 'gpt-6-luna   ↑', 1);
+      click(wide.terminal, modelHit.row, modelHit.col);
+      await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && stripVTControlCharacters(shown).includes('xAI'));
+
+      // Down moves to xAI on left pane and shows model-00 on right
+      wide.app.stdin.write(KEYS.down);
+      await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('model-00'));
+
+      // Wheel scroll on right pane while left pane stays open
+      const m00 = hitCoords(wide.app, 'model-00', 1);
+      wide.terminal.emit({ type: 'mouse', kind: 'wheel', button: 'wheel-down', row: m00.row, col: m00.col, ...PLAIN_MODIFIERS });
+      await untilFrame(wide.app, (shown) => stripVTControlCharacters(shown).includes('model-06'));
+
+      // Right enters right pane, down + enter picks model-01
+      wide.app.stdin.write(KEYS.right);
+      wide.app.stdin.write(KEYS.down);
+      wide.app.stdin.write(KEYS.enter);
+      await untilFrame(wide.app, (shown) => shown.includes('model-01') && !stripVTControlCharacters(shown).includes('OpenAI'));
+      await untilOutput(wide.app, 'model: model-01');
+      expect(readStoredSettings(place.userFile).models.start).toBe('grok/model-01');
+    } finally {
+      wide.app.unmount();
     }
   });
 });

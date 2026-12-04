@@ -5,6 +5,7 @@ import { entryNotListed } from '../../commands/models.ts';
 import type { ServerModelAvailability } from '../../commands/models.ts';
 import { NOT_ON_SERVER_WORD } from '../models/model-list.ts';
 import { spanAt } from '../select.tsx';
+import type { ModelDropUpModelItem, ModelDropUpProvider } from './model-drop-up.ts';
 import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
 import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
 import { cutToWidth, displayWidth } from './wrap.ts';
@@ -63,10 +64,28 @@ export type DropUpPlacement = {
 export type DropUpHit = 'outside' | 'frame' | 'more-up' | 'more-down' | { readonly kind: 'item'; readonly index: number };
 
 const MIN_DROP_UP_WIDTH = 14;
+const MIN_RIGHT_PANE_WIDTH = 18;
+const MIN_TWO_PANE_INNER = 30;
+const TWO_PANE_LEFT_MAX_SHARE = 0.42;
+const MIN_CLAMPED_LEFT_WIDTH = 12;
+const MIN_CLAMPED_RIGHT_WIDTH = 14;
 const ACTIVE_MARK = '✓ ';
 const INACTIVE_MARK = '  ';
+const SUBMENU_ARROW = ' ›';
+const NO_SUBMENU_ARROW = '  ';
 const SIDE_CHROME_WIDTH = 4;
 const MARK_WIDTH = 2;
+const ARROW_WIDTH = 2;
+
+const placementAt = (itemCount: number, colFrom: number, boxWidth: number, anchorRow: number, maxRows: number): DropUpPlacement => {
+  const availableRows = Math.max(0, Math.min(maxRows, anchorRow - 1));
+  const framed = availableRows >= 3;
+  const visibleRows = availableRows <= 0 || itemCount === 0 ? 0 : framed ? Math.max(1, Math.min(itemCount, availableRows - 2)) : Math.max(1, Math.min(itemCount, availableRows));
+  const totalRows = visibleRows === 0 ? 0 : visibleRows + (framed ? 2 : 0);
+  const rowTo = totalRows === 0 ? 0 : anchorRow - 1;
+  const rowFrom = totalRows === 0 ? 0 : rowTo - totalRows + 1;
+  return { rowFrom, rowTo, leftOffset: colFrom - (1 + CARD_TEXT_LEFT), boxWidth, colFrom, colTo: colFrom + boxWidth, visibleRows, totalRows, framed };
+};
 
 export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, anchor: number, anchorRow: number, maxRows: number, align: DropUpAlign = 'right'): DropUpPlacement => {
   const inner = cardInnerWidth(columns);
@@ -77,14 +96,114 @@ export const dropUpPlacement = (items: readonly DropUpItem[], columns: number, a
       ? Math.min(Math.max(0, inner - boxWidth), Math.max(0, anchor - (1 + CARD_TEXT_LEFT)))
       : Math.max(0, Math.min(inner, Math.max(boxWidth, anchor - (1 + CARD_TEXT_LEFT))) - boxWidth);
   const colFrom = 1 + CARD_TEXT_LEFT + leftOffset;
-  const colTo = colFrom + boxWidth;
-  const availableRows = Math.max(0, Math.min(maxRows, anchorRow - 1));
-  const framed = availableRows >= 3;
-  const visibleRows = availableRows <= 0 || items.length === 0 ? 0 : framed ? Math.max(1, Math.min(items.length, availableRows - 2)) : Math.max(1, Math.min(items.length, availableRows));
-  const totalRows = visibleRows === 0 ? 0 : visibleRows + (framed ? 2 : 0);
-  const rowTo = totalRows === 0 ? 0 : anchorRow - 1;
-  const rowFrom = totalRows === 0 ? 0 : rowTo - totalRows + 1;
-  return { rowFrom, rowTo, leftOffset, boxWidth, colFrom, colTo, visibleRows, totalRows, framed };
+  return placementAt(items.length, colFrom, boxWidth, anchorRow, maxRows);
+};
+
+export type CascadingDropUpPlacement =
+  | { readonly mode: 'two-pane'; readonly providers: DropUpPlacement; readonly models: DropUpPlacement }
+  | { readonly mode: 'single-pane'; readonly showing: 'providers' | 'models'; readonly pane: DropUpPlacement };
+
+export type CascadingDropUpHit =
+  | 'outside'
+  | { readonly pane: 'providers'; readonly hit: Exclude<DropUpHit, 'outside'> }
+  | { readonly pane: 'models'; readonly hit: Exclude<DropUpHit, 'outside'> | 'back' };
+
+export const singlePaneModelItems = (provider: ModelDropUpProvider | undefined): readonly DropUpItem[] => [
+  { id: '__back__', label: `← ${provider?.label ?? ''}`, active: false },
+  ...(provider?.models ?? []),
+];
+
+const clampedSinglePaneModelTop = (items: readonly DropUpItem[], top: number, visibleRows: number): number =>
+  Math.min(Math.max(0, top), Math.max(0, items.length - Math.max(1, visibleRows)));
+
+export const cascadingDropUpPlacement = (
+  providers: readonly ModelDropUpProvider[],
+  providerIndex: number,
+  activePane: 'providers' | 'models',
+  columns: number,
+  anchor: number,
+  anchorRow: number,
+  maxRows: number,
+): CascadingDropUpPlacement => {
+  const inner = cardInnerWidth(columns);
+  const selected = providers[providerIndex];
+  const modelItems: readonly ModelDropUpModelItem[] = selected?.models ?? [];
+
+  if (inner < MIN_TWO_PANE_INNER) {
+    if (activePane === 'providers') {
+      const paddedProviders: DropUpItem[] = providers.map((provider) => ({
+        id: provider.id,
+        label: `${provider.label}${provider.disabled === true ? NO_SUBMENU_ARROW : SUBMENU_ARROW}`,
+        active: provider.active,
+        ...(provider.disabled === true ? { disabled: true } : {}),
+      }));
+      return { mode: 'single-pane', showing: 'providers', pane: dropUpPlacement(paddedProviders, columns, anchor, anchorRow, maxRows, 'right') };
+    }
+    return { mode: 'single-pane', showing: 'models', pane: dropUpPlacement(singlePaneModelItems(selected), columns, anchor, anchorRow, maxRows, 'right') };
+  }
+
+  const maxProviderLabel = Math.max(0, ...providers.map((provider) => displayWidth(escapeTerminalLine(provider.label))));
+  const idealLeftWidth = Math.max(MIN_DROP_UP_WIDTH, maxProviderLabel + SIDE_CHROME_WIDTH + MARK_WIDTH + ARROW_WIDTH);
+  const maxModelLabel = Math.max(0, ...modelItems.map((item) => displayWidth(escapeTerminalLine(item.label))));
+  const idealRightWidth = Math.max(MIN_RIGHT_PANE_WIDTH, maxModelLabel + SIDE_CHROME_WIDTH + MARK_WIDTH);
+
+  let leftWidth: number;
+  let rightWidth: number;
+  if (idealLeftWidth + idealRightWidth <= inner) {
+    leftWidth = idealLeftWidth;
+    rightWidth = idealRightWidth;
+  } else {
+    leftWidth = Math.min(idealLeftWidth, Math.max(MIN_CLAMPED_LEFT_WIDTH, Math.floor(inner * TWO_PANE_LEFT_MAX_SHARE)));
+    rightWidth = Math.max(MIN_CLAMPED_RIGHT_WIDTH, inner - leftWidth);
+  }
+
+  const totalWidth = leftWidth + rightWidth;
+  const cardLeftCol = 1 + CARD_TEXT_LEFT;
+  const cardRightCol = cardLeftCol + inner;
+  const combinedRight = Math.min(cardRightCol, Math.max(cardLeftCol + totalWidth, anchor));
+  const leftColFrom = combinedRight - totalWidth;
+  const rightColFrom = leftColFrom + leftWidth;
+
+  return {
+    mode: 'two-pane',
+    providers: placementAt(providers.length, leftColFrom, leftWidth, anchorRow, maxRows),
+    models: placementAt(modelItems.length, rightColFrom, rightWidth, anchorRow, maxRows),
+  };
+};
+
+export const cascadingDropUpHitAt = (
+  providers: readonly ModelDropUpProvider[],
+  providerIndex: number,
+  providerTop: number,
+  modelTop: number,
+  placement: CascadingDropUpPlacement,
+  screenRow: number,
+  col: number,
+): CascadingDropUpHit => {
+  const selected = providers[providerIndex];
+  const modelItems = selected?.models ?? [];
+
+  if (placement.mode === 'two-pane') {
+    const providerHit = dropUpHitAt(providers, providerTop, placement.providers, screenRow, col);
+    if (providerHit !== 'outside') return { pane: 'providers', hit: providerHit };
+    const modelHit = dropUpHitAt(modelItems, modelTop, placement.models, screenRow, col);
+    if (modelHit !== 'outside') return { pane: 'models', hit: modelHit };
+    return 'outside';
+  }
+
+  if (placement.showing === 'providers') {
+    const hit = dropUpHitAt(providers, providerTop, placement.pane, screenRow, col);
+    return hit === 'outside' ? 'outside' : { pane: 'providers', hit };
+  }
+
+  const singleItems = singlePaneModelItems(selected);
+  const clampedTop = clampedSinglePaneModelTop(singleItems, modelTop, placement.pane.visibleRows);
+  const hit = dropUpHitAt(singleItems, clampedTop, placement.pane, screenRow, col);
+  if (hit === 'outside') return 'outside';
+  if (typeof hit === 'object' && hit.kind === 'item') {
+    return hit.index === 0 ? { pane: 'models', hit: 'back' } : { pane: 'models', hit: { kind: 'item', index: hit.index - 1 } };
+  }
+  return { pane: 'models', hit };
 };
 
 export const dropUpHitAt = (items: readonly DropUpItem[], top: number, placement: DropUpPlacement, screenRow: number, col: number): DropUpHit => {
@@ -112,9 +231,10 @@ export type DropUpViewProps = {
   readonly placement: DropUpPlacement;
   readonly screenOffset: number;
   readonly filled: boolean;
+  readonly arrows?: boolean;
 };
 
-export function DropUpView({ items, index, top, placement, screenOffset, filled }: DropUpViewProps) {
+export function DropUpView({ items, index, top, placement, screenOffset, filled, arrows = false }: DropUpViewProps) {
   if (placement.visibleRows === 0) return null;
   const span = spanAt(items.length, top, placement.visibleRows);
   const fill = filled ? fillOf('surface.cardHi') : undefined;
@@ -122,7 +242,7 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled 
   const bodyStyle = fill === undefined ? {} : { backgroundColor: fill };
   const selectedStyle = fill === undefined ? styleOf(['selection']) : selectionOver('surface.cardHi');
   const contentWidth = Math.max(1, placement.boxWidth - SIDE_CHROME_WIDTH);
-  const textWidth = Math.max(1, contentWidth - MARK_WIDTH);
+  const textWidth = Math.max(1, contentWidth - MARK_WIDTH - (arrows ? ARROW_WIDTH : 0));
   const renderMore = (direction: 'up' | 'down', count: number) => {
     const label = paddedText(`${direction === 'up' ? '↑' : '↓'} ${count} more`, contentWidth);
     return (
@@ -144,7 +264,8 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled 
         const at = span.start + offset;
         const selected = at === index && item.disabled !== true;
         const textStyle = item.disabled === true ? { dimColor: true, ...bodyStyle } : selected ? selectedStyle : bodyStyle;
-        const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth)}`;
+        const suffix = arrows ? (item.disabled === true ? NO_SUBMENU_ARROW : SUBMENU_ARROW) : '';
+        const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth)}${suffix}`;
         const line = paddedText(body, contentWidth);
         return (
           <Text key={item.id} wrap="truncate">
@@ -159,5 +280,87 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled 
         <Text {...frameStyle} wrap="truncate">{`╰${'─'.repeat(edgeWidth)}╯`}</Text>
       ) : null}
     </Box>
+  );
+}
+
+export type CascadingDropUpViewProps = {
+  readonly providers: readonly ModelDropUpProvider[];
+  readonly providerIndex: number;
+  readonly providerTop: number;
+  readonly modelIndex: number;
+  readonly modelTop: number;
+  readonly activePane: 'providers' | 'models';
+  readonly placement: CascadingDropUpPlacement;
+  readonly screenOffset: number;
+  readonly filled: boolean;
+};
+
+export function CascadingDropUpView({
+  providers,
+  providerIndex,
+  providerTop,
+  modelIndex,
+  modelTop,
+  activePane,
+  placement,
+  screenOffset,
+  filled,
+}: CascadingDropUpViewProps) {
+  const selected = providers[providerIndex];
+  const modelItems = selected?.models ?? [];
+
+  if (placement.mode === 'single-pane') {
+    if (placement.showing === 'providers') {
+      return (
+        <DropUpView
+          items={providers}
+          index={providerIndex}
+          top={providerTop}
+          placement={placement.pane}
+          screenOffset={screenOffset}
+          filled={filled}
+          arrows
+        />
+      );
+    }
+    const singleItems = singlePaneModelItems(selected);
+    const clampedTop = clampedSinglePaneModelTop(singleItems, modelTop, placement.pane.visibleRows);
+    const singleIndex = modelItems.length === 0 ? 0 : modelIndex + 1;
+    return (
+      <DropUpView
+        items={singleItems}
+        index={singleIndex}
+        top={clampedTop}
+        placement={placement.pane}
+        screenOffset={screenOffset}
+        filled={filled}
+      />
+    );
+  }
+
+  if (placement.providers.visibleRows === 0) return null;
+
+  return (
+    <>
+      <DropUpView
+        items={providers}
+        index={providerIndex}
+        top={providerTop}
+        placement={placement.providers}
+        screenOffset={screenOffset}
+        filled={filled}
+        arrows
+      />
+      {placement.models.visibleRows > 0 ? (
+        <DropUpView
+          items={modelItems}
+          index={activePane === 'models' ? modelIndex : -1}
+          top={modelTop}
+          placement={placement.models}
+          screenOffset={screenOffset}
+          filled={filled}
+        />
+      ) : null}
+    </>
   );
 }

@@ -83,10 +83,10 @@ const displaysWith = (edit: ModelsEdit, added: readonly ModelView[]): ReadonlyMa
   return displayMapOf([...edit.resolved.views, ...added.filter((view) => !known.has(view.canon))]);
 };
 
-export const foundDisplays = (edit: ModelsEdit, server: DetectedLocalServer): string[] => {
+export const foundDisplays = (edit: ModelsEdit | undefined, server: DetectedLocalServer): string[] => {
   const { defaultTag } = kindOf(server);
   const views = server.models.map((model) => viewOf({ baseUrl: server.address }, server.provider, model.id, defaultTag));
-  const displays = displaysWith(edit, views);
+  const displays = edit === undefined ? displayMapOf(views) : displaysWith(edit, views);
   return views.map((view) => displays.get(view.canon) ?? view.canon);
 };
 

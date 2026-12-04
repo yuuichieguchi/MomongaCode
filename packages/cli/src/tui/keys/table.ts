@@ -46,6 +46,8 @@ export const KEYS = [
   { id: 'shell.leave', context: 'shell', default: ['escape'], description: 'leave the shell mode' },
   { id: 'menu.up', context: 'menu', default: ['up'], description: 'move up in the menu' },
   { id: 'menu.down', context: 'menu', default: ['down'], description: 'move down in the menu' },
+  { id: 'menu.left', context: 'menu', default: ['left'], description: 'move back in the menu' },
+  { id: 'menu.right', context: 'menu', default: ['right'], description: 'open submenu in the menu' },
   { id: 'menu.complete', context: 'menu', default: ['tab'], description: 'complete the highlighted command' },
   { id: 'menu.run', context: 'menu', default: ['enter'], description: 'run the highlighted command' },
   { id: 'menu.close', context: 'menu', default: ['escape', 'ctrl+c'], description: 'close the menu' },

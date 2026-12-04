@@ -1,5 +1,5 @@
 import { settleAtOnce } from './ink-helpers.ts';
-import { PLAN_PROFILES } from '@momonga/config';
+import { PLAN_PROFILES, addPlanModel } from '@momonga/config';
 import type {
   AgentChecking,
   DetectedLocalServer,
@@ -117,9 +117,10 @@ export const fakePlanBackend = (options: FakePlanOptions = {}): FakePlanBackend 
   const called = (route: string, body?: unknown): void => {
     planCalls.push(body === undefined ? { route } : { route, body });
   };
+  const addedPlanTargets = new Map<string, { profile: string; account: string }>();
   const withBilling = (entry: MomongaModelEntry): MomongaModelEntry => {
     const chain = entry.chain.map((member) => {
-      const plan = options.planTargets?.[member.model];
+      const plan = options.planTargets?.[member.model] ?? addedPlanTargets.get(member.model);
       const group = options.keyGroups?.[member.model];
       return { ...member, billing: options.billing?.[member.model] ?? ('metered' as const), ...(plan === undefined ? {} : { plan }), ...(group === undefined ? {} : { key: { group } }) };
     });
@@ -201,8 +202,15 @@ export const fakePlanBackend = (options: FakePlanOptions = {}): FakePlanBackend 
     },
     addTarget: async (label, request) => {
       called(`accounts/${label}/targets`, request);
-      const added = `${options.profiles?.[0]?.id ?? CHATGPT.id}/${request.slug}`;
+      const profileId = request.profile ?? options.profiles?.[0]?.id ?? CHATGPT.id;
+      const added = `${profileId}/${request.slug}`;
+      addedPlanTargets.set(added, { profile: profileId, account: label });
       models = [...models, added];
+      if (options.settingsPlace !== undefined && Object.hasOwn(PLAN_PROFILES, profileId)) {
+        const host = base.modelsHost(new AbortController().signal, () => undefined);
+        const profile = PLAN_PROFILES[profileId]!;
+        await addPlanModel(host.home, host.settingsFile, { adapter: profile.adapter, profile: profileId, model: request.slug }, { lock: host.lock(), signal: host.interrupt, planProfiles: host.planProfiles });
+      }
       return { model: added };
     },
   };
