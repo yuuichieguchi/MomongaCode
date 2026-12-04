@@ -1,5 +1,5 @@
 import { Text } from 'ink';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { escapeTerminalLine } from '@momonga/protocol';
 import type { KeyTable } from '../keys/table.ts';
 import type { Subagent } from '../transcript.ts';
@@ -82,7 +82,8 @@ const wholeRow = (text: string, columns: number): string => `${text}${' '.repeat
 export function AgentList({ now, timers, hovered, ...facts }: AgentListProps) {
   const [at, setAt] = useState(now);
   const running = facts.subagents.length > 0 && !facts.screenReader;
-  useEffect(() => (running ? every(timers, TICK_MS, () => setAt(now())) : undefined), [running, now, timers]);
+  const tick = useEffectEvent((): void => setAt(now()));
+  useEffect(() => (running ? every(timers, TICK_MS, () => tick()) : undefined), [running, timers]);
   const lines = agentListLines({ ...facts, now: Math.max(at, ...facts.subagents.map((subagent) => subagent.startedAt)) });
   return (
     <>

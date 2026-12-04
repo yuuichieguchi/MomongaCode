@@ -1,13 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import { useState } from 'react';
+import { Box, Text } from 'ink';
+import { systemTiming } from '@momonga/foundation';
 import type { ToolCallingState } from '@momonga/protocol';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { runView } from '../fake-backend.ts';
 import { account, startPlan } from '../fake-plan-gateway.tsx';
 import { pollUntil } from '@momonga/testkit';
-import { FRAME_BOUND_MS, KEYS, untilFrame } from '../ink-helpers.ts';
+import { FRAME_BOUND_MS, KEYS, TUI_TEST_TIMEOUT_MS, renderObservable, untilFrame } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
 import { manualClock } from './screen-clock.ts';
-import { DAEMON_STOPPING_TEXT } from '../../src/tui/screen/waiting-row.tsx';
+import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
+import { NO_A11Y } from '../../src/tui/screen/a11y.ts';
+import { allocate } from '../../src/tui/screen/layout.ts';
+import { createTranscriptStore } from '../../src/tui/screen/store.ts';
+import { AgentList } from '../../src/tui/screen/subagents.tsx';
+import { useToolView, useToolViewOpening } from '../../src/tui/screen/tool-view.ts';
+import { DAEMON_STOPPING_TEXT, SPINNER_FRAMES } from '../../src/tui/screen/waiting-row.tsx';
+import { foldEvent, toolOf } from '../../src/tui/transcript.ts';
+import { fakeScreenTerminal } from './screen-fakes.ts';
 import { SESSION } from '../fake-backend.ts';
 
 const linesOf = (text: string | undefined): string[] => (text ?? '').split('\n');
@@ -142,6 +153,194 @@ describe('the waiting row in the screen (6.1)', () => {
     expect(waiting).toContain('mcp__calyx-ipc');
     backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'hmm', createdAt: 12_200 }));
     await untilFrame(app, 'thinking 0s · esc to cancel');
+    app.unmount();
+  });
+
+  const flushRender = (): Promise<void> => new Promise((resolve) => systemTiming.setTimeout(resolve, 0));
+
+  it('advances thinking seconds and spinner while thought deltas stream faster than the spinner interval', async () => {
+    const { app, backend, clock } = await working();
+    backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 10_000 }));
+    clock.advance(1500);
+    await untilFrame(app, 'waiting for the model 1s · esc to cancel');
+
+    backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'start', createdAt: 11_500 }));
+    await untilFrame(app, 'thinking 0s · esc to cancel');
+
+    for (let step = 1; step <= 50; step += 1) {
+      clock.advance(50);
+      backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: ' chunk', createdAt: 11_500 + step * 50 }));
+      await flushRender();
+    }
+
+    expect(app.lastFrame()).toContain('thinking 2s · esc to cancel');
+    const glyphs = new Set<string>();
+    const prefix = new RegExp(`^([${SPINNER_FRAMES.join('')}]) thinking \\d+s · esc to cancel$`);
+    for (const shown of app.frames) {
+      for (const line of shown.split('\n')) {
+        const match = prefix.exec(line.trim());
+        if (match?.[1] !== undefined) glyphs.add(match[1]);
+      }
+    }
+    expect(glyphs.size).toBeGreaterThan(1);
+    expect(app.frames.some((shown) => shown.includes('thinking 1s · esc to cancel'))).toBe(true);
+    app.unmount();
+  });
+
+  it('advances responding seconds during delta bursts and thinking seconds under reduced motion', async () => {
+    const { app, backend, clock } = await working();
+    backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 10_000 }));
+    clock.advance(500);
+    await flushRender();
+    backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'hello', createdAt: 10_500 }));
+    await untilFrame(app, 'responding 0s · esc to cancel');
+
+    for (let step = 1; step <= 30; step += 1) {
+      clock.advance(50);
+      backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: '!', createdAt: 10_500 + step * 50 }));
+      await flushRender();
+    }
+    expect(app.lastFrame()).toContain('responding 1s · esc to cancel');
+    app.unmount();
+
+    const reducedClock = manualClock(20_000);
+    const reduced = await start(
+      {},
+      {
+        now: reducedClock.now,
+        timers: reducedClock.timers,
+        tuiSettings: {
+          initial: { theme: 'auto', notify: 'off', screenReader: false, reducedMotion: true, screen: 'fullscreen', mouse: true, copyOnSelect: true, attachFileMentions: true, promptSuggestions: true, sidebar: true },
+          save: async () => undefined,
+        },
+      },
+      { columns: 70, rows: 14 },
+    );
+    await untilFrame(reduced.app, '◇ manual');
+    await runStarted(reduced.backend, reduced.app, 'go');
+    await untilFrame(reduced.app, 'esc to cancel');
+    reduced.backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'idea', createdAt: 20_000 }));
+    await untilFrame(reduced.app, 'thinking 0s · esc to cancel');
+
+    for (let step = 1; step <= 11; step += 1) {
+      reducedClock.advance(200);
+      reduced.backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: '.', createdAt: 20_000 + step * 200 }));
+      await flushRender();
+    }
+    expect(reduced.app.lastFrame()).toContain('thinking 2s · esc to cancel');
+    reduced.app.unmount();
+  });
+
+  it('advances thinking seconds with real OS timers while thought deltas stream every 40ms', async () => {
+    const started = await start({}, { now: Date.now, timers: systemTiming }, { columns: 70, rows: 14 });
+    await untilFrame(started.app, '◇ manual');
+    await runStarted(started.backend, started.app, 'go');
+    await untilFrame(started.app, 'esc to cancel');
+    const startedAt = Date.now();
+    started.backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: startedAt }));
+    started.backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'first', createdAt: startedAt }));
+    await untilFrame(started.app, 'thinking 0s · esc to cancel');
+
+    let stopped = false;
+    let handle: unknown;
+    const pushDelta = (): void => {
+      if (stopped) return;
+      started.backend.emit(frame({ type: 'agent.thought.delta', attempt: 0, itemId: 't1', text: 'x', createdAt: Date.now() }));
+      handle = systemTiming.setTimeout(pushDelta, 40);
+    };
+    handle = systemTiming.setTimeout(pushDelta, 40);
+    try {
+      await untilFrame(started.app, /thinking [12]s · esc to cancel/);
+    } finally {
+      stopped = true;
+      systemTiming.clearTimeout(handle);
+      started.app.unmount();
+    }
+  }, TUI_TEST_TIMEOUT_MS);
+
+  it('keeps AgentList and useToolView timers advancing when parent re-renders pass fresh now callbacks', async () => {
+    const clock = manualClock(1000);
+    const store = createTranscriptStore();
+    foldEvent(store, {
+      id: 1,
+      seq: 1,
+      runId: 'run-1',
+      sessionId: 'session-1',
+      step: 1,
+      type: 'tool.call',
+      callId: 'c1',
+      providerCallId: 'p1',
+      name: 'Bash',
+      kind: 'execute',
+      title: 'Bash sleep 5',
+      rawInput: {},
+      createdAt: 1000,
+    });
+    foldEvent(store, {
+      id: 2,
+      seq: 2,
+      runId: 'run-1',
+      sessionId: 'session-1',
+      step: 1,
+      type: 'tool.started',
+      callId: 'c1',
+      idemKey: 'k1',
+      createdAt: 1000,
+    });
+    const terminal = fakeScreenTerminal({ columns: 80, rows: 14 });
+    let bump = (): void => undefined;
+    function Harness() {
+      const [renders, setRenders] = useState(0);
+      const opening = useToolViewOpening();
+      bump = () => setRenders((count) => count + 1);
+      const freshNow = () => clock.now();
+      useToolView({
+        store,
+        terminal,
+        now: freshNow,
+        timers: clock.timers,
+        keys: DEFAULT_KEY_TABLE,
+        a11y: NO_A11Y,
+        frame: { width: 80, rows: 10, border: false },
+        yielded: false,
+        window: undefined,
+        opening,
+        allocation: allocate(14, { header: 0, waiting: 0, inputRows: 1, invitation: 0, menu: 0, subagents: 0, footerSecond: 0, suggestionHint: 0, lines: 0, panel: undefined, chips: 0, spacer: 0 }),
+        paneRows: 0,
+        readStoredResult: async () => ({ text: '', offset: 0, next: null, totalBytes: 0 }),
+        reportError: () => undefined,
+      });
+      return (
+        <Box flexDirection="column">
+          <Text>{`render:${renders}`}</Text>
+          <AgentList
+            subagents={[{ runId: 'r1', agent: 'worker', title: 'Read /a', startedAt: 1000, awaitingApproval: false }]}
+            shown={undefined}
+            focus={undefined}
+            keys={DEFAULT_KEY_TABLE}
+            screenReader={false}
+            columns={60}
+            rows={4}
+            now={freshNow}
+            timers={clock.timers}
+            hovered={undefined}
+          />
+        </Box>
+      );
+    }
+
+    const app = renderObservable(<Harness />);
+    await untilFrame(app, 'worker · Read /a · 0s');
+
+    for (let step = 1; step <= 8; step += 1) {
+      clock.advance(300);
+      bump();
+      await untilFrame(app, `render:${step}`);
+    }
+    await flushRender();
+
+    expect(app.lastFrame()).toContain('worker · Read /a · 2s');
+    expect(toolOf(store, 'c1')?.shownAt).toBe(3000);
     app.unmount();
   });
 });

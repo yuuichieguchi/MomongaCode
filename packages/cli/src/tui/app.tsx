@@ -4155,7 +4155,6 @@ export function App(props: AppProps) {
   });
   useEffect(() => move?.attach(handover.surface), [move, handover]);
   useEffect(() => tasks.subscribe(() => move?.check()), [tasks, move]);
-  const pollKeyFile = useEffectEvent((): void => bindings.poll(now()));
   const keepHistory = useEffectEvent((): void => {
     if (a11y.screenReader && terminalState.screen === 'fullscreen') switchScreen('scrollback').catch(reportError);
   });
@@ -4265,7 +4264,7 @@ export function App(props: AppProps) {
           ) : (
             <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
-          waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={pollKeyFile} />,
+          waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={() => bindings.poll(now())} />,
           invitation: invitationText.length === 0 ? null : <InvitationLine rows={invitationText.slice(0, regionAllocation.invitation)} />,
           chips: !chipsShown ? null : (
             <>

@@ -1,5 +1,5 @@
 import { Text } from 'ink';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { escapeTerminalLine, measuringSkipOf, measuringStepOf } from '@momonga/protocol';
 import type { Measuring } from '@momonga/protocol';
 import type { ActionId, KeyTable } from '../keys/table.ts';
@@ -65,14 +65,11 @@ export type WaitingRowProps = { waiting: Waiting; now(): number; timers: ScreenT
 
 export function WaitingRow({ waiting, now, timers, keys, reducedMotion, onTick }: WaitingRowProps) {
   const [shown, setShown] = useState(() => ({ tick: 0, at: now() }));
-  useEffect(
-    () =>
-      every(timers, reducedMotion ? SECONDS_MS : SPINNER_MS, () => {
-        setShown((before) => ({ tick: before.tick + 1, at: now() }));
-        onTick?.();
-      }),
-    [timers, now, reducedMotion, onTick],
-  );
+  const tick = useEffectEvent((): void => {
+    setShown((before) => ({ tick: before.tick + 1, at: now() }));
+    onTick?.();
+  });
+  useEffect(() => every(timers, reducedMotion ? SECONDS_MS : SPINNER_MS, () => tick()), [timers, reducedMotion]);
   return (
     <Text dimColor wrap="truncate">
       {waitingRowText(waiting, reducedMotion ? { kind: 'static' } : { kind: 'spinner', tick: shown.tick }, shown.at, keys)}

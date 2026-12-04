@@ -264,8 +264,9 @@ export const useToolView = (host: ToolViewHost): ToolView => {
   const opened = host.opening;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const running = store.state().runningTools.length > 0 && !host.a11y.screenReader;
+  const tickTools = useEffectEvent((): void => tickRunningTools(store, now()));
 
-  useEffect(() => (running ? every(timers, TOOL_TICK_MS, () => tickRunningTools(store, now())) : undefined), [running, timers, now, store]);
+  useEffect(() => (running ? every(timers, TOOL_TICK_MS, () => tickTools()) : undefined), [running, timers]);
 
   const capacity = (): number => detailCapacity(host.frame);
 
