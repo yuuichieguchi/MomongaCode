@@ -23,6 +23,7 @@ export const SETTING_READ_POINTS: Readonly<Record<string, SettingReadPoint>> = {
   context: 'operation',
   tools: 'operation',
   webSearch: 'operation',
+  lsp: 'operation',
   output: 'operation',
   security: 'operation',
   skillPolicies: 'operation',

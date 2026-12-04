@@ -418,6 +418,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     home: options.home,
     permissionMode: session.permissionMode,
   });
+  const lsp = options.tools.lspHost?.(session, policy.env, trusted);
   let outcomes: CallOutcome[];
   try {
     outcomes = await options.tools.executor.runBatch({
@@ -446,6 +447,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       workTreeObserver: options.tools.workTreeObserver(session, trusted, (await options.settings.verification(session, ctx.control.signal)).manifests),
       interactive: isInteractiveRun(options.store, run),
       imageInput: ctx.capabilities.imageInput,
+      ...(lsp === undefined ? {} : { lsp }),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,

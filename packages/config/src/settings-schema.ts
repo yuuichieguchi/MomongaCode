@@ -111,6 +111,20 @@ const MCP_SERVER_CALL_BOUNDS = {
   idleTimeoutMs: { type: 'integer', minimum: 0 },
 } as const;
 
+export const LSP_SERVER_SCHEMA = {
+  type: 'object',
+  properties: {
+    command: { type: 'string', minLength: 1 },
+    args: STRING_ARRAY,
+    extensions: NON_EMPTY_STRING_ARRAY,
+    env: STRING_MAP,
+    initializationOptions: { type: 'object' },
+    rootMarkers: NON_EMPTY_STRING_ARRAY,
+    disabled: { type: 'boolean' },
+  },
+  additionalProperties: false,
+} as const;
+
 export const MCP_SERVER_SCHEMA = {
   oneOf: [
     {
@@ -1044,6 +1058,15 @@ export const SETTINGS_SCHEMA = {
       properties: {
         provider: withDefault({ enum: [...WEB_SEARCH_PROVIDERS] }, DEFAULT_WEB_SEARCH_PROVIDER),
         searxngUrl: { type: 'string', minLength: 1 },
+      },
+      additionalProperties: false,
+    },
+    lsp: {
+      type: 'object',
+      properties: {
+        enabled: withDefault({ type: 'boolean' }, true),
+        diagnosticsOnEdit: withDefault({ type: 'boolean' }, true),
+        servers: { type: 'object', additionalProperties: LSP_SERVER_SCHEMA },
       },
       additionalProperties: false,
     },

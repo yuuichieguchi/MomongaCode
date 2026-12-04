@@ -1476,6 +1476,28 @@ export type McpServerView = {
   source?: string;
 };
 
+export type LspServerState = 'running' | 'detected' | 'missing' | 'disabled';
+
+export type LspServerSource = 'user' | 'builtin';
+
+export type LspServerStatusView = {
+  readonly id: string;
+  readonly state: LspServerState;
+  readonly source: LspServerSource;
+  readonly command: string;
+  readonly extensions: readonly string[];
+  readonly pid?: number;
+  readonly workspaceRoot?: string;
+  readonly detail?: string;
+};
+
+export type LspStatusView = {
+  readonly enabled: boolean;
+  readonly diagnosticsOnEdit: boolean;
+  readonly trusted: boolean;
+  readonly servers: readonly LspServerStatusView[];
+};
+
 export type JobView = {
   id: string;
   sessionId: string;
@@ -2058,6 +2080,7 @@ export const RUN_API_SCHEMAS = {
   TrustItemsResponse: root(trustItemsView),
   PutTrustRequest: root(closed({ path: { type: 'string', minLength: 1 }, decision: enumOf(['trusted', 'untrusted']) }, ['path', 'decision'])),
   McpFolderRequest: root(closed({ cwd: { type: 'string', minLength: 1 }, env: { type: 'object', additionalProperties: string } }, ['cwd', 'env'])),
+  LspFolderRequest: root(closed({ cwd: { type: 'string', minLength: 1 }, env: { type: 'object', additionalProperties: string }, server: { type: 'string', minLength: 1 } }, ['cwd', 'env'])),
   RunView: root(runView),
   ApprovalView: root(
     closed(

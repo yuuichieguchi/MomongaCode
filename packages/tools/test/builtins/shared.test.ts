@@ -8,7 +8,7 @@ import type { PermissionRule } from '@momonga/policy';
 import { makeLayout, ruleFor } from '../helpers.ts';
 import { makeBuiltins } from './fixtures.ts';
 
-const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch'];
+const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP'];
 
 type Definition = ToolDefinition<Record<string, unknown>>;
 
@@ -69,6 +69,7 @@ describe('createBuiltinTools', () => {
       ['AskUserQuestion', 'other', 'read_only', 5_000],
       ['WebFetch', 'fetch', 'read_only', 30_000],
       ['WebSearch', 'search', 'read_only', 30_000],
+      ['LSP', 'read', 'read_only', 30_000],
     ]);
     const bash = tools.find((tool: AnyTool) => tool.name === 'Bash');
     expect([bash?.kind, bash?.sideEffect]).toEqual(['execute', 'exec']);
@@ -137,6 +138,7 @@ describe('createBuiltinTools', () => {
       AskUserQuestion: ['questions'],
       WebFetch: ['format', 'url'],
       WebSearch: ['allowed_domains', 'blocked_domains', 'max_results', 'query'],
+      LSP: ['character', 'filePath', 'line', 'operation', 'query'],
     });
   });
 

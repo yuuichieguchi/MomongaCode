@@ -10,4 +10,4 @@ export const TEST_BUILTIN_TOOL_OFFER = {
   shell: { description: '/bin/bash' },
 } as const;
 
-export const BUILTIN_OFFER_ORDER = ['Glob', 'Grep', 'Read', 'Edit', 'Write', 'ReadOutput', 'AskUserQuestion', 'Bash', 'BashOutput', 'KillBash', 'UpdatePlan', 'WebFetch', 'WebSearch'] as const;
+export const BUILTIN_OFFER_ORDER = ['Glob', 'Grep', 'Read', 'Edit', 'Write', 'ReadOutput', 'AskUserQuestion', 'Bash', 'BashOutput', 'KillBash', 'LSP', 'UpdatePlan', 'WebFetch', 'WebSearch'] as const;

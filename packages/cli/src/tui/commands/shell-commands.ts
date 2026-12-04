@@ -34,6 +34,17 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
       { name: 'login', usage: '<server> [--no-browser]', description: 'authorize a remote MCP server in the browser' },
     ] },
   {
+    name: 'lsp',
+    usage: '[status [--json] | restart [server] | stop [server]]',
+    description: 'inspect, restart or stop language servers (LSP) for this folder',
+    standalone: true,
+    subcommands: [
+      { name: 'status', usage: '[--json]', description: 'show language server status for this folder' },
+      { name: 'restart', usage: '[server] [--json]', description: 'restart running language servers for this folder' },
+      { name: 'stop', usage: '[server] [--json]', description: 'stop running language servers for this folder' },
+    ],
+  },
+  {
     name: 'context',
     usage: 'improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
     description: 'improve how the context is compacted, and inspect, adopt and roll back the compaction guideline',

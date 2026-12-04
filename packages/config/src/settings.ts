@@ -546,6 +546,28 @@ export type WebSearchSettings = { provider?: WebSearchProvider; searxngUrl?: str
 
 export type ResolvedWebSearchSettings = { provider: WebSearchProvider; searxngUrl?: string };
 
+export type LspServerConfig = {
+  command?: string;
+  args?: string[];
+  extensions?: string[];
+  env?: Record<string, string>;
+  initializationOptions?: Record<string, unknown>;
+  rootMarkers?: string[];
+  disabled?: boolean;
+};
+
+export type LspSettings = {
+  enabled?: boolean;
+  diagnosticsOnEdit?: boolean;
+  servers?: Record<string, LspServerConfig>;
+};
+
+export type ResolvedLspSettings = {
+  enabled: boolean;
+  diagnosticsOnEdit: boolean;
+  servers: Record<string, LspServerConfig>;
+};
+
 export type Settings = {
   permissions?: PermissionsSettings;
   env?: Record<string, string>;
@@ -589,6 +611,7 @@ export type Settings = {
   tracePolicies?: VigilTraceCondition[];
   sessions?: SessionsSettings;
   webSearch?: WebSearchSettings;
+  lsp?: LspSettings;
 };
 
 export type TuiTheme = (typeof TUI_THEMES)[number];
@@ -779,6 +802,19 @@ export const assertSettings = (value: unknown, source: string): Settings => {
   }
   if (settings.webSearch?.searxngUrl !== undefined && !isAbsoluteHttpUrl(settings.webSearch.searxngUrl)) {
     throw new ConfigError(`${source}: invalid settings at /webSearch/searxngUrl: not an absolute http or https URL`);
+  }
+  for (const [id, server] of Object.entries(settings.lsp?.servers ?? {})) {
+    const pointer = `/lsp/servers/${escapePointerSegment(id)}`;
+    if (server.command !== undefined && server.command.trim() === '') {
+      throw new ConfigError(`${source}: invalid settings at ${pointer}/command: command cannot be blank`);
+    }
+    if (server.extensions !== undefined) {
+      server.extensions.forEach((ext, index) => {
+        if (!ext.startsWith('.') || ext.length < 2) {
+          throw new ConfigError(`${source}: invalid settings at ${pointer}/extensions/${index}: extension must start with "." (for example ".ts")`);
+        }
+      });
+    }
   }
   return settings;
 };

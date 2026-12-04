@@ -8,9 +8,9 @@ import type { BuiltinToolOffer } from '../../src/builtins/shell-command.ts';
 import type { AnyTool } from '../../src/types.ts';
 import { toolSetOf } from '../harness.ts';
 
-const TODAY_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch'];
-const TODAY_TEXTS_SHA256 = 'cbe21ea5cf224b528f555e0811cc5bb3b5e76c5e52b573deffedb0b31f490e36';
-const TODAY_DIGEST = 'f15d994df2906d444c07ec04f67e386b914e095e51efadc3fe944f3e1035cf99';
+const TODAY_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP'];
+const TODAY_TEXTS_SHA256 = '3156269fd2db6a6422e2e1afc3a5060beb8baa426e23da76d9159cbc033b1770';
+const TODAY_DIGEST = 'c3f7441b9019ad7727ed80e774c8981eb55bf1c5962b64b005770ddacd6c8e00';
 
 const textsHashOf = (tools: readonly AnyTool[]): string =>
   createHash('sha256').update(JSON.stringify(tools.map((tool) => [tool.name, tool.description, tool.conciseDescription ?? null, tool.inputSchema, tool.conciseParameterDescriptions ?? null]))).digest('hex');
@@ -34,7 +34,7 @@ describe('(⑧B ⑰A B6) an offer without the powershell slot builds the same to
 describe('(⑧B ⑰A B6) an offer with the powershell slot adds PowerShell right after Bash', () => {
   for (const sandbox of ['mxc', 'none'] as const) {
     it(`(⑧B ${sandbox === 'mxc' ? '⑯A ' : ''}⑰A) ${sandbox} slot: PowerShell follows Bash and nothing else changes`, () => {
-      expect(createBuiltinTools(withPowerShell(sandbox)).map((tool) => tool.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'PowerShell', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch']);
+      expect(createBuiltinTools(withPowerShell(sandbox)).map((tool) => tool.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'PowerShell', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP']);
     });
 
     it(`(⑧B) ${sandbox} slot: the other tools keep today's texts`, () => {
@@ -48,7 +48,7 @@ describe('(⑯A ㉕B ㉖B) on a host whose powershell slot is mxc, only PowerShe
     const tools = [...createBuiltinTools(withPowerShell('mxc')), ...createOperationTools({ runArgv: countingRunner().run, forge: NO_FORGE, settings: {}, platform: process.platform })];
     const slots = Object.fromEntries(tools.map((tool) => [tool.name, tool.sandboxSlot ?? null]));
     expect(Object.keys(slots).sort()).toEqual([
-      'AskUserQuestion', 'Bash', 'BashOutput', 'Edit', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush', 'GitStage', 'GitUpdate', 'Glob', 'Grep', 'IssueComment', 'IssueRead', 'KillBash', 'PowerShell',
+      'AskUserQuestion', 'Bash', 'BashOutput', 'Edit', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush', 'GitStage', 'GitUpdate', 'Glob', 'Grep', 'IssueComment', 'IssueRead', 'KillBash', 'LSP', 'PowerShell',
       'PullRequestComment', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestStatus', 'Read', 'ReadOutput', 'UpdatePlan', 'WebFetch', 'WebSearch', 'Write',
     ]);
     expect(slots['PowerShell']).toBe('powershell');

@@ -27,7 +27,7 @@ import type { SessionSlots } from './session-slots.ts';
 import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { ModelListing, RunAppDeps, RunLimitDefaults, SessionCreateSettings } from './app.ts';
 import type { DelegationPort } from './delegation.ts';
-import type { McpAdminPort } from './input-routes.ts';
+import type { LspAdminPort, McpAdminPort } from './input-routes.ts';
 import type { RunNotifier } from './notifier.ts';
 import { startDataVersionPoll } from './data-version-poll.ts';
 import { SEARCH_INDEX_BATCH_RUNS, startSearchSweeper } from './search-sweeper.ts';
@@ -100,6 +100,7 @@ export type RunServiceOptions = {
   runTraceContent: ReportRouteDeps['runTraceContent'];
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   mcp: McpAdminPort;
+  lsp?: LspAdminPort;
   fileFacts: RunAppDeps['fileFacts'];
   modelReasoningNotices: RunAppDeps['modelReasoningNotices'];
   role: RolePort;
@@ -244,6 +245,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     runTraceContent: options.runTraceContent,
     recomputeFacts: options.recomputeFacts,
     mcp: options.mcp,
+    ...(options.lsp === undefined ? {} : { lsp: options.lsp }),
     fileFacts: options.fileFacts,
     modelReasoningNotices: options.modelReasoningNotices,
     markerOwners: options.markerOwners ?? createMarkerOwners(),

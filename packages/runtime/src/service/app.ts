@@ -77,7 +77,7 @@ import type { MandateRunVerification, PolicyVerification } from '../process/fold
 import type { GatewayStanding } from '../process/supervised-gateway.ts';
 import { routeClientOf } from './route-client.ts';
 import { registerInputRoutes } from './input-routes.ts';
-import type { McpAdminPort } from './input-routes.ts';
+import type { LspAdminPort, McpAdminPort } from './input-routes.ts';
 import { canonicalProject } from './project-query.ts';
 import { registerReportRoutes } from './report-routes.ts';
 import type { ReportRouteDeps } from './report-routes.ts';
@@ -173,6 +173,7 @@ export type RunAppDeps = {
   runTraceContent: ReportRouteDeps['runTraceContent'];
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   mcp: McpAdminPort;
+  lsp?: LspAdminPort;
   fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
   modelReasoningNotices: ModelNotices;
   markerOwners: MarkerOwners;
@@ -1183,7 +1184,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     maxBodyBytes: deps.maxBodyBytes,
     closeSignal: deps.closeSignal,
   });
-  registerInputRoutes(route, { store, mcp: deps.mcp, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
+  registerInputRoutes(route, { store, mcp: deps.mcp, ...(deps.lsp === undefined ? {} : { lsp: deps.lsp }), maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
 
   app.notFound(() => errorResponse(notFound('no such route')));
   app.onError((error, context) => {

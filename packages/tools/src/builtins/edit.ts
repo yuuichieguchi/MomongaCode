@@ -10,6 +10,7 @@ import type { TextReplacement } from './applied-diff.ts';
 import { numberedLines, splitLines } from './format.ts';
 import { accessedPathOf, canonicalPathOf, resolvedPathOf, shownPath } from './paths.ts';
 import { approvalOfPreparedWrite, parsePreparedWrite, reconcileWrite } from './prepared.ts';
+import { postWriteDiagnosticsSuffix } from './lsp.ts';
 import type { PreparedWrite } from './prepared.ts';
 
 type EditInput = { file_path: string; old_string: string; new_string: string; replace_all?: boolean };
@@ -162,9 +163,10 @@ export const editTool = defineTool<EditInput>({
       lock: ctx.kernelLock,
       onRenamed: () => updateLedgerAfterWrite(ctx.files, ctx.session, plan.path, plan.postHash),
     });
+    const diagSuffix = await postWriteDiagnosticsSuffix(ctx.lsp, plan.path, replacement.updated, ctx.session.cwd, ctx.signal);
     return {
       status: 'completed',
-      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${warning === undefined ? '' : `\n${warning}`}`,
+      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
       files: [{ path: plan.path, sha256: plan.postHash, access: 'write' }],
       ...plan.diff,
     };

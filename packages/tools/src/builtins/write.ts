@@ -10,6 +10,7 @@ import { pluralize, splitLines } from './format.ts';
 import { accessedPathOf, canonicalPathOf, resolvedPathOf, shownPath } from './paths.ts';
 import { approvalOfPreparedWrite, parsePreparedWrite, reconcileWrite } from './prepared.ts';
 import type { PreparedWrite } from './prepared.ts';
+import { postWriteDiagnosticsSuffix } from './lsp.ts';
 
 type WriteInput = { file_path: string; content: string };
 
@@ -91,10 +92,11 @@ export const writeTool = defineTool<WriteInput>({
       lock: ctx.kernelLock,
       onRenamed: () => updateLedgerAfterWrite(ctx.files, ctx.session, plan.path, plan.postHash),
     });
+    const diagSuffix = await postWriteDiagnosticsSuffix(ctx.lsp, plan.path, input.content, ctx.session.cwd, ctx.signal);
     const lines = pluralize(splitLines(input.content).length, 'line', 'lines');
     return {
       status: 'completed',
-      output: `${stat === undefined ? 'Created' : 'Updated'} ${shown} (${lines})${warning === undefined ? '' : `\n${warning}`}`,
+      output: `${stat === undefined ? 'Created' : 'Updated'} ${shown} (${lines})${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
       files: [{ path: plan.path, sha256: plan.postHash, access: 'write' }],
       ...plan.diff,
     };

@@ -7,6 +7,7 @@ import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
 import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { LspHost } from './lsp/index.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
 
@@ -109,6 +110,7 @@ export type ToolContext = ReconcileContext & {
   checkpoint(state: Record<string, unknown> | undefined): void;
   reportProgress(): void;
   imageInput?: boolean;
+  lsp?: LspHost;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

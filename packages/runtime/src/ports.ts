@@ -27,7 +27,7 @@ import type { AgentSet, ChildRuns } from '@momonga/agents';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
-import type { AnyTool, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
+import type { AnyTool, LspHost, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
 import type { AttachedMentions } from '@momonga/context';
 
 export type { Clock };
@@ -221,6 +221,7 @@ export type ToolRuntimePort = {
   inspector: ProcessInspector;
   sessionState(session: Session): ToolSessionState;
   workTreeObserver(session: Session, trusted: boolean, manifests: readonly string[]): WorkTreeObserver;
+  lspHost?(session: Session, env: ToolEnv, trusted: boolean): LspHost;
 };
 
 export type TraceSpan = {

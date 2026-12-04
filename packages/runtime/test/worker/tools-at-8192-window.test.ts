@@ -32,9 +32,9 @@ describe('the tools a model declared with an 8192-token window is offered (tools
     await env.runOnce(env.worker('worker-1', { toolList: productTools }));
     const offered = namesOf(env.ofType(run.id, 'model.requested')[0]?.body);
     const notices = env.ofType(run.id, 'notice').filter((notice) => notice.code === 'tools_dropped').map((notice) => notice.message);
-    expect(offered).toEqual(['Glob', 'Grep', 'Read', 'Edit', 'Write', 'ReadOutput', 'AskUserQuestion', 'Bash', 'BashOutput', 'KillBash', 'UpdatePlan', 'WebFetch', 'WebSearch', 'GitBranch', 'GitCommit', 'GitFetch', 'GitPush']);
+    expect(offered).toEqual(['Glob', 'Grep', 'Read', 'Edit', 'Write', 'ReadOutput', 'AskUserQuestion', 'Bash', 'BashOutput', 'KillBash', 'LSP', 'UpdatePlan', 'WebFetch', 'WebSearch', 'GitBranch', 'GitCommit', 'GitFetch']);
     expect(notices).toEqual([
-      `The declared context window of fm (${DECLARED_WINDOW} tokens) leaves no room for these tools, so they were left out: GitStage, GitUpdate, IssueComment, IssueRead, PullRequestComment, PullRequestComments, PullRequestCreate, PullRequestMerge, PullRequestStatus (optional tools); raise the declared context window of that model, or shorten the instructions`,
+      `The declared context window of fm (${DECLARED_WINDOW} tokens) leaves no room for these tools, so they were left out: GitPush, GitStage, GitUpdate, IssueComment, IssueRead, PullRequestComment, PullRequestComments, PullRequestCreate, PullRequestMerge, PullRequestStatus (optional tools); raise the declared context window of that model, or shorten the instructions`,
     ]);
   });
 });

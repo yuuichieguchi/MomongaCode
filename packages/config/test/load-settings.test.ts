@@ -26,6 +26,7 @@ describe('SETTINGS_SCHEMA', () => {
         'hooks',
         'issues',
         'limits',
+        'lsp',
         'mandates',
         'mcp',
         'mcpServers',

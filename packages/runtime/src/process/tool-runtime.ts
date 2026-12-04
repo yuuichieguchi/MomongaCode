@@ -26,10 +26,11 @@ import type { McpAuthorizingPool, McpPool, McpPoolOptions, McpRemotePorts, Stdio
 import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
-import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
-import type { AnyTool, ChildLaunch, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
+import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createLspManager, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
+import type { AnyTool, ChildLaunch, LspManager, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
+import type { LspAdminPort } from '../service/input-routes.ts';
 import type { RunNotifier } from '../service/notifier.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { createBackgroundJobs } from './background-jobs.ts';
@@ -101,6 +102,8 @@ export type ToolRuntime = {
   userPolicy: UserPolicy;
   mcpPools: McpPoolCache;
   mcpAdmin: McpAdmin;
+  lspManager: LspManager;
+  lspAdmin: LspAdminPort;
   sessionStates: SessionStates;
   jobs: BackgroundJobRegistry;
   owners: MarkerOwners;
@@ -435,6 +438,23 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
 
   const observers = new Map<string, WorkTreeObserver>();
 
+  const lspManager = createLspManager({
+    readConfig: () => settings.takeUserSnapshot().settings.lsp,
+    files: nodeFileSystem,
+    launch: options.mcpLaunch,
+    clock,
+    logger,
+  });
+
+  const lspAdmin: LspAdminPort = {
+    status: async (folder, signal) => {
+      const trusted = (await store.trust.decisionAsked(folder.cwd, signal)).decision === 'trusted';
+      return lspManager.status(folder.cwd, folder.env, trusted);
+    },
+    restart: async (folder, server) => lspManager.restart(folder.cwd, server),
+    stop: async (folder, server) => lspManager.stop(folder.cwd, server),
+  };
+
   const port: ToolRuntimePort = {
     envFor: settings.envFor,
     toolSet,
@@ -463,7 +483,9 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       observers.set(key, created);
       return created;
     },
+    lspHost: (session, env, trusted) =>
+      lspManager.forWorkspace({ cwd: session.cwd, env, isTrusted: () => trusted }),
   };
 
-  return { port, userPolicy: executor, mcpPools, mcpAdmin, sessionStates, jobs, owners, inspector, forgeOf: operationTools.forge };
+  return { port, userPolicy: executor, mcpPools, mcpAdmin, lspManager, lspAdmin, sessionStates, jobs, owners, inspector, forgeOf: operationTools.forge };
 };

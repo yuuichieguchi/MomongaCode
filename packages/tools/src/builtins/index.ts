@@ -12,6 +12,7 @@ import { askUserQuestionTool } from './ask-user-question.ts';
 import { powerShellToolFor } from './powershell.ts';
 import { webFetchTool } from './web-fetch.ts';
 import { webSearchToolFor } from './web-search.ts';
+import { lspTool } from './lsp.ts';
 import { writeTool } from './write.ts';
 
 export { buildSandboxPolicy } from './sandbox-policy.ts';
@@ -20,6 +21,8 @@ export { createWebFetchTool, WEB_FETCH_MAX_OUTPUT_CHARS, WEB_FETCH_MAX_RESPONSE_
 export type { WebFetchFormat, WebFetchInput, WebFetchResolvedAddress, WebFetchResolver } from './web-fetch.ts';
 export { createWebSearchTool, parseDuckDuckGoHtml, parseWebSearchInput, resolveWebSearchProvider, WEB_SEARCH_MAX_OUTPUT_CHARS, WEB_SEARCH_MAX_RESPONSE_BYTES, WEB_SEARCH_TIMEOUT_MS } from './web-search.ts';
 export type { ConcreteWebSearchProvider, WebSearchCreateOptions, WebSearchEndpoints, WebSearchInput, WebSearchOfferConfig, WebSearchProviderName, WebSearchResultItem } from './web-search.ts';
+export { LSP_TOOL_TIMEOUT_MS, lspTool, postWriteDiagnosticsSuffix } from './lsp.ts';
+export type { LspToolInput } from './lsp.ts';
 
 export type { BuiltinToolOffer } from './bash.ts';
 
@@ -38,4 +41,5 @@ export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [
   askUserQuestionTool,
   webFetchTool,
   webSearchToolFor(offer),
+  lspTool,
 ];

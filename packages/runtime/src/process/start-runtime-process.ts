@@ -771,7 +771,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       name: 'mcp-pools',
       run: async () => {
         const graceMs = mcpCloseGraceOfStop();
-        await Promise.all([toolRuntime.mcpPools.closeAll(graceMs), toolRuntime.mcpAdmin.close(graceMs)]);
+        await Promise.all([toolRuntime.mcpPools.closeAll(graceMs), toolRuntime.mcpAdmin.close(graceMs), toolRuntime.lspManager.closeAll()]);
       },
     });
     cleanups.push({ name: 'cancel-upstream', run: () => tracker.settle(CANCEL_UPSTREAM_SETTLE_MS) });
@@ -942,6 +942,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           return pageRunBodies(traceStore, runId, after, limit);
         },
         mcp: toolRuntime.mcpAdmin,
+        lsp: toolRuntime.lspAdmin,
         modelReasoningNotices: (signal) => settingsComposition.settings.modelReasoningNotices(signal),
         fileFacts: createSessionFileFacts({ home: canonicalHome, settings: settingsComposition, skills: skillsPort, agents: agentsPort, valuesOf: clientValuesOf(store.clients) }),
         markerOwners: toolRuntime.owners,
@@ -1293,6 +1294,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         startPeriodic({ intervalMs: SWEEP_INTERVAL_MS, run: async () => applyRole(await rolePort.refresh()), timers, report: reportUnlessStopped }),
         startPeriodic({ intervalMs: SESSION_STATE_SWEEP_MS, run: () => {
             toolRuntime.sessionStates.evictIdle(clock.now());
+            void toolRuntime.lspManager.evictIdle(clock.now()).catch(reportUnlessStopped);
           }, timers, report: reportUnlessStopped }),
         startPeriodic({ intervalMs: STORE_IDENTITY_CHECK_MS, run: () => store.checkIdentity(), timers, report: reportUnlessStopped }),
         startPeriodic({
