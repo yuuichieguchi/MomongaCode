@@ -809,12 +809,13 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       {
         models: ['chatgpt/gpt-6-luna'],
         planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'work' } },
-        profiles: [CHATGPT, CLAUDE_PROFILE],
+        profiles: [CHATGPT, CLAUDE_PROFILE, GROK_PROFILE],
         agentProfiles: [ANTIGRAVITY_PROFILE],
         accounts: [
           account({ profile: 'chatgpt', label: 'work', active: true, state: 'active' }),
           account({ profile: 'chatgpt', label: 'personal', active: false, state: 'active', paused: {} }),
           account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'needs_sign_in' }),
+          account({ profile: 'grok', label: 'grok', active: true, state: 'needs_sign_in' }),
         ],
         agentAccounts: {
           profiles: [ANTIGRAVITY_PROFILE],
@@ -833,7 +834,7 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
         catalogFailures: { work: new Error('catalog unavailable') },
         settingsPlace: { home: place.home, projectDir: place.project },
         session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
-        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:antigravity': 'x' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x', 'invite:grok': 'x', 'invite:antigravity': 'x' },
       },
       {},
       { columns: 130, rows: 35 },
@@ -845,13 +846,14 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
 
-      // Catalog failed -> shows error AND still keeps configured gpt-6-luna; paused/needs_sign_in accounts are shown disabled; ACP not yet called
+      // Catalog failed -> shows error AND still keeps configured gpt-6-luna; paused/expired oauth accounts are shown disabled, unconfigured needs_sign_in externalCli is hidden; ACP not yet called
       await untilFrame(app, (shown) => {
         const plain = stripVTControlCharacters(shown);
         return (
           plain.includes('OpenAI (work)') &&
           plain.includes('OpenAI (personal) (paused by limit)') &&
-          plain.includes('Anthropic (sign-in required)') &&
+          plain.includes('xAI (sign-in required)') &&
+          !plain.includes('Anthropic (sign-in required)') &&
           plain.includes('Google') &&
           plain.includes('catalog unavailable') &&
           plain.includes('gpt-6-luna')

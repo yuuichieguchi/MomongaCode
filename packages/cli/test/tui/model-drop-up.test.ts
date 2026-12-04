@@ -83,8 +83,8 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       accounts: [
         account({ profile: 'chatgpt', label: 'work', active: true, state: 'active' }),
         account({ profile: 'chatgpt', label: 'personal', active: false, state: 'active', paused: {} }),
-        account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'needs_sign_in' }),
-        account({ profile: 'grok', label: 'grok', active: true, state: 'active' }),
+        account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'active' }),
+        account({ profile: 'grok', label: 'grok', active: true, state: 'needs_sign_in' }),
       ],
     };
 
@@ -137,8 +137,8 @@ describe('model-drop-up provider discovery and catalog merging', () => {
     expect(providers.map((provider) => ({ id: provider.id, label: provider.label, active: provider.active, disabled: provider.disabled, status: provider.status }))).toEqual([
       { id: 'plan:chatgpt:work', label: 'OpenAI (work)', active: false, disabled: undefined, status: 'loading' },
       { id: 'plan:chatgpt:personal', label: 'OpenAI (personal) (paused by limit)', active: false, disabled: true, status: 'ready' },
-      { id: 'plan:claude-code:claude-code', label: 'Anthropic (sign-in required)', active: false, disabled: true, status: 'ready' },
-      { id: 'plan:grok:grok', label: 'xAI', active: false, disabled: undefined, status: 'loading' },
+      { id: 'plan:claude-code:claude-code', label: 'Anthropic', active: false, disabled: undefined, status: 'loading' },
+      { id: 'plan:grok:grok', label: 'xAI (sign-in required)', active: false, disabled: true, status: 'ready' },
       { id: 'acp:antigravity', label: 'Google', active: false, disabled: undefined, status: 'loading' },
       { id: 'api:gemini', label: 'Gemini (API)', active: false, disabled: undefined, status: 'loading' },
       { id: 'api:openai-api', label: 'openai-api (API)', active: false, disabled: undefined, status: 'ready' },
@@ -237,6 +237,46 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       (id) => id.replace(/^[^/]+\//, ''),
     );
     expect(mergedApi.models.map((item) => item.label)).toEqual(['gemini-2.5-pro', 'gemini-2.5-flash']);
+  });
+
+  it('reuses the configured provider name when a local server runs on a non-default port and hides unconfigured externalCli accounts that are not signed in', () => {
+    const listed: PlanAccountsResponse = {
+      profiles: [CHATGPT, CLAUDE_PROFILE],
+      accounts: [
+        account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' }),
+        account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'needs_sign_in' }),
+      ],
+    };
+    const edit = makeEdit([{ provider: 'ollama', adapter: 'ollama', baseUrl: 'http://127.0.0.1:62579' }]);
+    const nonDefaultPortServer: DetectedLocalServer = {
+      kind: 'ollama',
+      provider: 'ollama-127.0.0.1-62579',
+      address: 'http://127.0.0.1:62579',
+      models: [
+        { id: 'qwen3.5:4b', tools: 'yes', contextWindow: 32768 },
+        { id: 'llama3.2:latest', tools: 'yes', contextWindow: 131072 },
+      ],
+    };
+    const entries = [{ ...listedEntryOf('ollama/qwen3.5:4b', capabilitiesOf()), provider: 'ollama', ownName: 'qwen3.5:4b' }];
+
+    const providers = buildModelDropUpProviders({
+      entries,
+      current: 'ollama/qwen3.5:4b',
+      shownModel: (id) => id,
+      listed,
+      edit,
+      detectedServers: [nonDefaultPortServer],
+    });
+
+    expect(providers.map((p) => p.label)).toEqual(['OpenAI', 'Ollama']);
+    const ollama = providers.find((p) => p.label === 'Ollama')!;
+    expect(ollama.models.map((m) => m.label)).toEqual(['ollama/qwen3.5:4b', 'ollama/llama3.2']);
+    const unconfigured = ollama.models[1]!;
+    expect(unconfigured.action).toMatchObject({
+      kind: 'detected-local',
+      server: { provider: 'ollama' },
+      display: 'ollama/llama3.2',
+    });
   });
 
   it('detects when all configured models are missing from responding servers', () => {

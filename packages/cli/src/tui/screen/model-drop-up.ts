@@ -194,6 +194,7 @@ export const buildModelDropUpProviders = ({ entries, current, shownModel, listed
         const plan = entry.chain[0]?.plan;
         return plan !== undefined && planServesAccount(plan, account);
       });
+      if (profile.kind === 'externalCli' && account.state === 'needs_sign_in' && owned.length === 0) continue;
       for (const entry of owned) claimedEntries.add(entry.id);
 
       const disabled = account.state !== 'active' || account.paused !== undefined;
@@ -251,15 +252,21 @@ export const buildModelDropUpProviders = ({ entries, current, shownModel, listed
   }
 
   // 4. Responding local servers (disambiguating duplicate base labels by address)
+  const addressToProvider = new Map<string, string>();
+  for (const [provider, addr] of configuredAddresses.entries()) {
+    addressToProvider.set(normalizeAddress(addr), provider);
+  }
   const localClaimCandidates = detectedServers.map((server) => {
     const serverNorm = normalizeAddress(server.address);
+    const configuredProvider = addressToProvider.get(serverNorm);
+    const effectiveServer = configuredProvider === undefined ? server : { ...server, provider: configuredProvider };
     const owned = entries.filter((entry) => {
       if (claimedEntries.has(entry.id)) return false;
       const configuredAddress = configuredAddresses.get(entry.provider);
       if (configuredAddress !== undefined) return normalizeAddress(configuredAddress) === serverNorm;
-      return !connections.has(entry.provider) && entry.provider === server.provider;
+      return !connections.has(entry.provider) && entry.provider === effectiveServer.provider;
     });
-    return { server, owned };
+    return { server: effectiveServer, owned };
   });
 
   const visibleLocalServers = localClaimCandidates.filter(({ server, owned }) => server.models.length > 0 || owned.length > 0);
