@@ -148,7 +148,41 @@ const filteredToolCalls = (snapshot: InspectorSnapshot, ui: Pick<InspectorUiStat
 
 const safe = (text: string, width: number): string => truncateText(escapeTerminalLine(text), width);
 
-const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, innerWidth: number, listRows: number) => {
+const visibleHeaderSlice = (
+  labels: readonly string[],
+  activeIndex: number,
+  maxWidth: number,
+  gap: number,
+): { start: number; end: number } => {
+  if (labels.length === 0) return { start: 0, end: 0 };
+  const clamped = Math.max(0, Math.min(activeIndex, labels.length - 1));
+  let start = clamped;
+  let end = clamped + 1;
+  let used = labels[clamped]!.length;
+  while (start > 0 || end < labels.length) {
+    let grew = false;
+    if (start > 0) {
+      const add = labels[start - 1]!.length + gap;
+      if (used + add <= maxWidth) {
+        start -= 1;
+        used += add;
+        grew = true;
+      }
+    }
+    if (end < labels.length) {
+      const add = labels[end]!.length + gap;
+      if (used + add <= maxWidth) {
+        end += 1;
+        used += add;
+        grew = true;
+      }
+    }
+    if (!grew) break;
+  }
+  return { start, end };
+};
+
+const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, innerWidth: number, bodyBudget: number) => {
   const detail = ui.detail;
   if (detail === null) return null;
   const lines: string[] = [];
@@ -265,9 +299,9 @@ const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, in
   }
 
   return (
-    <Box flexDirection="column">
-      <Text {...styleOf(['accent', 'bold'])}>DETAIL VIEW</Text>
-      {lines.slice(0, Math.max(4, listRows + 4)).map((line, idx) => (
+    <Box flexDirection="column" flexShrink={0}>
+      <Text {...styleOf(['accent', 'bold'])} wrap="truncate">DETAIL VIEW</Text>
+      {lines.slice(0, Math.max(0, bodyBudget - 1)).map((line, idx) => (
         <Text key={idx} wrap="truncate">
           {safe(line, innerWidth)}
         </Text>
@@ -277,10 +311,12 @@ const renderDetailPanel = (snapshot: InspectorSnapshot, ui: InspectorUiState, in
 };
 
 export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }: InspectorViewProps) {
-  const innerWidth = Math.max(24, columns - 4);
+  const innerWidth = Math.max(1, columns - 4);
   const wide = columns >= 96;
   const compact = columns < 60;
-  const listRows = Math.max(4, rows - (fullscreen ? 13 : 15));
+  const chromeRows = 6 + (ui.error !== null ? 1 : 0) + (ui.statusMessage !== null ? 1 : 0);
+  const bodyBudget = Math.max(0, rows - chromeRows);
+  const listBudgetFor = (fixedBodyRows: number): number => Math.max(0, bodyBudget - fixedBodyRows);
   const rowIds = inspectorRowIdsFor(snapshot, ui);
   const selected = resolveSelectedIndex(ui, rowIds);
 
@@ -305,20 +341,20 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
     const warnings = snapshot.diagnostics;
 
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {wide ? (
-          <Box flexDirection="row">
-            <Box flexDirection="column" width={Math.floor(innerWidth / 2)}>
+          <Box flexDirection="row" flexShrink={0}>
+            <Box flexDirection="column" width={Math.floor(innerWidth / 2)} flexShrink={0}>
               {leftLines.map((line, i) => (
                 <Text key={i} wrap="truncate">
                   {safe(line, Math.floor(innerWidth / 2) - 1)}
                 </Text>
               ))}
             </Box>
-            <Box flexDirection="column" width={innerWidth - Math.floor(innerWidth / 2)}>
-              <Text {...styleOf(['bold'])}>Completion conditions</Text>
+            <Box flexDirection="column" width={innerWidth - Math.floor(innerWidth / 2)} flexShrink={0}>
+              <Text {...styleOf(['bold'])} wrap="truncate">Completion conditions</Text>
               {conditions.length === 0 ? (
-                <Text {...styleOf(['dim'])}>  None declared</Text>
+                <Text {...styleOf(['dim'])} wrap="truncate">  None declared</Text>
               ) : (
                 conditions.slice(0, 4).map((c) => (
                   <Text key={c.id} wrap="truncate">
@@ -326,10 +362,10 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
                   </Text>
                 ))
               )}
-              <Text> </Text>
-              <Text {...styleOf(['bold'])}>Warnings ({warnings.length})</Text>
+              <Text wrap="truncate"> </Text>
+              <Text {...styleOf(['bold'])} wrap="truncate">Warnings ({warnings.length})</Text>
               {warnings.length === 0 ? (
-                <Text {...styleOf(['dim'])}>  No inefficiencies detected</Text>
+                <Text {...styleOf(['dim'])} wrap="truncate">  No inefficiencies detected</Text>
               ) : (
                 warnings.slice(0, 4).map((w) => (
                   <Text key={w.id} {...diagnosticStyle(w.severity)} wrap="truncate">
@@ -340,15 +376,15 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
             </Box>
           </Box>
         ) : (
-          <Box flexDirection="column">
+          <Box flexDirection="column" flexShrink={0}>
             {leftLines.map((line, i) => (
               <Text key={i} wrap="truncate">
                 {safe(line, innerWidth)}
               </Text>
             ))}
-            <Text {...styleOf(['bold'])}>Completion conditions ({conditions.length})</Text>
+            <Text {...styleOf(['bold'])} wrap="truncate">Completion conditions ({conditions.length})</Text>
             {conditions.length === 0 ? (
-              <Text {...styleOf(['dim'])}>  None declared</Text>
+              <Text {...styleOf(['dim'])} wrap="truncate">  None declared</Text>
             ) : (
               conditions.slice(0, 3).map((c) => (
                 <Text key={c.id} wrap="truncate">
@@ -356,7 +392,7 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
                 </Text>
               ))
             )}
-            <Text {...styleOf(['bold'])}>Warnings ({warnings.length})</Text>
+            <Text {...styleOf(['bold'])} wrap="truncate">Warnings ({warnings.length})</Text>
             {warnings.slice(0, 3).map((w) => (
               <Text key={w.id} {...diagnosticStyle(w.severity)} wrap="truncate">
                 {safe(`  ${badgeForSeverity(w.severity)} ${w.message}`, innerWidth)}
@@ -370,29 +406,56 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
   const renderSectionHeader = <T extends string>(subs: readonly T[], active: T, extra = '') => {
     const sectionFocused = ui.focus === 'section' && ui.detail === null;
-    return (
-      <Box flexDirection="row">
-        <Text {...(sectionFocused ? styleOf(['accent', 'bold']) : styleOf(['bold']))}>
-          {sectionFocused ? '> Section: ' : '  Section: '}
+    const prefix = sectionFocused ? '> Section: ' : '  Section: ';
+    const labels = subs.map((sub) => (sub === active ? `[${sub}]` : sub));
+    const wideSubsWidth = labels.reduce((sum, label) => sum + label.length + 2, 0);
+    const fitsWide = prefix.length + wideSubsWidth <= innerWidth;
+    if (fitsWide) {
+      const extraBudget = innerWidth - prefix.length - wideSubsWidth;
+      return (
+        <Text wrap="truncate">
+          <Text {...(sectionFocused ? styleOf(['accent', 'bold']) : styleOf(['bold']))}>
+            {prefix}
+          </Text>
+          {subs.map((sub, index) => {
+            const isCurrent = sub === active;
+            const style = isCurrent
+              ? styleOf([sectionFocused ? 'choice.selected' : 'bold'])
+              : styleOf(['dim']);
+            return (
+              <Text key={sub} {...style}>
+                {labels[index]}{'  '}
+              </Text>
+            );
+          })}
+          {extra === '' || extraBudget < 4 ? null : (
+            <Text {...styleOf(['dim'])}>
+              {safe(extra, extraBudget)}
+            </Text>
+          )}
         </Text>
-        {subs.map((sub) => {
+      );
+    }
+    const activeIdx = Math.max(0, subs.indexOf(active));
+    const slice = visibleHeaderSlice(labels, activeIdx, Math.max(1, innerWidth - prefix.length), 1);
+    return (
+      <Text wrap="truncate">
+        <Text {...(sectionFocused ? styleOf(['accent', 'bold']) : styleOf(['bold']))}>
+          {prefix}
+        </Text>
+        {subs.slice(slice.start, slice.end).map((sub, offset) => {
+          const index = slice.start + offset;
           const isCurrent = sub === active;
-          const label = isCurrent ? `[${sub}]` : sub;
           const style = isCurrent
             ? styleOf([sectionFocused ? 'choice.selected' : 'bold'])
             : styleOf(['dim']);
           return (
             <Text key={sub} {...style}>
-              {label}{'  '}
+              {offset > 0 ? ' ' : ''}{labels[index]}
             </Text>
           );
         })}
-        {extra === '' ? null : (
-          <Text {...styleOf(['dim'])} wrap="truncate">
-            {safe(extra, Math.max(8, innerWidth - 42))}
-          </Text>
-        )}
-      </Box>
+      </Text>
     );
   };
 
@@ -406,13 +469,14 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
         snapshot.context.contextWindow !== null && snapshot.context.currentTokens !== null
           ? Math.max(0, snapshot.context.contextWindow - snapshot.context.currentTokens)
           : null;
-      const win = visibleWindow(cats, selected, Math.max(3, listRows - 4));
+      const fixedRows = 2 + (freeTokens !== null ? 1 : 0) + (snapshot.context.suggestions.length > 0 ? 1 : 0);
+      const win = visibleWindow(cats, selected, listBudgetFor(fixedRows));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['breakdown', 'explorer', 'compactions'] as const, ui.contextSubView, currentExtra)}
           <Text wrap="truncate">{safe(`  Composition: ${bar}`, innerWidth)}</Text>
           {cats.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No context token breakdown recorded yet.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No context token breakdown recorded yet.</Text>
           ) : (
             win.rows.map((cat, idx) => {
               const absIdx = win.start + idx;
@@ -446,15 +510,15 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.contextSubView === 'explorer') {
       const items = filteredSortedContextItems(snapshot, ui);
-      const win = visibleWindow(items, selected, listRows);
+      const win = visibleWindow(items, selected, listBudgetFor(2));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['breakdown', 'explorer', 'compactions'] as const, ui.contextSubView, currentExtra)}
           <Text {...styleOf(['dim'])} wrap="truncate">
             {safe(`  Explorer (${items.length} items, sort=${ui.contextSort}, filter=${ui.contextCategoryFilter})`, innerWidth)}
           </Text>
           {items.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No context items match the current filter.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No context items match the current filter.</Text>
           ) : (
             win.rows.map((item, idx) => {
               const absIdx = win.start + idx;
@@ -475,12 +539,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
     }
 
     const compactions = snapshot.context.compactions;
-    const win = visibleWindow(compactions, selected, listRows);
+    const win = visibleWindow(compactions, selected, listBudgetFor(1));
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {renderSectionHeader(['breakdown', 'explorer', 'compactions'] as const, ui.contextSubView, currentExtra)}
         {compactions.length === 0 ? (
-          <Text {...styleOf(['dim'])}>  No compaction events recorded in this session.</Text>
+          <Text {...styleOf(['dim'])} wrap="truncate">  No compaction events recorded in this session.</Text>
         ) : (
           win.rows.map((comp, idx) => {
             const absIdx = win.start + idx;
@@ -504,12 +568,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.memorySubView === 'active') {
       const items = snapshot.memory.active;
-      const win = visibleWindow(items, selected, listRows);
+      const win = visibleWindow(items, selected, listBudgetFor(1));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['active', 'trace', 'lifecycle', 'all'] as const, ui.memorySubView, memoryExtra)}
           {items.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No memories loaded into active context.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No memories loaded into active context.</Text>
           ) : (
             win.rows.map((mem, idx) => {
               const absIdx = win.start + idx;
@@ -532,15 +596,15 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
       const trace = snapshot.memory.retrievalTrace;
       if (trace === null) {
         return (
-          <Box flexDirection="column">
+          <Box flexDirection="column" flexShrink={0}>
             {renderSectionHeader(['active', 'trace', 'lifecycle', 'all'] as const, ui.memorySubView, memoryExtra)}
-            <Text {...styleOf(['dim'])}>  No memory retrieval trace recorded yet. Use search to query memories.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No memory retrieval trace recorded yet. Use search to query memories.</Text>
           </Box>
         );
       }
-      const win = visibleWindow(trace.candidates, selected, Math.max(3, listRows - 2));
+      const win = visibleWindow(trace.candidates, selected, listBudgetFor(2));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['active', 'trace', 'lifecycle', 'all'] as const, ui.memorySubView, memoryExtra)}
           <Text wrap="truncate">
             {safe(`  Query: "${trace.query}" | Candidates: ${trace.candidateCount} | Selected: ${trace.selectedCount} | Latency: ${formatDuration(trace.latencyMs)}`, innerWidth)}
@@ -562,12 +626,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.memorySubView === 'lifecycle') {
       const items = [...snapshot.memory.lifecycle].reverse();
-      const win = visibleWindow(items, selected, listRows);
+      const win = visibleWindow(items, selected, listBudgetFor(1));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['active', 'trace', 'lifecycle', 'all'] as const, ui.memorySubView, memoryExtra)}
           {items.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No memory lifecycle events in this session.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No memory lifecycle events in this session.</Text>
           ) : (
             win.rows.map((ev, idx) => {
               const absIdx = win.start + idx;
@@ -586,14 +650,14 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
     }
 
     const all = filteredMemories(snapshot, ui);
-    const win = visibleWindow(all, selected, listRows);
+    const win = visibleWindow(all, selected, listBudgetFor(1));
     const excludedSet = new Set(snapshot.memory.sessionControls.excludedIds);
     const pinnedSet = new Set(snapshot.memory.sessionControls.pinnedIds);
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {renderSectionHeader(['active', 'trace', 'lifecycle', 'all'] as const, ui.memorySubView, `${memoryExtra}  filter=${ui.memoryFilter}`)}
         {all.length === 0 ? (
-          <Text {...styleOf(['dim'])}>  No stored memories match the filter.</Text>
+          <Text {...styleOf(['dim'])} wrap="truncate">  No stored memories match the filter.</Text>
         ) : (
           win.rows.map((mem, idx) => {
             const absIdx = win.start + idx;
@@ -630,7 +694,7 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
         `Input trend       : ${spark} (${requests.length} requests)`,
       ];
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['tokens', 'cache', 'cost', 'requests'] as const, ui.usageSubView, usageExtra)}
           {lines.map((line, i) => (
             <Text key={i} wrap="truncate">
@@ -655,18 +719,18 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
         `Miss causes       : ${misses}`,
       ];
       const diffsReversed = [...(cache.diffs ?? [])].reverse();
-      const win = visibleWindow(diffsReversed, selected, Math.max(3, listRows - lines.length - 1));
+      const win = visibleWindow(diffsReversed, selected, listBudgetFor(lines.length + 2));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['tokens', 'cache', 'cost', 'requests'] as const, ui.usageSubView, usageExtra)}
           {lines.map((line, i) => (
             <Text key={i} wrap="truncate">
               {safe(line, innerWidth)}
             </Text>
           ))}
-          <Text {...styleOf(['bold'])}>Prompt-cache prefix diffs</Text>
+          <Text {...styleOf(['bold'])} wrap="truncate">Prompt-cache prefix diffs</Text>
           {diffsReversed.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  {requests.length === 0 ? 'No cache breaks recorded (0 requests)' : 'No cache diffs recorded yet.'}</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  {requests.length === 0 ? 'No cache breaks recorded (0 requests)' : 'No cache diffs recorded yet.'}</Text>
           ) : (
             win.rows.map((diff, idx) => {
               const absIdx = win.start + idx;
@@ -686,9 +750,10 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.usageSubView === 'cost') {
       const rowsList = cost.byModel;
-      const win = visibleWindow(rowsList, selected, Math.max(3, listRows - 4));
+      const fixedRows = 3 + (cost.unpricedReasons.length > 0 ? 1 : 0);
+      const win = visibleWindow(rowsList, selected, listBudgetFor(fixedRows));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['tokens', 'cache', 'cost', 'requests'] as const, ui.usageSubView, usageExtra)}
           <Text wrap="truncate">
             {safe(`  Session: ${formatUsd(cost.totalUsd, cost.isEstimated)}  Compaction: ${formatUsd(cost.compactionCostUsd)}  Unpriced: ${cost.unpricedCalls}`, innerWidth)}
@@ -698,9 +763,9 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
               {safe(`  Unpriced reasons: ${cost.unpricedReasons.join('; ')}`, innerWidth)}
             </Text>
           )}
-          <Text {...styleOf(['bold'])}>  By model</Text>
+          <Text {...styleOf(['bold'])} wrap="truncate">  By model</Text>
           {rowsList.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No billed calls recorded yet.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No billed calls recorded yet.</Text>
           ) : (
             win.rows.map((m, idx) => {
               const absIdx = win.start + idx;
@@ -719,12 +784,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
     }
 
     const reversed = [...requests].reverse();
-    const win = visibleWindow(reversed, selected, listRows);
+    const win = visibleWindow(reversed, selected, listBudgetFor(1));
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {renderSectionHeader(['tokens', 'cache', 'cost', 'requests'] as const, ui.usageSubView, usageExtra)}
         {reversed.length === 0 ? (
-          <Text {...styleOf(['dim'])}>  No model requests recorded yet.</Text>
+          <Text {...styleOf(['dim'])} wrap="truncate">  No model requests recorded yet.</Text>
         ) : (
           win.rows.map((req, idx) => {
             const absIdx = win.start + idx;
@@ -749,12 +814,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.executionSubView === 'tools') {
       const calls = filteredToolCalls(snapshot, ui);
-      const win = visibleWindow(calls, selected, listRows);
+      const win = visibleWindow(calls, selected, listBudgetFor(1));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['tools', 'verification', 'plan'] as const, ui.executionSubView, `${execExtra}  filter=${ui.executionFilter}`)}
           {calls.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No tool executions match the filter.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No tool executions match the filter.</Text>
           ) : (
             win.rows.map((call, idx) => {
               const absIdx = win.start + idx;
@@ -774,15 +839,15 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
 
     if (ui.executionSubView === 'verification') {
       const conds = snapshot.execution.completionConditions;
-      const win = visibleWindow(conds, selected, Math.max(3, listRows - 2));
+      const win = visibleWindow(conds, selected, listBudgetFor(2));
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
           {renderSectionHeader(['tools', 'verification', 'plan'] as const, ui.executionSubView, execExtra)}
           <Text {...styleOf(['dim'])} wrap="truncate">
             {safe(`  Requirements: ${snapshot.execution.requirements.length === 0 ? 'none' : snapshot.execution.requirements.join('; ')}`, innerWidth)}
           </Text>
           {conds.length === 0 ? (
-            <Text {...styleOf(['dim'])}>  No completion conditions declared.</Text>
+            <Text {...styleOf(['dim'])} wrap="truncate">  No completion conditions declared.</Text>
           ) : (
             win.rows.map((cond, idx) => {
               const absIdx = win.start + idx;
@@ -801,12 +866,12 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
     }
 
     const plan = snapshot.execution.plan;
-    const win = visibleWindow(plan, selected, listRows);
+    const win = visibleWindow(plan, selected, listBudgetFor(1));
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {renderSectionHeader(['tools', 'verification', 'plan'] as const, ui.executionSubView, execExtra)}
         {plan.length === 0 ? (
-          <Text {...styleOf(['dim'])}>  No active plan recorded.</Text>
+          <Text {...styleOf(['dim'])} wrap="truncate">  No active plan recorded.</Text>
         ) : (
           win.rows.map((entry, idx) => {
             const absIdx = win.start + idx;
@@ -826,36 +891,81 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
   };
 
   const tabsFocused = ui.focus === 'tabs' && ui.detail === null;
-  const tabBar = (
-    <Box flexDirection="row">
-      <Text {...(tabsFocused ? styleOf(['accent', 'bold']) : styleOf(['dim']))}>
-        {tabsFocused ? '> ' : '  '}
-      </Text>
-      {INSPECTOR_TABS.map((tab: InspectorTab, index: number) => {
-        const active = tab === ui.tab;
-        const label = active ? `[${index + 1}:${INSPECTOR_TAB_TITLES[tab]}]` : ` ${index + 1}:${INSPECTOR_TAB_TITLES[tab]} `;
-        const style = active
-          ? styleOf([tabsFocused ? 'choice.selected' : 'bold'])
-          : styleOf(['dim']);
-        return (
-          <Text key={tab} {...style}>
-            {label}{' '}
-          </Text>
-        );
-      })}
-    </Box>
+  const tabsPrefix = tabsFocused ? '> ' : '  ';
+  const wideTabLabels = INSPECTOR_TABS.map((tab: InspectorTab, index: number) =>
+    tab === ui.tab ? `[${index + 1}:${INSPECTOR_TAB_TITLES[tab]}]` : ` ${index + 1}:${INSPECTOR_TAB_TITLES[tab]} `,
   );
+  const wideTabsWidth = tabsPrefix.length + wideTabLabels.reduce((sum, label) => sum + label.length + 1, 0);
+  const tabBar = (() => {
+    if (wideTabsWidth <= innerWidth) {
+      return (
+        <Text wrap="truncate">
+          <Text {...(tabsFocused ? styleOf(['accent', 'bold']) : styleOf(['dim']))}>
+            {tabsPrefix}
+          </Text>
+          {INSPECTOR_TABS.map((tab: InspectorTab, index: number) => {
+            const active = tab === ui.tab;
+            const style = active
+              ? styleOf([tabsFocused ? 'choice.selected' : 'bold'])
+              : styleOf(['dim']);
+            return (
+              <Text key={tab} {...style}>
+                {wideTabLabels[index]}{' '}
+              </Text>
+            );
+          })}
+        </Text>
+      );
+    }
+    const compactTabLabels = INSPECTOR_TABS.map((tab: InspectorTab, index: number) =>
+      tab === ui.tab ? `[${index + 1}:${INSPECTOR_TAB_TITLES[tab]}]` : `${index + 1}:${INSPECTOR_TAB_TITLES[tab]}`,
+    );
+    const activeTabIdx = Math.max(0, INSPECTOR_TABS.indexOf(ui.tab));
+    const slice = visibleHeaderSlice(compactTabLabels, activeTabIdx, Math.max(1, innerWidth - tabsPrefix.length), 1);
+    return (
+      <Text wrap="truncate">
+        <Text {...(tabsFocused ? styleOf(['accent', 'bold']) : styleOf(['dim']))}>
+          {tabsPrefix}
+        </Text>
+        {INSPECTOR_TABS.slice(slice.start, slice.end).map((tab: InspectorTab, offset: number) => {
+          const index = slice.start + offset;
+          const active = tab === ui.tab;
+          const style = active
+            ? styleOf([tabsFocused ? 'choice.selected' : 'bold'])
+            : styleOf(['dim']);
+          return (
+            <Text key={tab} {...style}>
+              {offset > 0 ? ' ' : ''}{compactTabLabels[index]}
+            </Text>
+          );
+        })}
+      </Text>
+    );
+  })();
 
   const liveBadge = ui.loading ? 'REFRESHING' : snapshot.meta.liveConnected ? 'LIVE' : 'OFFLINE';
+  const body = ui.detail !== null ? (
+    renderDetailPanel(snapshot, ui, innerWidth, bodyBudget)
+  ) : ui.tab === 'overview' ? (
+    renderOverview()
+  ) : ui.tab === 'context' ? (
+    renderContext()
+  ) : ui.tab === 'memory' ? (
+    renderMemory()
+  ) : ui.tab === 'usage' ? (
+    renderUsage()
+  ) : (
+    renderExecution()
+  );
 
   return (
-    <Box flexDirection="column" borderStyle="round" {...borderOf('border')} paddingX={1} width={columns}>
+    <Box flexDirection="column" borderStyle="round" {...borderOf('border')} paddingX={1} width={columns} flexShrink={0}>
       <Text {...styleOf(['accent', 'bold'])} wrap="truncate">
         {safe(`MOMONGACODE / AGENT INSPECTOR   [${liveBadge}]${snapshot.meta.droppedEvents > 0 ? `   dropped=${snapshot.meta.droppedEvents}` : ''}`, innerWidth)}
       </Text>
       {tabBar}
       <Text {...styleOf(['dim'])} wrap="truncate">
-        {'─'.repeat(Math.max(10, innerWidth))}
+        {'─'.repeat(Math.max(1, innerWidth))}
       </Text>
 
       {ui.error !== null && (
@@ -864,18 +974,16 @@ export function InspectorView({ snapshot, ui, keys, columns, rows, fullscreen }:
         </Text>
       )}
 
-      {ui.detail !== null ? (
-        renderDetailPanel(snapshot, ui, innerWidth, listRows)
-      ) : ui.tab === 'overview' ? (
-        renderOverview()
-      ) : ui.tab === 'context' ? (
-        renderContext()
-      ) : ui.tab === 'memory' ? (
-        renderMemory()
-      ) : ui.tab === 'usage' ? (
-        renderUsage()
+      {fullscreen ? (
+        bodyBudget > 0 ? (
+          <Box maxHeight={bodyBudget} flexShrink={0} flexDirection="column" overflow="hidden">
+            <Box flexDirection="column" flexShrink={0}>
+              {body}
+            </Box>
+          </Box>
+        ) : null
       ) : (
-        renderExecution()
+        body
       )}
 
       {ui.statusMessage !== null && (

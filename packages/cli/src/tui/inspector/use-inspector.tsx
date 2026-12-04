@@ -24,8 +24,6 @@ export type UseInspectorOptions = {
   readonly keys: KeyTable;
   readonly timers: Pick<ScreenTimers, 'setTimeout' | 'clearTimeout'>;
   readonly now: () => number;
-  readonly columns: number;
-  readonly rows: number;
   readonly fullscreen: boolean;
   readonly overlays: Pick<OverlayPorts, 'choose' | 'promptText'>;
   readonly compact: (instructions: string | undefined) => Promise<void>;
@@ -35,7 +33,7 @@ export type UseInspectorOptions = {
 
 export type InspectorController = {
   readonly shown: boolean;
-  readonly view: ReturnType<typeof InspectorView>;
+  view(rows: number, columns: number): ReturnType<typeof InspectorView>;
   open(tabArg?: string): void;
   close(): void;
   refresh(): void;
@@ -48,7 +46,7 @@ export type InspectorController = {
 const errorTextOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export const useInspector = (options: UseInspectorOptions): InspectorController => {
-  const { backend, keys, timers, now, columns, rows, fullscreen, overlays, compact, isRunning, note } = options;
+  const { backend, keys, timers, now, fullscreen, overlays, compact, isRunning, note } = options;
 
   const [ui, dispatch] = useReducer(reduceInspectorUi, INITIAL_INSPECTOR_UI_STATE);
   const uiRef = useRef(ui);
@@ -474,7 +472,9 @@ export const useInspector = (options: UseInspectorOptions): InspectorController 
     ],
   );
 
-  const view = <InspectorView snapshot={snapshot} ui={ui} keys={keys} columns={columns} rows={rows} fullscreen={fullscreen} />;
+  const view = (rows: number, columns: number) => (
+    <InspectorView snapshot={snapshot} ui={ui} keys={keys} columns={columns} rows={rows} fullscreen={fullscreen} />
+  );
 
   return {
     shown: ui.open,
