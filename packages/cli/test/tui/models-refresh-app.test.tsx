@@ -64,7 +64,7 @@ describe('adding a local model refreshes the connection while Models remains ope
     const isPanelFooter = (row: string): boolean => row.replace(/^\s*│\s*/, '').trim() === MODEL;
     if (entry === '/model') {
       const connected = await driver.until(
-        (frame) => frame.includes('qwen3.8:27b · ollama') && frame.split('\n').some(isPanelFooter) && highlighted('Add a model')(frame),
+        (frame) => frame.includes('v1.2.3') && frame.split('\n').some(isPanelFooter) && highlighted('Add a model')(frame),
         'the banner and footer show the model while the Models panel is open',
       ).catch((error: unknown) => { throw new Error(driver.frameNow(), { cause: error }); });
       expect(connected).not.toContain('no model connected · /login');

@@ -23,7 +23,7 @@ const factsOf = (overrides: Partial<SidebarFacts>): SidebarFacts => ({
   sessions: LISTED,
   subagents: [],
   shownAgentId: undefined,
-  modelLabel: 'model',
+  version: '0.5.1',
   filled: false,
   scroll: { sessions: 0, agents: 0 },
   ...overrides,
@@ -89,8 +89,8 @@ const lefts = (rows: readonly SidebarRow[]): string[] => rows.map((row) => row.l
 const marksOf = (rows: readonly SidebarRow[]): string[] => rows.flatMap((row) => (row.left.startsWith('↑') || row.left.startsWith('↓') ? [row.left] : []));
 
 const SHORT_ROWS = 24;
-const SHORT_MODEL_ROW = SHORT_ROWS - 2;
-const SHORT_BODY = SHORT_MODEL_ROW - 2 - 6 - 3;
+const SHORT_VERSION_ROW = SHORT_ROWS - 2;
+const SHORT_BODY = SHORT_VERSION_ROW - 2 - 6 - 3;
 
 describe('the sidebar sections scroll on their own', () => {
   it('draws everything as before when it all fits: no marks, Agents right under the sessions', () => {
@@ -105,7 +105,7 @@ describe('the sidebar sections scroll on their own', () => {
     expected[9] = 'first task';
     expected[11] = 'Agents';
     expected[12] = '◆  main';
-    expected[28] = 'model';
+    expected[28] = 'v0.5.1';
     expect(lefts(rows)).toEqual(expected);
     expect(marksOf(rows)).toEqual([]);
   });
@@ -119,7 +119,7 @@ describe('the sidebar sections scroll on their own', () => {
     expect(rows[17]?.left).toBe('');
     expect(rows[18]?.left).toBe('Agents');
     expect(rows[19]?.left).toBe('◆  main');
-    expect(rows[22]?.left).toBe('model');
+    expect(rows[22]?.left).toBe('v0.5.1');
     expect(marksOf(rows)).toEqual(['↓ 31 more below']);
   });
 
@@ -185,7 +185,7 @@ describe('the sidebar sections scroll on their own', () => {
 
   it('shrinks each section to its heading and one row on a very short terminal, with no marks', () => {
     const rows = sidebarRowsOf(factsOf({ rows: 15, sessions: FORTY, subagents: subagentsOf(15), scroll: { sessions: 5, agents: 3 } }));
-    expect(lefts(rows.slice(6, 14))).toEqual(['Sessions in project', 'task 5', '', 'Agents', '◇  agent2: doing 2', '', '', 'model']);
+    expect(lefts(rows.slice(6, 14))).toEqual(['Sessions in project', 'task 5', '', 'Agents', '◇  agent2: doing 2', '', '', 'v0.5.1']);
     expect(marksOf(rows)).toEqual([]);
   });
 
@@ -225,5 +225,28 @@ describe('background and awaiting indicators in sidebar sessions', () => {
       { id: 's-bg-wait', right: '!', rightToken: 'accent' },
       { id: 's-open', right: '!', rightToken: 'accent' },
     ]);
+  });
+});
+
+describe('sidebar bottom version row', () => {
+  it('shows v<version> as passive dim text at rows - 2', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: 20, version: '0.5.1' }));
+    expect(rows[18]).toEqual({ left: 'v0.5.1', dim: true });
+  });
+
+  it('leaves rows - 2 blank when version is undefined or empty', () => {
+    expect(sidebarRowsOf(factsOf({ rows: 20, version: undefined }))[18]).toEqual({ left: '' });
+    expect(sidebarRowsOf(factsOf({ rows: 20, version: '' }))[18]).toEqual({ left: '' });
+  });
+
+  it('keeps the title row intact and skips the version row when rows <= 3', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: 3, version: '0.5.1' }));
+    expect(rows[1]?.left).toBe('MomongaCode');
+    expect(rows.some((row) => row.left.includes('0.5.1'))).toBe(false);
+  });
+
+  it('sanitizes control sequences in version', () => {
+    const rows = sidebarRowsOf(factsOf({ rows: 20, version: '0.5.1\u001b[31m\n-evil' }));
+    expect(rows[18]?.left).toBe('v0.5.1\\u001b[31m\\u000a-evil');
   });
 });

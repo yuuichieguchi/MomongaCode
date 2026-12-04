@@ -43,7 +43,7 @@ export type SidebarFacts = {
   readonly sessionActivity?: ReadonlyMap<string, SessionActivity>;
   readonly subagents: readonly Subagent[];
   readonly shownAgentId: string | undefined;
-  readonly modelLabel: string;
+  readonly version: string | undefined;
   readonly filled: boolean;
   readonly scroll: SidebarScroll;
 };
@@ -116,8 +116,8 @@ const windowOf = (count: number, capacity: number, stored: number): SectionWindo
 };
 
 const capacitiesOf = (rows: number, agentCount: number): { readonly sessions: number; readonly agents: number } => {
-  const modelRow = rows - 2;
-  const body = modelRow - 2 - SESSIONS_HEADING_ROW - 3;
+  const versionRow = rows - 2;
+  const body = versionRow - 2 - SESSIONS_HEADING_ROW - 3;
   if (body <= 0) return { sessions: 0, agents: 0 };
   const agents = Math.min(agentCount, Math.max(1, Math.floor(body / 2)));
   return { sessions: body - agents, agents };
@@ -237,7 +237,7 @@ const sectionRows = <T,>(items: readonly T[], window: SectionWindow, section: Si
 };
 
 export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
-  const { width, rows, folder, modelLabel } = facts;
+  const { width, rows, folder, version } = facts;
   const blank: SidebarRow = { left: '' };
   const result: SidebarRow[] = Array.from({ length: rows }, () => blank);
   if (rows <= 0 || width < 6) return result;
@@ -251,8 +251,8 @@ export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
     set(3 + index, { left: item.label, target: { kind: 'action', action: item.action } });
   });
 
-  const modelRow = rows - 2;
-  const areaEnd = modelRow - 3;
+  const versionRow = rows - 2;
+  const areaEnd = versionRow - 3;
   const layout = layoutOf(facts);
   const placeInArea = (row: number, item: SidebarRow): void => {
     if (row <= areaEnd) set(row, item);
@@ -276,8 +276,8 @@ export const sidebarRowsOf = (facts: SidebarFacts): SidebarRow[] => {
   placeInArea(spans.agents.from, { left: 'Agents', dim: true });
   agentRows.forEach((row, index) => placeInArea(spans.agents.from + 1 + index, row));
 
-  if (modelRow > 1) {
-    set(modelRow, { left: escapeTerminalLine(modelLabel), dim: true });
+  if (versionRow > 1 && version !== undefined && version !== '') {
+    set(versionRow, { left: `v${escapeTerminalLine(version)}`, dim: true });
   }
 
   return result;

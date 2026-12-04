@@ -370,7 +370,7 @@ describe('live server availability in model drop-up', () => {
       { columns: 140, rows: 35 },
     );
     try {
-      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
@@ -398,7 +398,7 @@ describe('live server availability in model drop-up', () => {
       { columns: 180, rows: 35 },
     );
     try {
-      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
@@ -435,7 +435,7 @@ describe('live server availability in model drop-up', () => {
       { columns: 140, rows: 35 },
     );
     try {
-      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
       await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('✓ Ollama'));
@@ -461,7 +461,7 @@ describe('live server availability in model drop-up', () => {
       { columns: 120, rows: 35 },
     );
     try {
-      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('a · ollama') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
       const hinted = await untilFrame(app, 'No configured model is on its server · /model');

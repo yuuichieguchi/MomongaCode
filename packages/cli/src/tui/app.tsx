@@ -3173,7 +3173,7 @@ export function App(props: AppProps) {
     sessions: [],
     subagents: [],
     shownAgentId: undefined,
-    modelLabel: '',
+    version: props.startup?.version,
     filled: false,
     scroll: { sessions: 0, agents: 0 },
   });
@@ -4120,15 +4120,6 @@ export function App(props: AppProps) {
         ...modelFactOf(footerModel()),
       }
     : undefined;
-  const sidebarModelLabel = (() => {
-    if (sessionModel === undefined) return 'no model';
-    const shown = shownModel(sessionModel);
-    if (model !== undefined && model.id === sessionModel && model.provider) {
-      const bare = shown.startsWith(`${model.provider}/`) ? shown.slice(model.provider.length + 1) : shown;
-      return `${bare} · ${model.provider}`;
-    }
-    return shown;
-  })();
   const sidebarFacts: SidebarFacts = {
     width: place.sidebarWidth,
     rows,
@@ -4143,7 +4134,7 @@ export function App(props: AppProps) {
     sessionActivity: backgroundActivity,
     subagents: transcript.subagents,
     shownAgentId: shownAgent?.runId,
-    modelLabel: sidebarModelLabel,
+    version: props.startup?.version,
     filled,
     scroll: sidebarScroll,
   };

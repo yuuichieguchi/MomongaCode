@@ -15,7 +15,7 @@ import { freshHome } from '../fresh-home.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame, untilOutput } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
-import { startPlan } from '../fake-plan-gateway.tsx';
+import { account, startPlan } from '../fake-plan-gateway.tsx';
 import { columnOf, mainPaneOf } from './screen-fakes.ts';
 import { freshPlace } from './settings-harness.tsx';
 import { DARK_REPLY, LIGHT_REPLY, SURFACE_PAINT, startSurfaces } from './surface-harness.tsx';
@@ -371,6 +371,40 @@ describe('desktop-look Sidebar', () => {
     await untilFrame(app, 'New conversation');
     expect(saved.at(-1)).toEqual({ key: 'sidebar', value: true });
     app.unmount();
+  });
+
+  it('shows v<version> at the sidebar bottom instead of model/provider, leaves main footer untouched, and keeps v<version> when unconnected', async () => {
+    const { app, terminal } = await start({}, { startup: STARTUP }, { columns: SIDEBAR_MIN_COLUMNS, rows: 35 });
+    const shown = await untilFrame(app, `v${STARTUP.version}`);
+    const sidebarLines = sidebarColumnOf(shown);
+    expect(sidebarLines.at(-2)).toBe(`v${STARTUP.version}`);
+    expect(sidebarLines.some((line) => line.includes('scripted-model') || line.includes('scripted'))).toBe(false);
+    expect(mainPaneOf(stripVTControlCharacters(shown), SIDEBAR_MIN_COLUMNS).some((line) => line.includes(`v${STARTUP.version}`))).toBe(false);
+    expect(cardContentLines(shown, SIDEBAR_MIN_COLUMNS).at(-1)).toContain('scripted-model');
+
+    // Narrow or toggled off: sidebar hides and main pane footer does not add the version.
+    terminal.resize(SIDEBAR_MIN_COLUMNS - 1, 35);
+    await untilFrame(app, (frameText) => !stripVTControlCharacters(frameText).includes('New conversation'));
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).not.toContain(`v${STARTUP.version}`);
+
+    terminal.resize(120, 35);
+    await untilFrame(app, `v${STARTUP.version}`);
+    app.stdin.write(CTRL_X_B);
+    await untilFrame(app, (frameText) => !stripVTControlCharacters(frameText).includes('New conversation'));
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).not.toContain(`v${STARTUP.version}`);
+    app.stdin.write(CTRL_X_B);
+    const restored = await untilFrame(app, `v${STARTUP.version}`);
+    expect(sidebarColumnOf(restored).at(-2)).toBe(`v${STARTUP.version}`);
+    app.unmount();
+
+    // Unconnected: sidebar bottom shows v<version> (not "no model"), while main footer keeps existing "no model connected · /login".
+    const unconnected = await startPlan({ models: [], accounts: [account({ state: 'registered', active: false, pinnedBy: [] })] }, { startup: STARTUP }, { columns: 100, rows: 35 });
+    const raw = await untilFrame(unconnected.app, 'no model connected · /login');
+    const unconnectedSidebar = sidebarColumnOf(raw);
+    expect(unconnectedSidebar.at(-2)).toBe(`v${STARTUP.version}`);
+    expect(unconnectedSidebar.some((line) => line.includes('no model'))).toBe(false);
+    expect(mainPaneOf(stripVTControlCharacters(raw), 100).some((line) => line.includes('no model connected · /login'))).toBe(true);
+    unconnected.app.unmount();
   });
 
   it('supports ctrl+x s focus navigation, mouse clicks on actions, sessions, and agents without Resume/Commands or Home flicker, live ● indicator, and AgentList suppression', async () => {

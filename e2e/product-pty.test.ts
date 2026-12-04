@@ -10,6 +10,7 @@ import { answerTrust, spawnPty, untilRunEnds } from './support/pty.ts';
 import type { Frame, Proof, PtySession } from './support/pty.ts';
 import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { chatCompletions, textReply, toolCallReply } from './support/upstream.ts';
+import { UPSTREAM_MODEL, UPSTREAM_PROVIDER } from './support/stack.ts';
 import { E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
 
 const spawnWithFakes = (home: E2eHome, args: readonly string[] = []): Promise<PtySession> => spawnPty(home, args, {}, { fakes: true });
@@ -70,6 +71,7 @@ describe('momonga secret set through a pty', () => {
 
 describe('the startup screen through a pty', () => {
   it('shows the squirrel, sidebar, and configured model on the start screen, and the mode only in the info row of the input card', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+    const { version } = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
     const { home } = await prepareProduct();
     const pty = await spawnWithFakes(home);
     await answerTrust(pty, 'trust');
@@ -77,9 +79,12 @@ describe('the startup screen through a pty', () => {
     const shown = frame.rows;
     const screen = shown.join('\n');
     const homePane = frame.region('transcript');
+    const sidebarRows = shown.map((line) => line.slice(0, 30));
     expect(homePane.some((line) => line.includes('(•ᴥ•)')), screen).toBe(true);
     expect(homePane.some((line) => line.includes('What shall we build in ')), screen).toBe(true);
-    expect(shown.some((line) => line.slice(0, 30).includes('MomongaCode')), screen).toBe(true);
+    expect(sidebarRows.some((line) => line.includes('MomongaCode')), screen).toBe(true);
+    expect(sidebarRows.at(-2), screen).toContain(`v${version}`);
+    expect(sidebarRows.some((line) => line.includes(UPSTREAM_MODEL) || line.includes(UPSTREAM_PROVIDER)), screen).toBe(false);
     const modelLines = frame.region('input').filter((line) => line.includes('◇ manual'));
     expect(modelLines, screen).toHaveLength(1);
     expect(modelLines[0], screen).toMatch(/\+ {2}◇ manual +\S+ {3}↑/);
