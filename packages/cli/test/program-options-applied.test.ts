@@ -32,7 +32,7 @@ const ran = async (...args: string[]): Promise<{ code: number | undefined; writt
   const written: string[] = [];
   const completed: number[] = [];
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const sink = { write: (text: string) => (written.push(text), true) };
   const interrupt = new AbortController().signal;
   const ports = { version: '9.9.9', interrupt, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: {}, stdout: sink, stderr: sink, stdin: { isTerminal: true, bytes: async function* () {} } } as unknown as CliPorts;

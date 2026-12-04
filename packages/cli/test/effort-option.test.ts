@@ -20,7 +20,7 @@ vi.mock('../src/run/headless.ts', async (importOriginal) => ({
 
 const programOf = () => {
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const written: string[] = [];
   const sink = { write: (text: string) => written.push(text) > 0 };
   const interrupt = new AbortController().signal;

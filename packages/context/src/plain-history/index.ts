@@ -2,7 +2,7 @@ export { UnsupportedInputError, carryRefusalOfRender } from './unsupported-input
 export { MALFORMED_JSON, MalformedJsonError, parseExternalJson } from './json.ts';
 export type { MalformedJsonReason } from './json.ts';
 export { parseUpstreamJson, usableUpstreamJson } from './upstream-json.ts';
-export { textOfContent, fenceOf, reasoningTextOf } from './input-text.ts';
+export { textOfContent, nonImageTextOf, fenceOf, reasoningTextOf } from './input-text.ts';
 export type { ReasoningInput } from './input-text.ts';
 export { callArgumentsObject, readableHistoryItemOf, readableHistoryOf } from './call-arguments.ts';
 export type { HistoryItemOf } from './call-arguments.ts';

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { escapeTerminalLine } from '@momonga/protocol';
+import { escapeTerminalLine, isUserQuestionServer } from '@momonga/protocol';
 import { cleanFailureMessage } from '@momonga/foundation';
 import { couldNotOpenBrowser } from '../../browser-text.ts';
 import { currentRequest, decide, enterValue, leaveFields, withError } from '../../elicit/flow.ts';
@@ -28,6 +28,21 @@ import type { RowAllocation } from './layout.ts';
 import type { Invitation } from './menu.tsx';
 import { approvalSpec, approvalWording, decisionChoices, ElicitationFields, elicitationFieldsRows, elicitationSpec, TRUST_CHOICES, trustSpec } from './prompt-panel.tsx';
 import type { TrustDecision } from './prompt-panel.tsx';
+import {
+  cancelQuestionFlow,
+  chooseQuestionRow,
+  confirmMultiSelect,
+  currentQuestion,
+  leaveOtherMode,
+  moveQuestionCursor,
+  parseUserQuestions,
+  questionRowCount,
+  startQuestionFlow,
+  submitOtherText,
+  withQuestionError,
+} from '../question-flow.ts';
+import type { QuestionFlowState } from '../question-flow.ts';
+import { questionPanelRows, questionRowAt, UserQuestionPanel } from './question-panel.tsx';
 import type { TranscriptState, TranscriptStore } from './store.ts';
 import { Abandoned, currentScope, currentStep, inScope, untilAbandoned } from '../flow-step.ts';
 import type { FlowScope, FlowStep } from '../flow-step.ts';
@@ -78,7 +93,7 @@ export type PromptsHost = {
   terminal: ScreenTerminal;
   keepTyped(text: string): void;
   columns(): number;
-  panelRows: number;
+  panelRows(): number;
   keys: KeyTable;
   screenReader: boolean;
   interruptRun(): void;
@@ -103,7 +118,7 @@ export type Prompts = {
   dismissInvitation(): void;
   flow<T>(work: () => Promise<T>): Promise<T>;
   raise(kind: string, work: () => Promise<void>): Promise<void>;
-  waitWords(phase: string): (() => void) | undefined;
+  waitWords(phase: string): { update(phase: string): void; done(): void } | undefined;
   screenId(trust: boolean): string;
   isProductPanel(trust: boolean): boolean;
   undrawnKey(event: KeyEvent, keys: KeyTable): void;
@@ -136,6 +151,7 @@ export type PromptPointerHost = {
   terminal: ScreenTerminal;
   active: boolean;
   allocation: RowAllocation;
+  paneRows: number;
   panelOpen: boolean;
   menuOpen: boolean;
   panelPress(row: number, col: number): void;
@@ -147,7 +163,7 @@ export type PromptPointerHost = {
 export const usePromptPointer = (host: PromptPointerHost): void => {
   const onEvent = useEffectEvent((event: TerminalEvent): boolean => {
     if (!host.active || event.type !== 'mouse') return false;
-    const hit = regionAt(host.allocation, event.row);
+    const hit = regionAt(host.allocation, event.row, host.paneRows);
     if (hit === undefined) return false;
     const panel = hit.region === 'input' && host.panelOpen;
     if (!panel && !(hit.region === 'menu' && host.menuOpen)) return false;
@@ -186,6 +202,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   const flowGeneration = useRef(0);
   const elicitEditorRef = useRef<EditorState>(emptyEditor());
   const flowRef = useRef<{ inputId: string; flow: ElicitationFlow } | undefined>(undefined);
+  const questionStatesRef = useRef(new Map<string, QuestionFlowState>());
+  const questionEditorRef = useRef<EditorState>(emptyEditor());
   const layers = useRef<Layer[]>([]);
   const editors = useRef(new Map<number, EditorState>());
   const watching = useRef(new Map<number, () => void>());
@@ -284,6 +302,45 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   const replaceElicitEditor = (next: EditorState): void => {
     elicitEditorRef.current = next;
     redraw();
+  };
+
+  const replaceQuestionEditor = (next: EditorState): void => {
+    questionEditorRef.current = next;
+    redraw();
+  };
+
+  const questionStateOf = (pending: PendingElicitation): QuestionFlowState | undefined => {
+    const parsed = parseUserQuestions(pending.server, pending.flow.requests);
+    if (parsed === undefined) return undefined;
+    const existing = questionStatesRef.current.get(pending.inputId);
+    if (existing !== undefined) return existing;
+    if (questionStatesRef.current.size >= 20) {
+      const oldest = questionStatesRef.current.keys().next().value;
+      if (oldest !== undefined) questionStatesRef.current.delete(oldest);
+    }
+    const started = startQuestionFlow(parsed);
+    questionStatesRef.current.set(pending.inputId, started);
+    questionEditorRef.current = emptyEditor();
+    return started;
+  };
+
+  const enterOtherEditor = (text: string): void => {
+    questionEditorRef.current = { ...emptyEditor(), text, cursor: text.length };
+  };
+
+  const commitQuestion = (pending: PendingElicitation, nextState: QuestionFlowState): void => {
+    questionStatesRef.current.set(pending.inputId, nextState);
+    if (!nextState.complete) {
+      redraw();
+      return;
+    }
+    withElicitationFlow(store, pending.flow, true);
+    redraw();
+    backend.resolveElicitation(pending.inputId, nextState.answers).catch((error: unknown) => {
+      withElicitationFlow(store, pending.flow, false);
+      questionStatesRef.current.set(pending.inputId, withQuestionError(nextState, errorOf(error).message));
+      redraw();
+    });
   };
 
   const updatePick = (layer: Layer, update: PickUpdate): void => {
@@ -412,14 +469,22 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     },
   };
 
-  const waitWords = (phase: string): (() => void) | undefined => {
+  const waitWords = (phase: string): { update(phase: string): void; done(): void } | undefined => {
     const scope = currentScope();
     const current = scope === undefined ? undefined : layerOf(scope);
     if (current?.overlay.kind !== 'kept' || lateStep() !== undefined) return undefined;
     change(current, { ...current.overlay, phase });
-    return () => {
-      const now = isShown(current);
-      if (now?.overlay.kind === 'kept') change(now, { kind: 'kept', shown: now.overlay.shown });
+    return {
+      update: (next) => {
+        const now = isShown(current);
+        if (now?.overlay.kind === 'kept' && now.overlay.phase !== undefined) {
+          change(now, { ...now.overlay, phase: next });
+        }
+      },
+      done: () => {
+        const now = isShown(current);
+        if (now?.overlay.kind === 'kept') change(now, { kind: 'kept', shown: now.overlay.shown });
+      },
     };
   };
 
@@ -430,7 +495,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     return panelSelection.current?.owner === active.owner ? panelSelection.current.state : selectStart(active.spec);
   };
 
-  const frameOf = (active: Active): SelectFrame => ({ width: host.columns(), rows: host.panelRows, border: active.border && !host.screenReader });
+  const frameOf = (active: Active): SelectFrame => ({ width: host.columns(), rows: host.panelRows(), border: active.border && !host.screenReader });
 
   const textOf = (active: Active): readonly TextRow[] => {
     const frame = frameOf(active);
@@ -606,7 +671,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       return;
     }
     applyFlow(pending, flow, true);
-    for (const notice of flow.notices) host.append({ kind: 'notice', level: 'warning', text: escapeTerminalLine(`MCP server ${cleanFailureMessage(pending.server)}: ${notice}`) });
+    const prefix = isUserQuestionServer(pending.server) ? '' : `MCP server ${cleanFailureMessage(pending.server)}: `;
+    for (const notice of flow.notices) host.append({ kind: 'notice', level: 'warning', text: escapeTerminalLine(`${prefix}${notice}`) });
     backend.resolveElicitation(pending.inputId, flow.answers).catch((error: unknown) => {
       applyFlow(pending, withError({ ...flow, complete: false, stage: 'decision' }, errorOf(error).message));
     });
@@ -642,7 +708,95 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     };
   };
 
+  const isSpaceKey = (event: KeyEvent, keys: KeyTable): boolean => keys.typedOf(event) === ' ';
+
+  const questionKey = (pending: PendingElicitation, qState: QuestionFlowState, event: KeyEvent, keys: KeyTable): void => {
+    if (qState.mode === 'other') {
+      const action = selectActionOf(event, keys);
+      if (action === 'select.interrupt') {
+        host.interruptRun();
+        return;
+      }
+      if (pending.submitted) return;
+      if (action === 'select.escape') {
+        commitQuestion(pending, leaveOtherMode(qState));
+        return;
+      }
+      if (action === 'select.decide') {
+        const next = submitOtherText(qState, questionEditorRef.current.text);
+        if (next.mode !== 'other') questionEditorRef.current = emptyEditor();
+        commitQuestion(pending, next);
+        return;
+      }
+      if (keys.actionOf(TEXT_CONTEXTS, event) === 'prompt.newline') return;
+      const outcome = applyKeyEvent(questionEditorRef.current, event, keys);
+      if (outcome.submit !== undefined) {
+        const next = submitOtherText(qState, outcome.submit);
+        if (next.mode !== 'other') questionEditorRef.current = emptyEditor();
+        else questionEditorRef.current = outcome.state;
+        commitQuestion(pending, next);
+        return;
+      }
+      replaceQuestionEditor(outcome.state);
+      return;
+    }
+
+    const action = keys.actionOf(SELECT_CONTEXTS, event, 'plain');
+    if (action === 'select.interrupt') {
+      host.interruptRun();
+      return;
+    }
+    if (pending.submitted) return;
+    if (action === 'select.escape') {
+      commitQuestion(pending, cancelQuestionFlow(qState));
+      return;
+    }
+    if (action === 'select.up') {
+      commitQuestion(pending, moveQuestionCursor(qState, 'up'));
+      return;
+    }
+    if (action === 'select.down') {
+      commitQuestion(pending, moveQuestionCursor(qState, 'down'));
+      return;
+    }
+    if (action === 'select.first') {
+      commitQuestion(pending, moveQuestionCursor(qState, 'first'));
+      return;
+    }
+    if (action === 'select.last') {
+      commitQuestion(pending, moveQuestionCursor(qState, 'last'));
+      return;
+    }
+    const q = currentQuestion(qState);
+    if (action === 'select.decide') {
+      const next = q.meta.multiSelect ? confirmMultiSelect(qState) : chooseQuestionRow(qState, qState.cursor);
+      if (next.mode === 'other') enterOtherEditor(next.otherText);
+      commitQuestion(pending, next);
+      return;
+    }
+    if (q.meta.multiSelect && isSpaceKey(event, keys)) {
+      const next = chooseQuestionRow(qState, qState.cursor);
+      if (next.mode === 'other') enterOtherEditor(next.otherText);
+      commitQuestion(pending, next);
+      return;
+    }
+    const typed = keys.typedOf(event);
+    if (typed !== undefined && DIGIT.test(typed)) {
+      const index = Number(typed) - 1;
+      if (index < questionRowCount(q)) {
+        const next = chooseQuestionRow(qState, index);
+        if (next.mode === 'other') enterOtherEditor(next.otherText);
+        commitQuestion(pending, next);
+      }
+    }
+  };
+
   const elicitationKey = (pending: PendingElicitation, event: KeyEvent, keys: KeyTable): void => {
+    const qState = questionStateOf(pending);
+    if (qState !== undefined) {
+      questionKey(pending, qState, event, keys);
+      return;
+    }
     const flow = flowOf(pending);
     if (flow.stage === 'decision') {
       selectInput(elicitationActive(pending), event, keys);
@@ -708,7 +862,10 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     if (top !== undefined) return top.overlay.kind === 'pick' ? pickActive(top, top.overlay) : undefined;
     if (!ready) return undefined;
     const state = store.state();
-    if (state.elicitation !== undefined) return flowOf(state.elicitation).stage === 'decision' ? elicitationActive(state.elicitation) : undefined;
+    if (state.elicitation !== undefined) {
+      if (questionStateOf(state.elicitation) !== undefined) return undefined;
+      return flowOf(state.elicitation).stage === 'decision' ? elicitationActive(state.elicitation) : undefined;
+    }
     return state.approval === undefined || !promptTakesFocus(state) ? undefined : approvalActive(state.approval);
   };
 
@@ -861,8 +1018,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   };
 
   const overlayPanel = (overlay: PanelOverlay, editor: EditorState): DrawnPanel => ({
-    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns()} rows={host.panelRows} />,
-    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns(), rows: host.panelRows }),
+    view: <OverlayView overlay={overlay} editor={editor} keys={host.keys} columns={host.columns()} rows={host.panelRows()} />,
+    rows: overlayPanelRows(overlay, editor, host.keys, { columns: host.columns(), rows: host.panelRows() }),
   });
 
   const keptView = (layer: Layer, kept: Extract<Overlay, { kind: 'kept' }>): DrawnPanel => {
@@ -908,6 +1065,8 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     if (top !== undefined) return `screen:${top.screen}`;
     const { elicitation, approval } = runPrompt();
     if (elicitation !== undefined) {
+      const qState = questionStateOf(elicitation);
+      if (qState !== undefined) return `question:${elicitation.inputId}:${qState.index}:${qState.mode}`;
       const flow = flowOf(elicitation);
       return `input:${elicitation.inputId}:${flow.index}:${flow.stage}:${flow.fieldIndex}`;
     }
@@ -980,7 +1139,11 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     overlayKind: () => topLayer()?.overlay.kind,
     promptStage: () => {
       const state = store.state();
-      if (state.elicitation !== undefined) return flowOf(state.elicitation).stage === 'decision' ? 'decision' : 'fields';
+      if (state.elicitation !== undefined) {
+        const qState = questionStateOf(state.elicitation);
+        if (qState !== undefined) return qState.mode === 'other' ? 'fields' : 'decision';
+        return flowOf(state.elicitation).stage === 'decision' ? 'decision' : 'fields';
+      }
       return state.approval === undefined || !promptTakesFocus(state) ? undefined : 'decision';
     },
     detailShown: (facts) => {
@@ -1019,6 +1182,13 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       }
       const state = store.state();
       if (state.elicitation !== undefined) {
+        const qState = questionStateOf(state.elicitation);
+        if (qState !== undefined) {
+          if (qState.mode === 'other' && !state.elicitation.submitted) {
+            replaceQuestionEditor(insertText(questionEditorRef.current, text.replace(/[\r\n]+/g, ' ')));
+          }
+          return true;
+        }
         if (state.elicitation.flow.stage === 'fields') replaceElicitEditor(insertText(elicitEditorRef.current, text));
         return true;
       }
@@ -1032,6 +1202,21 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       if (top !== undefined && top.overlay.kind !== 'pick') return overlayPanel(top.overlay, editorOf(top));
       const pending = fieldsShown(facts);
       if (pending === undefined) return undefined;
+      const qState = questionStateOf(pending);
+      if (qState !== undefined) {
+        const qProps = {
+          state: qState,
+          editor: questionEditorRef.current,
+          columns: host.columns(),
+          waiting: waitingCount(store.state()),
+          keys: host.keys,
+          submitted: pending.submitted,
+        };
+        return {
+          view: <UserQuestionPanel {...qProps} />,
+          rows: questionPanelRows({ ...qProps, screenReader: host.screenReader }),
+        };
+      }
       const fieldsProps = {
         elicitation: { ...pending, flow: flowOf(pending) },
         title: toolOf(store, pending.callId)?.title ?? pending.callId,
@@ -1047,11 +1232,47 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     },
     press: (facts, row, col) => {
       const active = panelActive(facts);
-      if (active !== undefined) selectPress(active, row, col);
+      if (active !== undefined) {
+        selectPress(active, row, col);
+        return;
+      }
+      const pending = fieldsShown(facts);
+      if (pending === undefined || pending.submitted) return;
+      const qState = questionStateOf(pending);
+      if (qState === undefined || qState.mode !== 'choose') return;
+      const index = questionRowAt({
+        state: qState,
+        columns: host.columns(),
+        waiting: waitingCount(store.state()),
+        keys: host.keys,
+        submitted: pending.submitted,
+        row,
+        screenReader: host.screenReader,
+      });
+      if (index === undefined) return;
+      const next = chooseQuestionRow(qState, index);
+      if (next.mode === 'other') enterOtherEditor(next.otherText);
+      commitQuestion(pending, next);
     },
     hover: (facts, row, col) => {
       const active = panelActive(facts);
-      return active === undefined ? false : selectHoverAt(active, row, col);
+      if (active !== undefined) return selectHoverAt(active, row, col);
+      const pending = fieldsShown(facts);
+      if (pending === undefined || pending.submitted) return false;
+      const qState = questionStateOf(pending);
+      if (qState === undefined || qState.mode !== 'choose') return false;
+      const index = questionRowAt({
+        state: qState,
+        columns: host.columns(),
+        waiting: waitingCount(store.state()),
+        keys: host.keys,
+        submitted: pending.submitted,
+        row,
+        screenReader: host.screenReader,
+      });
+      if (index === undefined || index === qState.cursor) return false;
+      commitQuestion(pending, moveQuestionCursor(qState, index));
+      return true;
     },
     wheel: (facts, rows) => {
       const active = panelActive(facts);

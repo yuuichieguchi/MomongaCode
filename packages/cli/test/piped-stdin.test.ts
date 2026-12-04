@@ -35,7 +35,7 @@ const TERMINAL: StandardInput = { isTerminal: true, bytes: async function* () {}
 
 const run = (stdin: StandardInput, ...args: string[]): Promise<unknown> => {
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const ports = { handover: fakeHandoverHost(), version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, stdin } as unknown as CliPorts;
   const built = buildProgram({
     ports,

@@ -1,5 +1,5 @@
-import { RECORDED_DATA_MARKER, fenceToolOutput, includedShellTexts, userMessageContent } from '@momonga/protocol';
-import type { ContentPart, HeldOutcome, InputItem, OwnRunEventPayload, RunEventPayload } from '@momonga/protocol';
+import { RECORDED_DATA_MARKER, fenceToolOutput, imageDataUrl, includedShellTexts, userMessageContent } from '@momonga/protocol';
+import type { ContentPart, HeldOutcome, ImageAttachment, InputItem, OwnRunEventPayload, RunEventPayload } from '@momonga/protocol';
 
 export const LATE_RESULT_TAG = 'late_tool_result';
 
@@ -35,14 +35,35 @@ type EventOf<Type extends RunEventPayload['type']> = Extract<RunEventPayload, { 
 
 type Producer<Type extends RunEventPayload['type']> = (event: EventOf<Type>, facts: ItemFacts) => ProducedItem[];
 
-const outputOf = (callId: string, output: string, facts: ItemFacts): ProducedItem => ({
-  item: { type: 'function_call_output', call_id: facts.providerCallIdOf(callId), output },
+const outputContentOf = (output: string, images?: readonly ImageAttachment[]): string | ContentPart[] => {
+  if (images === undefined || images.length === 0) return output;
+  return [
+    ...(output === '' ? [] : [{ type: 'input_text' as const, text: output }]),
+    ...images.map((image): ContentPart => ({ type: 'input_image', image_url: imageDataUrl(image) })),
+  ];
+};
+
+const outputOf = (callId: string, output: string, facts: ItemFacts, images?: readonly ImageAttachment[]): ProducedItem => ({
+  item: { type: 'function_call_output', call_id: facts.providerCallIdOf(callId), output: outputContentOf(output, images) },
   callId,
 });
 
-const lateResultOf = (callId: string, outcome: LateOutcome, output: string, facts: ItemFacts): ProducedItem => ({
-  item: { type: 'message', role: 'user', content: lateResultText(facts.heldToolNameOf(callId), callId, outcome, output, facts.fence) },
-});
+const lateResultOf = (callId: string, outcome: LateOutcome, output: string, facts: ItemFacts, images?: readonly ImageAttachment[]): ProducedItem => {
+  const text = lateResultText(facts.heldToolNameOf(callId), callId, outcome, output, facts.fence);
+  if (images === undefined || images.length === 0) {
+    return { item: { type: 'message', role: 'user', content: text } };
+  }
+  return {
+    item: {
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_text', text },
+        ...images.map((image): ContentPart => ({ type: 'input_image', image_url: imageDataUrl(image) })),
+      ],
+    },
+  };
+};
 
 const withAgentRows = (output: InputItem[], rows: string): ProducedItem[] => {
   if (rows === '') return output.map((item) => ({ item }));
@@ -65,7 +86,12 @@ const ITEM_PRODUCERS = {
   ],
   'model.responded': (event, facts) => withAgentRows(event.response.output as InputItem[], facts.agentRowsText()),
   'tool.completed': (event, facts) => [
-    { ...(event.held === undefined ? outputOf(event.callId, event.output, facts) : lateResultOf(event.callId, 'executed', event.output, facts)), ...(event.handle === undefined ? {} : { handle: event.handle }) },
+    {
+      ...(event.held === undefined
+        ? outputOf(event.callId, event.output, facts, event.images)
+        : lateResultOf(event.callId, 'executed', event.output, facts, event.images)),
+      ...(event.handle === undefined ? {} : { handle: event.handle }),
+    },
   ],
   'tool.reconciled': (event, facts) => [event.held === undefined ? outputOf(event.callId, event.output, facts) : lateResultOf(event.callId, `reconciled_${event.outcome}`, event.output, facts)],
   'tool.held.resolved': (event, facts) => [lateResultOf(event.callId, event.outcome, event.output, facts)],

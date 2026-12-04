@@ -51,6 +51,7 @@ export interface MomongaPaths {
   keychains: string;
   cacheBase: string;
   executables: string;
+  guard: string;
   tmp: { root: string; spawn: string; sessions: string };
 }
 
@@ -166,7 +167,7 @@ export const generationSockets = (home: string, generation: number, scope: Endpo
 
 export type LayoutEnvironment = Readonly<Record<string, string | undefined>>;
 
-export type HomePaths = Omit<MomongaPaths, 'keychains' | 'cacheBase' | 'executables' | 'tmp'>;
+export type HomePaths = Omit<MomongaPaths, 'keychains' | 'cacheBase' | 'executables' | 'guard' | 'tmp'>;
 
 export const homeLayout = (home: string, platform: NodeJS.Platform = process.platform): HomePaths => {
   const flavor = pathFor(platform);
@@ -221,6 +222,7 @@ export const momongaLayout = (home: string, platform: NodeJS.Platform, env: Layo
     keychains: keychainsOf(home, platform, env),
     cacheBase,
     executables: join(cacheBase, 'executables'),
+    guard: join(cacheBase, 'guard'),
     tmp: { root: tmp, spawn: join(tmp, 'spawn'), sessions: join(tmp, 'sessions') },
   };
 };
@@ -343,6 +345,23 @@ const ensurePrivateDirectory = async (directory: string, platform: NodeJS.Platfo
 export type RoleEndpoint = { socketPath: string; lockPath: string };
 
 export const roleEndpoint = (layout: GenerationLayout, role: GenerationProcessRole): RoleEndpoint => ({ socketPath: layout.sockets[role], lockPath: layout.locks[role] });
+
+const TERMINAL_HOST_STEM = 'terminal-host-v';
+
+export const terminalHostPathsOf = (paths: Pick<MomongaPaths, 'run'>, version: string): RoleEndpoint => {
+  const stem = path.join(paths.run, `${TERMINAL_HOST_STEM}${version}`);
+  return { socketPath: `${stem}.sock`, lockPath: `${stem}.lock` };
+};
+
+const TERMINAL_HOST_LOCK_SUFFIX = '.lock';
+
+const TERMINAL_HOST_SOCKET_SUFFIX = '.sock';
+
+export const terminalHostVersionOfLockName = (name: string): string | undefined => {
+  if (!name.startsWith(TERMINAL_HOST_STEM) || !name.endsWith(TERMINAL_HOST_LOCK_SUFFIX)) return undefined;
+  const version = name.slice(TERMINAL_HOST_STEM.length, -TERMINAL_HOST_LOCK_SUFFIX.length);
+  return version === '' || version.endsWith(TERMINAL_HOST_SOCKET_SUFFIX) ? undefined : version;
+};
 
 const createMomongaDirs = async (paths: MomongaPaths, ports: PlatformDirectoryPorts): Promise<void> => {
   const platform = ports.platform ?? process.platform;

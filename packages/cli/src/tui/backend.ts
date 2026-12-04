@@ -16,6 +16,7 @@ import { createAccountListReader } from '../plan/account-list.ts';
 import type { PlanClient } from '../plan/account-list.ts';
 import { approveProjectItems, editProjectMandate, writeProjectMcpServer, recordProjectCheck, editSettings, loadSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
 import type { AcceptedCheck, ApprovedItem, CheckProposal, ProjectMandateState, SettingsLayer, SettingsOperation, SettingsSnapshot, TrustOracle } from '@momonga/config';
+import { createLocalGuardPort } from '../commands/local-guard-port.ts';
 import { modelDescriber, networkServiceModels, programModelOf, serversDetector } from '../commands/models.ts';
 import type { ModelsHost } from '../commands/models.ts';
 import { storeSecretValue } from '../commands/secret.ts';
@@ -26,7 +27,7 @@ import { loopbackSignInListener } from '../plan/sign-in.ts';
 import type { SandboxKind, SignInListener, SignInWaitTimers, StartSignInListener } from '../plan/sign-in.ts';
 import { dismissNotice, readDismissedNotices } from './dismissed-notices.ts';
 import { listedSessions, ownRunsOf } from './session-list.ts';
-import type { SessionSummary } from './session-list.ts';
+import type { SessionActivity, SessionSummary } from './session-list.ts';
 import type { DismissedNotices } from './dismissed-notices.ts';
 import type { MemoryFilter, RunEventFrame, RuntimeClient, UserShellEnd, UserShellIo } from '../client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../client/views.ts';
@@ -52,10 +53,11 @@ import { cachedProgramSearch, copyThroughRoutes, readClipboardThroughRoutes } fr
 import type { ClipboardContent, CopyOutcome } from './screen/clipboard.ts';
 import { readImageAttachment } from '../images.ts';
 import { pendingProjectServerOf } from './project-items.ts';
-import { connectSessionRuntime, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
+import { connectSessionRuntime, continuedWithTerminalAsTyped, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from './screen/file-links.ts';
 import type { FileLinkPlace, FileLinkPorts, FileLinks } from './screen/file-links.ts';
+import type { AttachTake, AttachmentOwner, TerminalAttachment } from '@momonga/terminal';
 
 export type SandboxUsability = { usable: true } | { usable: false; reason: string };
 
@@ -68,7 +70,7 @@ export type FollowHandlers = {
   onDaemonStopping(): void;
 };
 
-export type { SessionSummary };
+export type { SessionActivity, SessionSummary };
 
 export type StartRunOptions = { skill?: string; images?: readonly ImageAttachment[]; attachMentions?: boolean; mandate?: Mandate; synthetic?: 'command_prompt' };
 
@@ -83,6 +85,44 @@ export type UserInputBackend = {
 export type { SandboxKind, SignInListener, StartSignInListener };
 
 export type PlanBackend = PlanClient;
+
+export type TerminalPaneLocation = { terminalId: string; socket: string; version: string };
+
+export type TerminalPaneOpened = { location: TerminalPaneLocation; notices?: { rules: true; unprotected?: string } };
+
+export type TerminalPaneAttachRequest = { cols: number; rows: number; take: AttachTake };
+
+export type TerminalPanePort = {
+  lookup(sessionId: string, signal: AbortSignal): Promise<TerminalPaneLocation | undefined>;
+  open(sessionId: string, size: { cols: number; rows: number }, signal: AbortSignal): Promise<TerminalPaneOpened>;
+  close(sessionId: string, signal: AbortSignal): Promise<boolean>;
+  live(signal: AbortSignal): Promise<ReadonlySet<string>>;
+  attach(location: TerminalPaneLocation, request: TerminalPaneAttachRequest, owner: AttachmentOwner, signal: AbortSignal): Promise<TerminalAttachment>;
+};
+
+export const createTerminalPanePort = (runtime: () => Pick<RuntimeClient, 'terminal' | 'openTerminal' | 'closeTerminal' | 'terminals'>, ports: Pick<CliPorts, 'personCapability' | 'terminalHost'>, home: string): TerminalPanePort => ({
+  lookup: async (sessionId, signal) => {
+    const found = await runtime().terminal(sessionId, signal);
+    return found === null ? undefined : found;
+  },
+  open: async (sessionId, size, signal) => {
+    const opened = await runtime().openTerminal(sessionId, size, signal);
+    return { location: opened.terminal, ...(opened.notices === undefined ? {} : { notices: opened.notices }) };
+  },
+  close: (sessionId, signal) => runtime().closeTerminal(sessionId, signal),
+  live: async (signal) => new Set((await runtime().terminals(signal)).map((terminal) => terminal.sessionId)),
+  attach: async (location, request, owner, signal) => {
+    const capability = await ports.personCapability(home);
+    const client = await ports.terminalHost.connect({ socketPath: location.socket, capability }, signal);
+    if (signal.aborted) {
+      client.dispose();
+      signal.throwIfAborted();
+    }
+    const attachment = client.attach({ terminalId: location.terminalId, ...request }, owner);
+    signal.addEventListener('abort', () => client.dispose(), { once: true });
+    return attachment;
+  },
+});
 
 export type TuiBackend = {
   readonly planProfiles: PlanProfiles;
@@ -126,7 +166,7 @@ export type TuiBackend = {
   setSessionInbound?(inbound: SessionInboundPolicy | null): Promise<SessionView>;
   startRun(text: string, options?: StartRunOptions): Promise<RunView>;
   compact(instructions?: string): Promise<RunView>;
-  follow(runId: string, handlers: FollowHandlers): Promise<RunView>;
+  follow(runId: string, handlers: FollowHandlers, signal?: AbortSignal): Promise<RunView>;
   cancel(runId: string): Promise<void>;
   suggest(runId: string, signal: AbortSignal): Promise<string | null>;
   readonly inbox: BusyInbox;
@@ -138,6 +178,7 @@ export type TuiBackend = {
   fileLinks(candidates: readonly string[], signal: AbortSignal): Promise<FileLinks>;
   checkReadableFile?(filePath: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
   copyToClipboard(text: string): Promise<CopyOutcome>;
+  terminal: TerminalPanePort;
   skills(): Promise<SkillsResponse>;
   agents(): Promise<AgentsResponse>;
   network(signal: AbortSignal): Promise<NetworkView>;
@@ -260,10 +301,16 @@ export const createTuiBackend = (
 
   const conversationRuns = (sessionId: string): Promise<RunView[]> => ownRunsOf(runtime(), sessionId);
 
+  const terminalPane = createTerminalPanePort(runtime, ports, paths.home);
+
+  let sessionSwitchSeq = 0;
+
   const adopt = (view: SessionView): SessionView => {
     session = view;
     return view;
   };
+
+  const adoptIfCurrent = (seq: number, view: SessionView): SessionView => (seq === sessionSwitchSeq ? adopt(view) : view);
 
   const accountList = createAccountListReader({ gateway: (use) => withGateway(use), agents: (checking) => runtime().agentAccounts(checking) });
 
@@ -315,6 +362,7 @@ export const createTuiBackend = (
         describe: (server, model, signal) => withIdentityReadFetch(ports, signal, (fetch) => modelDescriber(fetch)(server, model, signal)),
         programModel: (program, measuring) => programModelOf(ports, paths, program, measuring, onWarning),
         serviceModels: networkServiceModels(ports),
+        localGuard: createLocalGuardPort(paths.guard, ports.platform, process.arch, ports),
       };
     },
     storeSecret: (name, value, signal) => storeSecretValue(ports, name, value, AbortSignal.any([closing.signal, signal])),
@@ -357,6 +405,7 @@ export const createTuiBackend = (
       await runtime().clearTrust(shown.inheritedFrom ?? shown.path);
     },
     openSession: async (model, permissionMode, effort) => {
+      const seq = ++sessionSwitchSeq;
       const chosen = model ?? options.model;
       const chosenEffort = effort ?? options.effort;
       const chosenMode = permissionMode ?? options.permissionMode;
@@ -371,12 +420,18 @@ export const createTuiBackend = (
         ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
         ...(session === undefined ? {} : { screen: { carry: session.id } }),
       });
-      return adopt(created.session);
+      return adoptIfCurrent(seq, created.session);
     },
-    resumeSession: async (id, screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen)),
+    resumeSession: async (id, screen) => {
+      const seq = ++sessionSwitchSeq;
+      return adoptIfCurrent(seq, await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen));
+    },
     locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
-    continueSession: async (screen) => adopt(await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'newest' }, options, screen)),
-    sessions: () => listedSessions(runtime(), ports.cwd, closing.signal),
+    continueSession: async (screen) => {
+      const seq = ++sessionSwitchSeq;
+      return adoptIfCurrent(seq, await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen));
+    },
+    sessions: async () => listedSessions(runtime(), ports.cwd, closing.signal, await terminalPane.live(closing.signal)),
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
     toolResult: (runId, callId, offset) => runtime().toolResult(runId, callId, offset),
@@ -409,7 +464,7 @@ export const createTuiBackend = (
     setSessionInbound: async (inbound) => adopt(await runtime().setSessionInbound(current().id, inbound)),
     startRun: async (text, runOptions = {}) => (await runtime().createRun(current().id, text, { history: 'inherit', ...runBoundsOf(options), ...runOptions })).run,
     compact: (instructions) => runtime().compact(current().id, instructions),
-    follow: async (runId, handlers) =>
+    follow: async (runId, handlers, signal) =>
       followRun({
         client: runtime(),
         clock: ports.clock,
@@ -423,7 +478,7 @@ export const createTuiBackend = (
         onChildEnded: handlers.onChildEnded,
         onReconnecting: handlers.onReconnecting,
         onDaemonStopping: handlers.onDaemonStopping,
-        signal: closing.signal,
+        signal: signal === undefined ? closing.signal : AbortSignal.any([closing.signal, signal]),
       }),
     cancel: async (runId) => {
       await runtime().cancel(runId);
@@ -466,7 +521,7 @@ export const createTuiBackend = (
                   ...(frame.data.name === undefined ? {} : { name: frame.data.name }),
                   ...(frame.data.inbound === undefined ? {} : { inbound: frame.data.inbound }),
                 });
-              }
+              } else if (frame.data.type === 'mode.changed' && frame.data.mode !== 'unknown') handlers.modeChanged?.(frame.data.mode);
             }
           },
           onDaemonStopping: () => undefined,
@@ -511,6 +566,7 @@ export const createTuiBackend = (
         return { ok: false, message: `cannot polish ${filePath}: file does not exist or is not readable` };
       }
     },
+    terminal: terminalPane,
     copyToClipboard: async (text) => {
       const terminal = ports.terminal;
       if (terminal === undefined) throw new Error('the clipboard request needs a terminal');

@@ -78,6 +78,7 @@ export type {
   ToolContext,
   ToolLimits,
   BashLimits,
+  PlanModeHost,
   ToolBody,
   ApprovalContent,
   ToolDefinition,
@@ -91,8 +92,43 @@ export type {
 } from './types.ts';
 export { TOOL_VALIDATOR_FAILED_CODE, schemaIdentity, toolRefusalKey, validateToolInput } from './validate.ts';
 export type { ValidationResult } from './validate.ts';
-export { buildSandboxPolicy, createBuiltinTools } from './builtins/index.ts';
-export type { BuiltinToolOffer } from './builtins/index.ts';
+export {
+  buildSandboxPolicy,
+  createBuiltinTools,
+  createWebFetchTool,
+  createWebSearchTool,
+  parseDuckDuckGoHtml,
+  parseWebSearchInput,
+  resolveWebSearchProvider,
+  WEB_FETCH_MAX_OUTPUT_CHARS,
+  WEB_FETCH_MAX_RESPONSE_BYTES,
+  WEB_FETCH_TIMEOUT_MS,
+  WEB_SEARCH_MAX_OUTPUT_CHARS,
+  WEB_SEARCH_MAX_RESPONSE_BYTES,
+  WEB_SEARCH_TIMEOUT_MS,
+  enterPlanModeTool,
+  exitPlanModeTool,
+  EXIT_PLAN_MAX_CHARS,
+  PLAN_MODE_TOOL_TIMEOUT_MS,
+  PLAN_PREVIEW_MAX_CHARS,
+  PLAN_PREVIEW_MAX_LINES,
+  PLAN_REQUEST_CHANGES_LABEL,
+  planPreviewOf,
+} from './builtins/index.ts';
+export type {
+  BuiltinToolOffer,
+  ConcreteWebSearchProvider,
+  WebFetchFormat,
+  WebFetchInput,
+  WebFetchResolvedAddress,
+  WebFetchResolver,
+  WebSearchCreateOptions,
+  WebSearchEndpoints,
+  WebSearchInput,
+  WebSearchOfferConfig,
+  WebSearchProviderName,
+  WebSearchResultItem,
+} from './builtins/index.ts';
 export { hostBashShell } from './builtins/shell.ts';
 export { bashEnvOf, runUserCommand, shellCommandSubject } from './builtins/bash.ts';
 export type { UserCommandHost, UserCommandOutcome } from './builtins/bash.ts';
@@ -156,6 +192,61 @@ export type {
   ReadDenial,
   ReadDenialOptions,
 } from './history/index.ts';
+export {
+  BUILTIN_LSP_SERVERS,
+  JsonRpcConnection,
+  JsonRpcResponseError,
+  LSP_DIAGNOSTICS_WAIT_MS,
+  LSP_EDIT_MAX_DIAGNOSTICS,
+  LSP_IDLE_TIMEOUT_MS,
+  LSP_INIT_TIMEOUT_MS,
+  LSP_MAX_HEADER_BYTES,
+  LSP_MAX_MESSAGE_BYTES,
+  LSP_MAX_OUTPUT_CHARS,
+  LSP_MAX_RESULTS,
+  LSP_OPERATIONS,
+  LSP_REQUEST_TIMEOUT_MS,
+  LSP_SHUTDOWN_GRACE_MS,
+  LSP_STDERR_TAIL_BYTES,
+  LspClient,
+  POSITION_LSP_OPERATIONS,
+  createLspManager,
+  emptyQueryMessage,
+  findExecutable,
+  findWorkspaceRoot,
+  formatLspQueryResult,
+  formatOneBasedRange,
+  formatPostWriteDiagnostics,
+  languageIdOf,
+  pathFromUri,
+  resolveServerSpecs,
+} from './lsp/index.ts';
+export type {
+  JsonRpcHandlers,
+  LspCallHierarchyItem,
+  LspClientOptions,
+  LspConfigSnapshot,
+  LspDiagnostic,
+  LspDiagnosticSeverity,
+  LspHost,
+  LspHoverResult,
+  LspIncomingCall,
+  LspLaunch,
+  LspLocation,
+  LspManager,
+  LspManagerOptions,
+  LspOperation,
+  LspOutgoingCall,
+  LspPosition,
+  LspQueryRequest,
+  LspQueryResult,
+  LspRange,
+  LspServerConfigLike,
+  LspServerSpec,
+  LspSymbolInfo,
+} from './lsp/index.ts';
+export { LSP_TOOL_TIMEOUT_MS, lspTool, postWriteDiagnosticsSuffix } from './builtins/index.ts';
+export type { LspToolInput } from './builtins/index.ts';
 export {
   RIPGREP_BINARY_ASSET,
   RIPGREP_EXECUTABLE_MODE,

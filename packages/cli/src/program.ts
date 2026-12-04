@@ -428,6 +428,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
   internal(INTERNAL_COMMANDS.supervise, deps.entries.supervise);
   internal(INTERNAL_COMMANDS.gateway, deps.entries.gateway);
   internal(INTERNAL_COMMANDS.runtime, deps.entries.runtime);
+  internal(INTERNAL_COMMANDS.terminalHost, deps.entries.terminalHost);
 
   returnInsteadOfExit(program);
   return program;

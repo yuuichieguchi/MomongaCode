@@ -73,7 +73,7 @@ describe('the latest run of a folder is the run made last, whichever session it 
     const entry = async (): Promise<number> => 0;
     const program = buildProgram({
       ports: { version: '9.9.9', home: '/h', cwd: '/c', terminal: undefined } as unknown as CliPorts,
-      entries: { supervise: entry, gateway: entry, runtime: entry },
+      entries: { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry },
       update: () => ({ ports: { self: { kind: 'script', execPath: '/node', script: '/main.js' } } as unknown as UpdatePorts, build: { repo: undefined, teamId: undefined, publicKey: undefined }, endpoints: GITHUB_ENDPOINTS }),
       interrupt: new AbortController().signal,
       helper: NO_HELPER,

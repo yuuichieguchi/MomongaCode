@@ -1,4 +1,4 @@
-export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'conversation'] as const;
+export const MODEL_OUTPUT_KINDS = ['text', 'choice', 'permission', 'memory', 'conversation'] as const;
 
 export type ModelOutputKind = (typeof MODEL_OUTPUT_KINDS)[number];
 
@@ -33,6 +33,8 @@ const JOB_PHRASES: Readonly<Record<ModelJob, string>> = {
 const KIND_JOBS: Readonly<Record<ModelOutputKind, readonly ModelJob[]>> = {
   text: MODEL_JOBS,
   choice: ['classifier', 'memoryReview'],
+  permission: ['classifier'],
+  memory: ['memoryReview'],
   conversation: ['start', 'session'],
 };
 
@@ -40,17 +42,23 @@ type LimitedOutputKind = Exclude<ModelOutputKind, 'text'>;
 
 const KIND_ROLES: Readonly<Record<LimitedOutputKind, string>> = {
   choice: 'only judges approvals',
+  permission: 'only judges approvals',
+  memory: 'only judges memory auto review',
   conversation: 'runs a whole session by itself',
 };
 
 const KIND_ANSWERS: Readonly<Record<ModelOutputKind, 'every' | 'choices' | 'none'>> = {
   text: 'every',
   choice: 'choices',
+  permission: 'choices',
+  memory: 'choices',
   conversation: 'none',
 };
 
 const KIND_REQUEST_REFUSALS: Readonly<Record<LimitedOutputKind, (display: string) => string>> = {
   choice: (display) => modelJobRefusal(display, 'session', { outputKind: 'choice' }),
+  permission: (display) => modelJobRefusal(display, 'session', { outputKind: 'permission' }),
+  memory: (display) => modelJobRefusal(display, 'session', { outputKind: 'memory' }),
   conversation: (display) => `${display} ${KIND_ROLES.conversation}; MomongaCode sends it no model request.`,
 };
 
@@ -64,12 +72,18 @@ const limitedKindOf = (model: Kinded): LimitedOutputKind => {
   return kind;
 };
 
+const roleKindOf = (modelOrKind?: Kinded | ModelOutputKind): LimitedOutputKind => {
+  const kind = typeof modelOrKind === 'string' ? modelOrKind : modelOrKind?.outputKind;
+  if (kind === undefined || kind === 'text') return 'permission';
+  return kind;
+};
+
 export const canDoJob = (model: Kinded, job: ModelJob): boolean => KIND_JOBS[outputKindOf(model)].includes(job);
 
 export const modelsForJob = <T extends Kinded>(models: readonly T[], job: ModelJob): T[] => models.filter((model) => canDoJob(model, job));
 
-export const modelJobRefusal = (display: string, job: ModelJob, model: Kinded): string =>
-  `${display} ${KIND_ROLES[limitedKindOf(model)]}; it cannot be the model for ${JOB_PHRASES[job]}.`;
+export const modelJobRefusal = (display: string, job: ModelJob, modelOrKind?: Kinded | ModelOutputKind): string =>
+  `${display} ${KIND_ROLES[roleKindOf(modelOrKind)]}; it cannot be the model for ${JOB_PHRASES[job]}.`;
 
 export const answersRequest = (model: Kinded, request: { readonly choices?: boolean | undefined }): boolean => {
   const answers = KIND_ANSWERS[outputKindOf(model)];

@@ -321,7 +321,7 @@ describe('the worker guard refuses a product launch of a MomongaCode binary that
 
   it('the product marks the supervisor start, the update check and the daemon start as choosing their store from PATH', () => {
     expect(STORE_CHOOSING.map(([name]) => name).sort()).toEqual(['startDaemon', 'supervise', 'updateCheck']);
-    expect(GIVEN_OR_NO_STORE.map(([name]) => name).sort()).toEqual(['gateway', 'reportVersion', 'runtime']);
+    expect(GIVEN_OR_NO_STORE.map(([name]) => name).sort()).toEqual(['gateway', 'reportVersion', 'runtime', 'terminalHost']);
   });
 
   it('every internal command has a launch entry', () => {
@@ -465,6 +465,7 @@ describe('the modules every worker loads before its test file', () => {
       'packages/foundation/src/system-timing.ts',
       'packages/foundation/src/timing.ts',
       'packages/foundation/src/wait-until.ts',
+      'packages/terminal/src/host-launch.ts',
       'packages/testkit/src/plan-profile-commands.ts',
       'packages/testkit/src/secret-store-env-check.ts',
       'test/support/child-process-guard.ts',

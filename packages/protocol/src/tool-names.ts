@@ -20,9 +20,21 @@ export const READ_OUTPUT_TOOL_NAME = 'ReadOutput';
 
 export const UPDATE_PLAN_TOOL_NAME = 'UpdatePlan';
 
+export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion';
+
+export const WEB_FETCH_TOOL_NAME = 'WebFetch';
+
+export const WEB_SEARCH_TOOL_NAME = 'WebSearch';
+
+export const LSP_TOOL_NAME = 'LSP';
+
+export const ENTER_PLAN_MODE_TOOL_NAME = 'EnterPlanMode';
+
+export const EXIT_PLAN_MODE_TOOL_NAME = 'ExitPlanMode';
+
 export const OPERATION_RULE_TOOLS = ['GitBranch', 'GitStage', 'GitCommit', 'GitFetch', 'GitUpdate', 'GitPush', 'PullRequestStatus', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestComment', 'IssueRead', 'IssueComment'] as const;
 
-export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME] as const;
+export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME, LSP_TOOL_NAME, ENTER_PLAN_MODE_TOOL_NAME, EXIT_PLAN_MODE_TOOL_NAME] as const;
 
 export const POWERSHELL_TOOL_NAME = 'PowerShell';
 

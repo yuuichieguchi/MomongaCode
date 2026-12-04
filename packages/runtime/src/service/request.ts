@@ -44,6 +44,8 @@ export type PutTrustBody = { path: string; decision: 'trusted' | 'untrusted' };
 
 export type McpFolderBody = { cwd: string; env: Record<string, string> };
 
+export type LspFolderBody = { cwd: string; env: Record<string, string>; server?: string };
+
 type RequestSchemaName =
   | 'CreateSessionRequest'
   | 'PatchSessionRequest'
@@ -51,10 +53,12 @@ type RequestSchemaName =
   | 'ResolveApprovalRequest'
   | 'AddInboxRequest'
   | 'UserShellRequest'
+  | 'OpenTerminalRequest'
   | 'CompactSessionRequest'
   | 'ResolveElicitationRequest'
   | 'PutTrustRequest'
   | 'McpFolderRequest'
+  | 'LspFolderRequest'
   | 'AddRuleRequest'
   | 'PolicyVerifyRequest'
   | 'PromoteMemoryRequest'
@@ -79,10 +83,12 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   ResolveApprovalRequest: requestValidator(RUN_API_SCHEMAS.ResolveApprovalRequest),
   AddInboxRequest: requestValidator(RUN_API_SCHEMAS.AddInboxRequest),
   UserShellRequest: requestValidator(RUN_API_SCHEMAS.UserShellRequest),
+  OpenTerminalRequest: requestValidator(RUN_API_SCHEMAS.OpenTerminalRequest),
   CompactSessionRequest: requestValidator(RUN_API_SCHEMAS.CompactSessionRequest),
   ResolveElicitationRequest: requestValidator(RUN_API_SCHEMAS.ResolveElicitationRequest),
   PutTrustRequest: requestValidator(RUN_API_SCHEMAS.PutTrustRequest),
   McpFolderRequest: requestValidator(RUN_API_SCHEMAS.McpFolderRequest),
+  LspFolderRequest: requestValidator(RUN_API_SCHEMAS.LspFolderRequest),
   AddRuleRequest: requestValidator(RUN_API_SCHEMAS.AddRuleRequest),
   PolicyVerifyRequest: requestValidator(RUN_API_SCHEMAS.PolicyVerifyRequest),
   PromoteMemoryRequest: requestValidator(RUN_API_SCHEMAS.PromoteMemoryRequest),

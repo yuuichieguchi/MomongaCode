@@ -8,6 +8,7 @@ import { AUTO_MODE_DATASET_TEXT } from './auto-mode-dataset.ts';
 import { ConfigError, rethrowIfTransient } from './config-error.ts';
 import { isAbsentPathError, parseJsonText } from './json-file.ts';
 import { layoutOf } from './layout.ts';
+import { localGuardCatalogEntryOf } from './local-guard.ts';
 import type { ResolvedModel, ResolvedModels } from './models.ts';
 import { endpointKeyOf, upstreamEndpointOf } from './probe-record-key.ts';
 import { knownKeyOf, probeKeyOf } from './probe-key.ts';
@@ -76,6 +77,11 @@ const autoFitViewOf = (model: string, key: AutoFitKey, record: AutoFitRecord | u
 };
 
 export const classifierIdentityOf = (target: ResolvedModelTarget, probeKey: KnownProbeKey | undefined): string => {
+  if (target.adapter === 'local-guard') {
+    const entry = localGuardCatalogEntryOf(target.model);
+    if (entry === undefined) throw new Error(`the local-guard model ${target.model} is not in the catalog`);
+    return `local-guard:${target.model}:${entry.onnxSha256}`;
+  }
   if (target.adapter !== 'managed') return knownKeyOf({ subject: 'endpoint', endpoint: endpointKeyOf(upstreamEndpointOf(target)), model: target.model }).canonical;
   if (probeKey === undefined) throw new Error(`the managed server of the classifier model has no probe key that was read`);
   return probeKey.canonical;
@@ -130,7 +136,7 @@ export const classifierChainIdentityOf = (models: ResolvedModels, classifier: st
 };
 
 export const classifierCodeDigestOf = (code: ClassifierCode, outputKind: ModelOutputKind = 'text'): string =>
-  outputKind === 'choice' && code.choiceQuestions !== undefined
+  outputKind !== 'text' && outputKind !== 'conversation' && code.choiceQuestions !== undefined
     ? sha256Hex(canonicalJson({ choiceQuestions: code.choiceQuestions }))
     : sha256Hex(canonicalJson({ instructions: code.instructions, verdictSchema: code.verdictSchema }));
 

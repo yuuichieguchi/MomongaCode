@@ -1,10 +1,11 @@
 import { NO_COLOR_ENV } from '@momonga/foundation';
 import { TUI_THEMES } from '@momonga/config';
 import type { TuiTheme } from '@momonga/config';
-import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn } from './surface.ts';
+import type { CellColour } from '@momonga/terminal';
+import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, paletteColourOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn } from './surface.ts';
 import type { ReportedBackground, Rgb, Side, SurfaceName } from './surface.ts';
 
-export type TextStyle = { color?: string; backgroundColor?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean };
+export type TextStyle = { color?: string; backgroundColor?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean; strikethrough?: boolean };
 
 export type Paint = { truecolor: string; ansi256: number };
 
@@ -247,4 +248,65 @@ export const styleOf = (tokens: readonly StyleToken[], appearance: Appearance = 
 export const borderOf = (token: StyleToken, appearance: Appearance = current, theme: ThemeId = shownTheme): { borderColor?: string } => {
   const { color } = styleOfToken(token, appearance, theme);
   return color === undefined ? {} : { borderColor: color };
+};
+
+const OWN_COLOURS = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'blackBright', 'redBright', 'greenBright', 'yellowBright', 'blueBright', 'magentaBright', 'cyanBright', 'whiteBright'] as const;
+
+const XTERM_JS_OWN_RGB: readonly number[] = [0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x75507b, 0x06989a, 0xd3d7cf, 0x555753, 0xef2929, 0x8ae234, 0xfce94f, 0x729fcf, 0xad7fa8, 0x34e2e2, 0xeeeeec];
+
+const PALETTE_FIRST_EXTENDED = OWN_COLOURS.length;
+const PALETTE_LAST = 255;
+const TRUECOLOR_LEVEL = 3;
+
+const channelsOfNumber = (rgb: number): Rgb => ({ r: (rgb >> 16) & 0xff, g: (rgb >> 8) & 0xff, b: rgb & 0xff });
+
+const squaredDistance = (a: Rgb, b: Rgb): number => (a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2;
+
+const nearestOf = (rgb: number, candidates: readonly number[], colourOfCandidate: (candidate: number) => Rgb): number => {
+  const target = channelsOfNumber(rgb);
+  let best = candidates[0];
+  if (best === undefined) throw new Error('no colour to choose from');
+  let bestDistance = squaredDistance(target, colourOfCandidate(best));
+  for (const candidate of candidates) {
+    const distance = squaredDistance(target, colourOfCandidate(candidate));
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+};
+
+const OWN_INDEXES: readonly number[] = XTERM_JS_OWN_RGB.map((_, index) => index);
+
+const EXTENDED_INDEXES: readonly number[] = Array.from({ length: PALETTE_LAST - PALETTE_FIRST_EXTENDED + 1 }, (_, offset) => PALETTE_FIRST_EXTENDED + offset);
+
+const ownRgbOf = (index: number): Rgb => {
+  const rgb = XTERM_JS_OWN_RGB[index];
+  if (rgb === undefined) throw new Error(`no own colour ${index}`);
+  return channelsOfNumber(rgb);
+};
+
+export const nearest16 = (rgb: number): number => nearestOf(rgb, OWN_INDEXES, ownRgbOf);
+
+export const nearest256 = (rgb: number): number => nearestOf(rgb, EXTENDED_INDEXES, paletteColourOf);
+
+const numberOfRgb = ({ r, g, b }: Rgb): number => (r << 16) | (g << 8) | b;
+
+const ownColourName = (index: number): string => {
+  const name = OWN_COLOURS[index];
+  if (name === undefined) throw new Error(`no own colour ${index}`);
+  return name;
+};
+
+export const paneColourOf = (colour: CellColour, appearance: Appearance = current): string | undefined => {
+  if (colour.mode === 'default' || appearance.noColor || appearance.level < ANSI16_LEVEL) return undefined;
+  if (colour.mode === 'palette') {
+    if (colour.index < PALETTE_FIRST_EXTENDED) return ownColourName(colour.index);
+    return appearance.level === ANSI16_LEVEL ? ownColourName(nearest16(numberOfRgb(paletteColourOf(colour.index)))) : `ansi256(${colour.index})`;
+  }
+  if (appearance.level === ANSI16_LEVEL) return ownColourName(nearest16(colour.rgb));
+  if (appearance.level === ANSI256_LEVEL) return `ansi256(${nearest256(colour.rgb)})`;
+  if (appearance.level === TRUECOLOR_LEVEL) return hexOf(channelsOfNumber(colour.rgb));
+  throw new Error(`no colour level ${appearance.level}`);
 };

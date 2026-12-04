@@ -103,6 +103,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/sessions/:id/inspector/context/exclude`, `POST /v1/sessions/:id/inspector/memory/control`
 - `POST /v1/approvals/:id`
 - `POST /v1/sessions/:id/user-shell`, `DELETE /v1/sessions/:id/user-shell`
+- `GET /v1/sessions/:id/terminal`, `POST /v1/sessions/:id/terminal`, `DELETE /v1/sessions/:id/terminal`, `GET /v1/terminals`
 - `POST /v1/sessions/:id/suggestion`
 - `POST /v1/sessions/:id/warnings/start`, `POST /v1/sessions/:id/warnings/shown`
 - `POST /v1/mcp/servers/:name/authorization`, `DELETE /v1/mcp/servers/:name/authorization`
@@ -112,7 +113,10 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/guidelines`, `POST /v1/guidelines/:version/rollback`
 - `POST /v1/memories`, `PATCH /v1/memories/:id`, `DELETE /v1/memories/:id`, `POST /v1/memories/:id/accept`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/restore`, `POST /v1/memories/:id/promote`, `POST /v1/memory-judgements/shown`
 - `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`
+- `POST /v1/lsp/restart`, `POST /v1/lsp/stop`
 - `PUT /v1/trust`, `DELETE /v1/trust`
+
+The terminal host of the terminal pane checks the same capability, in constant time, on the first message of every connection, reading it from the home each time. The shell of the pane runs under the same protection as a `!` command: where that protection is available the home is denied to it, and where it is not the person is warned as for `!`.
 
 ## Provenance verification routes
 

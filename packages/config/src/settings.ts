@@ -9,7 +9,7 @@ import { MCP_EXPANSION_PATTERN, mcpServerNameProblem, mcpServerUrlProblem } from
 import type { PlanProfile } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
-import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES } from './settings-schema.ts';
+import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
 import { DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_RETENTION_DAYS } from './setting-defaults.ts';
 import type { OutputSettings } from './output-settings.ts';
 
@@ -207,11 +207,29 @@ export type AcpAgentTarget = {
   capabilities?: undefined;
 };
 
-export type ModelTarget = ManagedTarget | ChatCompletionsTarget | OpenResponsesTarget | PlanOpenResponsesTarget | AnthropicTarget | GeminiTarget | OllamaTarget | SystemOneTarget | AcpAgentTarget;
+export type LocalGuardTarget = {
+  adapter: 'local-guard';
+  model: string;
+  billing?: TargetBilling;
+  maxConcurrency?: number;
+  admissionTimeoutMs?: number;
+};
+
+export type ModelTarget =
+  | ManagedTarget
+  | ChatCompletionsTarget
+  | OpenResponsesTarget
+  | PlanOpenResponsesTarget
+  | AnthropicTarget
+  | GeminiTarget
+  | OllamaTarget
+  | SystemOneTarget
+  | AcpAgentTarget
+  | LocalGuardTarget;
 
 type ConnectionKeys = 'adapter' | 'answers' | 'idempotencyKeyHeader' | 'billing' | 'baseUrl' | 'socketPath' | 'apiKeyEnv' | 'apiKeySecret' | 'plan' | 'apiVersion' | 'server' | 'binary' | 'readyTimeoutMs';
 
-type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget | AcpAgentTarget
+type EntryOf<Target extends ModelTarget> = Target extends SystemOneTarget | AcpAgentTarget | LocalGuardTarget
   ? { id: string } & Omit<Target, ConnectionKeys | 'model'>
   : Target extends ModelTarget
     ? { id: string; effort?: ReasoningEffort } & Omit<Target, ConnectionKeys | 'model'>
@@ -380,6 +398,18 @@ export type ResolvedAcpAgentTarget = {
   admissionTimeoutMs: number;
 };
 
+export type ResolvedLocalGuardTarget = {
+  adapter: 'local-guard';
+  model: string;
+  provider: string;
+  toolCalling: 'none';
+  billing: TargetBilling;
+  capabilities: TargetCapabilities & { maxConcurrency: number };
+  writtenCapabilities: Record<string, never>;
+  maxConcurrency: number;
+  admissionTimeoutMs: number;
+};
+
 export type ResolvedModelTarget =
   | ResolvedAcpAgentTarget
   | ResolvedManagedTarget
@@ -389,7 +419,8 @@ export type ResolvedModelTarget =
   | ResolvedAnthropicTarget
   | ResolvedGeminiTarget
   | ResolvedOllamaTarget
-  | ResolvedSystemOneTarget;
+  | ResolvedSystemOneTarget
+  | ResolvedLocalGuardTarget;
 
 export type ModelRole = (typeof MODEL_ROLES)[number];
 
@@ -538,6 +569,34 @@ export type OperationsSettings = { protectedRefs?: string[]; approval?: Record<s
 
 export type SessionsSettings = { inbound?: SessionInboundPolicy };
 
+export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDERS)[number];
+
+export type WebSearchSettings = { provider?: WebSearchProvider; searxngUrl?: string };
+
+export type ResolvedWebSearchSettings = { provider: WebSearchProvider; searxngUrl?: string };
+
+export type LspServerConfig = {
+  command?: string;
+  args?: string[];
+  extensions?: string[];
+  env?: Record<string, string>;
+  initializationOptions?: Record<string, unknown>;
+  rootMarkers?: string[];
+  disabled?: boolean;
+};
+
+export type LspSettings = {
+  enabled?: boolean;
+  diagnosticsOnEdit?: boolean;
+  servers?: Record<string, LspServerConfig>;
+};
+
+export type ResolvedLspSettings = {
+  enabled: boolean;
+  diagnosticsOnEdit: boolean;
+  servers: Record<string, LspServerConfig>;
+};
+
 export type Settings = {
   permissions?: PermissionsSettings;
   env?: Record<string, string>;
@@ -580,6 +639,8 @@ export type Settings = {
   skillPolicies?: Record<string, SkillPolicySpec>;
   tracePolicies?: VigilTraceCondition[];
   sessions?: SessionsSettings;
+  webSearch?: WebSearchSettings;
+  lsp?: LspSettings;
 };
 
 export type TuiTheme = (typeof TUI_THEMES)[number];
@@ -767,6 +828,22 @@ export const assertSettings = (value: unknown, source: string, planProfiles: Rea
   if (endpoint !== undefined) {
     const problem = transportUrlProblem(endpoint);
     if (problem !== undefined) throw new ConfigError(invalidSettingsMessage(source, '/telemetry/otlp/endpoint', transportUrlMessage('the address', endpoint, problem)));
+  }
+  if (settings.webSearch?.searxngUrl !== undefined && !isAbsoluteHttpUrl(settings.webSearch.searxngUrl)) {
+    throw new ConfigError(`${source}: invalid settings at /webSearch/searxngUrl: not an absolute http or https URL`);
+  }
+  for (const [id, server] of Object.entries(settings.lsp?.servers ?? {})) {
+    const pointer = `/lsp/servers/${escapePointerSegment(id)}`;
+    if (server.command !== undefined && server.command.trim() === '') {
+      throw new ConfigError(`${source}: invalid settings at ${pointer}/command: command cannot be blank`);
+    }
+    if (server.extensions !== undefined) {
+      server.extensions.forEach((ext, index) => {
+        if (!ext.startsWith('.') || ext.length < 2) {
+          throw new ConfigError(`${source}: invalid settings at ${pointer}/extensions/${index}: extension must start with "." (for example ".ts")`);
+        }
+      });
+    }
   }
   return settings;
 };

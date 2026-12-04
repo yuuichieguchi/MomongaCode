@@ -233,6 +233,10 @@ export const fakeRuntime = (): FakeRuntime => {
     health: unexpected('health'),
     agentAccounts: unexpected('agentAccounts'),
     suggestion: unexpected('suggestion'),
+    terminal: unexpected('terminal'),
+    openTerminal: unexpected('openTerminal'),
+    closeTerminal: unexpected('closeTerminal'),
+    terminals: unexpected('terminals'),
     view: () => {
       record('view');
       return runtime;
@@ -384,6 +388,9 @@ export const fakeRuntime = (): FakeRuntime => {
       };
     },
     elicitations: unexpected('elicitations'),
+    lspStatus: async () => ({ enabled: true, diagnosticsOnEdit: true, trusted: true, servers: [] }),
+    lspRestart: async () => [],
+    lspStop: async () => [],
     editMemory: unexpected('editMemory'),
     inspector: unexpected('inspector'),
     inspectorExcludeContextItem: unexpected('inspectorExcludeContextItem'),

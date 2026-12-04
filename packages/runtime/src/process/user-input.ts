@@ -7,10 +7,10 @@ import type { Clock, FileSystem } from '@momonga/foundation';
 import { tokensForText } from '@momonga/protocol';
 import type { ProtectionOnlySandbox } from '@momonga/sandbox';
 import type { RuntimeStore, Session } from '@momonga/store';
-import { listDirectoryEntries, runUserCommand } from '@momonga/tools';
-import type { ChildLaunch, UserPolicy, UserPolicyFacts } from '@momonga/tools';
+import { listDirectoryEntries, resolveBashPath, runUserCommand } from '@momonga/tools';
+import type { ChildLaunch, ShellHost, UserPolicy, UserPolicyFacts } from '@momonga/tools';
 import { permissionRulesFor } from '../governance/rules.ts';
-import type { SettingsPort, ToolRuntimePort, UserInputPort } from '../ports.ts';
+import type { SettingsPort, TerminalLaunch, ToolRuntimePort, UserInputPort } from '../ports.ts';
 import { holdSandbox } from '../worker/held-sandbox.ts';
 
 export type UserInputOptions = {
@@ -63,6 +63,24 @@ export const mentionTargetOf = async (
   return stat.isFile() ? { absolute, shown: mention, kind: 'file', size: stat.size } : undefined;
 };
 
+const TERMINAL_TYPE = 'xterm-256color';
+
+const passesCheck = async (shellHost: Pick<ShellHost, 'isExecutable'>, file: string): Promise<boolean> => {
+  try {
+    return await shellHost.isExecutable(file);
+  } catch {
+    return false;
+  }
+};
+
+export const terminalShellOf = async (env: Readonly<Record<string, string>>, shellHost: Pick<ShellHost, 'platform' | 'isExecutable'>): Promise<string> => {
+  const shell = env['SHELL'];
+  if (shell !== undefined && path.isAbsolute(shell) && (await passesCheck(shellHost, shell))) return shell;
+  return resolveBashPath(shellHost.platform, { isExecutable: shellHost.isExecutable, env });
+};
+
+export const terminalEnvOf = (env: Readonly<Record<string, string>>): Record<string, string> => ({ ...env, TERM: TERMINAL_TYPE });
+
 export const createUserInputPort = ({ tools, policy, store, settings, clock, home, unsandboxed, files, childLaunch }: UserInputOptions): UserInputPort => {
   const factsFor = async (session: Session, signal: AbortSignal): Promise<UserPolicyFacts> => {
     const env = await tools.envFor(session, signal);
@@ -108,6 +126,14 @@ export const createUserInputPort = ({ tools, policy, store, settings, clock, hom
         onOutput: io.onOutput,
         drainIdleMs: (await settings.tools(session, io.signal)).bash.drainIdleMs,
       });
+    },
+    terminal: async (session, { signal }): Promise<TerminalLaunch> => {
+      const facts = await factsFor(session, signal);
+      const shell = await terminalShellOf(facts.env, tools.shellHost);
+      const cwd = facts.session.cwd;
+      const { file, args } = unsandboxed.commandOf({ argv: [shell, '-l'], cwd, env: facts.env }, facts.sandboxPolicy);
+      const { protection } = unsandboxed;
+      return { file, args, cwd, env: terminalEnvOf(facts.env), ...(protection.kind === 'unprotected' ? { unprotected: protection.reason } : {}) };
     },
   };
 };

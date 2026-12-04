@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { pollUntil } from '@momonga/testkit';
 import { defaultTuiSettings } from '@momonga/config';
 import { configCommand } from '../../src/tui/commands/config.ts';
 import { DEFAULT_SLASH_COMMANDS } from '../../src/tui/commands/index.ts';
@@ -6,6 +7,8 @@ import { slashMenuEntries } from '../../src/tui/screen/menu.tsx';
 import { KEYS, TUI_TEST_TIMEOUT_MS } from '../ink-helpers.ts';
 import { freshPlace } from './settings-harness.tsx';
 import { startOnTerminal } from './terminal-app.tsx';
+import { startAtRealTiming } from './keys-shown-screen.tsx';
+import { NEEDS_SESSION_NOTE } from '../../src/tui/slash.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -59,6 +62,9 @@ describe('slashMenuEntries after a space', () => {
     expect(slashMenuEntries('/context guideline l', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/context guideline list', '/context guideline rollback']);
     expect(slashMenuEntries('/context guideline li', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/context guideline list']);
     expect(slashMenuEntries('/tui mouse ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/tui mouse on', '/tui mouse off']);
+    expect(slashMenuEntries('/terminal ', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/terminal close']);
+    expect(slashMenuEntries('/terminal ', DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({ completeText: '/terminal close ', runText: '/terminal close', continueOnEnter: false });
+    expect(slashMenuEntries('/terminal c', DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toEqual(['/terminal close']);
     expect(slashMenuEntries('/memory review', DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({ key: '/memory review', continueOnEnter: false });
   });
 
@@ -95,6 +101,7 @@ describe('slashMenuEntries after a space', () => {
       ['/effort ', '/effort reset'],
       ['/theme ', '/theme dark'],
       ['/tui ', '/tui mouse'],
+      ['/terminal ', '/terminal close'],
     ] as const) {
       expect(slashMenuEntries(prefix, DEFAULT_SLASH_COMMANDS)?.map((entry) => entry.key)).toContain(expected);
     }
@@ -125,7 +132,7 @@ describe('slashMenuEntries after a space', () => {
         continueOnEnter: true,
       });
     }
-    for (const typed of ['/memory', '/skills', '/trace', '/mode', '/config', '/tui', '/mcp', '/rule', '/auto-mode', '/network', '/effort', '/style', '/theme'] as const) {
+    for (const typed of ['/memory', '/skills', '/trace', '/mode', '/config', '/tui', '/mcp', '/rule', '/auto-mode', '/network', '/effort', '/style', '/theme', '/terminal'] as const) {
       expect(slashMenuEntries(typed, DEFAULT_SLASH_COMMANDS)?.[0]).toMatchObject({
         continueOnEnter: false,
       });
@@ -224,6 +231,43 @@ describe('staged slash subcommand completion in the terminal UI', () => {
     await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('/auth status')) && lines.some((line) => line.includes('/auth logout')), 'Enter on /auth opens subcommand menu');
     expect(ran).toEqual([['sandbox', 'check']]);
     app.close();
+  });
+});
+
+describe('/terminal in the slash menu (terminal-pane-tui D9, D20, D21)', () => {
+  it('offers /terminal close after a space; Tab completes it and Enter runs it', async () => {
+    const place = freshPlace();
+    const app = await startOnTerminal(SIZE, { settingsPlace: { home: place.home, projectDir: place.project } });
+    await app.type('/terminal', (lines) => lines.some((line) => line.includes('› /terminal')) && lines.some((line) => line.includes('Open or focus the terminal pane')), 'the /terminal row shows its description');
+    await app.type(' ', (lines) => lines.some((line) => line.includes('› /terminal close')) && lines.some((line) => line.includes("End this session's terminal")), 'the close row appears after a space');
+    await app.type(KEYS.tab, (lines) => cardHas(lines, '/terminal close') && !lines.some((line) => line.includes('› /terminal close')), 'Tab completes /terminal close and closes the menu');
+    await app.type(KEYS.enter, (lines) => !cardHas(lines, '/terminal close'), 'Enter runs /terminal close');
+    await pollUntil(() => app.backend.terminal.closes.length === 1, { description: 'the DELETE of /terminal close', boundMs: 3000 });
+    expect(app.backend.terminal.closes).toEqual(['session-1']);
+    app.close();
+  });
+
+  it('an unknown word prints the subcommand rows of the slash-menu rule and asks the runtime nothing', async () => {
+    const place = freshPlace();
+    const app = await startOnTerminal(SIZE, { settingsPlace: { home: place.home, projectDir: place.project } });
+    await app.type('/terminal nope', (lines) => cardHas(lines, '/terminal nope'), 'the typed line');
+    await app.type(KEYS.enter, (lines) => lines.some((line) => line.includes('/terminal has no subcommand nope; it has these subcommands:')) && lines.some((line) => line.includes("/terminal close  End this session's terminal")) && lines.some((line) => line.includes('usage: /terminal [close]')), 'the refusal rows and the usage line');
+    expect(app.backend.terminal.opens).toEqual([]);
+    expect(app.backend.terminal.closes).toEqual([]);
+    app.close();
+  });
+
+  it('/terminal with no model connected prints the needs-session note and opens nothing', async () => {
+    const started = await startAtRealTiming({ options: { models: [], accounts: [], callbackArrives: false }, ready: 'Continue with ChatGPT' });
+    started.app.stdin.write(KEYS.escape);
+    await started.untilShown('/login');
+    await started.settled();
+    await started.submit('/terminal');
+    await started.untilShown(NEEDS_SESSION_NOTE);
+    await started.settled();
+    expect(started.backend.terminal.opens).toEqual([]);
+    expect(started.backend.terminal.lookups).toEqual([]);
+    started.app.unmount();
   });
 });
 

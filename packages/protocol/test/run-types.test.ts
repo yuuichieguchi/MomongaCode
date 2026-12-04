@@ -268,6 +268,7 @@ describe('run event payloads', () => {
       status: 'completed' | 'failed';
       output: string;
       content?: unknown[];
+      images?: { mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string }[];
       truncated?: boolean;
       handle?: string;
       denial?: { source: 'sandbox' | 'rule' | 'mode' | 'setting' | 'hook' | 'mandate' | 'superseded' | 'held'; reason: string };

@@ -506,6 +506,22 @@ describe('auto-mode status picks the classifier like the check', () => {
       /The model "missing-model" is not configured\. Configured models:/,
     );
   });
+
+  it('refuses a memory-only local-guard model named as classifier', async () => {
+    const { ports } = statusPortsFor(
+      userModelsOf(
+        {
+          connections: [LOCAL_CONNECTION, { adapter: 'local-guard', models: [{ id: 'momonga-memory-guard-small' }] }],
+          start: WORKER_MODEL,
+        },
+        PLAN_PROFILES,
+      ),
+      undefined,
+    );
+    await expect(
+      autoModeStatus(ports, { classifier: 'momonga-memory-guard-small', surface: 'cli', signal: NEVER_INTERRUPTED }),
+    ).rejects.toThrow('momonga-memory-guard-small only judges memory auto review; it cannot be the model for approvals.');
+  });
 });
 
 describe('auto-mode check rejects conversation models cleanly (M1)', () => {

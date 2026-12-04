@@ -1,5 +1,5 @@
 import { INDICATOR_DEFINITIONS_VERSION, TERMINAL_STATUSES, completionMutates, delegationOfMandate, heldEndOf, pinnedMandateOf, reconciliationMutates, toolRowViewOf } from '@momonga/protocol';
-import type { MutationFacts, PermissionOption, PinnedCompletion, RunFactsAnswers, RunFactsDenials, RecoveryCause, RecoveryEpisodeView, RecoveryOutcome, RunEvent, RunFactsView, RunFactsVerification, ToolRowView } from '@momonga/protocol';
+import type { MutationFacts, PermissionOption, PinnedCompletion, PublicRunEvent, RunFactsAnswers, RunFactsDenials, RecoveryCause, RecoveryEpisodeView, RecoveryOutcome, RunEvent, RunFactsView, RunFactsVerification, ToolRowView } from '@momonga/protocol';
 import type { RunInfo } from './types.ts';
 
 type Episode = {
@@ -63,7 +63,9 @@ export const FACTS_EVENT_TYPES = [
 
 type Unleased<E> = E extends unknown ? Omit<E, 'leaseToken'> : never;
 
-export type FactsEvent = Unleased<RunEvent>;
+export type FactsEvent =
+  | Unleased<RunEvent>
+  | Extract<PublicRunEvent, { type: Exclude<(typeof FACTS_EVENT_TYPES)[number], 'run.started'> }>;
 
 export type FactsFold = { add(event: FactsEvent): void; finish(info: RunInfo): RunFactsView };
 

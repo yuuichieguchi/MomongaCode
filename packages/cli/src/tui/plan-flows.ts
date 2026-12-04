@@ -49,7 +49,7 @@ export type PlanFlowPorts = OverlayPorts & {
   signedIn(): Promise<void>;
   readonly found: FoundServers;
   readonly model: () => string | undefined;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
   cancellable?<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
   invitationAnswered(): void;
   untilNextKey(): AbortSignal;

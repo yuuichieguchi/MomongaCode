@@ -1,5 +1,5 @@
 import { COMMAND_PREFIX_SUFFIX, NETWORK_RULE_SUBJECT, hasBalancedParentheses } from '@momonga/config';
-import { normalizedHosts } from '@momonga/foundation';
+import { formatHostEntry, normalizedHosts } from '@momonga/foundation';
 import type { PathProbes } from '@momonga/foundation';
 import { analyzeSource } from './command-dialect.ts';
 import { absoluteFrom } from './path-match.ts';
@@ -27,6 +27,14 @@ const suggestForPath = async (tool: PolicyTool, subject: Extract<PermissionSubje
   return `${tool.name}(/${resolution.path})`;
 };
 
+const suggestWebNetworkRule = (subject: Extract<PermissionSubject, { kind: 'web' }>): string | undefined => {
+  if (subject.host === '') return undefined;
+  const isDefault =
+    (subject.url.startsWith('https://') && subject.port === 443) ||
+    (subject.url.startsWith('http://') && subject.port === 80);
+  return `${NETWORK_RULE_SUBJECT}(${formatHostEntry({ host: subject.host, port: isDefault ? undefined : subject.port })})`;
+};
+
 export const suggestAllowRule = async (
   tool: PolicyTool,
   subject: PermissionSubject,
@@ -49,12 +57,17 @@ export const suggestAllowRule = async (
       return subject.approval === 'always' ? undefined : subject.tool;
     case 'agent':
       return UNMATCHABLE_AGENT_CHARACTERS.test(subject.agent) ? undefined : `${subject.tool}(${subject.agent})`;
+    case 'web':
+      return suggestWebNetworkRule(subject);
+    case 'web_search':
+      return tool.name;
     case 'none':
       return tool.name;
   }
 };
 
 export const suggestNetworkRule = (subject: PermissionSubject): string | undefined => {
+  if (subject.kind === 'web') return suggestWebNetworkRule(subject);
   if (subject.kind !== 'command' || subject.network === undefined || subject.network === 'open') return undefined;
   const hosts = normalizedHosts(subject.network.hosts);
   const [host] = hosts;

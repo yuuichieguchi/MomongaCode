@@ -121,6 +121,7 @@ describe('built-in commands', () => {
       clipboard: unusedClipboard,
       refusedWhileRunning: () => false,
       status: () => [],
+      pane: { open: () => undefined, close: () => undefined },
       ...overrides,
     };
     return { context, infos, modes, models };
@@ -261,6 +262,7 @@ const contextWith = (backendOptions: FakeBackendOptions = {}) => {
     clipboard: unusedClipboard,
     refusedWhileRunning: () => false,
     status: () => [],
+    pane: { open: () => undefined, close: () => undefined },
   };
   return { context, infos, runs, backend };
 };

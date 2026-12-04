@@ -7,11 +7,12 @@ import { SWEEP_INTERVAL_MS } from '@momonga/foundation';
 import { keptSettingsDirectory } from '@momonga/config';
 import { DEFAULT_RESTART_POLICY, STDIO_FLUSH_MS, childRestartBoundMs } from '@momonga/supervisor';
 import { readyBoundOfStallMs } from '../packages/cli/src/daemon/ensure-daemon.ts';
+import { skipCase, titleOf } from './support/cases.ts';
 import { runCli, stopDaemonCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
 import type { E2eHome } from './support/home.ts';
-import { CLIENT_STARTED_AT_SHAPE, EVENT_ID_SHAPE, STUB_DECLARED_NAME, STUB_HOOK_SETTLED_BOUND_MS, asyncStubItem, writeStubHooks, STUB_FORMS, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, eventIdOf, wakeItemsApartFromTheirEvent, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
+import { CLIENT_STARTED_AT_SHAPE, EVENT_ID_SHAPE, STUB_DECLARED_NAME, STUB_HOOK_SETTLED_BOUND_MS, asyncStubItem, writeStubHooks, STUB_SECOND_DECLARED_NAME, STUB_WAKE_TAG, eventIdOf, wakeItemsApartFromTheirEvent, installStub, recordsTagged, untilStubRecords } from './support/integration-stub.ts';
 import type { InstallStubOptions, InstalledStub, StubRecord } from './support/integration-stub.ts';
 import { answerTrust, ptyHostPidOf, spawnPty, untilRunEnds } from './support/pty.ts';
 import type { PtySession } from './support/pty.ts';
@@ -150,8 +151,11 @@ const killRuntimeOnly = async (supervisor: SupervisorClient, onceGone: () => voi
 };
 
 describe('integration stub: the terminal UI', () => {
-  for (const form of STUB_FORMS) {
-    it(`the terminal UI fires SessionStart startup at open and SessionEnd prompt_input_exit at /exit with the same client, its hooks carrying both declared values (${form} form)`, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  for (const { form, title, skip } of [
+    { form: 'async' as const, title: titleOf('integration-stub-pty-lifecycle-async'), skip: skipCase('integration-stub-pty-lifecycle-async') },
+    { form: 'awaited' as const, title: titleOf('integration-stub-pty-lifecycle-awaited'), skip: skipCase('integration-stub-pty-lifecycle-awaited') },
+  ]) {
+    it.skipIf(skip)(title, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
       const { home, stub, fake } = await prepare({ form }, [textReply('hello from the model')]);
       if (form === 'awaited') stub.answer('SessionStart', { stdout: 'stub context for the tui' });
 
@@ -181,7 +185,7 @@ describe('integration stub: the terminal UI', () => {
     });
   }
 
-  it('a terminal UI ended by SIGTERM gets SessionEnd other', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-sigterm'))(titleOf('integration-stub-pty-sigterm'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')]);
 
     const pty = await openTui(home);
@@ -199,7 +203,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('/clear and /resume end the old record and start the new one, paired by client_id', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-clear-resume'))(titleOf('integration-stub-pty-clear-resume'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')]);
 
     const pty = await openTui(home);
@@ -231,7 +235,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('every hook of the terminal UI carries an event_id, hooks of one event share it, and of two SessionEnd records the later one has the greater id', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-event-id'))(titleOf('integration-stub-pty-event-id'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')]);
 
     const pty = await openTui(home);
@@ -255,7 +259,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('a wake on Stop starts a new run after the first run ends while the terminal UI is open, and none for a -p client after it closed', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-wake-stop'))(titleOf('integration-stub-pty-wake-stop'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('first answer'), textReply('woken and answering'), textReply('the -p answer')]);
 
     const pty = await openTui(home);
@@ -285,7 +289,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('a run that goes on after its terminal UI closed carries the values in the hooks of events before the close and none after it', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-closed-mid-run'))(titleOf('integration-stub-pty-closed-mid-run'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const stub = installStub(home, { form: 'async' });
     const notes = path.join(home.project, 'notes.txt');
@@ -317,7 +321,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('a daemon stop and restart with the terminal UI still open fires no SessionStart and no SessionEnd on reconnect', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-daemon-restart'))(titleOf('integration-stub-pty-daemon-restart'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'awaited' }, [textReply('after the restart')]);
 
     const pty = await openTui(home);
@@ -336,7 +340,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('a daemon stop while a held run drains, with the terminal UI open, fires no SessionEnd, and after the restore no SessionStart and the same client_id', { timeout: e2eTestTimeoutMs(E2E_TEST_TIMEOUT_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS) }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-daemon-drain'))(titleOf('integration-stub-pty-daemon-drain'), { timeout: e2eTestTimeoutMs(E2E_TEST_TIMEOUT_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS) }, async () => {
     const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('the held answer'), textReply('after the restore')]);
     const held = fake.hold();
 
@@ -361,7 +365,7 @@ describe('integration stub: the terminal UI', () => {
     });
   });
 
-  it('a runtime process killed alone and started again in the same generation fires no SessionEnd and no SessionStart for the open terminal UI, whose next hooks carry the same client_id', { timeout: CRASH_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-runtime-restart'))(titleOf('integration-stub-pty-runtime-restart'), { timeout: CRASH_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('after the crash')], SHORT_STALL_SETTINGS);
 
     const pty = await openTui(home);
@@ -381,7 +385,7 @@ describe('integration stub: the terminal UI', () => {
     );
   });
 
-  it('a runtime process killed alone together with its terminal UI gets one SessionEnd other for that client after the ready-wait bound', { timeout: CRASH_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-runtime-and-tui-killed'))(titleOf('integration-stub-pty-runtime-and-tui-killed'), { timeout: CRASH_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')], SHORT_STALL_SETTINGS);
 
     const pty = await openTui(home);
@@ -402,7 +406,7 @@ describe('integration stub: the terminal UI', () => {
     );
   });
 
-  it('a runtime process killed alone stops the async hook it ran and never runs it again, runs the two waiting behind it in order, and a later daemon stop and start drops the waiting ones', { timeout: CRASH_TIMEOUT_MS + E2E_SUPERVISOR_CLOSE_BOUND_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-async-hook-crash'))(titleOf('integration-stub-pty-async-hook-crash'), { timeout: CRASH_TIMEOUT_MS + E2E_SUPERVISOR_CLOSE_BOUND_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'async' }, [textReply('first'), textReply('second'), textReply('third')], SHORT_STALL_SETTINGS);
     const blocking = path.join(stub.dir, 'blocking');
     const blockerPid = path.join(stub.dir, 'blocker.pid');
@@ -454,7 +458,7 @@ describe('integration stub: the terminal UI', () => {
     );
   });
 
-  it('the hook settings of the session unreadable at /exit, with no last good copy left: the terminal UI exits, no SessionEnd fires then or after the settings are readable again, and the runtime log has one error for that close', { timeout: CRASH_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-pty-unreadable-settings'))(titleOf('integration-stub-pty-unreadable-settings'), { timeout: CRASH_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, [textReply('unused')], SHORT_STALL_SETTINGS);
     const projectSettings = path.join(home.project, '.momonga', 'settings.json');
     const unreadErrors = (): unknown[] => readLog(home.paths.logFiles.runtime).filter((record) => record.level === 'error' && JSON.stringify(record).includes(projectSettings));

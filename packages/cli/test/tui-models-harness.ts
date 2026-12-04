@@ -5,6 +5,7 @@ import type { PlanProfiles } from '@momonga/config';
 import type { GatewayHealth, LocalServerDetection, PlanAccountsResponse } from '@momonga/protocol';
 import { serviceModelsReader } from '../src/commands/models.ts';
 import type { DetectRequest, ModelsShell, ServiceModelsPorts } from '../src/commands/models.ts';
+import type { LocalGuardPort } from '../src/commands/local-guard-port.ts';
 import { createFoundServers } from '../src/tui/models/context.ts';
 import type { ModelsFlowContext } from '../src/tui/models/context.ts';
 import type { PickRequest, TextRequest } from '../src/tui/picker.tsx';
@@ -30,6 +31,7 @@ export type FlowFakes = {
   planProfiles?: PlanProfiles;
   env?: Readonly<Record<string, string>>;
   fetch?: ServiceModelsPorts['fetch'];
+  localGuard?: LocalGuardPort | null;
 };
 
 export type FlowHarness = {
@@ -66,7 +68,7 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
     ...(fakes.planProfiles === undefined ? {} : { planProfiles: fakes.planProfiles }),
   });
   const choose = async (request: PickRequest) => {
-    const rows = request.rows.map((row) => row.label);
+    const rows = request.rows.map((row) => (row.value === undefined ? row.label : `${row.label}  ${row.value}`));
     shown.push({ kind: 'pick', title: request.title, lines: (request.lines ?? []).map(lineText), rows });
     const step = pending.shift();
     if (step === undefined || 'leave' in step) return undefined;
@@ -88,6 +90,13 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
       problems.push(problem);
     }
   };
+  const defaultLocalGuard: LocalGuardPort = {
+    arch: 'arm64',
+    inspect: async () => 'missing',
+    ensure: async () => undefined,
+    remove: async () => undefined,
+  };
+  const localGuard = fakes.localGuard === null ? undefined : (fakes.localGuard ?? defaultLocalGuard);
   const flow: ModelsFlowContext = {
     backend: {
       modelList: () => harness.shell.listing(),
@@ -106,6 +115,7 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
         },
         describe: harness.shell.describe,
         programModel: harness.shell.programModel,
+        ...(localGuard === undefined ? {} : { localGuard }),
         serviceModels: serviceModelsReader({
           fetch: fakes.fetch ?? globalThis.fetch,
           clock: { now: () => Date.now() },
@@ -131,7 +141,9 @@ export const flowOf = (context: TestContext, settings: unknown | undefined, step
     wait: (phase, work) => {
       phases.push(phase);
       const controller = new AbortController();
-      const running = work(controller.signal);
+      const running = work(controller.signal, (next) => {
+        phases.push(next);
+      });
       if (phase === fakes.cancelPhase && (fakes.cancelOccurrence === undefined || phases.filter((seen) => seen === phase).length === fakes.cancelOccurrence)) controller.abort(new Error('cancelled'));
       return running;
     },

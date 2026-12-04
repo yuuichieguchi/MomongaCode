@@ -1,7 +1,7 @@
 import { execFile } from '@momonga/testkit/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ProbeFailedError, findHolders, generationLayout, generationOfDirectoryName, isProcessAlive, judgeProcessIdentity, listGenerationNumbers, rotatedLogPath, scopeToGeneration, valueOrThrow } from '@momonga/foundation';
+import { ProbeFailedError, findHolders, generationLayout, generationOfDirectoryName, isProcessAlive, judgeProcessIdentity, listGenerationNumbers, listHeldTerminalHosts, rotatedLogPath, scopeToGeneration, valueOrThrow } from '@momonga/foundation';
 import type { MomongaPaths, ProbeResult, StartTime } from '@momonga/foundation';
 import type { SupervisorHealth } from '@momonga/protocol';
 import { killGroupsForCleanup, testKernelLock, testProcessInspector } from '@momonga/testkit';
@@ -13,7 +13,7 @@ export const TOOL_GROUPS_TABLE_SQL = "SELECT name FROM sqlite_master WHERE type 
 export const TOOL_GROUPS_SQL = 'SELECT pgid FROM idempotency WHERE pgid IS NOT NULL';
 export const UNREACHABLE_ERRNO_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOENT']);
 
-export type LedgerSource = 'supervisor' | 'health' | 'supervisor-log' | 'db' | 'mcp-record' | 'fixture' | 'marker-holder';
+export type LedgerSource = 'supervisor' | 'health' | 'supervisor-log' | 'db' | 'mcp-record' | 'fixture' | 'marker-holder' | 'terminal-host';
 
 export type LedgerEntry = { readonly pgid: number; readonly startTime: StartTime | undefined; readonly source: LedgerSource };
 
@@ -50,7 +50,7 @@ export type LedgerCheapSources = Omit<LedgerCollectSources, 'health'>;
 
 export type CreateProcessLedgerOptions = { pidsFile: string; ports?: Partial<LedgerPorts>; sources?: LedgerCheapSources };
 
-const LEDGER_SOURCES: ReadonlySet<string> = new Set<LedgerSource>(['supervisor', 'health', 'supervisor-log', 'db', 'mcp-record', 'fixture', 'marker-holder']);
+const LEDGER_SOURCES: ReadonlySet<string> = new Set<LedgerSource>(['supervisor', 'health', 'supervisor-log', 'db', 'mcp-record', 'fixture', 'marker-holder', 'terminal-host']);
 const SPAWN_LOG_MESSAGES: ReadonlySet<string> = new Set(['child.spawn', 'child.ready']);
 const RECORD_TYPES_WITH_PID: ReadonlySet<string> = new Set(['ready', 'grandchild']);
 const PS_PATH = '/bin/ps';
@@ -221,6 +221,12 @@ export const createProcessLedger = (options: CreateProcessLedgerOptions): Proces
     }
   };
 
+  const collectTerminalHosts = async (paths: MomongaPaths): Promise<void> => {
+    for (const host of await listHeldTerminalHosts(paths, { lock: testKernelLock() })) {
+      if (host.holder.kind === 'pid' && host.holder.pid > 1) await add(host.holder.pid, 'terminal-host');
+    }
+  };
+
   const collectDatabase = async (paths: MomongaPaths): Promise<void> => {
     if (!fs.existsSync(paths.databases.runtime)) return;
     if (readDb(paths.databases.runtime, TOOL_GROUPS_TABLE_SQL).length === 0) return;
@@ -258,7 +264,7 @@ export const createProcessLedger = (options: CreateProcessLedgerOptions): Proces
   };
 
   const perPollSteps = ({ paths, recordFiles }: LedgerCheapSources): (() => Promise<void>)[] => [
-    ...(paths === undefined ? [] : [() => collectSupervisorLock(paths), () => collectSupervisorLogs(paths), () => collectDatabase(paths)]),
+    ...(paths === undefined ? [] : [() => collectSupervisorLock(paths), () => collectSupervisorLogs(paths), () => collectDatabase(paths), () => collectTerminalHosts(paths)]),
     ...(recordFiles === undefined ? [] : [() => collectRecordFiles(recordFiles)]),
   ];
 

@@ -93,11 +93,19 @@ const failed = <P extends UsageChargePurpose>(failure: string, model?: string): 
 const askResolved = async <P extends UsageChargePurpose>(options: ClassifierCallOptions<P>, classifier: string, display: string): Promise<ClassifierCall<P>> => {
   const { gateway, signal, timers } = options;
   const capabilities = ownCapabilitiesOf(await gateway.capabilities(classifier, { signal }), display);
-  const isChoice = outputKindOf(capabilities) === 'choice' && options.choiceQuestions !== undefined;
+  const outputKind = outputKindOf(capabilities);
+  const isDedicatedGuard = outputKind === 'permission' || outputKind === 'memory';
+  const isChoice = (outputKind === 'choice' || isDedicatedGuard) && options.choiceQuestions !== undefined;
   const input = [{ type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: options.prompt() }] }];
-  const countInstructions = isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
-  const counted = await gateway.countTokens({ model: classifier, input, instructions: countInstructions, momonga: { ...EXACT_MODEL } }, { signal });
-  if (counted.input_tokens > budgetFor(capabilities, counted.error_bound, 0).I) return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
+  const countInstructions = isDedicatedGuard ? undefined : isChoice ? JSON.stringify(options.choiceQuestions) : options.instructions;
+  const counted = await gateway.countTokens(
+    { model: classifier, input, ...(countInstructions === undefined ? {} : { instructions: countInstructions }), momonga: { ...EXACT_MODEL } },
+    { signal },
+  );
+  const inputLimit = isDedicatedGuard ? capabilities.contextWindow : budgetFor(capabilities, counted.error_bound, 0).I;
+  if (counted.input_tokens + (isDedicatedGuard ? counted.error_bound : 0) > inputLimit) {
+    return failed(`the ${options.subject} does not fit the context window of ${display}`, classifier);
+  }
   const size = { inputTokens: counted.input_tokens, marginTokens: counted.error_bound, maxOutputTokens: outputReserveFor(capabilities) };
   const sent = await withAdmission(options.account, { model: classifier, size }, async ({ admitted, proof }): Promise<{ terminal: ModelResult | undefined; timing: CallTiming }> => {
     const body: CreateResponseBody = isChoice

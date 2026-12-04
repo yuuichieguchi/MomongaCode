@@ -2,7 +2,7 @@ import path from 'node:path';
 import { applyWorkspaceStep } from '@momonga/eval';
 import { createBinaryHashCache, createHostExec, createOwnedDirectory, ensureMomongaDirs, isProcessAlive, refuseUnfitGenerationSocketsBeforeCreation, shortTempBase } from '@momonga/foundation';
 import type { KernelLockMechanism, OwnedDirectory, ProcessPort } from '@momonga/foundation';
-import { loadUserModels, registeredServer } from '@momonga/config';
+import { loadUserModels, localGuardModelDirOf, localGuardRuntimeDirOf, registeredServer } from '@momonga/config';
 import type { ServerRegistry } from '@momonga/config';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import { stopAllGenerations } from '../daemon/generations.ts';
@@ -54,6 +54,26 @@ export const copyEndpointProbeRecord = async (
   if (text === undefined) return false;
   await files.mkdir(to, PRIVATE_DIRECTORY_MODE);
   await files.writeText(path.join(to, name), text);
+  return true;
+};
+
+export const copyGuardCache = async (
+  files: Pick<CliPorts['files'], 'exists' | 'copyTreeVerbatim' | 'mkdir'>,
+  fromGuardRoot: string,
+  toGuardRoot: string,
+  modelId: string,
+): Promise<boolean> => {
+  const fromModel = localGuardModelDirOf(fromGuardRoot, modelId);
+  if (!(await files.exists(fromModel))) return false;
+  const toModel = localGuardModelDirOf(toGuardRoot, modelId);
+  await files.mkdir(path.dirname(toModel), PRIVATE_DIRECTORY_MODE);
+  const fromRuntime = localGuardRuntimeDirOf(fromGuardRoot);
+  const toRuntime = localGuardRuntimeDirOf(toGuardRoot);
+  if ((await files.exists(fromRuntime)) && !(await files.exists(toRuntime))) {
+    await files.mkdir(path.dirname(toRuntime), PRIVATE_DIRECTORY_MODE);
+    await files.copyTreeVerbatim(fromRuntime, toRuntime);
+  }
+  await files.copyTreeVerbatim(fromModel, toModel);
   return true;
 };
 
@@ -119,6 +139,9 @@ export const nodeContextEffects = (ports: CliPorts, lock: KernelLockMechanism): 
     copyEndpointProbeRecord: async (probe, paths) => {
       await copyEndpointProbeRecord(ports.files, (await pathsOf(ports)).probe, paths.probe, probe);
     },
+    copyGuardCache: async (modelId, paths) => {
+      await copyGuardCache(ports.files, (await pathsOf(ports)).guard, paths.guard, modelId);
+    },
     copyProbeRecord: async (source, paths, command) => {
       const from = (await pathsOf(ports)).probe;
       await withinCommandLimit(command, async (signal) => copyProbeRecord(ports.files, from, paths.probe, source, (await loadUserModels({ home: ports.home, signal, planProfiles: ports.planProfiles })).resolved.servers, ports.platform, signal));
@@ -138,7 +161,7 @@ export const nodeContextEffects = (ports: CliPorts, lock: KernelLockMechanism): 
     startDaemon: async (root, paths, env) => {
       await ensureCurrentDaemon({ ...ports, home: root, env }, paths, { lifeline: true });
     },
-    terminate: (paths) => stopAllGenerations({ clock: ports.clock, isAlive: (pid) => isProcessAlive(pid, ports.process.kill, ports.process.runState), signal: signalThrough(ports.process) }, paths, { lock }),
+    terminate: (paths) => stopAllGenerations({ clock: ports.clock, isAlive: (pid) => isProcessAlive(pid, ports.process.kill, ports.process.runState), signal: signalThrough(ports.process), hosts: { timers: ports.timers, process: ports.process, personCapability: (home) => ports.personCapability(home), terminalHost: ports.terminalHost } }, paths, { lock }),
     remove: (directory) => roots.remove(directory),
     connect: (paths) => connectRuntime(ports, paths),
     applyStep: (cwd, step) => applyWorkspaceStep(ports.files, cwd, step),

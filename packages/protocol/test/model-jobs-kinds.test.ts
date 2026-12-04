@@ -7,6 +7,8 @@ type Listed = { readonly canon: string; readonly outputKind?: ModelOutputKind };
 const EXPECTED_JOBS: Readonly<Record<ModelOutputKind, readonly ModelJob[]>> = {
   text: ['start', 'fallback', 'compaction', 'reflection', 'analysis', 'subagent', 'session', 'billing', 'classifier', 'memoryReview'],
   choice: ['classifier', 'memoryReview'],
+  permission: ['classifier'],
+  memory: ['memoryReview'],
   conversation: ['start', 'session'],
 };
 
@@ -24,8 +26,8 @@ const PHRASES: Readonly<Record<ModelJob, string>> = {
 };
 
 describe('model output kinds and the jobs each one does', () => {
-  it('lists text, choice and conversation', () => {
-    expect([...MODEL_OUTPUT_KINDS]).toEqual(['text', 'choice', 'conversation']);
+  it('lists text, choice, permission, memory and conversation', () => {
+    expect([...MODEL_OUTPUT_KINDS]).toEqual(['text', 'choice', 'permission', 'memory', 'conversation']);
   });
 
   for (const kind of MODEL_OUTPUT_KINDS) {

@@ -72,7 +72,9 @@ import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
 import { SidebarView, openSessionIndexOf, resolvedSidebarFocus, sameSidebarTarget, sidebarHitAt, sidebarRowsOf, sidebarSectionAt, sidebarSectionsOf, sidebarShownItemsOf, sidebarTargetsOf, sidebarTopShowing, sidebarWheelTopOf } from './screen/sidebar.tsx';
 import type { SidebarFacts, SidebarRow, SidebarScroll, SidebarSectionName, SidebarTarget, SidebarTargetEntry } from './screen/sidebar.tsx';
-import type { SessionSummary } from './session-list.ts';
+import { createBackgroundSessions } from './background-sessions.ts';
+import type { BackgroundNotice, BackgroundSessionState } from './background-sessions.ts';
+import type { SessionActivity, SessionSummary } from './session-list.ts';
 import { cutToWidth, displayWidth } from './screen/wrap.ts';
 import { Card, cardInnerWidth } from './screen/card.tsx';
 import type { CardForm } from './screen/card.tsx';
@@ -84,14 +86,22 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { LAYOUT_CHIPS_ROWS, allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { useTerminalPane } from './screen/use-terminal-pane.ts';
+import type { TerminalPaneView } from './screen/use-terminal-pane.ts';
+import { useTerminalPointer } from './screen/use-terminal-pointer.ts';
+import type { Emulator } from '@momonga/terminal';
+import { scrolledBy } from './screen/pane-scroll.ts';
+import { SEND_PREFIX, encodeKey, encodePaste } from './terminal/pane-keys.ts';
+import { approvalWaitingIndicator } from './terminal-pane-texts.ts';
+import { PaneCursor, TerminalPaneRegion } from './screen/terminal-pane.tsx';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
 import { InvitationLine, invitationOf, invitationRows, isInvited, isMenuAction, useSlashMenu } from './screen/menu.tsx';
 import { Screen } from './screen/screen.tsx';
 import { createTranscriptStore } from './screen/store.ts';
-import type { TranscriptStore } from './screen/store.ts';
+import type { TranscriptState, TranscriptStore } from './screen/store.ts';
 import { watchFileLinks } from './screen/file-link-watch.ts';
 import { AgentList, agentListDrawn, agentListLines, agentListRequest, chosenIndexOf, viewTargetsOf } from './screen/subagents.tsx';
 import type { ViewTarget } from './screen/subagents.tsx';
@@ -144,7 +154,7 @@ import type { HistoryFeed } from './screen/history-feed.ts';
 import { FOLLOWING } from './screen/viewport.ts';
 import type { Position } from './screen/viewport.ts';
 
-export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen };
+export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen; terminalLive?: true };
 
 export type AppProps = {
   backend: TuiBackend;
@@ -222,6 +232,8 @@ const USAGE_LIMIT_SCREEN = 'usage-limit';
 const PLAN_BLOCK_SCREEN = 'plan-block';
 const TOOL_VIEW_SCREEN = 'tool-view';
 const SETTINGS_SCREEN = 'settings';
+const TERMINAL_SCREEN = 'terminal';
+const TERMINAL_CONTEXTS = ['terminal'] as const;
 const SWAPPING_SCREEN = 'swapping';
 const EMPTY_SCREEN = '\u001b[H\u001b[J';
 
@@ -266,7 +278,7 @@ const errorOf = (error: unknown): Error => (error instanceof Error ? error : new
 
 type Replay = { queue: ReplayQueue; before: number; notes: NoteReplay | undefined };
 
-type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void> };
+type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void>; terminalPane: Pick<TerminalPaneView, 'attached' | 'focused'> };
 
 const modelFactOf = (model: FooterModel | undefined): { model?: FooterModel } => (model === undefined ? {} : { model });
 
@@ -421,6 +433,13 @@ export function App(props: AppProps) {
   const activeKeyArrival = useRef<number | undefined>(undefined);
   const pendingQueue = useRef<{ readonly arrival: number; cancel(): void } | undefined>(undefined);
   const cancelPendingRun = useRef(false);
+  const pendingStartCancel = useRef<{ readonly viewSeq: number; cancelled: boolean } | undefined>(undefined);
+  const sessionViewSeq = useRef(0);
+  const sessionViewAbort = useRef(new AbortController());
+  const sessionSwitchSeq = useRef(0);
+  const runSeenSeqRef = useRef(0);
+  const seenPromptIdsRef = useRef(new Set<string>());
+  const [backgroundActivity, setBackgroundActivity] = useState<ReadonlyMap<string, SessionActivity>>(() => new Map());
   const opSeq = useRef(0);
   const runSeq = useRef(0);
   const { now, timers } = props;
@@ -544,7 +563,7 @@ export function App(props: AppProps) {
   const busyRef = useRef(false);
   const promptNotes = useRef<readonly string[]>([]);
   const sentMessages = useRef(new Map<string, { message: HeldMessage; attachments: readonly Attachment[] }>());
-  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush });
+  const facts = useRef<ScreenFacts>({ overlay: false, holdsScreen: () => false, position: FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: { attached: () => false, focused: () => false } });
   const [handover] = useState(() => {
     let suspended = false;
     let undrawn: LocalNote[] = [];
@@ -585,6 +604,7 @@ export function App(props: AppProps) {
         input: { text: current.text, cursor: current.cursor, historyIndex: current.historyIndex ?? null, draft: current.draft, draftPastes: current.draftPastes.map((paste) => ({ ...paste })), pastes: current.pastes.map((paste) => ({ ...paste })), pasteCount: current.pasteCount, shell: current.shell, draftShell: current.draftShell },
         attachments: heldAttachments(attachmentsRef.current, current.pastes).map((attachment) => ({ file: attachment.file, sha256: attachmentDigest(attachment.image) })),
         notes: origins.notes(),
+        ...(facts.current.terminalPane.attached() ? { terminal: { focused: facts.current.terminalPane.focused() } } : {}),
       };
     };
     const quiet = (own: OwnGeneration): boolean => {
@@ -685,7 +705,9 @@ export function App(props: AppProps) {
     exitDecided.current ??= (async () => {
       const decided = detach === undefined ? outcome : await backend.detachClient(detach).then(() => outcome, (error: unknown): TuiOutcome => ({ error: errorOf(error) }));
       const opened = openedSession.current;
-      onExit(decided.relaunchResuming === undefined && opened?.hasRun === true ? { ...decided, reopen: opened.id } : decided);
+      const terminalLive = pane.live();
+      pane.sessionLeft();
+      onExit(decided.relaunchResuming === undefined && opened !== undefined && (opened.hasRun || terminalLive) ? { ...decided, reopen: opened.id, ...(terminalLive ? { terminalLive: true } : {}) } : decided);
       exit();
     })();
     return exitDecided.current;
@@ -746,12 +768,16 @@ export function App(props: AppProps) {
     );
   };
 
-  const waitFor = <T,>(phase: string, work: (signal: AbortSignal) => Promise<T>, words: string = phase): Promise<T> => {
+  const waitFor = <T,>(
+    phase: string,
+    work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>,
+    words: string = phase,
+  ): Promise<T> => {
     const shown = prompts.waitWords(words);
     const waiting: WaitingPhase = { text: phase, startedAt: now() };
     if (shown === undefined) addCommand(waiting);
-    return runCancellable(work).finally(() => {
-      shown?.();
+    return runCancellable((signal) => work(signal, (next) => shown?.update(next))).finally(() => {
+      shown?.done();
       dropCommand(waiting);
     });
   };
@@ -953,6 +979,12 @@ export function App(props: AppProps) {
     seenRootRuns.current.clear();
     agentShadowNoted.current = { text: '' };
     externalWakePending.current = false;
+    lastEndedRun.current = undefined;
+    pendingQueue.current = undefined;
+    sentMessages.current.clear();
+    if (waitingRef.current.length > 0) setWaitingMessages([]);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
     dropSuggestion();
     chooseRow(undefined);
     focusSidebar(undefined);
@@ -1018,14 +1050,18 @@ export function App(props: AppProps) {
       (listed) => {
         if (seq !== sessionsReadSeq.current || unmounted.current) return;
         setSidebarSessions(listed);
+        backgroundSessions.syncFromList(listed, openedSession.current?.id);
         revealOpenSession(listed, seq);
       },
       () => undefined,
     );
   };
 
-  const showSession = async (session: SessionView): Promise<void> => {
+  const showSession = async (session: SessionView, paneFocused: boolean): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
+    pane.sessionLeft();
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
+    pane.sessionShown(session.id, paneFocused);
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
     refreshSidebarSessions();
@@ -1042,6 +1078,7 @@ export function App(props: AppProps) {
     setSessionOutputStyle(session.outputStyle);
     setBypassAllowed(session.bypassAllowed);
     const configured = (await reading).has(session.model);
+    if (viewSeq !== sessionViewSeq.current) return;
     unconfiguredModel.current = !configured;
     sessionEffortRef.current = ownEffortOf(session.effort);
     effortNotedRef.current = false;
@@ -1063,8 +1100,8 @@ export function App(props: AppProps) {
     beginModelRead(announce);
   };
 
-  const enterFirstSession = async (session: SessionView, afterReplay?: Promise<void>): Promise<boolean> => {
-    await showSession(session);
+  const enterFirstSession = async (session: SessionView, paneFocused: boolean, afterReplay?: Promise<void>): Promise<boolean> => {
+    await showSession(session, paneFocused);
     const announce = !startsFromRecord.current;
     startsFromRecord.current = false;
     const history = await backend.loadHistory();
@@ -1120,7 +1157,7 @@ export function App(props: AppProps) {
 
   const openSession = async (chosen: string | undefined, effort?: ReasoningEffort): Promise<SessionView> => {
     const opened = await backend.openSession(chosen, undefined, effort);
-    const announce = await enterFirstSession(opened);
+    const announce = await enterFirstSession(opened, false);
     await attachClient('startup');
     drawStartWarnings(announce);
     return opened;
@@ -1216,7 +1253,7 @@ export function App(props: AppProps) {
   };
 
   const dropUpVisibleCap = (): number => {
-    const cap = Math.max(menuRowsCap(terminal.state().size.rows), 7);
+    const cap = Math.max(menuRowsCap(terminal.state().size.rows - pane.region), 7);
     return Math.max(1, cap >= 3 ? cap - 2 : cap);
   };
 
@@ -1359,12 +1396,16 @@ export function App(props: AppProps) {
     });
 
   const setWaitingMessages = (rows: readonly InboxRowView[]): void => {
+    if (rows.length === 0 && waitingRef.current.length === 0) return;
     waitingRef.current = rows;
     setWaitingState(rows);
   };
 
   const refreshInbox = async (): Promise<void> => {
-    setWaitingMessages(await backend.inbox.list());
+    const viewSeq = sessionViewSeq.current;
+    const rows = await backend.inbox.list();
+    if (viewSeq !== sessionViewSeq.current) return;
+    setWaitingMessages(rows);
   };
 
   const cancelNewest = (): void => {
@@ -1387,6 +1428,7 @@ export function App(props: AppProps) {
     }
     if (busyRef.current) {
       cancelPendingRun.current = true;
+      if (pendingStartCancel.current?.viewSeq === sessionViewSeq.current) pendingStartCancel.current.cancelled = true;
       return;
     }
     tasks.abortNewest();
@@ -1408,7 +1450,7 @@ export function App(props: AppProps) {
     terminal: columnTerminal,
     keepTyped: (text) => replaceEditor(typedIntoDraft(editorRef.current, text)),
     columns: hostColumnsNow,
-    panelRows: panelRowsCap(rows),
+    panelRows: () => panelRowsCap(layoutRows),
     keys,
     screenReader: a11y.screenReader,
     interruptRun: () => cancelAndArmExit('prompt.interrupt'),
@@ -1544,85 +1586,144 @@ export function App(props: AppProps) {
     modelChosen(store);
   };
 
+  const backgroundCallbacksRef = useRef<{
+    onChange(states: ReadonlyMap<string, BackgroundSessionState>): void;
+    onNotice(notice: BackgroundNotice): void;
+    onSessionSettled(sessionId: string): void;
+    onError(error: unknown): void;
+  }>({
+    onChange: () => undefined,
+    onNotice: () => undefined,
+    onSessionSettled: () => undefined,
+    onError: () => undefined,
+  });
+  backgroundCallbacksRef.current = {
+    onChange: (states) => {
+      if (unmounted.current) return;
+      setBackgroundActivity(new Map([...states.entries()].map(([id, state]) => [id, state.activity])));
+    },
+    onNotice: (notice) => {
+      if (unmounted.current || exiting()) return;
+      attention.backgroundEvent(notice);
+    },
+    onSessionSettled: () => {
+      if (unmounted.current || exiting()) return;
+      refreshSidebarSessions();
+    },
+    onError: (error) => {
+      if (!unmounted.current && !exiting()) reportError(error);
+    },
+  };
+  const [backgroundSessions] = useState(() =>
+    createBackgroundSessions({
+      planProfiles: backend.planProfiles,
+      follow: (runId, handlers, signal) => backend.follow(runId, handlers, signal),
+      successor: (runId) => backend.inbox.successor(runId),
+      now,
+      onChange: (states) => backgroundCallbacksRef.current.onChange(states),
+      onNotice: (notice) => backgroundCallbacksRef.current.onNotice(notice),
+      onSessionSettled: (sessionId) => backgroundCallbacksRef.current.onSessionSettled(sessionId),
+      onError: (error) => backgroundCallbacksRef.current.onError(error),
+    }),
+  );
+  useEffect(() => () => backgroundSessions.dispose(), [backgroundSessions]);
+
   const handOverOf = (run: RunView): ModelSwitch | undefined => (run.parentRunId === null ? run.modelSwitch : undefined);
 
-  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
+  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined, signal?: AbortSignal): Promise<RunView> => {
     const views = agentsRef.current;
     let firstSeq: number | undefined;
     let handOver = modelSwitch;
     const deliver = (work: () => void, position?: number): void => {
+      if (signal?.aborted === true) return;
       if (replay === undefined) work();
-      else replay.queue.push(work, position);
+      else replay.queue.push(() => {
+        if (signal?.aborted !== true) work();
+      }, position);
     };
     const folding: FoldStep = (step) =>
       waits.around(() => {
         setReconnectingSince(undefined);
         step();
       });
-    return backend.follow(runId, {
-      onEvent: (frame) => {
-        const event = frame.data;
-        if (isOpaqueEvent(event)) {
-          deliver(() => setReconnectingSince(undefined), undefined);
-          return;
-        }
-        const seq = 'seq' in event ? event.seq : undefined;
-        firstSeq ??= seq;
-        const first = firstSeq;
-        const handing = handOver;
-        handOver = undefined;
-        const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-        const arrived: Folding = {
-          phase: folding,
-          entries: (step) => {
-            if (key !== undefined) origins.at(key);
-            if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
-            if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
-            inspectorRef.current?.ingestEvent(event);
-            folding(step);
-          },
-        };
-        deliver(
-          () => {
-            if (handing !== undefined) showHandOver(handing);
-            if (replay === undefined) {
-              foldLiveEvent(store, event, first, arrived);
-              if (isPrompt(event, first)) showPromptNotes();
-            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
-            if (key !== undefined) replay?.notes?.after(key);
-          },
-          replay === undefined || seq === undefined ? undefined : replay.before + seq,
-        );
-      },
-      onChildEvent: (frame, agent) =>
-        deliver(() => {
+    return backend.follow(
+      runId,
+      {
+        onEvent: (frame) => {
+          if (signal?.aborted === true) return;
           const event = frame.data;
+          if (replay === undefined || runId === runIdRef.current) runSeenSeqRef.current = Math.max(runSeenSeqRef.current, frame.id);
           if (isOpaqueEvent(event)) {
-            setReconnectingSince(undefined);
+            deliver(() => setReconnectingSince(undefined), undefined);
             return;
           }
+          if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
+          else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
+          const seq = 'seq' in event ? event.seq : undefined;
+          firstSeq ??= seq;
+          const first = firstSeq;
+          const handing = handOver;
+          handOver = undefined;
           const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-          if (key !== undefined) origins.at(key);
-          foldChildEvent(store, event, agent, folding);
-          views.event(event);
-          if (key !== undefined) replay?.notes?.after(key);
-        }),
-      onChildStarted: (agent, childRunId, backlog, model, effort) =>
-        deliver(() => {
-          views.started(agent, childRunId, backlog, model, effort);
-          subagentStarted(store, agent, childRunId, now());
-        }),
-      onChildEnded: (_agent, childRunId, end) =>
-        deliver(() => {
-          subagentEnded(store, childRunId);
-          views.ended(childRunId, end);
-          if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
-        }),
-      onReconnecting: () => waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state)),
-      onDaemonStopping: () => {
-        append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
+          const arrived: Folding = {
+            phase: folding,
+            entries: (step) => {
+              if (key !== undefined) origins.at(key);
+              if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
+              if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
+              inspectorRef.current?.ingestEvent(event);
+              folding(step);
+            },
+          };
+          deliver(
+            () => {
+              if (handing !== undefined) showHandOver(handing);
+              if (replay === undefined) {
+                foldLiveEvent(store, event, first, arrived);
+                if (isPrompt(event, first)) showPromptNotes();
+              } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
+              if (key !== undefined) replay?.notes?.after(key);
+            },
+            replay === undefined || seq === undefined ? undefined : replay.before + seq,
+          );
+        },
+        onChildEvent: (frame, agent) =>
+          deliver(() => {
+            const event = frame.data;
+            if (isOpaqueEvent(event)) {
+              setReconnectingSince(undefined);
+              return;
+            }
+            if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
+            else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
+            const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
+            if (key !== undefined) origins.at(key);
+            foldChildEvent(store, event, agent, folding);
+            views.event(event);
+            if (key !== undefined) replay?.notes?.after(key);
+          }),
+        onChildStarted: (agent, childRunId, backlog, model, effort) =>
+          deliver(() => {
+            views.started(agent, childRunId, backlog, model, effort);
+            subagentStarted(store, agent, childRunId, now());
+          }),
+        onChildEnded: (_agent, childRunId, end) =>
+          deliver(() => {
+            subagentEnded(store, childRunId);
+            views.ended(childRunId, end);
+            if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
+          }),
+        onReconnecting: () => {
+          if (signal?.aborted === true) return;
+          waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state));
+        },
+        onDaemonStopping: () => {
+          if (signal?.aborted === true) return;
+          append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
+        },
       },
-    });
+      signal,
+    );
   };
 
   const showRunEnd = (run: RunView): void => {
@@ -1630,13 +1731,15 @@ export function App(props: AppProps) {
     else if (run.status !== 'COMPLETED') append({ kind: 'error', text: describeRunEnd(run, 'tui', backend.planProfiles) });
   };
 
-  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined): Promise<RunView> => {
+  const watchRun = async (runId: string, replay: Replay | undefined, resubmit: { text: string; options: StartRunOptions; sessionModel: string } | undefined, modelSwitch: ModelSwitch | undefined, viewSeq = sessionViewSeq.current, viewSignal = sessionViewAbort.current.signal): Promise<RunView> => {
     runIdRef.current = runId;
     const followedAt = now();
-    const run = await follow(runId, replay, modelSwitch);
+    const run = await follow(runId, replay, modelSwitch, viewSignal);
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return run;
     readBranchWhenTrusted();
     if (run.parentRunId === null) refreshSidebarSessions();
     await replay?.queue.drained();
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return run;
     setReconnectingSince(undefined);
     attention.runEnded(run.status === 'COMPLETED' ? { kind: 'done', elapsedMs: now() - followedAt } : run.status === 'FAILED' ? { kind: 'error', reason: endReasonLines(run, 'tui', backend.planProfiles)[0] } : undefined);
     const stopped = run.error;
@@ -1671,24 +1774,30 @@ export function App(props: AppProps) {
   type Restored = { notes: readonly HandoverNote[]; caughtUp(): void };
 
   const readConversation = async (session: SessionView, enter: (session: SessionView) => Promise<void>, restored: Restored | undefined = undefined): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     readingRef.current = true;
     const runs = await backend.runs();
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const total = runs.reduce((sum, run) => sum + run.lastSeq, 0);
+    const hasActiveRun = runs.some((run) => !isTerminalStatus(run.status));
     const startedAt = now();
-    setBusyState(true);
+    if (hasActiveRun) setBusyState(true);
     setLoading({ done: 0, total, startedAt });
     try {
       await enter(session);
     } catch (error) {
-      endReading();
+      if (viewSeq === sessionViewSeq.current) endReading();
       throw error;
     }
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
     const notes = restored === undefined ? undefined : createNoteReplay(restored.notes, restoreNote);
     let caught = false;
     const caughtUp = (): void => {
-      if (caught) return;
+      if (caught || viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       caught = true;
       readingRef.current = false;
+      if (hasActiveRun) overlayPorts.closeScreen();
       waits.around(() => {
         notes?.rest();
         restored?.caughtUp();
@@ -1697,40 +1806,59 @@ export function App(props: AppProps) {
         setAdopting(false);
       });
     };
-    const queue = createReplayQueue(timers, (done) => {
-      waits.around(() => {
-        setLoading(done < total ? { done, total, startedAt } : undefined);
-        if (done >= total) caughtUp();
-      });
-    });
+    const queue = createReplayQueue(
+      timers,
+      (done) => {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+        waits.around(() => {
+          setLoading(done < total ? { done, total, startedAt } : undefined);
+          if (done >= total) caughtUp();
+        });
+      },
+      viewSignal,
+    );
     store.hold();
     notes?.before();
     if (total === 0) caughtUp();
     try {
       let before = 0;
       for (const run of runs) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
         if (run.parentRunId === null) seenRootRuns.current.add(run.id);
         if (isTerminalStatus(run.status)) {
-          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run));
+          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run), viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
           queue.push(() => {
             waits.around(() => runLeft(store));
             showRunEnd(ended);
           }, before + run.lastSeq);
         } else {
+          runSeenSeqRef.current = 0;
+          seenPromptIdsRef.current.clear();
           store.update({ runId: run.id, ...(run.status === 'QUEUED' ? { runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt: now() } } : {}) });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
-          askSuggestion(await watchQueuedRuns(await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run))), false);
+          const ended = await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run), viewSeq, viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+          const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+          if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+          askSuggestion(last, false);
         }
         before += run.lastSeq;
       }
       await queue.drained();
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       caughtUp();
-      for (const record of await backend.userInput.pendingShell()) showShellRecord(store, record, now());
+      for (const record of await backend.userInput.pendingShell()) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+        showShellRecord(store, record, now());
+      }
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (viewSeq !== sessionViewSeq.current) return;
       endReading();
       if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
     }
@@ -1743,41 +1871,110 @@ export function App(props: AppProps) {
     if (terminal.state().screen === 'scrollback') stdout.write(CLEAR_SCREEN);
   };
 
+  const pendingPromptIdsOf = (state: TranscriptState): Set<string> => {
+    const ids = new Set<string>(seenPromptIdsRef.current);
+    if (state.approval !== undefined) ids.add(state.approval.approvalId);
+    for (const approval of state.queuedApprovals) ids.add(approval.approvalId);
+    if (state.elicitation !== undefined) ids.add(state.elicitation.inputId);
+    for (const elicitation of state.queuedElicitations) ids.add(elicitation.inputId);
+    return ids;
+  };
+
+  const detachForegroundSession = (): void => {
+    const leavingId = openedSession.current?.id;
+    const leavingRunId = runIdRef.current;
+    if (leavingId !== undefined && leavingRunId !== undefined) {
+      const state = store.state();
+      const initialActivity: SessionActivity = waitingNotice() !== undefined || state.subagents.some((subagent) => subagent.awaitingApproval) ? 'waiting' : 'running';
+      backgroundSessions.watch(leavingId, leavingRunId, {
+        initialActivity,
+        knownPromptIds: pendingPromptIdsOf(state),
+        seenThrough: runSeenSeqRef.current,
+      });
+    }
+    sessionViewSeq.current += 1;
+    sessionViewAbort.current.abort();
+    sessionViewAbort.current = new AbortController();
+    const wasActive = busyRef.current || readingRef.current || runIdRef.current !== undefined || store.state().phase !== undefined;
+    readingRef.current = false;
+    runIdRef.current = undefined;
+    cancelPendingRun.current = false;
+    followingQueued.current = false;
+    betweenRuns.current = false;
+    externalWakePending.current = false;
+    promptNotes.current = [];
+    lastEndedRun.current = undefined;
+    pendingQueue.current = undefined;
+    sentMessages.current.clear();
+    if (waitingRef.current.length > 0) setWaitingMessages([]);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
+    if (wasActive) {
+      attention.runEnded(undefined);
+      waits.around(() => {
+        store.release();
+        setReconnectingSince(undefined);
+        runLeft(store);
+        setLoading(undefined);
+        setAdopting(false);
+      });
+      setBusyState(false);
+    }
+  };
+
   const refusedWhileWorking = (): boolean => {
     if (busyRef.current) setHint(taskRunningHint(keys));
-    return busyRef.current;
+    return busyRef.current || readingRef.current;
+  };
+
+  const refusedWhileShellWorking = (): boolean => {
+    if (shellRunning.current) setHint(taskRunningHint(keys));
+    return shellRunning.current;
   };
 
   const startNewSession = async (): Promise<void> => {
-    if (refusedWhileWorking()) return;
+    if (refusedWhileShellWorking()) return;
     if (sessionModelRef.current === undefined) {
       clearScreen();
       return;
     }
+    const switchSeq = ++sessionSwitchSeq.current;
+    detachForegroundSession();
+    const viewSeq = sessionViewSeq.current;
     const session = await backend.openSession(sessionModelRef.current, mode);
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     const shown = async (): Promise<void> => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
+      refreshInbox().catch(reportError);
     };
     await Promise.all([attachClient('clear'), shown()]);
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     readBranchWhenTrusted();
   };
 
   const resumeSession = async (id: string): Promise<void> => {
-    if (refusedWhileWorking()) return;
+    if (refusedWhileShellWorking()) return;
+    const switchSeq = ++sessionSwitchSeq.current;
     const located = await overlayPorts.read(() => backend.locateSession(id));
-    if (located.kind === 'cancelled') return;
+    if (located.kind === 'cancelled' || switchSeq !== sessionSwitchSeq.current || exiting()) return;
     if (located.value.folder === 'other') {
       await relaunchResuming(located.value.session.id);
       return;
     }
+    if (located.value.session.id === openedSession.current?.id) return;
+    backgroundSessions.unwatch(located.value.session.id);
+    detachForegroundSession();
+    const viewSeq = sessionViewSeq.current;
     const read = await overlayPorts.read(() => backend.resumeSession(id, leavingScreen() ?? 'new'));
-    if (read.kind === 'cancelled') return;
+    if (read.kind === 'cancelled' || switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     await readConversation(read.value, async (session) => {
       clearScreen();
-      await showSession(session);
+      await showSession(session, false);
       await attachClient('resume');
+      refreshInbox().catch(reportError);
     });
+    if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     readBranchWhenTrusted();
   };
 
@@ -1809,7 +2006,7 @@ export function App(props: AppProps) {
   const adoptSession = async ({ record, attached }: TuiAdoption): Promise<void> => {
     const replayed = Promise.withResolvers<void>();
     const enter = async (session: SessionView): Promise<void> => {
-      const announce = await enterFirstSession(session, replayed.promise);
+      const announce = await enterFirstSession(session, record.terminal?.focused === true, replayed.promise);
       restoreInput(record.input);
       if (record.clientId === undefined) await attachClient('resume');
       else await adoptClient(record.clientId);
@@ -1842,49 +2039,61 @@ export function App(props: AppProps) {
     }
     const screen: SessionScreen = props.screen ?? 'new';
     await readConversation(reopen.kind === 'id' ? await backend.resumeSession(reopen.id, screen) : await backend.continueSession(screen), async (session) => {
-      const announce = await enterFirstSession(session);
+      const announce = await enterFirstSession(session, false);
       await attachClient('resume');
       drawStartWarnings(announce);
     });
   };
 
-  const watchQueuedRuns = async (endedRun: RunView): Promise<RunView> => {
+  const watchQueuedRuns = async (endedRun: RunView, viewSeq = sessionViewSeq.current, viewSignal = sessionViewAbort.current.signal): Promise<RunView> => {
     followingQueued.current = true;
     try {
       for (let ended = endedRun; ; ) {
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         lastEndedRun.current = ended;
         betweenRuns.current = true;
         await refreshInbox();
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         const next = await backend.inbox.successor(ended.id);
         betweenRuns.current = false;
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return ended;
         if (next === undefined) return ended;
         dropSuggestion();
         if (next.parentRunId === null) seenRootRuns.current.add(next.id);
+        runSeenSeqRef.current = 0;
+        seenPromptIdsRef.current.clear();
         waits.around(() => {
           runLeft(store);
           runCreated(store, next.id, now());
         });
         opSeq.current += 1;
         runSeq.current = opSeq.current;
-        ended = await watchRun(next.id, undefined, undefined, handOverOf(next));
+        ended = await watchRun(next.id, undefined, undefined, handOverOf(next), viewSeq, viewSignal);
       }
     } finally {
-      betweenRuns.current = false;
-      followingQueued.current = false;
+      if (viewSeq === sessionViewSeq.current) {
+        betweenRuns.current = false;
+        followingQueued.current = false;
+      }
     }
   };
 
   const resumeQueuedRuns = async (): Promise<void> => {
     const ended = lastEndedRun.current;
-    if (ended === undefined || followingQueued.current || busyRef.current) return;
+    if (ended === undefined || followingQueued.current || busyRef.current || readingRef.current) return;
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     setBusyState(true);
     try {
-      const last = await watchQueuedRuns(ended);
+      const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       if (last !== ended) askSuggestion(last, false);
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (viewSeq !== sessionViewSeq.current) return;
       runIdRef.current = undefined;
       waits.around(() => {
         setReconnectingSince(undefined);
@@ -1962,8 +2171,14 @@ export function App(props: AppProps) {
   };
 
   const runStarted = async (prepare: () => { start: () => Promise<RunView>; resubmit: Resubmit | undefined }, compaction = false): Promise<void> => {
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
+    const pending = { viewSeq, cancelled: false };
+    pendingStartCancel.current = pending;
     dropSuggestion();
     setBusyState(true);
+    runSeenSeqRef.current = 0;
+    seenPromptIdsRef.current.clear();
     waits.around(() => runStarting(store, now()));
     opSeq.current += 1;
     runSeq.current = opSeq.current;
@@ -1974,19 +2189,38 @@ export function App(props: AppProps) {
     const { start, resubmit } = prepare();
     try {
       const started = await start();
-      if (started.parentRunId === null) seenRootRuns.current.add(started.id);
+      if (pendingStartCancel.current === pending) pendingStartCancel.current = undefined;
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) {
+        if (pending.cancelled) {
+          backend.cancel(started.id).catch(reportError);
+        } else if (started.parentRunId === null) {
+          backgroundSessions.watch(started.sessionId, started.id, { initialActivity: started.status === 'WAITING_HUMAN' ? 'waiting' : 'running' });
+          refreshSidebarSessions();
+        }
+        return;
+      }
+      if (started.parentRunId === null) {
+        seenRootRuns.current.add(started.id);
+        refreshSidebarSessions();
+      }
       if (cancelPendingRun.current) {
         cancelPendingRun.current = false;
         backend.cancel(started.id).catch(reportError);
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
       waits.around(() => runCreated(store, started.id, now()));
-      const last = await watchQueuedRuns(await watchRun(started.id, undefined, resubmit, handOverOf(started)));
+      const ended = await watchRun(started.id, undefined, resubmit, handOverOf(started), viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+      const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       askSuggestion(last, compaction && last.id === started.id);
     } catch (error) {
+      if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      if (pendingStartCancel.current === pending) pendingStartCancel.current = undefined;
+      if (viewSeq !== sessionViewSeq.current) return;
       promptNotes.current = [];
       runIdRef.current = undefined;
       waits.around(() => {
@@ -2014,13 +2248,34 @@ export function App(props: AppProps) {
 
   const runCompaction = (instructions: string | undefined): Promise<void> => runStarted(() => ({ start: () => backend.compact(instructions), resubmit: undefined }), true);
 
+  const pane = useTerminalPane({
+    backend,
+    sessionId: () => openedSession.current?.id,
+    fullscreen: terminalState.screen === 'fullscreen',
+    screenReader: a11y.screenReader,
+    tooSmall: terminalState.tooSmall,
+    rows,
+    columns: hostWidth('conversation', terminalState, sidebarOn && !a11y.screenReader),
+    note: (text) => note(text),
+    unprotectedWarning: (reason) => showUnprotected(reason),
+    reportError: (error) => reportError(error),
+    focusInput: () => {
+      focusSidebar(undefined);
+      chooseRow(undefined);
+    },
+    indicator: waitingNotice() !== undefined || transcript.subagents.some((subagent) => subagent.awaitingApproval) ? approvalWaitingIndicator(keys) : undefined,
+  });
+  const paneRows = pane.region;
+  const paneHasKeys = useEffectEvent((): boolean => pane.focused());
+  useEffect(() => terminal.setKeysToChild(() => paneHasKeys()), [terminal]);
+  const layoutRows = rows - paneRows;
   const inspector = useInspector({
     backend,
     keys,
     timers,
     now,
     columns: hostWidth('replacing', terminalState),
-    rows,
+    rows: layoutRows,
     fullscreen: terminalState.screen === 'fullscreen',
     overlays: overlayPorts,
     compact: runCompaction,
@@ -2145,6 +2400,7 @@ export function App(props: AppProps) {
         if (phaseRef.current !== 'starting') inspector.open(tab);
       },
       openSettings: (live) => settings.open(context, live),
+      pane: { open: () => pane.open('command'), close: () => pane.close() },
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));
@@ -2291,11 +2547,14 @@ export function App(props: AppProps) {
       externalWakePending.current = true;
       return;
     }
+    const viewSeq = sessionViewSeq.current;
+    const viewSignal = sessionViewAbort.current.signal;
     externalWakeRunning.current = true;
     try {
-      while (!exiting() && !busyRef.current && !readingRef.current && !switchingRef.current) {
+      while (!exiting() && !viewSignal.aborted && viewSeq === sessionViewSeq.current && !busyRef.current && !readingRef.current && !switchingRef.current) {
         externalWakePending.current = false;
         const runs = await backend.runs();
+        if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) break;
         const unseen = runs.find((run) => run.parentRunId === null && !seenRootRuns.current.has(run.id));
         if (unseen === undefined) {
           if (!externalWakePending.current) break;
@@ -2305,7 +2564,7 @@ export function App(props: AppProps) {
         await runStarted(() => ({ start: async () => unseen, resubmit: undefined }));
       }
     } catch (error) {
-      if (!exiting()) reportError(error);
+      if (!exiting() && !viewSignal.aborted && viewSeq === sessionViewSeq.current) reportError(error);
     } finally {
       externalWakeRunning.current = false;
     }
@@ -2371,6 +2630,7 @@ export function App(props: AppProps) {
             const held = agentViewRef.current;
             if (held !== undefined) setAgentView(agentViewWithFact(held, fact));
           },
+          modeChanged: (nextMode) => setModeState(nextMode),
           peerMessageHeld: (event) => {
             const sender = event.fromName === null ? event.fromSessionId : `${event.fromName} (${event.fromSessionId})`;
             append({
@@ -2397,13 +2657,13 @@ export function App(props: AppProps) {
 
   const imageInput = capabilities?.imageInput === true;
 
-  const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: rows });
+  const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: layoutRows });
   const shellDraft = editor.shell;
   const atMenu = useAtMenu({
     editor,
     active: phase.kind === 'ready' && !shellDraft,
     attachOn,
-    rowsCap: menuRowsCap(rows),
+    rowsCap: menuRowsCap(layoutRows),
     keys,
     candidates: (signal) => backend.userInput.fileCandidates(signal),
     pause: () => new Promise<void>((resolve) => void timers.setTimeout(resolve, 0)),
@@ -2452,6 +2712,7 @@ export function App(props: AppProps) {
       setHint(taskRunningHint(keys));
       return;
     }
+    if (readingRef.current) return;
     if (sessionModel === undefined) {
       note(NEEDS_SESSION_NOTE);
       return;
@@ -2494,7 +2755,7 @@ export function App(props: AppProps) {
   };
   const placeMenuText = (text: string): void => replaceEditor(placeText(editorRef.current, text));
 
-  const invitationShown = prompts.invitation !== undefined && overlay === undefined && !busy && editor.text === '';
+  const invitationShown = prompts.invitation !== undefined && overlay === undefined && !busy && !reading && editor.text === '';
 
   const exitOnSecondPress = (action: ExitAction): void => {
     if (armedExit.current?.action === action) {
@@ -2548,6 +2809,7 @@ export function App(props: AppProps) {
       setHint(STILL_STARTING_HINT);
       return;
     }
+    if (!command && readingRef.current) return;
     if (!command && busyRef.current) {
       const delivery = busyDeliveryOf(keys, 'prompt.submit');
       if (delivery === undefined) setHint(taskRunningHint(keys));
@@ -2729,6 +2991,11 @@ export function App(props: AppProps) {
       toggleSidebar();
       return;
     }
+    if (action === 'terminal.toggle') {
+      if (sessionModel === undefined) note(NEEDS_SESSION_NOTE);
+      else pane.open('chord');
+      return;
+    }
     if (action === 'sidebar.focus') {
       if (sidebarShownRef.current) {
         const first = sidebarTargetsOf(sidebarFactsNow())[0];
@@ -2797,6 +3064,7 @@ export function App(props: AppProps) {
   };
 
   const baseRouteFacts = (): Omit<KeyRouteFacts, 'suggestionShown'> => ({
+    terminalFocused: pane.focused(),
     trust: phase.kind === 'trust',
     toolView: toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching),
     overlay: prompts.overlayKind(),
@@ -2814,7 +3082,7 @@ export function App(props: AppProps) {
 
   const ghostNow = (base: Omit<KeyRouteFacts, 'suggestionShown'>): string | undefined => {
     const shown = suggestionRef.current;
-    if (shown === undefined || shown.dismissed || !suggestionsOnRef.current || a11y.screenReader || mode === 'plan' || phase.kind !== 'ready' || busyRef.current || shownAgent !== undefined || !inputShown || keyRouteOf({ ...base, suggestionShown: false }) !== 'editor') return undefined;
+    if (shown === undefined || shown.dismissed || !suggestionsOnRef.current || a11y.screenReader || mode === 'plan' || phase.kind !== 'ready' || busyRef.current || readingRef.current || shownAgent !== undefined || !inputShown || keyRouteOf({ ...base, suggestionShown: false }) !== 'editor') return undefined;
     const { text, cursor } = editorRef.current;
     const remainder = ghostOf(shown.text, text, cursor);
     if (remainder === undefined) return undefined;
@@ -2889,10 +3157,40 @@ export function App(props: AppProps) {
     onEditorAction(action, typed);
   };
 
+  const focusedEmulator = (): Emulator => {
+    const emulator = pane.emulator();
+    if (emulator === undefined) throw new Error('a focused terminal pane has an emulator');
+    return emulator;
+  };
+
+  const onTerminalKey = (event: KeyEvent, pressed: KeyTable): void => {
+    const action = pressed.actionOf(TERMINAL_CONTEXTS, event);
+    if (action === 'terminal.toggle') {
+      pane.unfocus();
+      return;
+    }
+    if (action === 'terminal.copy') {
+      panePointer.copySelection();
+      return;
+    }
+    const emulator = focusedEmulator();
+    const encoded = encodeKey(action === 'terminal.sendPrefix' ? SEND_PREFIX : event, emulator.modes());
+    if (encoded.kind === 'send') {
+      pane.send(encoded.bytes);
+      pane.userInput();
+    } else if (encoded.kind === 'scroll') {
+      const page = emulator.size().rows - 1;
+      pane.scrollTo(scrolledBy(pane.view(), emulator, encoded.direction === 'up' ? -page : page));
+    }
+  };
+
   const routeKey = (route: KeyRoute, event: KeyEvent, pressed: KeyTable): void => {
     const action = pressed.actionOf(EDITOR_CONTEXTS, event);
     const typed = pressed.typedOf(event);
     switch (route) {
+      case 'terminal':
+        onTerminalKey(event, pressed);
+        return;
       case 'trust':
         if (phase.kind === 'trust') prompts.trustKey(phase.path, event, pressed);
         return;
@@ -2934,6 +3232,7 @@ export function App(props: AppProps) {
   };
 
   const screenNow = (): string => {
+    if (pane.focused()) return TERMINAL_SCREEN;
     if (toolView.shown) return TOOL_VIEW_SCREEN;
     if (settings.shown() && prompts.overlayKind() === undefined) return SETTINGS_SCREEN;
     const base = prompts.screenId(phase.kind === 'trust');
@@ -2998,6 +3297,7 @@ export function App(props: AppProps) {
 
   const deliverEsc = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
+      if (screenNow() === TERMINAL_SCREEN && screenNow() !== judgedScreen()) return;
       if (screenNow() !== judgedScreen() && (isLaunchScreen() || prompts.isProductPanel(phase.kind === 'trust'))) {
         prompts.undrawnKey(event, pressed);
         return;
@@ -3009,6 +3309,7 @@ export function App(props: AppProps) {
   const onImmediateKey = (event: KeyEvent, pressed: KeyTable, arrival: number): void => {
     withKeyArrival(arrival, () => {
       if (screenNow() !== judgedScreen()) {
+        if (screenNow() === TERMINAL_SCREEN) return;
         if (isPlainKey(event, 'escape') && !isLaunchScreen() && !prompts.isProductPanel(phase.kind === 'trust')) {
           actOnKey(event, pressed);
           markAnswer(event, pressed, arrival);
@@ -3115,6 +3416,12 @@ export function App(props: AppProps) {
 
   const deliverPaste = (text: string): void => {
     const activeScreen = screenNow();
+    if (activeScreen === TERMINAL_SCREEN) {
+      if (activeScreen !== drawnScreen.current) return;
+      pane.send(encodePaste(text, focusedEmulator().modes()));
+      pane.userInput();
+      return;
+    }
     if (activeScreen !== drawnScreen.current && !returningToPrompt()) {
       prompts.undrawnPaste(text);
       return;
@@ -3222,6 +3529,11 @@ export function App(props: AppProps) {
     typedRef.current = true;
     replaceEditor(applyEarlyInput(editorRef.current, extra));
   });
+  const onPaneKeys = useEffectEvent((event: TerminalEvent): boolean => {
+    if (!pane.focused() || (event.type !== 'key' && event.type !== 'paste')) return false;
+    return onTyped(event);
+  });
+  useEffect(() => terminal.input.claim('terminal-keys', (event) => onPaneKeys(event)), [terminal]);
   useEffect(() => {
     const stopTyping = terminal.input.claim('typing', (event) => onTyped(event));
     stopEarly();
@@ -3323,16 +3635,16 @@ export function App(props: AppProps) {
     suggestionHint: ghost === undefined ? 0 : 1,
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
     panel: shownPanel?.rows,
-    chips: chipsShown ? 2 : 0,
+    chips: chipsShown ? LAYOUT_CHIPS_ROWS : 0,
     spacer: 1,
   };
-  const allocation = allocate(rows, rowRequests);
-  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(rows - 1), border: false };
+  const allocation = allocate(layoutRows, rowRequests);
+  const slotFrame = { width: transcriptWidth, rows: panelRowsCap(layoutRows - 1), border: false };
   const slotToolView = fullscreen || panel !== undefined ? undefined : toolViewWindow(toolViewOpening, viewedLive, slotFrame, switching);
-  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(rows - 1) : slotToolView?.rows;
-  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(rows, rowRequests, slotRows);
-  const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(rows));
-  const settingsAllocation: RowAllocation = { header: 0, viewport: rows - settingsPanelRows, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: settingsPanelRows, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
+  const slotRows = panel !== undefined ? undefined : inspector.shown ? panelRowsCap(layoutRows - 1) : slotToolView?.rows;
+  const regionAllocation: RowAllocation = fullscreen ? allocation : scrollbackRows(layoutRows, rowRequests, slotRows);
+  const settingsPanelRows = shownPanel === undefined ? 0 : Math.min(shownPanel.rows, panelRowsCap(layoutRows));
+  const settingsAllocation: RowAllocation = { header: 0, viewport: layoutRows - settingsPanelRows, waiting: 0, invitation: 0, top: 0, menu: 0, lines: 0, chips: 0, input: settingsPanelRows, spacer: 0, info: 0, bottom: 0, footer: 0, subagents: 0, suggestionHint: 0 };
   const listFacts = { ...listBase, rows: regionAllocation.subagents };
   const listTargets = agentListDrawn(transcript.subagents, shownAgent?.runId) ? viewTargetsOf(transcript.subagents) : [];
   const listRowsKey = listTargets.map((target) => (target.kind === 'main' ? 'main' : target.runId)).join(' ');
@@ -3342,7 +3654,7 @@ export function App(props: AppProps) {
   const agentFeed = useMemo(() => createHistoryFeed(), [shownAgent, historyGeneration]);
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   shownFeedRef.current = shownFeed;
-  const transcriptAllocation = panel === undefined ? allocation : allocate(rows, { ...rowRequests, panel: 0 });
+  const transcriptAllocation = panel === undefined ? allocation : allocate(layoutRows, { ...rowRequests, panel: 0 });
   const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
   const listFollows = followedStart !== undefined;
   const figureFits = followedStart === undefined ? true : bannerRows({ ...followedStart, figure: true }, transcriptWidth).length <= allocation.viewport;
@@ -3363,6 +3675,7 @@ export function App(props: AppProps) {
     fullscreen: fullscreen && !switching,
     width: transcriptWidth,
     allocation,
+    paneRows,
     viewport: transcriptAllocation.viewport,
     copyOnSelect,
     now,
@@ -3384,6 +3697,21 @@ export function App(props: AppProps) {
     reprintGeneration: historyGeneration,
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
+  const paneTop = settingsShown ? settingsAllocation.viewport : allocation.header + (panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport));
+  const panePointer = useTerminalPointer({
+    terminal: columnTerminal,
+    pane,
+    paneTop,
+    columns: hostWidth('conversation', terminalState, sidebarOn && !a11y.screenReader),
+    fullscreen,
+    copyOnSelect,
+    dropUpOpen: () => dropUpRef.current !== undefined,
+    now,
+    copy: (text) => backend.copyToClipboard(text),
+    openLink: (url) => backend.openUrl(url, untilNextKey(terminal.input), (message) => reportError(new Error(message))),
+    showToast: (text) => view.showToast(text),
+    reportError,
+  });
   shownSourceRef.current = view.source;
   const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
   const reprintBlank = reprintWanted && !settingsShown;
@@ -3426,6 +3754,7 @@ export function App(props: AppProps) {
     yielded: panel !== undefined || switching,
     window: fullscreen && !switching ? view.window : undefined,
     allocation,
+    paneRows,
     readStoredResult: (stored, offset) => backend.toolResult(stored.runId, stored.callId, offset),
     reportError,
   });
@@ -3461,8 +3790,10 @@ export function App(props: AppProps) {
     currentCreatedAt: openedSession.current?.createdAt,
     currentTitle: sessionTitle,
     currentLive: busy,
+    currentAwaiting: waitingNotice() !== undefined || transcript.subagents.some((subagent) => subagent.awaitingApproval),
     currentHasRuns: openedSession.current?.hasRun === true || transcript.phase !== undefined || busy,
     sessions: sidebarSessions,
+    sessionActivity: backgroundActivity,
     subagents: transcript.subagents,
     shownAgentId: shownAgent?.runId,
     modelLabel: sidebarModelLabel,
@@ -3498,13 +3829,14 @@ export function App(props: AppProps) {
           ? (infoAnchorLayout.effort?.to ?? infoAnchorLayout.model?.to)
           : infoAnchorLayout.model?.to;
   const dropUpAlign = dropUpShown?.kind === 'mode' ? 'left' : 'right';
-  const dropUpAnchorRow = infoRowOf(regionAllocation);
-  const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(rows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
+  const dropUpAnchorRow = infoRowOf(regionAllocation, paneRows);
+  const dropUpMaxRows = Math.max(0, Math.min(Math.max(menuRowsCap(layoutRows), 7), dropUpAnchorRow - 1 - regionAllocation.header));
   const dropUpRenderedPlacement = dropUpShown === undefined || dropUpAnchor === undefined ? undefined : dropUpPlacement(dropUpShown.items, columns, dropUpAnchor, dropUpAnchorRow, dropUpMaxRows, dropUpAlign);
   usePromptPointer({
     terminal: columnTerminal,
     active: fullscreen && !switching,
     allocation: pointerAllocation,
+    paneRows,
     panelOpen: panel !== undefined,
     menuOpen: inputShown && completionOpen && !settingsShown,
     panelPress: (row, col) => {
@@ -3524,12 +3856,12 @@ export function App(props: AppProps) {
   });
   const infoAt = (event: MouseEvent): InfoControl | undefined => {
     if (!segmentsShown || cardForm === 'bare') return undefined;
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     return hit?.region === 'info' ? infoControlAt(footerFacts, columns, filled, event.col) : undefined;
   };
   const homeCardHitAt = (event: MouseEvent): number | undefined => {
     if (!homeShown) return undefined;
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     return hit?.region === 'viewport' ? homeCardAt(columns, allocation.viewport, homeFolderRef.current, homeNoticesCountRef.current, hit.row + 1, event.col) : undefined;
   };
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
@@ -3578,7 +3910,7 @@ export function App(props: AppProps) {
     if (event.kind !== 'press') return false;
     homePress.current = undefined;
     infoPress.current = undefined;
-    const hit = inputShown ? regionAt(allocation, event.row) : undefined;
+    const hit = inputShown ? regionAt(allocation, event.row, paneRows) : undefined;
     if (dropUpRef.current !== undefined) {
       const activeDropUp = dropUpRef.current;
       if (dropUpRenderedPlacement !== undefined) {
@@ -3669,14 +4001,14 @@ export function App(props: AppProps) {
   useEffect(() => terminal.input.claim('sidebar-pointer', (event) => onSidebarPointer(event)), [terminal]);
   const onSettingsPointer = useEffectEvent((event: TerminalEvent): boolean => {
     if (event.type !== 'mouse' || !settings.shown()) return false;
-    if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row)?.region === 'input') return false;
+    if (prompts.overlayKind() !== undefined && regionAt(settingsAllocation, event.row, paneRows)?.region === 'input') return false;
     if (settingsPointerTakes()) settings.pointer(event);
     return true;
   });
   useEffect(() => columnTerminal.input.claim('settings', (event) => onSettingsPointer(event)), [columnTerminal]);
   const listTargetAt = (screenRow: number): ViewTarget | undefined => {
     if (sidebarShown) return undefined;
-    const hit = regionAt(allocation, screenRow);
+    const hit = regionAt(allocation, screenRow, paneRows);
     return hit?.region === 'subagents' ? listLines[hit.row]?.target : undefined;
   };
   const onListPointer = useEffectEvent((event: TerminalEvent): boolean => {
@@ -3706,16 +4038,16 @@ export function App(props: AppProps) {
       const homeCard = homeCardHitAt(event);
       if (homeCard !== undefined) return { place: 'home', row: homeCard, range: undefined };
     }
-    const listed = regionAt(allocation, event.row);
+    const listed = regionAt(allocation, event.row, paneRows);
     if (listed !== undefined && listTargetAt(event.row) !== undefined) return { place: 'agents', row: listed.row, range: undefined };
     const shown = view.hoverAt(event);
     if (shown !== undefined) return { place: 'viewport', row: shown.row, range: shown.range };
-    const expand = regionAt(allocation, event.row);
+    const expand = regionAt(allocation, event.row, paneRows);
     return expand?.region === 'viewport' && toolView.expandsAt(event.row) ? { place: 'viewport', row: expand.row, range: undefined } : undefined;
   };
   const hoverAt = (event: MouseEvent): Pointed | undefined => {
     if (!fullscreen || switching || toolView.shown) return undefined;
-    const pointed = regionAt(pointerAllocation, event.row);
+    const pointed = regionAt(pointerAllocation, event.row, paneRows);
     if (settingsShown) {
       if (pointed?.region === 'input' && panel !== undefined) return prompts.hover(panelFacts, pointed.row, event.col) ? { place: 'panel', row: pointed.row, range: undefined } : undefined;
       if (prompts.overlayKind() === undefined) settings.hover(event.row);
@@ -3890,11 +4222,12 @@ export function App(props: AppProps) {
   };
   const inspectorCloseHint = keys.keyHint('inspector.close');
   const inspectorInputHint = inspector.shown ? (inspectorCloseHint === '' ? 'inspector open' : `${inspectorCloseHint} to return`) : undefined;
-  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush };
+  facts.current = { overlay: overlay !== undefined, holdsScreen: () => settings.shown() || altScreenHeld.current, position: shownAgent === undefined ? view.position : FOLLOWING, tasks, terminal, flush: waitUntilRenderFlush, terminalPane: pane };
   feedRef.current = feed;
   listTargetsRef.current = listTargets;
   sourceRef.current = shownAgent === undefined ? view.source : undefined;
   renderedScreen.current = swappingScreens ? SWAPPING_SCREEN : screenNow();
+  const paneCursor = pane.cursorAt(paneTop, place.offset);
   renderedReprint.current = reprintBlank;
   return (
     <TailPoseContext value={tailPose}>
@@ -3907,9 +4240,10 @@ export function App(props: AppProps) {
         fullWidthHeader={chatHeaderShown}
         fullWidthFooter={fullscreen && !a11y.screenReader}
         allocation={regionAllocation}
+        paneRows={paneRows}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
-        settings={settingsShown ? settings.view(rows - settingsPanelRows, columns) : undefined}
+        settings={settingsShown ? settings.view(layoutRows - settingsPanelRows, columns) : undefined}
         regions={{
           sidebar: sidebarShown ? <SidebarView lines={sidebarLines} width={place.sidebarWidth} filled={filled} focusedRow={sidebarFocusedRow} hoveredRow={sidebarHoveredRow} /> : undefined,
           header:
@@ -3963,10 +4297,11 @@ export function App(props: AppProps) {
                     mark={cardMark}
                     columns={columns}
                     left={place.offset}
-                    top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, top: cardForm === 'bare' ? 0 : regionAllocation.top, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length })}
+                    top={inputTopOf(fullscreen ? allocation : { ...regionAllocation, top: cardForm === 'bare' ? 0 : regionAllocation.top, viewport: cutRows(shownFeed.live(view.source, viewed.settledAt), regionAllocation.viewport, transcriptWidth).length }, paneRows)}
                     rows={regionAllocation.input}
                     inactiveHint={inspectorInputHint}
                     ghost={ghost}
+                    caret={!pane.focused()}
                   />
                 ),
                 spacer: <Text> </Text>,
@@ -3997,6 +4332,8 @@ export function App(props: AppProps) {
                 {suggestionHintText(keys)}
               </Text>
             ),
+          terminal: paneRows === 0 ? null : <TerminalPaneRegion border={pane.border} lines={pane.lines()} />,
+          terminalCursor: paneCursor === undefined ? null : <PaneCursor at={paneCursor} />,
           floating:
             dropUpShown !== undefined && dropUpRenderedPlacement !== undefined && dropUpRenderedPlacement.visibleRows > 0 ? (
               <DropUpView items={dropUpShown.items} index={dropUpShown.index} top={dropUpShown.top} placement={dropUpRenderedPlacement} screenOffset={place.offset} filled={filled} />

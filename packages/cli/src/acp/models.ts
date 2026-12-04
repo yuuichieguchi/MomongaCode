@@ -31,7 +31,7 @@ export const classifierOptionOf = (views: ModelViews, configured: string | undef
   name: 'Auto-mode classifier',
   type: 'select',
   currentValue: configured ?? INHERITED_CLASSIFIER,
-  options: [...modelChoicesOf(views), ...unlistedChoiceOf(views, configured), { value: INHERITED_CLASSIFIER, name: "Use the session's model" }],
+  options: [...modelChoicesOf(modelsForJob(views, 'classifier')), ...unlistedChoiceOf(views, configured), { value: INHERITED_CLASSIFIER, name: "Use the session's model" }],
 });
 
 const unlistedChoiceOf = (views: ModelViews, configured: string | undefined): { value: string; name: string }[] =>
@@ -46,6 +46,10 @@ export const selectableClassifierOf = (views: ModelViews, configured: string | u
       { configId: request.configId, value: request.value },
       `The auto-mode classifier "${String(request.value)}" is not ${INHERITED_CLASSIFIER} or one of the configured models: ${displaysOf(views).join(', ')}`,
     );
+  }
+  if (!canDoJob(resolution.model, 'classifier')) {
+    const display = displayMapOf(views).get(resolution.model.canon) ?? resolution.model.canon;
+    throw RequestError.invalidParams({ configId: request.configId, value: request.value }, modelJobRefusal(display, 'classifier', resolution.model.outputKind));
   }
   return resolution.model.canon;
 };

@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { createTerminalScreen } from '@momonga/testkit/terminal-screen';
 import { afterEach, describe, expect, it } from 'vitest';
-import { attachPtySession } from './pty.ts';
+import { attachPtySession, frameOf as framedRows } from './pty.ts';
 import type { PtyExit, PtySession } from './pty.ts';
 
 const COLUMNS = 40;
@@ -45,6 +45,40 @@ const harness = (): Harness => {
 const BOUND_MS = 2000;
 
 describe('the pty session of the e2e tests', () => {
+  it('reads the rows from the terminal pane border down to the card as the terminal region, apart from the transcript, and leaves a screen with no border as before', () => {
+    const border = `─ sh ${'─'.repeat(COLUMNS - 5)}`;
+    const indicated = `${'─'.repeat(COLUMNS - 27)}Approval waiting · ctrl+x t`;
+    const rule = 'a rule ───';
+    const withPane = ['hello there', rule, border, 'sh-3.2$ echo m', 'm', 'sh-3.2$', ...card('> ', 'mode: manual (shift+tab)'), FOOTER];
+    const read = framedRows(withPane, withPane, -1);
+    expect(read.region('transcript')).toEqual(['hello there', rule]);
+    expect(read.region('terminal')).toEqual([border, 'sh-3.2$ echo m', 'm', 'sh-3.2$']);
+    expect(read.region('input')).toEqual(['>', 'mode: manual (shift+tab)']);
+    const waiting = [indicated, 'sh-3.2$', ...card('> ', 'mode: manual (shift+tab)'), FOOTER];
+    expect(framedRows(waiting, waiting, -1).region('terminal')).toEqual([indicated, 'sh-3.2$']);
+    const without = ['hello there', rule, ...card('> ', 'mode: manual (shift+tab)'), FOOTER];
+    const plain = framedRows(without, without, -1);
+    expect(plain.region('transcript')).toEqual(['hello there', rule]);
+    expect(plain.region('terminal')).toEqual([]);
+  });
+
+  it('gives the rows of the terminal region without its border from pane()', async () => {
+    const { session, draw } = harness();
+    draw(HOME_AND_CLEAR + [`─ sh ${'─'.repeat(COLUMNS - 5)}`, 'sh-3.2$ echo m', 'm', ...card('> ', 'mode: manual (shift+tab)'), FOOTER].join('\r\n'));
+    await session.waitFor({ shows: 'sh-3.2$ echo m', in: 'terminal' }, { boundMs: BOUND_MS });
+    expect(session.pane()).toEqual(['sh-3.2$ echo m', 'm']);
+  });
+
+  it('sends the parts of a press as one write, a key name as its bytes and other text as it is, and proves it by its condition', async () => {
+    const { session, draw, typed } = harness();
+    draw(frameOf([], '> ', 'mode: manual (shift+tab)'));
+    await session.waitFor('mode: manual', { boundMs: BOUND_MS });
+    const proved = session.press(['ctrlX', 't', 'hello'], { until: { shows: 'hello', in: 'input' }, boundMs: BOUND_MS });
+    setTimeout(() => draw(frameOf([], '> hello', 'mode: manual (shift+tab)')), 50);
+    expect((await proved).region('input')).toEqual(['> hello', 'mode: manual (shift+tab)']);
+    expect(typed()).toBe('\u0018thello');
+  });
+
   it('refuses a wait whose condition already held on the screen before the last key, naming the pattern and the row', async () => {
     const { session, draw } = harness();
     draw(frameOf(['hello there'], '> ', 'mode: manual (shift+tab)'));

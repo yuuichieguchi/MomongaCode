@@ -12,8 +12,8 @@ import type { PathScope } from './paths.ts';
 
 export type FileStat = Awaited<ReturnType<FileSystem['stat']>>;
 
-const BINARY_SNIFF_BYTES = 8192;
-const FILE_READ_PAGE_BYTES = 64 * 1024;
+export const BINARY_SNIFF_BYTES = 8192;
+export const FILE_READ_PAGE_BYTES = 64 * 1024;
 
 export const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
 

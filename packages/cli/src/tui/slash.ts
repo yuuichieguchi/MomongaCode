@@ -9,7 +9,7 @@ import type { AutoModeCheckOptions, AutoModeCheckOutcome, AutoModeStatusOptions,
 import type { DisplayPort } from './commands/theme.ts';
 import type { SessionView } from '../client/views.ts';
 import type { TuiBackend } from './backend.ts';
-import { keyReported, needsReport, sentAsEscape, shownKey } from './keys/table.ts';
+import { contextsOfRow, keyReported, needsReport, sentAsEscape, shownKey } from './keys/table.ts';
 import type { ActionId, KeyContext, KeySpec, KeyTable } from './keys/table.ts';
 import type { KeyBindingsScreen } from './commands/keybindings.ts';
 import type { FoundServers } from './models/context.ts';
@@ -54,7 +54,7 @@ export type SlashContext = ModeAvailability & {
   setEffort(effort: ReasoningEffort | null): Promise<void>;
   setOutputStyle?(style: OutputStyle | null): Promise<void>;
   readonly found: FoundServers;
-  wait<T>(phase: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  wait<T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T>;
   toast(text: string): void;
   refreshConnection(): Promise<void>;
   readonly commands: readonly SlashCommand[];
@@ -82,6 +82,7 @@ export type SlashContext = ModeAvailability & {
   readonly sessions: SessionsPort;
   openInspector?(tab?: string): void;
   openSettings?(live: readonly LiveSetting[]): Promise<void>;
+  readonly pane: { open(): void; close(): void };
 };
 
 export type SlashSubcommand = {
@@ -159,7 +160,7 @@ export const helpText = ({ commands, keys, negotiation, screen, status }: HelpFa
   const contexts = HELP_CONTEXTS[screen];
   const keyLines = keys
     .rows()
-    .filter((row) => contexts.includes(row.context))
+    .filter((row) => contextsOfRow(row).some((context) => contexts.includes(context)))
     .flatMap((row) => (row.id === NEWLINE ? newlineHelpLines(keys, negotiation) : keys.keysFor(row.id).length === 0 ? [] : [`${keys.hintFor(row.id)}${HELP_GAP}${row.description}`]));
   const mouse = MOUSE_HELP[screen];
   return [
@@ -211,6 +212,25 @@ const useMode = async (context: SlashContext, chosen: PermissionMode, start: boo
 
 export const AGENT_MODE_PICKER_TITLE = 'Agent mode';
 
+export const switchAgentMode = async (word: string, agent: AgentSessionView, context: SlashContext, start = false): Promise<boolean> => {
+  const model = context.model;
+  if (model === undefined || context.setAgentMode === undefined) throw new Error('/mode ran in an agent session without its model');
+  const name = context.shownModel(model);
+  const modes = agentChoicesOfKind(agent, 'mode');
+  if (modes === undefined) {
+    context.info(agentChoicesNotKnownText('mode', name));
+    return false;
+  }
+  const chosen = agentChoiceNamed(modes, word);
+  if (chosen === undefined) {
+    context.info(unknownAgentChoiceText('mode', word, name, modes.options.map((candidate) => candidate.value)));
+    return false;
+  }
+  await context.setAgentMode(chosen.value);
+  if (start) await context.background(SAVING_START_MODE, () => writeModelField(context, model, 'mode', chosen.value));
+  return true;
+};
+
 const agentMode = async (args: string, agent: AgentSessionView, context: SlashContext): Promise<void> => {
   const model = context.model;
   if (model === undefined || context.setAgentMode === undefined) throw new Error('/mode ran in an agent session without its model');
@@ -242,12 +262,11 @@ const agentMode = async (args: string, agent: AgentSessionView, context: SlashCo
   }
   const words = args.split(/\s+/).filter((word) => word !== '');
   const named = words.filter((word) => word !== START_FLAG);
-  const chosen = named.length === 1 ? agentChoiceNamed(modes, named[0] as string) : undefined;
-  if (chosen === undefined) {
+  if (named.length !== 1) {
     context.info(unknownAgentChoiceText('mode', named.join(' '), name, modes.options.map((candidate) => candidate.value)));
     return;
   }
-  await use(chosen.value, words.includes(START_FLAG));
+  await switchAgentMode(named[0] as string, agent, context, words.includes(START_FLAG));
 };
 
 const mode: SlashCommand = {

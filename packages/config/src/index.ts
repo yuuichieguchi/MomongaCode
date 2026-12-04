@@ -47,7 +47,7 @@ export type { AutoFitFailedBound, AutoFitKey, AutoFitKeyResult, AutoFitMeasureme
 export { credentialNamesOf, forgeCredentialNamesOf, isCredentialEnvName, stripCredentialEnv } from './credential-env.ts';
 export type { CredentialNaming, CredentialRules } from './credential-env.ts';
 export { loadSettings } from './load-settings.ts';
-export { MODEL_ROLES, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_THEMES } from './settings-schema.ts';
+export { DEFAULT_WEB_SEARCH_PROVIDER, MODEL_ROLES, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
 export { editSettings, honouredPartOf, readSettingsSnapshot } from './edit-settings.ts';
 export type { EditSettingsOptions, EditSettingsResult, SettingsShadow, SettingsLayer, SettingsLayerView, SettingsOperation, SettingsPath, SettingsPlace, SettingsSnapshot, SettingsSnapshotRequest } from './edit-settings.ts';
 export { writeTuiSetting } from './tui-settings.ts';
@@ -157,7 +157,9 @@ export type {
   ResolvedOpenResponsesTarget,
   ResolvedPlanTarget,
   ResolvedSystemOneTarget,
+  ResolvedLocalGuardTarget,
   SystemOneTarget,
+  LocalGuardTarget,
   SystemOneTargetCapabilities,
   DeclaredImage,
   TargetCapabilities,
@@ -168,8 +170,14 @@ export type {
   VerificationSettings,
   OtlpSettings,
   PermissionsSettings,
+  ResolvedWebSearchSettings,
+  LspServerConfig,
+  LspSettings,
+  ResolvedLspSettings,
   SessionsSettings,
   Settings,
+  WebSearchProvider,
+  WebSearchSettings,
   PriceEntrySettings,
   CeilingsSettings,
   ForgeInstanceSettings,
@@ -208,4 +216,20 @@ export {
   mergeSkillPolicySpec,
   unionTraceConditions,
 } from './security-settings.ts';
+export {
+  LOCAL_GUARD_CATALOG,
+  LOCAL_GUARD_MAX_LENGTH,
+  LOCAL_GUARD_PROVIDER,
+  LOCAL_GUARD_RUNTIME,
+  LOCAL_GUARD_SUPPORTED_TARGETS,
+  localGuardCatalogEntryOf,
+  localGuardCatalogForJob,
+  localGuardFileUrlOf,
+  localGuardModelDirOf,
+  localGuardModelsRootOf,
+  localGuardOutputKindOf,
+  localGuardPlatformOf,
+  localGuardRuntimeDirOf,
+} from './local-guard.ts';
+export type { LocalGuardCatalogEntry, LocalGuardFileSpec, LocalGuardOutputKind, LocalGuardPlatformTarget, PinnedNpmPackage } from './local-guard.ts';
 export { SKILL_POLICY_SCHEMA, VIGIL_TRACE_CONDITION_SCHEMA } from './settings-schema.ts';

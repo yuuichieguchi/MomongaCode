@@ -17,6 +17,9 @@ export const TUI_NOTIFY_MODES = ['auto', 'bell', 'off'] as const;
 export const TUI_SCREEN_MODES = ['fullscreen', 'scrollback'] as const;
 export const ISSUE_AUTHOR_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'] as const;
 
+export const WEB_SEARCH_PROVIDERS = ['auto', 'brave', 'tavily', 'searxng', 'duckduckgo'] as const;
+export const DEFAULT_WEB_SEARCH_PROVIDER = 'auto';
+
 export const TUI_SETTING_VALUES = { theme: TUI_THEMES, notify: TUI_NOTIFY_MODES, screen: TUI_SCREEN_MODES } as const;
 
 export const SANDBOX_DEFAULT_PLATFORMS = ['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[];
@@ -106,6 +109,20 @@ const HOST_ENTRY_ARRAY = { type: 'array', items: { type: 'string', minLength: 1 
 const MCP_SERVER_CALL_BOUNDS = {
   timeoutMs: { type: 'integer', minimum: 1 },
   idleTimeoutMs: { type: 'integer', minimum: 0 },
+} as const;
+
+export const LSP_SERVER_SCHEMA = {
+  type: 'object',
+  properties: {
+    command: { type: 'string', minLength: 1 },
+    args: STRING_ARRAY,
+    extensions: NON_EMPTY_STRING_ARRAY,
+    env: STRING_MAP,
+    initializationOptions: { type: 'object' },
+    rootMarkers: NON_EMPTY_STRING_ARRAY,
+    disabled: { type: 'boolean' },
+  },
+  additionalProperties: false,
 } as const;
 
 export const MCP_SERVER_SCHEMA = {
@@ -565,6 +582,17 @@ const SYSTEM_ONE_CONNECTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+const LOCAL_GUARD_CONNECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    adapter: { const: 'local-guard' },
+    ...BASE_CONNECTION_PROPERTIES,
+    models: baseEntriesOf({}, []),
+  },
+  required: ['adapter'],
+  additionalProperties: false,
+} as const;
+
 const MODEL_CONNECTION_SCHEMA = {
   type: 'object',
   oneOf: [
@@ -577,6 +605,7 @@ const MODEL_CONNECTION_SCHEMA = {
     OLLAMA_CONNECTION_SCHEMA,
     SYSTEM_ONE_CONNECTION_SCHEMA,
     ACP_AGENT_CONNECTION_SCHEMA,
+    LOCAL_GUARD_CONNECTION_SCHEMA,
   ],
 } as const;
 
@@ -1034,6 +1063,23 @@ export const SETTINGS_SCHEMA = {
       type: 'object',
       properties: {
         inbound: withDefault({ enum: [...SESSION_INBOUND_POLICIES] }, DEFAULT_SESSION_INBOUND_POLICY),
+      },
+      additionalProperties: false,
+    },
+    webSearch: {
+      type: 'object',
+      properties: {
+        provider: withDefault({ enum: [...WEB_SEARCH_PROVIDERS] }, DEFAULT_WEB_SEARCH_PROVIDER),
+        searxngUrl: { type: 'string', minLength: 1 },
+      },
+      additionalProperties: false,
+    },
+    lsp: {
+      type: 'object',
+      properties: {
+        enabled: withDefault({ type: 'boolean' }, true),
+        diagnosticsOnEdit: withDefault({ type: 'boolean' }, true),
+        servers: { type: 'object', additionalProperties: LSP_SERVER_SCHEMA },
       },
       additionalProperties: false,
     },

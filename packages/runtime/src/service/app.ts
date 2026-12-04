@@ -21,9 +21,10 @@ import { sessionModelNotConfiguredText } from '../worker/model-texts.ts';
 import { SIGNED_OUT_CODE } from '../acp-agent/calls.ts';
 import { handOverEstimateOf, handOverFitOf, handOverTooLargeText } from '../acp-agent/hand-over.ts';
 import { AGENT_FAILURE_CODE, agentChoicesUnknownText, agentModeForOwnModelText, unknownAgentChoiceText } from '../acp-agent/texts.ts';
-import type { AgentCatalogPort, AgentProgramPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { AgentCatalogPort, AgentProgramPort, SkillsPort, TerminalPort, UserInputPort } from '../ports.ts';
 import type { FileFact } from '../file-facts.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
+import { registerTerminalRoutes } from './terminal-routes.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
 import { registerInspectorRoutes } from './inspector-routes.ts';
 import { createSessionInspectorState } from './session-inspector-state.ts';
@@ -81,7 +82,7 @@ import type { MandateRunVerification, PolicyVerification } from '../process/fold
 import type { GatewayStanding } from '../process/supervised-gateway.ts';
 import { routeClientOf } from './route-client.ts';
 import { registerInputRoutes } from './input-routes.ts';
-import type { McpAdminPort } from './input-routes.ts';
+import type { LspAdminPort, McpAdminPort } from './input-routes.ts';
 import { canonicalProject } from './project-query.ts';
 import { registerReportRoutes } from './report-routes.ts';
 import type { ReportRouteDeps } from './report-routes.ts';
@@ -149,6 +150,7 @@ export type RunAppDeps = {
   mandateVerification: MandateRunVerification;
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   userInput: UserInputPort;
+  terminal: TerminalPort;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
   skillFiles: SkillFileSystem;
@@ -179,6 +181,7 @@ export type RunAppDeps = {
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   agentAccounts: (checking: AgentChecking, signal: AbortSignal) => Promise<PlanAgentAccountsResponse>;
   mcp: McpAdminPort;
+  lsp?: LspAdminPort;
   fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
   modelReasoningNotices: ModelNotices;
   markerOwners: MarkerOwners;
@@ -1286,6 +1289,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   });
   registerMarkerRoutes(route, { markerDirectories: deps.ignorableMarkerDirectories, owners: deps.markerOwners, files: deps.files });
   registerUserShellRoutes(route, { store, userInput: deps.userInput, userCommands: deps.userCommands, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal });
+  registerTerminalRoutes(route, { store, terminal: deps.terminal, platform: deps.platform, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
   registerSuggestionRoutes(route, {
     store,
     gateway: deps.gateway,
@@ -1298,7 +1302,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     maxBodyBytes: deps.maxBodyBytes,
     closeSignal: deps.closeSignal,
   });
-  registerInputRoutes(route, { store, mcp: deps.mcp, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
+  registerInputRoutes(route, { store, mcp: deps.mcp, ...(deps.lsp === undefined ? {} : { lsp: deps.lsp }), maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
 
   app.notFound(() => errorResponse(notFound('no such route')));
   app.onError((error, context) => {

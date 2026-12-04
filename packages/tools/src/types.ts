@@ -5,8 +5,9 @@ import type { ShellHost } from './builtins/shell.ts';
 import type { MarkerSettle } from './marker-settle.ts';
 import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
-import type { AppliedDiffFields, ElicitationRequestView, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
+import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, PermissionMode, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { LspHost } from './lsp/index.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
 
@@ -29,6 +30,7 @@ export type ToolResult = {
   output: string;
   notes?: string[];
   content?: ToolContent[];
+  images?: ImageAttachment[];
   plan?: PlanEntry[];
   skill?: SkillActivation;
   toolsLoaded?: string[];
@@ -55,6 +57,14 @@ export type ToolSessionState = {
   cwd: string;
   workingDirectory: string;
   readLedger: Map<string, { sha256: string; mtimeMs: number }>;
+  planReturnMode?: Exclude<PermissionMode, 'plan'>;
+};
+
+export type PlanModeHost = {
+  readonly currentMode: PermissionMode;
+  readonly returnMode: Exclude<PermissionMode, 'plan'>;
+  enter(reason?: string): Promise<{ previousMode: PermissionMode; changed: boolean }>;
+  exit(targetMode: Exclude<PermissionMode, 'plan'>): Promise<{ mode: PermissionMode; changed: boolean }>;
 };
 
 export type SubjectContext = {
@@ -104,8 +114,12 @@ export type ToolContext = ReconcileContext & {
   outboundNetwork: OutboundNetwork;
   ripgrep: RipgrepLocator;
   resume?: ToolResume;
+  interactive?: boolean;
   checkpoint(state: Record<string, unknown> | undefined): void;
   reportProgress(): void;
+  imageInput?: boolean;
+  lsp?: LspHost;
+  planMode?: PlanModeHost;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

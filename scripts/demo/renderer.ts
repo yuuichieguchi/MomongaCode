@@ -6,7 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { DemoPlan } from './plan.ts';
-import type { DemoRecording } from './recorder.ts';
+import { buildSceneTrack } from './camera.ts';
+import type { DemoRecording } from './recording.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,10 +18,9 @@ export const GIF_WIDTH = 960;
 export const GIF_HEIGHT = 540;
 export const GIF_FPS = 15;
 
-const SCENE_DURATIONS = [165, 145, 145, 165] as const;
-const OTHER_SCENE_FRAMES = 145;
-const OUTRO_FRAMES = 100; // 3.33s (total 720 frames = 24.0s @ 30fps)
-const XFADE_FRAMES = 10; // ~0.33s smooth ease-out blend
+const OUTRO_FRAMES = 100;
+const XFADE_FRAMES = 10;
+const CANVAS_SUPERSAMPLE = 2;
 const CHROME_READY_TIMEOUT_MS = 20_000;
 const FFMPEG_TIMEOUT_MS = 180_000;
 
@@ -99,7 +99,10 @@ const fontFaceCss = (): string => {
 };
 
 export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): string => {
-  const sceneDurations = recording.scenes.map((_, index) => SCENE_DURATIONS[index] ?? OTHER_SCENE_FRAMES);
+  const scenes = recording.scenes.map((scene) => {
+    const track = buildSceneTrack(scene, { cols: recording.cols, rows: recording.rows }, VIDEO_FPS);
+    return { badge: scene.spec.badge, snapshots: scene.snapshots, frames: track.frames, snapshot: track.snapshot, camera: track.camera, pointer: track.pointer };
+  });
   const payloadJson = JSON.stringify({
     version: plan.version,
     lang: plan.lang,
@@ -111,12 +114,12 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     websiteUrl: plan.websiteUrl,
     cols: recording.cols,
     rows: recording.rows,
-    scenes: recording.scenes,
-    sceneDurations,
+    scenes,
+    supersample: CANVAS_SUPERSAMPLE,
     outroFrames: OUTRO_FRAMES,
     xfadeFrames: XFADE_FRAMES,
     fps: VIDEO_FPS,
-  }).replaceAll('</script>', '<\\/script>');
+  }).replaceAll('<', '\\u003c');
 
   const featureLine = escapeHtml(plan.highlights.join('  ·  '));
 
@@ -141,6 +144,36 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 1920px;
     height: 1080px;
     background: #06090f;
+    transform-origin: 0 0;
+  }
+  .pointer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 0 0;
+  }
+  .pointer svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    overflow: visible;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+  }
+  .pointer-ripple {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 12px;
+    height: 12px;
+    border: 3px solid #ffffff;
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
   }
   .app-window {
     position: absolute;
@@ -315,8 +348,8 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
       </div>
 
       <div class="window-content">
-        <canvas class="term-canvas" id="canvas-a" width="1768" height="938"></canvas>
-        <canvas class="term-canvas" id="canvas-b" width="1768" height="938" style="opacity:0"></canvas>
+        <canvas class="term-canvas" id="canvas-a" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}"></canvas>
+        <canvas class="term-canvas" id="canvas-b" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}" style="opacity:0"></canvas>
 
         <div class="outro-layer" id="outro-layer">
           <div class="mascot-card" id="outro-el-0">
@@ -333,10 +366,15 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         </div>
       </div>
     </div>
+    <div class="pointer-ripple" id="pointer-ripple"></div>
+    <div class="pointer" id="pointer"><svg width="15" height="26" viewBox="0 0 15 26"><path d="M0 0 L0 21.5 L5.2 16.6 L8.6 24.6 L12.2 23.1 L8.9 15.3 L15.6 15.3 Z" fill="#ffffff" stroke="#14131f" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
   </div>
 
 <script>
 const DATA = ${payloadJson};
+const stage = document.querySelector('.stage');
+const pointerEl = document.getElementById('pointer');
+const rippleEl = document.getElementById('pointer-ripple');
 const canvasA = document.getElementById('canvas-a');
 const canvasB = document.getElementById('canvas-b');
 const outroLayer = document.getElementById('outro-layer');
@@ -516,6 +554,7 @@ const renderSnapshotToCanvas = (canvas, snap, timeSec) => {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  ctx.setTransform(DATA.supersample, 0, 0, DATA.supersample, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = TERMINAL_BG;
   ctx.fillRect(0, 0, 1768, 938);
@@ -590,7 +629,7 @@ const renderSnapshotToCanvas = (canvas, snap, timeSec) => {
   }
 
   const cursor = snap.cursor;
-  if (cursor && cursor.y >= DATA.rows - 6 && cursor.y <= DATA.rows - 3 && cursor.x >= 28 && cursor.x < DATA.cols - 4) {
+  if (cursor.visible) {
     const blinkOn = Math.floor(timeSec * 2) % 2 === 0;
     if (blinkOn) {
       const cx0 = Math.round(cursor.x * CELL_WIDTH);
@@ -655,41 +694,32 @@ const renderMascotCanvas = (swing) => {
   ctx.globalAlpha = 1;
 };
 
-const lerpRange = (p, p0, p1, t0, t1) => {
-  if (p <= p0) return t0;
-  if (p >= p1) return t1;
-  return t0 + ((p - p0) / Math.max(1e-6, p1 - p0)) * (t1 - t0);
+const snapshotOf = (scene, frame) => scene.snapshots[scene.snapshot[frame]];
+
+const applyView = (scene, frame) => {
+  const camera = scene.camera[frame];
+  stage.style.transform = 'translate(' + camera.tx + 'px, ' + camera.ty + 'px) scale(' + camera.scale + ')';
+  const pointer = scene.pointer[frame];
+  pointerEl.style.left = pointer.x + 'px';
+  pointerEl.style.top = pointer.y + 'px';
+  pointerEl.style.opacity = String(pointer.opacity);
+  pointerEl.style.transform = pointer.ripple >= 0 && pointer.ripple < 0.25 ? 'scale(0.88)' : 'none';
+  rippleEl.style.left = pointer.x + 'px';
+  rippleEl.style.top = pointer.y + 'px';
+  if (pointer.ripple < 0) {
+    rippleEl.style.opacity = '0';
+    return;
+  }
+  const size = 2 * (6 + 24 * pointer.ripple);
+  rippleEl.style.width = size + 'px';
+  rippleEl.style.height = size + 'px';
+  rippleEl.style.opacity = String(0.55 * (1 - pointer.ripple));
 };
 
-const mappedSceneTimeMs = (scene, progress01) => {
-  const p = clamp01(progress01);
-  const endMs = Math.max(1, scene.endedAtMs);
-  if (scene.followUpStartAtMs !== undefined && scene.followUpSettledAtMs !== undefined) {
-    const fStart = scene.followUpStartAtMs;
-    const fSettled = scene.followUpSettledAtMs;
-    if (p <= 0.42) return lerpRange(p, 0, 0.42, 0, fStart);
-    if (p <= 0.52) return lerpRange(p, 0.42, 0.52, fStart, fSettled);
-    return lerpRange(p, 0.52, 1, fSettled, endMs);
-  }
-  const waitMs = scene.outputSettledAtMs - scene.commandTypedAtMs;
-  if (waitMs > 700) {
-    if (p <= 0.28) return lerpRange(p, 0, 0.28, 0, scene.commandTypedAtMs);
-    if (p <= 0.44) return lerpRange(p, 0.28, 0.44, scene.commandTypedAtMs, scene.outputSettledAtMs);
-    return lerpRange(p, 0.44, 1, scene.outputSettledAtMs, endMs);
-  }
-  return p * endMs;
-};
-
-const snapshotForProgress = (scene, progress01) => {
-  const snaps = scene.snapshots;
-  if (!snaps || snaps.length === 0) return { lines: [], cursor: { x: 0, y: 0 } };
-  const targetMs = mappedSceneTimeMs(scene, progress01);
-  let chosen = snaps[0];
-  for (let i = 0; i < snaps.length; i += 1) {
-    if (snaps[i].tMs <= targetMs) chosen = snaps[i];
-    else break;
-  }
-  return chosen;
+const clearView = () => {
+  stage.style.transform = 'none';
+  pointerEl.style.opacity = '0';
+  rippleEl.style.opacity = '0';
 };
 
 const applyOutroReveal = (outroSec) => {
@@ -706,9 +736,9 @@ const applyOutroReveal = (outroSec) => {
 
 const sceneStarts = [];
 let cursorFrame = 0;
-for (let i = 0; i < DATA.sceneDurations.length; i += 1) {
+for (let i = 0; i < DATA.scenes.length; i += 1) {
   sceneStarts.push(cursorFrame);
-  cursorFrame += DATA.sceneDurations[i];
+  cursorFrame += DATA.scenes[i].frames;
 }
 const outroStart = cursorFrame;
 window.__totalFrames = cursorFrame + DATA.outroFrames;
@@ -717,23 +747,28 @@ window.__renderFrame = (frameIndex) => {
   const half = DATA.xfadeFrames / 2;
   const timeSec = frameIndex / DATA.fps;
 
-  for (let i = 0; i < DATA.sceneDurations.length; i += 1) {
-    const boundary = sceneStarts[i] + DATA.sceneDurations[i];
+  for (let i = 0; i < DATA.scenes.length; i += 1) {
+    const boundary = sceneStarts[i] + DATA.scenes[i].frames;
     if (frameIndex >= boundary - half && frameIndex <= boundary + half) {
       const alpha = easeOutCubic((frameIndex - (boundary - half)) / DATA.xfadeFrames);
       const outScene = DATA.scenes[i];
-      renderSnapshotToCanvas(canvasA, snapshotForProgress(outScene, 1), timeSec);
+      const outFrame = outScene.frames - 1;
+      renderSnapshotToCanvas(canvasA, snapshotOf(outScene, outFrame), timeSec);
       canvasA.style.opacity = '1';
 
       if (i + 1 < DATA.scenes.length) {
         const inScene = DATA.scenes[i + 1];
-        renderSnapshotToCanvas(canvasB, snapshotForProgress(inScene, 0), timeSec);
+        renderSnapshotToCanvas(canvasB, snapshotOf(inScene, 0), timeSec);
         canvasB.style.opacity = String(alpha);
         outroLayer.style.opacity = '0';
+        if (alpha < 0.5) applyView(outScene, outFrame);
+        else applyView(inScene, 0);
         const activeScene = alpha < 0.5 ? outScene : inScene;
         titlebarPill.style.opacity = '1';
-        titlebarPill.textContent = activeScene.spec.badge + '  ·  v' + DATA.version;
+        titlebarPill.textContent = activeScene.badge + '  ·  v' + DATA.version;
       } else {
+        if (alpha < 0.5) applyView(outScene, outFrame);
+        else clearView();
         canvasB.style.opacity = '0';
         outroLayer.style.opacity = String(alpha);
         titlebarPill.style.opacity = String(1 - alpha);
@@ -750,24 +785,25 @@ window.__renderFrame = (frameIndex) => {
   if (frameIndex < outroStart) {
     let sceneIdx = DATA.scenes.length - 1;
     for (let i = 0; i < DATA.scenes.length; i += 1) {
-      if (frameIndex < sceneStarts[i] + DATA.sceneDurations[i]) {
+      if (frameIndex < sceneStarts[i] + DATA.scenes[i].frames) {
         sceneIdx = i;
         break;
       }
     }
     const scene = DATA.scenes[sceneIdx];
     const localFrame = frameIndex - sceneStarts[sceneIdx];
-    const progress = localFrame / Math.max(1, DATA.sceneDurations[sceneIdx] - 1);
-    renderSnapshotToCanvas(canvasA, snapshotForProgress(scene, progress), timeSec);
+    renderSnapshotToCanvas(canvasA, snapshotOf(scene, localFrame), timeSec);
+    applyView(scene, localFrame);
     canvasA.style.opacity = '1';
     canvasB.style.opacity = '0';
     outroLayer.style.opacity = '0';
     titlebarPill.style.opacity = '1';
-    titlebarPill.textContent = scene.spec.badge + '  ·  v' + DATA.version;
+    titlebarPill.textContent = scene.badge + '  ·  v' + DATA.version;
     return;
   }
 
   const outroSec = (frameIndex - outroStart) / DATA.fps;
+  clearView();
   canvasA.style.opacity = '0';
   canvasB.style.opacity = '0';
   outroLayer.style.opacity = '1';

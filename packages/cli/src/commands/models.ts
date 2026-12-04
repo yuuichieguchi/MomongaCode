@@ -41,6 +41,8 @@ import { escapedLines } from '../terminal-writer.ts';
 import { alignedColumns } from '../aligned-columns.ts';
 import type { RowOf } from '../aligned-columns.ts';
 import { cliProbeInstance, managedProbeTimersOf } from './gateway.ts';
+import { createLocalGuardPort } from './local-guard-port.ts';
+import type { LocalGuardPort } from './local-guard-port.ts';
 
 type Writer = { write(text: string): void };
 
@@ -76,6 +78,7 @@ export type ModelsShell = {
   programModel(program: ServerProgram, signal: AbortSignal): Promise<string>;
   describe(server: DetectedLocalServer, model: DetectedModel, signal: AbortSignal): Promise<DetectedModel>;
   serviceModels(request: ServiceModelsRequest): Promise<ServiceModels>;
+  localGuard?: LocalGuardPort;
 };
 
 export type ModelsHost = Omit<ModelsShell, 'stdout' | 'stderr'>;
@@ -1043,6 +1046,21 @@ export const plannedOf = (edit: ModelsEdit, proposal: ModelsProposal): string =>
   return proposal.confirm(plan);
 };
 
+export const localGuardModelsRemovedBy = (edit: ModelsEdit, operations: ModelsOperations): readonly string[] => {
+  const removed: string[] = [];
+  for (const operation of operations) {
+    if (operation.kind === 'removeModel') {
+      const target = edit.resolved.models.get(operation.model);
+      if (target?.adapter === 'local-guard') removed.push(target.model);
+    } else if (operation.kind === 'removeConnection') {
+      for (const target of edit.resolved.models.values()) {
+        if (target.provider === operation.provider && target.adapter === 'local-guard') removed.push(target.model);
+      }
+    }
+  }
+  return [...new Set(removed)];
+};
+
 const proposeAndWrite = async (shell: ModelsShell, edit: ModelsEdit, proposal: ModelsProposal, yes: boolean): Promise<number> => {
   const question = plannedOf(edit, proposal);
   if (!yes) {
@@ -1050,8 +1068,16 @@ const proposeAndWrite = async (shell: ModelsShell, edit: ModelsEdit, proposal: M
     print(shell.stderr, [RUN_AGAIN_WITH_YES_TEXT]);
     return EXIT_USAGE;
   }
+  const guardModelsToRemove = localGuardModelsRemovedBy(edit, proposal.operations);
   const result = await editModelsSettings(shell.home, shell.settingsFile, proposal.operations, { lock: shell.lock(), signal: shell.interrupt, planProfiles: shell.planProfiles });
   print(shell.stdout, result.summaries);
+  for (const modelId of guardModelsToRemove) {
+    try {
+      await shell.localGuard?.remove(modelId);
+    } catch (error) {
+      print(shell.stderr, [error instanceof Error ? error.message : String(error)]);
+    }
+  }
   return 0;
 };
 
@@ -1221,4 +1247,5 @@ export const modelsShellOf = (ports: CliPorts, paths: MomongaPaths, interrupt: A
   describe: (server, model, signal) => withIdentityReadFetch(ports, signal, (fetch) => modelDescriber(fetch)(server, model, signal)),
   programModel: (program, signal) => programModelOf(ports, paths, program, signal, (message) => ports.stderr.write(`${escapedLines([`momonga: ${message}`])}\n`)),
   serviceModels: networkServiceModels(ports),
+  localGuard: createLocalGuardPort(paths.guard, ports.platform, process.arch, ports),
 });

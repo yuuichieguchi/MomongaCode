@@ -65,6 +65,13 @@ describe('the sessions of the sidebar keep the newest-first order whichever one 
     expect(idsOf(sidebarRowsOf(factsOf({ currentSessionId: 's-empty', currentCreatedAt: 4000 })))).toEqual(['s-new', 's-mid', 's-old']);
   });
 
+  it('shows one selected row, no duplicate, for an open session with no run that the list holds for its live terminal', () => {
+    const live: SessionSummary = { id: 's-live', createdAt: 2500, runs: 0, firstPrompt: '' };
+    const rows = sessionRowsOf(sidebarRowsOf(factsOf({ sessions: [NEWEST, live, MIDDLE, OLDEST], currentSessionId: 's-live', currentCreatedAt: 2500, currentLive: true })));
+    expect(rows.map((row) => (row.target?.kind === 'session' ? row.target.id : ''))).toEqual(['s-new', 's-live', 's-mid', 's-old']);
+    expect(rows.map((row) => row.selected === true)).toEqual([false, true, false, false]);
+  });
+
   it('shows only the sessions that fit, newest first, so an open session past the fit has no row', () => {
     const many = Array.from({ length: 40 }, (_, index) => summary(`s-${index}`, 10_000 - index, `task ${index}`));
     const open = many[35];
@@ -191,5 +198,32 @@ describe('the sidebar sections scroll on their own', () => {
       sessions: { count: 40, capacity: 6, top: 12 },
       agents: { count: 16, capacity: 5, top: 2 },
     });
+  });
+});
+
+describe('background and awaiting indicators in sidebar sessions', () => {
+  it('shows ● for running background sessions and ! for awaiting sessions, with live sessionActivity taking precedence', () => {
+    const bgRun: SessionSummary = { id: 's-bg-run', createdAt: 3000, runs: 1, firstPrompt: 'bg run', activity: 'running' };
+    const bgWait: SessionSummary = { id: 's-bg-wait', createdAt: 2000, runs: 1, firstPrompt: 'bg wait', activity: 'running' };
+    const open: SessionSummary = { id: 's-open', createdAt: 1000, runs: 1, firstPrompt: 'open session' };
+    const rows = sessionRowsOf(
+      sidebarRowsOf(
+        factsOf({
+          sessions: [bgRun, bgWait, open],
+          currentSessionId: open.id,
+          currentCreatedAt: open.createdAt,
+          currentTitle: open.firstPrompt,
+          currentLive: true,
+          currentAwaiting: true,
+          currentHasRuns: true,
+          sessionActivity: new Map([['s-bg-wait', 'waiting']]),
+        }),
+      ),
+    );
+    expect(rows.map((row) => ({ id: row.target?.kind === 'session' ? row.target.id : '', right: row.right, rightToken: row.rightToken }))).toEqual([
+      { id: 's-bg-run', right: '●', rightToken: 'accent' },
+      { id: 's-bg-wait', right: '!', rightToken: 'accent' },
+      { id: 's-open', right: '!', rightToken: 'accent' },
+    ]);
   });
 });

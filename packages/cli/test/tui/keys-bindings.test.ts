@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
 import { KEY_FILE_MAX_BYTES, isReserved, keyDocumentText, parseKey, parseKeyFile, resolveBindings, withAllDefaults, withBinding, withDefaultsOf, withoutKeysOf } from '../../src/tui/keys/bindings.ts';
 import type { BindingReport } from '../../src/tui/keys/bindings.ts';
+import { keybindingRows } from '../../src/tui/commands/keybindings.ts';
+import { helpText } from '../../src/tui/slash.ts';
 import { capturedOf, captureTitle } from '../../src/tui/keys/capture.ts';
 import { createKeyBindings, ignoredNotice, KEY_FILE_MODE, KEY_FILE_STAT_MS } from '../../src/tui/keys/store.ts';
 import type { KeyFiles } from '../../src/tui/keys/store.ts';
@@ -128,6 +130,7 @@ describe('a key-binding file resolved against the table', () => {
     ['a reserved key unbound', ['chat', { 'ctrl+d': null }], 'chat ctrl+d: ctrl+d is reserved'],
     ['a reserved key inside a chord', ['chat', { 'ctrl+x ctrl+z': 'editor.undo' }], 'chat ctrl+x ctrl+z: ctrl+x ctrl+z is reserved'],
     ['a plain character where text is typed', ['chat', { x: 'editor.undo' }], 'chat x: x is text in the context chat'],
+    ['a plain character in the terminal pane, where every plain key belongs to the child', ['terminal', { c: 'terminal.copy' }], 'terminal c: c is text in the context terminal'],
   ])('rejects %s with its reason and applies the other entries', (_name, [context, bindings], reason) => {
     const report = resolveBindings(file([context, bindings], ['chat', { 'ctrl+s': 'history.search' }]));
     expect(rejections(report)).toEqual([reason]);
@@ -483,5 +486,82 @@ describe('the key-binding file on disk', () => {
     const { store, written } = await opened('{"bindings": [');
     await expect(store.change((document) => document)).rejects.toThrow(/^~\/\.momonga\/keybindings\.json cannot be changed here \(not valid JSON: .+\); correct or remove the file first$/);
     expect(written).toEqual([]);
+  });
+});
+
+describe('the terminal pane context', () => {
+  it('starts a chord with ctrl+x in the terminal context, and gives its three second keys their actions', () => {
+    expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], undefined, text('x', { ctrl: true }))).toEqual({ kind: 'pending', prefix: 'ctrl+x' });
+    expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], 'ctrl+x', text('t'))).toEqual({ kind: 'action', id: 'terminal.toggle' });
+    expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], 'ctrl+x', text('c'))).toEqual({ kind: 'action', id: 'terminal.copy' });
+    expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], 'ctrl+x', text('x', { ctrl: true }))).toEqual({ kind: 'action', id: 'terminal.sendPrefix' });
+  });
+
+  it('drops any other second key with the prefix, as every chord', () => {
+    for (const second of [text('b'), text('s'), text('i'), named('enter'), named('escape'), text('c', { ctrl: true })]) expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], 'ctrl+x', second)).toEqual({ kind: 'dropped' });
+  });
+
+  it('gives ctrl+x t the toggle in the chat context too, and keeps the chat chords out of the terminal context', () => {
+    expect(DEFAULT_KEY_TABLE.chordStep(['chat', 'global'], 'ctrl+x', text('t'))).toEqual({ kind: 'action', id: 'terminal.toggle' });
+    expect(DEFAULT_KEY_TABLE.chordStep(['chat', 'global'], 'ctrl+x', text('c'))).toEqual({ kind: 'dropped' });
+    expect(DEFAULT_KEY_TABLE.chordStep(['terminal'], 'ctrl+x', text('b'))).toEqual({ kind: 'dropped' });
+  });
+
+  it('gives the chord press of the toggle its action in both of its contexts', () => {
+    const pressed = chordPressOf(DEFAULT_KEY_TABLE, 'terminal.toggle');
+    expect(pressed.actionOf(['terminal'], text('t'))).toBe('terminal.toggle');
+    expect(pressed.actionOf(['chat', 'global'], text('t'))).toBe('terminal.toggle');
+    expect(pressed.actionOf(['select'], text('t'))).toBeUndefined();
+    expect(chordPressOf(DEFAULT_KEY_TABLE, 'terminal.copy').actionOf(['chat'], text('c'))).toBeUndefined();
+  });
+
+  it('gives a rebound toggle the new key in both of its contexts', () => {
+    const report = resolveBindings(file(['chat', { 'ctrl+x y': 'terminal.toggle' }]));
+    expect(rejections(report)).toEqual([]);
+    const table = createKeyTable(report.rows);
+    expect(table.chordStep(['terminal'], 'ctrl+x', text('y'))).toEqual({ kind: 'action', id: 'terminal.toggle' });
+    expect(table.chordStep(['chat'], 'ctrl+x', text('y'))).toEqual({ kind: 'action', id: 'terminal.toggle' });
+  });
+});
+
+describe('a row read in a second context is a full member of it (also)', () => {
+  const toggle = KEYS.find((row) => row.id === 'terminal.toggle') as (typeof KEYS)[number];
+
+  it('refuses a binding in the terminal context that is a chord start of the toggle', () => {
+    expect(rejections(resolveBindings(file(['terminal', { 'ctrl+x t z': 'terminal.copy' }])))).toEqual(['terminal ctrl+x t z: ctrl+x t z is both a key and the start of a chord in the context terminal']);
+  });
+
+  it('takes the toggle\'s key away when another action of the terminal context is bound to it', () => {
+    const report = resolveBindings(file(['terminal', { 'ctrl+x t': 'terminal.copy', 'ctrl+x y': 'terminal.toggle' }]));
+    expect(rejections(report)).toEqual([]);
+    expect(keysOf(report, 'terminal.copy')).toEqual(['ctrl+x t', 'ctrl+x c']);
+    expect(keysOf(report, 'terminal.toggle')).toEqual(['ctrl+x y']);
+  });
+
+  it('accepts a binding of the toggle written in either of its contexts', () => {
+    expect(rejections(resolveBindings(file(['terminal', { 'ctrl+x y': 'terminal.toggle' }])))).toEqual([]);
+    expect(rejections(resolveBindings(file(['chat', { 'ctrl+x y': 'terminal.toggle' }])))).toEqual([]);
+  });
+
+  it('removes and resets the toggle\'s entries in every one of its contexts', () => {
+    const before = file(['chat', { 'ctrl+x y': 'terminal.toggle' }], ['terminal', { 'ctrl+x u': 'terminal.toggle', 'ctrl+x t': null }]);
+    expect(withDefaultsOf(before, toggle)).toEqual(file(['chat', {}], ['terminal', {}]));
+    const removed = withoutKeysOf(before, toggle, ['ctrl+x y', 'ctrl+x u', 'ctrl+x t']);
+    expect(resolveBindings(removed).rows.find((found) => found.id === 'terminal.toggle')?.default).toEqual([]);
+  });
+
+  it('lists the toggle under both of its contexts in /keybindings, and every other row once', () => {
+    const { rows } = keybindingRows(resolveBindings(file()), 'kitty');
+    const labels = rows.map((row) => row.label);
+    const listed = labels.filter((label) => label.startsWith('terminal.toggle '));
+    expect(listed).toHaveLength(2);
+    expect(labels.indexOf(listed[0] ?? '', labels.indexOf('chat'))).toBeGreaterThan(labels.indexOf('chat'));
+    expect(labels.lastIndexOf(listed[1] ?? '')).toBeGreaterThan(labels.indexOf('terminal'));
+    for (const row of KEYS.filter((candidate) => candidate.id !== 'terminal.toggle')) expect(labels.filter((label) => label.startsWith(`${row.id} `)), row.id).toHaveLength(1);
+  });
+
+  it('shows the toggle once in /help, as before', () => {
+    const shown = helpText({ commands: [], keys: DEFAULT_KEY_TABLE, negotiation: 'kitty', screen: 'fullscreen' });
+    expect(shown.split('\n').filter((line) => line.includes('Focus the terminal pane'))).toHaveLength(1);
   });
 });

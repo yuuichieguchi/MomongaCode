@@ -7,6 +7,8 @@ import type { CliClock, CliPorts } from '../ports.ts';
 import type { RetiringWork } from '../update/ports.ts';
 import { DaemonStartError, STOP_WAIT_WHEN_UNKNOWN_MS, generationLabel, healthAt, runtimeCountsNotKnown, liveGenerationsUnderLock, sessionEndMessage } from './ensure-daemon.ts';
 import type { NewerListener } from './ensure-daemon.ts';
+import { stopTerminalHosts } from './terminal-hosts.ts';
+import type { TerminalHostStopPorts } from './terminal-hosts.ts';
 
 const homeOf = (paths: MomongaPaths): string => path.dirname(paths.root);
 
@@ -60,36 +62,46 @@ export const endSessionWhenMovedAway =
 
 const KILL_WAIT_MS = 5_000;
 
+export type HostStopEffects = Omit<TerminalHostStopPorts, 'clock' | 'home'>;
+
 export type ProcessEffects = {
   clock: CliClock;
   isAlive(pid: number): boolean;
   signal(pid: number, signal: NodeJS.Signals, group: boolean): void;
+  hosts: HostStopEffects;
 };
 
-const gone = async (effects: ProcessEffects, pid: number, boundMs: number): Promise<boolean> => {
+const stillHeldBy = async (lockPath: string, lock: KernelLockMechanism, pid: number): Promise<boolean> => {
+  const holder = await inspectProcessLock(lockPath, { mechanism: lock });
+  return holder.state === 'held' && holder.pid === pid;
+};
+
+const gone = async (effects: ProcessEffects, lockPath: string, lock: KernelLockMechanism, pid: number, boundMs: number): Promise<boolean> => {
   const until = effects.clock.now() + boundMs;
-  while (effects.isAlive(pid)) {
+  while (effects.isAlive(pid) && (await stillHeldBy(lockPath, lock, pid))) {
     if (effects.clock.now() >= until) return false;
     await effects.clock.sleep(DAEMON_POLL_INTERVAL_MS);
   }
   return true;
 };
 
-const stopSupervisor = async (effects: ProcessEffects, pid: number): Promise<void> => {
+const stopHolder = async (effects: ProcessEffects, lockPath: string, lock: KernelLockMechanism): Promise<void> => {
+  const initial = await inspectProcessLock(lockPath, { mechanism: lock });
+  if (initial.state !== 'held') return;
+  const { pid } = initial;
   effects.signal(pid, 'SIGTERM', false);
-  if (await gone(effects, pid, STOP_WAIT_WHEN_UNKNOWN_MS)) return;
+  if (await gone(effects, lockPath, lock, pid, STOP_WAIT_WHEN_UNKNOWN_MS)) return;
+  if (!(await stillHeldBy(lockPath, lock, pid))) return;
   effects.signal(pid, 'SIGKILL', true);
   effects.signal(pid, 'SIGKILL', false);
-  if (!(await gone(effects, pid, KILL_WAIT_MS))) throw new Error(`the daemon with pid ${pid} did not stop after SIGTERM and SIGKILL`);
+  if (!(await gone(effects, lockPath, lock, pid, KILL_WAIT_MS))) throw new Error(`the daemon with pid ${pid} did not stop after SIGTERM and SIGKILL`);
 };
 
 export const stopAllGenerations = async (effects: ProcessEffects, paths: MomongaPaths, options: GenerationListingOptions = {}): Promise<void> => {
   const lock = options.lock ?? resolveLayoutLocks(paths).mechanism;
-  const pids: number[] = [];
-  for (const listed of await listGenerations(paths, { lock })) {
-    if (!listed.supervisorHeld) continue;
-    const holder = await inspectProcessLock(generationLayout(homeOf(paths), listed.generation).locks.supervisor, { mechanism: lock });
-    if (holder.state === 'held') pids.push(holder.pid);
-  }
-  await Promise.all(pids.map((pid) => stopSupervisor(effects, pid)));
+  const lockPaths = (await listGenerations(paths, { lock }))
+    .filter((listed) => listed.supervisorHeld)
+    .map((listed) => generationLayout(homeOf(paths), listed.generation).locks.supervisor);
+  await Promise.all(lockPaths.map((lockPath) => stopHolder(effects, lockPath, lock)));
+  await stopTerminalHosts({ ...effects.hosts, clock: effects.clock, home: homeOf(paths) }, paths, { lock });
 };

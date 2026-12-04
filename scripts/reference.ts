@@ -11,7 +11,7 @@ import { AGENT_TOOL_NAME, BUILT_IN_AGENTS } from '@momonga/agents';
 import { buildProgram } from '../packages/cli/src/program.ts';
 import type { CliPorts } from '../packages/cli/src/ports.ts';
 import { INTERNAL_COMMANDS } from '../packages/cli/src/daemon/launcher.ts';
-import { KEYS } from '../packages/cli/src/tui/keys/table.ts';
+import { KEYS, contextsOfRow } from '../packages/cli/src/tui/keys/table.ts';
 
 let tsxRegistered = false;
 
@@ -37,7 +37,7 @@ const commandTree = (): Command => {
     ports,
     interrupt: neverRun,
     entryIo: () => unbuilt('an entry') as EntryIo,
-    entries: { supervise: () => unbuilt('the supervisor'), gateway: () => unbuilt('the gateway'), runtime: () => unbuilt('the runtime') },
+    entries: { supervise: () => unbuilt('the supervisor'), gateway: () => unbuilt('the gateway'), runtime: () => unbuilt('the runtime'), terminalHost: () => unbuilt('the terminal host') },
     helper: { run: () => unbuilt('a helper') } as never,
     update: () => unbuilt('the update'),
     complete: () => unbuilt('an exit'),
@@ -248,7 +248,7 @@ export const renderReference = async (): Promise<string> => {
     '',
     '| Action | Where | Default keys | Meaning |',
     '| --- | --- | --- | --- |',
-    ...KEYS.map((row) => `| ${code(row.id)} | ${row.context} | ${row.default.map((key) => code(key)).join(', ')} | ${proseCell(row.description)} |`),
+    ...KEYS.flatMap((row) => contextsOfRow(row).map((context) => `| ${code(row.id)} | ${context} | ${row.default.map((key) => code(key)).join(', ')} | ${proseCell(row.description)} |`)),
     '',
     '## Built-in tools',
     '',

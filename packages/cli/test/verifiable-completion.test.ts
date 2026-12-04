@@ -32,7 +32,7 @@ const endOf = (run: Parameters<typeof describeEnd>[0]): string => describeEnd(ru
 const harness = () => {
   const out: string[] = [];
   const entry = async (): Promise<number> => 0;
-  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry };
+  const entries: DaemonEntries = { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry };
   const ports = { handover: fakeHandoverHost(), version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: {}, stdin: { isTerminal: true, bytes: async function* () {} } } as unknown as CliPorts;
   const program = buildProgram({
     ports,

@@ -57,7 +57,7 @@ describe('loadExternalPolicyFiles', () => {
     expect(loaded.rules.map((rule) => `${rule.effect}:${rule.text}`)).toEqual(['deny:Read(~/.ssh/**)', 'allow:Bash(npm test:*)']);
     expect(loaded.notes).toEqual([
       `permissions.defaultMode "default" in ${file} was checked as manual mode.`,
-      `Unmodelled rule in ${file} (allow): WebFetch(domain:example.com) (unknown tool).`,
+      `Unmodelled rule in ${file} (allow): WebFetch(domain:example.com) (unsupported specifier).`,
     ]);
   });
 

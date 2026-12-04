@@ -2668,6 +2668,35 @@
       ]
     },
     {
+      "module": "TerminalHost",
+      "abstractions": [
+        "one session; terminals are relay slots 1..NSlots, never reused; a create that finds no free slot is answered error, the same outcome as a port that throws",
+        "message payloads, sizes, titles, control and size messages are not modelled; take, resize and list are omitted (take and resize only move the controller and send size/control; list has no property); attach chooses take freely",
+        "per attachment only the kinds attached+snapshot (one step), out, ended(exit|failed as one, host-stopped, too-slow); too-slow is a nondeterministic choice when unsent frames exist",
+        "requests are adversarial and may be pipelined: NReq per connection, any kind",
+        "a terminal is gone when its relay ended and no snapshot is pending; only the stop exit waits for gone; closers of a held terminal are answered at its relay's end",
+        "a terminal starting when the stop began is unheld until its end: close is answered at once, attach is refused, a later started makes it neither live nor listed",
+        "the close bound and the kill are weak fairness on a hung-up relay's end; timers (hello bound, first-connection bound) are free events with weak fairness; a viewer that does not read within the close bound is excluded from StopReachesEveryViewer",
+        "pumping of different released connections may run in any order (the code uses insertion order)",
+        "Pump=\"inline\" is modelled only at the drain waiters inside a terminal's end, processing a queued create",
+        "with ScriptName = \"heldQueue\" the kind and target of each request are fixed by the module's HeldQueueScript (one connection: create, close(1), create; the other: attach(1), input, create); all timing stays free; ScriptName = \"none\" is the unscripted model",
+        "the state space is bounded by the constants of its configurations; the base row TerminalHost sets Conns = {c1, c2}, NReq = 2, NSlots = 1, Count = \"all\", Pump = \"after\", StopRefusal = \"refuse\", StartOrder = \"startedFirst\", ExitFlush = \"flush\", Successor = \"afterTeardown\", EmulatorFirst = TRUE, SnapshotWait = TRUE, ScriptName = \"none\": the smallest at which every action and branch its flags enable is taken (with one connection or one request per connection Drain and the input hold are never reached; a second slot adds none); the retiring branch of a relay's end exists only with EmulatorFirst = FALSE",
+        "TerminalHost.held keeps NReq = 3 and NSlots = 3 as the sole reach of the evidence variant TerminalHost.inlinePump, which differs from it only by Pump: with one connection, with two requests per connection or with two slots that variant violates nothing",
+        "TerminalHost.heldScripted keeps NSlots = 3 for its evidence twin TerminalHost.inlinePumpScripted, which violates nothing with two slots; its script fixes two connections and three requests",
+        "TerminalHost.successorFirst keeps NReq = 4 and NSlots = 3 as the sole reach of its violation: with three requests or with two slots it violates nothing"
+      ],
+      "notProved": [
+        "more than one session; for the invariants, more than two connections, three requests per connection or three relay slots (the row TerminalHost.held); for EveryRequestAnswered, StopEnds and EmptyHostExits with free request kinds, more than two connections, two requests per connection or one relay slot (the row TerminalHost); behaviour beyond the constants of its configurations",
+        "EveryRequestAnswered for a connection held by input whose child never reads (the hold may last forever by design)",
+        "EveryRequestAnswered for a request that waits behind an input hold, beyond the script of TerminalHost.heldScripted (a create behind the controller's input): at the constants of TerminalHost no request ever waits behind an input hold, and other request kinds behind a hold are not checked",
+        "the real-time order of the bounds, the output gate watermarks, the snapshot chunking, emulator dispose and listener detach",
+        "uncaught errors (exit 1), lock and listen failures, the client state machine",
+        "a viewer that does not read within the close bound may miss host-stopped (excluded by design)",
+        "a scripted run (ScriptName other than \"none\") proves only its script: other request kinds and targets at the same constants are covered only by the unscripted rows",
+        "that the code follows the model beyond what its tie tests check: packages/terminal/test/host.test.ts (helloOnly, noStopRefusal, endedFirst, exitDrops, noSnapshotWait, relayFirst, successorFirst, inlinePumpScripted)"
+      ]
+    },
+    {
       "module": "AcpAgentTurn",
       "abstractions": [
         "one session: one agy acp process per session (antigravity-acp.md 8.1), so the model has one process slot whose generation rises at each start; the runs are the prompts of that one session",
@@ -12214,6 +12243,215 @@
       "measuredCpuSeconds": 0.75,
       "budgetCpuSeconds": 5,
       "identity": "db792a972f14dc9a50adbbcc50eaaf37079698c7cb60b9ad2393336298961b46"
+    },
+    {
+      "config": "TerminalHost",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 120550,
+      "measuredSeconds": 29.3,
+      "measuredCpuSeconds": 140.88,
+      "budgetCpuSeconds": 285,
+      "identity": "5e6c176518c6e280ca2d958a8da30e946451a5ccbdbdd13945b9bae49007e055",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.47 at start)"
+    },
+    {
+      "config": "TerminalHost.probe",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 119,
+      "measuredSeconds": 1.47,
+      "measuredCpuSeconds": 2.8,
+      "budgetCpuSeconds": 9,
+      "identity": "3f016681d89c3f891aa1de6b991959ab7ff124823bda929d53d0b60263fdd559",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 10.13 at start)"
+    },
+    {
+      "config": "TerminalHost.held",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 20108203,
+      "measuredSeconds": 157.29,
+      "measuredCpuSeconds": 773.25,
+      "budgetCpuSeconds": 1550,
+      "identity": "2bffa173c3504c30ea31f8645ef1606a8592a57e63b9f2c2ec66445a2873b1e6",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 10.38 at start)"
+    },
+    {
+      "config": "TerminalHost.heldScripted",
+      "role": "check",
+      "expect": "holds",
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 10210,
+      "measuredSeconds": 5.78,
+      "measuredCpuSeconds": 27.37,
+      "budgetCpuSeconds": 58,
+      "identity": "7a91678c7a92b1541125c6bff99f5d161ef2b453187814174ae8dd9402564704",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.47 at start)"
+    },
+    {
+      "config": "TerminalHost.inlinePumpScripted",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneTerminalPerSession",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 8886,
+      "measuredSeconds": 2.07,
+      "measuredCpuSeconds": 7.77,
+      "budgetCpuSeconds": 19,
+      "identity": "70c944560dcad83bc1e7638d12218c43127f996466605be132fcac15d2ffe214",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.64 at start)"
+    },
+    {
+      "config": "TerminalHost.helloOnly",
+      "role": "evidence",
+      "expect": {
+        "violates": "NoAcceptedConnectionCut",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 63,
+      "measuredSeconds": 1.4,
+      "measuredCpuSeconds": 2.56,
+      "budgetCpuSeconds": 9,
+      "identity": "99b7df585b46ff4e62d8c21ff89e00664d09e8c702b8a774c483bbc00f6cb72c",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.64 at start)"
+    },
+    {
+      "config": "TerminalHost.noStopRefusal",
+      "role": "evidence",
+      "expect": {
+        "violates": "StopReachesEveryViewer",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 775,
+      "measuredSeconds": 1.8,
+      "measuredCpuSeconds": 4.05,
+      "budgetCpuSeconds": 12,
+      "identity": "f9b83080b443033d8e8149b5d21637c0ca363424ba3b620086c6a4e756048483",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.93 at start)"
+    },
+    {
+      "config": "TerminalHost.endedFirst",
+      "role": "evidence",
+      "expect": {
+        "violates": "StopReachesEveryViewer",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 749,
+      "measuredSeconds": 1.61,
+      "measuredCpuSeconds": 3.61,
+      "budgetCpuSeconds": 11,
+      "identity": "57fadee2b30fc3f7978a8a8c020c77dccfaab7426f09007fbd67e079f1fddfa7",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.12 at start)"
+    },
+    {
+      "config": "TerminalHost.exitDrops",
+      "role": "evidence",
+      "expect": {
+        "violates": "StopReachesEveryViewer",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 654,
+      "measuredSeconds": 1.59,
+      "measuredCpuSeconds": 3.6,
+      "budgetCpuSeconds": 11,
+      "identity": "dbcbb13d7d7081f533cec3a7bb6b32960e20d072a636379484c0d594cf2dd3e9",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.19 at start)"
+    },
+    {
+      "config": "TerminalHost.noSnapshotWait",
+      "role": "evidence",
+      "expect": {
+        "violates": "StopReachesEveryViewer",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 658,
+      "measuredSeconds": 1.54,
+      "measuredCpuSeconds": 3.32,
+      "budgetCpuSeconds": 10,
+      "identity": "66a915bb95c044a530925bb6904095f753c50acdd660e728ac2483d9a4795c0e",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.19 at start)"
+    },
+    {
+      "config": "TerminalHost.relayFirst",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneTerminalPerSession",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "every-run",
+      "distinctStates": 557,
+      "measuredSeconds": 1.44,
+      "measuredCpuSeconds": 2.86,
+      "budgetCpuSeconds": 9,
+      "identity": "526331cafd6d0f91daa90f84608c1178267bc928da9ce52f09e97576ea4302c7",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.78 at start)"
+    },
+    {
+      "config": "TerminalHost.successorFirst",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneTerminalPerSession",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 79632,
+      "measuredSeconds": 2.13,
+      "measuredCpuSeconds": 8.24,
+      "budgetCpuSeconds": 20,
+      "identity": "1133e0c8d6a6053054817720439cea242cbb584c423cd6884d80212408711ee0",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.78 at start)"
+    },
+    {
+      "config": "TerminalHost.inlinePump",
+      "role": "evidence",
+      "expect": {
+        "violates": "OneTerminalPerSession",
+        "exitCode": 12
+      },
+      "args": [],
+      "tier": "deep",
+      "distinctStates": 37180512,
+      "measuredSeconds": 196.95,
+      "measuredCpuSeconds": 1016.88,
+      "budgetCpuSeconds": 2037,
+      "identity": "9da1c1dd4fcc55a20419d6025ea5904f86ea37e572fb1d2b60a88cffef256aa9",
+      "measuredReuse": "off",
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 10.02 at start)"
     },
     {
       "config": "AcpAgentTurn",

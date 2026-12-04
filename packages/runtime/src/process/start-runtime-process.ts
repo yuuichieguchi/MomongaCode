@@ -10,7 +10,8 @@ import { agentAccountsOf } from '../acp-agent/accounts.ts';
 import { createSandboxOf, mxcProbeOnce, placeholderJournalDirectoryOf, sandboxBindingOf } from './sandbox-of.ts';
 import { installPowerShellGrammarAtStart } from './powershell-grammar-start.ts';
 import type { PowerShellGrammarSource } from './powershell-grammar-start.ts';
-import { canonicalHomeOf, installTrust, settledOrAborted, layoutProcessInspector, busyTimeoutMs, unixSocketPolicyOf, planCommandEnv, hostUsername, systemTiming, PLAN_OPERATION_LIMIT } from '@momonga/foundation';
+import { canonicalHomeOf, installTrust, settledOrAborted, layoutProcessInspector, busyTimeoutMs, unixSocketPolicyOf, planCommandEnv, hostUsername, systemTiming, PLAN_OPERATION_LIMIT, personCapabilityOf } from '@momonga/foundation';
+import { connectTerminalHost, nodeClientPorts } from '@momonga/terminal';
 import {
   ABANDON_KILL_GRACE_MS,
   acquireProcessLock,
@@ -138,6 +139,9 @@ import { createGovernancePort } from '../governance/governance-port.ts';
 import { createEvidenceRunner } from './evidence-run.ts';
 import { createHistoryPort } from './history-port.ts';
 import { createUserInputPort } from './user-input.ts';
+import { terminalHostLauncher } from './terminal-host-launch.ts';
+import { createTerminalHosts } from './terminal-hosts.ts';
+import { createTerminalPort } from './terminal-port.ts';
 import { createMemoryPort } from './memory-port.ts';
 import { createAgentsPort } from './agents-port.ts';
 import { createChildRuns } from './child-runs.ts';
@@ -187,6 +191,7 @@ export type StartRuntimeProcessOptions = {
   fileSystem: FileSystem;
   ruleSolver?: RuleSolverSource;
   socketGuard?: SocketGuardSource;
+  ptyRelay?: PtyRelaySource;
   mxcExecutor?: MxcExecutorSource;
   mxcProbeRunner?: BoundedCommandRunner;
   powerShellGrammar?: PowerShellGrammarSource;
@@ -201,6 +206,8 @@ export type StartRuntimeProcessOptions = {
 export type BundledRipgrepSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => BundledRipgrepResolver;
 
 export type SocketGuardSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
+
+export type PtyRelaySource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
 
 export type MxcExecutorSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => Promise<() => string>;
 
@@ -786,7 +793,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       name: 'mcp-pools',
       run: async () => {
         const graceMs = mcpCloseGraceOfStop();
-        await Promise.all([toolRuntime.mcpPools.closeAll(graceMs), toolRuntime.mcpAdmin.close(graceMs)]);
+        await Promise.all([toolRuntime.mcpPools.closeAll(graceMs), toolRuntime.mcpAdmin.close(graceMs), toolRuntime.lspManager.closeAll()]);
       },
     });
     cleanups.push({ name: 'cancel-upstream', run: () => tracker.settle(CANCEL_UPSTREAM_SETTLE_MS) });
@@ -862,6 +869,35 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       lifetime.signal,
     );
     cleanups.push({ name: 'agent-programs', run: async () => void (await Promise.all([agentChecks.ended(), agentSessions.ended()])) });
+    const userInput = createUserInputPort({
+      childLaunch,
+      tools: toolRuntime.port,
+      policy: toolRuntime.userPolicy,
+      store,
+      settings: settingsComposition.settings,
+      clock,
+      home: canonicalHome,
+      unsandboxed: createUnsandboxed({ killGraceMs: SANDBOX_KILL_GRACE_MS, protection: noneProtection, platform }),
+      files: fileSystem,
+    });
+    const terminal = createTerminalPort({
+      hosts: createTerminalHosts({
+        paths: sharedPaths,
+        version,
+        platform,
+        readdir: (directory) => fileSystem.readdir(directory),
+        lock: kernelLock,
+        capability: () => personCapabilityOf({ files: fileSystem, random: systemRandom, lock: kernelLock }, canonicalHome),
+        connect: (target, connectSignal) => connectTerminalHost(nodeClientPorts, target, connectSignal),
+        relay: options.ptyRelay?.(paths, options.locks),
+        start: terminalHostLauncher(helperSelf, process.env, canonicalHome),
+        timers,
+        clock,
+        warn: onWarning,
+      }),
+      userInput,
+      platform,
+    });
     const runService = await step('service', () =>
       createRunService({
         planProfiles,
@@ -926,17 +962,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           skills: (cwd: string, requestSignal: AbortSignal) => skillsPort.load({ cwd }, requestSignal),
         }),
         mandateVerification,
-        userInput: createUserInputPort({
-          childLaunch,
-          tools: toolRuntime.port,
-          policy: toolRuntime.userPolicy,
-          store,
-          settings: settingsComposition.settings,
-          clock,
-          home: canonicalHome,
-          unsandboxed: createUnsandboxed({ killGraceMs: SANDBOX_KILL_GRACE_MS, protection: noneProtection, platform }),
-          files: fileSystem,
-        }),
+        userInput,
+        terminal,
         evidenceRun: evidenceRunFor,
         skillFiles: fileSystem,
         platform,
@@ -977,6 +1004,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           return pageRunBodies(traceStore, runId, after, limit);
         },
         mcp: toolRuntime.mcpAdmin,
+        lsp: toolRuntime.lspAdmin,
         modelReasoningNotices: (signal) => settingsComposition.settings.modelReasoningNotices(signal),
         fileFacts: createSessionFileFacts({ home: canonicalHome, settings: settingsComposition, skills: skillsPort, agents: agentsPort, valuesOf: clientValuesOf(store.clients) }),
         markerOwners: toolRuntime.owners,
@@ -1329,6 +1357,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         startPeriodic({ intervalMs: SWEEP_INTERVAL_MS, run: async () => applyRole(await rolePort.refresh()), timers, report: reportUnlessStopped }),
         startPeriodic({ intervalMs: SESSION_STATE_SWEEP_MS, run: () => {
             toolRuntime.sessionStates.evictIdle(clock.now());
+            void toolRuntime.lspManager.evictIdle(clock.now()).catch(reportUnlessStopped);
           }, timers, report: reportUnlessStopped }),
         startPeriodic({ intervalMs: STORE_IDENTITY_CHECK_MS, run: () => store.checkIdentity(), timers, report: reportUnlessStopped }),
         startPeriodic({

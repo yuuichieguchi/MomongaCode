@@ -177,9 +177,15 @@ describe('cli: interactive TUI through a pty', () => {
     );
 
     await pty.type('/auto-mode');
-    await pty.key('enter', { until: { shows: 'Auto-mode classifier', in: 'input' } });
+    const menu = await pty.key('enter', { until: { shows: 'Auto-mode classifier', in: 'input' } });
     await pty.key('down', { until: { shows: `› 2. ${secondRef}`, in: 'input' } });
-    await pty.key('down', { until: { shows: "› 3. Use the session's model", in: 'input' } });
+    if (menu.region('input').join('\n').includes('momonga-guard-small')) {
+      await pty.key('down', { until: { shows: '› 3. momonga-guard-small', in: 'input' } });
+      await pty.key('down', { until: { shows: '› 4. momonga-guard-base', in: 'input' } });
+      await pty.key('down', { until: { shows: "› 5. Use the session's model", in: 'input' } });
+    } else {
+      await pty.key('down', { until: { shows: "› 3. Use the session's model", in: 'input' } });
+    }
     await pty.key('enter', { until: { shows: "Use the session's model for the auto-mode classifier?", in: 'input' } });
     await pty.key('down', { until: { shows: '› 2. Yes', in: 'input' } });
     const afterInherit = await pty.key('enter', {

@@ -23,6 +23,16 @@ const FILE_FACTS = [
 
 const CONNECTED: Pick<MomongaModelList, 'data' | 'start'> = { data: [{ id: MODEL_ID }] as unknown as MomongaModelList['data'], start: MODEL_ID };
 
+const NO_TERMINALS = {
+  find: async () => undefined,
+  findAll: async () => [],
+  all: async () => [],
+  open: async () => {
+    throw new Error('this test opens no terminal');
+  },
+  close: async () => false,
+};
+
 const runtimes: RealRuntime[] = [];
 const closers: (() => Promise<void>)[] = [];
 
@@ -32,7 +42,7 @@ afterEach(async () => {
 });
 
 const started = async (): Promise<RealRuntime> => {
-  const runtime = await startRealRuntime({ fileFacts: async () => FILE_FACTS });
+  const runtime = await startRealRuntime({ fileFacts: async () => FILE_FACTS, terminal: NO_TERMINALS });
   runtimes.push(runtime);
   return runtime;
 };

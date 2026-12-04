@@ -17,7 +17,7 @@ import { asError } from '../process/as-error.ts';
 import type { SandboxKind } from '../process/sandbox-kind.ts';
 import type { EvidenceRun } from '../memory/evidence.ts';
 import type { SkillFileSystem } from '../memory/skill-promotion.ts';
-import type { AgentCatalogPort, AgentProgramPort, SkillsPort, UserInputPort } from '../ports.ts';
+import type { AgentCatalogPort, AgentProgramPort, SkillsPort, TerminalPort, UserInputPort } from '../ports.ts';
 import { createRunRoutes } from './app.ts';
 import { startClientSweeper } from './client-sweeper.ts';
 import { startHookHost } from './hook-host.ts';
@@ -28,7 +28,7 @@ import type { SessionSlots } from './session-slots.ts';
 import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { ModelListing, RunAppDeps, RunLimitDefaults, SessionCreateSettings } from './app.ts';
 import type { DelegationPort } from './delegation.ts';
-import type { McpAdminPort } from './input-routes.ts';
+import type { LspAdminPort, McpAdminPort } from './input-routes.ts';
 import type { RunNotifier } from './notifier.ts';
 import { startDataVersionPoll } from './data-version-poll.ts';
 import { SEARCH_INDEX_BATCH_RUNS, startSearchSweeper } from './search-sweeper.ts';
@@ -82,6 +82,7 @@ export type RunServiceOptions = {
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   sessionMessaging?: SessionMessagingService;
   userInput: UserInputPort;
+  terminal: TerminalPort;
   gateway: SuggestionGateway;
   evidenceRun: (project: string) => EvidenceRun;
   issues: IssuePort;
@@ -103,6 +104,7 @@ export type RunServiceOptions = {
   recomputeFacts: ReportRouteDeps['recomputeFacts'];
   agentAccounts: RunAppDeps['agentAccounts'];
   mcp: McpAdminPort;
+  lsp?: LspAdminPort;
   fileFacts: RunAppDeps['fileFacts'];
   modelReasoningNotices: RunAppDeps['modelReasoningNotices'];
   role: RolePort;
@@ -219,6 +221,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     mandateVerification: options.mandateVerification,
     gatewayStanding: options.gatewayStanding,
     userInput: options.userInput,
+    terminal: options.terminal,
     evidenceRun: options.evidenceRun,
     issues: options.issues,
     skillFiles: options.skillFiles,
@@ -249,6 +252,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     recomputeFacts: options.recomputeFacts,
     agentAccounts: options.agentAccounts,
     mcp: options.mcp,
+    ...(options.lsp === undefined ? {} : { lsp: options.lsp }),
     fileFacts: options.fileFacts,
     modelReasoningNotices: options.modelReasoningNotices,
     markerOwners: options.markerOwners ?? createMarkerOwners(),

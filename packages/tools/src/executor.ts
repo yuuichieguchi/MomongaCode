@@ -13,6 +13,8 @@ import { MAX_RUN_TIMEOUT_MS, diffFieldsOf, permissionDeniedOutput } from '@momon
 import type { ApprovalBasis, ApprovalShown, ElicitationRequestView, PermissionDenial, PermissionDenialSource, PermissionMode, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import { SANDBOX_STOP_BOUND_MS, SandboxPolicyError, canonicalParentForm } from '@momonga/sandbox';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
+import type { LspHost } from './lsp/index.ts';
+import type { PlanModeHost } from './types.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import { EarlierAttemptNotStoppedError, createCallLocks } from './call-lock.ts';
 import type { CallLock } from './call-lock.ts';
@@ -113,11 +115,15 @@ type BatchCore = BatchCallbacks & {
   onHalt?(reason: string, hookEvent: 'PreToolUse' | 'PostToolUse'): void;
   formatOutput?: BatchOutputFormatter;
   workTreeObserver?: WorkTreeObserver;
+  interactive?: boolean;
   windowShared?(): boolean;
   offered?: { tools: readonly string[]; catalog: readonly string[] };
   mandate?: { supersededForms: readonly SupersededForm[]; coveredPrograms: readonly CoveredProgram[] };
   hold?: { blockers: readonly HeldFootprint[] };
   sandboxNetwork?: SandboxNetworkSetting;
+  imageInput?: boolean;
+  lsp?: LspHost;
+  planMode?: PlanModeHost;
 };
 
 export type ExecutionBatchInput = BatchCore & {
@@ -750,6 +756,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       status: result.status,
       output: withNotes(truncated.output, result.notes),
       ...(result.content === undefined ? {} : { content: result.content }),
+      ...(result.images === undefined ? {} : { images: result.images }),
       ...(result.plan === undefined ? {} : { plan: result.plan }),
       ...(result.skill === undefined ? {} : { skill: result.skill }),
       ...(result.toolsLoaded === undefined ? {} : { toolsLoaded: result.toolsLoaded }),
@@ -1706,6 +1713,10 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(target.decidedPaths === undefined ? {} : { decidedPaths: target.decidedPaths }),
           decidedCwd: decisionFolderOf(target.subject, batch.session.cwd),
           outputFit: fitOfCall(batch.outputFit, call),
+          ...(batch.imageInput === undefined ? {} : { imageInput: batch.imageInput }),
+          ...(batch.lsp === undefined ? {} : { lsp: batch.lsp }),
+          ...(batch.planMode === undefined ? {} : { planMode: batch.planMode }),
+          ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),
         };

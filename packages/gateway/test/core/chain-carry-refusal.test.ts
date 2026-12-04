@@ -5,11 +5,10 @@ import type { Capabilities } from '@momonga/protocol';
 import { UNDICI_DEFAULT_LIVENESS, createFakeClock, openResponsesTextReply, startFakeOpenResponses } from '@momonga/testkit';
 import { START_MS, outputText, postJson, readJson, registerCleanup, startGateway, userInput } from '../gateway-helpers.ts';
 import { CC_CAPABILITIES, makeAdapter, startFake } from '../cc-support.ts';
+import { makeOllamaAdapter, startFakeOllama } from '../ollama-support.ts';
 import { REMOTE_CAPABILITIES } from '../upstream-gateway-support.ts';
 
-const PNG = 'data:image/png;base64,iVBORw0KGgo=';
-const SEEING = { imageInput: true, imageTokens: { pixelsPerToken: 750, maxTokens: 1600, minTokens: 1 } } as const;
-const SEEING_REMOTE: Capabilities = { ...REMOTE_CAPABILITIES, ...SEEING, structuredOutput: 'json_schema' };
+const SEEING_REMOTE: Capabilities = { ...REMOTE_CAPABILITIES, imageInput: true, imageTokens: { pixelsPerToken: 750, maxTokens: 1600, minTokens: 1 }, structuredOutput: 'json_schema' };
 const canonOf = (server: string): string => `${server}/system`;
 
 const remoteMember = async () => {
@@ -56,13 +55,13 @@ describe('one classifier decides that a chain member cannot carry a request', ()
   });
 
   it('serves an image inside a tool result from the member whose wire carries it', async () => {
-    const fake = await startFake({ scenario: 'tools-ok', script: [] });
-    const first = makeAdapter(fake, { capabilities: async (): Promise<Capabilities> => ({ ...CC_CAPABILITIES, ...SEEING }) });
+    const fake = await startFakeOllama({ chat: [] });
+    const first = makeOllamaAdapter(fake);
     const response = await servedBy(first, {
       input: [
         { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'take a screenshot' }] },
         { type: 'function_call', call_id: 'call_1', name: 'screenshot', arguments: '{}' },
-        { type: 'function_call_output', call_id: 'call_1', output: [{ type: 'input_image', image_url: PNG }] },
+        { type: 'function_call_output', call_id: 'call_1', output: [{ type: 'input_image', image_url: 'https://example.com/shot.png' }] },
       ],
       tools: [{ type: 'function', name: 'screenshot', parameters: { type: 'object', properties: {}, additionalProperties: false } }],
     });

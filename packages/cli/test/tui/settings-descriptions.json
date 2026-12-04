@@ -135,6 +135,11 @@
     "description": "Reserves a model's full answer size as output room when its probe found no output-size field."
   },
   {
+    "label": "Language servers  /lsp",
+    "section": "Tools",
+    "description": "Inspects and controls language servers (LSP) for this folder."
+  },
+  {
     "label": "Tool deferral",
     "section": "Tools",
     "description": "Holds back tools that recent runs never called until the model asks for them."
@@ -188,6 +193,26 @@
     "label": "Time a Git or forge operation may run (ms)",
     "section": "Tools",
     "description": "Stops a Git or forge operation after this long."
+  },
+  {
+    "label": "Web search provider",
+    "section": "Tools",
+    "description": "Selects the search provider for WebSearch (auto prefers configured providers and falls back to DuckDuckGo)."
+  },
+  {
+    "label": "SearXNG URL",
+    "section": "Tools",
+    "description": "Base URL of a SearXNG instance used by WebSearch when provider is auto or searxng."
+  },
+  {
+    "label": "Language servers (LSP)",
+    "section": "Tools",
+    "description": "Enables semantic code intelligence tools and diagnostics from language servers in trusted folders."
+  },
+  {
+    "label": "LSP diagnostics after Edit and Write",
+    "section": "Tools",
+    "description": "Appends language server errors and warnings after Edit and Write calls."
   },
   {
     "label": "Reflection",

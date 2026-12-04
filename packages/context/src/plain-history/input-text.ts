@@ -22,6 +22,9 @@ const textOfPart = (part: ContentPart): string => {
 export const textOfContent = (content: string | readonly ContentPart[]): string =>
   typeof content === 'string' ? content : content.map(textOfPart).join(PART_SEPARATOR);
 
+export const nonImageTextOf = (content: string | readonly ContentPart[]): string =>
+  typeof content === 'string' ? content : textOfContent(content.filter((part) => part.type !== 'input_image'));
+
 export const fenceOf = (fence: string | undefined): string => {
   if (fence === undefined) throw new Error('a request that fences untrusted text reached the adapter without its fence boundary');
   return fence;

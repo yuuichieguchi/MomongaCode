@@ -29,7 +29,7 @@ import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
 import type { AgentSessions } from './acp-agent/sessions.ts';
-import type { AnyTool, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
+import type { AnyTool, LspHost, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
 import type { AttachedMentions } from '@momonga/context';
 
 export type { Clock };
@@ -99,9 +99,24 @@ export type AttachTerms = { ceiling: number; imageInput: boolean; signal: AbortS
 
 export type UserShellIo = { signal: AbortSignal; onUnprotected(reason: string): void; onOutput(text: string): void };
 
+export type TerminalLaunch = { file: string; args: string[]; cwd: string; env: Record<string, string>; unprotected?: string };
+
 export type UserInputPort = {
   attach(session: Session, text: string, terms: AttachTerms): Promise<AttachedMentions>;
   shell(session: Session, command: string, io: UserShellIo): Promise<UserCommandOutcome>;
+  terminal(session: Session, io: { signal: AbortSignal }): Promise<TerminalLaunch>;
+};
+
+export type TerminalPlace = { terminalId: string; sessionId: string; socket: string; version: string };
+
+export type OpenedTerminal = { place: TerminalPlace; existing: boolean; unprotected?: string };
+
+export type TerminalPort = {
+  find(sessionId: string, signal: AbortSignal): Promise<TerminalPlace | undefined>;
+  findAll(sessionId: string, signal: AbortSignal): Promise<TerminalPlace[]>;
+  all(signal: AbortSignal): Promise<TerminalPlace[]>;
+  open(session: Session, size: { cols: number; rows: number }, io: { signal: AbortSignal; admit(): void }): Promise<OpenedTerminal>;
+  close(sessionId: string, signal: AbortSignal): Promise<boolean>;
 };
 
 export type SkillsPort = {
@@ -217,6 +232,7 @@ export type ToolRuntimePort = {
   inspector: ProcessInspector;
   sessionState(session: Session): ToolSessionState;
   workTreeObserver(session: Session, trusted: boolean, manifests: readonly string[]): WorkTreeObserver;
+  lspHost?(session: Session, env: ToolEnv, trusted: boolean): LspHost;
 };
 
 export type TraceSpan = {

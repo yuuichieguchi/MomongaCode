@@ -48,7 +48,7 @@ export const formatMcpServers = (servers: readonly McpServerView[]): string => {
 
 type FolderRuntime = { client: RuntimeClient; folder: McpFolder; close(): Promise<void> };
 
-const folderRuntime = async (ports: CliPorts, paths: MomongaPaths, signal: AbortSignal): Promise<FolderRuntime> => {
+export const folderRuntime = async (ports: CliPorts, paths: MomongaPaths, signal: AbortSignal): Promise<FolderRuntime> => {
   await ensureCurrentDaemon(ports, paths, { signal });
   const client = connectRuntime(ports, paths);
   const recordLife = new AbortController();

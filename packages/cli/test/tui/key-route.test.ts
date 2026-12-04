@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createClaimTable } from '../../src/tui/screen/input.ts';
+import { CLAIM_PRIORITY, createClaimTable } from '../../src/tui/screen/input.ts';
 import type { ClaimPriority } from '../../src/tui/screen/input.ts';
 import { chordContextsOf, keyRouteOf } from '../../src/tui/screen/key-route.ts';
 import type { KeyRouteFacts } from '../../src/tui/screen/key-route.ts';
@@ -113,5 +113,54 @@ describe('the settings route', () => {
     expect(keyRouteOf({ ...idle, settings: false, prompt: 'decision' })).toBe('prompt');
     expect(keyRouteOf({ ...idle, settings: false })).toBe('editor');
     expect(chordContextsOf({ ...idle, settings: false })).toEqual(chordContextsOf(idle));
+  });
+});
+
+describe('the terminal route', () => {
+  const focused: KeyRouteFacts = { ...idle, terminalFocused: true };
+
+  it('comes first of all while the pane is focused, above trust, a raised screen and a run prompt (C4, D7)', () => {
+    expect(keyRouteOf(focused)).toBe('terminal');
+    expect(keyRouteOf({ ...focused, trust: true, toolView: true, overlay: 'pick', settings: true, inspector: true, welcome: true, prompt: 'decision', sidebarFocused: true, agentsChosen: true, shellDraft: true, menuOpen: true, suggestionShown: true })).toBe('terminal');
+    expect(keyRouteOf({ ...focused, prompt: 'fields' })).toBe('terminal');
+  });
+
+  it('checks a chord only against the terminal context while the pane is focused', () => {
+    expect(chordContextsOf(focused)).toEqual(['terminal']);
+    expect(chordContextsOf({ ...focused, prompt: 'decision', overlay: 'pick', fullscreen: true })).toEqual(['terminal']);
+  });
+
+  it('routes as before when the pane is not focused', () => {
+    expect(keyRouteOf({ ...idle, terminalFocused: false })).toBe('editor');
+    expect(keyRouteOf({ ...idle, terminalFocused: false, prompt: 'decision' })).toBe('prompt');
+    expect(chordContextsOf({ ...idle, terminalFocused: false })).toEqual(chordContextsOf(idle));
+  });
+});
+
+describe('the claim of the terminal pane pointer', () => {
+  it('the pane keys stand directly below the chord; the pane pointer below the sidebar pointer and above every other screen claim', () => {
+    expect(CLAIM_PRIORITY).toEqual(['chord', 'terminal-keys', 'sidebar-pointer', 'terminal-pointer', 'settings', 'input-caret', 'agent-list', 'prompt-pointer', 'tool-view', 'transcript', 'typing', 'early']);
+  });
+
+  it('a key taken by the pane keys claim is seen by no claim below it', () => {
+    const table = createClaimTable();
+    const seen: string[] = [];
+    table.claim('typing', () => (seen.push('typing'), true));
+    table.claim('transcript', () => (seen.push('transcript'), true));
+    table.claim('terminal-keys', () => (seen.push('terminal-keys'), true));
+    table.claim('chord', () => (seen.push('chord'), false));
+    expect(table.offer({ type: 'key', name: 'pageup', ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false })).toBe(true);
+    expect(seen).toEqual(['chord', 'terminal-keys']);
+  });
+
+  it('is offered an event before the settings, tool-view and transcript claims, which never see an event it took', () => {
+    const table = createClaimTable();
+    const seen: string[] = [];
+    table.claim('transcript', () => (seen.push('transcript'), true));
+    table.claim('terminal-pointer', () => (seen.push('terminal-pointer'), true));
+    table.claim('tool-view', () => (seen.push('tool-view'), true));
+    table.claim('settings', () => (seen.push('settings'), true));
+    expect(table.offer(wheel)).toBe(true);
+    expect(seen).toEqual(['terminal-pointer']);
   });
 });

@@ -192,6 +192,10 @@ const parseRuleOrNote = (
         notes.push(`Unmodelled rule in ${options.file} (${options.effect}): ${text} (unknown tool).`);
         return;
       }
+      if (error.message.endsWith(': WebFetch does not take a specifier') || error.message.endsWith(': WebSearch does not take a specifier')) {
+        notes.push(`Unmodelled rule in ${options.file} (${options.effect}): ${text} (unsupported specifier).`);
+        return;
+      }
       if (allowUnsupportedSyntaxAsNote) {
         notes.push(`Unmodelled rule in ${options.file} (${options.effect}): ${text} (${error.message}).`);
         return;

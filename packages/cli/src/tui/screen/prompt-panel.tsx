@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import { approvalShownParts, unknownEffectLines, unknownEffectTitle } from '@momonga/protocol';
+import { approvalShownParts, isUserQuestionServer, unknownEffectLines, unknownEffectTitle } from '@momonga/protocol';
 import type { ApprovalShown } from '@momonga/protocol';
 import { currentField, currentRequest } from '../../elicit/flow.ts';
 import type { ElicitationDecision, ElicitationFlow } from '../../elicit/flow.ts';
@@ -69,7 +69,7 @@ const escapeOf = (approval: PendingApproval): SelectSpec['escape'] => {
   return reject >= 0 ? reject : 'inactive';
 };
 
-export const approvalHeading = (approval: PendingApproval, title: string): string => (approval.unknownCallIds === undefined ? `Permission requested: ${title}` : title);
+export const approvalHeading = (approval: Pick<PendingApproval, 'unknownCallIds'>, title: string): string => (approval.unknownCallIds === undefined ? `Permission requested: ${title}` : title);
 
 export const approvalSpec = (approval: PendingApproval, title: string, lines: readonly SelectLine[], waiting: number): SelectSpec => ({
   title: `${approvalHeading(approval, title)}${waitingCounter(waiting)}`,
@@ -92,7 +92,8 @@ export const decisionChoices = (flow: ElicitationFlow): readonly { decision: Eli
   ];
 };
 
-export const elicitationHeading = (elicitation: Pick<PendingElicitation, 'server'>, title: string): string => `MCP server ${elicitation.server} asks for input (${title})`;
+export const elicitationHeading = (elicitation: Pick<PendingElicitation, 'server'>, title: string): string =>
+  isUserQuestionServer(elicitation.server) ? title : `MCP server ${elicitation.server} asks for input (${title})`;
 
 const elicitationTitle = (elicitation: PendingElicitation, title: string, waiting: number): string =>
   `${elicitationHeading(elicitation, title)} ${elicitation.flow.index + 1}/${elicitation.flow.requests.length}${waitingCounter(waiting)}`;

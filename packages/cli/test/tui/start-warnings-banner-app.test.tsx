@@ -167,9 +167,17 @@ describe('the banner drawn again on the same screen leaves out the warnings it s
     const { app, backend } = await start({ conversations: [HERE], startupNotices: [UPDATE_NOTICE], startWarnings: [{ message: USER_FACT, asked: false }] }, { ...STARTUP, now: () => NOW }, { screen: 'scrollback' });
     await startAsked(backend);
     await untilFrame(app, (now) => now.includes(`! ${USER_FACT}`) && now.includes(`! ${UPDATE_NOTICE}`));
+    const beforeResume = app.frames.length;
     await enter(app, '/resume aaaaaaaa');
     await pollUntil(() => backend.clientRecordCalls.includes(`attach:resume:${HERE.session.id}`), { description: 'the resume attach', ...BOUND });
-    const redrawn = await untilFrame(app, (now) => now.includes(`! ${UPDATE_NOTICE}`) && now.includes('It is fixed.'));
+    let redrawn: string | undefined;
+    await pollUntil(
+      () => {
+        redrawn = app.frames.slice(beforeResume).find((now) => now.includes(`! ${UPDATE_NOTICE}`) && now.includes('It is fixed.'));
+        return redrawn !== undefined;
+      },
+      { description: 'the resumed scrollback frame with banner update notice and reply', ...BOUND },
+    );
     expect(redrawn).not.toContain(USER_FACT);
     await enter(app, 'next');
     await pollUntil(() => backend.started.length === 1, { description: 'a prompt after /resume to start its run', ...BOUND });

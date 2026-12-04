@@ -1,18 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS } from '@momonga/foundation';
+import { fakeBrowserOf, fakeSecretProgramsBin } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   DEMO_VIDEO_USAGE,
   DemoVideoInputError,
-  assertSlashCommandFirst,
   buildDemoPlan,
   extractHighlightsFromCommitLines,
   extractHighlightsFromMarkdown,
   normalizeAndValidateVersion,
   parseDemoVideoArgs,
 } from './demo/plan.ts';
+import type { DemoPlan } from './demo/plan.ts';
+import type { DemoRecording, TerminalSnapshot } from './demo/recording.ts';
 import { buildCompositorHtml, RendererToolError } from './demo/renderer.ts';
-import { createTerminalQueryResponder } from './demo/recorder.ts';
+import { accountRowOf, assertStandInsFirst, cellWidthOf, clickCellOf, createCursorVisibilityTracker, createTerminalQueryResponder, productPidsOf } from './demo/recorder.ts';
+import { DemoStepError, keyChordOf, namesAnAccount } from './demo/steps.ts';
+import type { DemoSceneSpec } from './demo/steps.ts';
 import { EXIT_DEMO_MISSING_BUILD, EXIT_DEMO_OK, EXIT_DEMO_USAGE_OR_TOOL, runDemoVideo } from './demo-video.ts';
 import type { DemoVideoDeps } from './demo-video.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
@@ -21,6 +26,50 @@ const seedRepo = (root: string, cliVersion = '0.5.0'): void => {
   fs.mkdirSync(path.join(root, 'packages', 'cli'), { recursive: true });
   fs.writeFileSync(path.join(root, 'packages', 'cli', 'package.json'), `${JSON.stringify({ name: '@momonga/cli', version: cliVersion })}\n`, 'utf8');
 };
+
+const writeVersionFile = (root: string, version: string, content: unknown): void => {
+  const versionsDir = path.join(root, 'scripts', 'demo', 'versions');
+  fs.mkdirSync(versionsDir, { recursive: true });
+  fs.writeFileSync(path.join(versionsDir, `${version}.json`), JSON.stringify(content));
+};
+
+const withRepo = async (body: (root: string) => void | Promise<void>): Promise<void> => {
+  const root = createTempRoot();
+  try {
+    seedRepo(root, '0.5.0');
+    await body(root);
+  } finally {
+    await removeTempRoot(root);
+  }
+};
+
+const planErrorFor = async (scenes: unknown): Promise<unknown> => {
+  let thrown: unknown;
+  await withRepo((root) => {
+    writeVersionFile(root, '0.5.0', { scenes });
+    try {
+      buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+    } catch (error) {
+      thrown = error;
+    }
+  });
+  return thrown;
+};
+
+const sceneWith = (id: string, steps: readonly unknown[]): unknown => ({ id, badge: 'BADGE', caption: 'Caption', steps });
+
+const expectSceneStepError = async (steps: readonly unknown[], stepNumber: number, detail?: RegExp): Promise<void> => {
+  const error = await planErrorFor([sceneWith('first', [{ do: 'hold', ms: 100 }]), sceneWith('broken-scene', steps)]);
+  expect(error).toBeInstanceOf(DemoVideoInputError);
+  const message = (error as Error).message;
+  expect(message).toContain('"broken-scene"');
+  expect(message).toContain(`step ${stepNumber}`);
+  if (detail !== undefined) expect(message).toMatch(detail);
+};
+
+const span = (text: string) => ({ text, fg: '#7cc4fa', bg: '', bold: true, dim: false, italic: false, underline: false, inverse: false });
+
+const snapshotAt = (tMs: number, text: string): TerminalSnapshot => ({ tMs, cursor: { x: 2, y: 1, visible: true }, lines: [[span(text)]] });
 
 describe('demo-video planning and validation', () => {
   it('validates and normalizes release versions', () => {
@@ -57,82 +106,27 @@ describe('demo-video planning and validation', () => {
   });
 
   it('falls back to curated defaultHighlights when no override, highlights, or notes are provided', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root, '0.5.0');
+    await withRepo((root) => {
       const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
-      expect(plan.highlights).toEqual(['Desktop-app TUI', 'Z3 Policy Proofs', 'OS Sandbox', 'Live Inspector']);
-    } finally {
-      await removeTempRoot(root);
-    }
+      expect(plan.highlights).toEqual(['Desktop TUI with mouse', 'Terminal pane', 'Z3 proofs + OS sandbox', 'Windows PowerShell + MXC', 'Gemini API']);
+    });
   });
 
-  it('prefers scripts/demo/versions/<ver>.json when present and enforces slash-command-first', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root, '0.5.0');
-      const versionsDir = path.join(root, 'scripts', 'demo', 'versions');
-      fs.mkdirSync(versionsDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(versionsDir, '0.5.0.json'),
-        JSON.stringify({
-          subtitle: 'Custom 0.5.0 subtitle',
-          highlights: ['Custom highlight A', 'Custom highlight B'],
-          scenes: [
-            {
-              id: 'custom-1',
-              badge: '01 · CUSTOM',
-              title: 'Verify policy',
-              caption: 'Slash command first',
-              command: '/policy verify --file .claude/settings.json',
-              waitFor: 'Verified',
-              focusTarget: 'center',
-            },
-          ],
-        }),
-      );
-
-      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', 'v0.5.0']));
-      expect(plan.version).toBe('0.5.0');
-      expect(plan.subtitle).toBe('Custom 0.5.0 subtitle');
-      expect(plan.highlights).toEqual(['Custom highlight A', 'Custom highlight B']);
-      expect(plan.scenes).toHaveLength(1);
-      expect(plan.mp4Path).toBe(path.join(root, 'dist', 'demo', 'momongacode-v0.5.0.mp4'));
-      expect(plan.gifPath).toBe(path.join(root, 'dist', 'demo', 'momongacode-v0.5.0.gif'));
-
-      expect(() =>
-        assertSlashCommandFirst([
-          {
-            id: 'bad',
-            badge: 'BAD',
-            title: 'Bad CLI-first scene',
-            caption: 'Forbidden',
-            command: 'momonga policy verify',
-            waitFor: 'ok',
-            focusTarget: 'center',
-          },
-        ]),
-      ).toThrow(/slash commands/);
-    } finally {
-      await removeTempRoot(root);
-    }
+  it('falls back to the Japanese default highlights with --lang ja and no notes', async () => {
+    await withRepo((root) => {
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0', '--lang', 'ja']));
+      expect(plan.highlights).toEqual(['マウス対応のデスクトップ風 TUI', 'ターミナルペイン', 'Z3 権限検証 + OS サンドボックス', 'Windows PowerShell + MXC', 'Gemini API']);
+    });
   });
 
   it('supports Japanese copy with --lang ja and --notes', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root, '0.5.0');
+    await withRepo((root) => {
       const notes = path.join(root, 'notes.md');
       fs.writeFileSync(notes, '- `/policy verify` で権限検証\n- `/sandbox check` で隔離検証\n', 'utf8');
       const plan = buildDemoPlan(root, parseDemoVideoArgs(['--lang', 'ja', '--notes', notes]));
       expect(plan.lang).toBe('ja');
       expect(plan.highlights).toEqual(['/policy verify で権限検証', '/sandbox check で隔離検証']);
-      expect(plan.scenes.map((s) => s.id)).toEqual(['desktop-tui', 'policy-verify', 'sandbox-check', 'agent-inspect']);
-      expect(plan.scenes[0]?.keySequence).toEqual(['ctrlX_s', 'down', 'down', 'enter']);
-      expect(plan.scenes[1]?.command).toBe('/policy verify --file .claude/settings.json');
-    } finally {
-      await removeTempRoot(root);
-    }
+    });
   });
 
   it('responds to terminal OSC 11, Kitty, DECRQM, and DA1 queries including split chunks', () => {
@@ -142,32 +136,382 @@ describe('demo-video planning and validation', () => {
     expect(responder.feed('\u001b]11;?')).toBe('');
     expect(responder.feed('\u001b\\\u001b[c')).toBe('\u001b]11;rgb:1f1f/1e1e/2d2d\u001b\\\u001b[?62;22c');
   });
+});
 
-  it('renders deterministic compositor HTML containing version badge, highlights, and styled spans', async () => {
+describe('demo-video built-in scenes and replies', () => {
+  const builtInPlan = async (lang: 'en' | 'ja'): Promise<DemoPlan> => {
+    let plan: DemoPlan | undefined;
+    await withRepo((root) => {
+      plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0', '--lang', lang]));
+    });
+    if (plan === undefined) throw new Error('no plan was built');
+    return plan;
+  };
+
+  it('lists the six built-in scenes in order for en and ja', async () => {
+    const ids = ['desktop-tui', 'chat', 'inspect', 'terminal', 'settings', 'proofs'];
+    expect((await builtInPlan('en')).scenes.map((scene) => scene.id)).toEqual(ids);
+    expect((await builtInPlan('ja')).scenes.map((scene) => scene.id)).toEqual(ids);
+  });
+
+  it('uses the same steps in en and ja', async () => {
+    const en = await builtInPlan('en');
+    const ja = await builtInPlan('ja');
+    expect(ja.scenes.map((scene) => scene.steps)).toEqual(en.scenes.map((scene) => scene.steps));
+  });
+
+  it('shows the built-in badges of each language', async () => {
+    expect((await builtInPlan('en')).scenes.map((scene) => scene.badge)).toEqual(['Desktop TUI', 'Prompt Suggestions', 'Live Inspector', 'Terminal Pane', 'Settings Screen', 'Z3 Proofs + OS Sandbox']);
+    expect((await builtInPlan('ja')).scenes.map((scene) => scene.badge)).toEqual(['デスクトップ風 TUI', 'プロンプト候補', 'ライブ検査 (/inspect)', 'ターミナルペイン', '設定画面', 'Z3 権限検証 + OS サンドボックス']);
+  });
+
+  it('answers with the two built-in replies', async () => {
+    const replies = [{ text: 'src/app.ts exports verifiedHandler, which trims its input and returns the result.' }, { text: 'Add a test for an empty string' }];
+    expect((await builtInPlan('en')).replies).toEqual(replies);
+    expect((await builtInPlan('ja')).replies).toEqual(replies);
+  });
+});
+
+describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
+  it('takes subtitle, highlights, scenes and replies from the version file', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('custom-1', [{ do: 'hold', ms: 300 }, { do: 'type', text: '/policy verify --file .claude/settings.json', zoom: 1.6 }, { do: 'wait', for: 'Verified' }, { do: 'key', key: 'down' }, { do: 'click', on: 'acceptEdits' }, { do: 'click', on: 'Settings' }, { do: 'focus', on: 'Verified', ms: 500 }])];
+      const replies = [{ text: 'First reply.' }, { tool: 'read_file', args: { path: 'src/app.ts' } }];
+      writeVersionFile(root, '0.5.0', { subtitle: 'Custom 0.5.0 subtitle', highlights: ['Custom highlight A', 'Custom highlight B'], scenes, replies });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', 'v0.5.0']));
+      expect(plan.version).toBe('0.5.0');
+      expect(plan.subtitle).toBe('Custom 0.5.0 subtitle');
+      expect(plan.highlights).toEqual(['Custom highlight A', 'Custom highlight B']);
+      expect(plan.scenes).toEqual(scenes);
+      expect(plan.replies).toEqual(replies);
+      expect(plan.mp4Path).toBe(path.join(root, 'dist', 'demo', 'momongacode-v0.5.0.mp4'));
+      expect(plan.gifPath).toBe(path.join(root, 'dist', 'demo', 'momongacode-v0.5.0.gif'));
+    });
+  });
+
+  it('uses the built-in replies when the version file gives scenes but no replies', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('only-scene', [{ do: 'hold', ms: 300 }])];
+      writeVersionFile(root, '0.5.0', { scenes });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      expect(plan.scenes).toEqual(scenes);
+      expect(Array.isArray(plan.replies)).toBe(true);
+      expect(plan.replies.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('rejects a type step that leads with a momonga CLI command and points to slash commands', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'type', text: 'momonga policy verify' }], 2, /slash commands/);
+  });
+
+  it('rejects an enter key and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'key', key: 'enter' }], 1, /click the row's text instead/);
+  });
+
+  it('rejects a tab key and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'key', key: 'tab' }], 2, /click the row's text instead/);
+  });
+
+  it('rejects a digit key and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'hold', ms: 100 }, { do: 'key', key: '1' }], 3, /click the row's text instead/);
+  });
+
+  it('rejects a chord ending in enter and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'key', key: 'down enter' }], 1, /click the row's text instead/);
+  });
+
+  it('rejects a chord ending in ctrl+m and says to click the row text instead', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'key', key: 'down ctrl+m' }], 2, /click the row's text instead/);
+  });
+
+  it('rejects a key step that carries onRow', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'key', key: 'down', onRow: 'acceptEdits' }], 2, /onRow is no longer used: a key step cannot confirm a row/);
+  });
+
+  it('rejects a submit that is not a boolean', async () => {
+    await expectSceneStepError([{ do: 'type', text: '/policy verify', submit: 'no' }], 1, /submit must be true or false/);
+  });
+
+  it('accepts submit false', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('no-submit', [{ do: 'type', text: '/policy verify', submit: false }])];
+      writeVersionFile(root, '0.5.0', { scenes });
+      expect(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])).scenes).toEqual(scenes);
+    });
+  });
+
+  it('rejects a click on text that names an account', async () => {
+    await expectSceneStepError([{ do: 'click', on: '/login' }], 1, /\/login/);
+  });
+
+  it('rejects typing /login', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'type', text: '/login' }], 2, /\/login/);
+  });
+
+  it('rejects an unknown key name', async () => {
+    await expectSceneStepError([{ do: 'key', key: 'pagedown' }], 1, /pagedown/);
+  });
+
+  it('rejects a wait that gives both for and gone', async () => {
+    await expectSceneStepError([{ do: 'wait', for: 'Ready', gone: 'Working' }], 1, /exactly one of for and gone/);
+  });
+
+  it('rejects a wait that gives neither for nor gone', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'wait' }], 2, /exactly one of for and gone/);
+  });
+
+  it('rejects a type step whose at is empty', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'type', text: 'side', submit: false, at: '' }], 2, /at must be a non-empty text/);
+  });
+
+  it('accepts a type step with a non-empty at', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('search', [{ do: 'type', text: 'side', submit: false, at: 'Search settings' }])];
+      writeVersionFile(root, '0.5.0', { scenes });
+      expect(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])).scenes).toEqual(scenes);
+    });
+  });
+
+  it('rejects a type step whose text contains a carriage return', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'type', text: 'x\r' }], 2, /control characters/);
+  });
+
+  it('rejects a type step whose text contains a tab', async () => {
+    await expectSceneStepError([{ do: 'type', text: '/pol\ticy' }], 1, /control characters/);
+  });
+
+  it('rejects a type step whose text contains an escape', async () => {
+    await expectSceneStepError([{ do: 'hold', ms: 100 }, { do: 'hold', ms: 100 }, { do: 'type', text: '\u001b[A' }], 3, /control characters/);
+  });
+
+  it('accepts type steps with spaces, slashes, dots, dashes and digits', async () => {
+    await withRepo((root) => {
+      const scenes = [
+        sceneWith('ordinary-text', [
+          { do: 'type', text: '/policy verify --file .claude/settings.json' },
+          { do: 'type', text: 'node --test' },
+          { do: 'type', text: 'v0.5.0' },
+        ]),
+      ];
+      writeVersionFile(root, '0.5.0', { scenes });
+      expect(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])).scenes).toEqual(scenes);
+    });
+  });
+
+  it('rejects a zoom above the maximum', async () => {
+    await expectSceneStepError([{ do: 'type', text: '/policy verify', zoom: 2.5 }], 1, /zoom/);
+  });
+
+  it('rejects a scene with an empty steps list', async () => {
+    const error = await planErrorFor([sceneWith('empty-scene', [])]);
+    expect(error).toBeInstanceOf(DemoVideoInputError);
+    expect((error as Error).message).toContain('"empty-scene"');
+    expect((error as Error).message).toContain('at least one step');
+  });
+
+  it('rejects the same scene id listed twice', async () => {
+    const error = await planErrorFor([sceneWith('twice', [{ do: 'hold', ms: 100 }]), sceneWith('twice', [{ do: 'hold', ms: 200 }])]);
+    expect(error).toBeInstanceOf(DemoVideoInputError);
+    expect((error as Error).message).toContain('"twice"');
+    expect((error as Error).message).toContain('listed twice');
+  });
+});
+
+describe('demo-video key names and account words', () => {
+  it('turns key names into the bytes the terminal receives', () => {
+    expect(keyChordOf('ctrl+x t')).toEqual(['\u0018', 't']);
+    expect(keyChordOf('q')).toEqual(['q']);
+    expect(keyChordOf('escape')).toEqual(['\u001b']);
+    expect(keyChordOf('backspace')).toEqual(['\u007f']);
+    expect(keyChordOf('space')).toEqual([' ']);
+    expect(keyChordOf('up')).toEqual(['\u001b[A']);
+    expect(keyChordOf('down')).toEqual(['\u001b[B']);
+    expect(keyChordOf('right')).toEqual(['\u001b[C']);
+    expect(keyChordOf('left')).toEqual(['\u001b[D']);
+  });
+
+  it('rejects an unknown key name with DemoStepError', () => {
+    expect(() => keyChordOf('pagedown')).toThrow(DemoStepError);
+    expect(() => keyChordOf('ctrl+x pagedown')).toThrow(DemoStepError);
+  });
+
+  it('rejects enter, tab and digits with DemoStepError', () => {
+    expect(() => keyChordOf('enter')).toThrow(DemoStepError);
+    expect(() => keyChordOf('tab')).toThrow(DemoStepError);
+    expect(() => keyChordOf('7')).toThrow(DemoStepError);
+  });
+
+  it('rejects ctrl chords whose bytes are enter, newline or tab with DemoStepError', () => {
+    expect(() => keyChordOf('ctrl+m')).toThrow(DemoStepError);
+    expect(() => keyChordOf('ctrl+j')).toThrow(DemoStepError);
+    expect(() => keyChordOf('ctrl+i')).toThrow(DemoStepError);
+    expect(() => keyChordOf('down ctrl+m')).toThrow(DemoStepError);
+  });
+
+  it('rejects a full-width digit with DemoStepError', () => {
+    expect(() => keyChordOf('７')).toThrow(DemoStepError);
+  });
+
+  it('still maps ctrl chords that are not enter, newline or tab to their bytes', () => {
+    expect(keyChordOf('ctrl+x t')).toEqual(['\u0018', 't']);
+    expect(keyChordOf('ctrl+a')).toEqual(['\u0001']);
+    expect(keyChordOf('ctrl+l')).toEqual(['\u000c']);
+  });
+
+  it('recognises text that names an account or a sign-in', () => {
+    for (const text of ['/login', 'Sign in', 'log in', 'ChatGPT Plus plan', 'account']) expect(namesAnAccount(text)).toBe(true);
+  });
+
+  it('does not flag ordinary rows and commands as account text', () => {
+    for (const text of ['acceptEdits', 'manual', 'Settings', '/policy verify']) expect(namesAnAccount(text)).toBe(false);
+  });
+
+  it('finds the trimmed first row that names an account', () => {
+    expect(accountRowOf(['/policy verify --file', '  /login  connect ChatGPT  ', 'Sign in'])).toBe('/login  connect ChatGPT');
+  });
+
+  it('finds no account row among ordinary rows', () => {
+    expect(accountRowOf(['/policy verify --file', '◇ acceptEdits'])).toBeUndefined();
+  });
+});
+
+describe('demo-video recorder helpers', () => {
+  it('tracks cursor visibility from DECTCEM sequences', () => {
+    const tracker = createCursorVisibilityTracker();
+    expect(tracker.feed('plain text')).toBe(true);
+    expect(tracker.feed('\u001b[?25l')).toBe(false);
+    expect(tracker.feed('\u001b[?25h')).toBe(true);
+    expect(tracker.feed('\u001b[?25l')).toBe(false);
+    expect(tracker.feed('\u001b[?1;25h')).toBe(true);
+  });
+
+  it('tracks a cursor sequence split across two chunks', () => {
+    const tracker = createCursorVisibilityTracker();
+    expect(tracker.feed('a\u001b[?2')).toBe(true);
+    expect(tracker.feed('5l')).toBe(false);
+  });
+
+  it('ignores private modes other than 25 and unrelated sequences', () => {
+    const tracker = createCursorVisibilityTracker();
+    expect(tracker.feed('\u001b[?1049h')).toBe(true);
+    expect(tracker.feed('\u001b[2J')).toBe(true);
+    expect(tracker.feed('\u001b[?25l')).toBe(false);
+    expect(tracker.feed('\u001b[?1049h')).toBe(false);
+    expect(tracker.feed('\u001b[2J')).toBe(false);
+  });
+
+  it('finds the product processes started with exactly this home', () => {
+    const home = '/tmp/demo-root/home';
+    const ps = [
+      '  4321 node /repo/packages/cli/dist/main.js supervisor --home=/tmp/demo-root/home --foreground',
+      '  4322 node gateway --home=/tmp/demo-root/home-other',
+      '  4323 node gateway --home=/tmp/demo-root/home/sub',
+      'not-a-pid node gateway --home=/tmp/demo-root/home',
+      '',
+      '   87 node /repo/packages/cli/dist/main.js gateway --home=/tmp/demo-root/home',
+      '  4400 node unrelated --cwd=/tmp/demo-root/home',
+    ].join('\n');
+    expect(productPidsOf(ps, home)).toEqual([4321, 87]);
+  });
+
+  it('clicks the middle cell of a label', () => {
+    expect(clickCellOf({ col: 7, row: 3, cols: 1, rows: 1 })).toEqual({ col: 7, row: 3 });
+    expect(clickCellOf({ col: 10, row: 5, cols: 8, rows: 1 })).toEqual({ col: 13, row: 5 });
+    expect(clickCellOf({ col: 20, row: 9, cols: 2, rows: 1 })).toEqual({ col: 20, row: 9 });
+  });
+
+  it('counts terminal cells of text with wide characters as 2', () => {
+    expect(cellWidthOf('abc')).toBe(3);
+    expect(cellWidthOf('あ')).toBe(2);
+    expect(cellWidthOf('aあ')).toBe(3);
+  });
+});
+
+describe('demo-video stand-in check', () => {
+  const programs = [...URL_OPENER_PROGRAMS, ...SECRET_STORE_SEARCHED_PROGRAMS];
+
+  const linkStandIn = (file: string): void => fs.symlinkSync(fakeBrowserOf(fakeSecretProgramsBin()), file);
+
+  const withStandIns = async (body: (root: string, bin: string, browser: string) => Promise<void>): Promise<void> => {
+    const root = createTempRoot();
+    try {
+      const bin = path.join(root, 'bin');
+      fs.mkdirSync(bin);
+      for (const name of [...programs, 'browser']) linkStandIn(path.join(bin, name));
+      await body(root, bin, path.join(bin, 'browser'));
+    } finally {
+      await removeTempRoot(root);
+    }
+  };
+
+  it('passes when every program resolves into the stand-in directory and BROWSER is the stand-in', async () => {
+    await withStandIns(async (_root, bin, browser) => {
+      await expect(assertStandInsFirst({ PATH: `${bin}:/usr/bin:/bin`, BROWSER: browser }, bin, browser)).resolves.toBeUndefined();
+    });
+  });
+
+  it('rejects naming the program when one stand-in is missing', async () => {
+    await withStandIns(async (_root, bin, browser) => {
+      fs.rmSync(path.join(bin, 'rundll32'));
+      await expect(assertStandInsFirst({ PATH: `${bin}:/usr/bin:/bin`, BROWSER: browser }, bin, browser)).rejects.toThrow(/rundll32/);
+    });
+  });
+
+  it('rejects naming the program when another directory before the stand-ins holds it', async () => {
+    await withStandIns(async (root, bin, browser) => {
+      const elsewhere = path.join(root, 'elsewhere');
+      fs.mkdirSync(elsewhere);
+      linkStandIn(path.join(elsewhere, 'open'));
+      await expect(assertStandInsFirst({ PATH: `${elsewhere}:${bin}:/usr/bin:/bin`, BROWSER: browser }, bin, browser)).rejects.toThrow(/\bopen\b/);
+    });
+  });
+
+  it('rejects when BROWSER is not the stand-in', async () => {
+    await withStandIns(async (_root, bin, browser) => {
+      await expect(assertStandInsFirst({ PATH: `${bin}:/usr/bin:/bin`, BROWSER: fakeBrowserOf(fakeSecretProgramsBin()) }, bin, browser)).rejects.toThrow(/BROWSER/);
+    });
+  });
+});
+
+describe('demo-video compositor HTML', () => {
+  const sceneSpec: DemoSceneSpec = {
+    id: 'zoom-scene',
+    badge: 'Zoom Badge',
+    caption: 'Zoom caption',
+    steps: [{ do: 'hold', ms: 400 }, { do: 'type', text: '/policy verify', zoom: 1.55 }, { do: 'click', on: 'Verified' }],
+  };
+
+  const recordingFor = (spanText = 'MomongaCode v0.6.0 clicked'): DemoRecording => ({
+    cols: 116,
+    rows: 34,
+    scenes: [
+      {
+        spec: sceneSpec,
+        endedAtMs: 2400,
+        segments: [
+          { kind: 'hold', startMs: 0, endMs: 400 },
+          { kind: 'type', startMs: 400, endMs: 1200, focus: { col: 4, row: 30, cols: 14, rows: 1 }, zoom: 1.55 },
+          { kind: 'click', startMs: 1200, pressMs: 1820, endMs: 2400, from: { col: 40, row: 20 }, to: { col: 10, row: 12 }, zoom: 1.7 },
+        ],
+        snapshots: [snapshotAt(0, 'MomongaCode v0.6.0'), snapshotAt(800, 'MomongaCode v0.6.0 typing'), snapshotAt(2000, spanText)],
+      },
+    ],
+  });
+
+  const htmlFor = async (body: (html: string) => void, recording: DemoRecording = recordingFor()): Promise<void> => {
     const root = createTempRoot();
     try {
       seedRepo(root, '0.6.0');
-      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.6.0', '--highlights', 'Highlight One|Highlight Two']));
-      const html = buildCompositorHtml(plan, {
-        cols: 116,
-        rows: 34,
-        scenes: [
-          {
-            spec: plan.scenes[0]!,
-            startedAtMs: 0,
-            commandTypedAtMs: 400,
-            outputSettledAtMs: 900,
-            endedAtMs: 2000,
-            snapshots: [
-              {
-                tMs: 0,
-                cursor: { x: 2, y: 1 },
-                lines: [[{ text: 'MomongaCode v0.6.0', fg: '#7cc4fa', bg: '', bold: true, dim: false, italic: false, underline: false, inverse: false }]],
-              },
-            ],
-          },
-        ],
-      });
+      writeVersionFile(root, '0.6.0', { scenes: [sceneSpec] });
+      const plan: DemoPlan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.6.0', '--highlights', 'Highlight One|Highlight Two']));
+      body(buildCompositorHtml(plan, recording));
+    } finally {
+      await removeTempRoot(root);
+    }
+  };
+
+  it('contains the version badge, highlights, styled spans, outro and no shell prompts', async () => {
+    await htmlFor((html) => {
       expect(html).toContain('v0.6.0');
       expect(html).toContain('#06090f');
       expect(html).toContain('#1f1e2d');
@@ -180,9 +524,43 @@ describe('demo-video planning and validation', () => {
       expect(html).toContain('curl -fsSL https://momongacode.com/install.sh | bash');
       expect(html).not.toContain('$ curl');
       expect(html).not.toContain('$ momonga');
-    } finally {
-      await removeTempRoot(root);
-    }
+    });
+  });
+
+  it('transforms the stage per frame from its top-left origin', async () => {
+    await htmlFor((html) => {
+      expect(html).toContain('translate(');
+      expect(html).toContain('scale(');
+      expect(html).toMatch(/\.stage\s*\{[^}]*transform-origin:\s*0 0/);
+    });
+  });
+
+  it('has the pointer and its ripple', async () => {
+    await htmlFor((html) => {
+      expect(html).toMatch(/id="pointer"/);
+      expect(html).toMatch(/id="pointer-ripple"/);
+    });
+  });
+
+  it('gives both terminal canvases a supersampled backing store', async () => {
+    await htmlFor((html) => {
+      expect(html).toMatch(/<canvas[^>]*id="canvas-a"[^>]*width="3536" height="1876"|<canvas[^>]*width="3536" height="1876"[^>]*id="canvas-a"/);
+      expect(html).toMatch(/<canvas[^>]*id="canvas-b"[^>]*width="3536" height="1876"|<canvas[^>]*width="3536" height="1876"[^>]*id="canvas-b"/);
+    });
+  });
+
+  it('no longer maps scenes onto fixed durations', async () => {
+    await htmlFor((html) => {
+      expect(html).not.toContain('mappedSceneTimeMs');
+      expect(html).not.toContain('sceneDurations');
+    });
+  });
+
+  it('writes every < of recorded terminal text escaped in the embedded payload', async () => {
+    await htmlFor((html) => {
+      expect(html).toContain('\\u003c/SCRIPT>');
+      expect(html).not.toContain('</SCRIPT>');
+    }, recordingFor('</SCRIPT><img src=x>'));
   });
 });
 
@@ -202,11 +580,9 @@ describe('demo-video CLI error handling and orchestration', () => {
         rows: 32,
         scenes: plan.scenes.map((spec) => ({
           spec,
-          startedAtMs: 0,
-          commandTypedAtMs: 100,
-          outputSettledAtMs: 200,
           endedAtMs: 500,
-          snapshots: [{ tMs: 0, cursor: { x: 0, y: 0 }, lines: [] }],
+          segments: [{ kind: 'hold' as const, startMs: 0, endMs: 500 }],
+          snapshots: [{ tMs: 0, cursor: { x: 0, y: 0, visible: true }, lines: [] }],
         })),
       }),
       render: async (plan) => ({ mp4Path: plan.mp4Path, gifPath: plan.gifPath, totalFrames: 100 }),
@@ -216,21 +592,15 @@ describe('demo-video CLI error handling and orchestration', () => {
   };
 
   it('prints help cleanly', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root);
+    await withRepo(async (root) => {
       const { deps, out } = makeDeps(root);
       expect(await runDemoVideo(['--help'], deps)).toBe(EXIT_DEMO_OK);
       expect(out()).toBe(`${DEMO_VIDEO_USAGE}\n`);
-    } finally {
-      await removeTempRoot(root);
-    }
+    });
   });
 
   it('returns exit 1 when built CLI bundle is missing and exit 2 for invalid version, missing notes, or missing render tools', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root, '0.5.0');
+    await withRepo(async (root) => {
       const missingBuild = makeDeps(root);
       expect(await runDemoVideo(['--version', '0.5.0'], missingBuild.deps)).toBe(EXIT_DEMO_MISSING_BUILD);
       expect(missingBuild.err()).toContain('npm run bundle');
@@ -242,7 +612,7 @@ describe('demo-video CLI error handling and orchestration', () => {
       expect(await runDemoVideo(['--notes', path.join(root, 'absent.md')], missingNotes.deps)).toBe(EXIT_DEMO_USAGE_OR_TOOL);
 
       fs.mkdirSync(path.join(root, 'packages', 'cli', 'dist'), { recursive: true });
-      fs.writeFileSync(path.join(root, 'packages', 'cli', 'dist', 'main.js'), '// stub\n');
+      fs.writeFileSync(path.join(root, 'packages', 'cli', 'dist', 'main.js'), 'export {};\n');
       const missingFfmpeg = makeDeps(root, {
         assertTools: () => {
           throw new RendererToolError('ffmpeg not found on PATH');
@@ -251,25 +621,19 @@ describe('demo-video CLI error handling and orchestration', () => {
       expect(await runDemoVideo(['--version', '0.5.0'], missingFfmpeg.deps)).toBe(EXIT_DEMO_USAGE_OR_TOOL);
       expect(missingFfmpeg.err()).toContain('ffmpeg');
       expect(fs.existsSync(path.join(root, 'dist', 'demo'))).toBe(false);
-    } finally {
-      await removeTempRoot(root);
-    }
+    });
   });
 
   it('runs record and render and reports generated artifact paths', async () => {
-    const root = createTempRoot();
-    try {
-      seedRepo(root, '0.5.0');
+    await withRepo(async (root) => {
       fs.mkdirSync(path.join(root, 'packages', 'cli', 'dist'), { recursive: true });
-      fs.writeFileSync(path.join(root, 'packages', 'cli', 'dist', 'main.js'), '// stub\n');
+      fs.writeFileSync(path.join(root, 'packages', 'cli', 'dist', 'main.js'), 'export {};\n');
       const h = makeDeps(root);
       const code = await runDemoVideo(['--version', '0.5.0', '--update-readme-gif'], h.deps);
       expect(code).toBe(EXIT_DEMO_OK);
       expect(h.out()).toContain('momongacode-v0.5.0.mp4');
       expect(h.out()).toContain('momongacode-v0.5.0.gif');
       expect(h.out()).toContain('docs/assets/momongacode-demo.gif');
-    } finally {
-      await removeTempRoot(root);
-    }
+    });
   });
 });

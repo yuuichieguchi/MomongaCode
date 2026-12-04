@@ -80,8 +80,15 @@ export const fitToTokens = async (input: FitInput): Promise<string> => {
 
 export type OutputRender = { full: FunctionCallOutputInputItem; enclose: (content: string) => string };
 
+const fencedOutputOf = (output: FunctionCallOutputInputItem['output'], enclose: (content: string) => string): FunctionCallOutputInputItem['output'] => {
+  if (typeof output === 'string') return enclose(output);
+  const images = output.filter((part) => part.type === 'input_image');
+  if (images.length === 0) return enclose(outputTextOf(output));
+  return [{ type: 'input_text', text: enclose(outputTextOf(output)) }, ...images];
+};
+
 export const outputRenderOf = (original: FunctionCallOutputInputItem, tool: string | undefined, harnessTools: ReadonlySet<string>, pointer: boolean, sessionBoundary: string): OutputRender => {
   if (pointer || (tool !== undefined && harnessTools.has(tool))) return { full: original, enclose: (content) => content };
   const enclose = (content: string): string => fenceToolOutput(original.call_id, tool ?? '', content, sessionBoundary);
-  return { full: withOutput(original, enclose(outputTextOf(original.output))), enclose };
+  return { full: { ...original, output: fencedOutputOf(original.output, enclose) }, enclose };
 };

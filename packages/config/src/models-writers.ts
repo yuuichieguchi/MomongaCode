@@ -14,6 +14,7 @@ import {
   withDefaultTag,
 } from '@momonga/protocol';
 import { ADAPTERS, isAdapterKind } from './adapters.ts';
+import { localGuardOutputKindOf } from './local-guard.ts';
 import { modelNamingOf } from './model-naming.ts';
 import type { ModelJob, ModelView, ModelViews, ReasoningEffort, ServerKinds, TargetBilling } from '@momonga/protocol';
 import { askerOf } from './asker.ts';
@@ -185,9 +186,10 @@ const writtenViewsOf = (connection: unknown, provider: string | undefined, kinds
   if (provider === undefined || !isRecord(connection)) return [];
   const defaultTag = tagOf(connection, kinds);
   const adapter = typeof connection['adapter'] === 'string' ? connection['adapter'] : '';
-  const outputKind = isAdapterKind(adapter) ? ADAPTERS[adapter].outputKind : 'text';
+  const defaultOutputKind = isAdapterKind(adapter) ? ADAPTERS[adapter].outputKind : 'text';
   return writtenEntries(connection).map((entry) => {
     const ownName = withDefaultTag(String(isRecord(entry) ? entry['id'] : undefined), defaultTag);
+    const outputKind = adapter === 'local-guard' ? (localGuardOutputKindOf(ownName) ?? defaultOutputKind) : defaultOutputKind;
     return { canon: canonOf(provider, ownName), provider, ownName, ...(defaultTag === undefined ? {} : { defaultTag }), naming: modelNamingOf(connection), ...(outputKind === 'text' ? {} : { outputKind }) };
   });
 };
@@ -306,6 +308,7 @@ const identityOf = (connection: Json): string => {
   const plan = planIdentityOf(connection);
   if (plan !== undefined) return JSON.stringify(['plan', connection['adapter'], plan]);
   if (connection['adapter'] === 'managed') return JSON.stringify(['managed', connection['server'], connection['binary']]);
+  if (connection['adapter'] === 'local-guard') return JSON.stringify(['local-guard']);
   return JSON.stringify(['address', connection['adapter'], endpointIdentityOf(connection)]);
 };
 

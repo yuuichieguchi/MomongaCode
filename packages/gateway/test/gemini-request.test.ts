@@ -64,8 +64,16 @@ describe('the Gemini request body: roles, merges and responses', () => {
     ]);
   });
 
-  it('refuses an image in a tool output, which a function response cannot carry', () => {
-    expect(() => render({ input: [user('go'), thought('s'), call('c1'), { type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'auto' }] }] })).toThrow(UnsupportedInputError);
+  it('carries a base64 image in a tool output as inline data after the function response and refuses URLs', () => {
+    const body = render({ input: [user('go'), thought('s'), call('c1'), { type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'auto' }] }] });
+    expect(body.contents[2]).toEqual({
+      role: 'user',
+      parts: [
+        { functionResponse: { id: 'c1', name: 'read_file', response: { output: '' } } },
+        { inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+      ],
+    });
+    expect(() => render({ input: [user('go'), thought('s'), call('c1'), { type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_image', image_url: 'https://example.com/a.png', detail: 'auto' }] }] })).toThrow(/inline data/);
   });
 
   it('refuses an output whose call is not in the input', () => {

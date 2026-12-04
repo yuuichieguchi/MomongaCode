@@ -26,10 +26,11 @@ import type { McpAuthorizingPool, McpPool, McpPoolOptions, McpRemotePorts, Stdio
 import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
-import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
-import type { AnyTool, ChildLaunch, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
+import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createLspManager, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
+import type { AnyTool, ChildLaunch, LspManager, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
+import type { LspAdminPort } from '../service/input-routes.ts';
 import type { RunNotifier } from '../service/notifier.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { createBackgroundJobs } from './background-jobs.ts';
@@ -101,6 +102,8 @@ export type ToolRuntime = {
   userPolicy: UserPolicy;
   mcpPools: McpPoolCache;
   mcpAdmin: McpAdmin;
+  lspManager: LspManager;
+  lspAdmin: LspAdminPort;
   sessionStates: SessionStates;
   jobs: BackgroundJobRegistry;
   owners: MarkerOwners;
@@ -243,11 +246,32 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     helperSelf: options.helperSelf,
   });
 
-  const builtinOfferOf = async (session: Session, env: ToolEnv, signal: AbortSignal): Promise<BuiltinToolOffer> => {
+  const builtinOfferOf = async (
+    session: Session,
+    env: ToolEnv,
+    snapshot: UserSnapshot,
+    signal: AbortSignal,
+    planModeTools = true,
+  ): Promise<BuiltinToolOffer> => {
     const held = await holdSandbox(sandboxes, env, signal);
     const { sandbox, powershell } = held;
     const shell = await held.shell().finally(() => held.done());
-    return { sandbox: sandbox.kind, sandboxNetwork: await settings.sandboxNetwork(session, signal), shell, ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }) };
+    const userSettings = snapshot.settings;
+    const runtimeEnv = { ...session.env, ...userSettings.env };
+    return {
+      sandbox: sandbox.kind,
+      sandboxNetwork: await settings.sandboxNetwork(session, signal),
+      shell,
+      ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }),
+      ...(planModeTools ? {} : { planModeTools: false }),
+      webSearch: {
+        provider: userSettings.webSearch.provider,
+        ...(userSettings.webSearch.searxngUrl === undefined ? {} : { searxngUrl: userSettings.webSearch.searxngUrl }),
+        ...(runtimeEnv['BRAVE_SEARCH_API_KEY'] === undefined ? {} : { braveApiKey: runtimeEnv['BRAVE_SEARCH_API_KEY'] }),
+        ...(runtimeEnv['TAVILY_API_KEY'] === undefined ? {} : { tavilyApiKey: runtimeEnv['TAVILY_API_KEY'] }),
+        ...(runtimeEnv['SEARXNG_URL'] === undefined ? {} : { searxngUrlEnv: runtimeEnv['SEARXNG_URL'] }),
+      },
+    };
   };
 
   const toolSet: ToolRuntimePort['toolSet'] = async (runId, { signal, env, additionalTools, only, runStart }) => {
@@ -395,7 +419,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       }
 
       const registry = createToolRegistry();
-      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, signal))) registry.register(tool);
+      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal, run.parentRunId === null))) registry.register(tool);
       if (trust === 'trusted') for (const tool of operationTools.tools(snapshot)) registry.register(tool);
       for (const tool of additionalTools ?? []) registry.register(tool);
       for (const source of sources) registry.addSource(source);
@@ -411,14 +435,32 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
   };
 
   const recoveryToolSet: ToolRuntimePort['recoveryToolSet'] = async ({ signal, session, env, additionalTools }) => {
+    const snapshot = await settings.userSnapshot(signal);
     const registry = createToolRegistry();
-    for (const tool of createBuiltinTools(await builtinOfferOf(session, env, signal))) registry.register(tool);
-    for (const tool of operationTools.tools(await settings.userSnapshot(signal))) registry.register(tool);
+    for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal))) registry.register(tool);
+    for (const tool of operationTools.tools(snapshot)) registry.register(tool);
     for (const tool of additionalTools ?? []) registry.register(tool);
     return registry.snapshot({ signal });
   };
 
   const observers = new Map<string, WorkTreeObserver>();
+
+  const lspManager = createLspManager({
+    readConfig: () => settings.takeUserSnapshot().settings.lsp,
+    files: nodeFileSystem,
+    launch: options.mcpLaunch,
+    clock,
+    logger,
+  });
+
+  const lspAdmin: LspAdminPort = {
+    status: async (folder, signal) => {
+      const trusted = (await store.trust.decisionAsked(folder.cwd, signal)).decision === 'trusted';
+      return lspManager.status(folder.cwd, folder.env, trusted);
+    },
+    restart: async (folder, server) => lspManager.restart(folder.cwd, server),
+    stop: async (folder, server) => lspManager.stop(folder.cwd, server),
+  };
 
   const port: ToolRuntimePort = {
     envFor: settings.envFor,
@@ -448,7 +490,9 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       observers.set(key, created);
       return created;
     },
+    lspHost: (session, env, trusted) =>
+      lspManager.forWorkspace({ cwd: session.cwd, env, isTrusted: () => trusted }),
   };
 
-  return { port, userPolicy: executor, mcpPools, mcpAdmin, sessionStates, jobs, owners, inspector, forgeOf: operationTools.forge };
+  return { port, userPolicy: executor, mcpPools, mcpAdmin, lspManager, lspAdmin, sessionStates, jobs, owners, inspector, forgeOf: operationTools.forge };
 };

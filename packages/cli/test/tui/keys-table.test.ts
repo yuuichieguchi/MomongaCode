@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EDITOR_ACTIONS } from '../../src/tui/editor.ts';
 import { createKeyTable, DEFAULT_KEY_TABLE, KEYS, KEY_CONTEXTS, keySpecOf, RESERVED_KEYS } from '../../src/tui/keys/table.ts';
+import type { KeyRow } from '../../src/tui/keys/table.ts';
 import type { KeyEvent, KeyName } from '../../src/tui/terminal/events.ts';
 import { MENU_ACTIONS } from '../../src/tui/screen/menu.tsx';
 
@@ -201,5 +202,35 @@ describe('the settings key context', () => {
 
   it('binds no printable key, so space, digits and letters such as j and k go to the search', () => {
     for (const typed of [' ', '3', 'j', 'k', 'a', 'q']) expect(DEFAULT_KEY_TABLE.actionOf(['settings'], text(typed)), typed).toBeUndefined();
+  });
+});
+
+describe('the terminal pane rows', () => {
+  it('has the context terminal', () => {
+    expect(KEY_CONTEXTS).toContain('terminal');
+  });
+
+  it('has the three rows with their keys, contexts and descriptions (D20)', () => {
+    expect(KEYS.filter((row) => row.id.startsWith('terminal.'))).toEqual([
+      { id: 'terminal.toggle', context: 'chat', also: ['terminal'], default: ['ctrl+x t'], description: 'Focus the terminal pane or return to the input' },
+      { id: 'terminal.sendPrefix', context: 'terminal', default: ['ctrl+x ctrl+x'], description: 'Send ctrl+x to the terminal' },
+      { id: 'terminal.copy', context: 'terminal', default: ['ctrl+x c'], description: "Copy the terminal pane's selection" },
+    ]);
+  });
+
+  it('binds no key twice among the rows read in a context, the rows of its also list included', () => {
+    for (const context of KEY_CONTEXTS) {
+      const rows: readonly KeyRow[] = KEYS;
+      const keys = rows.filter((row) => (row.context === context || row.also?.includes(context) === true) && row.id !== 'prompt.steer').flatMap((row) => [...row.default]);
+      expect(new Set(keys).size, context).toBe(keys.length);
+    }
+  });
+
+  it('reads a row in each context of its also list, and no row of a context it is not in', () => {
+    expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], text('x', { ctrl: true }))).toBeUndefined();
+    expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], named('enter'))).toBeUndefined();
+    expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], text('c', { ctrl: true }))).toBeUndefined();
+    expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], text('z', { ctrl: true }))).toBeUndefined();
+    expect(DEFAULT_KEY_TABLE.keyHint('terminal.toggle')).toBe('ctrl+x t');
   });
 });

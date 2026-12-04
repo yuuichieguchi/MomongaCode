@@ -1,11 +1,11 @@
 import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
-import { diffFieldsOf, termsOf } from '@momonga/protocol';
+import { diffFieldsOf, isUserQuestionServer, termsOf } from '@momonga/protocol';
 import type { HeldLink, PermissionOption, RunEventPayload, RunState, ToolAwait } from '@momonga/protocol';
-import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
+import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, PlanModeHost, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
 import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
-import type { AnnouncedRowInput, RuntimeStore, Session } from '@momonga/store';
+import type { AnnouncedRowInput, Run, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
 import { createAutoClassifier } from './auto-classifier.ts';
 import { claimModelUse } from '../model-warnings.ts';
@@ -77,6 +77,7 @@ export const outcomePayloads = (outcome: ResultOutcome, held?: HeldLink): RunEve
           status: result.status,
           output: result.output,
           ...(result.content === undefined ? {} : { content: result.content }),
+          ...(result.images === undefined ? {} : { images: result.images }),
           ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
           ...(result.handle === undefined ? {} : { handle: result.handle }),
           ...(result.formatted === undefined ? {} : { formatted: result.formatted }),
@@ -204,11 +205,14 @@ const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome,
 const requestInput = async (ctx: ClaimContext, outcome: NeedsInputOutcome): Promise<void> => {
   const { options, journal } = ctx;
   const rows = await rowsOfWait(ctx, { kind: 'elicitation', server: outcome.server, url: outcome.requests[0]?.mode === 'url' });
+  const expiresAt = isUserQuestionServer(outcome.server)
+    ? ctx.run.deadlineAt
+    : Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt);
   const created = await options.store.requestElicitation(
     ctx.claim,
     {
       callId: outcome.callId,
-      expiresAt: Math.min(options.clock.now() + ctx.limits.approvalTtlMs, ctx.run.deadlineAt),
+      expiresAt,
       server: outcome.server,
       requests: outcome.requests,
     },
@@ -346,6 +350,17 @@ export const settleHeld = async (ctx: ClaimContext): Promise<Flow | number> => {
   return settled;
 };
 
+const isInteractiveRun = (store: Pick<RuntimeStore, 'getRun' | 'clients'>, run: Run): boolean => {
+  let current = run;
+  while (current.parentRunId !== null) {
+    const parent = store.getRun(current.parentRunId);
+    if (parent === undefined) break;
+    current = parent;
+  }
+  const kind = current.clientId === null ? undefined : store.clients.get(current.clientId)?.kind;
+  return kind !== 'print' && kind !== 'command';
+};
+
 const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSession, calls: ToolCall[], step: number, lateBatch?: LateBatch): Promise<Flow> => {
   const { options, journal, run } = ctx;
   const late = lateBatch !== undefined;
@@ -403,6 +418,28 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     home: options.home,
     permissionMode: session.permissionMode,
   });
+  const lsp = options.tools.lspHost?.(session, policy.env, trusted);
+  const interactive = isInteractiveRun(options.store, run);
+  const sessionState = options.tools.sessionState(session);
+  const planMode: PlanModeHost | undefined =
+    run.parentRunId === null && ctx.delegation === undefined && interactive
+      ? {
+          currentMode: session.permissionMode,
+          returnMode: sessionState.planReturnMode ?? 'manual',
+          enter: async () => {
+            const live = heldSessionOf(options.store, session.id);
+            if (live.permissionMode === 'plan') return { previousMode: 'plan', changed: false };
+            sessionState.planReturnMode = live.permissionMode;
+            const res = options.store.setPermissionMode(session.id, 'plan');
+            return { previousMode: live.permissionMode, changed: res.kind === 'ok' && res.changed };
+          },
+          exit: async (targetMode) => {
+            const res = options.store.setPermissionMode(session.id, targetMode);
+            delete sessionState.planReturnMode;
+            return { mode: targetMode, changed: res.kind === 'ok' && res.changed };
+          },
+        }
+      : undefined;
   let outcomes: CallOutcome[];
   try {
     outcomes = await options.tools.executor.runBatch({
@@ -421,7 +458,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       readRoots: ctx.skills.readDirectories,
       tmpDir: policy.tmpDir,
       env: policy.env,
-      session: options.tools.sessionState(session),
+      session: sessionState,
       sandbox: held.sandbox,
       shell: held.shell,
       ...(held.powershell === undefined ? {} : { powershell: held.powershell }),
@@ -429,6 +466,10 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),
       workTreeObserver: options.tools.workTreeObserver(session, trusted, (await options.settings.verification(session, ctx.control.signal)).manifests),
+      interactive,
+      imageInput: ctx.capabilities.imageInput,
+      ...(lsp === undefined ? {} : { lsp }),
+      ...(planMode === undefined ? {} : { planMode }),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,

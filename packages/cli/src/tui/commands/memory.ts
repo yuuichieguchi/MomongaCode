@@ -19,7 +19,10 @@ const runAutoReview = async (context: SlashContext, choice: string | undefined):
     return;
   }
   const state = choice === undefined ? memoryReviewStateOf(opened.edit) : await setMemoryAutoReview(context, savingIn(context), opened, choice === 'on', { closeOnConfirm: true });
-  if (state !== undefined) context.info(memoryAutoReviewText(state, opened.edit.displays));
+  if (state !== undefined) {
+    const displays = choice === 'on' && state.model !== undefined && !opened.edit.displays.has(state.model) ? (await openEdit(context)).edit.displays : opened.edit.displays;
+    context.info(memoryAutoReviewText(state, displays));
+  }
 };
 
 const AUTO_REVIEW_CHOICES: ReadonlySet<string | undefined> = new Set([undefined, 'on', 'off', 'model']);

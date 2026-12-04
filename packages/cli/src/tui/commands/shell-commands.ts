@@ -34,6 +34,17 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
       { name: 'login', usage: '<server> [--no-browser]', description: 'authorize a remote MCP server in the browser' },
     ] },
   {
+    name: 'lsp',
+    usage: '[status [--json] | restart [server] | stop [server]]',
+    description: 'inspect, restart or stop language servers (LSP) for this folder',
+    standalone: true,
+    subcommands: [
+      { name: 'status', usage: '[--json]', description: 'show language server status for this folder' },
+      { name: 'restart', usage: '[server] [--json]', description: 'restart running language servers for this folder' },
+      { name: 'stop', usage: '[server] [--json]', description: 'stop running language servers for this folder' },
+    ],
+  },
+  {
     name: 'context',
     usage: 'improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
     description: 'improve how the context is compacted, and inspect, adopt and roll back the compaction guideline',
@@ -78,10 +89,18 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
   { name: 'gateway', usage: 'probe <model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model and record the result for the gateway', subcommands: [{ name: 'probe', usage: '<model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model of a managed server, an OpenAI-compatible server or an Ollama server and record what it supports' }] },
 ];
 
-const subcommandLines = (entry: ShellSlash, subcommands: readonly SlashSubcommand[]): string[] => {
+const subcommandRows = (name: string, subcommands: readonly SlashSubcommand[]): string[] => {
   const width = Math.max(...subcommands.map((subcommand) => subcommand.name.length));
-  return [...subcommands.map((subcommand) => `  /${entry.name} ${subcommand.name.padEnd(width)}  ${subcommand.description}`), `usage: /${entry.name} ${entry.usage}`];
+  return subcommands.map((subcommand) => `  /${name} ${subcommand.name.padEnd(width)}  ${subcommand.description}`);
 };
+
+const usageLine = (name: string, usage: string): string => `usage: /${name} ${usage}`;
+
+const subcommandLines = (entry: ShellSlash, subcommands: readonly SlashSubcommand[]): string[] => [...subcommandRows(entry.name, subcommands), usageLine(entry.name, entry.usage)];
+
+const noSubcommandHead = (name: string, word: string): string => `/${name} has no subcommand ${word}; it has these subcommands:`;
+
+export const noSubcommandRows = (name: string, subcommands: readonly SlashSubcommand[], usage: string, word: string): string => [noSubcommandHead(name, word), ...subcommandRows(name, subcommands), usageLine(name, usage)].join('\n');
 
 const answerWithoutRunning = (entry: ShellSlash | undefined, words: readonly string[]): string | undefined => {
   if (entry?.subcommands === undefined || entry.standalone === true) return undefined;
@@ -90,7 +109,7 @@ const answerWithoutRunning = (entry: ShellSlash | undefined, words: readonly str
   if (first.startsWith('-') || entry.subcommands.some((subcommand) => subcommand.name === first)) return undefined;
   const pointer = entry.elsewhere?.[first];
   if (pointer !== undefined) return `usage: /${entry.name} ${entry.usage}; ${pointer}`;
-  return [`/${entry.name} has no subcommand ${first}; it has these subcommands:`, ...subcommandLines(entry, entry.subcommands)].join('\n');
+  return [noSubcommandHead(entry.name, first), ...subcommandLines(entry, entry.subcommands)].join('\n');
 };
 
 const argvOf = (entry: ShellSlash | undefined, name: string, words: readonly string[], context: SlashContext): readonly string[] | undefined => {

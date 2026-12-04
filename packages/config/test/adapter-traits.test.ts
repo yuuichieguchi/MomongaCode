@@ -13,7 +13,7 @@ describe('the facts of every adapter are declared once', () => {
   it('declares traits for every adapter the settings can name, and for no other', () => {
     expectTypeOf<keyof typeof ADAPTERS>().toEqualTypeOf<AdapterKind>();
     expectTypeOf<AdapterKind>().toEqualTypeOf<ModelTarget['adapter']>();
-    expect(Object.keys(ADAPTERS).sort()).toEqual(['acp-agent', 'anthropic', 'chat-completions', 'gemini', 'managed', 'ollama', 'open-responses', 'system-one']);
+    expect(Object.keys(ADAPTERS).sort()).toEqual(['acp-agent', 'anthropic', 'chat-completions', 'gemini', 'local-guard', 'managed', 'ollama', 'open-responses', 'system-one']);
   });
 
   it('declares the wire facts of the Anthropic API in the table', () => {
@@ -46,8 +46,9 @@ describe('the facts of every adapter are declared once', () => {
       ollama: undefined,
       managed: undefined,
       'system-one': undefined,
+      'local-guard': undefined,
     });
-    for (const kind of ['chat-completions', 'open-responses', 'ollama', 'managed', 'system-one'] as const) expect(ADAPTERS[kind]).not.toHaveProperty('undeclaredReasoning');
+    for (const kind of ['chat-completions', 'open-responses', 'ollama', 'managed', 'system-one', 'local-guard'] as const) expect(ADAPTERS[kind]).not.toHaveProperty('undeclaredReasoning');
   });
 
   it('leaves no adapter name compared in the readers of the facts', () => {

@@ -1,4 +1,4 @@
-import type { AgentCallStage, AgentCommand, AgentStateFact, AgentToolOpenStatus, AgentToolShown, RunEvent, RunEventPayload, SessionEvent, SessionEventPayload, SideEffect, ToolKind } from './run-types.ts';
+import type { AgentCallStage, AgentCommand, AgentStateFact, AgentToolOpenStatus, AgentToolShown, ImageAttachment, ImageMediaType, RunEvent, RunEventPayload, SessionEvent, SessionEventPayload, SideEffect, ToolKind } from './run-types.ts';
 import type { ApprovalBasis } from './permission-denial.ts';
 import type { ToolFile } from './working-facts.ts';
 
@@ -145,8 +145,11 @@ const ownContentText = (content: readonly unknown[]): string =>
   content.flatMap((entry) => (isRecord(entry) && typeof entry['text'] === 'string' ? [entry['text']] : [])).join('\n');
 
 type OwnCompleted = Extract<RunEventPayload, { type: 'tool.completed' }>;
+type PublicCompletedPayload = Omit<OwnCompleted, 'images'> & { images?: readonly { mediaType: ImageMediaType; byteLength: number }[] };
 
-export type ToolCompletionFacts = Omit<OwnCompleted, 'type' | 'callId' | 'status' | 'output'>;
+export type ToolCompletionFacts = Omit<OwnCompleted, 'type' | 'callId' | 'status' | 'output' | 'images'> & {
+  images?: ReadonlyArray<ImageAttachment | { readonly mediaType: ImageMediaType; readonly byteLength: number }>;
+};
 
 export type ToolRowLocation = { readonly path: string; readonly line?: number };
 
@@ -217,7 +220,11 @@ const agentCompletionFactsOf = (content: readonly unknown[] | undefined): ToolCo
   return { content: shaped, ...(files.length === 0 ? {} : { files }) };
 };
 
-const TOOL_ROW_VIEWS: { readonly [Type in ToolRowType]: (row: Extract<RunEventPayload, { type: Type }>) => ToolRowView } = {
+type ToolRowPayloadMap = {
+  readonly [Type in ToolRowType]: Type extends 'tool.completed' ? OwnCompleted | PublicCompletedPayload : Extract<RunEventPayload, { type: Type }>;
+};
+
+const TOOL_ROW_VIEWS: { readonly [Type in ToolRowType]: (row: ToolRowPayloadMap[Type]) => ToolRowView } = {
   'tool.call': ({ callId, name, kind, sideEffect, title, rawInput, locations }) => ({ stage: 'call', callId, name, kind, ...(sideEffect === undefined ? {} : { sideEffect }), input: rawInput, ...progressOf(ownContentText, { locations }), title }),
   'tool.started': ({ callId, basis }) => ({ stage: 'started', callId, ...(basis === undefined ? {} : { basis }), ...progressOf(ownContentText, {}) }),
   'tool.updated': ({ callId, content }) => ({ stage: 'updated', callId, ...progressOf(ownContentText, { content }) }),
@@ -230,11 +237,11 @@ const TOOL_ROW_VIEWS: { readonly [Type in ToolRowType]: (row: Extract<RunEventPa
 
 export const TOOL_ROW_TYPES = Object.keys(TOOL_ROW_VIEWS) as readonly ToolRowType[];
 
-export type ToolRowPayload = Extract<RunEventPayload, { type: ToolRowType }>;
+export type ToolRowPayload = ToolRowPayloadMap[ToolRowType];
 
 export const isToolRowEvent = <Event extends { readonly type: string }>(event: Event): event is Extract<Event, ToolRowPayload> => Object.hasOwn(TOOL_ROW_VIEWS, event.type);
 
-const viewOf = <Type extends ToolRowType>(row: Extract<RunEventPayload, { type: Type }>, type: Type): ToolRowView => TOOL_ROW_VIEWS[type](row);
+const viewOf = <Type extends ToolRowType>(row: ToolRowPayloadMap[Type], type: Type): ToolRowView => TOOL_ROW_VIEWS[type](row);
 
 export const toolRowViewOf = (row: ToolRowPayload): ToolRowView => viewOf(row, row.type);
 

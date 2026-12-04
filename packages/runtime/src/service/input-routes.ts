@@ -1,11 +1,11 @@
-import type { McpAuthorizationView, McpServerView } from '@momonga/protocol';
+import type { LspStatusView, McpAuthorizationView, McpServerView } from '@momonga/protocol';
 import { McpElicitationAnswerError, parseElicitationAnswers } from '@momonga/mcp';
 import { cleanFailureMessage, hostPaths } from '@momonga/foundation';
 import type { RuntimeStore } from '@momonga/store';
 import { conflict, invalidRequest, notFound } from './errors.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 import { JSON_MEDIA_TYPES, readJson, validateBody } from './request.ts';
-import type { McpFolderBody, ResolveElicitationBody } from './request.ts';
+import type { LspFolderBody, McpFolderBody, ResolveElicitationBody } from './request.ts';
 import { routeClientOf } from './route-client.ts';
 import type { RouteScope } from './route-client.ts';
 import { storedRunView } from './views.ts';
@@ -21,9 +21,16 @@ export type McpAdminPort = {
   cancelFolderAuthorization(cwd: string, name: string): boolean;
 };
 
+export type LspAdminPort = {
+  status(folder: McpFolderBody, signal: AbortSignal): Promise<LspStatusView>;
+  restart(folder: McpFolderBody, server: string | undefined, signal: AbortSignal): Promise<string[]>;
+  stop(folder: McpFolderBody, server: string | undefined, signal: AbortSignal): Promise<string[]>;
+};
+
 export type InputRoutesDeps = {
   store: Pick<RuntimeStore, 'getRun' | 'elicitationView' | 'pendingElicitationViews' | 'resolveElicitation' | 'clients' | 'modelSwitchOf'>;
   mcp: McpAdminPort;
+  lsp?: LspAdminPort;
   maxBodyBytes: number;
   closeSignal: AbortSignal;
   refuseWhileRetiring(): void;
@@ -157,4 +164,30 @@ export const registerInputRoutes = (route: RouteRegistrar, deps: InputRoutesDeps
   route('/v1/elicitations/:id', { GET: getElicitation, POST: resolveElicitation }, { person: ['POST'] });
   route('/v1/sessions/:id/mcp/servers', { GET: listServers });
   route('/v1/sessions/:id/mcp/servers/:name/authorization', { GET: getAuthorization, POST: startAuthorization, DELETE: cancelAuthorization }, { person: ['POST', 'DELETE'] });
+
+  const { lsp } = deps;
+  if (lsp !== undefined) {
+    const lspBody = async (request: Request): Promise<{ folder: McpFolderBody; server?: string }> => {
+      const body = validateBody<LspFolderBody>('LspFolderRequest', await readJson(request, JSON_MEDIA_TYPES, deps.maxBodyBytes));
+      return {
+        folder: { cwd: await realFolder(body.cwd, request.signal), env: body.env },
+        ...(body.server === undefined ? {} : { server: body.server }),
+      };
+    };
+    const statusLsp: Handler = async (context) => {
+      const { folder } = await lspBody(context.req.raw);
+      return json(await lsp.status(folder, AbortSignal.any([deps.closeSignal, context.req.raw.signal])));
+    };
+    const restartLsp: Handler = async (context) => {
+      const { folder, server } = await lspBody(context.req.raw);
+      return json({ restarted: await lsp.restart(folder, server, AbortSignal.any([deps.closeSignal, context.req.raw.signal])) });
+    };
+    const stopLsp: Handler = async (context) => {
+      const { folder, server } = await lspBody(context.req.raw);
+      return json({ stopped: await lsp.stop(folder, server, AbortSignal.any([deps.closeSignal, context.req.raw.signal])) });
+    };
+    route('/v1/lsp/status', { POST: statusLsp });
+    route('/v1/lsp/restart', { POST: restartLsp }, { person: ['POST'] });
+    route('/v1/lsp/stop', { POST: stopLsp }, { person: ['POST'] });
+  }
 };

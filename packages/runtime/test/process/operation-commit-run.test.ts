@@ -86,7 +86,7 @@ describe('GitCommit through the runtime process, composed as the product compose
     stack.settings({
       sandbox: HOST_KIND,
       mandates: { 'stage-commit': { allow: ['Edit(*)', 'GitStage(*)', 'GitCommit(*)', 'GitBranch(*)'] } },
-      ...modelSettings(stack.fake.socketPath, undefined, { billing: 'local' }),
+      ...modelSettings(stack.fake.socketPath, 32_768, { billing: 'local' }),
     });
     emptyRepository(stack.temp);
     await startGateway(stack.temp);

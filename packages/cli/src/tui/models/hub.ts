@@ -1,8 +1,10 @@
 import { declaredCommandProblem, isServerListable, plainHttpWarningText } from '@momonga/config';
+import type { ModelsEditResult } from '@momonga/config';
 import { PROVIDER_NAME_PATTERN, SIGN_IN_REQUIRED_CODE, messageOf } from '@momonga/protocol';
 import type { GatewayHealth, PlanAccountView, TargetHealth } from '@momonga/protocol';
 import { planServesAccount } from './plan-account.ts';
-import { SEPARATOR, addressesOf, configuredWindowsOf, isLocalServer, modelRowText, modelsDocumentOf, notListedOf } from '../../commands/models.ts';
+import { describeFailure } from '../../failure.ts';
+import { SEPARATOR, addressesOf, configuredWindowsOf, isLocalServer, localGuardModelsRemovedBy, modelRowText, modelsDocumentOf, notListedOf } from '../../commands/models.ts';
 import type { ListedModel, ModelsDocument, ModelsEdit } from '../../commands/models.ts';
 import { runAddFlow } from './add.ts';
 import { cancellable, chosenThen, hostOf, openEdit, proposeAndWrite, proposeWrite, writeConfirmed } from './context.ts';
@@ -136,17 +138,35 @@ const serverStatesOf = async (context: ModelsFlowContext, signal: AbortSignal, o
 const signInRequiredOf = (document: ModelsDocument, health: GatewayHealth): ReadonlySet<string> =>
   new Set(document.models.filter((model) => health.models[model.model]?.reason === SIGN_IN_REQUIRED_CODE).map((model) => model.model));
 
-const removeModel = (context: ModelsFlowContext, opened: Opened, model: string) => proposeAndWrite(opened, context, 'remove', { args: [model], options: {} });
+const removeGuardModels = async (context: ModelsFlowContext, opened: Opened, models: readonly string[]): Promise<void> => {
+  for (const modelId of models) {
+    try {
+      await opened.host.localGuard?.remove(modelId);
+    } catch (error) {
+      context.info(describeFailure(error));
+    }
+  }
+};
+
+const removeModel = async (context: ModelsFlowContext, opened: Opened, model: string): Promise<void> => {
+  const guardModels = localGuardModelsRemovedBy(opened.edit, [{ kind: 'removeModel', model }]);
+  const written = await proposeAndWrite(opened, context, 'remove', { args: [model], options: {} });
+  if (written !== undefined) await removeGuardModels(context, opened, guardModels);
+};
 
 const removeServer = async (context: ModelsFlowContext, opened: Opened, provider: string, write: typeof proposeAndWrite = proposeAndWrite): Promise<void> => {
+  const guardModels = localGuardModelsRemovedBy(opened.edit, [{ kind: 'removeConnection', provider }]);
+  const cleanup = async (written: ModelsEditResult | undefined): Promise<void> => {
+    if (written !== undefined) await removeGuardModels(context, opened, guardModels);
+  };
   const connection = opened.edit.resolved.connections.find((candidate) => candidate.provider === provider);
   const declared = connection?.server !== undefined && Object.hasOwn(declaredOf(opened.edit), connection.server);
   if (!declared) {
-    await write(opened, context, 'remove-server', { args: [provider], options: {} });
+    await cleanup(await write(opened, context, 'remove-server', { args: [provider], options: {} }));
     return;
   }
   await chosenThen(context, { title: provider, rows: [{ label: REMOVE_SERVER_ONLY_ROW }, { label: FORGET_PROGRAM_TOO_ROW }] }, async (way) => {
-    await write(opened, context, 'remove-server', { args: [provider], options: way === 1 ? { forgetProgram: true } : {} });
+    await cleanup(await write(opened, context, 'remove-server', { args: [provider], options: way === 1 ? { forgetProgram: true } : {} }));
   });
 };
 

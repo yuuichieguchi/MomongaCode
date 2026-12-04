@@ -4,6 +4,7 @@ import type { MomongaPaths, StopValueName, StopValues } from '@momonga/foundatio
 import { INTERRUPTED_WORK_LISTED } from '@momonga/protocol';
 import type { InterruptedWorkItem, RetentionStatusView, SupervisorChildRole, SupervisorHealth } from '@momonga/protocol';
 import { ensureCurrentDaemon, stopDaemon } from '../daemon/ensure-daemon.ts';
+import { stopTerminalHosts } from '../daemon/terminal-hosts.ts';
 import type { DaemonPorts, InterruptedWork } from '../daemon/ensure-daemon.ts';
 import { listLiveGenerations } from '../daemon/generations.ts';
 import type { LiveGeneration } from '../daemon/generations.ts';
@@ -104,6 +105,7 @@ export const daemonStop = async (ports: CliPorts & DaemonPorts, paths: MomongaPa
   const { stopped } = await stopDaemon(ports, paths, undefined, stderrStopNotice(ports), undefined, (work) => {
     if (work.steps + work.jobs > 0 || work.notKnown.length > 0) ports.stdout.write(`${stoppingText(work)}\n`);
   });
-  ports.stdout.write(stopped ? 'momonga daemon stopped\n' : `${NOT_RUNNING_TEXT}\n`);
+  const hosts = await stopTerminalHosts(ports, paths, {});
+  ports.stdout.write(stopped || hosts.stopped > 0 ? 'momonga daemon stopped\n' : `${NOT_RUNNING_TEXT}\n`);
   return 0;
 };

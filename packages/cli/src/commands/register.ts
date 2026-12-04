@@ -18,6 +18,7 @@ import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPort
 import { compareContext, evaluate, evaluateContext } from './evaluate.ts';
 import { evaluateYield } from './yield.ts';
 import { mcpList, mcpLogin } from './mcp.ts';
+import { lspRestart, lspStatus, lspStop } from './lsp.ts';
 import { memoryAccept, memoryAdd, memoryDelete, memoryHistory, memoryList, memoryPromote, memoryReject, memoryRestore, memoryReview, memoryShow, memoryVerify } from './memory.ts';
 import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs } from './jobs.ts';
@@ -85,6 +86,37 @@ const registerMcp: CommandGroup = (program, deps) => {
     .option('--no-browser', 'print the authorization URL without opening the browser')
     .action(async (server: string, options: { browser: boolean }) => {
       deps.complete(await mcpLogin(deps.ports, await pathsOf(deps.ports), server, { openBrowser: options.browser, interrupt: deps.interrupt }));
+    });
+};
+
+const registerLsp: CommandGroup = (program, deps) => {
+  const lsp = program
+    .command('lsp')
+    .description('inspect, restart and stop language servers (LSP) for this folder')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await lspStatus(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  lsp
+    .command('status')
+    .description('show configured and running language servers for this folder')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await lspStatus(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  lsp
+    .command('restart [server]')
+    .description('restart running language servers for this folder')
+    .option('--json', 'print the result as JSON')
+    .action(async (server: string | undefined, options: { json?: true }) => {
+      deps.complete(await lspRestart(deps.ports, await pathsOf(deps.ports), server, options.json === true));
+    });
+  lsp
+    .command('stop [server]')
+    .description('stop running language servers for this folder')
+    .option('--json', 'print the result as JSON')
+    .action(async (server: string | undefined, options: { json?: true }) => {
+      deps.complete(await lspStop(deps.ports, await pathsOf(deps.ports), server, options.json === true));
     });
 };
 
@@ -908,7 +940,7 @@ const registerSessions: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

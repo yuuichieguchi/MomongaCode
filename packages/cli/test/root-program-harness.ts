@@ -17,7 +17,7 @@ export const rootProgram = (): { program: Command; received: Record<string, read
     received[name] = io.argv;
     return 0;
   };
-  const entries: DaemonEntries = { supervise: entryFor('supervise'), gateway: entryFor('gateway'), runtime: entryFor('runtime') };
+  const entries: DaemonEntries = { supervise: entryFor('supervise'), gateway: entryFor('gateway'), runtime: entryFor('runtime'), terminalHost: entryFor('terminalHost') };
   const ports = { version: '9.9.9', interrupt: new AbortController().signal, home: freshHome(), cwd: '/c', env: {}, platform: process.platform, terminal: undefined, stdin: { isTerminal: true, bytes: async function* () {} }, stderr: { write: () => true }, handover: fakeHandoverHost() } as unknown as CliPorts;
   const program = buildProgram({
     ports,

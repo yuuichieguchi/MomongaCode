@@ -35,6 +35,7 @@ export type TranscriptViewHost = {
   fullscreen: boolean;
   width: number;
   allocation: RowAllocation;
+  paneRows: number;
   viewport: number;
   copyOnSelect: boolean;
   now(): number;
@@ -61,7 +62,7 @@ type Drag = { anchor: Point; selecting: boolean };
 type Held = { store: TranscriptStore; epoch: number; position: Position; selection: Selection | undefined; toast: string | undefined; drag: Drag | undefined };
 
 export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState => {
-  const { store, terminal, width, allocation } = host;
+  const { store, terminal, width, allocation, paneRows } = host;
   const height = host.viewport;
   const { keys, bannerFigure, filled, hideEmptyBanner } = host;
   const { screenReader, reducedMotion } = host.a11y;
@@ -84,7 +85,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   }
   const [held] = useState<Held>(() => ({ store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, toast: undefined, drag: undefined }));
   if (held.store !== store || held.epoch !== store.epoch()) Object.assign(held, { store, epoch: store.epoch(), position: FOLLOWING, selection: undefined, drag: undefined });
-  const [clicks] = useState(() => createClickCounter(host.now));
+  const [clicks] = useState(() => createClickCounter(host.now, samePoint));
   const source = sourceOf(store, cache, width);
   const position = clamped(source, held.position);
   const window = windowOf(source, position, height);
@@ -117,7 +118,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   };
 
   const pointAt = (event: MouseEvent): Point | undefined => {
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     if (hit?.region !== 'viewport') return undefined;
     const visible = windowNow().rows[hit.row];
     return visible === undefined ? undefined : { entryId: visible.entryId, rowIndex: visible.rowIndex, col: event.col - 1 };
@@ -148,7 +149,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   };
 
   const hoverAt = (event: MouseEvent): TranscriptHover | undefined => {
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     if (hit?.region !== 'viewport') return undefined;
     if (!clamped(source, held.position).following && hit.row === allocation.viewport - 1) return { row: hit.row, range: undefined };
     const point = pointAt(event);
@@ -159,7 +160,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   };
 
   const press = (event: MouseEvent): void => {
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     if (hit?.region === 'viewport' && !clamped(source, held.position).following && hit.row === allocation.viewport - 1) {
       change({ position: moved(source, held.position, height, { kind: 'bottom' }), selection: undefined, toast: undefined, drag: undefined });
       return;
@@ -175,7 +176,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
   };
 
   const drag = (event: MouseEvent, dragging: Drag): void => {
-    const hit = regionAt(allocation, event.row);
+    const hit = regionAt(allocation, event.row, paneRows);
     if (hit?.region !== 'viewport') move({ kind: 'rows', rows: 1 });
     const visible = windowNow().rows;
     const last = visible.at(-1);

@@ -65,6 +65,7 @@ const expectedLayout = (home: string, cacheBase: string, keychains: string = pat
     keychains,
     cacheBase,
     executables: path.join(cacheBase, 'executables'),
+    guard: path.join(cacheBase, 'guard'),
     tmp: {
       root: path.join(cacheBase, 'tmp'),
       spawn: path.join(cacheBase, 'tmp', 'spawn'),

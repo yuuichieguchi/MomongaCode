@@ -22,7 +22,7 @@ momonga policy verify --file .claude/settings.json
 
 - **Auto-detection and merging.** `--format auto` (the default) detects `settings-json` (`permissions`) or `opencode-json` (`permission`). Repeating `--file` merges layers in order while keeping each rule's source file.
 - **No hidden state.** Offline file verification runs in-process, touches no user settings, and works in untrusted folders with no model configured.
-- **Honest boundaries.** Unsupported tools (such as `WebFetch`) and unmodelled patterns are listed explicitly under `Outside the proof:` instead of being dropped silently.
+- **Honest boundaries.** Unsupported tools and unmodelled patterns (such as `WebFetch(domain:...)`) are listed explicitly under `Outside the proof:` instead of being dropped silently.
 
 ### What Z3 checks
 

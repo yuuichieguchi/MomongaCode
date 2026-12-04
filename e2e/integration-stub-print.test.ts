@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXIT_WAITING_FOR_APPROVAL } from '@momonga/foundation';
 import type { FakeScriptEntry } from '@momonga/testkit';
+import { skipCase, titleOf } from './support/cases.ts';
 import { runCli, startCli } from './support/cli.ts';
 import type { RunningCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
@@ -12,7 +13,6 @@ import {
   CLIENT_STARTED_AT_SHAPE,
   EVENT_ID_SHAPE,
   STUB_DECLARED_NAME,
-  STUB_FORMS,
   STUB_PERMISSION_STATUS_TAG,
   STUB_SECOND_DECLARED_NAME,
   STUB_WAKE_TAG,
@@ -67,8 +67,11 @@ const notCarried = (record: StubRecord) => ({ tag: record.tag, declared: false, 
 const rootRunIdsOf = (home: E2eHome): string[] => readDb<{ id: string }>(home.paths.databases.runtime, 'SELECT id FROM runs WHERE parent_run_id IS NULL').map((row) => row.id);
 
 describe('integration stub: momonga -p', () => {
-  for (const form of STUB_FORMS) {
-    it(`a -p run opens with SessionStart startup and ends with SessionEnd of the same client, every hook carrying the client fields, both declared names and MOMONGACODE=1 (${form} form)`, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  for (const { form, title, skip } of [
+    { form: 'async' as const, title: titleOf('integration-stub-print-lifecycle-async'), skip: skipCase('integration-stub-print-lifecycle-async') },
+    { form: 'awaited' as const, title: titleOf('integration-stub-print-lifecycle-awaited'), skip: skipCase('integration-stub-print-lifecycle-awaited') },
+  ]) {
+    it.skipIf(skip)(title, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
       const { home, stub, fake } = await prepare({ form }, (created) => [toolCallReply('Read', { file_path: path.join(created.project, 'notes.txt') }), textReply('read it')]);
       fs.writeFileSync(path.join(home.project, 'notes.txt'), 'notes\n');
       if (form === 'awaited') stub.answer('SessionStart', { stdout: 'stub context from the surface' });
@@ -106,7 +109,7 @@ describe('integration stub: momonga -p', () => {
     });
   }
 
-  it('with the async form, every hook of a -p run carries an event_id, and later firings have greater ones', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-event-id'))(titleOf('integration-stub-print-event-id'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, (created) => [toolCallReply('Read', { file_path: path.join(created.project, 'notes.txt') }), textReply('read it')]);
     fs.writeFileSync(path.join(home.project, 'notes.txt'), 'notes\n');
     const running = startCli(home, ['-p', 'Read the notes', '--dangerously-skip-permissions'], { env: surfaceEnv });
@@ -124,7 +127,7 @@ describe('integration stub: momonga -p', () => {
     });
   });
 
-  it('the Bash tool environment carries MOMONGACODE=1', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-bash-marker'))(titleOf('integration-stub-print-bash-marker'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, fake } = await prepare({ form: 'async' }, () => [toolCallReply('Bash', { command: `printf 'marker=%s\\n' "\${MOMONGACODE-unset}"` }), textReply('printed')]);
 
     const result = await runCli(home, ['-p', 'Print the marker', '--dangerously-skip-permissions'], { env: surfaceEnv });
@@ -134,7 +137,7 @@ describe('integration stub: momonga -p', () => {
     expect(result.code).toBe(0);
   });
 
-  it('with the async form, after a Bash cd into a subfolder the PreToolUse and PostToolUse hooks of the next call carry that subfolder as cwd and the project as project_dir', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-bash-cd'))(titleOf('integration-stub-print-bash-cd'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, () => [toolCallReply('Bash', { command: 'cd sub' }), toolCallReply('Bash', { command: 'pwd' }), textReply('printed')]);
     const project = fs.realpathSync.native(home.project);
     fs.mkdirSync(path.join(project, 'sub'));
@@ -151,8 +154,11 @@ describe('integration stub: momonga -p', () => {
     ]);
   });
 
-  for (const marker of ['1', 'true'] as const) {
-    it(`a -p client started with MOMONGACODE=${marker} ${marker === '1' ? 'reports no declared values' : 'is not marked and reports its values'}`, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  for (const { marker, title, skip } of [
+    { marker: '1' as const, title: titleOf('integration-stub-print-marker-1'), skip: skipCase('integration-stub-print-marker-1') },
+    { marker: 'true' as const, title: titleOf('integration-stub-print-marker-true'), skip: skipCase('integration-stub-print-marker-true') },
+  ]) {
+    it.skipIf(skip)(title, { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
       const { home, stub } = await prepare({ form: 'async' }, () => [textReply('answered')]);
 
       const result = await runCli(home, ['-p', 'Say something'], { env: { ...surfaceEnv, MOMONGACODE: marker } });
@@ -165,7 +171,7 @@ describe('integration stub: momonga -p', () => {
     });
   }
 
-  it('with the async form, the PermissionRequest status item is logged and the answering item allows the tool to run without a person, and -p prints that the hook resolved the approval', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-permission-allow'))(titleOf('integration-stub-print-permission-allow'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, (created) => [toolCallReply('Write', { file_path: path.join(created.project, 'allowed.txt'), content: 'written\n' }), textReply('wrote it')]);
     stub.answer('PermissionRequest', { stdout: permissionAnswer('allow') });
 
@@ -180,7 +186,7 @@ describe('integration stub: momonga -p', () => {
     expect(recordsTagged(stub, 'Notification')).toEqual([]);
   });
 
-  it('a PermissionRequest hook that denies with a message gives the model the rejection text, and -p goes on to the end of the run', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-permission-deny'))(titleOf('integration-stub-print-permission-deny'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'awaited' }, (created) => [toolCallReply('Write', { file_path: path.join(created.project, 'denied.txt'), content: 'written\n' }), textReply('understood the refusal')]);
     stub.answer('PermissionRequest', { stdout: permissionAnswer('deny', 'the surface refuses writes') });
 
@@ -195,7 +201,7 @@ describe('integration stub: momonga -p', () => {
     expect(JSON.stringify(toolMessage?.content)).toContain(JSON.stringify('A PermissionRequest hook rejected this call, so it was not run.\nthe surface refuses writes').slice(1, -1));
   });
 
-  it('an approval only a person may answer gets Notification permission_prompt and no PermissionRequest', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-human-only'))(titleOf('integration-stub-print-human-only'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, (created) => [toolCallReply('Write', { file_path: path.join(created.project, '.git', 'config'), content: '[core]\n' }), textReply('never reached')]);
     stub.answer('PermissionRequest', { stdout: permissionAnswer('allow') });
 
@@ -211,7 +217,7 @@ describe('integration stub: momonga -p', () => {
     expect(fs.existsSync(path.join(home.project, '.git', 'config'))).toBe(false);
   });
 
-  it('a tool call that fails fires PostToolUseFailure with the tool name and the error', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-post-tool-failure'))(titleOf('integration-stub-print-post-tool-failure'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, (created) => [toolCallReply('Read', { file_path: path.join(created.project, 'missing.txt') }), textReply('it is missing')]);
 
     const result = await runCli(home, ['-p', 'Read the missing file', '--dangerously-skip-permissions'], { env: surfaceEnv });
@@ -225,7 +231,7 @@ describe('integration stub: momonga -p', () => {
     expect(recordsTagged(stub, 'PostToolUse')).toEqual([]);
   });
 
-  it('a subagent fires SubagentStart and SubagentStop with the root session, agent_id and agent_type, and its hooks carry the root run and client', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-subagent'))(titleOf('integration-stub-print-subagent'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'async' }, () => [
       toolCallReply('Agent', { description: 'look', prompt: 'Say hi', subagent_type: 'looker' }, 'call_agent'),
       textReply('child says hi'),
@@ -250,7 +256,7 @@ describe('integration stub: momonga -p', () => {
     }
   });
 
-  it('a root run that fails fires StopFailure with the error code main records for the run', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-stop-failure'))(titleOf('integration-stub-print-stop-failure'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'awaited' }, () => [textReply('never reached')]);
     stub.answer('UserPromptSubmit', { stderr: 'the surface blocks this prompt', code: 2 });
 
@@ -268,7 +274,7 @@ describe('integration stub: momonga -p', () => {
     expect(result.code).toBe(1);
   });
 
-  it('a root run cancelled by an interrupted -p while the model call is held fires StopCancelled with the cancel origin RUNNING', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-stop-cancelled'))(titleOf('integration-stub-print-stop-cancelled'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'async' }, () => [hangReply('still thinking')]);
 
     const running = startCli(home, ['-p', 'Think for a long time'], { env: surfaceEnv });
@@ -287,7 +293,7 @@ describe('integration stub: momonga -p', () => {
     });
   });
 
-  it('a -p client killed with SIGTERM gets SessionEnd other with its client id and its values', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-sigterm'))(titleOf('integration-stub-print-sigterm'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub, fake } = await prepare({ form: 'awaited' }, () => [hangReply('still thinking')]);
 
     const running = startCli(home, ['-p', 'Think for a long time'], { env: surfaceEnv });
@@ -304,7 +310,7 @@ describe('integration stub: momonga -p', () => {
     });
   });
 
-  it('momonga -p -- status takes status as the prompt', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it(titleOf('integration-stub-print-dash-dash-status'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const fake = await startUpstream(home, { home, script: [textReply('status is fine')] });
     writeSettingsFile(home, baseSettings(home, sandboxChoiceOf({ home }).kind));
@@ -317,7 +323,7 @@ describe('integration stub: momonga -p', () => {
     expect(result.stdout).toContain('status is fine');
   });
 
-  it('momonga -p --resume of a session of another folder resumes it in its folder and says so on stderr', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-print-resume'))(titleOf('integration-stub-print-resume'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const { home, stub } = await prepare({ form: 'awaited' }, () => [textReply('first answer'), textReply('second answer')]);
     const first = await runCli(home, ['-p', 'First question'], { env: surfaceEnv });
     expect(first.code).toBe(0);

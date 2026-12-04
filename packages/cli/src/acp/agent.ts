@@ -1,6 +1,6 @@
 import { PROTOCOL_VERSION, RequestError, agent } from '@agentclientprotocol/sdk';
 import type { AgentConnection, AnyMessage, McpServer, RequestPermissionRequest, SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
-import { agentViewWithFact, displayMapOf, isOpaqueEvent, messageOf, readMandate, readinessShownText } from '@momonga/protocol';
+import { agentViewWithFact, displayMapOf, isOpaqueEvent, isUserQuestionServer, messageOf, readMandate, readinessShownText } from '@momonga/protocol';
 import type { AgentSessionView, ElicitationAnswerRecord, Mandate, ModelViews, Readiness, SkillsResponse } from '@momonga/protocol';
 import type { RunEventFrame, RuntimeClient } from '../client/runtime-client.ts';
 import { RunApiError } from '../client/runtime-client.ts';
@@ -336,7 +336,10 @@ export const createAcpBridge = (deps: AcpDeps): AcpBridge => {
   ): Promise<ElicitationAnswerRecord> => {
     const features = clientFeatures();
     if (!features.elicitation[request.mode]) {
-      send(session, noticeUpdate(features, `${effect.inputId}/${request.key}`, 'warning', `MCP server ${effect.server} asked for input this client cannot show: ${request.message}`));
+      const warning = isUserQuestionServer(effect.server)
+        ? `AskUserQuestion could not be shown because this client does not support form input: ${request.message}`
+        : `MCP server ${effect.server} asked for input this client cannot show: ${request.message}`;
+      send(session, noticeUpdate(features, `${effect.inputId}/${request.key}`, 'warning', warning));
       return { action: 'cancel' };
     }
     const response = await peer().request(

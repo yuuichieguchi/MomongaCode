@@ -160,11 +160,14 @@ export {
   roleEndpoint,
   rotatedLogPath,
   scopeToGeneration,
+  terminalHostPathsOf,
 } from './momonga-paths.ts';
 export type { GenerationLayout, GenerationProcessRole, ManagedInstance, ManagedInstancePaths, MarkerKind, RoleEndpoint } from './momonga-paths.ts';
 export { GENERATION_ROLE_UNREADABLE_EVENT, createRolePort, fixedRolePort, readGenerationRole, roleOfGeneration } from './generation-role.ts';
 export type { GenerationRole, RolePort } from './generation-role.ts';
 export { GENERATION_RETIRED_CODE, GENERATION_RETIRED_STATUS, GENERATION_STARTING_CODE, MOVED_CODE } from './generation-codes.ts';
+export { listHeldTerminalHosts } from './terminal-host-registry.ts';
+export type { HeldTerminalHost } from './terminal-host-registry.ts';
 export { formatStartRecord, generationIsLive, listGenerationNumbers, listGenerations, lockReadsHeld, probeGenerationLocks, readStartRecord } from './generation-registry.ts';
 export {
   CurrentGenerationUnreadableError,
@@ -446,6 +449,15 @@ export {
   ensureBundledLinuxSocketGuard,
   parseLinuxSocketGuardManifest,
 } from './platform/linux-socket-guard-asset.ts';
+export {
+  PTY_RELAY_BINARY_ASSET,
+  PTY_RELAY_BINARY_NAME,
+  PTY_RELAY_MANIFEST_ASSET,
+  PtyRelayDistributionError,
+  checkedPtyRelay,
+  ensureBundledPtyRelay,
+  parsePtyRelayManifest,
+} from './platform/pty-relay-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, MxcExecutorDistributionError, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';

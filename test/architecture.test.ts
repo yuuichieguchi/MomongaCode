@@ -40,6 +40,7 @@ const ALL_PACKAGES = [
   'testkit',
   'verify',
   'reliability',
+  'terminal',
 ] as const;
 
 interface PackageRule {
@@ -68,13 +69,14 @@ const MATRIX: Record<string, PackageRule> = {
   memory: rule(['protocol', 'foundation']),
   skills: rule(['protocol', 'foundation', 'config', 'tools']),
   agents: rule(['protocol', 'foundation', 'skills', 'tools']),
-  runtime: rule(['protocol', 'foundation', 'config', 'store', 'observability', 'policy', 'sandbox', 'tools', 'mcp', 'context', 'memory', 'skills', 'agents', 'reliability'], ['verify']),
+  runtime: rule(['protocol', 'foundation', 'config', 'store', 'observability', 'policy', 'sandbox', 'tools', 'mcp', 'context', 'memory', 'skills', 'agents', 'reliability', 'terminal'], ['verify']),
   supervisor: rule(['protocol', 'foundation', 'config']),
-  cli: rule(['protocol', 'foundation', 'config', 'eval', 'reliability'], ['runtime', 'gateway', 'supervisor', 'verify', 'tools']),
+  cli: rule(['protocol', 'foundation', 'config', 'eval', 'reliability', 'terminal'], ['runtime', 'gateway', 'supervisor', 'verify', 'tools']),
   eval: rule(['protocol', 'foundation', 'config', 'memory', 'reliability']),
   testkit: rule(['protocol', 'foundation']),
   verify: rule(['protocol', 'foundation', 'config', 'policy']),
   reliability: rule(['protocol', 'foundation']),
+  terminal: rule(['protocol', 'foundation']),
 };
 
 export interface ImportSpecifier {

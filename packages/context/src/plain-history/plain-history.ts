@@ -1,9 +1,10 @@
 import { canonicalJson, isRecord } from '@momonga/foundation';
 import { CHAT_REASONING_FIELDS, compactionSummaryMessage, fenceToolOutput } from '@momonga/protocol';
-import type { AdapterInputItem, ChatReasoningField, ReasoningOrigin } from '@momonga/protocol';
+import type { AdapterInputItem, ChatReasoningField, ContentPart, ReasoningOrigin } from '@momonga/protocol';
 import { callArgumentsObject, readableHistoryOf } from './call-arguments.ts';
 import { UnsupportedInputError } from './unsupported-input.ts';
-import { fenceOf, reasoningTextOf, textOfContent } from './input-text.ts';
+import { hasImagePart, isImagePart } from './image-part.ts';
+import { fenceOf, nonImageTextOf, reasoningTextOf, textOfContent } from './input-text.ts';
 import type { ReasoningInput } from './input-text.ts';
 import { ownReasoning } from './reasoning-origin.ts';
 import { userContentOf } from './user-content.ts';
@@ -108,7 +109,13 @@ export const plainHistoryOf = (input: readonly AdapterInputItem[], options: Plai
       if (name === undefined) {
         throw new UnsupportedInputError('unknown_call_id', `function_call_output "${item.call_id}" has no matching function_call`, 'input');
       }
-      list.push({ role: 'user', content: toolResultBlock(item.call_id, name, textOfContent(item.output), fenceOf(options.boundary)) });
+      const wrapped = toolResultBlock(item.call_id, name, nonImageTextOf(item.output), fenceOf(options.boundary));
+      if (hasImagePart(item.output)) {
+        const images = (item.output as readonly ContentPart[]).filter(isImagePart);
+        list.push({ role: 'user', content: userContentOf([{ type: 'input_text', text: wrapped }, ...images]) });
+      } else {
+        list.push({ role: 'user', content: wrapped });
+      }
     } else if (item.role === 'user') {
       list.push({ role: 'user', content: userContentOf(item.content) });
     } else if (item.role === 'assistant') {
@@ -123,12 +130,22 @@ export const plainHistoryOf = (input: readonly AdapterInputItem[], options: Plai
 export const nativeHistoryOf = (input: readonly AdapterInputItem[], origin: ReasoningOrigin, fence?: string): ChatMessage[] => {
   const list = createMessageList();
   let pendingCalls: unknown[] = [];
+  let pendingToolImages: ContentPart[] = [];
   const flushCalls = (): void => {
     if (pendingCalls.length === 0) return;
     list.push({ role: 'assistant', content: null, tool_calls: pendingCalls });
     pendingCalls = [];
   };
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return;
+    list.push({
+      role: 'user',
+      content: userContentOf([{ type: 'input_text', text: 'Image(s) returned by the preceding tool call(s):' }, ...pendingToolImages]),
+    });
+    pendingToolImages = [];
+  };
   for (const item of readableHistoryOf(input, fence)) {
+    if (item.type !== 'function_call_output') flushToolImages();
     if (item.type === 'reasoning') {
       flushCalls();
       list.hold(carrierOf(item, origin));
@@ -142,13 +159,17 @@ export const nativeHistoryOf = (input: readonly AdapterInputItem[], origin: Reas
     if (item.type === 'compaction_summary') {
       list.push(summaryMessageOf(item.summary, fenceOf(fence)));
     } else if (item.type === 'function_call_output') {
-      list.push({ role: 'tool', tool_call_id: item.call_id, content: textOfContent(item.output) });
+      list.push({ role: 'tool', tool_call_id: item.call_id, content: nonImageTextOf(item.output) });
+      if (hasImagePart(item.output)) {
+        pendingToolImages.push(...(item.output as readonly ContentPart[]).filter(isImagePart));
+      }
     } else if (item.role === 'user') {
       list.push({ role: 'user', content: userContentOf(item.content) });
     } else if (item.role === 'assistant') {
       list.push({ role: 'assistant', content: textOfContent(item.content) });
     }
   }
+  flushToolImages();
   flushCalls();
   return mergeAdjacentUserMessages(list.finish());
 };

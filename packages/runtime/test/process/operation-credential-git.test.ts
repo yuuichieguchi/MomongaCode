@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS } from '@momonga/testkit';
-import { finishApprovingPrompts, launchRuntime, prepareStack, readDb, scriptedToolCall, sessionEnvFor, startGateway } from './run-helpers.ts';
+import { finishApprovingPrompts, launchRuntime, modelSettings, prepareStack, readDb, scriptedToolCall, sessionEnvFor, startGateway } from './run-helpers.ts';
 import type { RunHome } from './run-helpers.ts';
 
 const HOST_KIND = process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap';
@@ -46,8 +46,8 @@ vi.setConfig({ testTimeout: SOLVER_SINGLE_QUERY_TEST_TIMEOUT_MS });
 describe('a credentialed git operation through the runtime process, composed as the product composes it', () => {
   it('starts git for a credentialed remote through the credential helper of the process', async () => {
     vi.stubEnv(FORGE_VARIABLE, 'forge-test-token');
-    const stack = await prepareStack({ script: [scriptedToolCall('GitFetch', { remote: 'origin', branch: 'main' }), textReply('fetched')] });
-    stack.settings({ sandbox: HOST_KIND, ...forgeSettings });
+    const stack = await prepareStack({ contextWindow: 32_768, script: [scriptedToolCall('GitFetch', { remote: 'origin', branch: 'main' }), textReply('fetched')] });
+    stack.settings({ sandbox: HOST_KIND, ...modelSettings(stack.fake.socketPath, 32_768), ...forgeSettings });
     repositoryWithHostedRemote(stack.temp);
     await startGateway(stack.temp);
     const launched = await launchRuntime(stack.temp);

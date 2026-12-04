@@ -33,6 +33,10 @@ export type {
   AgentCatalogPort,
   AttachTerms,
   UserInputPort,
+  TerminalPort,
+  TerminalPlace,
+  TerminalLaunch,
+  OpenedTerminal,
   UserShellIo,
   AgentsPort,
   AppendedRule,
@@ -177,4 +181,6 @@ export type { BundledRipgrepSource } from './process/start-runtime-process.ts';
 export type { RuntimeCloseResult, RuntimeProcess, StartRuntimeProcessOptions } from './process/start-runtime-process.ts';
 export { RUNTIME_ENTRY_FLAGS, runRuntimeEntry } from './process/entry.ts';
 export { createUserInputPort } from './process/user-input.ts';
+export { createTerminalPort } from './process/terminal-port.ts';
+export type { PtyRelaySource } from './process/start-runtime-process.ts';
 export type { UserInputOptions } from './process/user-input.ts';

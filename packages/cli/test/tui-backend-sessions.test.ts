@@ -11,6 +11,16 @@ vi.mock('../src/daemon/ensure-daemon.ts', async (importOriginal) => ({
   ensureSessionDaemon: async () => undefined,
 }));
 
+const NO_TERMINALS = {
+  find: async () => undefined,
+  findAll: async () => [],
+  all: async () => [],
+  open: async () => {
+    throw new Error('this test opens no terminal');
+  },
+  close: async () => false,
+};
+
 const opened: { runtime: RealRuntime; backend: TuiBackend }[] = [];
 
 afterEach(async () => {
@@ -23,7 +33,7 @@ afterEach(async () => {
 });
 
 const booted = async (): Promise<{ runtime: RealRuntime; backend: TuiBackend }> => {
-  const runtime = await startRealRuntime();
+  const runtime = await startRealRuntime({ terminal: NO_TERMINALS });
   const backend = createTuiBackend(runtime.ports, runtime.paths, {}, { load: async () => [], append: async () => undefined }, [], undefined, undefined);
   opened.push({ runtime, backend });
   await backend.boot();

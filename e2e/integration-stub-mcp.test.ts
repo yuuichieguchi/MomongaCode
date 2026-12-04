@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from '@momonga/testkit/child-process';
 import { LOAD_TOOLS_TOOL_NAME } from '@momonga/protocol';
 import { REDACTED_MARKER } from '@momonga/foundation';
+import { skipCase, titleOf } from './support/cases.ts';
 import { runCli } from './support/cli.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
@@ -20,7 +21,7 @@ const STUB_TOOL = `mcp__${STUB_NAME}__echo`;
 const toolNamesOf = (body: unknown): string[] => ((body as { tools?: { function?: { name?: string } }[] }).tools ?? []).map((tool) => tool.function?.name ?? '');
 
 describe('integration stub: the MCP server of an mcp file', () => {
-  it('the tool is deferred and callable through LoadTools in the first run, with the header from headersHelper and the server instructions in the system context', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-deferred'))(titleOf('integration-stub-mcp-deferred'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const mcp = await startStubMcp(SURFACE);
     installStub(home, { form: 'async', mcpUrl: mcp.url });
@@ -47,7 +48,7 @@ describe('integration stub: the MCP server of an mcp file', () => {
     expect(result.code).toBe(0);
   });
 
-  it('momonga mcp list shows the source file and headers_helper inside a client that has the declared value, and unreachable with the helper failure outside one and inside a client marked MOMONGACODE=1', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-list'))(titleOf('integration-stub-mcp-list'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const mcp = await startStubMcp(SURFACE);
     const stub = installStub(home, { form: 'async', mcpUrl: mcp.url });
@@ -119,14 +120,14 @@ const oneStubCall = async (home: E2eHome, text: string, write?: StubMcpWrite) =>
 };
 
 describe('integration stub: an MCP call counts as a change only when one was observed', () => {
-  it('outside a git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-change-outside-git'))(titleOf('integration-stub-mcp-change-outside-git'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const result = await oneStubCall(home, 'just looking');
     expect(result.code).toBe(0);
     expect(noCheckNotices(home)).toEqual([]);
   });
 
-  it('in a trusted git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-change-readonly-git'))(titleOf('integration-stub-mcp-change-readonly-git'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     await trustedRepository(home);
     const result = await oneStubCall(home, 'just looking');
@@ -138,7 +139,7 @@ describe('integration stub: an MCP call counts as a change only when one was obs
     expect(noCheckNotices(home)).toEqual([]);
   });
 
-  it('in a trusted git repository, a stub tool call that writes a file in the project ends with the no_check_declared notice', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-change-write-git'))(titleOf('integration-stub-mcp-change-write-git'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     await trustedRepository(home);
     const notes = path.join(home.project, 'notes.txt');
@@ -156,7 +157,7 @@ const SURFACE_ID = '3F2504E0-4F89-11D3-9A0C-0305E82C3301';
 const HELPER_TOKEN = 'stub-helper-token-0123456789';
 
 describe('integration stub: an MCP header is a secret by its name, not by the length of its value', () => {
-  it('a surface header value echoed by the tool reaches the model and the stored output unmasked, while the helper token stays masked', { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
+  it.skipIf(skipCase('integration-stub-mcp-header-secret'))(titleOf('integration-stub-mcp-header-secret'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
     const mcp = await startStubMcp(SURFACE_ID, undefined, HELPER_TOKEN);
     installStub(home, { form: 'async', mcpUrl: mcp.url, hooks: false, helperToken: HELPER_TOKEN });

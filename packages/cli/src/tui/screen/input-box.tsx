@@ -290,9 +290,9 @@ export function InfoRow({ facts, columns, filled, lit }: InfoRowProps) {
   );
 }
 
-export type CardTextProps = { editor: EditorState; columns: number; left: number; top: number; rows: number | undefined; mark: string; inactiveHint?: string | undefined; ghost?: string | undefined };
+export type CardTextProps = { editor: EditorState; columns: number; left: number; top: number; rows: number | undefined; mark: string; inactiveHint?: string | undefined; ghost?: string | undefined; caret?: boolean };
 
-export function CardText({ editor, columns, left, top, rows, mark, inactiveHint, ghost }: CardTextProps) {
+export function CardText({ editor, columns, left, top, rows, mark, inactiveHint, ghost, caret = true }: CardTextProps) {
   const { setCursorPosition } = useCursor();
   const prefixWidth = prefixWidthOf(mark);
   const firstPrefix = mark === '' ? '' : `${mark} `;
@@ -301,7 +301,7 @@ export function CardText({ editor, columns, left, top, rows, mark, inactiveHint,
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   const inactive = inactiveHint !== undefined;
-  setCursorPosition(inactive ? undefined : { x: left + CARD_TEXT_LEFT + prefixWidth + layout.caretCol, y: top + layout.caretRow - first });
+  setCursorPosition(inactive || !caret ? undefined : { x: left + CARD_TEXT_LEFT + prefixWidth + layout.caretCol, y: top + layout.caretRow - first });
   if (inactive && editor.text === '') {
     return (
       <Text {...styleOf(['dim'])} wrap="truncate">

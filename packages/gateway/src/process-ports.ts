@@ -70,6 +70,16 @@ export const realTimers: GatewayTimers = createGatewayTimers({
   release: (handle) => void (handle as NodeJS.Timeout).unref(),
 });
 
+export const spawnLocalGuardWorker = (
+  command: string,
+  args: readonly string[],
+  env?: Readonly<Record<string, string | undefined>>,
+) =>
+  spawn(command, [...args], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    ...(env === undefined ? {} : { env }),
+  });
+
 export const systemProcessFiles: ProcessFilePorts = {
   readTextFile: nodeFileSystem.readTextFile,
   paths: (signal) => createPathResolver(nodeFileSystem, signal),

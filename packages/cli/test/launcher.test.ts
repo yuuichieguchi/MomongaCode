@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { TERMINAL_HOST_COMMAND } from '@momonga/terminal';
 import { INTERNAL_COMMANDS, selfInvocation, selfLauncher } from '../src/daemon/launcher.ts';
 import { nodeSelf } from '../src/node-ports.ts';
 import type { SelfExecutable } from '../src/ports.ts';
@@ -48,5 +49,11 @@ describe('nodeSelf', () => {
 
   it('refuses to guess an entry script when argv has none', () => {
     expect(() => nodeSelf(['/usr/local/bin/node'], () => false)).toThrow('process.argv[1] is empty');
+  });
+});
+
+describe('the internal command of the terminal host', () => {
+  it('is the one the runtime starts', () => {
+    expect(INTERNAL_COMMANDS.terminalHost).toBe(TERMINAL_HOST_COMMAND);
   });
 });

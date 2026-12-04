@@ -1,6 +1,7 @@
 import type { PlanProfiles } from '@momonga/config';
 import { SHIPPED_PLAN_PROFILES } from '@momonga/config';
 import { hostRunStateOf, syncPaths } from '@momonga/foundation';
+import { connectTerminalHost, nodeClientPorts } from '@momonga/terminal';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -22,6 +23,7 @@ import {
   createHostExec,
   createPlatformSecretStore,
   ensureBundledLinuxSocketGuard,
+  ensureBundledPtyRelay,
   guardStandardStreams,
   momongaLayout,
   resolveLayoutLocks,
@@ -29,6 +31,7 @@ import {
   nodeBoundedCommandRunner,
   nodeFileSystem,
   readRegularFileHead,
+  releaseTargetOf,
   pidNamespaceOf,
   nodeFileSystemSync,
   systemClock,
@@ -42,7 +45,7 @@ import {
   endpointScopeOf,
 } from '@momonga/foundation';
 import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
-import { prebuiltLinuxSocketGuard, sourceBuiltWindowsKeeper } from './keeper/source.ts';
+import { prebuiltLinuxSocketGuard, prebuiltPtyRelay, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
 import type { RecordFiles } from './handover/host.ts';
@@ -217,13 +220,26 @@ export const LINUX_SOCKET_GUARD_BUILD_SCRIPT = path.resolve(import.meta.dirname,
 
 export const LINUX_SOCKET_GUARD_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'linux-socket-guard');
 
+export const PTY_RELAY_BUILD_SCRIPT = path.resolve(import.meta.dirname, '..', '..', '..', 'scripts', 'pty-relay.ts');
+
+export const PTY_RELAY_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'pty-relay');
+
 export const hostPlatform = (): NodeJS.Platform => process.platform;
+
+export const hostTarget = (platform: NodeJS.Platform, arch: string = process.arch): string =>
+  releaseTargetOf(platform, arch) ?? `${platform === 'win32' ? 'win' : platform}-${arch}`;
 
 export const hostExtractedLinuxSocketGuard = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
   ensureBundledLinuxSocketGuard({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
 
 export const hostPrebuiltLinuxSocketGuard = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
-  prebuiltLinuxSocketGuard({ builtDirectory: LINUX_SOCKET_GUARD_BUILT_DIRECTORY, builder: LINUX_SOCKET_GUARD_BUILD_SCRIPT, executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+  prebuiltLinuxSocketGuard({ builtDirectory: LINUX_SOCKET_GUARD_BUILT_DIRECTORY, builder: LINUX_SOCKET_GUARD_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+
+export const hostExtractedPtyRelay = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
+  ensureBundledPtyRelay({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
+
+export const hostPrebuiltPtyRelay = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
+  prebuiltPtyRelay({ builtDirectory: PTY_RELAY_BUILT_DIRECTORY, builder: PTY_RELAY_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
 
 export const nodeSpawnDetached: SpawnDetached = (spec) => {
   const child = launchApart(spec.command, spec.args, {
@@ -409,6 +425,7 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
     openUrl: createBrowserOpener({ env: process.env, launch: launchProgram, files: nodeFileSystem }),
     secretStore: () => createPlatformSecretStore(createExecWithStdin(undefined), process.env, { platform: process.platform, uid: process.getuid?.(), realPathOf: (file) => syncPaths.canonicalPath(file) }),
     personCapability: (of) => personCapabilityOf({ files: nodeFileSystem, random: systemRandom, lock: lock() }, of),
+    terminalHost: { connect: (target, signal) => connectTerminalHost(nodeClientPorts, target, signal) },
     endpointScope: (paths) => {
       const known = endpointScopes.get(paths.run);
       if (known !== undefined) return known;

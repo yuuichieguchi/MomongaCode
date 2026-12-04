@@ -1,5 +1,5 @@
 import { TRUNCATION_MARKER_SOURCE, jsonValueOrText, safeSlice, someAsync } from '@momonga/foundation';
-import { assistantTextOf, callInputTracker, isToolRowEvent, toolRowText, toolRowViewOf } from '@momonga/protocol';
+import { assistantTextOf, callInputTracker, isToolRowEvent, isUserQuestionServer, toolRowText, toolRowViewOf } from '@momonga/protocol';
 import type { RunEvent, ToolRowView } from '@momonga/protocol';
 import type { HistoryAnchor, HistoryReadPage, HistorySearchResult, HistorySession, ReadDenial } from './port.ts';
 
@@ -128,7 +128,7 @@ const eventText = (event: RunEvent, ownRun: boolean, inputs: ReturnType<typeof c
     case 'tool.unknown.cancelled':
       return `approval ${event.approvalId} withdrawn: ${event.reason}`;
     case 'tool.elicitation.requested':
-      return `input asked by ${event.server} for ${event.callId}`;
+      return isUserQuestionServer(event.server) ? `question asked for ${event.callId}` : `input asked by ${event.server} for ${event.callId}`;
     case 'tool.elicitation.resolved':
       return `input ${event.inputId} answered`;
     case 'tool.elicitation.cancelled':

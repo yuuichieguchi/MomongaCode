@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { CarriedScreen, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView } from '@momonga/protocol';
+import type { CarriedScreen, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -27,6 +27,10 @@ import {
   checkRunSuccessor,
   checkUserShellFrame,
   checkUserShellPending,
+  checkTerminal,
+  checkOpenTerminal,
+  checkCloseTerminal,
+  checkTerminals,
   checkMcpAuthorization,
   checkMcpServers,
   checkStartWarnings,
@@ -219,6 +223,10 @@ export type RuntimeClient = {
   userShell(sessionId: string, command: string, include: boolean, io: UserShellIo): Promise<UserShellEnd>;
   stopUserShell(sessionId: string): Promise<void>;
   pendingUserShell(sessionId: string): Promise<UserShellRecord[]>;
+  terminal(sessionId: string, signal?: AbortSignal): Promise<TerminalView | null>;
+  openTerminal(sessionId: string, size: { cols: number; rows: number }, signal?: AbortSignal): Promise<OpenTerminalResponse>;
+  closeTerminal(sessionId: string, signal?: AbortSignal): Promise<boolean>;
+  terminals(signal?: AbortSignal): Promise<Array<TerminalView & { sessionId: string }>>;
   cancel(id: string): Promise<{ status: 200 | 202; run: RunView }>;
   trace(runId: string): Promise<RunTraceView>;
   toolResult(runId: string, callId: string, offset: number): Promise<ToolResultPage>;
@@ -240,6 +248,9 @@ export type RuntimeClient = {
   startFolderMcpAuthorization(folder: McpFolder, server: string): Promise<McpAuthorizationView>;
   folderMcpAuthorization(cwd: string, server: string): Promise<McpAuthorizationView>;
   cancelFolderMcpAuthorization(cwd: string, server: string): Promise<void>;
+  lspStatus(folder: McpFolder): Promise<LspStatusView>;
+  lspRestart(folder: McpFolder, server?: string): Promise<string[]>;
+  lspStop(folder: McpFolder, server?: string): Promise<string[]>;
   memories(filter?: MemoryFilter): Promise<MemoryView[]>;
   lastReflection(project: string): Promise<ReflectionJobView | null>;
   runReflection(runId: string): Promise<RunReflectionView>;
@@ -779,6 +790,45 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     await send('DELETE', `${folderAuthorizationPath(server)}${folderQuery(cwd)}`, [204]);
   };
 
+  const checkLspStatus = (body: unknown, description: string): LspStatusView => {
+    if (
+      !isRecord(body) ||
+      typeof body['enabled'] !== 'boolean' ||
+      typeof body['diagnosticsOnEdit'] !== 'boolean' ||
+      typeof body['trusted'] !== 'boolean' ||
+      !Array.isArray(body['servers'])
+    ) {
+      throw new ContractViolation(description, 'malformed LSP status response');
+    }
+    return body as LspStatusView;
+  };
+
+  const stringListOf = (body: unknown, key: string, description: string): string[] => {
+    const items = listOf(body, key, description);
+    if (items.some((item) => typeof item !== 'string')) {
+      throw new ContractViolation(description, `${key} must contain strings`);
+    }
+    return items as string[];
+  };
+
+  const lspStatus = async (folder: McpFolder): Promise<LspStatusView> => {
+    const path = '/v1/lsp/status';
+    const { body } = await send('POST', path, [200], { body: folder });
+    return checkLspStatus(body, `POST ${path}`);
+  };
+
+  const lspRestart = async (folder: McpFolder, server?: string): Promise<string[]> => {
+    const path = '/v1/lsp/restart';
+    const { body } = await send('POST', path, [200], { body: { ...folder, ...(server === undefined ? {} : { server }) } });
+    return stringListOf(body, 'restarted', `POST ${path}`);
+  };
+
+  const lspStop = async (folder: McpFolder, server?: string): Promise<string[]> => {
+    const path = '/v1/lsp/stop';
+    const { body } = await send('POST', path, [200], { body: { ...folder, ...(server === undefined ? {} : { server }) } });
+    return stringListOf(body, 'stopped', `POST ${path}`);
+  };
+
   const memoriesQueryOf = (filter: MemoryFilter, after?: string): string => {
     const query = new URLSearchParams();
     if (after !== undefined) query.set('after', after);
@@ -1178,6 +1228,26 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const { body } = await send('GET', path, [200]);
       return checkUserShellPending(body, `GET ${path}`).pending;
     },
+    terminal: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkTerminal(body, `GET ${path}`).terminal;
+    },
+    openTerminal: async (sessionId, size, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('POST', path, [200], { body: { cols: size.cols, rows: size.rows }, ...(signal === undefined ? {} : { signal }) });
+      return checkOpenTerminal(body, `POST ${path}`);
+    },
+    closeTerminal: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/terminal`;
+      const { body } = await send('DELETE', path, [200], signal === undefined ? {} : { signal });
+      return checkCloseTerminal(body, `DELETE ${path}`).closed;
+    },
+    terminals: async (signal) => {
+      const path = '/v1/terminals';
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkTerminals(body, `GET ${path}`).terminals;
+    },
     runSuccessor,
     getRun,
     cancel,
@@ -1199,6 +1269,9 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     startFolderMcpAuthorization,
     folderMcpAuthorization,
     cancelFolderMcpAuthorization,
+    lspStatus,
+    lspRestart,
+    lspStop,
     memories,
     lastReflection,
     runReflection,

@@ -1,12 +1,12 @@
 import fs from 'node:fs';
-import { SAMPLING_FIELDS, INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
+import { SAMPLING_FIELDS, INBOX_FULL_CODE, INBOX_MAX_PENDING, emptyInspectorSnapshot, inboxFullMessage, isOpaqueEvent, modelsForJob, parseCanon, imageCapability } from '@momonga/protocol';
 import { SCRIPTED_MODEL, SCRIPTED_PROVIDER, createFakeClock, createFakeTimers, testKernelLock } from '@momonga/testkit';
 import type { PublicRunEvent, ActiveSessionView, Capabilities, CapabilityOverride, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, LocalServerDetection, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, SendSessionMessageResult, SessionInboundPolicy, ToolCallingState, ElicitationAnswerRecord, GoverningFactView, ImageAttachment, InboxDelivery, MemoryJudgementView, MemoryView, PermissionMode, SkillView, InboxRowView, RunStatus } from '@momonga/protocol';
 import type { RunEventFrame } from '../src/client/runtime-client.ts';
 import type { RunView, SessionView, TrustView } from '../src/client/views.ts';
 import { listingViewsOf } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
-import { continuedSession, locateSession, resolveSession } from '../src/run/resolve-session.ts';
+import { continuedSessionWithTerminal, locateSession, resolveSession } from '../src/run/resolve-session.ts';
 import type { FollowHandlers, PlanBackend, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
 import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
@@ -18,6 +18,7 @@ import { hostPaths, momongaLayout, nodeFileSystem, readRegularFileHead, systemTi
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from '../src/tui/screen/file-links.ts';
 import type { FileLinkPorts } from '../src/tui/screen/file-links.ts';
 import type { DetectRequest } from '../src/commands/models.ts';
+import type { LocalGuardPort } from '../src/commands/local-guard-port.ts';
 import { freshHome } from './fresh-home.ts';
 import { listingOf } from './models-shell-harness.ts';
 import { PROBING_PLAN } from './fake-models-listing.ts';
@@ -26,6 +27,8 @@ import { createFromTemplate } from '../src/tui/file-templates.ts';
 import { pendingProjectServerOf } from '../src/tui/project-items.ts';
 import type { NetworkCheck, NetworkView } from '../src/tui/commands/network.ts';
 import type { TemplateFiles } from '../src/tui/file-templates.ts';
+import { fakeTerminalPane } from './fake-terminal-pane.ts';
+import type { FakeTerminalPane } from './fake-terminal-pane.ts';
 
 const templateFiles: TemplateFiles = {
   readTextIfPresent: async (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined),
@@ -79,6 +82,7 @@ export const FAKE_ANSWER_MS = 5;
 
 
 export type FakeBackend = TuiBackend & {
+  readonly terminal: FakeTerminalPane;
   readonly opened: { model: string | undefined; permissionMode: PermissionMode | undefined; effort?: ReasoningEffort }[];
   readonly detections: DetectRequest[];
   readonly secrets: Map<string, string>;
@@ -96,8 +100,12 @@ export type FakeBackend = TuiBackend & {
   readonly openUrlCalls: { url: URL; watch: AbortSignal; onFailure(message: string): void; kind?: 'web' | 'file' }[];
   readonly recorded: string[];
   emit(frame: RunEventFrame): void;
+  emitFor(runId: string, frame: RunEventFrame): void;
+  emitChildFor(runId: string, frame: RunEventFrame, agent: string): void;
   following(): FollowHandlers;
+  followingRun(runId: string): FollowHandlers;
   finish(run: RunView): void;
+  finishRun(runId: string, run: RunView): void;
   emitPeerMessageHeld(event: PeerMessageHeldNotice): void;
   addExternalRun(run: RunView, frames?: readonly RunEventFrame[]): void;
   readonly inboxRows: InboxRowView[];
@@ -111,6 +119,7 @@ export type FakeBackend = TuiBackend & {
   emitSessionRecord(event: SessionRecordEvent): void;
   emitAgentState(fact: import('@momonga/protocol').AgentStateFact): void;
   setSessionAgent(agent: import('@momonga/protocol').AgentSessionView | undefined): void;
+  emitModeChanged(mode: PermissionMode): void;
   startWarnings(): Promise<readonly FakeStartWarning[]>;
   markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
 };
@@ -130,6 +139,7 @@ export type SessionStreamHandlers = {
   peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
   agentState?(fact: import('@momonga/protocol').AgentStateFact): void;
   sessionUpdated?(patch: { name?: string | null; inbound?: SessionInboundPolicy | null }): void;
+  modeChanged?(mode: PermissionMode): void;
 };
 
 export type FakeBackendOptions = {
@@ -158,6 +168,7 @@ export type FakeBackendOptions = {
   detected?: readonly LocalServerDetection[];
   detect?: (request: DetectRequest) => Promise<readonly LocalServerDetection[]>;
   programModel?: string;
+  localGuard?: LocalGuardPort;
   startupNotices?: readonly string[];
   startWarnings?: readonly FakeStartWarning[];
   startWarningsHeld?: Promise<void>;
@@ -338,6 +349,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     if (options.settingsPlace === undefined) throw new Error('the fake backend was given no settings place');
     return options.settingsPlace;
   };
+  const terminal = fakeTerminalPane(answerLater);
   const calls: string[] = [];
   const clientRecordCalls: string[] = [];
   let heldClientId: string | undefined;
@@ -350,7 +362,15 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
   let memories: MemoryView[] = [...(options.memories ?? [])];
   let rules: GoverningFactView[] = [...(options.rules ?? [])];
   const recorded: string[] = [];
+  type FollowWaiter = {
+    readonly handlers: FollowHandlers;
+    readonly resolve: (run: RunView) => void;
+    readonly reject: (error: unknown) => void;
+  };
+  const followWaiters = new Map<string, Set<FollowWaiter>>();
+  let latestFollowedRunId: string | undefined;
   let handlers: FollowHandlers | undefined;
+  let lastHandlers: FollowHandlers | undefined;
   let finishRun: ((run: RunView) => void) | undefined;
   let session: SessionView = { ...SESSION, ...options.session };
   const fileLinkPortsOf = (signal: AbortSignal): FileLinkPorts => ({ paths: hostPaths(signal), files: nodeFileSystem });
@@ -361,21 +381,25 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     if (failure !== undefined) queueMicrotask(() => onFailure(failure.message));
   };
   const opened: FakeBackend['opened'] = [];
-  let startedHere = false;
-  let startedPrompt: string | undefined;
-  const conversations: FakeConversation[] = [...(options.conversations ?? [])];
-  const viewOf = (conversation: FakeConversation): SessionView => {
+  type MutableFakeRun = { id: string; status: RunStatus; frames: RunEventFrame[]; view?: Partial<RunView>; children?: readonly FakeReplayedChild[]; fresh?: boolean };
+  type MutableFakeConversation = { session: Partial<SessionView> & { id: string }; firstPrompt: string; runs: MutableFakeRun[] };
+  const conversations: MutableFakeConversation[] = (options.conversations ?? []).map((conversation) => ({
+    session: { ...conversation.session },
+    firstPrompt: conversation.firstPrompt,
+    runs: conversation.runs.map((run) => ({ ...run, status: run.status ?? 'COMPLETED', frames: [...run.frames] })),
+  }));
+  const viewOf = (conversation: MutableFakeConversation): SessionView => {
     const newest = conversation.runs.at(-1);
-    const active = conversation.runs.find((run) => !isTerminalStatus(run.status ?? 'COMPLETED'));
+    const active = conversation.runs.find((run) => !isTerminalStatus(run.status));
     const view = { ...SESSION, cwd: session.cwd, ...conversation.session };
     return { ...view, latestRunId: newest === undefined ? null : newest.id, latestRunAt: newest === undefined ? null : view.createdAt, activeRunId: active === undefined ? null : active.id, activeRunAt: active === undefined ? null : view.createdAt };
   };
   const stored = { listSessions: async (cwd?: string) => conversations.map(viewOf).filter((view) => cwd === undefined || view.cwd === cwd) };
-  const conversationRun = (runId: string): { run: FakeConversationRun; view: RunView } | undefined => {
+  const conversationRun = (runId: string): { conversation: MutableFakeConversation; run: MutableFakeRun; view: RunView } | undefined => {
     for (const conversation of conversations) {
       const index = conversation.runs.findIndex((run) => run.id === runId);
       const run = conversation.runs[index];
-      if (run !== undefined) return { run, view: runView({ id: run.id, sessionId: conversation.session.id, ordinal: index + 1, status: run.status ?? 'COMPLETED', lastSeq: run.frames.length, ...run.view }) };
+      if (run !== undefined) return { conversation, run, view: runView({ id: run.id, sessionId: conversation.session.id, ordinal: index + 1, status: run.status, lastSeq: run.frames.length, ...run.view }) };
     }
     return undefined;
   };
@@ -492,7 +516,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     settledAt: null,
   });
   const successors = new Map<string, RunView>();
-  const pendingInbox = (): InboxRowView[] => inboxRows.filter((row) => row.state === 'pending');
+  const pendingInbox = (): InboxRowView[] => inboxRows.filter((row) => row.state === 'pending' && row.sessionId === session.id);
   const settleInbox = (id: string, state: 'delivered' | 'withdrawn'): InboxRowView => {
     const index = inboxRows.findIndex((row) => row.id === id);
     const found = inboxRows[index];
@@ -507,9 +531,68 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     for (const waiter of waiters.filter((candidate) => candidate.call === call)) waiter.resolve();
   };
 
+  const syncLatestFollow = (): void => {
+    const active = latestFollowedRunId === undefined ? undefined : [...(followWaiters.get(latestFollowedRunId) ?? [])].at(-1);
+    if (active !== undefined) {
+      handlers = active.handlers;
+      finishRun = (run) => finishTarget(latestFollowedRunId!, run);
+      return;
+    }
+    for (const [id, set] of [...followWaiters.entries()].reverse()) {
+      const candidate = [...set].at(-1);
+      if (candidate !== undefined) {
+        latestFollowedRunId = id;
+        handlers = candidate.handlers;
+        finishRun = (run) => finishTarget(id, run);
+        return;
+      }
+    }
+    handlers = undefined;
+    finishRun = undefined;
+  };
+
+  const emitFor = (runId: string, frame: RunEventFrame): void => {
+    const kept = conversationRun(runId);
+    if (kept !== undefined) {
+      kept.run.frames.push(frame);
+      if (!isOpaqueEvent(frame.data)) {
+        if (frame.data.type === 'tool.permission.requested' || frame.data.type === 'tool.unknown.requested' || frame.data.type === 'tool.elicitation.requested') kept.run.status = 'WAITING_HUMAN';
+        else if (frame.data.type === 'tool.permission.resolved' || frame.data.type === 'tool.permission.cancelled' || frame.data.type === 'tool.unknown.resolved' || frame.data.type === 'tool.unknown.cancelled' || frame.data.type === 'tool.elicitation.resolved' || frame.data.type === 'tool.elicitation.cancelled') kept.run.status = 'RUNNING';
+        else if (frame.data.type === 'run.status') kept.run.status = frame.data.to;
+      }
+    }
+    const waitersForRun = followWaiters.get(runId);
+    if (waitersForRun === undefined || waitersForRun.size === 0) throw new Error(`no run ${runId} is being followed`);
+    for (const waiter of [...waitersForRun]) waiter.handlers.onEvent(frame);
+  };
+
+  const emitChildFor = (runId: string, frame: RunEventFrame, agent: string): void => {
+    const waitersForRun = followWaiters.get(runId);
+    if (waitersForRun === undefined || waitersForRun.size === 0) throw new Error(`no run ${runId} is being followed`);
+    for (const waiter of [...waitersForRun]) waiter.handlers.onChildEvent(frame, agent);
+  };
+
+  const finishTarget = (runId: string, run: RunView): void => {
+    const kept = conversationRun(runId);
+    if (kept !== undefined) {
+      kept.run.status = run.status;
+      kept.run.view = { ...kept.run.view, ...run, id: runId, sessionId: kept.conversation.session.id };
+    }
+    const waitersForRun = followWaiters.get(runId);
+    if (waitersForRun === undefined || waitersForRun.size === 0) throw new Error(`no run ${runId} is being followed`);
+    followWaiters.delete(runId);
+    syncLatestFollow();
+    for (const waiter of [...waitersForRun]) waiter.resolve(run);
+  };
+
   const emit = (frame: RunEventFrame): void => {
-    if (handlers === undefined) throw new Error('no run is being followed');
-    handlers.onEvent(frame);
+    const targetId = !isOpaqueEvent(frame.data) && 'runId' in frame.data && followWaiters.has(frame.data.runId) ? frame.data.runId : latestFollowedRunId;
+    if (targetId !== undefined && followWaiters.has(targetId)) {
+      emitFor(targetId, frame);
+      return;
+    }
+    if (lastHandlers === undefined) throw new Error('no run is being followed');
+    lastHandlers.onEvent(frame);
   };
 
   return { planProfiles,
@@ -553,14 +636,22 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         else waiters.push({ call, resolve });
       }),
     emit,
+    emitFor,
+    emitChildFor,
     following: () => {
       if (handlers === undefined) throw new Error('no run is being followed');
       return handlers;
+    },
+    followingRun: (runId: string) => {
+      const active = [...(followWaiters.get(runId) ?? [])].at(-1);
+      if (active === undefined) throw new Error(`no run ${runId} is being followed`);
+      return active.handlers;
     },
     finish: (run) => {
       if (finishRun === undefined) throw new Error('no run is being followed');
       finishRun(run);
     },
+    finishRun: finishTarget,
     boot: async () => {
       record('boot');
       return options.trust ?? { path: session.cwd, decision: 'trusted' };
@@ -590,13 +681,22 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     continueSession: async (screen?: unknown) => {
       record(`screen:continue:${screen === undefined ? 'none' : JSON.stringify(screen)}`);
       record('continue');
-      return adopt(await continuedSession(stored, session.cwd));
+      return adopt(await continuedSessionWithTerminal(stored, session.cwd, await terminal.live(new AbortController().signal)));
     },
     sessions: async () => {
       await options.sessionsHeld?.();
       return conversations
         .filter((conversation) => conversation.runs.length > 0 && viewOf(conversation).cwd === session.cwd)
-        .map((conversation) => ({ id: conversation.session.id, createdAt: viewOf(conversation).createdAt, runs: conversation.runs.length, firstPrompt: conversation.firstPrompt }))
+        .map((conversation) => {
+          const active = conversation.runs.find((run) => !isTerminalStatus(run.status));
+          return {
+            id: conversation.session.id,
+            createdAt: viewOf(conversation).createdAt,
+            runs: conversation.runs.length,
+            firstPrompt: conversation.firstPrompt,
+            ...(active === undefined ? {} : { activeRunId: active.id, activity: (active.status === 'WAITING_HUMAN' ? 'waiting' : 'running') as 'waiting' | 'running', activeRunLastSeq: active.frames.length }),
+          };
+        })
         .sort((left, right) => right.createdAt - left.createdAt);
     },
     runs: async () => [
@@ -641,6 +741,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
         if (options.programModel === undefined) throw new Error('the fake backend starts no server program');
         return options.programModel;
       },
+      ...(options.localGuard === undefined ? {} : { localGuard: options.localGuard }),
       serviceModels: async () => {
         throw new Error('the fake backend reads the models of no service');
       },
@@ -756,28 +857,45 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       return session;
     },
     startRun: async (text, runOptions = {}) => {
-      startedHere = true;
-      startedPrompt = text;
       started.push({ text, ...(Object.keys(runOptions).length === 0 ? {} : { options: runOptions }) });
-      if (!conversations.some((conversation) => conversation.session.id === session.id)) conversations.push({ session: { ...session }, firstPrompt: text, runs: [{ id: 'run-1', frames: [] }] });
-      return runView({ status: 'QUEUED', sessionId: session.id, ...options.startedRuns?.[started.length - 1] });
+      const usedIds = new Set(conversations.flatMap((c) => c.runs.map((r) => r.id)));
+      let n = started.length;
+      while (usedIds.has(`run-${n}`)) n += 1;
+      const defaultId = `run-${n}`;
+      const created = runView({ id: defaultId, status: 'QUEUED', sessionId: session.id, ...options.startedRuns?.[started.length - 1] });
+      const prompt = promptFrame(created.id, session.id, text, options.promptAttachments);
+      const entry: MutableFakeRun = { id: created.id, status: created.status, frames: [prompt], view: created, fresh: true };
+      const existing = conversations.find((conversation) => conversation.session.id === session.id);
+      if (existing === undefined) conversations.push({ session: { ...session }, firstPrompt: text, runs: [entry] });
+      else existing.runs.push(entry);
+      return created;
     },
     compact: async (instructions) => {
-      startedHere = true;
-      startedPrompt = instructions === undefined ? '/compact' : `/compact ${instructions}`;
+      const promptText = instructions === undefined ? '/compact' : `/compact ${instructions}`;
       record(instructions === undefined ? 'compact' : `compact:${instructions}`);
-      return runView({ status: 'QUEUED', sessionId: session.id });
+      const usedIds = new Set(conversations.flatMap((c) => c.runs.map((r) => r.id)));
+      const defaultId = !usedIds.has('run-1') ? 'run-1' : `run-compact-${usedIds.size + 1}`;
+      const created = runView({ id: defaultId, status: 'QUEUED', sessionId: session.id });
+      const prompt = promptFrame(created.id, session.id, promptText, options.promptAttachments);
+      const entry: MutableFakeRun = { id: created.id, status: created.status, frames: [prompt], view: created, fresh: true };
+      const existing = conversations.find((conversation) => conversation.session.id === session.id);
+      if (existing === undefined) conversations.push({ session: { ...session }, firstPrompt: promptText, runs: [entry] });
+      else existing.runs.push(entry);
+      return created;
     },
-    follow: (runId, followHandlers) => {
+    follow: (runId, followHandlers, signal) => {
       followed.push(runId);
-      const kept = startedHere ? undefined : conversationRun(runId);
+      lastHandlers = followHandlers;
+      const kept = conversationRun(runId);
       const extRun = kept === undefined ? externalRuns.find((run) => run.id === runId) : undefined;
       const extFrames = extRun === undefined ? undefined : externalRunFrames.get(runId);
-      startedHere = false;
-      const prompt = startedPrompt;
-      startedPrompt = undefined;
-      if (prompt !== undefined) followHandlers.onEvent(promptFrame(runId, session.id, prompt, options.promptAttachments));
-      if (kept !== undefined) {
+      if (signal?.aborted === true) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      if (kept !== undefined && kept.run.fresh === true) {
+        kept.run.fresh = false;
+        const prompt = kept.run.frames[0];
+        if (prompt !== undefined) followHandlers.onEvent(prompt);
+        for (const extra of kept.run.frames.slice(1)) followHandlers.onEvent(extra);
+      } else if (kept !== undefined) {
         const replayChildren = (afterFrames: number): void => {
           for (const child of kept.run.children ?? []) {
             if (child.afterFrames !== afterFrames) continue;
@@ -794,9 +912,23 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       if (extFrames !== undefined) for (const frame of extFrames) followHandlers.onEvent(frame);
       if (kept !== undefined && isTerminalStatus(kept.view.status)) return Promise.resolve(kept.view);
       if (extRun !== undefined && isTerminalStatus(extRun.status)) return Promise.resolve(extRun);
-      return new Promise<RunView>((resolve) => {
-        handlers = followHandlers;
-        finishRun = resolve;
+      return new Promise<RunView>((resolve, reject) => {
+        const set = followWaiters.get(runId) ?? new Set<FollowWaiter>();
+        const waiter: FollowWaiter = { handlers: followHandlers, resolve, reject };
+        set.add(waiter);
+        followWaiters.set(runId, set);
+        latestFollowedRunId = runId;
+        syncLatestFollow();
+        signal?.addEventListener(
+          'abort',
+          () => {
+            set.delete(waiter);
+            if (set.size === 0) followWaiters.delete(runId);
+            syncLatestFollow();
+            reject(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
       });
     },
     inboxRows,
@@ -821,6 +953,10 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     setSessionAgent: (agent) => {
       const { agent: _dropped, ...rest } = session;
       session = agent === undefined ? rest : { ...rest, agent };
+    },
+    emitModeChanged: (mode) => {
+      session = withCurrentClassifier({ ...session, permissionMode: mode });
+      latestSessionStream().modeChanged?.(mode);
     },
     memoryJudgement: async (memoryId: string) => {
       record(`memory-judgement:${memoryId}`);
@@ -917,6 +1053,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
       const filePorts = fileLinkPortsOf(signal);
       return resolveFileLinks(candidates, await fileLinkRootsOf({ cwd: session.cwd, home: place.home, additionalDirectories: session.additionalDirectories }, filePorts), filePorts);
     },
+    terminal,
     copyToClipboard: async (text) => {
       record(`copy:${text}`);
       return { kind: 'copied', characters: [...text].length };

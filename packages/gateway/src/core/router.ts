@@ -11,9 +11,11 @@ import {
   imageCapability,
   largestSummaryCapFor,
   isUnavailableCapabilities,
+  modelJobRefusal,
   modelRefErrorOf,
   modelRequestRefusal,
   modelsForJob,
+  outputKindOf,
   resolveStoredModelRef,
   resolveTypedModelRef,
   sizingRatioFor,
@@ -34,6 +36,7 @@ import type {
   HealthResult,
   ImageCapability,
   InputKinds,
+  ModelJob,
   ModelView,
   ModelViews,
   MomongaModelRoles,
@@ -108,6 +111,7 @@ export type CandidateRequirements = {
   unknownFields?: UnknownFieldsRequirement;
   carry?: CarryRequirement;
   choices?: boolean;
+  choicePurpose?: string;
 };
 
 export type Narrowed = { targets: TargetRuntime[]; refusals: Refusal[]; billing: BillingWalk; capabilitiesOf(target: TargetRuntime): Promise<Capabilities> };
@@ -246,6 +250,17 @@ export const mergeCapabilities = (all: readonly [Capabilities, ...Capabilities[]
 const reportedHealthOf = (target: TargetRuntime): Promise<HealthResult> | undefined =>
   target.adapter.health?.(adapterTargetOf(target));
 
+const DEDICATED_PURPOSES: Readonly<Record<'permission' | 'memory', { readonly allowed: ReadonlySet<string>; readonly jobFor: (purpose: string) => ModelJob }>> = {
+  permission: {
+    allowed: new Set(['permission_classifier']),
+    jobFor: (purpose) => (purpose === 'memory_classifier' || purpose === 'memory_review' ? 'memoryReview' : 'session'),
+  },
+  memory: {
+    allowed: new Set(['memory_classifier', 'memory_review']),
+    jobFor: (purpose) => (purpose === 'permission_classifier' ? 'classifier' : 'session'),
+  },
+};
+
 export const createRouter = (options: RouterOptions): Router => {
   const { config, adapters, clock, timers } = options;
   const { targets: configured, chains: configuredChains, billingChanges = [] } = config.models;
@@ -381,6 +396,19 @@ export const createRouter = (options: RouterOptions): Router => {
     const samples = sampling !== undefined && carriesSampling(sampling);
     const judge = (target: TargetRuntime, capabilities: Capabilities): Refusal | undefined => {
       if (isUnavailableCapabilities(capabilities)) throw new UnprobedTarget(unavailableError(capabilities.toolCalling));
+      const kind = outputKindOf(capabilities);
+      if (kind !== 'text' && requirements.choices !== true) {
+        return { stage: REFUSAL_STAGES.carry, error: invalidRequest('unsupported_request', modelRequestRefusal(target.display, capabilities), 'model') };
+      }
+      if ((kind === 'permission' || kind === 'memory') && requirements.choicePurpose !== undefined) {
+        const rule = DEDICATED_PURPOSES[kind];
+        if (!rule.allowed.has(requirements.choicePurpose)) {
+          return {
+            stage: REFUSAL_STAGES.carry,
+            error: invalidRequest('unsupported_request', modelJobRefusal(target.display, rule.jobFor(requirements.choicePurpose), kind), 'model'),
+          };
+        }
+      }
       if (requirements.tools === true) {
         const readiness = agentReadiness(capabilities);
         if (readiness.state === 'needs_probe') {
@@ -473,7 +501,9 @@ export const createRouter = (options: RouterOptions): Router => {
       samples ||
       constrainsToolChoice(requirements.toolChoice?.tool_choice) ||
       requirements.summaryCap !== undefined ||
-      (requirements.unknownFields?.keys.length ?? 0) > 0;
+      (requirements.unknownFields?.keys.length ?? 0) > 0 ||
+      (requirements.choices !== true && all.some((target) => target.outputKind !== 'text')) ||
+      (requirements.choicePurpose !== undefined && all.some((target) => target.outputKind === 'permission' || target.outputKind === 'memory'));
     if (!judging) return { targets: [...all], refusals: kindRefusals, billing, capabilitiesOf: capabilitiesForAttempt };
     const resolved = await Promise.all(all.map((target) => resolve(target).catch((error: unknown) => (error instanceof CandidateDropped ? error : undefined))));
     const refusals: Refusal[] = [...kindRefusals];

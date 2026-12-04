@@ -10,7 +10,7 @@ import { throughTheLayer } from './screen-fakes.ts';
 const recorder = () => {
   const seen: string[] = [];
   const name = (event: TerminalEvent): string => (event.type !== 'key' ? event.type : 'name' in event ? event.name : event.text);
-  return { seen, terminal: { arrived: () => void seen.push('arrival'), push: (events: readonly TerminalEvent[]) => void seen.push(...events.map(name)) } };
+  return { seen, terminal: { arrived: () => void seen.push('arrival'), push: (events: readonly TerminalEvent[]) => void seen.push(...events.map(name)), kills: [], keysToChild: () => false } };
 };
 
 describe('test keys reach the product the way the terminal layer delivers them', () => {

@@ -8,7 +8,7 @@ import type { PermissionRule } from '@momonga/policy';
 import { makeLayout, ruleFor } from '../helpers.ts';
 import { makeBuiltins } from './fixtures.ts';
 
-const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan'];
+const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP', 'EnterPlanMode', 'ExitPlanMode'];
 
 type Definition = ToolDefinition<Record<string, unknown>>;
 
@@ -47,7 +47,7 @@ describe('the subject a tool declares', () => {
 });
 
 describe('createBuiltinTools', () => {
-  it('returns the ten tools in order', () => {
+  it('returns the twelve tools in order', () => {
     expect(createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool: AnyTool) => tool.name)).toEqual(NAMES);
   });
 
@@ -66,6 +66,12 @@ describe('createBuiltinTools', () => {
       ['KillBash', 'execute', 'write', 30_000],
       ['ReadOutput', 'read', 'read_only', 10_000],
       ['UpdatePlan', 'think', 'read_only', 5_000],
+      ['AskUserQuestion', 'other', 'read_only', 5_000],
+      ['WebFetch', 'fetch', 'read_only', 30_000],
+      ['WebSearch', 'search', 'read_only', 30_000],
+      ['LSP', 'read', 'read_only', 30_000],
+      ['EnterPlanMode', 'think', 'read_only', 5_000],
+      ['ExitPlanMode', 'think', 'read_only', 5_000],
     ]);
     const bash = tools.find((tool: AnyTool) => tool.name === 'Bash');
     expect([bash?.kind, bash?.sideEffect]).toEqual(['execute', 'exec']);
@@ -124,6 +130,8 @@ describe('createBuiltinTools', () => {
       Read: ['file_path', 'limit', 'offset'],
       Write: ['content', 'file_path'],
       Edit: ['file_path', 'new_string', 'old_string', 'replace_all'],
+      EnterPlanMode: ['reason'],
+      ExitPlanMode: ['plan'],
       Glob: ['path', 'pattern'],
       Grep: ['-A', '-B', '-C', '-i', '-n', 'glob', 'head_limit', 'multiline', 'offset', 'output_mode', 'path', 'pattern', 'type'],
       Bash: ['command', 'description', 'network', 'run_in_background', 'timeout'],
@@ -131,6 +139,10 @@ describe('createBuiltinTools', () => {
       KillBash: ['shell_id'],
       ReadOutput: ['handle', 'limit', 'offset'],
       UpdatePlan: ['entries'],
+      AskUserQuestion: ['questions'],
+      WebFetch: ['format', 'url'],
+      WebSearch: ['allowed_domains', 'blocked_domains', 'max_results', 'query'],
+      LSP: ['character', 'filePath', 'line', 'operation', 'query'],
     });
   });
 

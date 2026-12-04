@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./entry": "./src/entry.ts",
-    "./bin": "./src/bin.ts"
+    "./bin": "./src/bin.ts",
+    "./local-guard-worker": "./src/adapters/local-guard/worker.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",

@@ -2,6 +2,7 @@ import type { WorkspaceFiles, WorkspaceProbe } from '@momonga/eval';
 import type { ChildLaunch, FileSystem, HostExec, OpenUrl, ProcessPort, SecretStore, Timing, EndpointScope, MomongaPaths } from '@momonga/foundation';
 import type { PermissionMode } from '@momonga/protocol';
 import type { PlanProfiles } from '@momonga/config';
+import type { TerminalHostClient, TerminalHostTarget } from '@momonga/terminal';
 import type { HandoverHost } from './handover/host.ts';
 
 export const POLICY_FILE_FORMATS = ['auto', 'settings-json', 'opencode-json'] as const;
@@ -110,6 +111,7 @@ export type CliPorts = {
   openUrl: OpenUrl;
   secretStore(): SecretStore;
   personCapability(home: string): Promise<string>;
+  terminalHost: { connect(target: TerminalHostTarget, signal: AbortSignal): Promise<TerminalHostClient> };
   endpointScope(paths: Pick<MomongaPaths, 'run'>): Promise<EndpointScope>;
   verifyPolicyFiles(options: VerifyPolicyFilesRequest): Promise<VerifyPolicyFilesOutcome>;
   sandboxCheck(this: Pick<CliPorts, 'cwd'>, options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;

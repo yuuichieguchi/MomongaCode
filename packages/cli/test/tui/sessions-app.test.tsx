@@ -205,13 +205,14 @@ describe('/resume (9.1, 4.3)', () => {
     app.unmount();
   });
 
-  it('is refused while a task runs', async () => {
+  it('switches to another session while a task runs without cancelling the running task', async () => {
     const { app, backend } = await start({ conversations }, { now: () => NOW });
     await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     await enter(app, '/resume aaaaaaaa');
-    await untilFrame(app, 'A run is working. Esc stops it.');
-    expect(backend.calls).not.toContain('resume:aaaaaaaa');
+    await untilFrame(app, 'It is fixed.');
+    expect(backend.calls).toContain('resume:aaaaaaaa');
+    expect(backend.calls).not.toContain('cancel:run-1');
     app.unmount();
   });
 
@@ -219,6 +220,10 @@ describe('/resume (9.1, 4.3)', () => {
     expect(conversationRow({ id: 'x', createdAt: NOW - 2 * HOUR, runs: 3, firstPrompt: 'a'.repeat(100) }, NOW, 40)).toBe(`${'a'.repeat(13)}… · 2h ago · 3 runs`);
     expect(conversationRow({ id: 'x', createdAt: NOW - 30_000, runs: 1, firstPrompt: 'two\nlines' }, NOW, 80)).toBe('two lines · just now · 1 run');
     expect(conversationRow({ id: 'x', createdAt: NOW - 5 * 60_000, runs: 1, firstPrompt: 'short' }, NOW, 80)).toBe('short · 5m ago · 1 run');
+  });
+
+  it('leaves out an empty first prompt with its separator (terminal-pane D19a)', () => {
+    expect(conversationRow({ id: 'x', createdAt: NOW - 3 * 60_000, runs: 0, firstPrompt: '' }, NOW, 80)).toBe('3m ago · 0 runs');
   });
 });
 
@@ -289,13 +294,14 @@ describe('/clear (9.4)', () => {
     app.unmount();
   });
 
-  it('is refused while a task runs', async () => {
+  it('opens a new session while a task runs without cancelling the running task', async () => {
     const { app, backend } = await start();
     await untilFrame(app, '◇ manual');
     await runStarted(backend, app, 'go');
     await enter(app, '/clear');
-    await untilFrame(app, 'A run is working. Esc stops it.');
-    expect(backend.opened.length).toBe(1);
+    await pollUntil(() => backend.opened.length === 2, { description: 'the new session is open', boundMs: 5000 });
+    await untilFrame(app, IDLE);
+    expect(backend.calls).not.toContain('cancel:run-1');
     app.unmount();
   });
 });

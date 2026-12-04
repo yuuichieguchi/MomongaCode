@@ -27,6 +27,7 @@ describe('SETTINGS_SCHEMA', () => {
         'hooks',
         'issues',
         'limits',
+        'lsp',
         'mandates',
         'mcp',
         'mcpServers',
@@ -53,6 +54,7 @@ describe('SETTINGS_SCHEMA', () => {
         'tui',
         'update',
         'verification',
+        'webSearch',
       ].sort(),
     );
   });

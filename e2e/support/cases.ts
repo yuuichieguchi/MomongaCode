@@ -27,6 +27,7 @@ export type E2eCaseFile =
   | 'cli-pty.test.ts'
   | 'tui-negotiation-pty.test.ts'
   | 'notify-pty.test.ts'
+  | 'terminal-pane-pty.test.ts'
   | 'product-cli.test.ts'
   | 'product-pty.test.ts'
   | 'memory.test.ts'
@@ -55,7 +56,11 @@ export type E2eCaseFile =
   | 'user-input-daemon.test.ts'
   | 'prompt-prefix.test.ts'
   | 'prompt-suggestions.test.ts'
-  | 'acp-agent.test.ts';
+  | 'acp-agent.test.ts'
+  | 'integration-stub-unchanged.test.ts'
+  | 'integration-stub-mcp.test.ts'
+  | 'integration-stub-print.test.ts'
+  | 'integration-stub-pty.test.ts';
 
 export const E2E_CASES = [
   { id: 'b1-join', file: 'b1-model-call.test.ts', title: 'b1 join: restarted runtime joins the in-flight upstream call', needsBash: false },
@@ -264,6 +269,57 @@ export const E2E_CASES = [
   { id: 'notify-pty-late-focus', file: 'notify-pty.test.ts', title: 'notify pty: a focus-out that arrives after the run ended writes nothing, and the next run that ends while unfocused writes exactly one notification', needsBash: false },
   { id: 'notify-pty-exit-idle-title', file: 'notify-pty.test.ts', title: 'notify pty: after an exit at idle the output ends with the title stack popped, with no title and no push after the last pop', needsBash: false },
   { id: 'notify-pty-exit-working-title', file: 'notify-pty.test.ts', title: 'notify pty: after an exit while a run is working the output has no title and no push after the last pop, and as many pops as pushes', needsBash: false },
+  { id: 'terminal-pane-open', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: /terminal opens the pane with the permission rules notice, and a command typed in it shows its output in the pane', needsBash: false },
+  { id: 'terminal-pane-toggle', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: ctrl+x t returns the keys to the input, where typed text lands in the draft, and gives them back to the pane', needsBash: false },
+  { id: 'terminal-pane-approval', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: an approval that arrives while the pane is focused shows the approval indicator on the border, a typed key goes to the shell, and after ctrl+x t the approval is answered', needsBash: false },
+  { id: 'terminal-pane-exit', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: exit in the shell closes the pane and prints the exit line with code 0', needsBash: false },
+  { id: 'terminal-pane-reopen', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: leaving the terminal UI with a terminal running prints the reopen line and the still-running line, resuming the session shows the pane with its screen, and /terminal close ends it', needsBash: false },
+  { id: 'terminal-pane-daemon-stop', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a daemon stop while the pane is open closes it with the terminal host stopped line', needsBash: false },
+  { id: 'terminal-pane-refusals', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: in scrollback mode /terminal answers that it needs fullscreen, and in a window too small for the pane it answers that the window is too small', needsBash: false },
+  { id: 'terminal-pane-chord-one-write', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: from the input, ctrl+x t followed at once by text in the same write focuses the pane, and the text reaches neither the shell nor the draft', needsBash: false },
+  { id: 'terminal-pane-mouse-off', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: after /tui mouse off and a new start the screen asks the terminal for no mouse reports, and the pane opens and takes keys', needsBash: false },
+  { id: 'terminal-pane-paste', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a paste into the focused pane reaches the shell plain with new lines as carriage returns, and bracketed once the program asked for bracketed paste', needsBash: false },
+  { id: 'terminal-pane-scroll', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: shift+page up scrolls the pane back by its rows less one, and a command typed then returns it to the bottom', needsBash: false },
+  { id: 'terminal-pane-environment', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: the shell in the pane runs with SHELL /bin/sh, the fresh home and the stand-in browser of the test', needsBash: false },
+  { id: 'terminal-pane-link', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: a click on a link printed in the pane opens it through the stand-in opener once and starts nothing else', needsBash: false },
+  { id: 'terminal-pane-scrollback-shown', file: 'terminal-pane-pty.test.ts', title: 'terminal pane pty: /tui scrollback while the pane is shown hides it and gives the keys to the input while the shell runs on, /terminal there answers that it needs fullscreen, and /tui fullscreen shows the pane again with its screen and the keys still at the input', needsBash: false },
+  { id: 'integration-stub-unchanged', file: 'integration-stub-unchanged.test.ts', title: 'with neither a hooks file nor an mcp file, a plain -p run with a tool call reads, answers and exits as before', needsBash: false },
+  { id: 'integration-stub-mcp-deferred', file: 'integration-stub-mcp.test.ts', title: 'the tool is deferred and callable through LoadTools in the first run, with the header from headersHelper and the server instructions in the system context', needsBash: true },
+  { id: 'integration-stub-mcp-list', file: 'integration-stub-mcp.test.ts', title: 'momonga mcp list shows the source file and headers_helper inside a client that has the declared value, and unreachable with the helper failure outside one and inside a client marked MOMONGACODE=1', needsBash: true },
+  { id: 'integration-stub-mcp-change-outside-git', file: 'integration-stub-mcp.test.ts', title: 'outside a git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', needsBash: true },
+  { id: 'integration-stub-mcp-change-readonly-git', file: 'integration-stub-mcp.test.ts', title: 'in a trusted git repository, a call of the read-only stub tool with no check declared ends with no no_check_declared notice', needsBash: true },
+  { id: 'integration-stub-mcp-change-write-git', file: 'integration-stub-mcp.test.ts', title: 'in a trusted git repository, a stub tool call that writes a file in the project ends with the no_check_declared notice', needsBash: true },
+  { id: 'integration-stub-mcp-header-secret', file: 'integration-stub-mcp.test.ts', title: 'a surface header value echoed by the tool reaches the model and the stored output unmasked, while the helper token stays masked', needsBash: true },
+  { id: 'integration-stub-print-lifecycle-async', file: 'integration-stub-print.test.ts', title: 'a -p run opens with SessionStart startup and ends with SessionEnd of the same client, every hook carrying the client fields, both declared names and MOMONGACODE=1 (async form)', needsBash: true },
+  { id: 'integration-stub-print-lifecycle-awaited', file: 'integration-stub-print.test.ts', title: 'a -p run opens with SessionStart startup and ends with SessionEnd of the same client, every hook carrying the client fields, both declared names and MOMONGACODE=1 (awaited form)', needsBash: true },
+  { id: 'integration-stub-print-event-id', file: 'integration-stub-print.test.ts', title: 'with the async form, every hook of a -p run carries an event_id, and later firings have greater ones', needsBash: true },
+  { id: 'integration-stub-print-bash-marker', file: 'integration-stub-print.test.ts', title: 'the Bash tool environment carries MOMONGACODE=1', needsBash: true },
+  { id: 'integration-stub-print-bash-cd', file: 'integration-stub-print.test.ts', title: 'with the async form, after a Bash cd into a subfolder the PreToolUse and PostToolUse hooks of the next call carry that subfolder as cwd and the project as project_dir', needsBash: true },
+  { id: 'integration-stub-print-marker-1', file: 'integration-stub-print.test.ts', title: 'a -p client started with MOMONGACODE=1 reports no declared values', needsBash: true },
+  { id: 'integration-stub-print-marker-true', file: 'integration-stub-print.test.ts', title: 'a -p client started with MOMONGACODE=true is not marked and reports its values', needsBash: true },
+  { id: 'integration-stub-print-permission-allow', file: 'integration-stub-print.test.ts', title: 'with the async form, the PermissionRequest status item is logged and the answering item allows the tool to run without a person, and -p prints that the hook resolved the approval', needsBash: true },
+  { id: 'integration-stub-print-permission-deny', file: 'integration-stub-print.test.ts', title: 'a PermissionRequest hook that denies with a message gives the model the rejection text, and -p goes on to the end of the run', needsBash: true },
+  { id: 'integration-stub-print-human-only', file: 'integration-stub-print.test.ts', title: 'an approval only a person may answer gets Notification permission_prompt and no PermissionRequest', needsBash: true },
+  { id: 'integration-stub-print-post-tool-failure', file: 'integration-stub-print.test.ts', title: 'a tool call that fails fires PostToolUseFailure with the tool name and the error', needsBash: true },
+  { id: 'integration-stub-print-subagent', file: 'integration-stub-print.test.ts', title: 'a subagent fires SubagentStart and SubagentStop with the root session, agent_id and agent_type, and its hooks carry the root run and client', needsBash: true },
+  { id: 'integration-stub-print-stop-failure', file: 'integration-stub-print.test.ts', title: 'a root run that fails fires StopFailure with the error code main records for the run', needsBash: true },
+  { id: 'integration-stub-print-stop-cancelled', file: 'integration-stub-print.test.ts', title: 'a root run cancelled by an interrupted -p while the model call is held fires StopCancelled with the cancel origin RUNNING', needsBash: true },
+  { id: 'integration-stub-print-sigterm', file: 'integration-stub-print.test.ts', title: 'a -p client killed with SIGTERM gets SessionEnd other with its client id and its values', needsBash: true },
+  { id: 'integration-stub-print-dash-dash-status', file: 'integration-stub-print.test.ts', title: 'momonga -p -- status takes status as the prompt', needsBash: false },
+  { id: 'integration-stub-print-resume', file: 'integration-stub-print.test.ts', title: 'momonga -p --resume of a session of another folder resumes it in its folder and says so on stderr', needsBash: true },
+  { id: 'integration-stub-pty-lifecycle-async', file: 'integration-stub-pty.test.ts', title: 'the terminal UI fires SessionStart startup at open and SessionEnd prompt_input_exit at /exit with the same client, its hooks carrying both declared values (async form)', needsBash: true },
+  { id: 'integration-stub-pty-lifecycle-awaited', file: 'integration-stub-pty.test.ts', title: 'the terminal UI fires SessionStart startup at open and SessionEnd prompt_input_exit at /exit with the same client, its hooks carrying both declared values (awaited form)', needsBash: true },
+  { id: 'integration-stub-pty-sigterm', file: 'integration-stub-pty.test.ts', title: 'a terminal UI ended by SIGTERM gets SessionEnd other', needsBash: true },
+  { id: 'integration-stub-pty-clear-resume', file: 'integration-stub-pty.test.ts', title: '/clear and /resume end the old record and start the new one, paired by client_id', needsBash: true },
+  { id: 'integration-stub-pty-event-id', file: 'integration-stub-pty.test.ts', title: 'every hook of the terminal UI carries an event_id, hooks of one event share it, and of two SessionEnd records the later one has the greater id', needsBash: true },
+  { id: 'integration-stub-pty-wake-stop', file: 'integration-stub-pty.test.ts', title: 'a wake on Stop starts a new run after the first run ends while the terminal UI is open, and none for a -p client after it closed', needsBash: true },
+  { id: 'integration-stub-pty-closed-mid-run', file: 'integration-stub-pty.test.ts', title: 'a run that goes on after its terminal UI closed carries the values in the hooks of events before the close and none after it', needsBash: true },
+  { id: 'integration-stub-pty-daemon-restart', file: 'integration-stub-pty.test.ts', title: 'a daemon stop and restart with the terminal UI still open fires no SessionStart and no SessionEnd on reconnect', needsBash: true },
+  { id: 'integration-stub-pty-daemon-drain', file: 'integration-stub-pty.test.ts', title: 'a daemon stop while a held run drains, with the terminal UI open, fires no SessionEnd, and after the restore no SessionStart and the same client_id', needsBash: true },
+  { id: 'integration-stub-pty-runtime-restart', file: 'integration-stub-pty.test.ts', title: 'a runtime process killed alone and started again in the same generation fires no SessionEnd and no SessionStart for the open terminal UI, whose next hooks carry the same client_id', needsBash: true },
+  { id: 'integration-stub-pty-runtime-and-tui-killed', file: 'integration-stub-pty.test.ts', title: 'a runtime process killed alone together with its terminal UI gets one SessionEnd other for that client after the ready-wait bound', needsBash: true },
+  { id: 'integration-stub-pty-async-hook-crash', file: 'integration-stub-pty.test.ts', title: 'a runtime process killed alone stops the async hook it ran and never runs it again, runs the two waiting behind it in order, and a later daemon stop and start drops the waiting ones', needsBash: true },
+  { id: 'integration-stub-pty-unreadable-settings', file: 'integration-stub-pty.test.ts', title: 'the hook settings of the session unreadable at /exit, with no last good copy left: the terminal UI exits, no SessionEnd fires then or after the settings are readable again, and the runtime log has one error for that close', needsBash: true },
 ] as const satisfies readonly { id: string; file: E2eCaseFile; title: string; needsBash: boolean }[];
 
 export type E2eCase = (typeof E2E_CASES)[number];

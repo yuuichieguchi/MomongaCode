@@ -50,7 +50,7 @@ const shellPort = () => {
   const entry = async (): Promise<number> => 0;
   return createShellPort({
     ports,
-    entries: { supervise: entry, gateway: entry, runtime: entry },
+    entries: { supervise: entry, gateway: entry, runtime: entry, terminalHost: entry },
     update: () => ({ ports: { self: { kind: 'script', execPath: '/node', script: '/main.js' } } as unknown as UpdatePorts, build: { repo: undefined, teamId: undefined, publicKey: undefined }, endpoints: GITHUB_ENDPOINTS }),
     interrupt: new AbortController().signal,
     helper: NO_HELPER,

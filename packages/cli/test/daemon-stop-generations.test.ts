@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { TestContext } from 'vitest';
+import { systemTiming } from '@momonga/foundation';
+import type { TerminalHostTarget } from '@momonga/terminal';
 import { daemonStop, stoppingText } from '../src/commands/daemon.ts';
 import { stopDaemon } from '../src/daemon/ensure-daemon.ts';
 import { PollTimeout } from '../src/poll.ts';
 import type { CliClock, CliPorts } from '../src/ports.ts';
-import { setupGenerations } from './generations-harness.ts';
+import { setupGenerations, startFakeTerminalHost } from './generations-harness.ts';
 import { afterMicrotasks } from '@momonga/testkit';
 
 const STOPPING = 'Stopping the daemon. This interrupts 2 running steps and 1 background jobs: run r1, run r2, job j1 (sleep 100). Interrupted runs resume when the daemon starts again.\n';
@@ -135,6 +138,52 @@ describe('momonga daemon stop over the live generations (20.75, 15.14 P7 d)', ()
     expect(await daemonStop(ports as unknown as CliPorts, paths)).toBe(0);
     expect(stdout.chunks.join('')).toBe(
       'Stopping the daemon. This interrupts 0 running steps and 0 background jobs, and work that is not known in v1.2.4 (pid 4002), whose runtime did not answer in time. Interrupted runs resume when the daemon starts again.\nmomonga daemon stopped\n',
+    );
+  });
+});
+
+describe('momonga daemon stop over the terminal hosts (table S, S13)', () => {
+  const withHost = async (context: TestContext, onStop: () => void = () => undefined) => {
+    const setup = await setupGenerations(context, '1.2.4');
+    const host = await startFakeTerminalHost(context, setup.paths, '1.2.4', onStop);
+    const connected: string[] = [];
+    const ports = {
+      ...setup.ports,
+      timers: systemTiming,
+      personCapability: async () => 'the-capability',
+      terminalHost: {
+        connect: async (target: TerminalHostTarget) => {
+          connected.push(target.socketPath);
+          return host.client();
+        },
+      },
+    };
+    return { ...setup, host, ports, connected };
+  };
+
+  it('S13 a host alone counts as a stopped daemon, with the existing text', async (context) => {
+    const { paths, ports, stdout, host, connected } = await withHost(context);
+
+    expect(await daemonStop(ports as unknown as CliPorts, paths)).toBe(0);
+
+    expect(stdout.chunks.join('')).toBe('momonga daemon stopped\n');
+    expect(connected).toEqual([host.socketPath]);
+    expect(host.held()).toBe(false);
+  });
+
+  it('S13 the hosts are stopped after stopDaemon returned; the stopping text does not count terminals', async (context) => {
+    let shutdownsAtStop = -1;
+    const supervisors: Array<{ shutdowns: number }> = [];
+    const { paths, start, ports, stdout } = await withHost(context, () => {
+      shutdownsAtStop = supervisors.reduce((sum, supervisor) => sum + supervisor.shutdowns, 0);
+    });
+    supervisors.push(await start({ version: '1.2.4', generation: 1, reports: { steps: 1, jobs: 0, calls: 0, interrupts: [{ kind: 'run', id: 'run-a' }] } }));
+
+    expect(await daemonStop(ports as unknown as CliPorts, paths)).toBe(0);
+
+    expect(shutdownsAtStop).toBe(1);
+    expect(stdout.chunks.join('')).toBe(
+      'Stopping the daemon. This interrupts 1 running steps and 0 background jobs: run run-a. Interrupted runs resume when the daemon starts again.\nmomonga daemon stopped\n',
     );
   });
 });
