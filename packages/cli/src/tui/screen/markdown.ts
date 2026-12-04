@@ -18,16 +18,20 @@ const QUOTE_GUTTER = '│ ';
 const BULLET = '•';
 
 const MARKDOWN_STYLE = {
-  heading: 'bold',
-  strong: 'bold',
-  emphasis: 'italic',
-  code: 'code',
-  language: 'dim',
-  gutter: 'dim',
-  rule: 'dim',
-  border: 'dim',
-  tableHeader: 'bold',
-} as const satisfies Record<string, StyleToken>;
+  heading: ['accent', 'bold'],
+  strong: ['bold'],
+  emphasis: ['italic'],
+  code: ['code'],
+  language: ['dim'],
+  gutter: ['dim'],
+  listMarker: ['accent'],
+  quoteGutter: ['accent'],
+  linkParen: ['dim'],
+  linkUrl: ['notice'],
+  rule: ['dim'],
+  border: ['dim'],
+  tableHeader: ['accent', 'bold'],
+} as const satisfies Record<string, readonly StyleToken[]>;
 
 type Role = keyof typeof MARKDOWN_STYLE;
 
@@ -105,10 +109,14 @@ const referenceName = (label: string): string => label.trim().replace(LABEL_SPAC
 
 const emptyInline = (): Inline => ({ text: '', spans: [], links: [] });
 
-const styled = (out: Inline, role: Role, write: () => void): void => {
+const styled = (out: Inline, role: Role, write: () => void, placement: 'inner' | 'outer' = 'inner'): void => {
   const start = out.text.length;
+  const before = out.spans.length;
   write();
-  if (out.text.length > start) out.spans.push([start, out.text.length, MARKDOWN_STYLE[role]]);
+  if (out.text.length <= start) return;
+  const added: Span[] = MARKDOWN_STYLE[role].map((token) => [start, out.text.length, token]);
+  if (placement === 'outer') out.spans.splice(before, 0, ...added);
+  else out.spans.push(...added);
 };
 
 const linked = (out: Inline, url: string, write: () => void): void => {
@@ -203,11 +211,12 @@ const inlineInto = (out: Inline, source: string, depth: number, references: Refe
     const start = out.text.length;
     if (label !== url) linked(out, url, () => inlineInto(out, label, depth + 1, references));
     const labelled = out.text.length > start;
-    if (labelled) out.text += ' (';
+    if (labelled) styled(out, 'linkParen', () => { out.text += ' ('; });
     linked(out, url, () => {
-      out.text += url;
+      if (labelled) styled(out, 'linkUrl', () => { out.text += url; });
+      else out.text += url;
     });
-    if (labelled) out.text += ')';
+    if (labelled) styled(out, 'linkParen', () => { out.text += ')'; });
   };
 
   const linkAt = (position: number): number | undefined => {
@@ -315,8 +324,8 @@ const inlineInto = (out: Inline, source: string, depth: number, references: Refe
 const inlineOf = (source: string, references: References, files: FileLinks, role?: Role): Inline => {
   const out = emptyInline();
   if (role === undefined) inlineInto(out, source, 0, references);
-  else styled(out, role, () => inlineInto(out, source, 0, references));
-  out.links.push(...fileLinksIn(out.text, files, out.spans.filter(([, , token]) => token === MARKDOWN_STYLE.code), out.links));
+  else styled(out, role, () => inlineInto(out, source, 0, references), 'outer');
+  out.links.push(...fileLinksIn(out.text, files, out.spans.filter(([, , token]) => token === 'code'), out.links));
   return out;
 };
 
@@ -340,7 +349,7 @@ const NO_PREFIX: Prefix = { first: '', rest: '' };
 
 const fits = (prefix: string, width: number): boolean => displayWidth(prefix) + WIDEST_GRAPHEME_COLUMNS <= width;
 
-const wrapInline = (inline: Inline, width: number, prefix: Prefix = NO_PREFIX, leadToken: StyleToken | null = MARKDOWN_STYLE.gutter): Row[] => {
+const wrapInline = (inline: Inline, width: number, prefix: Prefix = NO_PREFIX, leadToken: StyleToken | null = MARKDOWN_STYLE.gutter[0]): Row[] => {
   let from = 0;
   return wrapLine(inline.text, width, { ...prefix, links: false }).map((row, index) => {
     const lead = index === 0 ? prefix.first : prefix.rest;
@@ -403,24 +412,24 @@ const lineRows = (content: string, width: number, references: References, files:
   const item = LIST_ITEM.exec(content);
   if (item !== null) {
     const marker = `${item[1] ?? ''}${item[2] === '-' || item[2] === '*' || item[2] === '+' ? BULLET : (item[2] ?? '')} `;
-    if (fits(marker, width)) return wrapInline(inlineOf(item[3] ?? '', references, files), width, { first: marker, rest: ' '.repeat(displayWidth(marker)) });
+    if (fits(marker, width)) return wrapInline(inlineOf(item[3] ?? '', references, files), width, { first: marker, rest: ' '.repeat(displayWidth(marker)) }, MARKDOWN_STYLE.listMarker[0]);
   }
   return wrapInline(inlineOf(content, references, files), width);
 };
 
 const codePrefix = (width: number): Prefix => (fits(CODE_INDENT, width) ? { first: CODE_INDENT, rest: CODE_INDENT } : NO_PREFIX);
 
-const codeRows = (line: string, width: number, role: Role): Row[] => wrapInline({ text: line, spans: [[0, line.length, MARKDOWN_STYLE[role]]], links: [] }, width, codePrefix(width), null);
+const codeRows = (line: string, width: number, role: Role): Row[] => wrapInline({ text: line, spans: MARKDOWN_STYLE[role].map((token): Span => [0, line.length, token]), links: [] }, width, codePrefix(width), null);
 
 const coloredRows = (line: string, colours: readonly CodeSpan[], width: number): Row[] => {
   const spans: Span[] = [];
   let reached = 0;
   for (const [start, end, tokens] of colours) {
-    if (start > reached) spans.push([reached, start, MARKDOWN_STYLE.code]);
+    if (start > reached) for (const token of MARKDOWN_STYLE.code) spans.push([reached, start, token]);
     for (const token of tokens) spans.push([start, end, token]);
     reached = end;
   }
-  if (reached < line.length) spans.push([reached, line.length, MARKDOWN_STYLE.code]);
+  if (reached < line.length) for (const token of MARKDOWN_STYLE.code) spans.push([reached, line.length, token]);
   return wrapInline({ text: line, spans, links: [] }, width, codePrefix(width), null);
 };
 
@@ -496,7 +505,7 @@ const columnWidths = (headers: readonly Inline[], natural: readonly number[], av
 
 const borderRow = (widths: readonly number[], left: string, middle: string, right: string): Row => {
   const text = `${left}${widths.map((columns) => '─'.repeat(columns + 2)).join(middle)}${right}`;
-  return { text, spans: [[0, text.length, MARKDOWN_STYLE.border]], wrapped: false, prefixCols: 0 };
+  return { text, spans: MARKDOWN_STYLE.border.map((token): Span => [0, text.length, token]), wrapped: false, prefixCols: 0 };
 };
 
 const gridRows = (cells: readonly Inline[], widths: readonly number[]): Row[] => {
@@ -554,7 +563,11 @@ const prefixedRows = (rows: readonly Row[], gutter: string): Row[] =>
         return {
           ...row,
           text: gutter + row.text,
-          spans: [[0, shift, MARKDOWN_STYLE.gutter], ...row.spans.map(([start, end, token]): Span => [start + shift, end + shift, token])],
+          spans: [
+            ...MARKDOWN_STYLE.quoteGutter.map((token): Span => [0, shift, token]),
+            ...(row.text.length > 0 ? [[shift, shift + row.text.length, 'dim'] as const] : []),
+            ...row.spans.map(([start, end, token]): Span => [start + shift, end + shift, token]),
+          ],
           prefixCols: row.prefixCols + displayWidth(gutter),
           ...(row.links === undefined ? {} : { links: row.links.map(([start, end, url, kind]): Link => [start + shift, end + shift, url, kind]) }),
         };

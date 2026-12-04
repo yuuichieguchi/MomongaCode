@@ -39,7 +39,7 @@ export const STYLE = {
   'diff.added': SUCCESS,
   'diff.removed': ERROR,
   code: { dark: { truecolor: '#d2a8ff', ansi256: 183 }, light: { truecolor: '#6f42c1', ansi256: 55 }, ansi16: 'magenta', attrs: NONE },
-  link: { attrs: { underline: true } },
+  link: { ...USER, attrs: { underline: true } },
   'choice.selected': { ...ACCENT, attrs: { bold: true } },
   selection: { attrs: { inverse: true } },
   border: MUTED,
@@ -74,6 +74,7 @@ const COLORBLIND_STYLE: StyleTable = {
   'diff.added': SKY_BLUE,
   'diff.removed': ORANGE,
   code: REDDISH_PURPLE,
+  link: { ...SKY_BLUE, attrs: { underline: true } },
   'choice.selected': { ...SKY_BLUE, attrs: { bold: true } },
 };
 

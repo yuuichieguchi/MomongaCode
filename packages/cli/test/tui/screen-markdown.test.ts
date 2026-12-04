@@ -26,7 +26,7 @@ describe('markdown text styles', () => {
   it('shows a heading without its marks, in bold', () => {
     const rows = markdownRows('# Title\n### Sub *part* ##', 40);
     expect(texts(rows)).toEqual(['Title', 'Sub part']);
-    expect(spans(rows)).toEqual([[[0, 5, 'bold']], [[4, 8, 'italic'], [0, 8, 'bold']]]);
+    expect(spans(rows)).toEqual([[[0, 5, 'accent'], [0, 5, 'bold']], [[0, 8, 'accent'], [0, 8, 'bold'], [4, 8, 'italic']]]);
   });
 
   it('removes the marks of strong, emphasis and inline code, gives code its token and keeps what is inside a code span literal', () => {
@@ -75,14 +75,19 @@ describe('markdown blocks', () => {
   it('puts the quote gutter in front of every row of a quoted line', () => {
     const rows = markdownRows('> alpha *beta* gamma\n>> deep', 11);
     expect(texts(rows)).toEqual(['│ alpha ', '│ beta ', '│ gamma', '│ │ deep']);
-    expect(spans(rows)).toEqual([[[0, 2, 'dim']], [[0, 2, 'dim'], [2, 6, 'italic']], [[0, 2, 'dim']], [[0, 4, 'dim']]]);
+    expect(spans(rows)).toEqual([
+      [[0, 2, 'accent'], [2, 8, 'dim']],
+      [[0, 2, 'accent'], [2, 7, 'dim'], [2, 6, 'italic']],
+      [[0, 2, 'accent'], [2, 7, 'dim']],
+      [[0, 4, 'accent'], [4, 8, 'dim']],
+    ]);
     expect(rows.map((row) => row.prefixCols)).toEqual([2, 2, 2, 4]);
   });
 
   it('shows list markers, keeps the nesting and hangs the continuation rows under the text', () => {
     const rows = markdownRows('- one\n  * two\n1. three\n- alpha beta gamma', 9);
     expect(texts(rows)).toEqual(['• one', '  • two', '1. three', '• alpha ', '  beta ', '  gamma']);
-    expect(spans(rows)).toEqual([[[0, 2, 'dim']], [[0, 4, 'dim']], [[0, 3, 'dim']], [[0, 2, 'dim']], [[0, 2, 'dim']], [[0, 2, 'dim']]]);
+    expect(spans(rows)).toEqual([[[0, 2, 'accent']], [[0, 4, 'accent']], [[0, 3, 'accent']], [[0, 2, 'accent']], [[0, 2, 'accent']], [[0, 2, 'accent']]]);
     expect(rows.map((row) => row.prefixCols)).toEqual([2, 4, 3, 2, 2, 2]);
   });
 
@@ -99,7 +104,7 @@ describe('markdown tables', () => {
   it('draws a grid at the natural column widths when it fits', () => {
     const rows = markdownRows('| a | b |\n|---|:--:|\n| 1 | **22** |\nafter', 40);
     expect(texts(rows)).toEqual(['┌───┬────┐', '│ a │ b  │', '├───┼────┤', '│ 1 │ 22 │', '└───┴────┘', 'after']);
-    expect(rows[1]?.spans).toEqual([[0, 1, 'dim'], [2, 3, 'bold'], [4, 5, 'dim'], [6, 7, 'bold'], [9, 10, 'dim']]);
+    expect(rows[1]?.spans).toEqual([[0, 1, 'dim'], [2, 3, 'accent'], [2, 3, 'bold'], [4, 5, 'dim'], [6, 7, 'accent'], [6, 7, 'bold'], [9, 10, 'dim']]);
     expect(rows[3]?.spans).toEqual([[0, 1, 'dim'], [4, 5, 'dim'], [6, 8, 'bold'], [9, 10, 'dim']]);
     expect(rows[0]?.spans).toEqual([[0, 10, 'dim']]);
   });
@@ -120,7 +125,7 @@ describe('markdown tables', () => {
   it('falls back to one "key: value" line per cell when the headers alone do not fit, with an empty row between records', () => {
     const rows = markdownRows('| name | note |\n|-|-|\n| x | alpha beta gamma |\n| y | z |', 12);
     expect(texts(rows)).toEqual(['name: x', 'note: alpha ', 'beta gamma', '', 'name: y', 'note: z']);
-    expect(rows[0]?.spans).toEqual([[0, 4, 'bold']]);
+    expect(rows[0]?.spans).toEqual([[0, 4, 'accent'], [0, 4, 'bold']]);
   });
 
   it('keeps a line with bars that no delimiter row follows as text', () => {
