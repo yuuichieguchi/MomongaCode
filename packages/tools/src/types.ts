@@ -5,7 +5,7 @@ import type { ShellHost } from './builtins/shell.ts';
 import type { MarkerSettle } from './marker-settle.ts';
 import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
-import type { AppliedDiffFields, ElicitationRequestView, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
+import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
@@ -29,6 +29,7 @@ export type ToolResult = {
   output: string;
   notes?: string[];
   content?: ToolContent[];
+  images?: ImageAttachment[];
   plan?: PlanEntry[];
   skill?: SkillActivation;
   toolsLoaded?: string[];
@@ -107,6 +108,7 @@ export type ToolContext = ReconcileContext & {
   interactive?: boolean;
   checkpoint(state: Record<string, unknown> | undefined): void;
   reportProgress(): void;
+  imageInput?: boolean;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

@@ -6,7 +6,7 @@ import { renderToolParameters } from '../../dialect/tool-render.ts';
 import { callArgumentsObject, readableHistoryItemOf } from '../shared/call-arguments.ts';
 import { UnsupportedInputError } from '../shared/failures.ts';
 import { imageSourceOf } from '../shared/image-part.ts';
-import { fenceOf, textOfContent } from '../shared/input-text.ts';
+import { fenceOf, nonImageTextOf, textOfContent } from '../shared/input-text.ts';
 import { isJsonOnlyEnforced, jsonReplyFormatOf } from '../shared/json-reply.ts';
 import type { JsonReplyPlan } from '../shared/json-reply.ts';
 import { ownReasoning } from '../shared/reasoning-origin.ts';
@@ -94,12 +94,17 @@ const pieceOf = (item: AdapterInputItem, origin: ReasoningOrigin, fence: string 
       return { role: 'user', parts: textParts(textOfContent(compactionSummaryMessage(item.summary, 'model', fenceOf(fence)).content)) };
     case 'function_call':
       return { role: 'model', parts: [{ functionCall: { id: item.call_id, name: item.name, args: callArgumentsObject(item.arguments) } }] };
-    case 'function_call_output':
+    case 'function_call_output': {
+      const images =
+        typeof item.output === 'string'
+          ? []
+          : item.output.filter((part): part is Extract<ContentPart, { type: 'input_image' }> => part.type === 'input_image').map(imagePartOf);
       return {
         role: 'user',
         responses: true,
-        parts: [{ functionResponse: { id: item.call_id, name: callNameOf(callNames, item.call_id), response: { output: textOfContent(item.output) } } }],
+        parts: [{ functionResponse: { id: item.call_id, name: callNameOf(callNames, item.call_id), response: { output: nonImageTextOf(item.output) } } }, ...images],
       };
+    }
     case 'message':
       if (item.role === 'system' || item.role === 'developer') return undefined;
       return { role: item.role === 'assistant' ? 'model' : 'user', parts: contentParts(item.content) };
@@ -154,7 +159,12 @@ export const contentsOf = (input: readonly AdapterInputItem[], origin: Reasoning
     if (previous !== undefined && previous.role === piece.role && !startsOwn) {
       previous.ownSeen = previous.ownSeen || piece.own === true;
       previous.foreignCalls.push(...foreignCallsOf(piece, previous.ownSeen));
-      previous.parts.push(...piece.parts);
+      if (previous.responsesOnly && responses) {
+        const merged = [...previous.parts, ...piece.parts];
+        previous.parts = [...merged.filter((part) => 'functionResponse' in part), ...merged.filter((part) => !('functionResponse' in part))];
+      } else {
+        previous.parts.push(...piece.parts);
+      }
       if (piece.signature !== undefined) previous.signatures.push(piece.signature);
       previous.responsesOnly = previous.responsesOnly && responses;
       continue;

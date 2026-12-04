@@ -736,6 +736,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
       status: enumOf(['completed', 'failed']),
       output: string,
       content: { type: 'array' },
+      images: { type: 'array', items: imageSummary },
       truncated: boolean,
       handle: string,
       denial: closed({ source: enumOf(PERMISSION_DENIAL_SOURCES), reason: string }, ['source', 'reason']),
@@ -2335,11 +2336,13 @@ type ReducedEventType =
   | 'context.inherited_compacted'
   | 'context.inherited'
   | 'instructions.loaded'
-  | 'skill.activated';
+  | 'skill.activated'
+  | 'tool.completed';
 
 type PublicPayload =
   | Exclude<RunEventPayload, { type: ReducedEventType }>
   | { type: 'user.message'; text: string; images?: { mediaType: ImageMediaType; byteLength: number }[]; source?: InboxDelivery; attachments?: AttachmentSummary[]; shell?: UserShellRecord[]; peerSender?: PeerSenderMetadata }
+  | (Omit<Extract<RunEventPayload, { type: 'tool.completed' }>, 'images'> & { images?: { mediaType: ImageMediaType; byteLength: number }[] })
   | { type: 'model.requested'; step: number; attempt: number; digest: string; anatomy?: TokenAnatomy; prefix?: Extract<RunEventPayload, { type: 'model.requested' }>['prefix'] }
   | { type: 'run.started'; attempt: number }
   | { type: 'context.compacted'; summary: string; replacedThroughSeq: number; source?: SummarySource; fidelity?: SummaryFidelity; guidelineVersion?: number; tokensBefore?: number; tokensAfter?: number; tokensAfterEstimated?: true }
@@ -2484,6 +2487,13 @@ const toPublicKnownEvent = (event: RunEvent | SessionEvent): PublicRunEvent => {
       return { ...envelope, type: event.type, path: event.path };
     case 'skill.activated':
       return { ...envelope, type: event.type, name: event.name };
+    case 'tool.completed': {
+      const { leaseToken: _leaseToken, images, ...visible } = event;
+      return {
+        ...visible,
+        ...(images === undefined ? {} : { images: images.map((image) => ({ mediaType: image.mediaType, byteLength: base64ByteLength(image.data) })) }),
+      };
+    }
     default: {
       const { leaseToken: _leaseToken, ...visible } = event;
       return visible;

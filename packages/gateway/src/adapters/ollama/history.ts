@@ -3,7 +3,7 @@ import type { AdapterInputItem, ContentPart, ReasoningOrigin } from '@momonga/pr
 import { callArgumentsObject, readableHistoryOf } from '../shared/call-arguments.ts';
 import { UnsupportedInputError } from '../shared/failures.ts';
 import { imageSourceOf, isImagePart } from '../shared/image-part.ts';
-import { fenceOf, reasoningTextOf, textOfContent } from '../shared/input-text.ts';
+import { fenceOf, nonImageTextOf, reasoningTextOf, textOfContent } from '../shared/input-text.ts';
 import { ownReasoning } from '../shared/reasoning-origin.ts';
 
 export type OllamaMessage = Record<string, unknown>;
@@ -11,15 +11,20 @@ export type OllamaMessage = Record<string, unknown>;
 type ToolCall = { function: { name: string; arguments: unknown } };
 type AssistantDraft = { content: string; thinking: string | undefined; toolCalls: ToolCall[]; hasMessage: boolean };
 
+const ollamaImagesOf = (content: string | readonly ContentPart[]): string[] =>
+  typeof content === 'string'
+    ? []
+    : content.filter(isImagePart).map((part) => {
+        const source = imageSourceOf(part);
+        if (source.kind === 'url') {
+          throw new UnsupportedInputError('unsupported_image_url', 'the Ollama adapter accepts images as base64 data: URLs only; the gateway does not fetch URLs', 'input');
+        }
+        return source.data;
+      });
+
 const userMessageOf = (content: string | readonly ContentPart[]): OllamaMessage => {
   if (typeof content === 'string') return { role: 'user', content };
-  const images = content.filter(isImagePart).map((part) => {
-    const source = imageSourceOf(part);
-    if (source.kind === 'url') {
-      throw new UnsupportedInputError('unsupported_image_url', 'the Ollama adapter accepts images as base64 data: URLs only; the gateway does not fetch URLs', 'input');
-    }
-    return source.data;
-  });
+  const images = ollamaImagesOf(content);
   const text = textOfContent(content.filter((part) => !isImagePart(part)));
   return { role: 'user', content: text, ...(images.length === 0 ? {} : { images }) };
 };
@@ -29,6 +34,13 @@ export const ollamaHistoryOf = (input: readonly AdapterInputItem[], origin: Reas
   const namesByCallId = new Map<string, string>();
   let draft: AssistantDraft | undefined;
   let thinking: string | undefined;
+  let pendingToolImages: string[] = [];
+
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return;
+    messages.push({ role: 'user', content: 'Image(s) returned by the preceding tool call(s).', images: pendingToolImages });
+    pendingToolImages = [];
+  };
 
   const flush = (): void => {
     if (draft === undefined) return;
@@ -46,6 +58,7 @@ export const ollamaHistoryOf = (input: readonly AdapterInputItem[], origin: Reas
   };
 
   for (const item of readableHistoryOf(input, fence)) {
+    if (item.type !== 'function_call_output') flushToolImages();
     if (item.type === 'reasoning') {
       const own = ownReasoning(item, origin);
       if (own === undefined) continue;
@@ -76,11 +89,13 @@ export const ollamaHistoryOf = (input: readonly AdapterInputItem[], origin: Reas
       if (name === undefined) {
         throw new UnsupportedInputError('unknown_call_id', `function_call_output "${item.call_id}" has no matching function_call`, 'input');
       }
-      messages.push({ role: 'tool', tool_name: name, content: textOfContent(item.output) });
+      messages.push({ role: 'tool', tool_name: name, content: nonImageTextOf(item.output) });
+      pendingToolImages.push(...ollamaImagesOf(item.output));
     } else if (item.type === 'message' && item.role === 'user') {
       messages.push(userMessageOf(item.content));
     }
   }
   flush();
+  flushToolImages();
   return messages;
 };

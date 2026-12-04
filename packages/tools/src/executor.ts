@@ -119,6 +119,7 @@ type BatchCore = BatchCallbacks & {
   mandate?: { supersededForms: readonly SupersededForm[]; coveredPrograms: readonly CoveredProgram[] };
   hold?: { blockers: readonly HeldFootprint[] };
   sandboxNetwork?: SandboxNetworkSetting;
+  imageInput?: boolean;
 };
 
 export type ExecutionBatchInput = BatchCore & {
@@ -751,6 +752,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       status: result.status,
       output: withNotes(truncated.output, result.notes),
       ...(result.content === undefined ? {} : { content: result.content }),
+      ...(result.images === undefined ? {} : { images: result.images }),
       ...(result.plan === undefined ? {} : { plan: result.plan }),
       ...(result.skill === undefined ? {} : { skill: result.skill }),
       ...(result.toolsLoaded === undefined ? {} : { toolsLoaded: result.toolsLoaded }),
@@ -1707,6 +1709,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(target.decidedPaths === undefined ? {} : { decidedPaths: target.decidedPaths }),
           decidedCwd: decisionFolderOf(target.subject, batch.session.cwd),
           outputFit: fitOfCall(batch.outputFit, call),
+          ...(batch.imageInput === undefined ? {} : { imageInput: batch.imageInput }),
           ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),

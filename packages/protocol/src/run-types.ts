@@ -345,6 +345,7 @@ export type RunEventPayload =
       status: 'completed' | 'failed';
       output: string;
       content?: unknown[];
+      images?: ImageAttachment[];
       truncated?: boolean;
       handle?: string;
       denial?: PermissionDenial;
