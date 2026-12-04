@@ -5,18 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { GIF_FPS, GIF_HEIGHT, GIF_WIDTH } from './plan.ts';
 import type { DemoPlan } from './plan.ts';
 import { buildSceneTrack } from './camera.ts';
 import type { DemoRecording } from './recording.ts';
+
+export { GIF_FPS, GIF_HEIGHT, GIF_WIDTH };
 
 const execFileAsync = promisify(execFile);
 
 export const VIDEO_WIDTH = 1920;
 export const VIDEO_HEIGHT = 1080;
 export const VIDEO_FPS = 30;
-export const GIF_WIDTH = 960;
-export const GIF_HEIGHT = 540;
-export const GIF_FPS = 15;
 
 const OUTRO_FRAMES = 100;
 const XFADE_FRAMES = 10;
@@ -105,6 +105,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   });
   const payloadJson = JSON.stringify({
     version: plan.version,
+    showVersion: plan.showVersion,
     lang: plan.lang,
     title: plan.title,
     subtitle: plan.subtitle,
@@ -122,6 +123,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   }).replaceAll('<', '\\u003c');
 
   const featureLine = escapeHtml(plan.highlights.join('  ·  '));
+  const outroTitle = plan.showVersion ? `${plan.title} v${plan.version}` : plan.title;
 
   return `<!doctype html>
 <html lang="${plan.lang}">
@@ -355,7 +357,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
           <div class="mascot-card" id="outro-el-0">
             <canvas class="mascot-canvas" id="mascot-canvas" width="248" height="210"></canvas>
           </div>
-          <div class="outro-title" id="outro-el-1">MomongaCode v${escapeHtml(plan.version)}</div>
+          <div class="outro-title" id="outro-el-1">${escapeHtml(outroTitle)}</div>
           <div class="outro-sub" id="outro-el-2">${escapeHtml(plan.subtitle)}</div>
           <div class="outro-feat" id="outro-el-3">${featureLine}</div>
           <div class="install-box" id="outro-el-4">
@@ -743,6 +745,8 @@ for (let i = 0; i < DATA.scenes.length; i += 1) {
 const outroStart = cursorFrame;
 window.__totalFrames = cursorFrame + DATA.outroFrames;
 
+const titlebarLabel = (badge) => (DATA.showVersion ? badge + '  ·  v' + DATA.version : badge);
+
 window.__renderFrame = (frameIndex) => {
   const half = DATA.xfadeFrames / 2;
   const timeSec = frameIndex / DATA.fps;
@@ -765,7 +769,7 @@ window.__renderFrame = (frameIndex) => {
         else applyView(inScene, 0);
         const activeScene = alpha < 0.5 ? outScene : inScene;
         titlebarPill.style.opacity = '1';
-        titlebarPill.textContent = activeScene.badge + '  ·  v' + DATA.version;
+        titlebarPill.textContent = titlebarLabel(activeScene.badge);
       } else {
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
@@ -798,7 +802,7 @@ window.__renderFrame = (frameIndex) => {
     canvasB.style.opacity = '0';
     outroLayer.style.opacity = '0';
     titlebarPill.style.opacity = '1';
-    titlebarPill.textContent = scene.badge + '  ·  v' + DATA.version;
+    titlebarPill.textContent = titlebarLabel(scene.badge);
     return;
   }
 
@@ -1036,7 +1040,9 @@ export const renderDemoArtifacts = async (
         '-i',
         tmpMp4,
         '-vf',
-        `fps=${GIF_FPS},scale=${GIF_WIDTH}:${GIF_HEIGHT}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
+        `fps=${plan.gif.fps},scale=${plan.gif.width}:${plan.gif.height}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=${plan.gif.maxColors}:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
+        '-loop',
+        '0',
         tmpGif,
       ],
       { timeout: FFMPEG_TIMEOUT_MS },

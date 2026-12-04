@@ -170,6 +170,18 @@ describe('demo-video built-in scenes and replies', () => {
     expect((await builtInPlan('en')).replies).toEqual(replies);
     expect((await builtInPlan('ja')).replies).toEqual(replies);
   });
+
+  it('builds a version-free 3-scene plan when --readme is passed', async () => {
+    await withRepo((root) => {
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--readme']));
+      expect(plan.showVersion).toBe(false);
+      expect(plan.scenes.map((scene) => scene.id)).toEqual(['desktop-tui', 'terminal', 'proofs']);
+      expect(plan.highlights).toEqual(['Desktop TUI with mouse', 'Built-in /terminal pane', 'Z3 proofs + OS sandbox']);
+      expect(plan.mp4Path).toMatch(/momongacode-readme\.mp4$/);
+      expect(plan.gifPath).toMatch(/momongacode-readme\.gif$/);
+      expect(plan.gif).toEqual({ width: 800, height: 450, fps: 12, maxColors: 96 });
+    });
+  });
 });
 
 describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
@@ -527,6 +539,26 @@ describe('demo-video compositor HTML', () => {
     });
   });
 
+  it('omits version labels in the titlebar and outro when --readme is passed', async () => {
+    await withRepo((root) => {
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--readme']));
+      const recording: DemoRecording = {
+        ...recordingFor('MomongaCode clicked'),
+        scenes: [
+          {
+            ...recordingFor('MomongaCode clicked').scenes[0]!,
+            snapshots: [snapshotAt(0, 'MomongaCode'), snapshotAt(800, 'MomongaCode typing'), snapshotAt(2000, 'MomongaCode clicked')],
+          },
+        ],
+      };
+      const html = buildCompositorHtml(plan, recording);
+      expect(html).toContain('<div class="outro-title" id="outro-el-1">MomongaCode</div>');
+      expect(html).toContain('"showVersion":false');
+      expect(html).not.toContain('MomongaCode v0.5.0');
+      expect(html).not.toContain('MomongaCode v0.6.0');
+    });
+  });
+
   it('transforms the stage per frame from its top-left origin', async () => {
     await htmlFor((html) => {
       expect(html).toContain('translate(');
@@ -633,6 +665,19 @@ describe('demo-video CLI error handling and orchestration', () => {
       expect(code).toBe(EXIT_DEMO_OK);
       expect(h.out()).toContain('momongacode-v0.5.0.mp4');
       expect(h.out()).toContain('momongacode-v0.5.0.gif');
+      expect(h.out()).toContain('docs/assets/momongacode-demo.gif');
+    });
+  });
+
+  it('runs record and render in --readme mode', async () => {
+    await withRepo(async (root) => {
+      fs.mkdirSync(path.join(root, 'packages', 'cli', 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'packages', 'cli', 'dist', 'main.js'), 'export {};\n');
+      const h = makeDeps(root);
+      const code = await runDemoVideo(['--readme', '--update-readme-gif'], h.deps);
+      expect(code).toBe(EXIT_DEMO_OK);
+      expect(h.out()).toContain('momongacode-readme.mp4');
+      expect(h.out()).toContain('momongacode-readme.gif');
       expect(h.out()).toContain('docs/assets/momongacode-demo.gif');
     });
   });

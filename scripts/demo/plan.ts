@@ -7,8 +7,25 @@ export type { DemoReply, DemoSceneSpec } from './steps.ts';
 
 export type DemoLang = 'en' | 'ja';
 
+export const GIF_WIDTH = 960;
+export const GIF_HEIGHT = 540;
+export const GIF_FPS = 15;
+export const GIF_MAX_COLORS = 128;
+export const README_GIF_WIDTH = 800;
+export const README_GIF_HEIGHT = 450;
+export const README_GIF_FPS = 12;
+export const README_GIF_MAX_COLORS = 96;
+
+export type DemoGifSpec = {
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly maxColors: number;
+};
+
 export type DemoPlan = {
   readonly version: string;
+  readonly showVersion: boolean;
   readonly lang: DemoLang;
   readonly title: string;
   readonly subtitle: string;
@@ -20,6 +37,7 @@ export type DemoPlan = {
   readonly websiteUrl: string;
   readonly outDir: string;
   readonly updateReadmeGif: boolean;
+  readonly gif: DemoGifSpec;
   readonly mp4Path: string;
   readonly gifPath: string;
 };
@@ -30,6 +48,7 @@ export type DemoVideoCliArgs = {
   readonly highlightsRaw?: string;
   readonly lang: DemoLang;
   readonly outDir?: string;
+  readonly readme: boolean;
   readonly updateReadmeGif: boolean;
   readonly help: boolean;
 };
@@ -50,6 +69,7 @@ export const DEMO_VIDEO_USAGE = [
   '  --highlights <a|b|c>      Pipe-separated release highlight badges (max 3)',
   '  --lang <en|ja>            Copy language (default: en)',
   '  --out-dir <dir>           Output directory (default: dist/demo)',
+  '  --readme                  Build a version-free 3-scene README demo (Desktop TUI, /terminal, proofs)',
   '  --update-readme-gif       Also copy generated GIF to docs/assets/momongacode-demo.gif',
   '  -h, --help                Show this help text',
 ].join('\n');
@@ -72,6 +92,7 @@ export const parseDemoVideoArgs = (argv: readonly string[]): DemoVideoCliArgs =>
   let highlightsRaw: string | undefined;
   let lang: DemoLang = 'en';
   let outDir: string | undefined;
+  let readme = false;
   let updateReadmeGif = false;
   let help = false;
 
@@ -88,6 +109,10 @@ export const parseDemoVideoArgs = (argv: readonly string[]): DemoVideoCliArgs =>
     if (arg === undefined) continue;
     if (arg === '--help' || arg === '-h') {
       help = true;
+      continue;
+    }
+    if (arg === '--readme') {
+      readme = true;
       continue;
     }
     if (arg === '--update-readme-gif') {
@@ -132,6 +157,7 @@ export const parseDemoVideoArgs = (argv: readonly string[]): DemoVideoCliArgs =>
     ...(highlightsRaw === undefined ? {} : { highlightsRaw }),
     lang,
     ...(outDir === undefined ? {} : { outDir }),
+    readme,
     updateReadmeGif,
     help,
   };
@@ -301,6 +327,13 @@ const SCENE_STEPS: readonly { readonly id: SceneId; readonly steps: readonly Dem
   },
 ];
 
+export const README_SCENE_IDS: readonly SceneId[] = ['desktop-tui', 'terminal', 'proofs'];
+
+export const readmeHighlights = (lang: DemoLang): readonly string[] =>
+  lang === 'ja'
+    ? ['マウス対応のデスクトップ風 TUI', 'ターミナルペイン', 'Z3 権限検証 + OS サンドボックス']
+    : ['Desktop TUI with mouse', 'Built-in /terminal pane', 'Z3 proofs + OS sandbox'];
+
 export const builtInScenes = (lang: DemoLang): readonly DemoSceneSpec[] =>
   SCENE_STEPS.map(({ id, steps }) => ({ id, ...SCENE_COPY[lang][id], steps }));
 
@@ -321,7 +354,8 @@ export const readCliPackageVersion = (repoRoot: string): string => {
 
 export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPlan => {
   const version = args.version ?? readCliPackageVersion(repoRoot);
-  const override = readVersionOverride(repoRoot, version);
+  const showVersion = !args.readme;
+  const override = args.readme ? undefined : readVersionOverride(repoRoot, version);
 
   let highlights: string[] = [];
   if (override?.highlights !== undefined && override.highlights.length > 0) {
@@ -340,10 +374,17 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
   }
 
   if (highlights.length === 0) {
-    highlights = [...defaultHighlights(args.lang)];
+    highlights = args.readme ? [...readmeHighlights(args.lang)] : [...defaultHighlights(args.lang)];
   }
 
-  const scenes = override?.scenes ?? builtInScenes(args.lang);
+  const allBuiltInScenes = builtInScenes(args.lang);
+  const scenes = args.readme
+    ? README_SCENE_IDS.map((id) => {
+        const found = allBuiltInScenes.find((scene) => scene.id === id);
+        if (found === undefined) throw new DemoVideoInputError(`missing built-in README scene: ${id}`);
+        return found;
+      })
+    : (override?.scenes ?? allBuiltInScenes);
   assertScenes(scenes, (message) => new DemoVideoInputError(message));
   const replies = override?.replies ?? BUILT_IN_REPLIES;
 
@@ -354,10 +395,14 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
       : 'Desktop-app experience in your terminal — formally verified.');
 
   const outDir = path.resolve(repoRoot, args.outDir ?? path.join('dist', 'demo'));
-  const stem = `momongacode-v${version}`;
+  const stem = args.readme ? 'momongacode-readme' : `momongacode-v${version}`;
+  const gif: DemoGifSpec = args.readme
+    ? { width: README_GIF_WIDTH, height: README_GIF_HEIGHT, fps: README_GIF_FPS, maxColors: README_GIF_MAX_COLORS }
+    : { width: GIF_WIDTH, height: GIF_HEIGHT, fps: GIF_FPS, maxColors: GIF_MAX_COLORS };
 
   return {
     version,
+    showVersion,
     lang: args.lang,
     title: 'MomongaCode',
     subtitle,
@@ -369,6 +414,7 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     websiteUrl: 'https://momongacode.com',
     outDir,
     updateReadmeGif: args.updateReadmeGif,
+    gif,
     mp4Path: path.join(outDir, `${stem}.mp4`),
     gifPath: path.join(outDir, `${stem}.gif`),
   };
