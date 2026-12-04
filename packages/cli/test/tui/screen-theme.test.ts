@@ -255,7 +255,7 @@ describe('the five built-in sets', () => {
       const removed = hueOf((set['diff.removed'][side] as Paint).truecolor);
       expect(added > 190 && added < 230, `added on ${side}`).toBe(true);
       expect(removed > 20 && removed < 45, `removed on ${side}`).toBe(true);
-      for (const name of ['error', 'success', 'warning', 'diff.added', 'diff.removed', 'accent', 'user', 'code', 'choice.selected'] as const) {
+      for (const name of ['error', 'success', 'warning', 'diff.added', 'diff.removed', 'accent', 'user', 'code', 'link', 'choice.selected'] as const) {
         const { truecolor } = set[name][side] as Paint;
         expect(isGreenish(truecolor) || isReddish(truecolor), `${name} on ${side}`).toBe(false);
         expect(RED_OR_GREEN, name).not.toContain(set[name].ansi16);

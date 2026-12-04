@@ -47,7 +47,7 @@ export const piecesOf = (row: Row, selected: readonly [number, number] | undefin
     const to = sorted[index + 1] ?? row.text.length;
     const covers = ([start, end]: readonly [number, number, ...unknown[]]): boolean => start <= from && end >= to;
     const link = links.find(covers);
-    const tokens: StyleToken[] = [...row.spans.filter(covers).map((span) => span[2]), ...(link === undefined ? [] : ['link' as const])];
+    const tokens: StyleToken[] = [...(link === undefined ? [] : ['link' as const]), ...row.spans.filter(covers).map((span) => span[2])];
     const surface = surfaceAt(fills, displayWidth(row.text.slice(0, from)));
     const base = { ...styleOf(tokens), ...filledStyle(surface) };
     return { text: row.text.slice(from, to), style: selected !== undefined && covers(selected) ? { ...base, ...selectionOver(surface) } : base, url: link?.[2] };

@@ -17,13 +17,13 @@ describe('setext headings', () => {
   it('shows a line over a row of = or - as a heading, without the underline', () => {
     const rows = markdownRows('Title\n===\n\nSecond *part*\n---\nbody', 40);
     expect(texts(rows)).toEqual(['Title', '', 'Second part', 'body']);
-    expect(spans(rows)).toEqual([[[0, 5, 'bold']], [], [[7, 11, 'italic'], [0, 11, 'bold']], []]);
+    expect(spans(rows)).toEqual([[[0, 5, 'accent'], [0, 5, 'bold']], [], [[0, 11, 'accent'], [0, 11, 'bold'], [7, 11, 'italic']], []]);
   });
 
   it('makes every line of the paragraph over the underline a heading', () => {
     const rows = markdownRows('first line\nsecond line\n===', 40);
     expect(texts(rows)).toEqual(['first line', 'second line']);
-    expect(spans(rows)).toEqual([[[0, 10, 'bold']], [[0, 11, 'bold']]]);
+    expect(spans(rows)).toEqual([[[0, 10, 'accent'], [0, 10, 'bold']], [[0, 11, 'accent'], [0, 11, 'bold']]]);
   });
 
   it('keeps a rule a rule after a blank line and after a list item, and an underline with nothing over it literal', () => {

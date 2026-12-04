@@ -8,6 +8,7 @@ import { Control } from './control.tsx';
 import { cardModelForms, fit } from './footer.tsx';
 import type { FooterFacts } from './footer.tsx';
 import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
+import type { StyleToken } from './tokens.ts';
 import { cutToWidth, displayWidth, inertText, isPrintableAscii, segmentsOf } from './wrap.ts';
 
 const FIRST_PREFIX = '> ';
@@ -254,6 +255,15 @@ export const infoControlAt = (facts: FooterFacts | undefined, columns: number, f
 
 export type InfoRowProps = { facts: FooterFacts | undefined; columns: number; filled: boolean; lit: InfoControl | undefined };
 
+const MODE_TOKENS: Readonly<Record<string, StyleToken>> = {
+  acceptEdits: 'accent',
+  plan: 'success',
+  auto: 'warning',
+  bypassPermissions: 'error',
+};
+
+export const modeTokenOf = (mode: string): StyleToken => MODE_TOKENS[mode] ?? 'dim';
+
 export function InfoRow({ facts, columns, filled, lit }: InfoRowProps) {
   if (facts === undefined) return <Text> </Text>;
   const layout = infoLayout(facts, columns, filled);
@@ -267,8 +277,8 @@ export function InfoRow({ facts, columns, filled, lit }: InfoRowProps) {
         </Text>
       )}
       {layout.modeGap > 0 ? ' '.repeat(layout.modeGap) : null}
-      {layout.mode === undefined ? null : (
-        <Text dimColor {...modeStyle}>
+      {layout.mode === undefined || facts.mode === undefined ? null : (
+        <Text {...styleOf([modeTokenOf(facts.mode)])} {...modeStyle}>
           {layout.mode.label}
         </Text>
       )}

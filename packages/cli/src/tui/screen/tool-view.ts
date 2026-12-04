@@ -86,10 +86,12 @@ export const toolBlockRows = (entry: ToolEntry, width: number, keys: KeyTable): 
 
 export const elapsedSecondsOf = (entry: ToolEntry): number => Math.max(0, Math.floor((entry.shownAt - (entry.startedAt ?? entry.calledAt)) / 1000));
 
-export const runningToolText = (entry: ToolEntry, a11y: A11y): string => {
+export const runningToolMark = (entry: ToolEntry, a11y: A11y): string => {
   const seconds = elapsedSecondsOf(entry);
-  return `${a11y.reducedMotion ? STATIC_MARK : SPINNER_FRAMES[seconds % SPINNER_FRAMES.length]} ${entry.title} · ${seconds}s`;
+  return a11y.reducedMotion ? STATIC_MARK : (SPINNER_FRAMES[seconds % SPINNER_FRAMES.length] ?? STATIC_MARK);
 };
+
+export const runningToolText = (entry: ToolEntry, a11y: A11y): string => `${runningToolMark(entry, a11y)} ${entry.title} · ${elapsedSecondsOf(entry)}s`;
 
 
 export const hasOutput = (entry: ToolEntry): boolean => entry.denial === undefined && (entry.diff !== undefined || entry.tail !== undefined);
@@ -110,11 +112,11 @@ const diffFillOf = (row: Row): FillName | undefined => {
   return span === undefined || span[0] !== 0 || span[1] !== row.text.length ? undefined : DIFF_FILLS[span[2]];
 };
 
-export const onToolSurface = (rows: readonly Row[], width: number): Row[] =>
+export const onToolSurface = (rows: readonly Row[], width: number, barToken: StyleToken = 'accent'): Row[] =>
   rows.map((row) => {
     const diff = diffFillOf(row);
     const fills: RowFill[] = diff === undefined ? [{ surface: 'surface.tool', from: 0, to: width }] : [{ surface: 'surface.tool', from: 0, to: TOOL_GUTTER.length }, { surface: diff, from: TOOL_GUTTER.length, to: width }];
-    return behindGutter(row, TOOL_GUTTER, [[0, 1, 'accent']], fills);
+    return behindGutter(row, TOOL_GUTTER, [[0, 1, barToken]], fills);
   });
 
 export const toolSurfaceWidth = (width: number): number => Math.max(1, width - TOOL_GUTTER.length);

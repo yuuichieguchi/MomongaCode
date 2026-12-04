@@ -11,10 +11,10 @@ import type { StyleToken } from './tokens.ts';
 import { openThoughtRows, thoughtRows } from './thought.ts';
 import type { ThoughtEntry, ThoughtWrap } from './thought.ts';
 import { bubbleWidth, bubbleWrapWidth } from './surface.ts';
-import { onToolSurface, runningToolText, toolBlockRows, toolSurfaceWidth } from './tool-view.ts';
+import { elapsedSecondsOf, onToolSurface, runningToolMark, toolBlockRows, toolSurfaceWidth } from './tool-view.ts';
 import type { RowFacts } from './tool-view.ts';
 import { behindGutter, displayWidth, edgeRow, inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
-import type { Row, RowFill, Span } from './wrap.ts';
+import type { Row, RowFill, Span, WrapOptions } from './wrap.ts';
 
 export const shown = inertText;
 
@@ -76,21 +76,37 @@ const COMMAND_SECTION_LINE = /^(?:Outside the proof:|Commands|Keys|Mouse|Status|
 const COMMAND_TITLE_LINE = /^(?:policy verification of |sandbox check on )/;
 const KEY_VALUE_LINE = /^(\s*)(status|counterexample|replay|proves|does not prove|note|model|folder|security|run|entries|checked|usage|time per phase|Unix sockets|description|location|policy|settingsPolicy|authority|seal|taint)(:\s*)(.*)$/;
 
-const wrapLineWithSpans = (line: string, width: number, lineSpans: readonly Span[]): Row[] => {
-  const rows = wrapLine(line, width);
+const wrapLineWithSpans = (line: string, width: number, lineSpans: readonly Span[], options: WrapOptions = {}): Row[] => {
+  const rows = wrapLine(line, width, options);
   if (lineSpans.length === 0) return rows;
   let offset = 0;
-  return rows.map((row) => {
+  return rows.map((row, index) => {
+    const prefixLength = (index === 0 ? (options.first ?? '') : (options.rest ?? '')).length;
     const rowStart = offset;
-    const rowEnd = offset + row.text.length;
+    const rowEnd = offset + row.text.length - prefixLength;
     offset = rowEnd;
     const mapped: Span[] = [];
     for (const [start, end, token] of lineSpans) {
       if (start < rowEnd && end > rowStart) {
-        mapped.push([Math.max(start, rowStart) - rowStart, Math.min(end, rowEnd) - rowStart, token]);
+        mapped.push([Math.max(start, rowStart) - rowStart + prefixLength, Math.min(end, rowEnd) - rowStart + prefixLength, token]);
       }
     }
     return mapped.length === 0 ? row : { ...row, spans: [...row.spans, ...mapped] };
+  });
+};
+
+const wrapTextWithSpans = (text: string, width: number, textSpans: readonly Span[], options: WrapOptions = {}): Row[] => {
+  let lineStart = 0;
+  return text.split('\n').flatMap((line, index) => {
+    const lineEnd = lineStart + line.length;
+    const lineSpans: Span[] = [];
+    for (const [start, end, token] of textSpans) {
+      if (start < lineEnd && end > lineStart) {
+        lineSpans.push([Math.max(start, lineStart) - lineStart, Math.min(end, lineEnd) - lineStart, token]);
+      }
+    }
+    lineStart = lineEnd + 1;
+    return wrapLineWithSpans(line, width, lineSpans, index === 0 ? options : { ...options, first: options.rest ?? '' });
   });
 };
 
@@ -138,17 +154,75 @@ const commandOutputRows = (text: string, width: number): Row[] => shown(text).sp
 
 const ENDED: readonly ToolEntry['status'][] = ['completed', 'failed', 'unknown'];
 
+const TOOL_STATUS_TOKENS: Readonly<Record<ToolEntry['status'], StyleToken>> = {
+  completed: 'success',
+  failed: 'error',
+  awaiting_approval: 'warning',
+  running: 'accent',
+  requested: 'dim',
+  unknown: 'dim',
+};
+
+const KNOWN_TOOL_VERB_PREFIXES: readonly string[] = [
+  'Read output of ',
+  'Read output ',
+  'Search history for ',
+  'Read history of ',
+  'Search memories for ',
+  'Send message to ',
+  'Read ',
+  'Edit ',
+  'Write ',
+  'Glob ',
+  'Grep ',
+  'Fetch ',
+  'Search ',
+  'LSP ',
+  'Stop ',
+];
+
+const toolVerbSpanLength = (entry: ToolEntry, title: string): number | undefined => {
+  const matched = KNOWN_TOOL_VERB_PREFIXES.find((prefix) => title.startsWith(prefix));
+  if (matched !== undefined) return matched.length - 1;
+  if (entry.name !== undefined && entry.name !== '' && title.toLowerCase().startsWith(`${entry.name.toLowerCase()} `)) {
+    return entry.name.length;
+  }
+  return undefined;
+};
+
+const isShellCommandTitle = (entry: ToolEntry, title: string): boolean => entry.toolKind === 'execute' || title.startsWith('! ') || title.startsWith('!! ');
+
+const toolHeaderRows = (entry: ToolEntry, width: number, a11y: RowFacts['a11y']): Row[] => {
+  const mark = entry.status === 'running' ? runningToolMark(entry, a11y) : toolMark(entry.status);
+  const shownTitle = shown(entry.title);
+  const suffix = entry.status === 'running' ? ` · ${elapsedSecondsOf(entry)}s` : '';
+  const fullText = `${mark} ${shownTitle}${suffix}`;
+  const titleStart = mark.length + 1;
+  const titleEnd = titleStart + shownTitle.length;
+  const spans: Span[] = [[0, mark.length, TOOL_STATUS_TOKENS[entry.status]]];
+  if (shownTitle.length > 0) {
+    const verbLength = toolVerbSpanLength(entry, shownTitle);
+    if (verbLength !== undefined) {
+      spans.push([titleStart, titleStart + verbLength, 'banner.fur'], [titleStart, titleStart + verbLength, 'bold']);
+    } else if (!isShellCommandTitle(entry, shownTitle)) {
+      spans.push([titleStart, titleEnd, 'bold']);
+    }
+  }
+  if (suffix.length > 0) spans.push([titleEnd, fullText.length, 'dim']);
+  return wrapTextWithSpans(fullText, width, spans, { files: entry.fileLinks ?? NO_FILE_LINKS });
+};
+
 const plainToolRows = (entry: ToolEntry, width: number, { keys, a11y }: RowFacts): Row[] => {
   if (a11y.screenReader && !ENDED.includes(entry.status)) return [];
   return [
-    ...wrapText(shown(entry.status === 'running' ? runningToolText(entry, a11y) : `${toolMark(entry.status)} ${entry.title}`), width, { files: entry.fileLinks ?? NO_FILE_LINKS }),
+    ...toolHeaderRows(entry, width, a11y),
     ...(entry.status === 'failed' && entry.denial !== undefined ? wrapText(withoutTabs(escapeTerminalLine(describeDenial(entry.denial))), width, { token: 'error' }) : []),
     ...toolBlockRows(entry, width, keys),
   ];
 };
 
 const toolRows = (entry: ToolEntry, width: number, facts: RowFacts): Row[] => {
-  if (facts.filled === true) return onToolSurface(plainToolRows(entry, toolSurfaceWidth(width), facts), width);
+  if (facts.filled === true) return onToolSurface(plainToolRows(entry, toolSurfaceWidth(width), facts), width, TOOL_STATUS_TOKENS[entry.status]);
   return plainToolRows(entry, width, facts);
 };
 
@@ -191,6 +265,18 @@ export const openThoughtRowsFrom = (entry: ThoughtEntry, width: number, before: 
 const plainBannerRows = (banner: Extract<Entry, { kind: 'banner' }>['banner'], width: number): Row[] =>
   [...textLines(banner.config, banner.model, banner.cwd), ...banner.notices.map((notice) => `! ${notice}`)].flatMap((line) => wrapText(shown(line), width));
 
+const planItemRows = (item: Extract<Entry, { kind: 'plan' }>['entries'][number], width: number): Row[] => {
+  const box = item.status === 'completed' ? '[x]' : item.status === 'in_progress' ? '[~]' : '[ ]';
+  const text = shown(`${box} ${item.content}`);
+  const spans: Span[] =
+    item.status === 'completed'
+      ? [[0, box.length, 'success'], [box.length, text.length, 'dim']]
+      : item.status === 'in_progress'
+        ? [[0, text.length, 'accent'], [0, text.length, 'bold']]
+        : [[0, box.length, 'dim']];
+  return wrapTextWithSpans(text, width, spans);
+};
+
 export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[] => {
   switch (entry.kind) {
     case 'banner':
@@ -207,7 +293,7 @@ export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[]
     case 'tool':
       return toolRows(entry, width, facts);
     case 'plan':
-      return entry.entries.flatMap((item) => wrapText(shown(`${item.status === 'completed' ? '[x]' : item.status === 'in_progress' ? '[~]' : '[ ]'} ${item.content}`), width));
+      return entry.entries.flatMap((item) => planItemRows(item, width));
     case 'notice':
       return wrapText(shown(entry.text), width, { token: NOTICE_TOKENS[entry.level] });
     case 'error':
