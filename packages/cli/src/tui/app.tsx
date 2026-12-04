@@ -2569,8 +2569,6 @@ export function App(props: AppProps) {
     keys,
     timers,
     now,
-    columns: hostWidth('replacing', terminalState),
-    rows: layoutRows,
     fullscreen: terminalState.screen === 'fullscreen',
     overlays: overlayPorts,
     compact: runCompaction,
@@ -4002,7 +4000,7 @@ export function App(props: AppProps) {
   const shownFeed = shownAgent === undefined ? feed : agentFeed;
   shownFeedRef.current = shownFeed;
   const transcriptAllocation = panel === undefined ? allocation : allocate(layoutRows, { ...rowRequests, panel: 0 });
-  const followedStart = fullscreen && panel !== undefined && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
+  const followedStart = fullscreen && panel !== undefined && !inspector.shown && !toolViewWillShow && (phase.kind === 'starting' || beforeConversation) && onlyEntry?.kind === 'banner' ? onlyEntry.banner : undefined;
   const listFollows = followedStart !== undefined;
   const figureFits = followedStart === undefined ? true : bannerRows({ ...followedStart, figure: true }, transcriptWidth).length <= allocation.viewport;
   const homeFigureShown = homeShown && homeLayout(columns, allocation.viewport, homeFolder, homeNoticeRowsCount).showFigure;
@@ -4700,7 +4698,7 @@ export function App(props: AppProps) {
         fullWidthFooter={fullscreen && !a11y.screenReader}
         allocation={regionAllocation}
         paneRows={paneRows}
-        panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view : toolView.shown ? toolView.view : undefined)}
+        panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view(regionAllocation.input, columns) : toolView.shown ? toolView.view : undefined)}
         panelFollows={followRows}
         settings={settingsShown ? settings.view(layoutRows - settingsPanelRows, columns) : undefined}
         regions={{
@@ -4716,7 +4714,7 @@ export function App(props: AppProps) {
           transcript: homeShown ? (
             <HomeView width={columns} height={allocation.viewport} folder={homeFolder} notices={homeNotices} filled={filled} highlighted={homeFocusCard ?? (shownHover?.place === 'home' ? shownHover.row : undefined)} />
           ) : fullscreen && inspector.shown ? (
-            inspector.view
+            inspector.view(panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport), columns)
           ) : fullscreen && toolView.shown ? (
             toolView.view
           ) : fullscreen ? (

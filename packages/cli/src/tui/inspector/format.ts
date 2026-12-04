@@ -127,7 +127,8 @@ export const badgeForToolStatus = (status: string): string => {
 };
 
 export const visibleWindow = <T>(items: readonly T[], selected: number, maxRows: number): { start: number; rows: readonly T[] } => {
-  const height = Math.max(1, maxRows);
+  if (maxRows <= 0 || items.length === 0) return { start: 0, rows: [] };
+  const height = maxRows;
   if (items.length <= height) return { start: 0, rows: items };
   const clamped = Math.max(0, Math.min(selected, items.length - 1));
   const start = Math.max(0, Math.min(items.length - height, clamped - Math.floor(height / 2)));
