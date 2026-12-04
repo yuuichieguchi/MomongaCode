@@ -13,6 +13,7 @@ import { powerShellToolFor } from './powershell.ts';
 import { webFetchTool } from './web-fetch.ts';
 import { webSearchToolFor } from './web-search.ts';
 import { lspTool } from './lsp.ts';
+import { enterPlanModeTool, exitPlanModeTool } from './plan-mode.ts';
 import { writeTool } from './write.ts';
 
 export { buildSandboxPolicy } from './sandbox-policy.ts';
@@ -23,6 +24,8 @@ export { createWebSearchTool, parseDuckDuckGoHtml, parseWebSearchInput, resolveW
 export type { ConcreteWebSearchProvider, WebSearchCreateOptions, WebSearchEndpoints, WebSearchInput, WebSearchOfferConfig, WebSearchProviderName, WebSearchResultItem } from './web-search.ts';
 export { LSP_TOOL_TIMEOUT_MS, lspTool, postWriteDiagnosticsSuffix } from './lsp.ts';
 export type { LspToolInput } from './lsp.ts';
+export { EXIT_PLAN_MAX_CHARS, PLAN_MODE_TOOL_TIMEOUT_MS, PLAN_PREVIEW_MAX_CHARS, PLAN_PREVIEW_MAX_LINES, PLAN_REQUEST_CHANGES_LABEL, enterPlanModeTool, exitPlanModeTool, planPreviewOf } from './plan-mode.ts';
+export type { NonPlanMode } from './plan-mode.ts';
 
 export type { BuiltinToolOffer } from './bash.ts';
 
@@ -42,4 +45,5 @@ export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [
   webFetchTool,
   webSearchToolFor(offer),
   lspTool,
+  ...(offer.planModeTools === false ? [] : [enterPlanModeTool, exitPlanModeTool]),
 ];

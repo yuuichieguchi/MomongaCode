@@ -5,7 +5,7 @@ import type { ShellHost } from './builtins/shell.ts';
 import type { MarkerSettle } from './marker-settle.ts';
 import type { PermissionSubject } from '@momonga/policy';
 import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
-import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
+import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, PermissionMode, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { LspHost } from './lsp/index.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
@@ -57,6 +57,14 @@ export type ToolSessionState = {
   cwd: string;
   workingDirectory: string;
   readLedger: Map<string, { sha256: string; mtimeMs: number }>;
+  planReturnMode?: Exclude<PermissionMode, 'plan'>;
+};
+
+export type PlanModeHost = {
+  readonly currentMode: PermissionMode;
+  readonly returnMode: Exclude<PermissionMode, 'plan'>;
+  enter(reason?: string): Promise<{ previousMode: PermissionMode; changed: boolean }>;
+  exit(targetMode: Exclude<PermissionMode, 'plan'>): Promise<{ mode: PermissionMode; changed: boolean }>;
 };
 
 export type SubjectContext = {
@@ -111,6 +119,7 @@ export type ToolContext = ReconcileContext & {
   reportProgress(): void;
   imageInput?: boolean;
   lsp?: LspHost;
+  planMode?: PlanModeHost;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

@@ -65,6 +65,32 @@ describe('AskUserQuestion protocol helpers', () => {
     expect(userQuestionOfSchema({ [USER_QUESTION_SCHEMA_KEY]: { header: '', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] } })).toBeUndefined();
     expect(userQuestionOfSchema({ [USER_QUESTION_SCHEMA_KEY]: { header: 'H', multiSelect: false, options: [{ label: 'OnlyOne' }] } })).toBeUndefined();
     expect(userQuestionOfSchema({ [USER_QUESTION_SCHEMA_KEY]: { header: 'H', multiSelect: 'no', options: [{ label: 'A' }, { label: 'B' }] } })).toBeUndefined();
+    expect(userQuestionOfSchema({ [USER_QUESTION_SCHEMA_KEY]: { header: 'H', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }], otherLabel: '' } })).toBeUndefined();
+    expect(userQuestionOfSchema({ [USER_QUESTION_SCHEMA_KEY]: { header: 'H', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }], otherLabel: 123 } })).toBeUndefined();
+  });
+
+  it('round-trips optional otherLabel and omits empty/unset otherLabel', () => {
+    const withCustomOther = userQuestionSchemaOf({
+      header: 'Approve plan',
+      question: 'Review the plan',
+      options: [{ label: 'Approve (manual mode)' }, { label: 'Approve and auto-accept edits' }],
+      multiSelect: false,
+      otherLabel: '  Request changes  ',
+    });
+    expect(userQuestionOfSchema(withCustomOther)).toEqual({
+      header: 'Approve plan',
+      multiSelect: false,
+      options: [{ label: 'Approve (manual mode)' }, { label: 'Approve and auto-accept edits' }],
+      otherLabel: 'Request changes',
+    });
+
+    const withBlankOther = userQuestionSchemaOf({
+      header: 'H',
+      question: 'Q',
+      options: [{ label: 'A' }, { label: 'B' }],
+      otherLabel: '   ',
+    });
+    expect(userQuestionOfSchema(withBlankOther)?.otherLabel).toBeUndefined();
   });
 
   it('formats hookNotificationOf without mentioning an MCP server for AskUserQuestion', () => {

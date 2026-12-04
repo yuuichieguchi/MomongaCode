@@ -14,12 +14,14 @@ export type UserQuestionItem = {
   readonly question: string;
   readonly options: readonly UserQuestionOption[];
   readonly multiSelect?: boolean;
+  readonly otherLabel?: string;
 };
 
 export type UserQuestionMeta = {
   readonly header: string;
   readonly multiSelect: boolean;
   readonly options: readonly UserQuestionOption[];
+  readonly otherLabel?: string;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -41,6 +43,7 @@ export const userQuestionSchemaOf = (item: UserQuestionItem): Record<string, unk
       header: item.header,
       multiSelect,
       options: item.options.map((option) => (option.description === undefined ? { label: option.label } : { label: option.label, description: option.description })),
+      ...(item.otherLabel !== undefined && item.otherLabel.trim() !== '' ? { otherLabel: item.otherLabel.trim() } : {}),
     },
   };
 };
@@ -60,7 +63,11 @@ export const userQuestionOfSchema = (schema: Record<string, unknown>): UserQuest
   const header = raw['header'];
   const multiSelect = raw['multiSelect'];
   const rawOptions = raw['options'];
+  const rawOtherLabel = raw['otherLabel'];
   if (typeof header !== 'string' || header.trim() === '' || typeof multiSelect !== 'boolean' || !Array.isArray(rawOptions) || rawOptions.length < 2) {
+    return undefined;
+  }
+  if (rawOtherLabel !== undefined && (typeof rawOtherLabel !== 'string' || rawOtherLabel.trim() === '')) {
     return undefined;
   }
   const options: UserQuestionOption[] = [];
@@ -69,5 +76,10 @@ export const userQuestionOfSchema = (schema: Record<string, unknown>): UserQuest
     if (parsed === undefined) return undefined;
     options.push(parsed);
   }
-  return { header, multiSelect, options };
+  return {
+    header,
+    multiSelect,
+    options,
+    ...(rawOtherLabel === undefined ? {} : { otherLabel: rawOtherLabel.trim() }),
+  };
 };

@@ -502,7 +502,7 @@ export const createTuiBackend = (
                   ...(frame.data.name === undefined ? {} : { name: frame.data.name }),
                   ...(frame.data.inbound === undefined ? {} : { inbound: frame.data.inbound }),
                 });
-              }
+              } else if (frame.data.type === 'mode.changed' && frame.data.mode !== 'unknown') handlers.modeChanged?.(frame.data.mode);
             }
           },
           onDaemonStopping: () => undefined,

@@ -246,7 +246,13 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     helperSelf: options.helperSelf,
   });
 
-  const builtinOfferOf = async (session: Session, env: ToolEnv, snapshot: UserSnapshot, signal: AbortSignal): Promise<BuiltinToolOffer> => {
+  const builtinOfferOf = async (
+    session: Session,
+    env: ToolEnv,
+    snapshot: UserSnapshot,
+    signal: AbortSignal,
+    planModeTools = true,
+  ): Promise<BuiltinToolOffer> => {
     const held = await holdSandbox(sandboxes, env, signal);
     const { sandbox, powershell } = held;
     const shell = await held.shell().finally(() => held.done());
@@ -257,6 +263,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       sandboxNetwork: await settings.sandboxNetwork(session, signal),
       shell,
       ...(powershell === undefined ? {} : { powershell: { sandbox: powershell.sandbox.kind } }),
+      ...(planModeTools ? {} : { planModeTools: false }),
       webSearch: {
         provider: userSettings.webSearch.provider,
         ...(userSettings.webSearch.searxngUrl === undefined ? {} : { searxngUrl: userSettings.webSearch.searxngUrl }),
@@ -412,7 +419,7 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       }
 
       const registry = createToolRegistry();
-      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal))) registry.register(tool);
+      for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal, run.parentRunId === null))) registry.register(tool);
       if (trust === 'trusted') for (const tool of operationTools.tools(snapshot)) registry.register(tool);
       for (const tool of additionalTools ?? []) registry.register(tool);
       for (const source of sources) registry.addSource(source);

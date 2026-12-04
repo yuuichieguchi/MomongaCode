@@ -8,7 +8,7 @@ import type { PermissionRule } from '@momonga/policy';
 import { makeLayout, ruleFor } from '../helpers.ts';
 import { makeBuiltins } from './fixtures.ts';
 
-const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP'];
+const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP', 'EnterPlanMode', 'ExitPlanMode'];
 
 type Definition = ToolDefinition<Record<string, unknown>>;
 
@@ -70,6 +70,8 @@ describe('createBuiltinTools', () => {
       ['WebFetch', 'fetch', 'read_only', 30_000],
       ['WebSearch', 'search', 'read_only', 30_000],
       ['LSP', 'read', 'read_only', 30_000],
+      ['EnterPlanMode', 'think', 'read_only', 5_000],
+      ['ExitPlanMode', 'think', 'read_only', 5_000],
     ]);
     const bash = tools.find((tool: AnyTool) => tool.name === 'Bash');
     expect([bash?.kind, bash?.sideEffect]).toEqual(['execute', 'exec']);
@@ -128,6 +130,8 @@ describe('createBuiltinTools', () => {
       Read: ['file_path', 'limit', 'offset'],
       Write: ['content', 'file_path'],
       Edit: ['file_path', 'new_string', 'old_string', 'replace_all'],
+      EnterPlanMode: ['reason'],
+      ExitPlanMode: ['plan'],
       Glob: ['path', 'pattern'],
       Grep: ['-A', '-B', '-C', '-i', '-n', 'glob', 'head_limit', 'multiline', 'offset', 'output_mode', 'path', 'pattern', 'type'],
       Bash: ['command', 'description', 'network', 'run_in_background', 'timeout'],

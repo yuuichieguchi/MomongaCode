@@ -3,7 +3,7 @@ import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered 
 import { canonicalJson, hostPaths, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import { diffFieldsOf, isUserQuestionServer, termsOf } from '@momonga/protocol';
 import type { HeldLink, PermissionOption, RunEventPayload, RunState, ToolAwait } from '@momonga/protocol';
-import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
+import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, PlanModeHost, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
 import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
 import type { AnnouncedRowInput, Run, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
@@ -419,6 +419,27 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     permissionMode: session.permissionMode,
   });
   const lsp = options.tools.lspHost?.(session, policy.env, trusted);
+  const interactive = isInteractiveRun(options.store, run);
+  const sessionState = options.tools.sessionState(session);
+  const planMode: PlanModeHost | undefined =
+    run.parentRunId === null && ctx.delegation === undefined && interactive
+      ? {
+          currentMode: session.permissionMode,
+          returnMode: sessionState.planReturnMode ?? 'manual',
+          enter: async () => {
+            const live = heldSessionOf(options.store, session.id);
+            if (live.permissionMode === 'plan') return { previousMode: 'plan', changed: false };
+            sessionState.planReturnMode = live.permissionMode;
+            const res = options.store.setPermissionMode(session.id, 'plan');
+            return { previousMode: live.permissionMode, changed: res.kind === 'ok' && res.changed };
+          },
+          exit: async (targetMode) => {
+            const res = options.store.setPermissionMode(session.id, targetMode);
+            delete sessionState.planReturnMode;
+            return { mode: targetMode, changed: res.kind === 'ok' && res.changed };
+          },
+        }
+      : undefined;
   let outcomes: CallOutcome[];
   try {
     outcomes = await options.tools.executor.runBatch({
@@ -437,7 +458,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       readRoots: ctx.skills.readDirectories,
       tmpDir: policy.tmpDir,
       env: policy.env,
-      session: options.tools.sessionState(session),
+      session: sessionState,
       sandbox: held.sandbox,
       shell: held.shell,
       ...(held.powershell === undefined ? {} : { powershell: held.powershell }),
@@ -445,9 +466,10 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       ...(policy.sandboxNetwork === undefined ? {} : { sandboxNetwork: policy.sandboxNetwork }),
       ripgrep: options.tools.ripgrepLocator(policy.env),
       workTreeObserver: options.tools.workTreeObserver(session, trusted, (await options.settings.verification(session, ctx.control.signal)).manifests),
-      interactive: isInteractiveRun(options.store, run),
+      interactive,
       imageInput: ctx.capabilities.imageInput,
       ...(lsp === undefined ? {} : { lsp }),
+      ...(planMode === undefined ? {} : { planMode }),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,

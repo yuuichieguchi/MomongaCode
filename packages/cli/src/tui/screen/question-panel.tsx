@@ -97,11 +97,12 @@ export const layoutQuestionPanel = ({
   const headerLines = wrapLines(inertText(`${q.meta.header}${counter}${waitingCounter(waiting)}`), inner);
   const questionLines = wrapLines(inertText(q.question), inner);
 
+  const otherLabel = q.meta.otherLabel ?? OTHER_OPTION_LABEL;
   const labelOf = (index: number): string => {
     if (index < otherIdx) return q.meta.options[index]!.label;
     return q.meta.multiSelect && state.checked.includes(otherIdx) && state.otherText.trim() !== ''
-      ? `${OTHER_OPTION_LABEL}: ${state.otherText.trim()}`
-      : OTHER_OPTION_LABEL;
+      ? `${otherLabel}: ${state.otherText.trim()}`
+      : otherLabel;
   };
 
   const selectedLabel = labelOf(state.cursor);

@@ -2517,6 +2517,7 @@ export function App(props: AppProps) {
               .catch(lost);
           },
           sessionRecord: (event) => foldSessionRecord(store, event),
+          modeChanged: (nextMode) => setModeState(nextMode),
           peerMessageHeld: (event) => {
             const sender = event.fromName === null ? event.fromSessionId : `${event.fromName} (${event.fromSessionId})`;
             append({

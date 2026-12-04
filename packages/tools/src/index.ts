@@ -78,6 +78,7 @@ export type {
   ToolContext,
   ToolLimits,
   BashLimits,
+  PlanModeHost,
   ToolBody,
   ApprovalContent,
   ToolDefinition,
@@ -105,6 +106,14 @@ export {
   WEB_SEARCH_MAX_OUTPUT_CHARS,
   WEB_SEARCH_MAX_RESPONSE_BYTES,
   WEB_SEARCH_TIMEOUT_MS,
+  enterPlanModeTool,
+  exitPlanModeTool,
+  EXIT_PLAN_MAX_CHARS,
+  PLAN_MODE_TOOL_TIMEOUT_MS,
+  PLAN_PREVIEW_MAX_CHARS,
+  PLAN_PREVIEW_MAX_LINES,
+  PLAN_REQUEST_CHANGES_LABEL,
+  planPreviewOf,
 } from './builtins/index.ts';
 export type {
   BuiltinToolOffer,

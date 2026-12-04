@@ -192,6 +192,7 @@ export type BuiltinToolOffer = {
   shell: Pick<CommandShell, 'description'>;
   powershell?: { sandbox: Sandbox['kind'] };
   webSearch?: WebSearchOfferConfig;
+  planModeTools?: boolean;
 };
 
 export const keepsCommandsOffTheNetwork = (sandbox: Sandbox['kind']): boolean => SANDBOX_NETWORK_SCOPES[sandbox].includes('none');

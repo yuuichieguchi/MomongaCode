@@ -117,6 +117,7 @@ export type FakeBackend = TuiBackend & {
   connectSessionStream(): void;
   judgeMemory(memoryId: string): void;
   emitSessionRecord(event: SessionRecordEvent): void;
+  emitModeChanged(mode: PermissionMode): void;
   startWarnings(): Promise<readonly FakeStartWarning[]>;
   markWarningsShown(messages: readonly string[]): Promise<readonly string[]>;
 };
@@ -135,6 +136,7 @@ export type SessionStreamHandlers = {
   peerMessageHeld?(event: PeerMessageHeldNotice): void;
   peerMessageResolved?(messageId: string, decision: PeerMessageDecision): void;
   sessionUpdated?(patch: { name?: string | null; inbound?: SessionInboundPolicy | null }): void;
+  modeChanged?(mode: PermissionMode): void;
 };
 
 export type FakeBackendOptions = {
@@ -919,6 +921,10 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     },
     judgeMemory: (memoryId) => latestSessionStream().memoryJudged(memoryId),
     emitSessionRecord: (event) => latestSessionStream().sessionRecord(event),
+    emitModeChanged: (mode) => {
+      session = withCurrentClassifier({ ...session, permissionMode: mode });
+      latestSessionStream().modeChanged?.(mode);
+    },
     memoryJudgement: async (memoryId: string) => {
       record(`memory-judgement:${memoryId}`);
       await answerLater();
