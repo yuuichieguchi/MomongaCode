@@ -282,6 +282,7 @@
       {"name":"PASTE_MAX_BYTES","file":"packages/cli/src/tui/terminal/constants.ts","lacks":["row"]},
       {"name":"SPINNER_MS","file":"packages/cli/src/tui/terminal/marks.ts","lacks":["kind","row"]},
       {"name":"STAGED_NAME_BYTES","file":"packages/cli/src/update/node-ports.ts","lacks":["row"]},
+      {"name":"UPDATE_WATCH_POLL_MS","file":"packages/cli/src/update/node-ports.ts","lacks":["kind","row"]},
       {"name":"KEY_HEX_CHARS","file":"packages/config/src/file-lock.ts","lacks":["row"]},
       {"name":"DEFAULT_ADMISSION_TIMEOUT_MS","file":"packages/config/src/models.ts","lacks":["kind","row"]},
       {"name":"PROBE_KEY_DIGEST_CHARS","file":"packages/config/src/probe-key.ts","lacks":["row"]},

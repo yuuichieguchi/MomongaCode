@@ -1,4 +1,5 @@
 import { PLAN_PROFILES } from '@momonga/config';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -192,6 +193,82 @@ describe('update state store', () => {
       const beforeSecond = secondChanges;
       await store.write({ checkedAt: 2, outcome: { kind: 'up_to_date' }, announced: true });
       await pollUntil(() => secondChanges > beforeSecond, { boundMs: 4000, description: 'second watcher sees write after first stopped' });
+      expect(changes).toBe(afterStop);
+    } finally {
+      stop();
+      stopSecond();
+    }
+  });
+
+  it('falls back to polling when fs.watch misses events and closes watchers on stop', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, process.env);
+    await ensureMomongaDirs(paths);
+    let closedCount = 0;
+    const silentWatch = (() => {
+      const watcher = new EventEmitter() as EventEmitter & fs.FSWatcher;
+      watcher.close = () => {
+        closedCount += 1;
+      };
+      return watcher;
+    }) as unknown as typeof fs.watch;
+    let changes = 0;
+    let secondChanges = 0;
+    const watchOptions = { pollMs: 25, watch: silentWatch };
+    const stop = nodeUpdateWatch(paths, watchOptions)(() => {
+      changes += 1;
+    });
+    const stopSecond = nodeUpdateWatch(paths, watchOptions)(() => {
+      secondChanges += 1;
+    });
+    try {
+      const store = nodeUpdateState(paths, testKernelLock());
+      await store.write({ checkedAt: 1, outcome: { kind: 'installed', version: '2.0.0' }, announced: false });
+      await pollUntil(() => changes > 0 && secondChanges > 0, { boundMs: 4000, description: 'polling detects update.json when fs.watch emits nothing' });
+
+      const beforeCurrent = changes;
+      fs.writeFileSync(paths.current, JSON.stringify({ generation: 1, version: '2.0.0', sockets: { gateway: 'g', runtime: 'r', supervisor: 's' } }));
+      await pollUntil(() => changes > beforeCurrent, { boundMs: 4000, description: 'polling detects current when fs.watch emits nothing' });
+
+      stop();
+      expect(closedCount).toBe(2);
+      const afterStop = changes;
+      const beforeSecond = secondChanges;
+      await store.write({ checkedAt: 2, outcome: { kind: 'up_to_date' }, announced: true });
+      await pollUntil(() => secondChanges > beforeSecond, { boundMs: 4000, description: 'second polling watcher sees write after first stopped' });
+      expect(changes).toBe(afterStop);
+    } finally {
+      stop();
+      stopSecond();
+    }
+  });
+
+  it('falls back to polling when fs.watch throws and stops after cleanup', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, process.env);
+    await ensureMomongaDirs(paths);
+    const throwingWatch = (() => {
+      throw Object.assign(new Error('watch EMFILE'), { code: 'EMFILE' });
+    }) as unknown as typeof fs.watch;
+    let changes = 0;
+    let secondChanges = 0;
+    const watchOptions = { pollMs: 25, watch: throwingWatch };
+    const stop = nodeUpdateWatch(paths, watchOptions)(() => {
+      changes += 1;
+    });
+    const stopSecond = nodeUpdateWatch(paths, watchOptions)(() => {
+      secondChanges += 1;
+    });
+    try {
+      const store = nodeUpdateState(paths, testKernelLock());
+      await store.write({ checkedAt: 1, outcome: { kind: 'installed', version: '2.0.0' }, announced: false });
+      await pollUntil(() => changes > 0 && secondChanges > 0, { boundMs: 4000, description: 'polling detects update.json when fs.watch throws' });
+
+      stop();
+      const afterStop = changes;
+      const beforeSecond = secondChanges;
+      await store.write({ checkedAt: 2, outcome: { kind: 'up_to_date' }, announced: true });
+      await pollUntil(() => secondChanges > beforeSecond, { boundMs: 4000, description: 'second polling watcher sees write after first stopped with throwing fs.watch' });
       expect(changes).toBe(afterStop);
     } finally {
       stop();

@@ -1,5 +1,5 @@
-import { watch as watchDirectory } from 'node:fs';
-import type { FSWatcher } from 'node:fs';
+import { statSync, watch as watchDirectory } from 'node:fs';
+import type { BigIntStats, FSWatcher } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readUserAutoUpdates, readUserUpdateSettings } from '@momonga/config';
@@ -166,32 +166,99 @@ export const nodeDaemonProbe = (paths: MomongaPaths, ports: Pick<CliPorts, 'cloc
 const definedEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
-const watchTarget = (file: string, onChange: () => void): (() => void) | undefined => {
+const UPDATE_WATCH_POLL_MS = 500;
+
+export type UpdateWatchOptions = {
+  readonly pollMs?: number;
+  readonly watch?: typeof watchDirectory;
+};
+
+const statKeyOf = (stats: BigIntStats): string => `${stats.ino}:${stats.mtimeNs}:${stats.size}`;
+
+const statErrorKey = (error: unknown): string => {
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  return code === 'ENOENT' ? 'missing' : `error:${code ?? 'unknown'}`;
+};
+
+const statKeySync = (file: string): string => {
+  try {
+    return statKeyOf(statSync(file, { bigint: true }));
+  } catch (error) {
+    return statErrorKey(error);
+  }
+};
+
+const statKey = async (file: string): Promise<string> => {
+  try {
+    return statKeyOf(await fs.stat(file, { bigint: true }));
+  } catch (error) {
+    return statErrorKey(error);
+  }
+};
+
+const watchTarget = (file: string, onChange: () => void, options: UpdateWatchOptions = {}): (() => void) => {
   const directory = path.dirname(file);
   const target = path.basename(file);
-  let watcher: FSWatcher | undefined;
+  const pollMs = options.pollMs ?? UPDATE_WATCH_POLL_MS;
+  const watch = options.watch ?? watchDirectory;
+  let lastKey = statKeySync(file);
+  let seenVersion = 0;
   let closed = false;
-  const close = (): void => {
-    if (closed || watcher === undefined) return;
-    closed = true;
+  let watcherClosed = false;
+  let polling = false;
+  let watcher: FSWatcher | undefined;
+
+  const closeWatcher = (): void => {
+    if (watcherClosed || watcher === undefined) return;
+    watcherClosed = true;
     watcher.close();
     watcher = undefined;
   };
+
   try {
-    watcher = watchDirectory(directory, { persistent: false }, (_eventType, filename) => {
-      if (filename === null || filename === undefined || filename.toString() === target) onChange();
+    watcher = watch(directory, { persistent: false }, (_eventType, filename) => {
+      if (closed) return;
+      if (filename === null || filename === undefined || filename.toString() === target) {
+        lastKey = statKeySync(file);
+        seenVersion += 1;
+        onChange();
+      }
     });
-    watcher.on('error', close);
+    watcher.on('error', closeWatcher);
   } catch {
-    return undefined;
+    watcher = undefined;
   }
-  return close;
+
+  const pollTimer = setInterval(() => {
+    if (closed || polling) return;
+    polling = true;
+    const startedVersion = seenVersion;
+    void statKey(file)
+      .then((key) => {
+        if (closed || seenVersion !== startedVersion) return;
+        if (key !== lastKey) {
+          lastKey = key;
+          onChange();
+        }
+      })
+      .finally(() => {
+        polling = false;
+      });
+  }, pollMs);
+  pollTimer.unref?.();
+
+  return () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(pollTimer);
+    closeWatcher();
+  };
 };
 
-export const nodeUpdateWatch = (paths: Pick<MomongaPaths, 'current' | 'state'>): ((onChange: () => void) => () => void) => {
+export const nodeUpdateWatch = (paths: Pick<MomongaPaths, 'current' | 'state'>, options?: UpdateWatchOptions): ((onChange: () => void) => () => void) => {
   const stateFile = path.join(paths.state, UPDATE_STATE_FILE);
   return (onChange) => {
-    const stops = [watchTarget(paths.current, onChange), watchTarget(stateFile, onChange)].filter((stop): stop is () => void => stop !== undefined);
+    const stops = [watchTarget(paths.current, onChange, options), watchTarget(stateFile, onChange, options)];
     return () => {
       for (const stop of stops) stop();
     };

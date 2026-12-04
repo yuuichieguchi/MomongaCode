@@ -192,7 +192,7 @@ describe('the screen-reader display', () => {
   });
 
   it('shows a tool approval the same way', async () => {
-    const started = await startWith(READER);
+    const started = await startWith({ ...READER, screen: { screen: 'scrollback', columns: 100, rows: 30 } });
     await untilOutput(started.app, 'mode: manual · tokens: 0');
     await running(started);
     started.backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'c1', name: 'Bash', kind: 'execute', title: 'Bash c1', rawInput: { command: 'ls' } }));
