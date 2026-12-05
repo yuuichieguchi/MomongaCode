@@ -203,7 +203,7 @@ export type VerifyAttestationOptions = {
 
 const runGit = async (ports: CliPorts, args: readonly string[]): Promise<string | undefined> => {
   try {
-    const result = await ports.exec('git', args, { cwd: ports.cwd, signal: ports.interrupt, timeoutMs: 10_000 });
+    const result = await ports.exec('git', ['-C', ports.cwd, ...args], { signal: ports.interrupt });
     return result.exitCode === 0 ? result.stdout : undefined;
   } catch {
     return undefined;

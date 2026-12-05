@@ -1,6 +1,7 @@
 import path from 'node:path';
+import { systemWaitTiming } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
-import type { SkillsInspectResponse } from '@momonga/protocol';
+import type { SkillPolicySpec, SkillsInspectResponse } from '@momonga/protocol';
 import { distillVerifiedSkill } from '@momonga/skills';
 import { openZ3, resolveInstalledZ3, verifyVigilAndSkillGuard } from '@momonga/verify';
 import type { PropertyResult } from '@momonga/verify';
@@ -81,12 +82,12 @@ export const skillInspect = async (
 
 export const verifySkillDraftWithZ3 = async (
   name: string,
-  policy: NonNullable<ReturnType<typeof distillVerifiedSkill> extends { ok: true; draft: infer D } ? D : never>['policy'],
+  policy: SkillPolicySpec,
   security: SkillsInspectResponse['security'],
   tracePolicies: SkillsInspectResponse['tracePolicies'],
   signal: AbortSignal,
 ): Promise<{ ok: boolean; results: PropertyResult[]; findings: string[] }> => {
-  const z3 = await openZ3(resolveInstalledZ3());
+  const z3 = await openZ3({ entry: resolveInstalledZ3(import.meta.url) }, systemWaitTiming);
   try {
     const results = await verifyVigilAndSkillGuard(z3.api, {
       rules: [],
