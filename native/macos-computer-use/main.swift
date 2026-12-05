@@ -334,6 +334,11 @@ private func argumentValue(_ flag: String) -> String? {
     return args[index + 1]
 }
 
+if let iconPath = argumentValue("--write-icon") {
+    try writeAppIconIcns(to: iconPath)
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--self-test") {
     let server = JsonRpcServer()
     let report = server.buildDoctorReport()

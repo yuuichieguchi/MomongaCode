@@ -368,21 +368,34 @@ describe('ComputerObserve & ComputerAct tools and unsupported driver', () => {
     const dir = withTempDir(ctx);
     const fakeBinary = path.join(dir, 'macos-computer-use');
     const appSupportRoot = path.join(dir, 'Application Support', 'MomongaCode');
-    fs.writeFileSync(fakeBinary, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const fakeScript = '#!/bin/sh\nif [ "$1" = "--write-icon" ]; then\n  printf \'icns-stub\' > "$2"\n  exit 0\nfi\nexit 0\n';
+    fs.writeFileSync(fakeBinary, fakeScript, { mode: 0o755 });
 
     const firstApp = await prepareMacOsComputerUseApp(fakeBinary, appSupportRoot, { skipCodesign: true });
     expect(firstApp).toBe(path.join(appSupportRoot, 'Momonga Computer Use.app'));
     const plistPath = path.join(firstApp, 'Contents', 'Info.plist');
     const execPath = path.join(firstApp, 'Contents', 'MacOS', 'MomongaComputerUse');
-    expect(fs.readFileSync(plistPath, 'utf8')).toContain('<string>dev.momongacode.computer-use</string>');
-    expect(fs.readFileSync(execPath, 'utf8')).toBe('#!/bin/sh\nexit 0\n');
+    const iconPath = path.join(firstApp, 'Contents', 'Resources', 'AppIcon.icns');
+    const plistText = fs.readFileSync(plistPath, 'utf8');
+    expect(plistText).toContain('<string>dev.momongacode.computer-use</string>');
+    expect(plistText).toContain('<key>CFBundleIconFile</key>');
+    expect(plistText).toContain('<string>AppIcon</string>');
+    expect(fs.readFileSync(execPath, 'utf8')).toBe(fakeScript);
+    expect(fs.readFileSync(iconPath, 'utf8')).toBe('icns-stub');
     const initialStamp = fs.readFileSync(path.join(appSupportRoot, 'Momonga Computer Use.sha256'), 'utf8');
     const plistMtime = fs.statSync(plistPath).mtimeMs;
+    const iconMtime = fs.statSync(iconPath).mtimeMs;
 
     const secondApp = await prepareMacOsComputerUseApp(fakeBinary, appSupportRoot, { skipCodesign: true });
     expect(secondApp).toBe(firstApp);
     expect(fs.statSync(plistPath).mtimeMs).toBe(plistMtime);
+    expect(fs.statSync(iconPath).mtimeMs).toBe(iconMtime);
     expect(fs.readFileSync(path.join(appSupportRoot, 'Momonga Computer Use.sha256'), 'utf8')).toBe(initialStamp);
+
+    fs.rmSync(iconPath);
+    const repairedApp = await prepareMacOsComputerUseApp(fakeBinary, appSupportRoot, { skipCodesign: true });
+    expect(repairedApp).toBe(firstApp);
+    expect(fs.readFileSync(iconPath, 'utf8')).toBe('icns-stub');
 
     const sentPayloads: Record<string, unknown>[] = [];
     let starts = 0;

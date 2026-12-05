@@ -16,6 +16,7 @@ import { repoRoot } from './bundle.ts';
 export const COMPUTER_USE_SOURCE_DIR = `${repoRoot}native/macos-computer-use`;
 export const COMPUTER_USE_SOURCE_FILES = [
   `${COMPUTER_USE_SOURCE_DIR}/Accessibility.swift`,
+  `${COMPUTER_USE_SOURCE_DIR}/AppIcon.swift`,
   `${COMPUTER_USE_SOURCE_DIR}/Capture.swift`,
   `${COMPUTER_USE_SOURCE_DIR}/ViewerWindow.swift`,
   `${COMPUTER_USE_SOURCE_DIR}/main.swift`,
@@ -28,6 +29,8 @@ export const COMPUTER_USE_TARGETS: Readonly<Partial<Record<ReleaseTargetName, { 
 const FRAMEWORKS = [
   'AppKit',
   'ApplicationServices',
+  'CoreText',
+  'ImageIO',
   'ScreenCaptureKit',
   'CoreGraphics',
   'CoreMedia',

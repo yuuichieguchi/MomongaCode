@@ -56,6 +56,7 @@ export const listDirectoryEntries = (options: FileListingOptions, launch: ChildL
 const computerUseBundleId = 'dev.momongacode.computer-use';
 const computerUseAppDirName = 'Momonga Computer Use.app';
 const computerUseAppBinaryName = 'MomongaComputerUse';
+const computerUseIconFileName = 'AppIcon.icns';
 const computerUseStampFileName = 'Momonga Computer Use.sha256';
 const unixSocketMaxPathBytes = 96;
 
@@ -71,6 +72,8 @@ const buildComputerUseInfoPlist = (): string =>
     '  <string>Momonga Computer Use</string>',
     '  <key>CFBundleExecutable</key>',
     `  <string>${computerUseAppBinaryName}</string>`,
+    '  <key>CFBundleIconFile</key>',
+    '  <string>AppIcon</string>',
     '  <key>CFBundleIdentifier</key>',
     `  <string>${computerUseBundleId}</string>`,
     '  <key>CFBundleInfoDictionaryVersion</key>',
@@ -96,6 +99,18 @@ const buildComputerUseInfoPlist = (): string =>
     '',
   ].join('\n');
 
+const runWriteIcon = (binaryPath: string, iconPath: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    execFile(binaryPath, ['--write-icon', iconPath], { timeout: COMPUTER_USE_INIT_TIMEOUT_MS }, (error, _stdout, stderr) => {
+      if (error !== null) {
+        const detail = stderr.trim();
+        reject(new ToolExecutionError(`Failed to generate ${iconPath}: ${detail === '' ? error.message : detail}`));
+        return;
+      }
+      resolve();
+    });
+  });
+
 const runCodesign = (appBundlePath: string, codesignCommand = '/usr/bin/codesign'): Promise<void> =>
   new Promise((resolve, reject) => {
     execFile(codesignCommand, ['--force', '--sign', '-', '--identifier', computerUseBundleId, appBundlePath], (error, _stdout, stderr) => {
@@ -113,7 +128,7 @@ const appPrepareInFlight = new Map<string, Promise<string>>();
 export const prepareMacOsComputerUseApp = async (
   binaryPath: string,
   appSupportRoot: string,
-  options?: { codesignCommand?: string; skipCodesign?: boolean },
+  options?: { codesignCommand?: string; skipCodesign?: boolean; skipIcon?: boolean },
 ): Promise<string> => {
   const appPath = path.join(appSupportRoot, computerUseAppDirName);
   const existing = appPrepareInFlight.get(appPath);
@@ -126,6 +141,7 @@ export const prepareMacOsComputerUseApp = async (
 
     const destExec = path.join(appPath, 'Contents', 'MacOS', computerUseAppBinaryName);
     const destPlist = path.join(appPath, 'Contents', 'Info.plist');
+    const destIcon = path.join(appPath, 'Contents', 'Resources', computerUseIconFileName);
     const stampPath = path.join(appSupportRoot, computerUseStampFileName);
 
     const existingStamp = await fs.readFile(stampPath, 'utf8').catch(() => undefined);
@@ -137,8 +153,15 @@ export const prepareMacOsComputerUseApp = async (
       .stat(destPlist)
       .then((s) => s.isFile())
       .catch(() => false);
+    const hasIcon =
+      options?.skipIcon === true
+        ? true
+        : await fs
+            .stat(destIcon)
+            .then((s) => s.isFile())
+            .catch(() => false);
 
-    if (existingStamp?.trim() === digest && hasExec && hasPlist) {
+    if (existingStamp?.trim() === digest && hasExec && hasPlist && hasIcon) {
       return appPath;
     }
 
@@ -147,10 +170,15 @@ export const prepareMacOsComputerUseApp = async (
     try {
       await fs.rm(appPath, { recursive: true, force: true });
       const macOsDir = path.join(appPath, 'Contents', 'MacOS');
+      const resourcesDir = path.join(appPath, 'Contents', 'Resources');
       await fs.mkdir(macOsDir, { recursive: true, mode: 0o755 });
+      await fs.mkdir(resourcesDir, { recursive: true, mode: 0o755 });
       await fs.writeFile(destPlist, plistText, { mode: 0o644 });
       await fs.writeFile(destExec, binaryBytes, { mode: 0o755 });
       await fs.chmod(destExec, 0o755);
+      if (options?.skipIcon !== true) {
+        await runWriteIcon(binaryPath, destIcon);
+      }
       if (options?.skipCodesign !== true) {
         await runCodesign(appPath, options?.codesignCommand);
       }
