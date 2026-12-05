@@ -40,11 +40,11 @@ final class JsonRpcServer {
         let axGranted = accessibility.isAccessibilityGranted()
         let scGranted = capture.isScreenCaptureGranted()
         var missing: [String] = []
-        if !axGranted { missing.append("Accessibility") }
-        if !scGranted { missing.append("Screen Recording") }
+        if !axGranted { missing.append("Device Control & Data Access (Accessibility)") }
+        if !scGranted { missing.append("Screen & System Audio Recording") }
         let guidance = missing.isEmpty
             ? nil
-            : "Grant \(missing.joined(separator: " and ")) permission to your terminal app in System Settings > Privacy & Security."
+            : "Grant \(missing.joined(separator: " and ")) permission to your terminal app in System Settings > Privacy & Security, then restart both your terminal app and Momonga daemon (momonga daemon stop)."
         return DoctorReport(
             supported: true,
             platform: "darwin",

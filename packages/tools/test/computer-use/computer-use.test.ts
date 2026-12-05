@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { withTempDir } from '@momonga/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
@@ -17,6 +20,7 @@ import {
   createComputerActTool,
   createComputerObserveTool,
   createComputerUseController,
+  createJsonRpcComputerUseDriver,
   createUnsupportedComputerUseDriver,
 } from '../../src/computer-use/index.ts';
 import type {
@@ -304,5 +308,57 @@ describe('ComputerObserve & ComputerAct tools and unsupported driver', () => {
     expect((await unsupported.doctor(new AbortController().signal)).supported).toBe(false);
     await expect(unsupported.listWindows(new AbortController().signal)).rejects.toThrow(/Not supported on linux/);
     await controller.dispose();
+  });
+
+  it('restarts an already-running idle helper during doctor when macOS permissions report denied', async (ctx) => {
+    const dir = withTempDir(ctx);
+    const marker = path.join(dir, 'started.txt');
+    const script = path.join(dir, 'fake-helper.cjs');
+    fs.writeFileSync(
+      script,
+      [
+        "const fs = require('node:fs');",
+        "const readline = require('node:readline');",
+        `const marker = ${JSON.stringify(marker)};`,
+        'const secondLaunch = fs.existsSync(marker);',
+        "if (!secondLaunch) fs.writeFileSync(marker, '1');",
+        'const rl = readline.createInterface({ input: process.stdin });',
+        "rl.on('line', (line) => {",
+        '  const req = JSON.parse(line);',
+        "  if (req.method === 'doctor') {",
+        '    process.stdout.write(JSON.stringify({',
+        "      jsonrpc: '2.0',",
+        '      id: req.id,',
+        '      result: {',
+        '        supported: true,',
+        "        platform: 'darwin',",
+        '        helperAvailable: true,',
+        "        accessibility: secondLaunch ? 'granted' : 'denied',",
+        "        screenRecording: secondLaunch ? 'granted' : 'denied',",
+        '      },',
+        "    }) + '\\n');",
+        '  }',
+        '});',
+      ].join('\n'),
+    );
+    const driver = createJsonRpcComputerUseDriver({
+      platform: 'darwin',
+      executable: async () => process.execPath,
+      launch: {
+        protection: { kind: 'control-plane' } as never,
+        commandOf: () => ({ file: process.execPath, args: [script] }),
+      },
+    });
+    const ac = new AbortController();
+    try {
+      const first = await driver.doctor(ac.signal);
+      expect(first.screenRecording).toBe('denied');
+
+      const second = await driver.doctor(ac.signal);
+      expect(second.screenRecording).toBe('granted');
+      expect(second.accessibility).toBe('granted');
+    } finally {
+      await driver.dispose();
+    }
   });
 });

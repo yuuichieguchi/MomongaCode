@@ -65,7 +65,10 @@ final class AccessibilityController {
             return []
         }
         let runningApps = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }
+            NSWorkspace.shared.runningApplications
+                .filter { $0.processIdentifier > 0 }
+                .map { ($0.processIdentifier, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         var results: [WindowInfo] = []
         for entry in rawList {
@@ -131,7 +134,7 @@ final class AccessibilityController {
 
     func inspectWindow(windowId: Int?, appName: String?, maxDepth: Int) throws -> (window: WindowInfo, axTree: [AxNode]) {
         guard isAccessibilityGranted() else {
-            throw ComputerUseHelperError.message("Accessibility permission is not granted. Enable it in System Settings > Privacy & Security > Accessibility.")
+            throw ComputerUseHelperError.message("Accessibility permission is not granted. Enable it in System Settings > Privacy & Security > Device Control and Data Access (Accessibility).")
         }
         let window = try resolveWindow(windowId: windowId, appName: appName)
         let axWindow = try findAxWindow(for: window)
@@ -142,7 +145,7 @@ final class AccessibilityController {
 
     func performAct(params: [String: Any]) throws -> ActDriverResult {
         guard isAccessibilityGranted() else {
-            throw ComputerUseHelperError.message("Accessibility permission is not granted. Enable it in System Settings > Privacy & Security > Accessibility.")
+            throw ComputerUseHelperError.message("Accessibility permission is not granted. Enable it in System Settings > Privacy & Security > Device Control and Data Access (Accessibility).")
         }
         guard let action = params["action"] as? String else {
             throw ComputerUseHelperError.message("Missing action parameter.")
@@ -487,7 +490,8 @@ final class AccessibilityController {
         let appElement = AXUIElementCreateApplication(pid)
         var menuBarRef: AnyObject?
         guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-              let menuBar = menuBarRef
+              let menuBar = menuBarRef,
+              CFGetTypeID(menuBar) == AXUIElementGetTypeID()
         else {
             throw ComputerUseHelperError.message("Application menu bar is unavailable.")
         }
@@ -551,7 +555,9 @@ final class AccessibilityController {
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
               let posVal = posRef,
-              let sizeVal = sizeRef
+              let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID()
         else { return nil }
         var point = CGPoint.zero
         var size = CGSize.zero

@@ -291,7 +291,13 @@ export const createJsonRpcComputerUseDriver = (options: JsonRpcComputerUseDriver
     supported: true,
     doctor: async (signal) => {
       try {
-        const view = await request<ComputerUseDoctorView>('doctor', {}, signal);
+        const hadRunningChild = child !== undefined;
+        let view = await request<ComputerUseDoctorView>('doctor', {}, signal);
+        if (hadRunningChild && pending.size === 0 && (view.accessibility === 'denied' || view.screenRecording === 'denied')) {
+          // macOS caches CGPreflightScreenCaptureAccess per process; respawn an idle helper so newly granted TCC permissions take effect.
+          await stopCurrentChild();
+          view = await request<ComputerUseDoctorView>('doctor', {}, signal);
+        }
         return { ...view, platform: options.platform };
       } catch (error) {
         return {

@@ -50,7 +50,7 @@ final class ViewerCanvasView: NSView {
         if gridMode && sessions.count > 1 {
             drawGrid(in: bounds)
         } else {
-            let active = sessions.first(where: { $0.sessionKey == selectedKey }) ?? sessions.first!
+            guard let active = sessions.first(where: { $0.sessionKey == selectedKey }) ?? sessions.first else { return }
             drawSession(active, in: bounds.insetBy(dx: 12, dy: 12))
         }
     }
