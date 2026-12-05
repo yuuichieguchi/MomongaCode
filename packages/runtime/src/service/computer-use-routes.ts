@@ -61,7 +61,10 @@ export const registerComputerUseRoutes = (route: RouteRegistrar, deps: ComputerU
 
   const getDoctor: Handler = async (context) => {
     if (deps.computerUse === undefined) return json(unsupportedDoctor());
-    return json(await deps.computerUse.doctor(signalOf(context.req.raw)));
+    const url = new URL(context.req.raw.url);
+    const promptParam = url.searchParams.get('prompt');
+    const prompt = promptParam === '1' || promptParam === 'true';
+    return json(await deps.computerUse.doctor(signalOf(context.req.raw), prompt ? { prompt: true } : undefined));
   };
 
   const toggle: Handler = async (context) => {

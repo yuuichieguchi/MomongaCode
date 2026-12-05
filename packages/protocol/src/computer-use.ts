@@ -12,6 +12,7 @@ export type ComputerUseDoctorView = {
   helperAvailable: boolean;
   accessibility: ComputerUsePermissionState;
   screenRecording: ComputerUsePermissionState;
+  appPath?: string;
   reason?: string;
   guidance?: string;
 };

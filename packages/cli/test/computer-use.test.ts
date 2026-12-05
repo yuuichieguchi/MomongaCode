@@ -102,6 +102,20 @@ describe('/computer-use slash command', () => {
     await computerUseCommand.run('doctor', context);
     expect(messages.at(-1)).toContain('Accessibility permission: granted');
 
+    const { context: promptCtx, messages: promptMsgs, port: promptPort } = createContext({
+      doctor: vi.fn(async () => ({
+        supported: true,
+        platform: 'darwin',
+        helperAvailable: true,
+        accessibility: 'denied' as const,
+        screenRecording: 'denied' as const,
+        appPath: '/tmp/Application Support/MomongaCode/Momonga Computer Use.app',
+      })),
+    });
+    await computerUseCommand.run('doctor --request', promptCtx);
+    expect(promptPort.doctor).toHaveBeenCalledWith(expect.any(AbortSignal), { prompt: true });
+    expect(promptMsgs.at(-1)).toContain('Helper app: /tmp/Application Support/MomongaCode/Momonga Computer Use.app');
+
     await computerUseCommand.run('on', context);
     expect(port.toggle).toHaveBeenCalledWith(true, expect.any(AbortSignal));
     expect(messages.at(-1)).toContain('Computer Use is now on for this session');

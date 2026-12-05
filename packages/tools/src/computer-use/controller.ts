@@ -30,7 +30,7 @@ type SessionRecord = {
 export type ComputerUseController = {
   readonly supported: boolean;
   readonly viewerOpen: boolean;
-  doctor(signal: AbortSignal): Promise<ComputerUseDoctorView>;
+  doctor(signal: AbortSignal, options?: { prompt?: boolean }): Promise<ComputerUseDoctorView>;
   isAppApproved(appName: string): boolean;
   approveApp(appName: string): void;
   approvedApps(): string[];
@@ -300,7 +300,7 @@ export const createComputerUseController = (driver: ComputerUseDriver): Computer
     get viewerOpen() {
       return viewerOpen;
     },
-    doctor: (signal) => driver.doctor(signal),
+    doctor: (signal, opts) => driver.doctor(signal, opts),
     isAppApproved: (appName) => approvedApps.has(normalizeApp(appName)),
     approveApp: (appName) => {
       const key = normalizeApp(appName);

@@ -65,7 +65,7 @@ import { folderPolicyVerification, mandateRunVerification } from './folder-verif
 import type { MandateRunSources } from './folder-verification.ts';
 import { supervisedGatewayStanding } from './supervised-gateway.ts';
 import type { RuleSolverSource } from './rule-verifier.ts';
-import { RetiringYield, createMarkerOwners, createPolicyFilesystem, nodeShellHost, operationCatalogueFacts, pruneGitObserverStores, sweepCallLocks } from '@momonga/tools';
+import { RetiringYield, createMacOsAppComputerUseTransport, createMarkerOwners, createPolicyFilesystem, nodeShellHost, operationCatalogueFacts, pruneGitObserverStores, sweepCallLocks } from '@momonga/tools';
 import type { BundledRipgrepResolver, ChildLaunch, ShellHost } from '@momonga/tools';
 import { createFsInstructionReader } from '@momonga/context';
 import { createGatewayClient } from '../gateway-client.ts';
@@ -693,8 +693,17 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
 
     const ports = await step('ports', async () => {
       const composition = createSettingsComposition({ planProfiles, home: canonicalHome, platform, cache, store, lock: kernelLock });
+      const computerUseTransport =
+        options.computerUse === undefined
+          ? undefined
+          : createMacOsAppComputerUseTransport({
+              appSupportRoot: path.join(canonicalHome, 'Library', 'Application Support', 'MomongaCode'),
+              socketDir: paths.run,
+              timing: timers,
+            });
       const computerUseManager = createComputerUseManager({
         ...(options.computerUse === undefined ? {} : { executable: options.computerUse(paths, options.locks) }),
+        ...(computerUseTransport === undefined ? {} : { transport: computerUseTransport }),
         platform,
         readConfiguredEnabled: () => composition.takeUserSnapshot().settings.computerUse.enabled,
         onStopRuns: (runIds) => {

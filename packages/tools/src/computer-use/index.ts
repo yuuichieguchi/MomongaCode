@@ -25,5 +25,8 @@ export type {
   ComputerUseObserveInput,
   ComputerUseObserveMode,
   ComputerUseToolHost,
+  ComputerUseTransport,
+  ComputerUseTransportExit,
+  ComputerUseTransportSession,
   ComputerUseWindowInfo,
 } from './types.ts';

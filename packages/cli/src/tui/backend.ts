@@ -181,7 +181,7 @@ export type TuiBackend = {
   terminal: TerminalPanePort;
   computerUse?: {
     status(signal: AbortSignal): Promise<ComputerUseStatusView>;
-    doctor(signal: AbortSignal): Promise<ComputerUseDoctorView>;
+    doctor(signal: AbortSignal, options?: { prompt?: boolean }): Promise<ComputerUseDoctorView>;
     toggle(enabled: boolean, signal: AbortSignal): Promise<ComputerUseActionResponse>;
     viewer(action: ComputerUseViewerCommand, signal: AbortSignal): Promise<ComputerUseActionResponse>;
     takeover(sessionKey: string | undefined, signal: AbortSignal): Promise<ComputerUseActionResponse>;
@@ -578,7 +578,7 @@ export const createTuiBackend = (
     terminal: terminalPane,
     computerUse: {
       status: (signal) => runtime().computerUseStatus(current().id, signal),
-      doctor: (signal) => runtime().computerUseDoctor(signal),
+      doctor: (signal, options) => runtime().computerUseDoctor(signal, options),
       toggle: (enabled, signal) => runtime().computerUseToggle(current().id, enabled, signal),
       viewer: (action, signal) => runtime().computerUseViewer(current().id, action, signal),
       takeover: (sessionKey, signal) => runtime().computerUseTakeover(current().id, sessionKey, signal),

@@ -1797,6 +1797,7 @@ const computerUseDoctorView = closed(
     helperAvailable: boolean,
     accessibility: enumOf(COMPUTER_USE_PERMISSION_STATES),
     screenRecording: enumOf(COMPUTER_USE_PERMISSION_STATES),
+    appPath: string,
     reason: string,
     guidance: string,
   },

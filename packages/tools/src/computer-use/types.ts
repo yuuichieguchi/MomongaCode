@@ -100,9 +100,26 @@ export type ComputerUseDriverEvent =
   | { type: 'viewer_closed' }
   | { type: 'exit'; message?: string };
 
+export type ComputerUseTransportExit = {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stderr?: string;
+};
+
+export type ComputerUseTransportSession = {
+  send(line: string): Promise<void>;
+  onLine(listener: (line: string) => void): void;
+  onExit(listener: (info: ComputerUseTransportExit) => void): void;
+  stop(): Promise<void>;
+};
+
+export type ComputerUseTransport = {
+  start(binaryPath: string, signal: AbortSignal): Promise<ComputerUseTransportSession>;
+};
+
 export type ComputerUseDriver = {
   readonly supported: boolean;
-  doctor(signal: AbortSignal): Promise<ComputerUseDoctorView>;
+  doctor(signal: AbortSignal, options?: { prompt?: boolean }): Promise<ComputerUseDoctorView>;
   listWindows(signal: AbortSignal): Promise<ComputerUseWindowInfo[]>;
   observe(
     request: {

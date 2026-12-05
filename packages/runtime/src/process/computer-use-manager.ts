@@ -17,6 +17,7 @@ import type {
   ComputerUseDriver,
   ComputerUseLaunch,
   ComputerUseToolHost,
+  ComputerUseTransport,
 } from '@momonga/tools';
 
 export type EphemeralImageStore = {
@@ -57,7 +58,7 @@ export const createEphemeralImageStore = (maxPerSession = COMPUTER_USE_MAX_EPHEM
 
 export type ComputerUseAdminPort = {
   status(rootSessionId: string, signal: AbortSignal): Promise<ComputerUseStatusView>;
-  doctor(signal: AbortSignal): Promise<ComputerUseDoctorView>;
+  doctor(signal: AbortSignal, options?: { prompt?: boolean }): Promise<ComputerUseDoctorView>;
   toggle(rootSessionId: string, enabled: boolean, signal: AbortSignal): Promise<ComputerUseStatusView>;
   viewer(rootSessionId: string, action: ComputerUseViewerCommand, signal: AbortSignal): Promise<ComputerUseStatusView>;
   takeover(rootSessionId: string, sessionKey: string | undefined, signal: AbortSignal): Promise<{ session?: ComputerUseSessionView; status: ComputerUseStatusView }>;
@@ -69,6 +70,7 @@ export type ComputerUseManagerOptions = {
   driver?: ComputerUseDriver;
   executable?: () => Promise<string>;
   launch?: ComputerUseLaunch;
+  transport?: ComputerUseTransport;
   platform: string;
   readConfiguredEnabled: () => boolean;
   onStopRuns?: (runIds: readonly string[]) => void;
@@ -98,6 +100,7 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
       ? createJsonRpcComputerUseDriver({
           executable: options.executable,
           ...(options.launch === undefined ? {} : { launch: options.launch }),
+          ...(options.transport === undefined ? {} : { transport: options.transport }),
           platform: options.platform,
         })
       : createUnsupportedComputerUseDriver(
@@ -185,7 +188,7 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
     isEnabled,
     isAppApproved,
     approveAppForSession,
-    doctor: (signal) => controller.doctor(signal),
+    doctor: (signal, doctorOptions) => controller.doctor(signal, doctorOptions),
     status: (rootSessionId, signal) => buildStatus(rootSessionId, signal),
     toggle: async (rootSessionId, enabled, signal) => {
       enabledOverrides.set(rootSessionId, enabled);

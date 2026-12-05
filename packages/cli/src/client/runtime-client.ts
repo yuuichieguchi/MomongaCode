@@ -231,7 +231,7 @@ export type RuntimeClient = {
   closeTerminal(sessionId: string, signal?: AbortSignal): Promise<boolean>;
   terminals(signal?: AbortSignal): Promise<Array<TerminalView & { sessionId: string }>>;
   computerUseStatus(sessionId: string, signal?: AbortSignal): Promise<ComputerUseStatusView>;
-  computerUseDoctor(signal?: AbortSignal): Promise<ComputerUseDoctorView>;
+  computerUseDoctor(signal?: AbortSignal, options?: { prompt?: boolean }): Promise<ComputerUseDoctorView>;
   computerUseToggle(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
   computerUseViewer(sessionId: string, action: ComputerUseViewerCommand, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
   computerUseTakeover(sessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
@@ -1263,8 +1263,8 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
       return checkComputerUseStatus(body, `GET ${path}`);
     },
-    computerUseDoctor: async (signal) => {
-      const path = '/v1/computer-use/doctor';
+    computerUseDoctor: async (signal, options) => {
+      const path = options?.prompt === true ? '/v1/computer-use/doctor?prompt=1' : '/v1/computer-use/doctor';
       const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
       return checkComputerUseDoctor(body, `GET ${path}`);
     },

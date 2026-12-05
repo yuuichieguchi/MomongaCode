@@ -3,7 +3,7 @@ import { writeSetting } from '../settings-screen.tsx';
 import type { SlashCommand, SlashContext, SlashSubcommand } from '../slash.ts';
 import { noSubcommandRows } from './shell-commands.ts';
 
-const COMPUTER_USE_USAGE = 'on [--save] | off [--save] | status | viewer [open|close] | sessions | takeover [id] | resume [id] | stop | doctor';
+const COMPUTER_USE_USAGE = 'on [--save] | off [--save] | status | viewer [open|close] | sessions | takeover [id] | resume [id] | stop | doctor [--request]';
 
 const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'on', usage: '[--save]', description: 'Enable desktop Computer Use for this session (or save in user settings with --save)' },
@@ -14,7 +14,7 @@ const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'takeover', usage: '[id]', description: 'Pause an agent desktop session and bring its app window to the front' },
   { name: 'resume', usage: '[id]', description: 'Resume a paused desktop session after taking control' },
   { name: 'stop', description: 'Immediately stop all active desktop Computer Use operations' },
-  { name: 'doctor', description: 'Diagnose OS support, helper availability, and macOS permissions' },
+  { name: 'doctor', usage: '[--request]', description: 'Diagnose OS support, helper app bundle, and macOS permissions' },
 ];
 
 export const formatComputerUseDoctor = (doctor: ComputerUseDoctorView): string => {
@@ -24,6 +24,7 @@ export const formatComputerUseDoctor = (doctor: ComputerUseDoctorView): string =
     `Accessibility permission: ${doctor.accessibility}`,
     `Screen Recording permission: ${doctor.screenRecording}`,
   ];
+  if (doctor.appPath !== undefined) lines.push(`Helper app: ${doctor.appPath}`);
   if (doctor.reason !== undefined) lines.push(`Reason: ${doctor.reason}`);
   if (doctor.guidance !== undefined) lines.push(`Next step: ${doctor.guidance}`);
   return lines.join('\n');
@@ -81,7 +82,8 @@ export const computerUseCommand: SlashCommand = {
     }
 
     if (sub === 'doctor') {
-      const doctor = await context.background('running computer-use diagnostics', (signal) => port.doctor(signal));
+      const prompt = rest.includes('--request');
+      const doctor = await context.background('running computer-use diagnostics', (signal) => port.doctor(signal, prompt ? { prompt: true } : undefined));
       context.info(formatComputerUseDoctor(doctor));
       return;
     }

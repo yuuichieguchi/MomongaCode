@@ -333,6 +333,11 @@ export type {
   ComputerUseObserveMode,
   ComputerUseRiskAssessment,
   ComputerUseToolHost,
+  ComputerUseTransport,
+  ComputerUseTransportExit,
+  ComputerUseTransportSession,
   ComputerUseWindowInfo,
   JsonRpcComputerUseDriverOptions,
 } from './computer-use/index.ts';
+export { createMacOsAppComputerUseTransport, prepareMacOsComputerUseApp } from './node-ports.ts';
+export type { MacOsAppComputerUseTransportOptions } from './node-ports.ts';

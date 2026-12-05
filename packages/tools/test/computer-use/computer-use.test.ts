@@ -23,12 +23,14 @@ import {
   createJsonRpcComputerUseDriver,
   createUnsupportedComputerUseDriver,
 } from '../../src/computer-use/index.ts';
+import { prepareMacOsComputerUseApp } from '../../src/node-ports.ts';
 import type {
   ComputerUseActDriverResult,
   ComputerUseDriver,
   ComputerUseDriverEvent,
   ComputerUseObserveDriverResult,
   ComputerUseToolHost,
+  ComputerUseTransport,
   ComputerUseWindowInfo,
 } from '../../src/computer-use/index.ts';
 import type { ToolContext } from '../../src/types.ts';
@@ -360,5 +362,90 @@ describe('ComputerObserve & ComputerAct tools and unsupported driver', () => {
     } finally {
       await driver.dispose();
     }
+  });
+
+  it('prepares standalone .app bundle idempotently and drives JSON-RPC over ComputerUseTransport', async (ctx) => {
+    const dir = withTempDir(ctx);
+    const fakeBinary = path.join(dir, 'macos-computer-use');
+    const appSupportRoot = path.join(dir, 'Application Support', 'MomongaCode');
+    fs.writeFileSync(fakeBinary, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const firstApp = await prepareMacOsComputerUseApp(fakeBinary, appSupportRoot, { skipCodesign: true });
+    expect(firstApp).toBe(path.join(appSupportRoot, 'Momonga Computer Use.app'));
+    const plistPath = path.join(firstApp, 'Contents', 'Info.plist');
+    const execPath = path.join(firstApp, 'Contents', 'MacOS', 'MomongaComputerUse');
+    expect(fs.readFileSync(plistPath, 'utf8')).toContain('<string>dev.momongacode.computer-use</string>');
+    expect(fs.readFileSync(execPath, 'utf8')).toBe('#!/bin/sh\nexit 0\n');
+    const initialStamp = fs.readFileSync(path.join(appSupportRoot, 'Momonga Computer Use.sha256'), 'utf8');
+    const plistMtime = fs.statSync(plistPath).mtimeMs;
+
+    const secondApp = await prepareMacOsComputerUseApp(fakeBinary, appSupportRoot, { skipCodesign: true });
+    expect(secondApp).toBe(firstApp);
+    expect(fs.statSync(plistPath).mtimeMs).toBe(plistMtime);
+    expect(fs.readFileSync(path.join(appSupportRoot, 'Momonga Computer Use.sha256'), 'utf8')).toBe(initialStamp);
+
+    const sentPayloads: Record<string, unknown>[] = [];
+    let starts = 0;
+    let stops = 0;
+    let lineCb: ((line: string) => void) | undefined;
+    const events: ComputerUseDriverEvent[] = [];
+
+    const transport: ComputerUseTransport = {
+      start: async () => {
+        starts += 1;
+        return {
+          send: async (line) => {
+            const req = JSON.parse(line) as { id: number; method: string; params: Record<string, unknown> };
+            sentPayloads.push(req);
+            if (req.method === 'doctor') {
+              lineCb?.(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    supported: true,
+                    platform: 'darwin',
+                    helperAvailable: true,
+                    accessibility: req.params['prompt'] === true ? 'granted' : 'denied',
+                    screenRecording: req.params['prompt'] === true ? 'granted' : 'denied',
+                    appPath: firstApp,
+                  },
+                }),
+              );
+            }
+          },
+          onLine: (cb) => {
+            lineCb = cb;
+          },
+          onExit: () => undefined,
+          stop: async () => {
+            stops += 1;
+          },
+        };
+      },
+    };
+
+    const driver = createJsonRpcComputerUseDriver({
+      platform: 'darwin',
+      executable: async () => fakeBinary,
+      transport,
+    });
+    driver.onEvent((event) => events.push(event));
+
+    const ac = new AbortController();
+    const initialDoc = await driver.doctor(ac.signal);
+    expect(initialDoc.appPath).toBe(firstApp);
+    expect(initialDoc.accessibility).toBe('denied');
+    expect(starts).toBe(1);
+
+    const promptedDoc = await driver.doctor(ac.signal, { prompt: true });
+    expect(promptedDoc.accessibility).toBe('granted');
+    expect(sentPayloads.some((p) => p['method'] === 'doctor' && (p['params'] as Record<string, unknown>)['prompt'] === true)).toBe(true);
+
+    lineCb?.(JSON.stringify({ jsonrpc: '2.0', method: 'viewer.stopAll', params: {} }));
+    expect(events).toContainEqual({ type: 'stop_all' });
+
+    await driver.dispose();
+    expect(stops).toBe(1);
   });
 });

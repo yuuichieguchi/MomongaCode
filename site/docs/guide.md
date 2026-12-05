@@ -285,7 +285,7 @@ The commands you will use most:
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
 | `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
 | `/lsp` | Show, restart, or stop language servers (LSP) configured or detected for this folder. |
-| `/computer-use` | Enable, diagnose, monitor, or stop desktop Computer Use (`on`, `off`, `status`, `viewer`, `sessions`, `takeover`, `resume`, `stop`, `doctor`). |
+| `/computer-use` | Enable, diagnose (`doctor [--request]`), monitor, or stop desktop Computer Use (`on`, `off`, `status`, `viewer`, `sessions`, `takeover`, `resume`, `stop`, `doctor [--request]`; macOS runs an independent `Momonga Computer Use.app` helper so permissions stay separate from your terminal). |
 | `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`, showing `●` for running sessions and `!` for sessions waiting on approval or input), and the screen mode (`/tui sidebar on\|off`). |
 
 **Runs and cost**
