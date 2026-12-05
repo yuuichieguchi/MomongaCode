@@ -1,5 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { withTempDir } from '@momonga/testkit';
+import { execFileSync } from '@momonga/testkit/child-process';
 import { describe, expect, it } from 'vitest';
 import {
+  COMPUTER_USE_SOURCE_DIR,
   COMPUTER_USE_SOURCE_FILES,
   buildComputerUseAssets,
   computerUseCompileCommandOf,
@@ -27,5 +32,48 @@ describe('scripts/computer-use', () => {
 
   it('returns empty assets when target is non-macOS', async () => {
     await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64')).resolves.toEqual({});
+  });
+
+  it('emits only high-resolution .icns PNG chunks to avoid macOS IconServices corruption of small chunks', (ctx) => {
+    const swiftSource = fs.readFileSync(path.join(COMPUTER_USE_SOURCE_DIR, 'AppIcon.swift'), 'utf8');
+    for (const forbidden of ['"icp4"', '"icp5"', '"icp6"', '"ic11"', '"ic04"', '"ic05"']) {
+      expect(swiftSource).not.toContain(forbidden);
+    }
+    const expectedSpecs: Readonly<Record<string, number>> = {
+      ic07: 128,
+      ic08: 256,
+      ic09: 512,
+      ic10: 1024,
+      ic13: 256,
+      ic14: 512,
+    };
+    for (const tag of Object.keys(expectedSpecs)) {
+      expect(swiftSource).toContain(`"${tag}"`);
+    }
+
+    const builtHelper = path.resolve(COMPUTER_USE_SOURCE_DIR, '..', '..', 'dist', 'computer-use', 'computer-use', 'macos-computer-use');
+    if (process.platform === 'darwin' && fs.existsSync(builtHelper)) {
+      const tmpDir = withTempDir(ctx);
+      const icnsPath = path.join(tmpDir, 'AppIcon.icns');
+      execFileSync(builtHelper, ['--write-icon', icnsPath]);
+      const bytes = fs.readFileSync(icnsPath);
+      expect(bytes.subarray(0, 4).toString('ascii')).toBe('icns');
+      expect(bytes.readUInt32BE(4)).toBe(bytes.length);
+
+      const actual: Array<[string, number, number]> = [];
+      let offset = 8;
+      while (offset < bytes.length) {
+        const tag = bytes.subarray(offset, offset + 4).toString('ascii');
+        const chunkLen = bytes.readUInt32BE(offset + 4);
+        const payload = bytes.subarray(offset + 8, offset + chunkLen);
+        // PNG signature + IHDR width/height at offsets 16..24
+        expect(payload.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        const width = payload.readUInt32BE(16);
+        const height = payload.readUInt32BE(20);
+        actual.push([tag, width, height]);
+        offset += chunkLen;
+      }
+      expect(actual).toEqual(Object.entries(expectedSpecs).map(([tag, size]) => [tag, size, size]));
+    }
   });
 });

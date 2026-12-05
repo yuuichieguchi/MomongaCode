@@ -120,22 +120,18 @@ private func bigEndianUInt32(_ value: UInt32) -> Data {
 }
 
 func writeAppIconIcns(to path: String) throws {
-    let distinctSizes = [16, 32, 64, 128, 256, 512, 1024]
+    // Emit only >=128px PNG chunks (`ic07`..`ic14`); macOS 27 IconServices corrupts small <64px chunks into rainbow scanlines.
+    let distinctSizes = [128, 256, 512, 1024]
     var pngBySize: [Int: Data] = [:]
     for size in distinctSizes {
         pngBySize[size] = try renderAppIconPng(size: size)
     }
 
     let entries: [(String, Int)] = [
-        ("icp4", 16),
-        ("icp5", 32),
-        ("icp6", 64),
         ("ic07", 128),
         ("ic08", 256),
         ("ic09", 512),
         ("ic10", 1024),
-        ("ic11", 32),
-        ("ic12", 64),
         ("ic13", 256),
         ("ic14", 512),
     ]
