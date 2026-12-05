@@ -171,7 +171,7 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule,
     },
     parseOf: (stored, width) => current(stored, width).answer,
     invalidateDeferredReferences: () => {
-      for (const [id, cached] of [...cache]) {
+      for (const [id, cached] of cache) {
         if (cached.answer?.deferredReferences === true) cache.delete(id);
       }
     },
@@ -190,7 +190,7 @@ export const createRowCache = (renderers: RowRenderers, schedule: ParseSchedule,
       };
       walk(firstIndex - 1, -1);
       walk(lastIndex + 1, 1);
-      for (const [id, cached] of [...cache]) if (!kept.has(id) && !unparsed(cached)) cache.delete(id);
+      for (const [id, cached] of cache) if (!kept.has(id) && !unparsed(cached)) cache.delete(id);
     },
     size: () => cache.size,
     close: () => {
