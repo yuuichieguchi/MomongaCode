@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { bannedVariantsIn } from '../../packages/protocol/src/vocabulary.ts';
-import { ROOT, lineOf, parsedProductSource, productSources, relativeOf, stringPartsOf } from './source-scan.ts';
+import { ROOT, lineOf, packageSources, parsedProductSource, relativeOf, stringPartsOf } from './source-scan.ts';
 import type { Counts, ParsedSource } from './source-scan.ts';
 
 export type BannedUseSite = { readonly file: string; readonly line: number; readonly variant: string; readonly word: string; readonly text: string };
@@ -21,10 +21,14 @@ export const bannedUsesOfDocument = (file: string, text: string): BannedUseSite[
 
 export const SCANNED_DOCUMENTS: readonly string[] = ['README.md', 'site/docs/guide.md', 'site/docs/verification.md', 'site/docs/judging-models.md'];
 
+export const USER_FACING_FILES: readonly string[] = ['packages/config/src/settings-schema.ts'];
+
 export const VOCABULARY_TABLE_FILE = 'packages/protocol/src/vocabulary.ts';
 
+export const vocabularySources = (): string[] => [...packageSources('cli'), ...USER_FACING_FILES.map((file) => path.join(ROOT, file))];
+
 export const bannedUsesOfProduct = (): BannedUseSite[] => [
-  ...productSources()
+  ...vocabularySources()
     .filter((file) => relativeOf(file) !== VOCABULARY_TABLE_FILE)
     .flatMap((file) => bannedUsesOfSource(parsedProductSource(file), relativeOf(file))),
   ...SCANNED_DOCUMENTS.flatMap((file) => bannedUsesOfDocument(file, fs.readFileSync(path.join(ROOT, file), 'utf8'))),

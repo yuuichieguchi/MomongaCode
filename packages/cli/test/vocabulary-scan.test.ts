@@ -3,9 +3,9 @@ import path from 'node:path';
 import { VOCABULARY } from '@momonga/protocol';
 import type { VocabularyRow } from '@momonga/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { ROOT, parseSource, productSources, relativeOf } from '../../../test/support/source-scan.ts';
+import { ROOT, parseSource, relativeOf } from '../../../test/support/source-scan.ts';
 import type { Counts } from '../../../test/support/source-scan.ts';
-import { SCANNED_DOCUMENTS, VOCABULARY_TABLE_FILE, bannedUsesOfDocument, bannedUsesOfProduct, bannedUsesOfSource, countedByFile } from '../../../test/support/vocabulary-uses.ts';
+import { SCANNED_DOCUMENTS, VOCABULARY_TABLE_FILE, bannedUsesOfDocument, bannedUsesOfProduct, bannedUsesOfSource, countedByFile, vocabularySources } from '../../../test/support/vocabulary-uses.ts';
 import type { BannedUseSite } from '../../../test/support/vocabulary-uses.ts';
 import { SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
 
@@ -61,9 +61,10 @@ describe('the banned variants of the vocabulary table in the texts of the produc
     expect(bannedUsesOfDocument('README.md', '# MomongaCode\n\nMomonga Code is a coding agent.\n').map((site) => `${site.line} ${site.variant}`)).toEqual(['3 Momonga Code']);
   });
 
-  it('scans the command definitions, the settings schema and the guide', () => {
-    const scanned = new Set([...productSources().map(relativeOf), ...SCANNED_DOCUMENTS]);
+  it('scans the command definitions, the settings schema and the guide, and skips non-user-facing backend layers', () => {
+    const scanned = new Set([...vocabularySources().map(relativeOf), ...SCANNED_DOCUMENTS]);
     expect(['packages/cli/src/commands/register.ts', 'packages/cli/src/program.ts', 'packages/config/src/settings-schema.ts', 'README.md'].filter((file) => !scanned.has(file))).toEqual([]);
+    expect(scanned.has('packages/store/src/search.ts')).toBe(false);
     expect(bannedUsesOfProduct().filter((site) => site.file === VOCABULARY_TABLE_FILE)).toEqual([]);
   });
 
