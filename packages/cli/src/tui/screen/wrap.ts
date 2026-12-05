@@ -32,6 +32,10 @@ export const isPrintableAscii = (text: string): boolean => {
 };
 
 export const graphemeWidth = (segment: string): number => {
+  if (segment.length === 1) {
+    const code = segment.charCodeAt(0);
+    if (code >= 0x20 && code <= 0x7e) return 1;
+  }
   if (ZERO_WIDTH.test(segment)) return 0;
   return WIDE.test(segment) ? 2 : 1;
 };
@@ -116,7 +120,8 @@ export const wrapLine = (line: string, width: number, options: WrapOptions = {})
       }
     }
   } else {
-    for (const { segment, index, width: cells } of segmentsOf(line)) {
+    for (const { segment, index } of graphemes.segment(line)) {
+      const cells = graphemeWidth(segment);
       if (used + cells > width && breakAt !== undefined && breakAt > rowStart) {
         emit(breakAt);
         used = restWidth + (used - usedAtBreak);
@@ -142,10 +147,11 @@ export const wrapText = (text: string, width: number, options: WrapOptions = {})
   text.split('\n').flatMap((line, index) => wrapLine(line, width, index === 0 ? options : { ...options, first: options.rest ?? '' }));
 
 const textOf = (row: Row): string => {
+  if (row.prefixCols <= 0) return row.text;
   let cells = 0;
-  for (const { index, width } of segmentsOf(row.text)) {
+  for (const { segment, index } of graphemes.segment(row.text)) {
     if (cells >= row.prefixCols) return row.text.slice(index);
-    cells += width;
+    cells += graphemeWidth(segment);
   }
   return '';
 };
@@ -170,7 +176,8 @@ export const cutToWidth = (text: string, width: number): string => {
   if (displayWidth(text) <= width) return text;
   let used = 0;
   let end = 0;
-  for (const { index, width: cells, segment } of segmentsOf(text)) {
+  for (const { index, segment } of graphemes.segment(text)) {
+    const cells = graphemeWidth(segment);
     if (used + cells > width - 1) break;
     used += cells;
     end = index + segment.length;
