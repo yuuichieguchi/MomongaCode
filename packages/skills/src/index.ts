@@ -12,3 +12,5 @@ export { SkillActivationError, UnknownSkillError } from './types.ts';
 export type { ActivationToolOptions, Skill, SkillAdmission, SkillContent, SkillLoadRequest, SkillLoader, SkillSet } from './types.ts';
 export { narrowingNotesOf, parseSkillPolicy } from './policy.ts';
 export type { SkillPolicyParseResult } from './policy.ts';
+export { distillVerifiedSkill, renderVerifiedSkillMarkdown } from './evolve.ts';
+export type { SkillDistillOptions, SkillDistillResult, SkillDistillSource, SkillSourceCheck, SkillSourceToolStep, VerifiedSkillDraft } from './evolve.ts';

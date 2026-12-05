@@ -107,16 +107,17 @@ export const listTemplateFiles = async (
   );
 };
 
-const SKILLS_USAGE = 'usage: /skills | /skills inspect [name] [--json]';
+const SKILLS_USAGE = 'usage: /skills | /skills inspect [name] [--json] | /skills evolve <name> [run-id] [--description <text>] [--user] [--dry-run] [--json]';
 
 export const skillsCommand: SlashCommand = {
   name: 'skills',
   otherNames: ['skill'],
-  usage: '[inspect [name] [--json]]',
-  description: 'list the skill files, open one in $EDITOR, create one from a template, or inspect skill policy contracts',
+  usage: '[inspect [name] [--json] | evolve <name> [run-id] [--description <text>] [--user] [--dry-run] [--json]]',
+  description: 'list the skill files, inspect policy contracts, or evolve a Z3-verified skill from a completed run',
   standalone: true,
   subcommands: [
     { name: 'inspect', usage: '[name] [--json]', description: 'show skill policy contracts, security settings, and narrowing notes of this folder' },
+    { name: 'evolve', usage: '<name> [run-id] [--description <text>] [--user] [--dry-run] [--json]', description: 'distill a completed run into a least-privilege skill after Z3 VIGIL/SkillGuard verification' },
   ],
   run: async (args, context) => {
     const trimmed = args.trim();
@@ -130,7 +131,7 @@ export const skillsCommand: SlashCommand = {
       context.info(`/skills was not run: ${parsed.reason}`);
       return;
     }
-    if (parsed.words[0] === 'inspect') {
+    if (parsed.words[0] === 'inspect' || parsed.words[0] === 'evolve') {
       runShellArgv('skills', ['skill', ...parsed.words], context);
       return;
     }

@@ -4,7 +4,7 @@ import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
 import { agentAccountsTargetOf, CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
-import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceAttestationEvidence, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
+import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunSkillSourceResponse, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceAttestationEvidence, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
   checkActiveSessions,
@@ -68,6 +68,7 @@ import {
   checkSession,
   checkSkills,
   checkSuggestion,
+  checkRunSkillSource,
   checkSkillsInspect,
   checkTrace,
   checkToolResultPage,
@@ -294,6 +295,7 @@ export type RuntimeClient = {
   policyGovernance(project: string): Promise<PolicyGovernanceResponse>;
   policyVerify(request: PolicyVerifyRequest): Promise<PolicyVerifyResponse>;
   skillsInspect(project: string, name?: string): Promise<SkillsInspectResponse>;
+  runSkillSource(runId: string): Promise<RunSkillSourceResponse>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1029,6 +1031,12 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     return checkSkillsInspect(body, `GET ${path}`);
   };
 
+  const runSkillSource = async (runId: string): Promise<RunSkillSourceResponse> => {
+    const path = `/v1/runs/${pathSegment(runId)}/skill-source`;
+    const { body } = await send('GET', path, [200]);
+    return checkRunSkillSource(body, `GET ${path}`);
+  };
+
   const costPath = (filter: CostFilter, format: 'json' | 'text'): string => `/v1/cost?${new URLSearchParams({ ...filter, format }).toString()}`;
 
   const guidelines = async (): Promise<GuidelinesResponse> => {
@@ -1357,6 +1365,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     policyGovernance,
     policyVerify,
     skillsInspect,
+    runSkillSource,
     guidelines,
     adoptGuideline,
     rollbackGuideline,

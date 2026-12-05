@@ -18,6 +18,7 @@
     "@momonga/protocol": "*",
     "@momonga/reliability": "*",
     "@momonga/runtime": "*",
+    "@momonga/skills": "*",
     "@momonga/supervisor": "*",
     "@momonga/terminal": "*",
     "@momonga/tools": "*",

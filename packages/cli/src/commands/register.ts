@@ -26,7 +26,7 @@ import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } f
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { inspectSession } from './inspect.ts';
 import { policyVerify } from './policy.ts';
-import { skillInspect } from './skill.ts';
+import { skillEvolve, skillInspect } from './skill.ts';
 import { sandboxCheck } from './sandbox.ts';
 import { DEFAULT_REPORT_DAYS, MAX_REPORT_DAYS, showReliability, showReliabilityVerification } from './reliability.ts';
 import { evaluateBench } from './bench.ts';
@@ -844,7 +844,7 @@ const registerInspect: CommandGroup = (program, deps) => {
 };
 
 const registerSkill: CommandGroup = (program, deps) => {
-  const skill = program.command('skill').description('inspect skills and policy contracts of this folder');
+  const skill = program.command('skill').description('inspect skills, policy contracts, and evolve verified skills from completed runs');
   skill
     .command('inspect [name]')
     .description('show skill policy contracts, security settings, and narrowing notes of this folder')
@@ -853,6 +853,25 @@ const registerSkill: CommandGroup = (program, deps) => {
       deps.complete(
         await skillInspect(deps.ports, await pathsOf(deps.ports), {
           ...(name === undefined ? {} : { name }),
+          json: options.json === true,
+        }),
+      );
+    });
+  skill
+    .command('evolve <name> [run-id]')
+    .description('distill a completed run into a least-privilege skill after proving its VIGIL and SkillGuard contracts with Z3')
+    .option('--description <text>', 'custom description for the evolved skill')
+    .option('--user', 'write the verified skill to ~/.momonga/skills instead of this folder')
+    .option('--dry-run', 'verify and preview the synthesized skill without writing it to disk')
+    .option('--json', 'print the evolution and verification report as JSON')
+    .action(async (name: string, runId: string | undefined, options: { description?: string; user?: true; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await skillEvolve(deps.ports, await pathsOf(deps.ports), {
+          name,
+          ...(runId === undefined ? {} : { runId }),
+          ...(options.description === undefined ? {} : { description: options.description }),
+          user: options.user === true,
+          dryRun: options.dryRun === true,
           json: options.json === true,
         }),
       );

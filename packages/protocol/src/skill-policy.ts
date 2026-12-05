@@ -85,3 +85,30 @@ export type SkillsInspectResponse = {
   tracePolicies: VigilTraceCondition[];
   skills: SkillInspectEntry[];
 };
+
+export type RunSkillSourceStep = {
+  seq: number;
+  tool: string;
+  summary: string;
+  status: 'completed' | 'failed';
+  readPaths: string[];
+  writePaths: string[];
+  usesNetwork: boolean;
+};
+
+export type RunSkillSourceCheck = {
+  command: string;
+  exitCode?: number;
+  outcome: string;
+};
+
+export type RunSkillSourceResponse = {
+  runId: string;
+  userPrompt: string;
+  ledgerStatus: 'valid' | 'unsealed' | 'legacy' | 'tampered' | 'key_missing';
+  ledgerFindingsCount: number;
+  tainted: boolean;
+  taintReasons: string[];
+  steps: RunSkillSourceStep[];
+  verifiedChecks: RunSkillSourceCheck[];
+};

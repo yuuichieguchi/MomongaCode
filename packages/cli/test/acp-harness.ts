@@ -441,6 +441,7 @@ export const fakeRuntime = (): FakeRuntime => {
     policyGovernance: unexpected('policyGovernance'),
     policyVerify: unexpected('policyVerify'),
     skillsInspect: unexpected('skillsInspect'),
+    runSkillSource: unexpected('runSkillSource'),
     guidelines: unexpected('guidelines'),
     adoptGuideline: unexpected('adoptGuideline'),
     rollbackGuideline: unexpected('rollbackGuideline'),

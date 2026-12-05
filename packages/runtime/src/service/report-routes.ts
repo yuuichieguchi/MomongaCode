@@ -1,14 +1,14 @@
 import { defineProductSchema, productErrorsText, sha256Hex } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { MAX_TRACE_CONTENT_PAGE, REPORT_PAGE_ROWS, REPORT_SCHEMAS } from '@momonga/protocol';
-import type { ReportCostPage, ReportCostRequest, ReportRecomputePage, ReportRecomputeRequest, RunCostView, StoreReviewRequest, StoreReviewResponse, TraceAttestationEvidence, TraceContentPage } from '@momonga/protocol';
+import type { ReportCostPage, ReportCostRequest, ReportRecomputePage, ReportRecomputeRequest, RunCostView, RunSkillSourceResponse, RunSkillSourceStep, StoreReviewRequest, StoreReviewResponse, TraceAttestationEvidence, TraceContentPage } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
 import { invalidRequest, notFound } from './errors.ts';
 import { JSON_MEDIA_TYPES, integerQueryOf, pageLimitOf, readJson } from './request.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 
 export type ReportRouteDeps = {
-  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession'>>;
+  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession' | 'readRunEventsOfTypes'>>;
   sandboxBackend?: string;
   now: () => number;
   maxBodyBytes: number;
@@ -133,7 +133,76 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
   route('/v1/report/reviews', { GET: reviews, POST: storeReview });
   route('/v1/report/cost', { POST: cost });
   route('/v1/report/recompute', { POST: recompute });
+  const runSkillSource: Handler = async (context) => {
+    const id = context.req.param('id') ?? '';
+    const run = deps.store.getRun(id);
+    if (run === undefined) throw notFound(`run ${id} does not exist`);
+    const events = deps.store.readRunEventsOfTypes?.(id, ['user.message', 'tool.call', 'tool.completed']) ?? [];
+    let userPrompt = '';
+    const callsById = new Map<string, { name: string; title: string; kind: string; seq: number }>();
+    const steps: RunSkillSourceStep[] = [];
+    const taintReasons = new Set<string>();
+    if (run.origin === 'untrusted') taintReasons.add('untrusted_folder');
+    for (const event of events) {
+      if (event.type === 'user.message') {
+        if (userPrompt === '') userPrompt = event.text;
+        if (event.peerSender?.tainted === true) taintReasons.add('peer_message');
+      } else if (event.type === 'tool.call') {
+        callsById.set(event.callId, { name: event.name, title: event.title, kind: event.kind, seq: event.seq });
+        if (event.name.startsWith('mcp__')) taintReasons.add('mcp');
+      } else if (event.type === 'tool.completed') {
+        const call = callsById.get(event.callId);
+        if (call === undefined) continue;
+        const readPaths: string[] = [];
+        const writePaths: string[] = [];
+        for (const file of event.files ?? []) {
+          if (file.access === 'read') readPaths.push(file.path);
+          else writePaths.push(file.path);
+        }
+        const usesNetwork = call.name === 'WebFetch' || call.name === 'WebSearch' || call.kind === 'fetch';
+        if (usesNetwork) taintReasons.add('network_command');
+        steps.push({
+          seq: call.seq,
+          tool: call.name,
+          summary: call.title,
+          status: event.status,
+          readPaths,
+          writePaths,
+          usesNetwork,
+        });
+      }
+    }
+    let ledgerStatus: RunSkillSourceResponse['ledgerStatus'] = 'unsealed';
+    let ledgerFindingsCount = 0;
+    let verifiedChecks: RunSkillSourceResponse['verifiedChecks'] = [];
+    if (deps.store.executionLedger !== undefined) {
+      const [report, checked] = await Promise.all([
+        deps.store.executionLedger.verifyRun(id),
+        deps.store.executionLedger.verifiedChecksAfterLastMutation(id),
+      ]);
+      ledgerStatus = report.status;
+      ledgerFindingsCount = report.findings.length;
+      verifiedChecks = checked.checks.map((c) => ({
+        command: c.command,
+        ...(c.exitCode === undefined ? {} : { exitCode: c.exitCode }),
+        outcome: c.outcome,
+      }));
+    }
+    const response: RunSkillSourceResponse = {
+      runId: id,
+      userPrompt,
+      ledgerStatus,
+      ledgerFindingsCount,
+      tainted: taintReasons.size > 0,
+      taintReasons: [...taintReasons].sort(),
+      steps,
+      verifiedChecks,
+    };
+    return json(response, 200);
+  };
+
   route('/v1/runs/:id/trace/content', { GET: traceContent });
   route('/v1/runs/:id/ledger/verify', { GET: verifyTraceLedger });
   route('/v1/runs/:id/ledger/attestation-evidence', { GET: traceAttestationEvidence });
+  route('/v1/runs/:id/skill-source', { GET: runSkillSource });
 };

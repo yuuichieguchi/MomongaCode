@@ -2218,6 +2218,45 @@ export const RUN_API_SCHEMAS = {
       ['project', 'security', 'tracePolicies', 'skills'],
     ),
   ),
+  RunSkillSourceResponse: root(
+    closed(
+      {
+        runId: string,
+        userPrompt: string,
+        ledgerStatus: enumOf(LEDGER_VERIFICATION_STATUSES),
+        ledgerFindingsCount: nonNegativeInteger,
+        tainted: boolean,
+        taintReasons: { type: 'array', items: string },
+        steps: {
+          type: 'array',
+          items: closed(
+            {
+              seq: nonNegativeInteger,
+              tool: string,
+              summary: string,
+              status: enumOf(['completed', 'failed']),
+              readPaths: { type: 'array', items: string },
+              writePaths: { type: 'array', items: string },
+              usesNetwork: boolean,
+            },
+            ['seq', 'tool', 'summary', 'status', 'readPaths', 'writePaths', 'usesNetwork'],
+          ),
+        },
+        verifiedChecks: {
+          type: 'array',
+          items: closed(
+            {
+              command: string,
+              exitCode: integer,
+              outcome: string,
+            },
+            ['command', 'outcome'],
+          ),
+        },
+      },
+      ['runId', 'userPrompt', 'ledgerStatus', 'ledgerFindingsCount', 'tainted', 'taintReasons', 'steps', 'verifiedChecks'],
+    ),
+  ),
   AgentsResponse: root(closed({ agents: { type: 'array', items: agentView }, warnings: { type: 'array', items: string } }, ['agents', 'warnings'])),
   RunTrace: root(
     closed(
