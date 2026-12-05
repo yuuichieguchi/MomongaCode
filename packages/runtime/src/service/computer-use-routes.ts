@@ -39,8 +39,8 @@ export const registerComputerUseRoutes = (route: RouteRegistrar, deps: ComputerU
     helperAvailable: false,
     accessibility: 'unsupported' as const,
     screenRecording: 'unsupported' as const,
-    reason: `Desktop Computer Use is not supported on ${deps.platform}; currently supported on macOS and Windows.`,
-    guidance: 'Desktop Computer Use is currently supported on macOS and Windows.',
+    reason: `Desktop Computer Use is not supported on ${deps.platform}; currently supported on macOS, Windows, and Linux.`,
+    guidance: 'Desktop Computer Use is currently supported on macOS, Windows, and Linux.',
   });
 
   const unsupportedStatus = () => ({
@@ -78,7 +78,7 @@ export const registerComputerUseRoutes = (route: RouteRegistrar, deps: ComputerU
       const response: ComputerUseActionResponse = {
         ok: false,
         status: unsupportedStatus(),
-        message: `Desktop Computer Use is not supported on ${deps.platform}; currently supported on macOS and Windows.`,
+        message: `Desktop Computer Use is not supported on ${deps.platform}; currently supported on macOS, Windows, and Linux.`,
       };
       return json(response);
     }

@@ -24,14 +24,22 @@ const baseStatus = (overrides: Partial<ComputerUseStatusView> = {}): ComputerUse
 });
 
 describe('computerUseSourceOf', () => {
-  it('returns undefined on unsupported platforms and provides a source on macOS and Windows', () => {
-    const linux = computerUseSourceOf({
-      platform: 'linux',
+  it('returns undefined on unsupported platforms and provides a source on macOS, Windows, and Linux', () => {
+    const freebsd = computerUseSourceOf({
+      platform: 'freebsd',
       embedded: undefined,
       prebuilt: () => async () => () => '/tmp/unused',
       extracted: async () => '/tmp/unused',
     });
-    expect(linux).toBeUndefined();
+    expect(freebsd).toBeUndefined();
+
+    const linux = computerUseSourceOf({
+      platform: 'linux',
+      embedded: undefined,
+      prebuilt: () => async () => () => '/tmp/momonga-computer-use',
+      extracted: async () => '/tmp/unused',
+    });
+    expect(linux).toBeDefined();
 
     const mac = computerUseSourceOf({
       platform: 'darwin',

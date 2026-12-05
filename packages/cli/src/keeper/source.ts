@@ -146,6 +146,20 @@ const WINDOWS_COMPUTER_USE_FROM_SOURCE: SourceBuiltHelper = {
   failure: (message) => new ComputerUseDistributionError(message),
 };
 
+const LINUX_COMPUTER_USE_FROM_SOURCE: SourceBuiltHelper = {
+  what: 'computer-use helper',
+  executable: 'computer-use helper executable',
+  source: 'native/linux-computer-use/main.cpp',
+  folder: 'computer-use',
+  manifestAsset: COMPUTER_USE_MANIFEST_ASSET,
+  compiler: 'zig',
+  neededBy: 'a from-source run on Linux',
+  parse: parseComputerUseManifest,
+  ensure: ensureBundledComputerUse,
+  checked: checkedComputerUse,
+  failure: (message) => new ComputerUseDistributionError(message),
+};
+
 const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string, expected?: { target: string; builder: string }): Promise<() => string> => {
   const { files, executablesRoot, random, lock } = ports;
   const manifestPath = path.join(built, helper.manifestAsset);
@@ -214,7 +228,7 @@ export const prebuiltOrSourceComputerUse = (
   prebuilt: PrebuiltPorts,
   source: SourceKeeperPorts,
 ): (() => Promise<() => string>) => {
-  const helper = prebuilt.target.startsWith('win-') ? WINDOWS_COMPUTER_USE_FROM_SOURCE : COMPUTER_USE_FROM_SOURCE;
+  const helper = prebuilt.target.startsWith('win-') ? WINDOWS_COMPUTER_USE_FROM_SOURCE : prebuilt.target.startsWith('linux-') ? LINUX_COMPUTER_USE_FROM_SOURCE : COMPUTER_USE_FROM_SOURCE;
   return memoized(() => {
     const built = path.join(prebuilt.builtDirectory, helper.folder);
     const manifest = path.join(built, helper.manifestAsset);

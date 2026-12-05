@@ -9,6 +9,8 @@ import {
   COMPUTER_USE_BINARY_ASSET,
   COMPUTER_USE_BINARY_NAME,
   COMPUTER_USE_MANIFEST_ASSET,
+  LINUX_COMPUTER_USE_BINARY_ASSET,
+  LINUX_COMPUTER_USE_BINARY_NAME,
   LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT,
   WINDOWS_COMPUTER_USE_BINARY_ASSET,
   WINDOWS_COMPUTER_USE_BINARY_NAME,
@@ -39,9 +41,15 @@ export const WINDOWS_COMPUTER_USE_SOURCE_FILES = [
   `${WINDOWS_COMPUTER_USE_SOURCE_DIR}/main.cpp`,
 ] as const;
 
+export const LINUX_COMPUTER_USE_SOURCE_DIR = `${repoRoot}native/linux-computer-use`;
+export const LINUX_COMPUTER_USE_SOURCE_FILES = [
+  `${LINUX_COMPUTER_USE_SOURCE_DIR}/main.cpp`,
+] as const;
+
 export type ComputerUseTargetSpec =
   | { readonly kind: 'swift'; readonly swiftTarget: string; readonly asset: string; readonly name: string }
-  | { readonly kind: 'zig-cpp'; readonly zigTarget: string; readonly asset: string; readonly name: string };
+  | { readonly kind: 'zig-cpp'; readonly zigTarget: string; readonly asset: string; readonly name: string }
+  | { readonly kind: 'zig-linux-cpp'; readonly zigTarget: string; readonly asset: string; readonly name: string };
 
 export const COMPUTER_USE_TARGETS: Readonly<Partial<Record<ReleaseTargetName, ComputerUseTargetSpec>>> = {
   'darwin-arm64': {
@@ -55,6 +63,18 @@ export const COMPUTER_USE_TARGETS: Readonly<Partial<Record<ReleaseTargetName, Co
     zigTarget: 'x86_64-windows-gnu',
     asset: WINDOWS_COMPUTER_USE_BINARY_ASSET,
     name: WINDOWS_COMPUTER_USE_BINARY_NAME,
+  },
+  'linux-x64': {
+    kind: 'zig-linux-cpp',
+    zigTarget: 'x86_64-linux-musl',
+    asset: LINUX_COMPUTER_USE_BINARY_ASSET,
+    name: LINUX_COMPUTER_USE_BINARY_NAME,
+  },
+  'linux-arm64': {
+    kind: 'zig-linux-cpp',
+    zigTarget: 'aarch64-linux-musl',
+    asset: LINUX_COMPUTER_USE_BINARY_ASSET,
+    name: LINUX_COMPUTER_USE_BINARY_NAME,
   },
 };
 
@@ -124,6 +144,26 @@ export const computerUseCompileCommandOf = (
       ],
     };
   }
+  if (row.kind === 'zig-linux-cpp') {
+    return {
+      file: 'zig',
+      args: [
+        'c++',
+        '-target',
+        row.zigTarget,
+        '-static',
+        '-std=c++17',
+        '-Os',
+        '-s',
+        '-Wall',
+        '-Wextra',
+        '-pthread',
+        '-o',
+        output,
+        ...sources,
+      ],
+    };
+  }
   return {
     file: 'swiftc',
     args: [
@@ -148,9 +188,14 @@ export const compileComputerUse = (output: string, target: ReleaseTargetName, mo
   if (row === undefined) throw computerUseTargetRefusal(target);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.mkdirSync(moduleCacheDir, { recursive: true });
-  const sources = row.kind === 'zig-cpp' ? WINDOWS_COMPUTER_USE_SOURCE_FILES : COMPUTER_USE_SOURCE_FILES;
+  const sources =
+    row.kind === 'zig-cpp'
+      ? WINDOWS_COMPUTER_USE_SOURCE_FILES
+      : row.kind === 'zig-linux-cpp'
+        ? LINUX_COMPUTER_USE_SOURCE_FILES
+        : COMPUTER_USE_SOURCE_FILES;
   const { file, args } = computerUseCompileCommandOf(sources, output, target, moduleCacheDir);
-  if (row.kind === 'zig-cpp') {
+  if (row.kind === 'zig-cpp' || row.kind === 'zig-linux-cpp') {
     fs.mkdirSync(zigCacheDir, { recursive: true });
     execFileSync(file, args, {
       env: { ...process.env, ZIG_GLOBAL_CACHE_DIR: zigCacheDir, ZIG_LOCAL_CACHE_DIR: zigCacheDir },
@@ -266,8 +311,9 @@ if (import.meta.main) {
     }
   } catch (error) {
     if (!compilerMissing(error)) throw error;
-    const compiler = row.kind === 'zig-cpp' ? 'zig' : 'swiftc';
+    const isZig = row.kind === 'zig-cpp' || row.kind === 'zig-linux-cpp';
+    const compiler = isZig ? 'zig' : 'swiftc';
     process.stderr.write(`${compiler} was not found on PATH, so the computer-use helper cannot be compiled\n`);
-    process.exit(row.kind === 'zig-cpp' ? WINDOWS_KEEPER_COMPILER_MISSING_EXIT : LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT);
+    process.exit(isZig ? WINDOWS_KEEPER_COMPILER_MISSING_EXIT : LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT);
   }
 }

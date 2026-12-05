@@ -19,10 +19,12 @@ import {
 } from './computer-use.ts';
 
 describe('scripts/computer-use', () => {
-  it('maps darwin and win32 targets and refuses unsupported platforms cleanly', () => {
+  it('maps darwin, win32, and linux targets and refuses unsupported platforms cleanly', () => {
     expect(computerUseTargetOf('darwin', 'arm64')).toBe('darwin-arm64');
     expect(computerUseTargetOf('win32', 'x64')).toBe('win-x64');
-    expect(() => computerUseTargetOf('linux', 'x64')).toThrow(/not for linux-x64/);
+    expect(computerUseTargetOf('linux', 'x64')).toBe('linux-x64');
+    expect(computerUseTargetOf('linux', 'arm64')).toBe('linux-arm64');
+    expect(() => computerUseTargetOf('freebsd', 'x64')).toThrow(/not for freebsd-x64/);
   });
 
   it('constructs a swiftc command with required public Apple frameworks and module cache path', () => {
@@ -50,9 +52,24 @@ describe('scripts/computer-use', () => {
     expect(cmd.args).toContain('/tmp/out/windows-computer-use.exe');
   });
 
+  it('constructs a static zig c++ cross-compile command for linux-x64 and linux-arm64', () => {
+    const x64 = computerUseCompileCommandOf(['main.cpp'], '/tmp/out/linux-computer-use', 'linux-x64', '/tmp/modcache');
+    expect(x64.file).toBe('zig');
+    expect(x64.args).toContain('c++');
+    expect(x64.args).toContain('x86_64-linux-musl');
+    expect(x64.args).toContain('-static');
+    expect(x64.args).toContain('-pthread');
+    expect(x64.args).toContain('/tmp/out/linux-computer-use');
+
+    const arm64 = computerUseCompileCommandOf(['main.cpp'], '/tmp/out/linux-computer-use', 'linux-arm64', '/tmp/modcache');
+    expect(arm64.file).toBe('zig');
+    expect(arm64.args).toContain('aarch64-linux-musl');
+    expect(arm64.args).toContain('-static');
+  });
+
   it('returns empty assets when target is unsupported', async () => {
-    await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64')).resolves.toEqual({});
-    await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64', { appArchive: '/tmp/unused.zip' })).resolves.toEqual({});
+    await expect(buildComputerUseAssets('/tmp/unused', 'freebsd-x64' as never)).resolves.toEqual({});
+    await expect(buildComputerUseAssets('/tmp/unused', 'freebsd-x64' as never, { appArchive: '/tmp/unused.zip' })).resolves.toEqual({});
   });
 
   it('builds app-archive SEA assets and checksum manifest on darwin when given a pre-signed zip', async (ctx) => {
