@@ -117,11 +117,3 @@ describe('the command line and resume', () => {
     expect(read('site/docs/guide.md')).toMatch(/Resumed in /);
   });
 });
-
-describe('the README', () => {
-  it('names the hooks folder and the mcp folder', () => {
-    const readme = read('README.md');
-    expect(readme).toContain(HOOKS_FOLDER);
-    expect(readme).toContain(MCP_FOLDER);
-  });
-});

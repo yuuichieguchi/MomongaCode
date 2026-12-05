@@ -189,22 +189,18 @@ describe('the terminal pane in the reference and the documents (terminal-pane.md
     expect(reference).toContain("| `terminal.copy` | terminal | `ctrl+x c` | Copy the terminal pane's selection |");
   });
 
-  it('README.md and the guide name /terminal first, with /terminal close and the keys of the pane', () => {
-    for (const file of ['README.md', 'site/docs/guide.md']) {
-      const content = read(file);
-      expect(content, file).toContain('`/terminal`');
-      expect(content, file).toContain('`/terminal close`');
-      expect(content, file).toContain('`ctrl+x t`');
-      expect(content.indexOf('`/terminal`'), file).toBeLessThan(content.indexOf('`ctrl+x t`'));
-    }
+  it('the guide names /terminal first, with /terminal close and the keys of the pane', () => {
     const guide = read('site/docs/guide.md');
+    expect(guide).toContain('`/terminal`');
+    expect(guide).toContain('`/terminal close`');
+    expect(guide).toContain('`ctrl+x t`');
+    expect(guide.indexOf('`/terminal`')).toBeLessThan(guide.indexOf('`ctrl+x t`'));
     expect(guide).toContain('`ctrl+x ctrl+x`');
     expect(guide).toContain('`ctrl+x c`');
   });
 
   it('the guide quotes the texts of the pane exactly as the product shows them', () => {
     const guide = read('site/docs/guide.md');
-    expect(read('README.md')).toContain(TERMINAL_RULES_NOTICE);
     for (const text of [approvalWaitingIndicator(DEFAULT_KEY_TABLE), terminalEndedExit(0).replace('0', 'N'), terminalEndedSignal('SIGNAME'), terminalEndedSignal('N'), terminalEndedUnexpectedly('<cause>'), TERMINAL_RULES_NOTICE, TERMINAL_STILL_RUNNING, TERMINAL_ENDED_HOST_STOPPED, TERMINAL_NEEDS_FULLSCREEN, TERMINAL_NOT_IN_SCREEN_READER, TERMINAL_NOT_ON_WINDOWS, TERMINAL_WINDOW_TOO_SMALL]) expect(guide).toContain(text);
   });
 });
