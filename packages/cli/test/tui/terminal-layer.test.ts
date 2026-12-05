@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { HANDOVER_TERMINAL_ENV, KEY_SETTLE_MS, NEGOTIATION_DRAIN_MS, NO_FULLSCREEN_NOTICE, PASTE_ABANDON_BYTES, PASTE_MAX_BYTES, PASTE_TOO_LARGE_NOTICE } from '../../src/tui/terminal/constants.ts';
+import { HANDOVER_TERMINAL_ENV, KEY_SETTLE_MS, KITTY_FLAGS, NEGOTIATION_DRAIN_MS, NO_FULLSCREEN_NOTICE, PASTE_ABANDON_BYTES, PASTE_MAX_BYTES, PASTE_TOO_LARGE_NOTICE } from '../../src/tui/terminal/constants.ts';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { handoverTerminalValue, parseHandoverTerminal, startFromHandover } from '../../src/tui/terminal/handover.ts';
 import { createTerminalLayer, START_ANSWER_WAIT_MS } from '../../src/tui/terminal/layer.ts';
@@ -11,7 +11,7 @@ import { titleSequence } from '../../src/tui/terminal/title.ts';
 import { manualClock } from './screen-clock.ts';
 
 const ESC = '\u001b';
-const START_QUERIES = `${ESC}[?u${ESC}[>7u${ESC}[?1049$p${ESC}[?1006$p${ESC}[?2004$p${ESC}[?2026$p${ESC}]11;?${ESC}\\${ESC}[c`;
+const START_QUERIES = `${ESC}[?u${ESC}[>5u${ESC}[?1049$p${ESC}[?1006$p${ESC}[?2004$p${ESC}[?2026$p${ESC}]11;?${ESC}\\${ESC}[c`;
 const FULLSCREEN_START = `${ESC}[?1049h${ESC}[?2004h${START_QUERIES}`;
 const SCROLLBACK_START = `${ESC}[?2004h${START_QUERIES}`;
 const KITTY_REPLY = `${ESC}[?7u`;
@@ -126,10 +126,11 @@ describe('the mode table', () => {
       { name: 'mouse', enter: `${ESC}[?1000;1002;1003;1006h`, leave: `${ESC}[?1000;1002;1003;1006l` },
       { name: 'bracketed-paste', enter: `${ESC}[?2004h`, leave: `${ESC}[?2004l` },
       { name: 'focus', enter: `${ESC}[?1004h`, leave: `${ESC}[?1004l` },
-      { name: 'kitty-keys', enter: `${ESC}[>7u`, leave: `${ESC}[<u` },
+      { name: 'kitty-keys', enter: `${ESC}[>5u`, leave: `${ESC}[<u` },
       { name: 'modify-other-keys', enter: `${ESC}[>4;2m`, leave: `${ESC}[>4m` },
       { name: 'title', enter: `${ESC}[22;2t`, leave: `${ESC}[23;2t` },
     ]);
+    expect(KITTY_FLAGS & 2).toBe(0);
     expect(LEAVE_EVERY_MODE).toBe(LEAVE_ALL);
   });
 });
@@ -531,7 +532,7 @@ describe('suspend', () => {
     expect(t.log).toEqual([`write:${LEAVE_ALL}`, 'raw:false', 'kill:SIGSTOP']);
     t.log.length = 0;
     t.raise('SIGCONT');
-    expect(t.log).toEqual(['raw:true', `write:${ESC}[?1049h${ESC}[?1000;1002;1003;1006h${ESC}[?2004h${ESC}[?1004h${ESC}[>7u${ESC}[>4;2m${ESC}[22;2t`]);
+    expect(t.log).toEqual(['raw:true', `write:${ESC}[?1049h${ESC}[?1000;1002;1003;1006h${ESC}[?2004h${ESC}[?1004h${ESC}[>5u${ESC}[>4;2m${ESC}[22;2t`]);
     expect(t.requests).toEqual([{ type: 'redraw' }]);
     expect(t.listening('SIGCONT')).toBe(false);
     t.feed('a');
