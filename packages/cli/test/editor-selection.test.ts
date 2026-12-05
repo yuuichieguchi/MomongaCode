@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, applyKeyEvent, clearSelection, cutSelection, emptyEditor, enterOf, hasSelection, insertPaste, insertText, lineRangeAt, placeCaret, selectAll, selectRange, selectedText, selectionOf, wordRangeAt } from '../src/tui/editor.ts';
+import { applyAction, applyKeyEvent, clearSelection, cutSelection, emptyEditor, enterOf, hasSelection, insertPaste, insertPlainPaste, insertText, lineRangeAt, placeCaret, selectAll, selectRange, selectedText, selectionOf, wordRangeAt } from '../src/tui/editor.ts';
 import type { EditorAction, EditorState } from '../src/tui/editor.ts';
 import { DEFAULT_KEY_TABLE } from '../src/tui/keys/table.ts';
 import type { KeyEvent } from '../src/tui/terminal/events.ts';
@@ -76,18 +76,32 @@ describe('replacing the selection', () => {
     expect(act(replaced, 'editor.undo').text).toBe('hello world');
   });
 
-  it('replaces it with a short paste and with a newline', () => {
-    expect(insertPaste(selectAll(typed('hello')), 'xy').text).toBe('xy');
+  it('clears a selection and inserts a paste at the pre-selection caret position', () => {
+    const atEnd = insertPaste(selectAll(typed('hello')), 'xy');
+    expect(atEnd.text).toBe('helloxy');
+    expect(hasSelection(atEnd)).toBe(false);
+    expect(act(atEnd, 'editor.undo').text).toBe('hello');
+    const shifted = insertPaste(act(typed('hello world'), 'editor.selectLeft', 'editor.selectLeft', 'editor.selectLeft'), '123');
+    expect(shifted.text).toBe('hello world123');
+    expect(shifted.cursor).toBe(14);
+    expect(insertPaste(selectAll(placeCaret(typed('hello world'), 5)), '123').text).toBe('hello123 world');
+    expect(insertPaste(selectAll(placeCaret(typed('hello'), 0)), '123').text).toBe('123hello');
+    expect(insertPaste(selectRange(typed('hello world'), 0, 5, 11), 'hello').text).toBe('hello worldhello');
+    expect(insertPaste(selectRange(typed('hello world'), 6, 11, 5), 'world').text).toBe('helloworld world');
+    expect(insertPaste(selectRange(typed('hello world'), 6, 11, 0), 'world').text).toBe('worldhello world');
+    expect(insertPlainPaste(selectRange(typed('hello world'), 6, 11, 5), 'world').text).toBe('helloworld world');
     expect(act(act(typed('abcd'), 'editor.selectLeft', 'editor.selectLeft'), 'prompt.newline').text).toBe('ab\n');
   });
 
-  it('replaces it with a collapsed paste whichever way it was made, and puts the span where the selection began', () => {
+  it('inserts a collapsed paste at the pre-selection caret whichever way the selection was made', () => {
     const base = typed('abc def');
-    for (const selected of [selectRange(base, 4, 7), selectRange(base, 7, 4)]) {
+    for (const selected of [selectRange(base, 0, 3, base.text.length), selectRange(base, 3, 0, base.text.length)]) {
       const after = insertPaste(selected, five);
-      expect(after.text).toBe(`abc ${LABEL}`);
-      expect(after.pastes).toEqual([{ start: 4, label: LABEL, text: five }]);
-      expect(after.cursor).toBe(4 + LABEL.length);
+      expect(after.text).toBe(`abc def${LABEL}`);
+      expect(after.pastes).toEqual([{ start: 7, label: LABEL, text: five }]);
+      expect(after.cursor).toBe(7 + LABEL.length);
+      expect(hasSelection(after)).toBe(false);
+      expect(act(after, 'editor.undo').text).toBe('abc def');
     }
   });
 

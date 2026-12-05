@@ -41,7 +41,7 @@ import { Abandoned, currentStep, isAbandoned, untilAborted } from './flow-step.t
 import { skillCommands } from './commands/skills.ts';
 import { createReplayQueue } from './replay.ts';
 import type { ReplayQueue } from './replay.ts';
-import { applyAction, clearSelection, emptyEditor, enterOf, expandedText, hasSelection, heldMessageOf, insertPaste, insertSpan, insertText, isEditorAction, lineRangeAt, placeCaret, placeMessages, placeText, pushHistory, selectRange, wordRangeAt, withHistory } from './editor.ts';
+import { applyAction, clearSelection, emptyEditor, enterOf, expandedText, hasSelection, heldMessageOf, insertPaste, insertSpan, insertText, isEditorAction, lineRangeAt, pasteCaretOf, placeCaret, placeMessages, placeText, pushHistory, selectRange, wordRangeAt, withHistory } from './editor.ts';
 import type { HeldMessage } from './editor.ts';
 import { acceptOf, ghostOf, suggestionAskOf } from './suggestion.ts';
 import type { SuggestionRunEnd } from './suggestion.ts';
@@ -250,12 +250,12 @@ const SEND_MARK_KEY: KeyEvent = { type: 'key', name: 'enter', ctrl: false, alt: 
 
 const sizeChanged = (now: Size, painted: Size | undefined): boolean => painted === undefined || now.columns !== painted.columns || now.rows !== painted.rows;
 
-type InputDrag = { readonly anchor: number; readonly mode: 'char' | 'word' | 'line'; readonly start: number; readonly end: number; readonly selecting: boolean };
+type InputDrag = { readonly anchor: number; readonly mode: 'char' | 'word' | 'line'; readonly start: number; readonly end: number; readonly selecting: boolean; readonly beforeCaret: number };
 
 const extendedInputSelection = (state: EditorState, drag: InputDrag, offset: number): EditorState => {
-  if (drag.mode === 'char') return selectRange(state, drag.anchor, offset);
+  if (drag.mode === 'char') return selectRange(state, drag.anchor, offset, drag.beforeCaret);
   const range = drag.mode === 'word' ? wordRangeAt(state, offset) : lineRangeAt(state, offset);
-  return offset < drag.start ? selectRange(state, drag.end, range.start) : selectRange(state, drag.start, range.end);
+  return offset < drag.start ? selectRange(state, drag.end, range.start, drag.beforeCaret) : selectRange(state, drag.start, range.end, drag.beforeCaret);
 };
 
 const paintDue = (shown: boolean, screen: ScreenMode, size: Size, altScreenHeld: boolean, painted: Size | undefined): boolean =>
@@ -467,6 +467,7 @@ export function App(props: AppProps) {
   const infoPress = useRef<{ control: InfoControl; row: number; col: number } | undefined>(undefined);
   const homePress = useRef<{ card: number; row: number; col: number } | undefined>(undefined);
   const inputDrag = useRef<InputDrag | undefined>(undefined);
+  const inputClickCaret = useRef<{ readonly offset: number; readonly caret: number; readonly text: string } | undefined>(undefined);
   const [inputClicks] = useState(() => createClickCounter<number>(() => props.now(), (left, right) => left === right));
   const sidebarPress = useRef<{ row: number; col: number } | undefined>(undefined);
   const [sidebarFocus, setSidebarFocus] = useState<SidebarTargetEntry | undefined>(undefined);
@@ -2997,7 +2998,7 @@ export function App(props: AppProps) {
     else if (content.kind === 'image') {
       imageCount.current += 1;
       const label = imageSpanLabel(imageCount.current);
-      replaceEditor(insertSpan(clearSelection(editorRef.current), label));
+      replaceEditor(insertSpan(editorRef.current, label));
       setAttachments([...attachmentsRef.current, { file: label, image: content.image, label }]);
     }
   };
@@ -4484,15 +4485,19 @@ export function App(props: AppProps) {
     const count = inputClicks(offset);
     const current = editorRef.current;
     if (count === 1) {
+      const beforeCaret = pasteCaretOf(current);
+      inputClickCaret.current = { offset, caret: beforeCaret, text: current.text };
       const placed = placeCaret(current, offset);
       replaceEditor(placed);
-      inputDrag.current = { anchor: placed.cursor, mode: 'char', start: placed.cursor, end: placed.cursor, selecting: false };
+      inputDrag.current = { anchor: placed.cursor, mode: 'char', start: placed.cursor, end: placed.cursor, selecting: false, beforeCaret };
       return true;
     }
+    const stored = inputClickCaret.current;
+    const beforeCaret = stored !== undefined && stored.offset === offset && stored.text === current.text ? stored.caret : pasteCaretOf(current);
     const range = count === 2 ? wordRangeAt(current, offset) : lineRangeAt(current, offset);
-    const selected = selectRange(current, range.start, range.end);
+    const selected = selectRange(current, range.start, range.end, beforeCaret);
     replaceEditor(selected);
-    inputDrag.current = { anchor: range.start, mode: count === 2 ? 'word' : 'line', start: range.start, end: range.end, selecting: hasSelection(selected) };
+    inputDrag.current = { anchor: range.start, mode: count === 2 ? 'word' : 'line', start: range.start, end: range.end, selecting: hasSelection(selected), beforeCaret };
     return true;
   });
   useEffect(() => columnTerminal.input.claim('input-caret', (event) => onInputPress(event)), [columnTerminal]);
