@@ -55,10 +55,11 @@ const FOCUS_FALLBACK_ACTIONS: ReadonlySet<ComputerUseActionKind> = new Set([
 
 export const isFocusFallbackAction = (action: ComputerUseActionKind): boolean => FOCUS_FALLBACK_ACTIONS.has(action);
 
+const HIGH_RISK_KEYWORD_PATTERN = new RegExp(`\\b(?:${HIGH_RISK_KEYWORDS.join('|')})\\b`, 'i');
+
 const containsHighRiskWord = (text: string | undefined): boolean => {
   if (text === undefined || text.trim() === '') return false;
-  const normalized = text.toLowerCase();
-  return HIGH_RISK_KEYWORDS.some((word) => new RegExp(`\\b${word}\\b`, 'i').test(normalized));
+  return HIGH_RISK_KEYWORD_PATTERN.test(text);
 };
 
 export type ComputerUseRiskAssessment = {
