@@ -13,7 +13,7 @@ import { UPDATE_CHECK_COMMAND, announceUpdate, runBackgroundCheck, startBackgrou
 import type { BackgroundCheckHandle } from './update/background.ts';
 import { probeModel } from './commands/gateway.ts';
 import { approve, attachRun, cancelRun } from './commands/runs.ts';
-import { showTrace, verifyTraceLedger } from './commands/trace.ts';
+import { attestTrace, showAttestationPublicKey, showTrace, verifyTraceAttestation, verifyTraceLedger } from './commands/trace.ts';
 import { showReport } from './commands/report.ts';
 import { sessionSocketResolver } from './daemon/generations.ts';
 import { INTERNAL_COMMANDS } from './daemon/launcher.ts';
@@ -73,6 +73,7 @@ const isBackgroundCheckExempt = (action: Command): boolean => {
   const name = action.name();
   if (name.startsWith('__') || name === 'update') return true;
   if (name === 'check' && action.parent?.name() === 'sandbox') return true;
+  if ((name === 'verify-attestation' || name === 'pubkey') && action.parent?.name() === 'trace') return true;
   if (name === 'verify' && action.parent?.name() === 'policy') {
     const file = action.opts<{ file?: string[] }>().file;
     if (Array.isArray(file) && file.length > 0) return true;
@@ -347,6 +348,43 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .option('--json', 'print the report as JSON')
     .action(async (runId: string | undefined, options: { json?: true }) => {
       deps.complete(await verifyTraceLedger(ports, await pathsOf(ports), runId, options.json === true));
+    });
+  trace
+    .command('attest [run-id]')
+    .description('generate an Ed25519-signed Proof-Carrying PR attestation bundle for a run; the latest run of this folder when no id is given')
+    .option('--out <file>', 'write the signed attestation JSON bundle to this file')
+    .option('--markdown', 'print a PR-ready Markdown certificate instead of plain text')
+    .option('--json', 'print the signed attestation bundle as JSON')
+    .action(async (runId: string | undefined, options: { out?: string; markdown?: true; json?: true }) => {
+      deps.complete(
+        await attestTrace(ports, await pathsOf(ports), runId, {
+          ...(options.out === undefined ? {} : { out: options.out }),
+          markdown: options.markdown === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  trace
+    .command('verify-attestation <file>')
+    .description('verify a Proof-Carrying PR attestation JSON bundle offline without a daemon or model')
+    .option('--public-key <file>', 'verify the signature against a trusted Ed25519 public key PEM file')
+    .option('--check-git', 'also verify that the current git HEAD and diff SHA-256 match the attestation')
+    .option('--json', 'print the verification result as JSON')
+    .action(async (file: string, options: { publicKey?: string; checkGit?: true; json?: true }) => {
+      deps.complete(
+        await verifyTraceAttestation(ports, file, {
+          ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+          checkGit: options.checkGit === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  trace
+    .command('pubkey')
+    .description('show the local Ed25519 public key used to sign execution attestations')
+    .option('--json', 'print the key ID, path, and PEM as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await showAttestationPublicKey(ports, options.json === true));
     });
 
   program

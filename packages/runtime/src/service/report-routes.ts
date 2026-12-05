@@ -1,14 +1,15 @@
-import { defineProductSchema, productErrorsText } from '@momonga/foundation';
+import { defineProductSchema, productErrorsText, sha256Hex } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
 import { MAX_TRACE_CONTENT_PAGE, REPORT_PAGE_ROWS, REPORT_SCHEMAS } from '@momonga/protocol';
-import type { ReportCostPage, ReportCostRequest, ReportRecomputePage, ReportRecomputeRequest, RunCostView, StoreReviewRequest, StoreReviewResponse, TraceContentPage } from '@momonga/protocol';
+import type { ReportCostPage, ReportCostRequest, ReportRecomputePage, ReportRecomputeRequest, RunCostView, StoreReviewRequest, StoreReviewResponse, TraceAttestationEvidence, TraceContentPage } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
 import { invalidRequest, notFound } from './errors.ts';
 import { JSON_MEDIA_TYPES, integerQueryOf, pageLimitOf, readJson } from './request.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 
 export type ReportRouteDeps = {
-  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger'>>;
+  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession'>>;
+  sandboxBackend?: string;
   now: () => number;
   maxBodyBytes: number;
   reportCost: (runIds: readonly string[], signal: AbortSignal) => Promise<RunCostView[]>;
@@ -80,10 +81,59 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     return json(await deps.store.executionLedger.verifyRun(id), 200);
   };
 
+  const traceAttestationEvidence: Handler = async (context) => {
+    const id = context.req.param('id') ?? '';
+    const run = deps.store.getRun(id);
+    if (run === undefined) throw notFound(`run ${id} does not exist`);
+    const session = deps.store.getSession?.(run.sessionId);
+    const permissionMode = session?.permissionMode ?? 'default';
+    const sandboxNetwork = session?.sandboxNetwork ?? 'ask';
+    const sandbox = deps.sandboxBackend ?? 'unknown';
+    const policyDigest = sha256Hex(`${sandbox}:${sandboxNetwork}:${permissionMode}:${session?.cwd ?? ''}`);
+    if (deps.store.executionLedger === undefined) {
+      const empty: TraceAttestationEvidence = {
+        runId: id,
+        ledger: { status: 'unsealed', entries: 0, lastMutationSeq: 0, tailMac: null, findingsCount: 0 },
+        verifiedChecks: [],
+        boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+      };
+      return json(empty, 200);
+    }
+    const [report, checked] = await Promise.all([
+      deps.store.executionLedger.verifyRun(id),
+      deps.store.executionLedger.verifiedChecksAfterLastMutation(id),
+    ]);
+    const entries = deps.store.executionLedger.entriesOf(id);
+    const tailMac = entries.at(-1)?.mac ?? null;
+    const evidence: TraceAttestationEvidence = {
+      runId: id,
+      ledger: {
+        status: report.status,
+        entries: report.entries,
+        lastMutationSeq: checked.lastMutationSeq,
+        tailMac,
+        findingsCount: report.findings.length,
+      },
+      verifiedChecks: checked.checks.map((c) => ({
+        conditionId: c.conditionId,
+        command: c.command,
+        ...(c.exitCode === undefined ? {} : { exitCode: c.exitCode }),
+        outcome: c.outcome,
+        eventSeq: c.eventSeq,
+        mutationSeq: c.mutationSeq,
+        ledgerSeq: c.ledgerSeq,
+        ledgerMac: c.ledgerMac,
+      })),
+      boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+    };
+    return json(evidence, 200);
+  };
+
   route('/v1/report/facts', { GET: facts });
   route('/v1/report/reviews', { GET: reviews, POST: storeReview });
   route('/v1/report/cost', { POST: cost });
   route('/v1/report/recompute', { POST: recompute });
   route('/v1/runs/:id/trace/content', { GET: traceContent });
   route('/v1/runs/:id/ledger/verify', { GET: verifyTraceLedger });
+  route('/v1/runs/:id/ledger/attestation-evidence', { GET: traceAttestationEvidence });
 };

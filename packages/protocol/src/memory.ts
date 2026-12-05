@@ -256,3 +256,32 @@ export type TraceLedgerVerificationReport = {
   entries: number;
   findings: TraceLedgerVerificationFinding[];
 };
+
+export type TraceAttestationCheck = {
+  conditionId: string;
+  command: string;
+  exitCode?: number;
+  outcome: string;
+  eventSeq: number;
+  mutationSeq: number;
+  ledgerSeq: number;
+  ledgerMac: string | null;
+};
+
+export type TraceAttestationEvidence = {
+  runId: string;
+  ledger: {
+    status: LedgerVerificationStatus;
+    entries: number;
+    lastMutationSeq: number;
+    tailMac: string | null;
+    findingsCount: number;
+  };
+  verifiedChecks: TraceAttestationCheck[];
+  boundary: {
+    sandbox: string;
+    sandboxNetwork: string;
+    permissionMode: string;
+    policyDigest: string;
+  };
+};

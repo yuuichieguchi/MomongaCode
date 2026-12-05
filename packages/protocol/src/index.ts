@@ -648,6 +648,8 @@ export type {
   ReflectionJobView,
   ReflectionResponse,
   TaintSource,
+  TraceAttestationCheck,
+  TraceAttestationEvidence,
   TraceLedgerVerificationFinding,
   TraceLedgerVerificationReport,
   ValidityChange,

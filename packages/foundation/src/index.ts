@@ -498,3 +498,28 @@ export type { ChildLaunch, ChildProtection, LaunchProtection } from './child-pro
 export { unixSocketPolicyOf } from './unix-socket-policy.ts';
 export type { UnixSocketPolicy } from './unix-socket-policy.ts';
 export { signalsOf } from './platform/signals.ts';
+export {
+  ATTESTATION_ALGORITHM,
+  ATTESTATION_DOMAIN_PREFIX,
+  ATTESTATION_SCHEMA_VERSION,
+  attestationKeyIdOf,
+  ensureAttestationKeyPair,
+  formatAttestationMarkdown,
+  generateAttestationKeyPair,
+  isProofCarryingAttestation,
+  signAttestation,
+  verifyAttestation,
+} from './attestation.ts';
+export type {
+  AttestationBoundary,
+  AttestationGitSnapshot,
+  AttestationKeyPair,
+  AttestationKeyStorePorts,
+  AttestationLedgerSummary,
+  AttestationPayload,
+  AttestationSignature,
+  AttestationVerificationOptions,
+  AttestationVerificationResult,
+  AttestationVerifiedCheck,
+  ProofCarryingAttestation,
+} from './attestation.ts';

@@ -1,5 +1,24 @@
-import { currentSocketResolver } from '@momonga/foundation';
-import type { MomongaPaths } from '@momonga/foundation';
+import path from 'node:path';
+import {
+  ATTESTATION_SCHEMA_VERSION,
+  attestationKeyIdOf,
+  currentSocketResolver,
+  formatAttestationMarkdown,
+  generateAttestationKeyPair,
+  isProofCarryingAttestation,
+  parseOutsideJson,
+  sha256Hex,
+  signAttestation,
+  verifyAttestation,
+} from '@momonga/foundation';
+import type {
+  AttestationGitSnapshot,
+  AttestationKeyPair,
+  AttestationPayload,
+  AttestationVerificationResult,
+  MomongaPaths,
+  ProofCarryingAttestation,
+} from '@momonga/foundation';
 import { ERROR_TYPE_ATTRIBUTE, MOMONGA_ATTRIBUTES, anatomyLayerEntries, describeFallbackCauseOn, isSpanFallbackCauseList } from '@momonga/protocol';
 import type { RunTraceCall, SpanFallbackCause, RunTraceEvent, RunTraceSpan, RunTraceView, TokenAnatomy, TraceContentPage } from '@momonga/protocol';
 import { createGatewayClient } from '../client/gateway-client.ts';
@@ -168,4 +187,179 @@ export const verifyTraceLedger = async (ports: CliPorts, paths: MomongaPaths, ru
   } finally {
     await client.close();
   }
+};
+
+export type AttestTraceOptions = {
+  readonly out?: string;
+  readonly markdown: boolean;
+  readonly json: boolean;
+};
+
+export type VerifyAttestationOptions = {
+  readonly publicKey?: string;
+  readonly checkGit: boolean;
+  readonly json: boolean;
+};
+
+const runGit = async (ports: CliPorts, args: readonly string[]): Promise<string | undefined> => {
+  try {
+    const result = await ports.exec('git', args, { cwd: ports.cwd, signal: ports.interrupt, timeoutMs: 10_000 });
+    return result.exitCode === 0 ? result.stdout : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const collectGitSnapshot = async (ports: CliPorts): Promise<AttestationGitSnapshot> => {
+  const [headRaw, branchRaw, statusRaw, diffRaw, filesRaw] = await Promise.all([
+    runGit(ports, ['rev-parse', 'HEAD']),
+    runGit(ports, ['rev-parse', '--abbrev-ref', 'HEAD']),
+    runGit(ports, ['status', '--porcelain']),
+    runGit(ports, ['diff', 'HEAD']),
+    runGit(ports, ['diff', '--name-only', 'HEAD']),
+  ]);
+  const headCommit = headRaw === undefined || headRaw.trim() === '' ? null : headRaw.trim();
+  const branchText = branchRaw?.trim();
+  const branch = branchText === undefined || branchText === '' || branchText === 'HEAD' ? null : branchText;
+  const worktreeDirty = statusRaw !== undefined && statusRaw.trim() !== '';
+  const diffSha256 = sha256Hex(diffRaw ?? '');
+  const changedFiles =
+    filesRaw === undefined
+      ? []
+      : filesRaw
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line !== '')
+          .sort();
+  return { headCommit, branch, worktreeDirty, diffSha256, changedFiles };
+};
+
+const ensurePortAttestationKeyPair = async (ports: CliPorts): Promise<AttestationKeyPair> => {
+  const directory = path.join(ports.home, 'attestation');
+  const privateKeyPath = path.join(directory, 'ed25519.key');
+  const publicKeyPath = path.join(directory, 'ed25519.pub');
+  const existingPrivate = await ports.files.readTextIfPresent(privateKeyPath);
+  const existingPublic = await ports.files.readTextIfPresent(publicKeyPath);
+  if (existingPrivate !== undefined && existingPublic !== undefined) {
+    return {
+      keyId: attestationKeyIdOf(existingPublic),
+      privateKeyPem: existingPrivate,
+      publicKeyPem: existingPublic,
+      privateKeyPath,
+      publicKeyPath,
+    };
+  }
+  await ports.files.mkdirPrivate(directory);
+  const generated = generateAttestationKeyPair();
+  await ports.files.writeTextAtomically(privateKeyPath, generated.privateKeyPem, 0o600);
+  await ports.files.writeTextAtomically(publicKeyPath, generated.publicKeyPem, 0o644);
+  return { ...generated, privateKeyPath, publicKeyPath };
+};
+
+export const formatAttestationVerification = (result: AttestationVerificationResult, filePath: string): string => {
+  const lines = [
+    `attestation ${filePath}: ${result.ok ? 'VALID' : 'INVALID'}`,
+    `  key: ${result.keyId} (${result.keyTrusted ? 'trusted' : 'self-contained'})`,
+    `  signature: ${result.signatureValid ? 'valid' : 'invalid'}`,
+    `  ledger: ${result.ledgerValid ? 'valid' : 'invalid'}`,
+  ];
+  if (result.gitMatched !== null) {
+    lines.push(`  git workspace: ${result.gitMatched ? 'matched' : 'mismatch'}`);
+  }
+  for (const finding of result.findings) {
+    lines.push(`  finding: ${finding}`);
+  }
+  return escapedLines(lines);
+};
+
+export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: string | undefined, options: AttestTraceOptions): Promise<number> => {
+  await ensureCurrentDaemon(ports, paths);
+  const client = connectRuntime(ports, paths);
+  try {
+    const id = runId ?? (await latestRunIdOf(client, ports.cwd));
+    const [evidence, git, keyPair] = await Promise.all([
+      client.traceAttestationEvidence(id),
+      collectGitSnapshot(ports),
+      ensurePortAttestationKeyPair(ports),
+    ]);
+    const payload: AttestationPayload = {
+      schemaVersion: ATTESTATION_SCHEMA_VERSION,
+      issuedAt: new Date(ports.clock.now()).toISOString(),
+      runId: evidence.runId,
+      git,
+      ledger: evidence.ledger,
+      verifiedChecks: evidence.verifiedChecks.map((check) => ({
+        conditionId: check.conditionId,
+        command: check.command,
+        exitCode: check.exitCode,
+        outcome: check.outcome,
+        eventSeq: check.eventSeq,
+        mutationSeq: check.mutationSeq,
+        ledgerSeq: check.ledgerSeq,
+        ledgerMac: check.ledgerMac,
+      })),
+      boundary: evidence.boundary,
+    };
+    const attestation: ProofCarryingAttestation = signAttestation(payload, keyPair);
+    if (options.out !== undefined) {
+      const target = path.resolve(ports.cwd, options.out);
+      await ports.files.mkdir(path.dirname(target));
+      await ports.files.writeTextAtomically(target, `${JSON.stringify(attestation, null, 2)}\n`, 0o644);
+    }
+    if (options.json) {
+      ports.stdout.write(`${JSON.stringify(attestation)}\n`);
+    } else if (options.markdown) {
+      ports.stdout.write(`${formatAttestationMarkdown(attestation, options.out)}\n`);
+    } else {
+      const lines = [
+        `Attestation signed for run ${payload.runId}`,
+        `  key: ${attestation.signature.keyId} (ed25519)`,
+        `  ledger: ${payload.ledger.status} (${payload.ledger.entries} entries, ${payload.verifiedChecks.length} verified check(s) after last mutation)`,
+        `  git: ${payload.git.headCommit ?? 'none'} (diff sha256: ${payload.git.diffSha256.slice(0, 16)}...)`,
+        ...(options.out === undefined ? [] : [`  wrote: ${options.out}`]),
+        `  verify: momonga trace verify-attestation ${options.out ?? '<file>'} --check-git`,
+      ];
+      ports.stdout.write(`${escapedLines(lines)}\n`);
+    }
+    return 0;
+  } finally {
+    await client.close();
+  }
+};
+
+export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, options: VerifyAttestationOptions): Promise<number> => {
+  const resolved = path.resolve(ports.cwd, filePath);
+  const raw = await ports.files.readTextFile(resolved);
+  const parsed: unknown = parseOutsideJson(raw);
+  if (!isProofCarryingAttestation(parsed)) {
+    const failed: AttestationVerificationResult = {
+      ok: false,
+      signatureValid: false,
+      ledgerValid: false,
+      keyId: 'unknown',
+      keyTrusted: false,
+      gitMatched: null,
+      findings: ['File is not a valid MomongaCode execution attestation JSON document.'],
+    };
+    ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatAttestationVerification(failed, filePath)}\n`);
+    return 1;
+  }
+  const trustedPublicKeyPem = options.publicKey === undefined ? undefined : await ports.files.readTextFile(path.resolve(ports.cwd, options.publicKey));
+  const expectedGit = options.checkGit ? await collectGitSnapshot(ports) : undefined;
+  const result = verifyAttestation(parsed, {
+    ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
+    ...(expectedGit === undefined ? {} : { expectedGit }),
+  });
+  ports.stdout.write(`${options.json ? JSON.stringify(result) : formatAttestationVerification(result, filePath)}\n`);
+  return result.ok ? 0 : 1;
+};
+
+export const showAttestationPublicKey = async (ports: CliPorts, json: boolean): Promise<number> => {
+  const keyPair = await ensurePortAttestationKeyPair(ports);
+  if (json) {
+    ports.stdout.write(`${JSON.stringify({ keyId: keyPair.keyId, publicKeyPath: keyPair.publicKeyPath, publicKeyPem: keyPair.publicKeyPem })}\n`);
+  } else {
+    ports.stdout.write(`${escapedLines([`keyId: ${keyPair.keyId}`, `path: ${keyPair.publicKeyPath}`, keyPair.publicKeyPem.trimEnd()])}\n`);
+  }
+  return 0;
 };

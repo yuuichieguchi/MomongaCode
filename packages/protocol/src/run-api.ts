@@ -2313,6 +2313,49 @@ export const RUN_API_SCHEMAS = {
       ['runId', 'status', 'entries', 'findings'],
     ),
   ),
+  TraceAttestationEvidence: root(
+    closed(
+      {
+        runId: string,
+        ledger: closed(
+          {
+            status: enumOf(LEDGER_VERIFICATION_STATUSES),
+            entries: nonNegativeInteger,
+            lastMutationSeq: nonNegativeInteger,
+            tailMac: nullable(string),
+            findingsCount: nonNegativeInteger,
+          },
+          ['status', 'entries', 'lastMutationSeq', 'tailMac', 'findingsCount'],
+        ),
+        verifiedChecks: {
+          type: 'array',
+          items: closed(
+            {
+              conditionId: string,
+              command: string,
+              exitCode: integer,
+              outcome: string,
+              eventSeq: nonNegativeInteger,
+              mutationSeq: nonNegativeInteger,
+              ledgerSeq: nonNegativeInteger,
+              ledgerMac: nullable(string),
+            },
+            ['conditionId', 'command', 'outcome', 'eventSeq', 'mutationSeq', 'ledgerSeq', 'ledgerMac'],
+          ),
+        },
+        boundary: closed(
+          {
+            sandbox: string,
+            sandboxNetwork: string,
+            permissionMode: string,
+            policyDigest: string,
+          },
+          ['sandbox', 'sandboxNetwork', 'permissionMode', 'policyDigest'],
+        ),
+      },
+      ['runId', 'ledger', 'verifiedChecks', 'boundary'],
+    ),
+  ),
   ReflectionResponse: root(closed({ job: nullable(reflectionJobView) }, ['job'])),
   RunAnsweredBy: root(
     closed(

@@ -24,10 +24,15 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
   { name: 'jobs', usage: '[session-id] [--json]', description: 'list the background jobs of a session, including those of its subagents', sessionArgument: true },
   {
     name: 'trace',
-    usage: '[run-id] [--json] | verify [run-id] [--json]',
-    description: 'show the model and tool spans of a run, or verify its PoEM execution ledger',
+    usage: '[run-id] [--json] | verify [run-id] [--json] | attest [run-id] [--out <file>] [--markdown] [--json] | verify-attestation <file> [--public-key <file>] [--check-git] [--json] | pubkey [--json]',
+    description: 'show the model and tool spans of a run, verify its execution ledger, or sign/verify a Proof-Carrying PR attestation',
     standalone: true,
-    subcommands: [{ name: 'verify', usage: '[run-id] [--json]', description: 'verify the PoEM execution ledger of a run' }],
+    subcommands: [
+      { name: 'verify', usage: '[run-id] [--json]', description: 'verify the PoEM execution ledger of a run' },
+      { name: 'attest', usage: '[run-id] [--out <file>] [--markdown] [--json]', description: 'generate an Ed25519-signed execution attestation bundle for a run' },
+      { name: 'verify-attestation', usage: '<file> [--public-key <file>] [--check-git] [--json]', description: 'verify a Proof-Carrying PR attestation offline' },
+      { name: 'pubkey', usage: '[--json]', description: 'show the local Ed25519 public key used to sign attestations' },
+    ],
   },
   { name: 'mcp', usage: 'list [--json] | login <server> [--no-browser]', description: 'inspect and authorize the MCP servers of this folder', subcommands: [
       { name: 'list', usage: '[--json]', description: 'list the MCP servers with their transport and authorization state' },

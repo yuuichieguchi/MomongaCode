@@ -4,7 +4,7 @@ import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
 import { agentAccountsTargetOf, CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
-import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
+import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunTraceView, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceAttestationEvidence, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
   checkActiveSessions,
@@ -56,6 +56,7 @@ import {
   checkSendSessionMessage,
   checkStoreReview,
   checkTraceContent,
+  checkTraceAttestationEvidence,
   checkTraceLedgerVerification,
   checkRunAnsweredBy,
   checkRunReflection,
@@ -277,6 +278,7 @@ export type RuntimeClient = {
   promoteMemory(id: string, skill: string): Promise<string>;
   verifyMemories(): Promise<MemoryVerificationReport>;
   verifyTraceLedger(runId: string): Promise<TraceLedgerVerificationReport>;
+  traceAttestationEvidence(runId: string): Promise<TraceAttestationEvidence>;
   inspector(sessionId: string): Promise<InspectorSnapshot>;
   inspectorExcludeContextItem(sessionId: string, request: InspectorContextExcludeRequest): Promise<InspectorSnapshot>;
   inspectorControlMemory(sessionId: string, request: InspectorMemoryControlRequest): Promise<InspectorSnapshot>;
@@ -960,6 +962,12 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     return checkTraceLedgerVerification(body, `GET ${path}`);
   };
 
+  const traceAttestationEvidence = async (runId: string): Promise<TraceAttestationEvidence> => {
+    const path = `/v1/runs/${pathSegment(runId)}/ledger/attestation-evidence`;
+    const { body } = await send('GET', path, [200]);
+    return checkTraceAttestationEvidence(body, `GET ${path}`);
+  };
+
   const memoryJudgements = async (project: string): Promise<MemoryJudgementView[]> => {
     const path = `/v1/memory-judgements?project=${encodeURIComponent(project)}`;
     const { body } = await send('GET', path, [200]);
@@ -1333,6 +1341,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     promoteMemory,
     verifyMemories,
     verifyTraceLedger,
+    traceAttestationEvidence,
     inspector,
     inspectorExcludeContextItem,
     inspectorControlMemory,
