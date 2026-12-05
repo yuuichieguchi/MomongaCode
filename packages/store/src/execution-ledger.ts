@@ -79,7 +79,7 @@ const mutatesFromPayload = (kind: string, payload: Record<string, unknown>): boo
 };
 
 export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyProvider: ProvenanceKeyProvider): ExecutionLedgerStore => {
-  const tailOfRun = db.prepare('SELECT entry_seq, mac, seal FROM execution_ledger WHERE run_id = :runId ORDER BY entry_seq DESC');
+  const tailOfRun = db.prepare('SELECT entry_seq, mac, seal FROM execution_ledger WHERE run_id = :runId ORDER BY entry_seq DESC LIMIT 1');
   const existingEntry = db.prepare(
     'SELECT entry_seq, mac, seal FROM execution_ledger WHERE run_id = :runId AND event_seq = :eventSeq AND kind = :kind',
   );
@@ -162,8 +162,7 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
     return immediateTx(db, () => insertLedgerRow(runId, input, keyStatus));
   };
 
-  const verifyRun = async (runId: string): Promise<TraceLedgerVerificationReport> => {
-    const entries = entriesOf(runId);
+  const verifyEntries = async (runId: string, entries: readonly ExecutionLedgerEntry[]): Promise<TraceLedgerVerificationReport> => {
     const runEvents = readTx(db, () =>
       eventsOfRun.all({ runId }).map((row) => {
         const reader = readerFor('events', runId, row);
@@ -247,15 +246,18 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
     return { runId, status, entries: entries.length, findings };
   };
 
+  const verifyRun = async (runId: string): Promise<TraceLedgerVerificationReport> => verifyEntries(runId, entriesOf(runId));
+
   const verifiedChecksAfterLastMutation = async (runId: string): Promise<VerifiedLedgerChecksResult> => {
-    const report = await verifyRun(runId);
+    const entries = entriesOf(runId);
+    const report = await verifyEntries(runId, entries);
     if (report.status === 'tampered' || report.status === 'key_missing') {
       return { ok: false, status: report.status, lastMutationSeq: 0, checks: [] };
     }
-    const entries = entriesOf(runId);
     let lastMutationSeq = 0;
     const checks: VerifiedLedgerCheck[] = [];
     for (const entry of entries) {
+      if (entry.kind !== 'tool.completed' && entry.kind !== 'tool.reconciled') continue;
       const payload = parsedPayloadOf(entry.payloadJson);
       if (payload === undefined) continue;
       if (mutatesFromPayload(entry.kind, payload)) {
