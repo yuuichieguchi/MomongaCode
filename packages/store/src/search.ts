@@ -107,6 +107,30 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
   const rangeEvents = db.prepare(
     `SELECT *, length(payload_json) AS payload_chars FROM events WHERE run_id = :runId AND seq >= :seqFrom AND seq <= :seqTo AND (:step IS NULL OR step = :step) ORDER BY seq LIMIT :limit`,
   );
+  const PROJECT_VISIBLE = 'd.project = :project';
+  const ALL_VISIBLE = "(d.project = :project OR d.origin = 'trusted')";
+  const visibleProjectsStatements = {
+    project: db.prepare(`SELECT DISTINCT d.project FROM search_docs d WHERE ${PROJECT_VISIBLE}`),
+    all: db.prepare(`SELECT DISTINCT d.project FROM search_docs d WHERE ${ALL_VISIBLE}`),
+  };
+  const scanProbeStatements = {
+    project: db.prepare(`SELECT count(*) AS visible FROM (SELECT 1 FROM search_docs d WHERE ${PROJECT_VISIBLE} LIMIT :probe)`),
+    all: db.prepare(`SELECT count(*) AS visible FROM (SELECT 1 FROM search_docs d WHERE ${ALL_VISIBLE} LIMIT :probe)`),
+  };
+  const indexedCandidatesStatements = {
+    project: db.prepare(
+      `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, bm25(search_index) AS score
+       FROM search_index JOIN search_docs d ON d.id = search_index.rowid
+       WHERE search_index MATCH :match AND ${PROJECT_VISIBLE}
+       ORDER BY search_index.rowid DESC LIMIT :fetch`,
+    ),
+    all: db.prepare(
+      `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, bm25(search_index) AS score
+       FROM search_index JOIN search_docs d ON d.id = search_index.rowid
+       WHERE search_index MATCH :match AND ${ALL_VISIBLE}
+       ORDER BY search_index.rowid DESC LIMIT :fetch`,
+    ),
+  };
 
   const cursorOf = (): number => {
     const cursorRow = readCursor.get();
@@ -184,8 +208,9 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
     }
   };
 
-  const visibilityClause = (visibility: HistoryVisibility, scope: HistoryScope): string =>
-    visibility.trusted && scope === 'all' ? "(d.project = :project OR d.origin = 'trusted')" : 'd.project = :project';
+  const visibilityKey = (visibility: HistoryVisibility, scope: HistoryScope): 'all' | 'project' => (visibility.trusted && scope === 'all' ? 'all' : 'project');
+
+  const visibilityClause = (visibility: HistoryVisibility, scope: HistoryScope): string => (visibilityKey(visibility, scope) === 'all' ? ALL_VISIBLE : PROJECT_VISIBLE);
 
   const candidateOf = (row: Row): Candidate => {
     const reader = readerFor('search_docs', String(row['id']), row);
@@ -203,22 +228,26 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
   const candidatesFor = (visibility: HistoryVisibility, request: HistoryQueryRequest, terms: readonly string[]): { candidates: Candidate[]; searched?: number } => {
     const { indexed: indexedTerms, short: shortTerms } = partitionTerms(terms);
     const filters = instrFilters('d.body', shortTerms);
+    const scopeKey = visibilityKey(visibility, request.scope);
     const visible = visibilityClause(visibility, request.scope);
     if (indexedTerms.length > 0) {
       const candidateLimit = request.candidateLimit ?? HISTORY_CANDIDATE_LIMIT;
-      const statement = db.prepare(
-        `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, bm25(search_index) AS score
-         FROM search_index JOIN search_docs d ON d.id = search_index.rowid
-         WHERE search_index MATCH :match AND ${visible}${filters.sql}
-         ORDER BY search_index.rowid DESC LIMIT :fetch`,
-      );
+      const statement =
+        shortTerms.length === 0
+          ? indexedCandidatesStatements[scopeKey]
+          : db.prepare(
+              `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, bm25(search_index) AS score
+               FROM search_index JOIN search_docs d ON d.id = search_index.rowid
+               WHERE search_index MATCH :match AND ${visible}${filters.sql}
+               ORDER BY search_index.rowid DESC LIMIT :fetch`,
+            );
       const rows = statement.all({ match: indexedTerms.map(quoted).join(' '), project: visibility.project, fetch: candidateLimit + 1, ...filters.params });
       const bounded = rows.length > candidateLimit;
       const candidates = rows.slice(0, candidateLimit).map(candidateOf);
       return bounded ? { candidates, searched: candidateLimit } : { candidates };
     }
     const scanLimit = request.scanLimit ?? HISTORY_SCAN_LIMIT;
-    const probe = db.prepare(`SELECT count(*) AS visible FROM (SELECT 1 FROM search_docs d WHERE ${visible} LIMIT :probe)`).get({ project: visibility.project, probe: scanLimit + 1 });
+    const probe = scanProbeStatements[scopeKey].get({ project: visibility.project, probe: scanLimit + 1 });
     if (probe === undefined) throw new Error('the scan probe returned no row');
     const bounded = readerFor('search_docs', 'probe', probe).number('visible') > scanLimit;
     const statement = db.prepare(
@@ -395,8 +424,7 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
       return { runs };
     },
     visibleProjects: (visibility, scope) => {
-      const projects = db
-        .prepare(`SELECT DISTINCT d.project FROM search_docs d WHERE ${visibilityClause(visibility, scope)}`)
+      const projects = visibleProjectsStatements[visibilityKey(visibility, scope)]
         .all({ project: visibility.project })
         .map((row) => readerFor('search_docs', 'projects', row).string('project'));
       return [...new Set([visibility.project, ...projects])];
