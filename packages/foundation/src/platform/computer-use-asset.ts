@@ -4,6 +4,9 @@ import type { BundledExecutableKind, BundledExecutableManifest, BundledExecutabl
 export const COMPUTER_USE_MANIFEST_ASSET = 'computer-use-manifest.json';
 export const COMPUTER_USE_BINARY_ASSET = 'macos-computer-use';
 export const COMPUTER_USE_BINARY_NAME = 'momonga-computer-use';
+export const COMPUTER_USE_APP_MANIFEST_ASSET = 'computer-use-app-manifest.json';
+export const COMPUTER_USE_APP_ARCHIVE_ASSET = 'macos-computer-use-app.zip';
+export const COMPUTER_USE_APP_ARCHIVE_NAME = 'momonga-computer-use-app.zip';
 
 export class ComputerUseDistributionError extends Error {
   constructor(message: string) {
@@ -19,11 +22,21 @@ const COMPUTER_USE_EXECUTABLE: BundledExecutableKind = {
   failure: (message) => new ComputerUseDistributionError(message),
 };
 
+const COMPUTER_USE_APP_ARCHIVE: BundledExecutableKind = {
+  what: 'computer-use app archive',
+  manifestAsset: COMPUTER_USE_APP_MANIFEST_ASSET,
+  folder: 'computer-use',
+  failure: (message) => new ComputerUseDistributionError(message),
+};
+
 export const parseComputerUseManifest = (text: string): BundledExecutableManifest =>
   parseBundledExecutableManifest(COMPUTER_USE_EXECUTABLE, text);
 
 export const ensureBundledComputerUse = (ports: BundledExecutablePorts): Promise<string> =>
   ensureBundledExecutable(COMPUTER_USE_EXECUTABLE, ports);
+
+export const ensureBundledComputerUseAppArchive = (ports: BundledExecutablePorts): Promise<string> =>
+  ensureBundledExecutable(COMPUTER_USE_APP_ARCHIVE, ports);
 
 export const checkedComputerUse = (file: string, sha256: string, read: (file: string) => Uint8Array): (() => string) =>
   checkedBundledExecutable(COMPUTER_USE_EXECUTABLE, file, sha256, read);

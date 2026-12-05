@@ -339,5 +339,13 @@ export type {
   ComputerUseWindowInfo,
   JsonRpcComputerUseDriverOptions,
 } from './computer-use/index.ts';
-export { createMacOsAppComputerUseTransport, prepareMacOsComputerUseApp } from './node-ports.ts';
+export {
+  COMPUTER_USE_APP_BINARY_NAME,
+  COMPUTER_USE_APP_BUNDLE_ID,
+  COMPUTER_USE_APP_DIR_NAME,
+  COMPUTER_USE_APP_ICON_FILE_NAME,
+  buildComputerUseInfoPlist,
+  createMacOsAppComputerUseTransport,
+  prepareMacOsComputerUseApp,
+} from './node-ports.ts';
 export type { MacOsAppComputerUseTransportOptions } from './node-ports.ts';

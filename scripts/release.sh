@@ -11,6 +11,9 @@ readonly SIGNATURE_NAMESPACE="momonga-release"
 readonly OUT_DIR="$ROOT/dist/release"
 readonly BINARY="$OUT_DIR/$ASSET_NAME"
 readonly ARCHIVE="$OUT_DIR/$ASSET_NAME.zip"
+readonly COMPUTER_USE_WORK_DIR="$OUT_DIR/computer-use-work"
+readonly COMPUTER_USE_APP="$OUT_DIR/Momonga Computer Use.app"
+readonly COMPUTER_USE_ARCHIVE="$OUT_DIR/macos-computer-use-app.zip"
 readonly CHECKSUMS="$OUT_DIR/$CHECKSUMS_NAME"
 readonly SIGNATURE="$OUT_DIR/$SIGNATURE_NAME"
 readonly NOTICES="$OUT_DIR/$NOTICES_NAME"
@@ -312,9 +315,25 @@ else
   fi
 fi
 
-step "build single executable"
+step "build, sign and notarize Computer Use helper app"
 run mkdir -p "$OUT_DIR"
-run npm run sea -- --unsigned --output "$BINARY" "${UPDATE_SOURCE_FLAGS[@]}"
+run rm -rf "$COMPUTER_USE_WORK_DIR" "$COMPUTER_USE_APP" "$COMPUTER_USE_ARCHIVE"
+run node "$ROOT/scripts/computer-use.ts" --work-dir "$COMPUTER_USE_WORK_DIR" --stage-app "$COMPUTER_USE_APP"
+run codesign --sign "$SIGNING_IDENTITY" --force --timestamp --options runtime --identifier dev.momongacode.computer-use "$COMPUTER_USE_APP"
+run codesign --verify --deep --strict --verbose=2 "$COMPUTER_USE_APP"
+run ditto -c -k --keepParent "$COMPUTER_USE_APP" "$COMPUTER_USE_ARCHIVE"
+cu_submission="$(run xcrun notarytool submit "$COMPUTER_USE_ARCHIVE" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --output-format json)"
+printf '%s\n' "$cu_submission"
+if [ "$DRY_RUN" = "0" ]; then
+  grep -Eq '"status"[[:space:]]*:[[:space:]]*"Accepted"' <<< "$cu_submission" || fail "Computer Use helper app notarization was not accepted"
+fi
+run xcrun stapler staple "$COMPUTER_USE_APP"
+run xcrun stapler validate "$COMPUTER_USE_APP"
+run rm -f "$COMPUTER_USE_ARCHIVE"
+run ditto -c -k --keepParent "$COMPUTER_USE_APP" "$COMPUTER_USE_ARCHIVE"
+
+step "build single executable"
+run npm run sea -- --unsigned --output "$BINARY" "${UPDATE_SOURCE_FLAGS[@]}" --computer-use-app-archive "$COMPUTER_USE_ARCHIVE"
 assert_embedded_ripgrep "$BINARY" darwin-arm64
 
 step "sign with Developer ID (hardened runtime, JIT entitlement)"

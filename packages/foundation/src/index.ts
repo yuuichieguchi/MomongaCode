@@ -459,12 +459,16 @@ export {
   parsePtyRelayManifest,
 } from './platform/pty-relay-asset.ts';
 export {
+  COMPUTER_USE_APP_ARCHIVE_ASSET,
+  COMPUTER_USE_APP_ARCHIVE_NAME,
+  COMPUTER_USE_APP_MANIFEST_ASSET,
   COMPUTER_USE_BINARY_ASSET,
   COMPUTER_USE_BINARY_NAME,
   COMPUTER_USE_MANIFEST_ASSET,
   ComputerUseDistributionError,
   checkedComputerUse,
   ensureBundledComputerUse,
+  ensureBundledComputerUseAppArchive,
   parseComputerUseManifest,
 } from './platform/computer-use-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';

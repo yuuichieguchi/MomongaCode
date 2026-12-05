@@ -397,6 +397,73 @@ describe('ComputerObserve & ComputerAct tools and unsupported driver', () => {
     expect(repairedApp).toBe(firstApp);
     expect(fs.readFileSync(iconPath, 'utf8')).toBe('icns-stub');
 
+    // Pre-signed .zip archive path: extracts with ditto, verifies signature without re-signing.
+    const zipAppSupportRoot = path.join(dir, 'SignedAppSupport');
+    const archivePath = path.join(dir, 'macos-computer-use-app.zip');
+    fs.writeFileSync(archivePath, 'zip-bytes-v1');
+    const dittoLog = path.join(dir, 'ditto.log');
+    const codesignLog = path.join(dir, 'codesign.log');
+    const fakeDitto = path.join(dir, 'fake-ditto.sh');
+    const fakeCodesign = path.join(dir, 'fake-codesign.sh');
+    fs.writeFileSync(
+      fakeDitto,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> ${JSON.stringify(dittoLog)}`,
+        'dest="$4/Momonga Computer Use.app"',
+        'mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources" "$dest/Contents/_CodeSignature"',
+        "printf '<plist/>' > \"$dest/Contents/Info.plist\"",
+        "printf '#!/bin/sh\\n' > \"$dest/Contents/MacOS/MomongaComputerUse\"",
+        "printf 'icns' > \"$dest/Contents/Resources/AppIcon.icns\"",
+        "printf 'sig' > \"$dest/Contents/_CodeSignature/CodeResources\"",
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      fakeCodesign,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> ${JSON.stringify(codesignLog)}`,
+        'case " $* " in *" --sign "*) echo "unexpected --sign" >&2; exit 2 ;; esac',
+        'exit 0',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    const extractedApp = await prepareMacOsComputerUseApp(archivePath, zipAppSupportRoot, {
+      dittoCommand: fakeDitto,
+      codesignCommand: fakeCodesign,
+    });
+    expect(extractedApp).toBe(path.join(zipAppSupportRoot, 'Momonga Computer Use.app'));
+    expect(fs.readFileSync(dittoLog, 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(fs.readFileSync(codesignLog, 'utf8').trim()).toContain('--verify --deep --strict');
+
+    // Second call with intact bundle and matching digest is a no-op.
+    await prepareMacOsComputerUseApp(archivePath, zipAppSupportRoot, {
+      dittoCommand: fakeDitto,
+      codesignCommand: fakeCodesign,
+    });
+    expect(fs.readFileSync(dittoLog, 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(fs.readFileSync(codesignLog, 'utf8').trim().split('\n')).toHaveLength(1);
+
+    // Deleting CodeResources triggers clean re-extraction and re-verification.
+    fs.rmSync(path.join(extractedApp, 'Contents', '_CodeSignature', 'CodeResources'));
+    await prepareMacOsComputerUseApp(archivePath, zipAppSupportRoot, {
+      dittoCommand: fakeDitto,
+      codesignCommand: fakeCodesign,
+    });
+    expect(fs.readFileSync(dittoLog, 'utf8').trim().split('\n')).toHaveLength(2);
+    expect(fs.readFileSync(codesignLog, 'utf8').trim().split('\n')).toHaveLength(2);
+
+    // Changing the archive digest re-extracts without re-signing.
+    fs.writeFileSync(archivePath, 'zip-bytes-v2');
+    await prepareMacOsComputerUseApp(archivePath, zipAppSupportRoot, {
+      dittoCommand: fakeDitto,
+      codesignCommand: fakeCodesign,
+    });
+    expect(fs.readFileSync(dittoLog, 'utf8').trim().split('\n')).toHaveLength(3);
+    expect(fs.readFileSync(codesignLog, 'utf8').trim().split('\n')).toHaveLength(3);
+
     const sentPayloads: Record<string, unknown>[] = [];
     let starts = 0;
     let stops = 0;

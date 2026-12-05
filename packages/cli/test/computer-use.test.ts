@@ -1,3 +1,5 @@
+import { COMPUTER_USE_APP_MANIFEST_ASSET, COMPUTER_USE_MANIFEST_ASSET } from '@momonga/foundation';
+import { testKernelLock } from '@momonga/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComputerUseStatusView } from '@momonga/protocol';
 import { computerUseSourceOf } from '../src/computer-use/host.ts';
@@ -38,6 +40,40 @@ describe('computerUseSourceOf', () => {
       extracted: async () => '/tmp/unused',
     });
     expect(mac).toBeDefined();
+  });
+
+  it('prefers the embedded signed .app archive asset over the raw helper asset when present', async () => {
+    const extracted = vi.fn(async () => '/tmp/raw-helper');
+    const extractedAppArchive = vi.fn(async () => '/tmp/signed-app.zip');
+    const source = computerUseSourceOf({
+      platform: 'darwin',
+      embedded: {
+        present: (name) => name === COMPUTER_USE_APP_MANIFEST_ASSET || name === COMPUTER_USE_MANIFEST_ASSET,
+        raw: () => new Uint8Array(),
+      },
+      prebuilt: () => async () => () => '/tmp/unused',
+      extracted,
+      extractedAppArchive,
+    });
+    expect(source).toBeDefined();
+    const lock = testKernelLock();
+    const resolved = await source!({ executables: '/tmp/exec' }, { mechanism: lock })();
+    expect(resolved).toBe('/tmp/signed-app.zip');
+    expect(extractedAppArchive).toHaveBeenCalledTimes(1);
+    expect(extracted).not.toHaveBeenCalled();
+
+    const fallback = computerUseSourceOf({
+      platform: 'darwin',
+      embedded: {
+        present: (name) => name === COMPUTER_USE_MANIFEST_ASSET,
+        raw: () => new Uint8Array(),
+      },
+      prebuilt: () => async () => () => '/tmp/unused',
+      extracted,
+      extractedAppArchive,
+    });
+    expect(await fallback!({ executables: '/tmp/exec' }, { mechanism: lock })()).toBe('/tmp/raw-helper');
+    expect(extracted).toHaveBeenCalledTimes(1);
   });
 });
 

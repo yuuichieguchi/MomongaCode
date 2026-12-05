@@ -23,6 +23,7 @@ import {
   createHostExec,
   createPlatformSecretStore,
   ensureBundledComputerUse,
+  ensureBundledComputerUseAppArchive,
   ensureBundledLinuxSocketGuard,
   ensureBundledPtyRelay,
   guardStandardStreams,
@@ -248,6 +249,9 @@ export const hostPrebuiltPtyRelay = (executablesRoot: string, lock: KernelLockMe
 
 export const hostExtractedComputerUse = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
   ensureBundledComputerUse({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
+
+export const hostExtractedComputerUseAppArchive = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
+  ensureBundledComputerUseAppArchive({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
 
 export const hostPrebuiltOrSourceComputerUse = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
   prebuiltOrSourceComputerUse(

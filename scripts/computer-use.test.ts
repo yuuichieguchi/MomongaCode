@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  COMPUTER_USE_APP_ARCHIVE_ASSET,
+  COMPUTER_USE_APP_ARCHIVE_NAME,
+  COMPUTER_USE_APP_MANIFEST_ASSET,
+  sha256Hex,
+} from '@momonga/foundation';
 import { withTempDir } from '@momonga/testkit';
 import { execFileSync } from '@momonga/testkit/child-process';
 import { describe, expect, it } from 'vitest';
+import { parseComputerUseManifest } from '../packages/foundation/src/platform/computer-use-asset.ts';
 import {
   COMPUTER_USE_SOURCE_DIR,
   COMPUTER_USE_SOURCE_FILES,
@@ -32,6 +39,32 @@ describe('scripts/computer-use', () => {
 
   it('returns empty assets when target is non-macOS', async () => {
     await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64')).resolves.toEqual({});
+    await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64', { appArchive: '/tmp/unused.zip' })).resolves.toEqual({});
+  });
+
+  it('builds app-archive SEA assets and checksum manifest on darwin when given a pre-signed zip', async (ctx) => {
+    if (process.platform !== 'darwin') return;
+    const tmpDir = withTempDir(ctx);
+    const workDir = path.join(tmpDir, 'work');
+    const archivePath = path.join(tmpDir, 'signed.zip');
+    const archiveBytes = Buffer.from('PK\x03\x04fake-signed-app-archive');
+    fs.writeFileSync(archivePath, archiveBytes);
+
+    const assets = await buildComputerUseAssets(workDir, 'darwin-arm64', { appArchive: archivePath });
+    expect(Object.keys(assets).sort()).toEqual([COMPUTER_USE_APP_ARCHIVE_ASSET, COMPUTER_USE_APP_MANIFEST_ASSET].sort());
+    expect(assets[COMPUTER_USE_APP_ARCHIVE_ASSET]).toBe(archivePath);
+
+    const manifestText = fs.readFileSync(assets[COMPUTER_USE_APP_MANIFEST_ASSET] as string, 'utf8');
+    const manifest = parseComputerUseManifest(manifestText);
+    expect(manifest).toEqual({
+      target: 'darwin-arm64',
+      binary: {
+        asset: COMPUTER_USE_APP_ARCHIVE_ASSET,
+        sha256: sha256Hex(archiveBytes),
+        size: archiveBytes.length,
+        name: COMPUTER_USE_APP_ARCHIVE_NAME,
+      },
+    });
   });
 
   it('emits only high-resolution .icns PNG chunks to avoid macOS IconServices corruption of small chunks', (ctx) => {

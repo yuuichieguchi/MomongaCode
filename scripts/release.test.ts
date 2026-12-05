@@ -33,8 +33,10 @@ fi`,
   xcrun: `if [ "$1" = "notarytool" ] && [ "$2" = "log" ]; then
   if [ "\${STUB_NOTARY_LOG_EXIT:-0}" != "0" ]; then exit "\${STUB_NOTARY_LOG_EXIT}"; fi
   printf '{"status":"%s","ticketContents":[{"path":"momonga-darwin-arm64.zip/release/momonga-darwin-arm64","digestAlgorithm":"SHA-256","cdhash":"%s","arch":"arm64"}]}\\n' "\${STUB_NOTARY_LOG_STATUS:-Accepted}" "\${STUB_NOTARY_CDHASH:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
-else
-  printf '{"id":"fake-submission","status":"%s"}\\n' "\${STUB_NOTARY_STATUS:-Accepted}"
+elif [ "$1" = "notarytool" ] && [ "$2" = "submit" ]; then
+  status="\${STUB_NOTARY_STATUS:-Accepted}"
+  case "$3" in *macos-computer-use-app.zip) status="\${STUB_CU_NOTARY_STATUS:-Accepted}" ;; esac
+  printf '{"id":"fake-submission","status":"%s"}\\n' "$status"
   i=0; while [ "$i" -lt "\${STUB_NOTARY_PADDING_LINES:-0}" ]; do echo 'padding line of a long notary log'; i=$((i + 1)); done
 fi`,
   zig: '',
@@ -124,6 +126,13 @@ fs.mkdirSync(output, { recursive: true });
 for (const file of ['install.sh', 'install.ps1']) fs.copyFileSync(path.join(root, 'scripts', file), path.join(output, file));
 `;
 
+const FAKE_COMPUTER_USE_BUILD = `import fs from 'node:fs';
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.STUB_LOG, \`computer-use \${args.map((arg) => \`\${arg} \`).join('')}\\n\`);
+const at = args.indexOf('--stage-app');
+if (at !== -1 && args[at + 1]) fs.mkdirSync(args[at + 1], { recursive: true });
+`;
+
 const SITE_DEPLOY_FAILED = 'the release v1.2.3 is published but momongacode.com was not updated: run scripts/site-deploy.sh again';
 const siteBranchNotMoved = (commit: string): string =>
   `site-deploy.sh: the branch site of origin could not be moved to ${commit}: check that origin is reachable and that its branch site is not ahead of or diverged from ${commit}, then run scripts/site-deploy.sh again`;
@@ -162,7 +171,8 @@ const installers = (key: string, shellRepo = EMBEDDED_REPO, powershellRepo = she
 });
 
 const CHECKS = ['docker', 'npm', 'npm'];
-const BUILT = [...CHECKS, 'npm'];
+const CU_APP = ['computer-use', 'codesign', 'codesign', 'ditto', 'xcrun', 'xcrun', 'xcrun', 'ditto'];
+const BUILT = [...CHECKS, ...CU_APP, 'npm'];
 
 describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
   let root = '';
@@ -263,6 +273,7 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     fs.mkdirSync(path.join(work, 'scripts/site'));
     fs.symlinkSync(`${repoRoot}scripts/site/bounded.ts`, path.join(work, 'scripts/site/bounded.ts'));
     fs.writeFileSync(path.join(work, 'scripts/site.ts'), FAKE_SITE_BUILD);
+    fs.writeFileSync(path.join(work, 'scripts/computer-use.ts'), FAKE_COMPUTER_USE_BUILD);
     for (const script of ['embedded-ripgrep.ts', 'ripgrep-release.ts', 'node-runtime.ts', 'z3-assets.ts', 'bundle.ts']) fs.symlinkSync(`${repoRoot}scripts/${script}`, path.join(work, 'scripts', script));
     fs.copyFileSync(`${repoRoot}THIRD-PARTY-NOTICES.md`, path.join(work, 'THIRD-PARTY-NOTICES.md'));
     for (const [file, content] of Object.entries(installers(PINNED_KEY))) fs.writeFileSync(path.join(work, file), content);
@@ -293,6 +304,16 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       'npm run',
       'npm test',
       'mkdir -p',
+      'rm -rf',
+      `node ${work}/scripts/computer-use.ts`,
+      'codesign --sign',
+      'codesign --verify',
+      'ditto -c',
+      'xcrun notarytool',
+      'xcrun stapler',
+      'xcrun stapler',
+      'rm -f',
+      'ditto -c',
       'npm run',
       `ripgrep-manifest ${work}/dist/release/momonga-darwin-arm64`,
       'codesign --sign',
@@ -346,12 +367,22 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     const result = release();
     expect(result.status, result.stderr).toBe(0);
     const binary = `${work}/dist/release/momonga-darwin-arm64`;
+    const cuApp = `${work}/dist/release/Momonga Computer Use.app`;
+    const cuArchive = `${work}/dist/release/macos-computer-use-app.zip`;
     const calls = loggedCalls();
-    const published = calls.slice(0, 22);
+    const published = calls.slice(0, 30);
     expect(published.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
       'docker info',
       'npm run',
       'npm test',
+      'computer-use --work-dir',
+      'codesign --sign',
+      'codesign --verify',
+      'ditto -c',
+      'xcrun notarytool',
+      'xcrun stapler',
+      'xcrun stapler',
+      'ditto -c',
       'npm run',
       'codesign --sign',
       'codesign --verify',
@@ -373,41 +404,49 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       'gh release',
     ]);
     expect(calls.slice(0, 3)).toEqual(['docker info ', 'npm run typecheck ', 'npm test ']);
+    expect(calls[3]).toBe(`computer-use --work-dir ${work}/dist/release/computer-use-work --stage-app ${cuApp} `);
+    expect(calls[4]).toBe(`codesign --sign ${SIGNING_IDENTITY} --force --timestamp --options runtime --identifier dev.momongacode.computer-use ${cuApp} `);
+    expect(calls[5]).toBe(`codesign --verify --deep --strict --verbose=2 ${cuApp} `);
+    expect(calls[7]).toBe(
+      `xcrun notarytool submit ${cuArchive} --key ${keyFile} --key-id FAKEKEYID1 --issuer 00000000-0000-0000-0000-000000000000 --wait --output-format json `,
+    );
+    expect(calls[8]).toBe(`xcrun stapler staple ${cuApp} `);
+    expect(calls[9]).toBe(`xcrun stapler validate ${cuApp} `);
     const updateSourceFlags = `--repo fake-owner/fake-repo --team-id ${TEAM_ID} --release-public-key ${PINNED_KEY} `;
-    expect(calls[3]).toBe(`npm run sea -- --unsigned --output ${binary} ${updateSourceFlags}`);
-    expect(calls[4]).toBe(
+    expect(calls[11]).toBe(`npm run sea -- --unsigned --output ${binary} ${updateSourceFlags}--computer-use-app-archive ${cuArchive} `);
+    expect(calls[12]).toBe(
       `codesign --sign ${SIGNING_IDENTITY} --force --timestamp --options runtime --entitlements ${work}/scripts/sea-entitlements.plist ${binary} `,
     );
-    expect(calls[5]).toBe(`codesign --verify --strict --verbose=2 ${binary} `);
-    expect(calls[6]).toBe(`codesign --display --verbose=4 ${binary} `);
-    expect(calls[8]).toBe(
+    expect(calls[13]).toBe(`codesign --verify --strict --verbose=2 ${binary} `);
+    expect(calls[14]).toBe(`codesign --display --verbose=4 ${binary} `);
+    expect(calls[16]).toBe(
       `xcrun notarytool submit ${binary}.zip --key ${keyFile} --key-id FAKEKEYID1 --issuer 00000000-0000-0000-0000-000000000000 --wait --output-format json `,
     );
-    expect(calls[9]).toBe(
+    expect(calls[17]).toBe(
       `xcrun notarytool log fake-submission --key ${keyFile} --key-id FAKEKEYID1 --issuer 00000000-0000-0000-0000-000000000000 `,
     );
-    expect(calls[10]).toBe('npx vitest run --project packaging scripts/sea-smoke.test.ts ');
+    expect(calls[18]).toBe('npx vitest run --project packaging scripts/sea-smoke.test.ts ');
     const out = `${work}/dist/release`;
-    expect(calls.slice(11, 14)).toEqual(
+    expect(calls.slice(19, 22)).toEqual(
       ['linux-x64', 'linux-arm64', 'win-x64'].map(
         (target) => `npm run sea -- --unsigned --target ${target} --output ${out}/momonga-${target}${target === 'win-x64' ? '.exe' : ''} ${updateSourceFlags}`,
       ),
     );
-    expect(calls.slice(14, 16).map((line) => line.split(' ').slice(0, 4).join(' '))).toEqual(['docker run --rm -i', 'docker run --rm -i']);
-    expect(calls[14]).toContain('--platform linux/amd64 ');
-    expect(calls[14]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-x64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
-    expect(calls[15]).toContain('--platform linux/arm64 ');
-    expect(calls[15]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-arm64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
-    expect(calls[16]).toBe(`npm run notices -- --output ${out}/THIRD-PARTY-NOTICES.md `);
-    expect(calls[17]).toMatch(/^site --output \S+ $/);
-    expect(calls[18]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${out}/SHA256SUMS `);
-    expect(calls[19]).toMatch(/^ssh-keygen -Y verify -f \S+ -I momonga-release -n momonga-release -s \S+ $/);
-    expect(calls[20]).toContain(
+    expect(calls.slice(22, 24).map((line) => line.split(' ').slice(0, 4).join(' '))).toEqual(['docker run --rm -i', 'docker run --rm -i']);
+    expect(calls[22]).toContain('--platform linux/amd64 ');
+    expect(calls[22]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-x64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
+    expect(calls[23]).toContain('--platform linux/arm64 ');
+    expect(calls[23]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-arm64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
+    expect(calls[24]).toBe(`npm run notices -- --output ${out}/THIRD-PARTY-NOTICES.md `);
+    expect(calls[25]).toMatch(/^site --output \S+ $/);
+    expect(calls[26]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${out}/SHA256SUMS `);
+    expect(calls[27]).toMatch(/^ssh-keygen -Y verify -f \S+ -I momonga-release -n momonga-release -s \S+ $/);
+    expect(calls[28]).toContain(
       `gh release create v1.2.3 ${binary} ${out}/momonga-linux-x64 ${out}/momonga-linux-arm64 ${out}/momonga-win-x64.exe ${out}/THIRD-PARTY-NOTICES.md ${out}/SHA256SUMS ${out}/SHA256SUMS.sig --repo fake-owner/fake-repo --draft --target ${git(work, 'rev-parse', 'HEAD').trim()} --title v1.2.3 --notes-file `,
     );
     expect(releaseNotes()).toBe('Initial release v1.2.3.\n');
-    expect(calls[21]).toBe('gh release edit v1.2.3 --repo fake-owner/fake-repo --draft=false ');
-    const deployed = calls.slice(22);
+    expect(calls[29]).toBe('gh release edit v1.2.3 --repo fake-owner/fake-repo --draft=false ');
+    const deployed = calls.slice(30);
     expect(deployed[0]).toMatch(/^site --output \S+ $/);
     expect(fs.existsSync(path.join(outputOf(deployed[0] as string), 'install.sh'))).toBe(true);
     expect(deployed.slice(1).length).toBeGreaterThanOrEqual(2);
@@ -576,6 +615,15 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     expect(originTags()).toBe('');
   });
 
+  it('stops when Computer Use helper app notarization is not accepted', () => {
+    commit('second change');
+    const result = release({ STUB_CU_NOTARY_STATUS: 'Invalid' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe('release.sh: Computer Use helper app notarization was not accepted\n');
+    expect(loggedNames()).toEqual([...CHECKS, 'computer-use', 'codesign', 'codesign', 'ditto', 'xcrun']);
+    expect(originTags()).toBe('');
+  });
+
   it('stops when notarization is not accepted', () => {
     commit('second change');
     const result = release({ STUB_NOTARY_STATUS: 'Invalid' });
@@ -628,9 +676,12 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     expect(result.status, result.stderr).toBe(0);
     const calls = loggedCalls();
     const binary = `${work}/dist/release/momonga-darwin-arm64`;
-    expect(calls[3]).toBe(`npm run sea -- --unsigned --output ${binary} --repo fake-owner/fake-repo --team-id ${TEAM_ID} --release-public-key ${PINNED_KEY} `);
-    expect(calls[4]).toContain(`codesign --sign ${SIGNING_IDENTITY} --force`);
-    expect(calls[18]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${work}/dist/release/SHA256SUMS `);
+    const cuArchive = `${work}/dist/release/macos-computer-use-app.zip`;
+    expect(calls[3 + CU_APP.length]).toBe(
+      `npm run sea -- --unsigned --output ${binary} --repo fake-owner/fake-repo --team-id ${TEAM_ID} --release-public-key ${PINNED_KEY} --computer-use-app-archive ${cuArchive} `,
+    );
+    expect(calls[4 + CU_APP.length]).toContain(`codesign --sign ${SIGNING_IDENTITY} --force`);
+    expect(calls[18 + CU_APP.length]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${work}/dist/release/SHA256SUMS `);
     expect(calls.join('\n')).not.toContain('env-owner/env-repo');
     expect(calls.join('\n')).not.toContain('FAKE000000');
   });
@@ -938,7 +989,7 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     expect(result.status, result.stderr).toBe(0);
     const calls = loggedCalls();
     expect(calls.slice(0, 2)).toEqual(['docker info ', 'npm run typecheck ']);
-    expect(calls[2]).toContain('npm run sea -- ');
+    expect(calls[2 + CU_APP.length]).toContain('npm run sea -- ');
     expect(calls.some((line) => line === 'npm test ')).toBe(false);
     expect(calls).toContain('npx vitest run --project packaging scripts/sea-smoke.test.ts ');
     expect(calls.filter((line) => line.startsWith('docker run ')).length).toBe(2);

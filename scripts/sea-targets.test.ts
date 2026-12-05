@@ -15,6 +15,7 @@ import { buildLinuxSocketGuardAssets } from './linux-socket-guard.ts';
 import { buildPtyRelayAssets } from './pty-relay.ts';
 import { buildMxcAssets } from './mxc-release.ts';
 import { buildRipgrepAssets } from './ripgrep-release.ts';
+import { buildComputerUseAssets } from './computer-use.ts';
 import { buildWindowsKeeperAssets } from './windows-keeper.ts';
 import { repoRoot } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
@@ -62,7 +63,7 @@ describe('SEA targets', () => {
 
 describe('the assets of the single executable', () => {
   it('are built by one list of builders, the MXC executor and the PowerShell grammar among them, each building nothing for a target it has no row for', () => {
-    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildPtyRelayAssets, buildMxcAssets, buildPowerShellGrammarAssets]);
+    expect(SEA_ASSET_BUILDERS).toEqual([buildRipgrepAssets, buildWindowsKeeperAssets, buildLinuxSocketGuardAssets, buildPtyRelayAssets, buildComputerUseAssets, buildMxcAssets, buildPowerShellGrammarAssets]);
   });
 
   it('(⑦) builds the PowerShell grammar for a Windows target as a manifest and the two wasm files of the pinned web-tree-sitter and tree-sitter-powershell versions, whose checksums it records', async () => {

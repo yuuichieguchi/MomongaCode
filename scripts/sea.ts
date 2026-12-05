@@ -35,10 +35,11 @@ export type SeaOptions = UpdateSourceInputs & {
   readonly workDir: string;
   readonly target?: SeaTargetName;
   readonly journalThreadModule?: string;
+  readonly computerUseAppArchive?: string;
   readonly extraAssets?: Readonly<Record<string, string>>;
 };
 
-export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwin-arm64', releaseRepo, teamId, releasePublicKey, journalThreadModule, extraAssets }: SeaOptions): Promise<void> => {
+export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwin-arm64', releaseRepo, teamId, releasePublicKey, journalThreadModule, computerUseAppArchive, extraAssets }: SeaOptions): Promise<void> => {
   const nodeBinary = await ensureSeaNode(nodeCacheDir, target);
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.mkdirSync(workDir, { recursive: true });
@@ -53,7 +54,13 @@ export const buildSeaUnsigned = async ({ entry, output, workDir, target = 'darwi
     ...(releasePublicKey === undefined ? {} : { releasePublicKey }),
   });
   const assets = { ...(await buildZ3Assets(workDir, import.meta.url)) };
-  for (const build of SEA_ASSET_BUILDERS) Object.assign(assets, await build(workDir, target));
+  for (const build of SEA_ASSET_BUILDERS) {
+    const built =
+      build === buildComputerUseAssets && computerUseAppArchive !== undefined
+        ? await buildComputerUseAssets(workDir, target, { appArchive: computerUseAppArchive })
+        : await build(workDir, target);
+    Object.assign(assets, built);
+  }
   if (extraAssets !== undefined) Object.assign(assets, extraAssets);
   const configPath = path.join(workDir, 'sea-config.json');
   fs.writeFileSync(
@@ -103,6 +110,7 @@ if (import.meta.main) {
       repo: { type: 'string' },
       'team-id': { type: 'string' },
       'release-public-key': { type: 'string' },
+      'computer-use-app-archive': { type: 'string' },
     },
   });
   if (!isSeaTargetName(values.target)) throw new Error(`unknown --target ${values.target}; expected one of ${Object.keys(SEA_TARGETS).join(', ')}`);
@@ -114,6 +122,7 @@ if (import.meta.main) {
     ...(values.repo === undefined ? {} : { releaseRepo: values.repo }),
     ...(values['team-id'] === undefined ? {} : { teamId: values['team-id'] }),
     ...(values['release-public-key'] === undefined ? {} : { releasePublicKey: values['release-public-key'] }),
+    ...(values['computer-use-app-archive'] === undefined ? {} : { computerUseAppArchive: values['computer-use-app-archive'] }),
   };
   if (values.unsigned) await buildSeaUnsigned(options);
   else await buildSea(options);
