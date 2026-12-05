@@ -106,7 +106,7 @@ export const generateAttestationKeyPair = (): { keyId: string; privateKeyPem: st
 
 export type AttestationKeyStorePorts = {
   readonly files: Pick<FileSystem, 'mkdirPrivate' | 'readTextFile' | 'open' | 'rename' | 'rm' | 'link'>;
-  readonly random: Pick<Random, 'hex'>;
+  readonly random: Random;
   readonly lock: KernelLockMechanism;
 };
 
