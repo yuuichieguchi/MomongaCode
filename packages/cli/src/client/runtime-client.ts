@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { CarriedScreen, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
+import type { CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseViewerCommand, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -31,6 +31,9 @@ import {
   checkOpenTerminal,
   checkCloseTerminal,
   checkTerminals,
+  checkComputerUseAction,
+  checkComputerUseDoctor,
+  checkComputerUseStatus,
   checkMcpAuthorization,
   checkMcpServers,
   checkStartWarnings,
@@ -227,6 +230,13 @@ export type RuntimeClient = {
   openTerminal(sessionId: string, size: { cols: number; rows: number }, signal?: AbortSignal): Promise<OpenTerminalResponse>;
   closeTerminal(sessionId: string, signal?: AbortSignal): Promise<boolean>;
   terminals(signal?: AbortSignal): Promise<Array<TerminalView & { sessionId: string }>>;
+  computerUseStatus(sessionId: string, signal?: AbortSignal): Promise<ComputerUseStatusView>;
+  computerUseDoctor(signal?: AbortSignal): Promise<ComputerUseDoctorView>;
+  computerUseToggle(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
+  computerUseViewer(sessionId: string, action: ComputerUseViewerCommand, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
+  computerUseTakeover(sessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
+  computerUseResume(sessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
+  computerUseStop(sessionId: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
   cancel(id: string): Promise<{ status: 200 | 202; run: RunView }>;
   trace(runId: string): Promise<RunTraceView>;
   toolResult(runId: string, callId: string, offset: number): Promise<ToolResultPage>;
@@ -1247,6 +1257,41 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = '/v1/terminals';
       const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
       return checkTerminals(body, `GET ${path}`).terminals;
+    },
+    computerUseStatus: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use`;
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkComputerUseStatus(body, `GET ${path}`);
+    },
+    computerUseDoctor: async (signal) => {
+      const path = '/v1/computer-use/doctor';
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkComputerUseDoctor(body, `GET ${path}`);
+    },
+    computerUseToggle: async (sessionId, enabled, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/toggle`;
+      const { body } = await send('POST', path, [200], { body: { enabled }, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseAction(body, `POST ${path}`);
+    },
+    computerUseViewer: async (sessionId, action, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/viewer`;
+      const { body } = await send('POST', path, [200], { body: { action }, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseAction(body, `POST ${path}`);
+    },
+    computerUseTakeover: async (sessionId, sessionKey, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/takeover`;
+      const { body } = await send('POST', path, [200], { body: sessionKey === undefined ? {} : { sessionKey }, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseAction(body, `POST ${path}`);
+    },
+    computerUseResume: async (sessionId, sessionKey, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/resume`;
+      const { body } = await send('POST', path, [200], { body: sessionKey === undefined ? {} : { sessionKey }, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseAction(body, `POST ${path}`);
+    },
+    computerUseStop: async (sessionId, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/stop`;
+      const { body } = await send('POST', path, [200], { body: {}, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseAction(body, `POST ${path}`);
     },
     runSuccessor,
     getRun,

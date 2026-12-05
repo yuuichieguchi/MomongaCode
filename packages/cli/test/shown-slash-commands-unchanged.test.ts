@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SLASH_COMMANDS } from '../src/tui/commands/index.ts';
 
-const MAIN_NAMES: readonly string[] = ['help', 'mode', 'exit', 'clear', 'compact', 'plan', 'delegate', 'resume', 'rename', 'sessions', 'auto-mode', 'effort', 'style', 'polish', 'markers', 'memory', 'rule', 'tui', 'terminal', 'theme', 'keybindings', 'config', 'context', 'permissions', 'hooks', 'mcp', 'init', 'inspect', 'report', 'copy', 'skills', 'agents', 'network', 'cost', 'reliability', 'auth', 'status', 'jobs', 'trace', 'lsp', 'policy', 'sandbox', 'gateway'];
+const MAIN_NAMES: readonly string[] = ['help', 'mode', 'exit', 'clear', 'compact', 'computer-use', 'plan', 'delegate', 'resume', 'rename', 'sessions', 'auto-mode', 'effort', 'style', 'polish', 'markers', 'memory', 'rule', 'tui', 'terminal', 'theme', 'keybindings', 'config', 'context', 'permissions', 'hooks', 'mcp', 'init', 'inspect', 'report', 'copy', 'skills', 'agents', 'network', 'cost', 'reliability', 'auth', 'status', 'jobs', 'trace', 'lsp', 'policy', 'sandbox', 'gateway'];
 
 describe('the feature adds no slash command (design 16: no new subcommand)', () => {
   it('/hooks and /mcp stay registered, and /mcp keeps its subcommands', () => {

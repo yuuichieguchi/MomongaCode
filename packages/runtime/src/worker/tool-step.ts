@@ -1,10 +1,18 @@
 import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
-import { canonicalJson, hostPaths, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
-import { diffFieldsOf, isUserQuestionServer, termsOf } from '@momonga/protocol';
+import { canonicalJson, hostPaths, isRecord, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
+import {
+  COMPUTER_ACT_TOOL_NAME,
+  COMPUTER_OBSERVE_TOOL_NAME,
+  COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
+  COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
+  diffFieldsOf,
+  isUserQuestionServer,
+  termsOf,
+} from '@momonga/protocol';
 import type { HeldLink, PermissionOption, RunEventPayload, RunState, ToolAwait } from '@momonga/protocol';
-import type { BatchOutputFormatter, CallOutcome, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, PlanModeHost, ResultOutcome, ToolCall, WaitingOutcome } from '@momonga/tools';
-import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
+import type { BatchOutputFormatter, CallOutcome, ComputerUseActInput, ComputerUseObserveInput, DisplayContext, NeedsApprovalOutcome, NeedsInputOutcome, PlanModeHost, ResultOutcome, RuntimeGuardVerdict, ToolCall, WaitingOutcome } from '@momonga/tools';
+import { COVERED_PROGRAMS, OPERATION_SPECS, TOOL_VALIDATOR_FAILED_CODE, approvalOptionsForComputerUse, classifyComputerActionRisk, classifyObserveRisk, supersededForms, toolRefusalKey, validateToolInput } from '@momonga/tools';
 import type { AnnouncedRowInput, Run, RuntimeStore, Session } from '@momonga/store';
 import { createToolHooks } from '@momonga/tools';
 import { createAutoClassifier } from './auto-classifier.ts';
@@ -77,7 +85,7 @@ export const outcomePayloads = (outcome: ResultOutcome, held?: HeldLink): RunEve
           status: result.status,
           output: result.output,
           ...(result.content === undefined ? {} : { content: result.content }),
-          ...(result.images === undefined ? {} : { images: result.images }),
+          ...(result.images === undefined || result.imagesEphemeral === true ? {} : { images: result.images }),
           ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
           ...(result.handle === undefined ? {} : { handle: result.handle }),
           ...(result.formatted === undefined ? {} : { formatted: result.formatted }),
@@ -179,11 +187,51 @@ const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome,
   const call = pendingCallOf(ctx, outcome.callId);
   const session = heldSessionOf(options.store, ctx.run.sessionId);
   const rows = await rowsOfWait(ctx, { kind: 'permission', humanOnly, toolName: call.name, toolInput: toolInputOf(call), permissionMode: session.permissionMode });
+  let customOptions: PermissionOption[] | undefined;
+  const computerUse = options.tools.computerUse;
+  if ((call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME) && held === undefined) {
+    const raw = toolInputOf(call);
+    const parsed = isRecord(raw) ? raw : {};
+    const appName = typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== ''
+      ? parsed['appName'].trim()
+      : typeof parsed['windowId'] === 'number'
+        ? `window ${parsed['windowId']}`
+        : 'desktop';
+    const assessment = call.name === COMPUTER_OBSERVE_TOOL_NAME
+      ? classifyObserveRisk(parsed as ComputerUseObserveInput)
+      : classifyComputerActionRisk(parsed as ComputerUseActInput, appName);
+    const risk = assessment.risk === 'read' ? 'standard' : assessment.risk;
+    customOptions = approvalOptionsForComputerUse(appName, risk);
+    if (computerUse !== undefined) {
+      const rootSessionId = options.store.rootSessionId(ctx.run.sessionId);
+      const label = ctx.run.parentRunId === null ? 'Main agent' : `Subagent ${ctx.run.id.slice(0, 8)}`;
+      const windowId = typeof parsed['windowId'] === 'number' ? parsed['windowId'] : 0;
+      const summary = call.name === COMPUTER_OBSERVE_TOOL_NAME
+        ? `Observe ${appName}`
+        : `${typeof parsed['action'] === 'string' ? parsed['action'] : 'act'} (${appName})`;
+      void computerUse
+        .previewAction(
+          rootSessionId,
+          {
+            sessionKey: ctx.run.id,
+            label,
+            appName,
+            windowId,
+            summary,
+            ...(typeof parsed['x'] === 'number' ? { x: parsed['x'] } : {}),
+            ...(typeof parsed['y'] === 'number' ? { y: parsed['y'] } : {}),
+            highRisk: risk === 'high',
+          },
+          ctx.control.signal,
+        )
+        .catch(() => undefined);
+    }
+  }
   const created = await options.store.requestApproval(
     ctx.claim,
     {
       callId: outcome.callId,
-      options: held?.options ?? approvalOptions(outcome.suggestedRule),
+      options: customOptions ?? held?.options ?? approvalOptions(outcome.suggestedRule),
       event: {
         subjectDigest: outcome.subjectDigest,
         reason: outcome.decision.reason,
@@ -283,10 +331,34 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
   const rejected: RunEventPayload[] = [];
   for (const [callId, call] of runnable) {
     const resolution = call.resolution;
+    const isComputerUse = call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME;
+    if (isComputerUse && resolution !== undefined) {
+      void options.tools.computerUse?.clearPreview(run.id, ctx.control.signal).catch(() => undefined);
+    }
+    if (isComputerUse && resolution?.optionId === COMPUTER_USE_TAKE_CONTROL_OPTION_ID) {
+      const rootSessionId = options.store.rootSessionId(session.id);
+      const taken = await options.tools.computerUse?.takeControl(rootSessionId, run.id, ctx.control.signal).catch(() => undefined);
+      const appLabel = taken?.appName && taken.appName !== '' ? taken.appName : 'the desktop window';
+      rejected.push({
+        type: 'tool.completed',
+        callId,
+        status: 'completed',
+        output: `User took control of ${appLabel}. Wait until the user resumes control before acting again.`,
+      });
+      continue;
+    }
     if (resolution?.kind === 'reject_once' || resolution?.kind === 'reject_always') {
       if (resolution.kind === 'reject_always') await persistRule(ctx, session, callId, call, 'deny');
       rejected.push({ type: 'tool.completed', callId, status: 'failed', output: rejectedOutputOf(options.store, call.approvalId) });
       continue;
+    }
+    if (isComputerUse && resolution?.optionId === COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID) {
+      const raw = toolInputOf(call);
+      const parsed = isRecord(raw) ? raw : {};
+      const appName = typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== '' ? parsed['appName'].trim() : undefined;
+      if (appName !== undefined) {
+        options.tools.computerUse?.approveAppForSession(options.store.rootSessionId(session.id), appName);
+      }
     }
     if (resolution?.kind === 'allow_always' && call.status === 'requested') await persistRule(ctx, session, callId, call, 'allow');
     const approval =
@@ -408,7 +480,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     skills: ctx.skills,
     settingsSkillPolicies: securityConfig.skillPolicies,
   });
-  const runtimeGuard = createRuntimeGuard({
+  const vigilGuard = createRuntimeGuard({
     security: securityConfig.security,
     activePolicies,
     tracePolicies: securityConfig.tracePolicies,
@@ -418,8 +490,47 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     home: options.home,
     permissionMode: session.permissionMode,
   });
-  const lsp = options.tools.lspHost?.(session, policy.env, trusted);
   const interactive = isInteractiveRun(options.store, run);
+  const computerUse = options.tools.computerUse;
+  const rootSessionId = options.store.rootSessionId(session.id);
+  const label = run.parentRunId === null ? 'Main agent' : `Subagent ${run.id.slice(0, 8)}`;
+  const computerUseHost = computerUse?.hostForRun({ rootSessionId, runId: run.id, label });
+  const runtimeGuard = async (guardInput: Parameters<typeof vigilGuard>[0]): Promise<RuntimeGuardVerdict> => {
+    const base = await vigilGuard(guardInput);
+    if (base.kind !== 'allow') return base;
+    if (guardInput.tool.name !== COMPUTER_OBSERVE_TOOL_NAME && guardInput.tool.name !== COMPUTER_ACT_TOOL_NAME) {
+      return base;
+    }
+    if (!interactive) {
+      return { kind: 'deny', source: 'mode', reason: 'Computer Use requires an interactive session.' };
+    }
+    if (computerUse === undefined || !computerUse.isEnabled(rootSessionId)) {
+      return { kind: 'deny', source: 'setting', reason: 'Computer Use is disabled. Enable it with /computer-use on.' };
+    }
+    const raw = isRecord(guardInput.input) ? guardInput.input : {};
+    const appName =
+      typeof raw['appName'] === 'string' && raw['appName'].trim() !== ''
+        ? raw['appName'].trim()
+        : typeof raw['windowId'] === 'number'
+          ? `window ${raw['windowId']}`
+          : 'desktop';
+    if (guardInput.tool.name === COMPUTER_OBSERVE_TOOL_NAME) {
+      const observeInput = raw as ComputerUseObserveInput;
+      if (observeInput.mode === 'list_windows') return { kind: 'allow' };
+      if (computerUse.isAppApproved(rootSessionId, appName)) return { kind: 'allow' };
+      return { kind: 'ask', humanOnly: true, reason: `Inspecting ${appName} window requires permission` };
+    }
+    const actInput = raw as ComputerUseActInput;
+    const assessment = classifyComputerActionRisk(actInput, appName);
+    if (assessment.risk === 'high') {
+      return { kind: 'ask', humanOnly: true, reason: `High-risk GUI action in ${appName}: ${assessment.reasons.join('; ')}` };
+    }
+    if (computerUse.isAppApproved(rootSessionId, appName)) {
+      return { kind: 'allow', overrideModeAsk: true };
+    }
+    return { kind: 'ask', humanOnly: true, reason: `GUI action (${actInput.action}) in ${appName} requires permission` };
+  };
+  const lsp = options.tools.lspHost?.(session, policy.env, trusted);
   const sessionState = options.tools.sessionState(session);
   const planMode: PlanModeHost | undefined =
     run.parentRunId === null && ctx.delegation === undefined && interactive
@@ -470,6 +581,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       imageInput: ctx.capabilities.imageInput,
       ...(lsp === undefined ? {} : { lsp }),
       ...(planMode === undefined ? {} : { planMode }),
+      ...(computerUseHost === undefined ? {} : { computerUse: computerUseHost }),
       windowShared: ctx.windowShared,
       deadlineAt: run.deadlineAt,
       signal: ctx.control.signal,
@@ -496,7 +608,14 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
         return { traceparent: span.traceparent };
       },
       onOutcome: (outcome) => {
-        journal.append(outcomePayloads(outcome, heldLinkOf(journal.state, outcome.callId)));
+        if (outcome.result.imagesEphemeral === true && outcome.result.images !== undefined && computerUse !== undefined) {
+          computerUse.ephemeralImages.put(rootSessionId, outcome.callId, outcome.result.images);
+          const { images: _ephemeral, imagesEphemeral: _flag, ...persistedResult } = outcome.result;
+          const sanitized: ResultOutcome = { ...outcome, result: persistedResult };
+          journal.append(outcomePayloads(sanitized, heldLinkOf(journal.state, outcome.callId)));
+        } else {
+          journal.append(outcomePayloads(outcome, heldLinkOf(journal.state, outcome.callId)));
+        }
         if (outcome.result.toolsLoaded !== undefined) ctx.toolLoading?.rememberLoaded(outcome.result.toolsLoaded);
         recordToolContent(spans, calls, outcome);
         recordToolBackend(spans, outcome);

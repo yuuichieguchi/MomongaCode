@@ -85,6 +85,7 @@ const USER_ONLY_KEYS = [
   'sessions',
   'webSearch',
   'lsp',
+  'computerUse',
 ] as const satisfies readonly (keyof Settings)[];
 
 export const USER_LAYER_ONLY_SETTINGS: readonly string[] = ['models', 'credentials', 'mcp', 'mcpServers', 'sandboxNetwork', ...USER_ONLY_KEYS];

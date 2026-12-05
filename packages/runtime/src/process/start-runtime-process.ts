@@ -157,6 +157,7 @@ import { reapHookHostMarkers } from './hook-host-markers.ts';
 import { createHookCommands } from './hook-commands.ts';
 import { createNetworkDerivation } from './network-derivation.ts';
 import { createToolRuntime, observerStoreRoot } from './tool-runtime.ts';
+import { createComputerUseManager } from './computer-use-manager.ts';
 
 const USER_COMMANDS_STRAGGLER = 'user-commands';
 const SUGGESTIONS_STRAGGLER = 'suggestions';
@@ -192,6 +193,7 @@ export type StartRuntimeProcessOptions = {
   ruleSolver?: RuleSolverSource;
   socketGuard?: SocketGuardSource;
   ptyRelay?: PtyRelaySource;
+  computerUse?: ComputerUseSource;
   mxcExecutor?: MxcExecutorSource;
   mxcProbeRunner?: BoundedCommandRunner;
   powerShellGrammar?: PowerShellGrammarSource;
@@ -208,6 +210,8 @@ export type BundledRipgrepSource = (paths: Pick<MomongaPaths, 'executables'>, lo
 export type SocketGuardSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
 
 export type PtyRelaySource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
+
+export type ComputerUseSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => () => Promise<string>;
 
 export type MxcExecutorSource = (paths: Pick<MomongaPaths, 'executables'>, locks: LayoutLocks) => Promise<() => string>;
 
@@ -689,6 +693,14 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
 
     const ports = await step('ports', async () => {
       const composition = createSettingsComposition({ planProfiles, home: canonicalHome, platform, cache, store, lock: kernelLock });
+      const computerUseManager = createComputerUseManager({
+        ...(options.computerUse === undefined ? {} : { executable: options.computerUse(paths, options.locks) }),
+        platform,
+        readConfiguredEnabled: () => composition.takeUserSnapshot().settings.computerUse.enabled,
+        onStopRuns: (runIds) => {
+          for (const id of runIds) void store.requestCancel(id).catch(() => undefined);
+        },
+      });
       const runtime: ToolRuntime = createToolRuntime({
         hostParallelism: availableParallelism(),
         childLaunch,
@@ -722,6 +734,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         leaseMs,
         heartbeatMs: heartbeatMsFor(leaseMs),
         ...(options.bundledRipgrep === undefined ? {} : { bundledRipgrep: options.bundledRipgrep(paths, options.locks) }),
+        computerUse: computerUseManager,
         helperSelf: options.helperSelf,
         credentialSecretStore,
       });
@@ -793,7 +806,12 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       name: 'mcp-pools',
       run: async () => {
         const graceMs = mcpCloseGraceOfStop();
-        await Promise.all([toolRuntime.mcpPools.closeAll(graceMs), toolRuntime.mcpAdmin.close(graceMs), toolRuntime.lspManager.closeAll()]);
+        await Promise.all([
+          toolRuntime.mcpPools.closeAll(graceMs),
+          toolRuntime.mcpAdmin.close(graceMs),
+          toolRuntime.lspManager.closeAll(),
+          toolRuntime.computerUse?.dispose() ?? Promise.resolve(),
+        ]);
       },
     });
     cleanups.push({ name: 'cancel-upstream', run: () => tracker.settle(CANCEL_UPSTREAM_SETTLE_MS) });
@@ -1005,6 +1023,9 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         },
         mcp: toolRuntime.mcpAdmin,
         lsp: toolRuntime.lspAdmin,
+        ...(toolRuntime.computerUse === undefined
+          ? {}
+          : { computerUse: toolRuntime.computerUse, computerUseControl: { stopRun: (runId) => toolRuntime.computerUse!.stopRun(runId) } }),
         modelReasoningNotices: (signal) => settingsComposition.settings.modelReasoningNotices(signal),
         fileFacts: createSessionFileFacts({ home: canonicalHome, settings: settingsComposition, skills: skillsPort, agents: agentsPort, valuesOf: clientValuesOf(store.clients) }),
         markerOwners: toolRuntime.owners,

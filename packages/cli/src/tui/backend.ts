@@ -8,7 +8,7 @@ import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, SessionScreen, TrustItemsView } from '@momonga/protocol';
-import type { ActiveSessionView, AddRuleRequest, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
+import type { ActiveSessionView, AddRuleRequest, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseViewerCommand, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
@@ -179,6 +179,15 @@ export type TuiBackend = {
   checkReadableFile?(filePath: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
   copyToClipboard(text: string): Promise<CopyOutcome>;
   terminal: TerminalPanePort;
+  computerUse?: {
+    status(signal: AbortSignal): Promise<ComputerUseStatusView>;
+    doctor(signal: AbortSignal): Promise<ComputerUseDoctorView>;
+    toggle(enabled: boolean, signal: AbortSignal): Promise<ComputerUseActionResponse>;
+    viewer(action: ComputerUseViewerCommand, signal: AbortSignal): Promise<ComputerUseActionResponse>;
+    takeover(sessionKey: string | undefined, signal: AbortSignal): Promise<ComputerUseActionResponse>;
+    resume(sessionKey: string | undefined, signal: AbortSignal): Promise<ComputerUseActionResponse>;
+    stop(signal: AbortSignal): Promise<ComputerUseActionResponse>;
+  };
   skills(): Promise<SkillsResponse>;
   agents(): Promise<AgentsResponse>;
   network(signal: AbortSignal): Promise<NetworkView>;
@@ -567,6 +576,15 @@ export const createTuiBackend = (
       }
     },
     terminal: terminalPane,
+    computerUse: {
+      status: (signal) => runtime().computerUseStatus(current().id, signal),
+      doctor: (signal) => runtime().computerUseDoctor(signal),
+      toggle: (enabled, signal) => runtime().computerUseToggle(current().id, enabled, signal),
+      viewer: (action, signal) => runtime().computerUseViewer(current().id, action, signal),
+      takeover: (sessionKey, signal) => runtime().computerUseTakeover(current().id, sessionKey, signal),
+      resume: (sessionKey, signal) => runtime().computerUseResume(current().id, sessionKey, signal),
+      stop: (signal) => runtime().computerUseStop(current().id, signal),
+    },
     copyToClipboard: async (text) => {
       const terminal = ports.terminal;
       if (terminal === undefined) throw new Error('the clipboard request needs a terminal');

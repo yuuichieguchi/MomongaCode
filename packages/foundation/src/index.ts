@@ -458,6 +458,15 @@ export {
   ensureBundledPtyRelay,
   parsePtyRelayManifest,
 } from './platform/pty-relay-asset.ts';
+export {
+  COMPUTER_USE_BINARY_ASSET,
+  COMPUTER_USE_BINARY_NAME,
+  COMPUTER_USE_MANIFEST_ASSET,
+  ComputerUseDistributionError,
+  checkedComputerUse,
+  ensureBundledComputerUse,
+  parseComputerUseManifest,
+} from './platform/computer-use-asset.ts';
 export { WINDOWS_KEEPER_BINARY_ASSET, WINDOWS_KEEPER_MANIFEST_ASSET, WindowsKeeperDistributionError, checkedWindowsKeeper, ensureBundledWindowsKeeper, parseWindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export type { WindowsKeeperManifest } from './platform/windows-keeper-asset.ts';
 export { MXC_EXECUTOR_BINARY_ASSET, MXC_EXECUTOR_MANIFEST_ASSET, MxcExecutorDistributionError, ensureBundledMxcExecutor, parseMxcExecutorManifest } from './platform/mxc-executor-asset.ts';

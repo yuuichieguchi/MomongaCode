@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
 import type { FunctionTool } from '@momonga/protocol';
-import { createBuiltinTools, createGovernanceTools, createHistoryTools, createMemoryTools, createSessionMessagingTools, createToolRegistry, defineTool } from '@momonga/tools';
+import { createBuiltinTools, createComputerUseTools, createGovernanceTools, createHistoryTools, createMemoryTools, createSessionMessagingTools, createToolRegistry, defineTool } from '@momonga/tools';
 import type { AnyTool, ToolSet } from '@momonga/tools';
 import { AGENT_TOOL_NAME } from '../packages/agents/src/constants.ts';
 import { createAgentTool } from '../packages/agents/src/tool.ts';
@@ -15,6 +15,7 @@ const AGENTS = [agent('explorer', 'Explores the repository and reports the files
 
 const everyProductTool = (): AnyTool[] => [
   ...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER),
+  ...createComputerUseTools(),
   ...createMemoryTools({ port: {} as never, trusted: true }),
   ...createHistoryTools({ port: {} as never, trusted: true, project: '/work/a' }),
   ...createGovernanceTools({ port: {} as never, trusted: true }),

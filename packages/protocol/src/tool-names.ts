@@ -58,6 +58,10 @@ export const LIST_SESSIONS_TOOL_NAME = 'ListSessions';
 
 export const SEND_MESSAGE_TOOL_NAME = 'SendMessage';
 
+export const COMPUTER_OBSERVE_TOOL_NAME = 'ComputerObserve';
+
+export const COMPUTER_ACT_TOOL_NAME = 'ComputerAct';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -72,4 +76,6 @@ export const TOOL_NAMES: readonly string[] = [
   ACTIVATE_SKILL_TOOL_NAME,
   LIST_SESSIONS_TOOL_NAME,
   SEND_MESSAGE_TOOL_NAME,
+  COMPUTER_OBSERVE_TOOL_NAME,
+  COMPUTER_ACT_TOOL_NAME,
 ];

@@ -26,7 +26,7 @@ import type { McpAuthorizingPool, McpPool, McpPoolOptions, McpRemotePorts, Stdio
 import type { SandboxBindings } from '../ports.ts';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { holdSandbox } from '../worker/held-sandbox.ts';
-import { ToolExecutionError, createBuiltinTools, createGitWorkTreeObserver, createHostRipgrepLocator, createLspManager, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
+import { ToolExecutionError, createBuiltinTools, createComputerUseTools, createGitWorkTreeObserver, createHostRipgrepLocator, createLspManager, createMarkerOwners, createPolicyFilesystem, createToolExecutor, createToolRegistry, writerLaunchOf } from '@momonga/tools';
 import type { AnyTool, ChildLaunch, LspManager, ToolContext, BuiltinToolOffer, BundledRipgrepResolver, ForgeAccess, ForgeFetch, MarkerOwners, ShellHost, ToolListOptions, ToolSet, ToolSource, ToolSourceListing, UserPolicy, WorkTreeObserver } from '@momonga/tools';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import type { ToolEnv, ToolRuntimePort } from '../ports.ts';
@@ -46,6 +46,7 @@ import { createMcpAdmin, loadSessionMcpServers } from './mcp-admin.ts';
 import type { McpAdmin } from './mcp-admin.ts';
 import { createMcpPoolCache } from './mcp-pool-cache.ts';
 import type { NetworkOf } from './network-derivation.ts';
+import type { ComputerUseManager } from './computer-use-manager.ts';
 import type { McpPoolCache } from './mcp-pool-cache.ts';
 import { createSessionStates } from './session-states.ts';
 import type { SessionStates } from './session-states.ts';
@@ -95,6 +96,7 @@ export type ToolRuntimeOptions = {
   policyFilesystem?: PolicyHostFilesystem;
   bundledRipgrep?: BundledRipgrepResolver;
   owners?: MarkerOwners;
+  computerUse?: ComputerUseManager;
 };
 
 export type ToolRuntime = {
@@ -108,6 +110,7 @@ export type ToolRuntime = {
   jobs: BackgroundJobRegistry;
   owners: MarkerOwners;
   inspector: ProcessInspector;
+  computerUse?: ComputerUseManager;
   forgeOf(snapshot: UserSnapshot): ForgeAccess;
 };
 
@@ -421,6 +424,23 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
       const registry = createToolRegistry();
       for (const tool of createBuiltinTools(await builtinOfferOf(session, env, snapshot, signal, run.parentRunId === null))) registry.register(tool);
       if (trust === 'trusted') for (const tool of operationTools.tools(snapshot)) registry.register(tool);
+      if (options.computerUse !== undefined && options.computerUse.supported) {
+        let rootRun = run;
+        while (rootRun.parentRunId !== null) {
+          const parent = store.getRun(rootRun.parentRunId);
+          if (parent === undefined) break;
+          rootRun = parent;
+        }
+        const clientKind = rootRun.clientId === null ? undefined : store.clients.get(rootRun.clientId)?.kind;
+        const interactive = clientKind !== 'print' && clientKind !== 'command';
+        const rootSessionId = store.rootSessionId(session.id);
+        if (interactive && options.computerUse.isEnabled(rootSessionId)) {
+          const label = run.parentRunId === null ? 'Main agent' : `Subagent ${run.id.slice(0, 8)}`;
+          for (const tool of createComputerUseTools(options.computerUse.hostForRun({ rootSessionId, runId, label }))) {
+            registry.register(tool);
+          }
+        }
+      }
       for (const tool of additionalTools ?? []) registry.register(tool);
       for (const source of sources) registry.addSource(source);
       const set = await registry.snapshot({ signal, ...(runStart === undefined ? {} : { runStart }), ...(only === undefined ? {} : { only }) });
@@ -492,7 +512,8 @@ export const createToolRuntime = (options: ToolRuntimeOptions): ToolRuntime => {
     },
     lspHost: (session, env, trusted) =>
       lspManager.forWorkspace({ cwd: session.cwd, env, isTrusted: () => trusted }),
+    ...(options.computerUse === undefined ? {} : { computerUse: options.computerUse }),
   };
 
-  return { port, userPolicy: executor, mcpPools, mcpAdmin, lspManager, lspAdmin, sessionStates, jobs, owners, inspector, forgeOf: operationTools.forge };
+  return { port, userPolicy: executor, mcpPools, mcpAdmin, lspManager, lspAdmin, sessionStates, jobs, owners, inspector, ...(options.computerUse === undefined ? {} : { computerUse: options.computerUse }), forgeOf: operationTools.forge };
 };

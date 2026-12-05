@@ -8,6 +8,7 @@ import { OPERATION_EFFECT_OUTCOMES } from '@momonga/protocol';
 import type { AppliedDiffFields, ElicitationRequestView, ImageAttachment, PermissionMode, ReferenceKind, SideEffect, ToolAwait, ToolFile, ToolKind } from '@momonga/protocol';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { LspHost } from './lsp/index.ts';
+import type { ComputerUseToolHost } from './computer-use/types.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import type { BackgroundJobs, BlobPort, ToolIdempotencyRecord } from './ports.ts';
 
@@ -31,6 +32,7 @@ export type ToolResult = {
   notes?: string[];
   content?: ToolContent[];
   images?: ImageAttachment[];
+  imagesEphemeral?: true;
   plan?: PlanEntry[];
   skill?: SkillActivation;
   toolsLoaded?: string[];
@@ -120,6 +122,7 @@ export type ToolContext = ReconcileContext & {
   imageInput?: boolean;
   lsp?: LspHost;
   planMode?: PlanModeHost;
+  computerUse?: ComputerUseToolHost;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

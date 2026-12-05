@@ -48,6 +48,11 @@ import { UNPRICED_CODES } from './token-anatomy.ts';
 import type { BilledDetail, NewBilledDetail, TokenAnatomy, UnpricedCode } from './token-anatomy.ts';
 import { SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES } from './skill-policy.ts';
 import {
+  COMPUTER_USE_PERMISSION_STATES,
+  COMPUTER_USE_SESSION_STATES,
+  COMPUTER_USE_VIEWER_COMMANDS,
+} from './computer-use.ts';
+import {
   PEER_MESSAGE_DECISIONS,
   PEER_MESSAGE_MAX_BYTES,
   PEER_MESSAGE_STATES,
@@ -1785,6 +1790,46 @@ const terminalViewFields = { terminalId: string, socket: string, version: string
 
 const terminalView = closed(terminalViewFields, ['terminalId', 'socket', 'version']);
 
+const computerUseDoctorView = closed(
+  {
+    supported: boolean,
+    platform: string,
+    helperAvailable: boolean,
+    accessibility: enumOf(COMPUTER_USE_PERMISSION_STATES),
+    screenRecording: enumOf(COMPUTER_USE_PERMISSION_STATES),
+    reason: string,
+    guidance: string,
+  },
+  ['supported', 'platform', 'helperAvailable', 'accessibility', 'screenRecording'],
+);
+
+const computerUseSessionView = closed(
+  {
+    sessionKey: string,
+    label: string,
+    appName: string,
+    bundleId: string,
+    windowId: integer,
+    windowTitle: string,
+    state: enumOf(COMPUTER_USE_SESSION_STATES),
+    approvedForSession: boolean,
+  },
+  ['sessionKey', 'label', 'appName', 'state', 'approvedForSession'],
+);
+
+const computerUseStatusView = closed(
+  {
+    enabled: boolean,
+    configuredEnabled: boolean,
+    supported: boolean,
+    viewerOpen: boolean,
+    doctor: computerUseDoctorView,
+    sessions: { type: 'array', items: computerUseSessionView },
+    approvedApps: { type: 'array', items: string },
+  },
+  ['enabled', 'configuredEnabled', 'supported', 'viewerOpen', 'doctor', 'sessions', 'approvedApps'],
+);
+
 export type CarriedScreen = { carry: string };
 
 export type SessionScreen = 'new' | CarriedScreen;
@@ -1880,6 +1925,12 @@ export const RUN_API_SCHEMAS = {
   OpenTerminalResponse: root(closed({ terminal: terminalView, notices: closed({ rules: { type: 'boolean', const: true }, unprotected: string }, ['rules']) }, ['terminal'])),
   CloseTerminalResponse: root(closed({ closed: boolean }, ['closed'])),
   TerminalsResponse: root(closed({ terminals: { type: 'array', items: closed({ ...terminalViewFields, sessionId: string }, ['terminalId', 'socket', 'version', 'sessionId']) } }, ['terminals'])),
+  ComputerUseDoctorView: root(computerUseDoctorView),
+  ComputerUseStatusView: root(computerUseStatusView),
+  ComputerUseToggleRequest: root(closed({ enabled: boolean, persist: boolean }, ['enabled'])),
+  ComputerUseViewerRequest: root(closed({ action: enumOf(COMPUTER_USE_VIEWER_COMMANDS) }, ['action'])),
+  ComputerUseSessionControlRequest: root(closed({ sessionKey: { type: 'string', minLength: 1 } }, [])),
+  ComputerUseActionResponse: root(closed({ ok: boolean, status: computerUseStatusView, message: string }, ['ok', 'status'])),
   UserShellFrame: root({
     anyOf: [
       closed({ type: constant('unprotected'), reason: string }, ['type', 'reason']),

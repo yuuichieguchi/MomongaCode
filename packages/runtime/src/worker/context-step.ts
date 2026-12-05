@@ -26,7 +26,7 @@ import { TRANSIENT_REQUEST_STATUSES, canonicalJson, sha256Hex } from '@momonga/f
 import { resolveGoverning } from '@momonga/memory';
 import type { Session } from '@momonga/store';
 import { harnessOutputToolsOf } from '@momonga/tools';
-import { BUDGET_EXCEEDED_CODE, sessionFenceOf, DETERMINISTIC_SUMMARY_TEXT, LOWEST_REASONING_EFFORT, marginFloorFor, outputTokensFor, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, compactionSummaryMessage, decodeCompactionSummary, tokensForText, includedShellTexts, userMessageContent, summarizeMemoryEvidence } from '@momonga/protocol';
+import { BUDGET_EXCEEDED_CODE, imageDataUrl, sessionFenceOf, DETERMINISTIC_SUMMARY_TEXT, LOWEST_REASONING_EFFORT, marginFloorFor, outputTokensFor, NOTHING_TO_COMPACT_CODE, NOTHING_TO_COMPACT_MESSAGE, compactionSummaryMessage, decodeCompactionSummary, tokensForText, includedShellTexts, userMessageContent, summarizeMemoryEvidence } from '@momonga/protocol';
 import { billedDetailOf } from './model-stream.ts';
 import type { Capabilities, CompactRequest, CompactResource, CompactionInputItem, ContentPart, FunctionTool, InputItem, MessageInputItem, NoticeReduction, RunEvent, RunEventPayload, RunState, SummaryFidelity } from '@momonga/protocol';
 import { foldRunState } from '@momonga/store';
@@ -199,12 +199,32 @@ const offeredInputOf = async (
       ...(touchedCap === undefined ? {} : { memoryTouchedCap: touchedCap }),
       history: state.history
         .filter((entry) => entry.seq !== state.taskSeq)
-        .map((entry) => ({
-          seq: entry.seq,
-          item: entry.item,
-          ...(entry.handle === undefined ? {} : { handle: entry.handle }),
-          ...(entry.omittedTokens === undefined ? {} : { omittedTokens: entry.omittedTokens }),
-        })),
+        .map((entry) => {
+          let item = entry.item;
+          if (
+            options.tools.computerUse !== undefined &&
+            entry.callId !== undefined &&
+            item.type === 'function_call_output' &&
+            typeof item.output === 'string'
+          ) {
+            const ephemeral = options.tools.computerUse.ephemeralImages.get(options.store.rootSessionId(session.id), entry.callId);
+            if (ephemeral !== undefined && ephemeral.length > 0) {
+              item = {
+                ...item,
+                output: [
+                  ...(item.output === '' ? [] : [{ type: 'input_text' as const, text: item.output }]),
+                  ...ephemeral.map((image): ContentPart => ({ type: 'input_image', image_url: imageDataUrl(image) })),
+                ],
+              };
+            }
+          }
+          return {
+            seq: entry.seq,
+            item,
+            ...(entry.handle === undefined ? {} : { handle: entry.handle }),
+            ...(entry.omittedTokens === undefined ? {} : { omittedTokens: entry.omittedTokens }),
+          };
+        }),
       ...(state.summary === undefined ? {} : { summary: { item: state.summary.item, replacedThroughSeq: state.summary.replacedThroughSeq } }),
       ...(workingState === undefined ? {} : { workingState }),
       ...(projectedWorkingState === undefined ? {} : { projectedWorkingState }),

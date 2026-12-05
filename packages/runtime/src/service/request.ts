@@ -72,7 +72,10 @@ type RequestSchemaName =
   | 'SuggestionRequest'
   | 'AttachClientRequest'
   | 'DetachClientRequest'
-  | 'MoveClientRequest';
+  | 'MoveClientRequest'
+  | 'ComputerUseToggleRequest'
+  | 'ComputerUseViewerRequest'
+  | 'ComputerUseSessionControlRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -103,6 +106,9 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   AttachClientRequest: requestValidator(RUN_API_SCHEMAS.AttachClientRequest),
   DetachClientRequest: requestValidator(RUN_API_SCHEMAS.DetachClientRequest),
   MoveClientRequest: requestValidator(RUN_API_SCHEMAS.MoveClientRequest),
+  ComputerUseToggleRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseToggleRequest),
+  ComputerUseViewerRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseViewerRequest),
+  ComputerUseSessionControlRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseSessionControlRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

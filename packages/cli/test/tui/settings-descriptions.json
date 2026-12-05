@@ -215,6 +215,11 @@
     "description": "Appends language server errors and warnings after Edit and Write calls."
   },
   {
+    "label": "Computer use",
+    "section": "Tools",
+    "description": "Enables ComputerObserve and ComputerAct tools on macOS, managed with /computer-use."
+  },
+  {
     "label": "Reflection",
     "section": "Memory",
     "description": "Drafts memory notes with a model call after a verified run in a trusted folder."

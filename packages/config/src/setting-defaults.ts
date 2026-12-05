@@ -30,3 +30,5 @@ export const DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS = false;
 export const DEFAULT_NETWORK_ENVIRONMENT = true;
 
 export const DEFAULT_CAPTURE_MESSAGE_CONTENT = false;
+
+export const DEFAULT_COMPUTER_USE_ENABLED = false;

@@ -29,6 +29,7 @@ import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
 import type { AgentSessions } from './acp-agent/sessions.ts';
+import type { ComputerUseManager } from './process/computer-use-manager.ts';
 import type { AnyTool, LspHost, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
 import type { AttachedMentions } from '@momonga/context';
 
@@ -233,6 +234,7 @@ export type ToolRuntimePort = {
   sessionState(session: Session): ToolSessionState;
   workTreeObserver(session: Session, trusted: boolean, manifests: readonly string[]): WorkTreeObserver;
   lspHost?(session: Session, env: ToolEnv, trusted: boolean): LspHost;
+  computerUse?: ComputerUseManager;
 };
 
 export type TraceSpan = {

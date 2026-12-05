@@ -22,6 +22,7 @@ import {
   createExecWithStdin,
   createHostExec,
   createPlatformSecretStore,
+  ensureBundledComputerUse,
   ensureBundledLinuxSocketGuard,
   ensureBundledPtyRelay,
   guardStandardStreams,
@@ -45,7 +46,7 @@ import {
   endpointScopeOf,
 } from '@momonga/foundation';
 import type { FileSystem, GuardedStandardStreams, HeldKernelLock, HelperHost, LaunchProgram, LayoutLocks, ProcessGroupPort, SandboxNetworkSetting, KernelLockMechanism, EndpointScope } from '@momonga/foundation';
-import { prebuiltLinuxSocketGuard, prebuiltPtyRelay, sourceBuiltWindowsKeeper } from './keeper/source.ts';
+import { prebuiltLinuxSocketGuard, prebuiltOrSourceComputerUse, prebuiltPtyRelay, sourceBuiltWindowsKeeper } from './keeper/source.ts';
 import type { KeeperBuildEnding, SourceKeeperFiles } from './keeper/source.ts';
 import { createHandoverHost } from './handover/host.ts';
 import type { RecordFiles } from './handover/host.ts';
@@ -224,6 +225,10 @@ export const PTY_RELAY_BUILD_SCRIPT = path.resolve(import.meta.dirname, '..', '.
 
 export const PTY_RELAY_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'pty-relay');
 
+export const COMPUTER_USE_BUILD_SCRIPT = path.resolve(import.meta.dirname, '..', '..', '..', 'scripts', 'computer-use.ts');
+
+export const COMPUTER_USE_BUILT_DIRECTORY = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'computer-use');
+
 export const hostPlatform = (): NodeJS.Platform => process.platform;
 
 export const hostTarget = (platform: NodeJS.Platform, arch: string = process.arch): string =>
@@ -240,6 +245,15 @@ export const hostExtractedPtyRelay = (asset: (name: string) => Uint8Array, execu
 
 export const hostPrebuiltPtyRelay = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
   prebuiltPtyRelay({ builtDirectory: PTY_RELAY_BUILT_DIRECTORY, builder: PTY_RELAY_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock });
+
+export const hostExtractedComputerUse = (asset: (name: string) => Uint8Array, executablesRoot: string, lock: KernelLockMechanism): Promise<string> =>
+  ensureBundledComputerUse({ asset, executablesRoot, random: systemRandom, files: nodeFileSystem, lock });
+
+export const hostPrebuiltOrSourceComputerUse = (executablesRoot: string, lock: KernelLockMechanism): (() => Promise<() => string>) =>
+  prebuiltOrSourceComputerUse(
+    { builtDirectory: COMPUTER_USE_BUILT_DIRECTORY, builder: COMPUTER_USE_BUILD_SCRIPT, target: hostTarget(hostPlatform()), executablesRoot, files: nodeSourceKeeperFiles, random: systemRandom, lock },
+    { script: COMPUTER_USE_BUILD_SCRIPT, executablesRoot, build: runKeeperBuildWithin(KEEPER_BUILD_BOUND_MS), files: nodeSourceKeeperFiles, random: systemRandom, lock },
+  );
 
 export const nodeSpawnDetached: SpawnDetached = (spec) => {
   const child = launchApart(spec.command, spec.args, {

@@ -15,6 +15,7 @@ describe('SETTINGS_SCHEMA', () => {
         'autoMode',
         'autoUpdates',
         'ceilings',
+        'computerUse',
         'context',
         'credentials',
         'daemon',

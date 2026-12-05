@@ -1,5 +1,7 @@
 import path from 'node:path';
 import {
+  COMPUTER_USE_MANIFEST_ASSET,
+  ComputerUseDistributionError,
   LINUX_SOCKET_GUARD_MANIFEST_ASSET,
   LinuxSocketGuardDistributionError,
   PTY_RELAY_MANIFEST_ASSET,
@@ -7,14 +9,17 @@ import {
   WINDOWS_KEEPER_COMPILER_MISSING_EXIT,
   WINDOWS_KEEPER_MANIFEST_ASSET,
   WindowsKeeperDistributionError,
+  checkedComputerUse,
   checkedLinuxSocketGuard,
   checkedPtyRelay,
   checkedWindowsKeeper,
   claimPathOf,
+  ensureBundledComputerUse,
   ensureBundledLinuxSocketGuard,
   ensureBundledPtyRelay,
   ensureBundledWindowsKeeper,
   lockFormOf,
+  parseComputerUseManifest,
   parseLinuxSocketGuardManifest,
   parsePtyRelayManifest,
   parseWindowsKeeperManifest,
@@ -113,6 +118,20 @@ const PTY_RELAY_FROM_SOURCE: SourceBuiltHelper = {
   failure: (message) => new PtyRelayDistributionError(message),
 };
 
+const COMPUTER_USE_FROM_SOURCE: SourceBuiltHelper = {
+  what: 'computer-use helper',
+  executable: 'computer-use helper executable',
+  source: 'native/macos-computer-use/main.swift',
+  folder: 'computer-use',
+  manifestAsset: COMPUTER_USE_MANIFEST_ASSET,
+  compiler: 'swiftc',
+  neededBy: 'a from-source run on macOS',
+  parse: parseComputerUseManifest,
+  ensure: ensureBundledComputerUse,
+  checked: checkedComputerUse,
+  failure: (message) => new ComputerUseDistributionError(message),
+};
+
 const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string, expected?: { target: string; builder: string }): Promise<() => string> => {
   const { files, executablesRoot, random, lock } = ports;
   const manifestPath = path.join(built, helper.manifestAsset);
@@ -176,3 +195,16 @@ export const sourceBuiltWindowsKeeper = (ports: SourceKeeperPorts): (() => Promi
 export const prebuiltLinuxSocketGuard = (ports: PrebuiltPorts): (() => Promise<() => string>) => memoized(() => prebuiltHelper(LINUX_SOCKET_GUARD_FROM_SOURCE, ports));
 
 export const prebuiltPtyRelay = (ports: PrebuiltPorts): (() => Promise<() => string>) => memoized(() => prebuiltHelper(PTY_RELAY_FROM_SOURCE, ports));
+
+export const prebuiltOrSourceComputerUse = (
+  prebuilt: PrebuiltPorts,
+  source: SourceKeeperPorts,
+): (() => Promise<() => string>) =>
+  memoized(() => {
+    const built = path.join(prebuilt.builtDirectory, COMPUTER_USE_FROM_SOURCE.folder);
+    const manifest = path.join(built, COMPUTER_USE_FROM_SOURCE.manifestAsset);
+    if (prebuilt.files.exists(manifest)) {
+      return checkedFrom(COMPUTER_USE_FROM_SOURCE, prebuilt, built, { target: prebuilt.target, builder: prebuilt.builder });
+    }
+    return builtHelper(COMPUTER_USE_FROM_SOURCE, source);
+  });

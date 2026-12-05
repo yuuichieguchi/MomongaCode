@@ -101,6 +101,7 @@ export const TODAYS_ORDER: readonly string[] = [
   'SearXNG URL',
   'Language servers (LSP)',
   'LSP diagnostics after Edit and Write',
+  'Computer use',
   'Reflection',
   'Reflection token limit',
   'Forget after (days)',

@@ -4,7 +4,7 @@ import { CHILD_ENTRY_FLAGS, generationLayout, momongaPaths, runDaemonEntry, runt
 import type { EntryIo, FileSystem, FlagSpec, HelperSelf, JsonLogger } from '@momonga/foundation';
 import { installOtelErrorHandler } from '@momonga/observability';
 import { startRuntimeProcess } from './start-runtime-process.ts';
-import type { BundledRipgrepSource, MxcExecutorSource, PtyRelaySource, SocketGuardSource, StartRuntimeProcessOptions } from './start-runtime-process.ts';
+import type { BundledRipgrepSource, ComputerUseSource, MxcExecutorSource, PtyRelaySource, SocketGuardSource, StartRuntimeProcessOptions } from './start-runtime-process.ts';
 import type { PowerShellGrammarSource } from './powershell-grammar-start.ts';
 import type { RuleSolverSource } from './rule-verifier.ts';
 
@@ -16,7 +16,7 @@ export const RUNTIME_ENTRY_FLAGS = {
   'plan-command-path': { kind: 'string' },
 } as const satisfies FlagSpec;
 
-export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; ptyRelay?: PtyRelaySource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource; clientReadyBoundOfStallMs: (startupTimeoutMs: number) => Promise<number> };
+export type RuntimeEntryDeps = { retentionCrashPoint?: () => void; version: string; bundledRipgrep?: BundledRipgrepSource; ruleSolver?: RuleSolverSource; helperSelf: HelperSelf; fileSystem: FileSystem; socketGuard?: SocketGuardSource; ptyRelay?: PtyRelaySource; computerUse?: ComputerUseSource; mxcExecutor?: MxcExecutorSource; powerShellGrammar?: PowerShellGrammarSource; clientReadyBoundOfStallMs: (startupTimeoutMs: number) => Promise<number> };
 
 export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<number> => {
   let stopValues: StopValuesReader | undefined;
@@ -58,6 +58,7 @@ export const runRuntimeEntry = (io: EntryIo, deps: RuntimeEntryDeps): Promise<nu
         ...(deps.ruleSolver === undefined ? {} : { ruleSolver: deps.ruleSolver }),
         ...(deps.socketGuard === undefined ? {} : { socketGuard: deps.socketGuard }),
         ...(deps.ptyRelay === undefined ? {} : { ptyRelay: deps.ptyRelay }),
+        ...(deps.computerUse === undefined ? {} : { computerUse: deps.computerUse }),
         ...(deps.mxcExecutor === undefined ? {} : { mxcExecutor: deps.mxcExecutor }),
         ...(deps.powerShellGrammar === undefined ? {} : { powerShellGrammar: deps.powerShellGrammar }),
         ...(deps.retentionCrashPoint === undefined ? {} : { retentionCrashPoint: deps.retentionCrashPoint }),

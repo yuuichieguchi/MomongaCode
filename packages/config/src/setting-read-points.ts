@@ -24,6 +24,7 @@ export const SETTING_READ_POINTS: Readonly<Record<string, SettingReadPoint>> = {
   tools: 'operation',
   webSearch: 'operation',
   lsp: 'operation',
+  computerUse: 'operation',
   output: 'operation',
   security: 'operation',
   skillPolicies: 'operation',

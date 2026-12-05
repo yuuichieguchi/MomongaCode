@@ -3,7 +3,7 @@ import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARA
 import { APPROVAL_DIGEST_PATTERN } from './approval-digest.ts';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, defaultVerificationSettings } from './context-settings.ts';
 import { DEFAULT_SECURITY_SKILL_GUARD, DEFAULT_SECURITY_VIGIL } from './security-settings.ts';
-import { DEFAULT_AUTO_UPDATES, DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS, DEFAULT_NETWORK_ENVIRONMENT, DEFAULT_PLAINTEXT_TOKEN_FILES, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
+import { DEFAULT_AUTO_UPDATES, DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS, DEFAULT_NETWORK_ENVIRONMENT, DEFAULT_PLAINTEXT_TOKEN_FILES, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
 import type { ManagedDeclarableField } from '@momonga/protocol';
 
 export const INHERITED_CLASSIFIER = 'inherit';
@@ -1080,6 +1080,13 @@ export const SETTINGS_SCHEMA = {
         enabled: withDefault({ type: 'boolean' }, true),
         diagnosticsOnEdit: withDefault({ type: 'boolean' }, true),
         servers: { type: 'object', additionalProperties: LSP_SERVER_SCHEMA },
+      },
+      additionalProperties: false,
+    },
+    computerUse: {
+      type: 'object',
+      properties: {
+        enabled: withDefault({ type: 'boolean' }, DEFAULT_COMPUTER_USE_ENABLED),
       },
       additionalProperties: false,
     },

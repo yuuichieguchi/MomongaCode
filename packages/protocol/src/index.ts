@@ -970,6 +970,28 @@ export { BILLING_CHANGE_ALLOWED, BILLING_CHANGE_REASONS, BILLING_CHANGE_REFUSED,
 export type { BillingChangeReason, BillingChangeRecord, FallbackCause, FallbackNotice, SpanFallbackCause } from './fallback-cause.ts';
 export { PLAN_LABEL_PATTERN, PLAN_LABEL_REFUSAL, isPlanLabel, planAccountRefOf } from './plan-account.ts';
 export type { NamedPlanAccountRef } from './plan-account.ts';
+export {
+  COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
+  COMPUTER_USE_ALLOW_ONCE_OPTION_ID,
+  COMPUTER_USE_PERMISSION_STATES,
+  COMPUTER_USE_REJECT_OPTION_ID,
+  COMPUTER_USE_SESSION_STATES,
+  COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
+  COMPUTER_USE_VIEWER_COMMANDS,
+} from './computer-use.ts';
+export type {
+  ComputerUseActionPreview,
+  ComputerUseActionResponse,
+  ComputerUseDoctorView,
+  ComputerUsePermissionState,
+  ComputerUseSessionControlRequest,
+  ComputerUseSessionState,
+  ComputerUseSessionView,
+  ComputerUseStatusView,
+  ComputerUseToggleRequest,
+  ComputerUseViewerCommand,
+  ComputerUseViewerRequest,
+} from './computer-use.ts';
 export type { JsonSchema } from './schema-helpers.ts';
 export { closed, nonEmptyString, nonNegativeInteger } from './schema-helpers.ts';
 export {
@@ -979,6 +1001,8 @@ export {
   BASH_OUTPUT_TOOL_NAME,
   BUILTIN_TOOL_NAMES,
   COMMAND_TOOL_NAME,
+  COMPUTER_ACT_TOOL_NAME,
+  COMPUTER_OBSERVE_TOOL_NAME,
   EDIT_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,

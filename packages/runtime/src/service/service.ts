@@ -29,6 +29,7 @@ import type { SuggestionGateway } from './suggestion-routes.ts';
 import type { ModelListing, RunAppDeps, RunLimitDefaults, SessionCreateSettings } from './app.ts';
 import type { DelegationPort } from './delegation.ts';
 import type { LspAdminPort, McpAdminPort } from './input-routes.ts';
+import type { ComputerUseAdminPort } from '../process/computer-use-manager.ts';
 import type { RunNotifier } from './notifier.ts';
 import { startDataVersionPoll } from './data-version-poll.ts';
 import { SEARCH_INDEX_BATCH_RUNS, startSearchSweeper } from './search-sweeper.ts';
@@ -105,6 +106,8 @@ export type RunServiceOptions = {
   agentAccounts: RunAppDeps['agentAccounts'];
   mcp: McpAdminPort;
   lsp?: LspAdminPort;
+  computerUse?: ComputerUseAdminPort;
+  computerUseControl?: { stopRun(runId: string): Promise<void> };
   fileFacts: RunAppDeps['fileFacts'];
   modelReasoningNotices: RunAppDeps['modelReasoningNotices'];
   role: RolePort;
@@ -253,6 +256,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     agentAccounts: options.agentAccounts,
     mcp: options.mcp,
     ...(options.lsp === undefined ? {} : { lsp: options.lsp }),
+    ...(options.computerUse === undefined ? {} : { computerUse: options.computerUse }),
+    ...(options.computerUseControl === undefined ? {} : { computerUseControl: options.computerUseControl }),
     fileFacts: options.fileFacts,
     modelReasoningNotices: options.modelReasoningNotices,
     markerOwners: options.markerOwners ?? createMarkerOwners(),

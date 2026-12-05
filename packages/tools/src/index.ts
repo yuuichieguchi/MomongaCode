@@ -298,3 +298,41 @@ export { FILE_WRITER_HELPER, writeInWriterChild, writerLaunchOf } from './builti
 export type { WriterAnswer, WriterChild, WriterLaunch, WriterRequest } from './builtins/file-writer.ts';
 export { formatSandboxCheckReport, runSandboxCheck } from '@momonga/sandbox';
 export type { SandboxCheckOptions, SandboxCheckReport, SandboxProbeId, SandboxProbeResult, SandboxProbeStatus } from '@momonga/sandbox';
+export {
+  COMPUTER_USE_CALL_TIMEOUT_MS,
+  COMPUTER_USE_INIT_TIMEOUT_MS,
+  COMPUTER_USE_MAX_EPHEMERAL_IMAGES,
+  COMPUTER_USE_MAX_IMAGE_EDGE_PX,
+  COMPUTER_USE_SHUTDOWN_GRACE_MS,
+  COMPUTER_USE_TOOL_TIMEOUT_MS,
+  approvalOptionsForComputerUse,
+  classifyComputerActionRisk,
+  classifyObserveRisk,
+  createComputerActTool,
+  createComputerObserveTool,
+  createComputerUseController,
+  createComputerUseTools,
+  createJsonRpcComputerUseDriver,
+  createUnsupportedComputerUseDriver,
+  formatAxTree,
+  formatWindowList,
+  isFocusFallbackAction,
+} from './computer-use/index.ts';
+export type {
+  ComputerUseActDriverResult,
+  ComputerUseActInput,
+  ComputerUseActionKind,
+  ComputerUseActionRisk,
+  ComputerUseAxNode,
+  ComputerUseController,
+  ComputerUseDriver,
+  ComputerUseDriverEvent,
+  ComputerUseLaunch,
+  ComputerUseObserveDriverResult,
+  ComputerUseObserveInput,
+  ComputerUseObserveMode,
+  ComputerUseRiskAssessment,
+  ComputerUseToolHost,
+  ComputerUseWindowInfo,
+  JsonRpcComputerUseDriverOptions,
+} from './computer-use/index.ts';

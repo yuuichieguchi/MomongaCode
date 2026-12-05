@@ -1,0 +1,132 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ComputerUseStatusView } from '@momonga/protocol';
+import { computerUseSourceOf } from '../src/computer-use/host.ts';
+import { computerUseCommand } from '../src/tui/commands/computer-use.ts';
+import type { SlashContext } from '../src/tui/slash.ts';
+
+const baseStatus = (overrides: Partial<ComputerUseStatusView> = {}): ComputerUseStatusView => ({
+  enabled: false,
+  configuredEnabled: false,
+  supported: true,
+  viewerOpen: false,
+  doctor: {
+    supported: true,
+    platform: 'darwin',
+    helperAvailable: true,
+    accessibility: 'granted',
+    screenRecording: 'granted',
+  },
+  sessions: [],
+  approvedApps: [],
+  ...overrides,
+});
+
+describe('computerUseSourceOf', () => {
+  it('returns undefined on non-macOS platforms and provides a source on macOS', () => {
+    const linux = computerUseSourceOf({
+      platform: 'linux',
+      embedded: undefined,
+      prebuilt: () => async () => () => '/tmp/unused',
+      extracted: async () => '/tmp/unused',
+    });
+    expect(linux).toBeUndefined();
+
+    const mac = computerUseSourceOf({
+      platform: 'darwin',
+      embedded: undefined,
+      prebuilt: () => async () => () => '/tmp/momonga-computer-use',
+      extracted: async () => '/tmp/unused',
+    });
+    expect(mac).toBeDefined();
+  });
+});
+
+describe('/computer-use slash command', () => {
+  const createContext = (overrides: Partial<NonNullable<SlashContext['backend']['computerUse']>> = {}) => {
+    const messages: string[] = [];
+    const status = baseStatus();
+    const port = {
+      status: vi.fn(async () => status),
+      doctor: vi.fn(async () => status.doctor),
+      toggle: vi.fn(async (enabled: boolean) => ({ ok: true, status: baseStatus({ enabled }) })),
+      viewer: vi.fn(async (action) => ({
+        ok: true,
+        status: baseStatus({ viewerOpen: action === 'open' || action === 'toggle' }),
+      })),
+      takeover: vi.fn(async (sessionKey) => ({
+        ok: true,
+        status: baseStatus(),
+        message: `Took control of ${sessionKey ?? 'latest'}`,
+      })),
+      resume: vi.fn(async (sessionKey) => ({
+        ok: true,
+        status: baseStatus(),
+        message: `Resumed ${sessionKey ?? 'paused'}`,
+      })),
+      stop: vi.fn(async () => ({
+        ok: true,
+        status: baseStatus(),
+        message: 'Stopped all Computer Use sessions for this session.',
+      })),
+      ...overrides,
+    };
+
+    const editSettings = vi.fn(async () => ({
+      applied: true,
+      value: true,
+      savedTo: '/tmp/settings.json',
+      layer: 'user' as const,
+      effectiveValue: true,
+    }));
+
+    const context = {
+      info: (text: string) => messages.push(text),
+      background: async <T,>(_label: string, work: (signal: AbortSignal) => Promise<T>) =>
+        work(new AbortController().signal),
+      backend: {
+        computerUse: port,
+        settings: async () => ({ targets: ['user'], layers: [] }),
+        editSettings,
+      },
+    } as unknown as SlashContext;
+
+    return { context, messages, port, editSettings };
+  };
+
+  it('handles status, doctor, on/off, --save, viewer, sessions, takeover, resume, stop, and unknown subcommands', async () => {
+    const { context, messages, port, editSettings } = createContext();
+
+    await computerUseCommand.run('status', context);
+    expect(messages.at(-1)).toContain('Computer Use: off');
+
+    await computerUseCommand.run('doctor', context);
+    expect(messages.at(-1)).toContain('Accessibility permission: granted');
+
+    await computerUseCommand.run('on', context);
+    expect(port.toggle).toHaveBeenCalledWith(true, expect.any(AbortSignal));
+    expect(messages.at(-1)).toContain('Computer Use is now on for this session');
+
+    await computerUseCommand.run('on --save', context);
+    expect(editSettings).toHaveBeenCalledWith('user', { kind: 'set', path: ['computerUse', 'enabled'], value: true }, expect.any(AbortSignal));
+    expect(messages.at(-1)).toContain('saved to user settings');
+
+    await computerUseCommand.run('viewer open', context);
+    expect(port.viewer).toHaveBeenCalledWith('open', expect.any(AbortSignal));
+    expect(messages.at(-1)).toContain('open');
+
+    await computerUseCommand.run('takeover sub-1', context);
+    expect(port.takeover).toHaveBeenCalledWith('sub-1', expect.any(AbortSignal));
+
+    await computerUseCommand.run('resume sub-1', context);
+    expect(port.resume).toHaveBeenCalledWith('sub-1', expect.any(AbortSignal));
+
+    await computerUseCommand.run('stop', context);
+    expect(port.stop).toHaveBeenCalled();
+
+    await computerUseCommand.run('off', context);
+    expect(port.toggle).toHaveBeenCalledWith(false, expect.any(AbortSignal));
+
+    await computerUseCommand.run('bogus', context);
+    expect(messages.at(-1)).toContain('usage:');
+  });
+});

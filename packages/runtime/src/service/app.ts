@@ -25,6 +25,8 @@ import type { AgentCatalogPort, AgentProgramPort, SkillsPort, TerminalPort, User
 import type { FileFact } from '../file-facts.ts';
 import { registerUserShellRoutes } from './user-shell-routes.ts';
 import { registerTerminalRoutes } from './terminal-routes.ts';
+import { registerComputerUseRoutes } from './computer-use-routes.ts';
+import type { ComputerUseAdminPort } from '../process/computer-use-manager.ts';
 import { registerToolResultRoutes } from './tool-result-routes.ts';
 import { registerInspectorRoutes } from './inspector-routes.ts';
 import { createSessionInspectorState } from './session-inspector-state.ts';
@@ -182,6 +184,8 @@ export type RunAppDeps = {
   agentAccounts: (checking: AgentChecking, signal: AbortSignal) => Promise<PlanAgentAccountsResponse>;
   mcp: McpAdminPort;
   lsp?: LspAdminPort;
+  computerUse?: ComputerUseAdminPort;
+  computerUseControl?: { stopRun(runId: string): Promise<void> };
   fileFacts: (session: Session, signal: AbortSignal, clientId: string | undefined) => Promise<readonly FileFact[]>;
   modelReasoningNotices: ModelNotices;
   markerOwners: MarkerOwners;
@@ -1012,6 +1016,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     const result = await store.requestCancel(id);
     if (result.kind === 'not_found') throw notFound(`run ${id} does not exist`);
     if (result.kind === 'status_unknown') throw conflict('value_unknown', `run ${id} has a status this build does not know, so it is not cancelled by this build`);
+    void deps.computerUseControl?.stopRun(id).catch(() => undefined);
     const settled = isTerminalStatus(result.run.status) && !result.changed;
     return json({ run: await reportedView(result.run.id, context.req.raw.signal) }, settled ? 200 : 202);
   };
@@ -1290,6 +1295,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   registerMarkerRoutes(route, { markerDirectories: deps.ignorableMarkerDirectories, owners: deps.markerOwners, files: deps.files });
   registerUserShellRoutes(route, { store, userInput: deps.userInput, userCommands: deps.userCommands, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal });
   registerTerminalRoutes(route, { store, terminal: deps.terminal, platform: deps.platform, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
+  registerComputerUseRoutes(route, { store, ...(deps.computerUse === undefined ? {} : { computerUse: deps.computerUse }), platform: deps.platform, maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
   registerSuggestionRoutes(route, {
     store,
     gateway: deps.gateway,

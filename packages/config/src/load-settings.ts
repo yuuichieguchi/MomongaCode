@@ -1,5 +1,5 @@
 import type { PlanProfiles } from './models.ts';
-import { approvalDigest } from './settings.ts';
+import { approvalDigest, defaultComputerUseSettings } from './settings.ts';
 import path from 'node:path';
 import type { HooksSettings, PermissionMode, ResolvedSecuritySettings, SkillPolicySpec, VigilTraceCondition } from '@momonga/protocol';
 import { DEFAULT_SANDBOX_NETWORK, DEFAULT_STOP_VALUES, STARTUP_TIMEOUT_MS, answeredLater, askedPaths } from '@momonga/foundation';
@@ -40,7 +40,7 @@ import type { PermissionRule, RuleEffect, RuleOrigin } from './rule.ts';
 import { escapePointerSegment } from './json-file.ts';
 import { assertSettings } from './settings.ts';
 import { DEFAULT_AUTO_UPDATES, DEFAULT_PLAINTEXT_TOKEN_FILES, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
-import type { HookGroups, McpServerApproval, ProjectApprovalsSettings, ProjectChecksSettings, RetentionSettings, AutoModeSettings, CredentialsSettings, McpSettings, RuntimeSettings, McpServerConfig, NetworkSettings, PriceEntrySettings, ResolvedLspSettings, ResolvedSandboxUnixSockets, ResolvedTuiSettings, ResolvedWebSearchSettings, SandboxSetting, Settings, TelemetrySettings, CeilingsSettings, ForgeInstanceSettings, LimitsSettings, MandateProfileSettings, IssuesSettings, OperationsSettings } from './settings.ts';
+import type { HookGroups, McpServerApproval, ProjectApprovalsSettings, ProjectChecksSettings, RetentionSettings, AutoModeSettings, CredentialsSettings, McpSettings, RuntimeSettings, McpServerConfig, NetworkSettings, PriceEntrySettings, ResolvedComputerUseSettings, ResolvedLspSettings, ResolvedSandboxUnixSockets, ResolvedTuiSettings, ResolvedWebSearchSettings, SandboxSetting, Settings, TelemetrySettings, CeilingsSettings, ForgeInstanceSettings, LimitsSettings, MandateProfileSettings, IssuesSettings, OperationsSettings } from './settings.ts';
 import { DEFAULT_WEB_SEARCH_PROVIDER } from './settings-schema.ts';
 import type { ResolvedModels } from './models.ts';
 
@@ -101,6 +101,7 @@ export type ResolvedSettings = {
   sessions: ResolvedSessionsSettings;
   webSearch: ResolvedWebSearchSettings;
   lsp: ResolvedLspSettings;
+  computerUse: ResolvedComputerUseSettings;
 };
 
 export type PendingHookGroup = { event: keyof HooksSettings; group: HookGroups[number]; digest: string; source: string };
@@ -292,6 +293,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
     sessions: defaultSessionsSettings(),
     webSearch: { provider: DEFAULT_WEB_SEARCH_PROVIDER },
     lsp: { enabled: true, diagnosticsOnEdit: true, servers: {} },
+    computerUse: defaultComputerUseSettings(),
   };
   let unixSockets: { source: string; allow: string[] } | undefined;
   let declaredCommands: string[] | undefined;
@@ -347,6 +349,7 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
       sessions,
       webSearch,
       lsp,
+      computerUse,
     } = layer.settings;
     merged.memory = mergeMemorySettings(merged.memory, memory);
     merged.verification = mergeVerificationSettings(merged.verification, verification);
@@ -440,6 +443,11 @@ export function* mergingLayers(layers: Layer[], models: ResolvedModels, home: st
         enabled: lsp.enabled ?? merged.lsp.enabled,
         diagnosticsOnEdit: lsp.diagnosticsOnEdit ?? merged.lsp.diagnosticsOnEdit,
         servers: { ...merged.lsp.servers, ...(lsp.servers ?? {}) },
+      };
+    }
+    if (computerUse !== undefined) {
+      merged.computerUse = {
+        enabled: computerUse.enabled ?? merged.computerUse.enabled,
       };
     }
   }

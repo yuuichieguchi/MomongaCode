@@ -14,6 +14,7 @@ import type { ApprovalBasis, ApprovalShown, ElicitationRequestView, PermissionDe
 import { SANDBOX_STOP_BOUND_MS, SandboxPolicyError, canonicalParentForm } from '@momonga/sandbox';
 import type { CommandShell, Sandbox, SandboxPolicy } from '@momonga/sandbox';
 import type { LspHost } from './lsp/index.ts';
+import type { ComputerUseToolHost } from './computer-use/types.ts';
 import type { PlanModeHost } from './types.ts';
 import type { RipgrepLocator } from './ripgrep-locator.ts';
 import { EarlierAttemptNotStoppedError, createCallLocks } from './call-lock.ts';
@@ -81,7 +82,7 @@ export type BatchOutputFormatter = (input: {
 }) => { output: string; formatter: string; version: number; header: (handle: string) => string } | undefined;
 
 export type RuntimeGuardVerdict =
-  | { readonly kind: 'allow' }
+  | { readonly kind: 'allow'; readonly overrideModeAsk?: true }
   | { readonly kind: 'deny'; readonly source: PermissionDenialSource; readonly reason: string; readonly notice?: { readonly level?: 'warning' | 'info'; readonly code: string; readonly message: string } }
   | { readonly kind: 'ask'; readonly humanOnly: true; readonly reason: string; readonly notice?: { readonly level?: 'warning' | 'info'; readonly code: string; readonly message: string } };
 
@@ -124,6 +125,7 @@ type BatchCore = BatchCallbacks & {
   imageInput?: boolean;
   lsp?: LspHost;
   planMode?: PlanModeHost;
+  computerUse?: ComputerUseToolHost;
 };
 
 export type ExecutionBatchInput = BatchCore & {
@@ -757,6 +759,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
       output: withNotes(truncated.output, result.notes),
       ...(result.content === undefined ? {} : { content: result.content }),
       ...(result.images === undefined ? {} : { images: result.images }),
+      ...(result.imagesEphemeral === undefined ? {} : { imagesEphemeral: result.imagesEphemeral }),
       ...(result.plan === undefined ? {} : { plan: result.plan }),
       ...(result.skill === undefined ? {} : { skill: result.skill }),
       ...(result.toolsLoaded === undefined ? {} : { toolsLoaded: result.toolsLoaded }),
@@ -955,6 +958,9 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
     const { approval } = call;
     if (batch.runtimeGuard !== undefined) {
       const guard = await batch.runtimeGuard({ callId: call.callId, tool, subject, input, cwd, decision });
+      if (guard.kind === 'allow' && guard.overrideModeAsk === true && decision.kind === 'ask' && decision.source === 'mode' && decision.humanOnly !== true) {
+        decision = { kind: 'allow', source: 'rule', reason: 'approved for this session', basis: 'person' };
+      }
       if (guard.kind === 'deny') {
         if (guard.notice !== undefined) {
           batch.onNotice?.({ level: guard.notice.level ?? 'warning', code: guard.notice.code, message: guard.notice.message });
@@ -1716,6 +1722,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(batch.imageInput === undefined ? {} : { imageInput: batch.imageInput }),
           ...(batch.lsp === undefined ? {} : { lsp: batch.lsp }),
           ...(batch.planMode === undefined ? {} : { planMode: batch.planMode }),
+          ...(batch.computerUse === undefined ? {} : { computerUse: batch.computerUse }),
           ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),

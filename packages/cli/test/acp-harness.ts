@@ -300,6 +300,13 @@ export const fakeRuntime = (): FakeRuntime => {
     sendSessionMessage: unexpected('sendSessionMessage'),
     peerMessages: unexpected('peerMessages'),
     resolvePeerMessage: unexpected('resolvePeerMessage'),
+    computerUseStatus: unexpected('computerUseStatus'),
+    computerUseDoctor: unexpected('computerUseDoctor'),
+    computerUseToggle: unexpected('computerUseToggle'),
+    computerUseViewer: unexpected('computerUseViewer'),
+    computerUseTakeover: unexpected('computerUseTakeover'),
+    computerUseResume: unexpected('computerUseResume'),
+    computerUseStop: unexpected('computerUseStop'),
     setModel: async (id, model) => {
       record(`setModel ${id} ${model}`);
       const failure = runtime.failures.get('setModel');

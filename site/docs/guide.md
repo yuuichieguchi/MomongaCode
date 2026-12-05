@@ -285,6 +285,7 @@ The commands you will use most:
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
 | `/hooks` | Show the hooks by event and the file each comes from, and add, edit or remove one. |
 | `/lsp` | Show, restart, or stop language servers (LSP) configured or detected for this folder. |
+| `/computer-use` | Enable, diagnose, monitor, or stop desktop Computer Use (`on`, `off`, `status`, `viewer`, `sessions`, `takeover`, `resume`, `stop`, `doctor`). |
 | `/keybindings`, `/theme`, `/tui` | Change the keys, the colours, the sidebar (`ctrl+x b`, `ctrl+x s`, showing `●` for running sessions and `!` for sessions waiting on approval or input), and the screen mode (`/tui sidebar on\|off`). |
 
 **Runs and cost**
@@ -417,7 +418,7 @@ Completion conditions are fixed when a run starts and come from the union of thr
 | `~/.momonga/hooks/<name>.json` | Hooks that a program installs, user layer; `/hooks` shows the file of each hook (see [Integration files](#integration-files)) |
 | `~/.momonga/mcp/<name>.json` | MCP servers that a program installs, user layer; `/mcp` shows the file of each server (see [Integration files](#integration-files)) |
 
-Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServers`, `sandboxNetwork`, `sandbox`, `sandboxUnixSockets`, `telemetry`, `projectApprovals`, `projectChecks`, `retention`, `network`, `limits`, `ceilings`, `mandates`, `issues`, `forges`, `operations`, `pricing`, `autoUpdates`, `daemon`, `gateway`, `runtime`, `autoMode`, `security`, `sessions`, `webSearch`, or `lsp`; those keys are discarded with a warning.
+Project and local settings cannot set `models`, `credentials`, `mcp`, `mcpServers`, `sandboxNetwork`, `sandbox`, `sandboxUnixSockets`, `telemetry`, `projectApprovals`, `projectChecks`, `retention`, `network`, `limits`, `ceilings`, `mandates`, `issues`, `forges`, `operations`, `pricing`, `autoUpdates`, `daemon`, `gateway`, `runtime`, `autoMode`, `security`, `sessions`, `webSearch`, `lsp`, or `computerUse`; those keys are discarded with a warning.
 
 VIGIL skill contracts and SkillGuard dynamic confinement are enabled by default (`security.vigil`: `true`, `security.skillGuard`: `"fractional"` in user settings). Declarative contracts can appear in `SKILL.md` `policy:` frontmatter (`tools`, `deny`, `paths`, `network`, `trace` with `forbid_flow`, `never_after`, and `require_before`) or in `skillPolicies` and `tracePolicies` in settings, and can only narrow existing permissions monotonically. Inspect the resolved contracts and narrowing notes for this folder in a session with `/skills inspect [name]` (or from the shell with `momonga skill inspect`), and verify them formally with Z3 using `/policy verify` (or `momonga policy verify`).
 

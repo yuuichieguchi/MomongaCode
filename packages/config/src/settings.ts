@@ -10,7 +10,7 @@ import type { PlanProfile } from './plan-profiles.ts';
 import { connectionAddressProblem } from './probe-record-key.ts';
 import { describeSchemaErrors, invalidSettingsMessage, schemaProblemOf } from './schema-errors.ts';
 import { BASH_ON_TIMEOUT, HOOKS_FILE_SCHEMA, ISSUE_AUTHOR_ASSOCIATIONS, MCP_FILE_SCHEMA, MCP_SERVERS_FILE_SCHEMA, apiKeyChoiceProblem, MCP_SERVER_SCHEMA, MODEL_ROLES, SETTINGS_SCHEMA, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_SETTING_VALUES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
-import { DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_RETENTION_DAYS } from './setting-defaults.ts';
+import { DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_RETENTION_DAYS } from './setting-defaults.ts';
 import type { OutputSettings } from './output-settings.ts';
 
 export type PermissionsSettings = {
@@ -597,6 +597,18 @@ export type ResolvedLspSettings = {
   servers: Record<string, LspServerConfig>;
 };
 
+export type ComputerUseSettings = {
+  enabled?: boolean;
+};
+
+export type ResolvedComputerUseSettings = {
+  enabled: boolean;
+};
+
+export const defaultComputerUseSettings = (): ResolvedComputerUseSettings => ({
+  enabled: DEFAULT_COMPUTER_USE_ENABLED,
+});
+
 export type Settings = {
   permissions?: PermissionsSettings;
   env?: Record<string, string>;
@@ -641,6 +653,7 @@ export type Settings = {
   sessions?: SessionsSettings;
   webSearch?: WebSearchSettings;
   lsp?: LspSettings;
+  computerUse?: ComputerUseSettings;
 };
 
 export type TuiTheme = (typeof TUI_THEMES)[number];

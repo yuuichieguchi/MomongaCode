@@ -125,6 +125,7 @@ export const SETTING_ROWS: Readonly<Record<string, SettingPresentation>> = {
   'webSearch.searxngUrl': { label: 'SearXNG URL', section: 'Tools' },
   'lsp.enabled': { label: 'Language servers (LSP)', section: 'Tools' },
   'lsp.diagnosticsOnEdit': { label: 'LSP diagnostics after Edit and Write', section: 'Tools' },
+  'computerUse.enabled': { label: 'Computer use', section: 'Tools', confirm: { value: true, question: 'Enable desktop computer use?' } },
   'memory.reflection.enabled': { label: 'Reflection', section: 'Memory' },
   'memory.reflection.maxTokens': { label: 'Reflection token limit', section: 'Memory' },
   'memory.forgetAfterDays': { label: 'Forget after (days)', section: 'Memory' },

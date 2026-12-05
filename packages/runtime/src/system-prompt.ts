@@ -44,6 +44,16 @@ const BUILTIN_TOOL_GUIDELINES: ReadonlyArray<{ readonly name: string; readonly f
     full: '- Use WebSearch to search the web using the configured search provider and retrieve ranked results (titles, URLs, snippets) before fetching full pages with WebFetch.',
     compact: '- Use WebSearch to search the web for relevant URLs before fetching them with WebFetch.',
   },
+  {
+    name: 'ComputerObserve',
+    full: '- Prefer file, shell, and MCP tools whenever work can be done without GUI automation. Use ComputerObserve only for GUI-only workflows, and inspect a window before acting.',
+    compact: '- Prefer file, shell, and MCP tools first; use ComputerObserve only for GUI-only workflows.',
+  },
+  {
+    name: 'ComputerAct',
+    full: '- Prefer Accessibility actions (ax_press, ax_set_value, ax_menu) over coordinate or keyboard input. Set destructive=true for deletions, sends, payments, submissions, or system changes.',
+    compact: '- Prefer AX actions over coordinate/keyboard input in ComputerAct; set destructive=true for high-impact actions.',
+  },
 ];
 
 const isCompactPrompt = (context: SystemPromptContext): boolean =>
