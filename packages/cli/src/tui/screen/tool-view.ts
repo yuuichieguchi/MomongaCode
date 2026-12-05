@@ -33,7 +33,7 @@ import type { Row, RowFill } from './wrap.ts';
 export const VIEWER_UNIT_BYTES = MARKDOWN_UNIT_BYTES;
 export const TOOL_TICK_MS = 1000;
 
-export type RowFacts = { readonly keys: KeyTable; readonly a11y: A11y; readonly bannerFigure?: boolean; readonly filled?: boolean; readonly hideEmptyBanner?: boolean };
+export type RowFacts = { readonly keys: KeyTable; readonly a11y: A11y; readonly bannerFigure?: boolean; readonly filled?: boolean; readonly hideBannerChrome?: boolean };
 
 const VIEWER_CONTEXTS: readonly KeyContext[] = ['viewer'];
 const CHAT_CONTEXTS: readonly KeyContext[] = ['chat'];

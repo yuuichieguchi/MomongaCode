@@ -339,9 +339,12 @@ describe('runInteractive background update handover wiring', () => {
       await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
       const drawn = output();
       const clearAt = drawn.indexOf(CLEAR_BEFORE_FIRST_FRAME);
-      const bannerAt = drawn.indexOf('MomongaCode v2.0.0');
+      const versionAt = drawn.indexOf('v2.0.0');
+      const homeAt = drawn.indexOf('What shall we build');
       expect(clearAt).toBeGreaterThanOrEqual(0);
-      expect(bannerAt).toBeGreaterThan(clearAt);
+      expect(versionAt).toBeGreaterThan(clearAt);
+      expect(homeAt).toBeGreaterThan(clearAt);
+      expect(drawn).not.toContain('MomongaCode v2.0.0');
 
       send('\u0004');
       await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });

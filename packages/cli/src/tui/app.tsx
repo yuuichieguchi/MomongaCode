@@ -2078,7 +2078,8 @@ export function App(props: AppProps) {
     const hasActiveRun = runs.some((run) => !isTerminalStatus(run.status));
     const startedAt = now();
     if (hasActiveRun) setBusyState(true);
-    setLoading({ done: 0, total, startedAt });
+    const skipEmptyAdoptionLoading = waits.state().adopting && runs.length === 0 && (restored?.notes.length ?? 0) === 0;
+    if (!skipEmptyAdoptionLoading) setLoading({ done: 0, total, startedAt });
     try {
       await enter(session);
     } catch (error) {
@@ -3944,7 +3945,9 @@ export function App(props: AppProps) {
   const toolViewWillShow = toolViewShown(toolViewOpening, viewedLive, transcriptWidth, panel !== undefined || switching);
   dropUpAllowedRef.current = fullscreen && inputShown && !a11y.screenReader && !slashMenu.open && !atMenu.open && !settingsShown && !inspector.shown && !toolViewWillShow;
   const emptyConversation = visible.count() === 0 || onlyEntry?.kind === 'banner';
-  const emptyHome = fullscreen && !a11y.screenReader && (phase.kind === 'ready' || (phase.kind === 'starting' && props.reopen === undefined && props.adoption === undefined)) && shownAgent === undefined && loading === undefined && !readingRef.current && onlyEntry?.kind === 'banner';
+  const emptyAdoption = waitState.adopting && props.adoption !== undefined && Object.keys(props.adoption.record.lastSeq).length === 0 && props.adoption.record.notes.length === 0;
+  const readingNonEmpty = loading !== undefined || (readingRef.current && !emptyAdoption);
+  const emptyHome = fullscreen && !a11y.screenReader && (phase.kind === 'ready' || (phase.kind === 'starting' && props.reopen === undefined && (props.adoption === undefined || emptyAdoption))) && shownAgent === undefined && !readingNonEmpty && onlyEntry?.kind === 'banner';
   const homeShown = emptyHome && panel === undefined && !inspector.shown && !toolViewWillShow;
   const homeFolder = path.basename(backend.cwd);
   const homeNotices = onlyEntry?.kind === 'banner' ? onlyEntry.banner.notices : [];
@@ -3963,7 +3966,7 @@ export function App(props: AppProps) {
     const currentId = openedSession.current?.id;
     return currentId === undefined ? undefined : sidebarSessions.find((session) => session.id === currentId)?.firstPrompt;
   })();
-  const chatHeaderShown = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && (!emptyConversation || loading !== undefined || readingRef.current) && !inspector.shown && !toolViewWillShow && headerText === undefined;
+  const chatHeaderShown = fullscreen && !a11y.screenReader && phase.kind === 'ready' && shownAgent === undefined && (!emptyConversation || readingNonEmpty) && !inspector.shown && !toolViewWillShow && headerText === undefined;
   const cardForm: CardForm = a11y.screenReader ? 'bare' : filled ? 'filled' : 'outlined';
   const cardMark = shellDraft ? SHELL_MARK : PLAIN_MARK;
   const cardPrefixWidth = prefixWidthOf(cardMark);
@@ -4036,7 +4039,7 @@ export function App(props: AppProps) {
     a11y,
     bannerFigure: figureFits,
     filled,
-    hideEmptyBanner: fullscreen && !a11y.screenReader && (phase.kind === 'ready' || phase.kind === 'unconnected' || (phase.kind === 'starting' && panel === undefined && props.adoption === undefined)),
+    hideBannerChrome: fullscreen && !a11y.screenReader && (phase.kind === 'ready' || phase.kind === 'unconnected' || (phase.kind === 'starting' && panel === undefined)),
     timers,
     partlyHanded: () => shownFeed.partlyHanded(),
     reprintGeneration: historyGeneration,

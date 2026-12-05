@@ -114,6 +114,28 @@ describe('the screen-reader display of the transcript', () => {
     expect(rowsFor({ kind: 'banner', banner }, NO_A11Y, 80).some((row) => BOX.test(row))).toBe(true);
   });
 
+  it('hides banner chrome when hideBannerChrome is set unless screenReader is enabled', () => {
+    const emptyBanner = { config: { version: '1.2.3', home: '/home/u' }, model: { kind: 'connected' as const, name: 'local' }, cwd: '/home/u/work', notices: [], figure: true };
+    const withNotice = { ...emptyBanner, notices: ['momonga: updated to 2.0.0'] };
+    expect(rowsOfEntry({ kind: 'banner', banner: emptyBanner }, 80, { keys: DEFAULT_KEY_TABLE, a11y: NO_A11Y, hideBannerChrome: true })).toEqual([]);
+    const noticeRows = rowsOfEntry({ kind: 'banner', banner: withNotice }, 80, { keys: DEFAULT_KEY_TABLE, a11y: NO_A11Y, hideBannerChrome: true });
+    expect(noticeRows).toEqual([
+      {
+        text: '! momonga: updated to 2.0.0',
+        spans: [[0, '! momonga: updated to 2.0.0'.length, 'warning']],
+        wrapped: false,
+        prefixCols: 0,
+      },
+    ]);
+    expect(rowsOfEntry({ kind: 'banner', banner: withNotice }, 80, { keys: DEFAULT_KEY_TABLE, a11y: READER, hideBannerChrome: true }).map((row) => row.text)).toEqual([
+      'MomongaCode v1.2.3',
+      'model: local',
+      '',
+      '~/work',
+      '! momonga: updated to 2.0.0',
+    ]);
+  });
+
   it('never draws a spinner glyph or a box for any entry kind', () => {
     const entries: Entry[] = [
       entryOf([call, started]),

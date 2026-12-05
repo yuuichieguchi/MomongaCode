@@ -1,16 +1,20 @@
+import { stripVTControlCharacters } from 'node:util';
+import { systemTiming } from '@momonga/foundation';
 import type { PublicRunEvent } from '@momonga/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import type { RunEventFrame } from '../../src/client/runtime-client.ts';
 import { HANDOVER_FORMAT, attachmentDigest } from '../../src/handover/record.ts';
 import type { TuiRecord } from '../../src/handover/record.ts';
 import { restartingText } from '../../src/handover/texts.ts';
+import { App } from '../../src/tui/app.tsx';
 import type { TuiMovePort, TuiSnapshot, TuiSurface } from '../../src/tui/handover.ts';
 import { createBackgroundTasks } from '../../src/tui/background-tasks.ts';
-import { runView } from '../fake-backend.ts';
-import type { FakeBackendOptions, FakeConversation } from '../fake-backend.ts';
-import { KEYS, untilFrame, untilOutput } from '../ink-helpers.ts';
+import { fakeBackend, runView } from '../fake-backend.ts';
+import type { FakeBackend, FakeBackendOptions, FakeConversation } from '../fake-backend.ts';
+import { KEYS, renderObservable, settleAtOnce, untilFrame, untilOutput } from '../ink-helpers.ts';
 import { frame, runStarted, start, startStillStarting, type } from '../tui-harness.tsx';
-import { columnText } from './screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnText, fakeScreenTerminal } from './screen-fakes.ts';
+import type { FakeScreenSize } from './screen-fakes.ts';
 import { SCRIPTED_MODEL, waitFor, afterMicrotasks } from '@momonga/testkit';
 
 const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*steer after)[\s\S]*◇ \w+/;
@@ -448,8 +452,48 @@ describe('a handover while a subagent view is shown (cli-tui 3.3)', () => {
 });
 
 describe('version banner and update notices across handover', () => {
-  it('renders the new version in the banner and shows the update completion notice in fullscreen mode', async () => {
-    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID }, startup: { version: '1.0.0', home: '/home/u' } });
+  const openHeldAdoption = (
+    options: FakeBackendOptions,
+    record: TuiRecord,
+    extra: Extra = {},
+    screen: Partial<FakeScreenSize> = { columns: 100, rows: 35 },
+    hooks: { holdResume?: () => Promise<void>; holdSecondResume?: () => Promise<void>; onSecondResumeEntered?: () => void } = {},
+  ) => {
+    const base = fakeBackend(options);
+    let resumes = 0;
+    const backend: FakeBackend = {
+      ...base,
+      resumeSession: async (id, givenScreen) => {
+        resumes += 1;
+        if (resumes === 1 && hooks.holdResume !== undefined) await hooks.holdResume();
+        if (resumes >= 2 && hooks.holdSecondResume !== undefined) {
+          hooks.onSecondResumeEntered?.();
+          await hooks.holdSecondResume();
+        }
+        return base.resumeSession(id, givenScreen);
+      },
+    };
+    const move = moving();
+    const attached = Promise.withResolvers<void>();
+    const terminal = fakeScreenTerminal({ ...WIDE_TEST_SCREEN, ...screen });
+    const app = renderObservable(
+      <App
+        backend={backend}
+        terminal={terminal}
+        initialMode={undefined}
+        now={Date.now}
+        timers={settleAtOnce(systemTiming)}
+        move={move.port}
+        adoption={{ record, attached: () => attached.resolve() }}
+        {...extra}
+        onExit={() => undefined}
+      />,
+    );
+    return { app, backend, terminal, move, attached: attached.promise };
+  };
+
+  it('shows the update completion notice and sidebar version without the old top banner in fullscreen mode', async () => {
+    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID }, startup: { version: '1.0.0', home: '/home/u' } }, { columns: 100, rows: 35 });
     await untilFrame(old.app, 'Found two files, now checking');
     const snapshot = old.move.surface().snapshot();
     old.app.unmount();
@@ -459,11 +503,221 @@ describe('version banner and update notices across handover', () => {
       { conversations: [STREAMING], startupNotices: [notice] },
       recordOf(snapshot, { fromVersion: '1.0.0', toVersion: '2.0.0' }),
       { startup: { version: '2.0.0', home: '/home/u' } },
+      { columns: 100, rows: 35 },
     );
     await fresh.attached;
-    const shown = await untilFrame(fresh.app, notice);
-    expect(shown).toContain('MomongaCode v2.0.0');
-    expect(shown).not.toContain('MomongaCode v1.0.0');
+    const shown = await untilFrame(fresh.app, `! ${notice}`);
+    expect(shown).toContain('v2.0.0');
+    expect(shown).not.toContain('v1.0.0');
+    for (const rendered of fresh.app.frames) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+      expect(plain).not.toContain('MomongaCode v1.0.0');
+    }
+    fresh.app.unmount();
+  });
+
+  it('keeps HomeView from frame 0 through ready and hides banner chrome after first send on empty-session handover', async () => {
+    const empty: FakeConversation = { session: { id: SESSION_ID, createdAt: 1 }, firstPrompt: '', runs: [] };
+    const old = await open({ conversations: [empty] }, { startup: { version: '1.0.0', home: '/home/u' } }, { columns: 100, rows: 35 });
+    await untilFrame(old.app, 'What shall we build');
+    const snapshot = old.move.surface().snapshot();
+    old.app.unmount();
+    expect(snapshot?.lastSeq).toEqual({});
+    expect(snapshot?.notes).toEqual([]);
+
+    const resumeGate = Promise.withResolvers<void>();
+    const notice = 'momonga: momonga was updated to 2.0.0 in the background';
+    const fresh = openHeldAdoption(
+      { conversations: [empty], startupNotices: [notice] },
+      recordOf(snapshot, { session: SESSION_ID, fromVersion: '1.0.0', toVersion: '2.0.0' }),
+      { startup: { version: '2.0.0', home: '/home/u' } },
+      { columns: 100, rows: 35 },
+      { holdResume: () => resumeGate.promise },
+    );
+    const firstHome = await untilFrame(fresh.app, 'What shall we build');
+    expect(stripVTControlCharacters(fresh.app.frames[0] ?? '')).toContain('What shall we build');
+    expect(stripVTControlCharacters(firstHome)).not.toContain('MomongaCode v2.0.0');
+
+    resumeGate.resolve();
+    await fresh.attached;
+    const homeWithNotice = await untilFrame(fresh.app, `! ${notice}`);
+    expect(homeWithNotice).toContain('What shall we build');
+    expect(homeWithNotice).toContain('v2.0.0');
+    for (const rendered of fresh.app.frames) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).toContain('What shall we build');
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+      expect(plain).not.toContain('mode: manual');
+    }
+
+    const beforeSend = fresh.app.frames.length;
+    await type(fresh.app, 'hello', 'hello');
+    fresh.app.stdin.write(KEYS.enter);
+    await untilOutput(fresh.app, 'hello');
+    await vi.waitFor(() => expect(fresh.backend.started.length).toBe(1), { timeout: 5000 });
+    fresh.backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Hi there.' }));
+    const chat = await untilFrame(fresh.app, 'Hi there.');
+    expect(chat).toContain(`! ${notice}`);
+    for (const rendered of fresh.app.frames.slice(beforeSend)) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+    }
+    fresh.app.unmount();
+  });
+
+  it('never flashes HomeView or the old top banner while adopting a non-empty conversation in fullscreen', async () => {
+    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID }, startup: { version: '1.0.0', home: '/home/u' } }, { columns: 100, rows: 35 });
+    await untilFrame(old.app, 'Found two files, now checking');
+    const snapshot = old.move.surface().snapshot();
+    old.app.unmount();
+    expect(Object.keys(snapshot?.lastSeq ?? {}).length).toBeGreaterThan(0);
+
+    const resumeGate = Promise.withResolvers<void>();
+    const notice = 'momonga: momonga was updated to 2.0.0 in the background';
+    const fresh = openHeldAdoption(
+      { conversations: [STREAMING], startupNotices: [notice] },
+      recordOf(snapshot, { fromVersion: '1.0.0', toVersion: '2.0.0' }),
+      { startup: { version: '2.0.0', home: '/home/u' } },
+      { columns: 100, rows: 35 },
+      { holdResume: () => resumeGate.promise },
+    );
+    await untilFrame(fresh.app, 'v2.0.0');
+    expect(fresh.app.frames.length).toBeGreaterThan(0);
+    for (const rendered of fresh.app.frames) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+      expect(plain).not.toContain('What shall we build');
+    }
+
+    resumeGate.resolve();
+    await fresh.attached;
+    const shown = await untilFrame(fresh.app, (text) => text.includes('Found two files, now checking') && text.includes(`! ${notice}`));
+    expect(shown).toContain(`! ${notice}`);
+    for (const rendered of fresh.app.frames) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+      expect(plain).not.toContain('What shall we build');
+    }
+    fresh.app.unmount();
+  });
+
+  it('transitions cleanly to conversation when an empty-snapshot handover adopts a session with a new run', async () => {
+    const emptySnapshot: TuiSnapshot = {
+      kind: 'tui',
+      session: SESSION_ID,
+      lastSeq: {},
+      neg: 'plain',
+      hint: 'ctrl+j',
+      size: { columns: 100, rows: 35 },
+      view: { key: null, rowOffset: 0, following: true },
+      toggles: { thoughts: {} },
+      input: { text: '', cursor: 0, historyIndex: null },
+      attachments: [],
+      notes: [],
+    };
+    const resumeGate = Promise.withResolvers<void>();
+    const fresh = openHeldAdoption(
+      { conversations: [STREAMING] },
+      recordOf(emptySnapshot, { fromVersion: '1.0.0', toVersion: '2.0.0' }),
+      { startup: { version: '2.0.0', home: '/home/u' } },
+      { columns: 100, rows: 35 },
+      { holdResume: () => resumeGate.promise },
+    );
+    await untilFrame(fresh.app, 'What shall we build');
+    resumeGate.resolve();
+    await fresh.attached;
+    const shown = await untilFrame(fresh.app, 'Found two files, now checking');
+    expect(shown).not.toContain('What shall we build');
+    for (const rendered of fresh.app.frames) {
+      expect(stripVTControlCharacters(rendered)).not.toContain('MomongaCode v2.0.0');
+    }
+    fresh.app.unmount();
+  });
+
+  it('does not flash HomeView when switching to an existing session after an empty-session handover', async () => {
+    const emptyId = 'bbbbbbbb22222222';
+    const empty: FakeConversation = { session: { id: emptyId, createdAt: 2 }, firstPrompt: '', runs: [] };
+    const existing: FakeConversation = { ...STREAMING, session: { id: SESSION_ID, createdAt: 1 }, firstPrompt: 'earlier task' };
+    const emptySnapshot: TuiSnapshot = {
+      kind: 'tui',
+      session: emptyId,
+      lastSeq: {},
+      neg: 'plain',
+      hint: 'ctrl+j',
+      size: { columns: 100, rows: 35 },
+      view: { key: null, rowOffset: 0, following: true },
+      toggles: { thoughts: {} },
+      input: { text: '', cursor: 0, historyIndex: null },
+      attachments: [],
+      notes: [],
+    };
+    const secondResumeEntered = Promise.withResolvers<void>();
+    const secondResumeGate = Promise.withResolvers<void>();
+    const fresh = openHeldAdoption(
+      { conversations: [empty, existing] },
+      recordOf(emptySnapshot, { fromVersion: '1.0.0', toVersion: '2.0.0' }),
+      { startup: { version: '2.0.0', home: '/home/u' } },
+      { columns: 100, rows: 35 },
+      { holdSecondResume: () => secondResumeGate.promise, onSecondResumeEntered: () => secondResumeEntered.resolve() },
+    );
+    await fresh.attached;
+    await untilFrame(fresh.app, (shown) => shown.includes('What shall we build') && shown.includes('earlier task'));
+
+    await type(fresh.app, 'work', 'work');
+    fresh.app.stdin.write(KEYS.enter);
+    await untilOutput(fresh.app, 'work');
+    await vi.waitFor(() => expect(fresh.backend.started.length).toBe(1), { timeout: 5000 });
+    fresh.backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    fresh.backend.finish(runView({ sessionId: emptyId }));
+    await untilFrame(fresh.app, (shown) => !stripVTControlCharacters(shown).includes('What shall we build') && shown.includes('◇ manual'));
+
+    const beforeSwitch = fresh.app.frames.length;
+    await type(fresh.app, `/resume ${SESSION_ID.slice(0, 8)}`, `/resume ${SESSION_ID.slice(0, 8)}`);
+    fresh.app.stdin.write(KEYS.enter);
+    await secondResumeEntered.promise;
+    await afterMicrotasks();
+    secondResumeGate.resolve();
+    await untilFrame(fresh.app, 'Found two files, now checking');
+    for (const rendered of fresh.app.frames.slice(beforeSwitch)) {
+      const plain = stripVTControlCharacters(rendered);
+      expect(plain).not.toContain('What shall we build');
+      expect(plain).not.toContain('MomongaCode v2.0.0');
+    }
+    fresh.app.unmount();
+  });
+
+  it('draws the full version banner in screenReader handover mode', async () => {
+    const old = await open({ conversations: [STREAMING] }, { reopen: { kind: 'id', id: SESSION_ID }, startup: { version: '1.0.0', home: '/home/u' } });
+    await untilFrame(old.app, 'Found two files, now checking');
+    const snapshot = old.move.surface().snapshot();
+    old.app.unmount();
+
+    const notice = 'momonga: momonga was updated to 2.0.0 in the background';
+    const readerSettings = {
+      initial: {
+        theme: 'auto' as const,
+        notify: 'off' as const,
+        screenReader: true,
+        reducedMotion: true,
+        screen: 'scrollback' as const,
+        mouse: false,
+        copyOnSelect: true,
+        attachFileMentions: true,
+        promptSuggestions: true,
+        sidebar: false,
+      },
+      save: async () => undefined,
+    };
+    const fresh = await adopt(
+      { conversations: [STREAMING], startupNotices: [notice] },
+      recordOf(snapshot, { fromVersion: '1.0.0', toVersion: '2.0.0' }),
+      { startup: { version: '2.0.0', home: '/home/u' }, tuiSettings: readerSettings },
+      { screen: 'scrollback' },
+    );
+    await fresh.attached;
+    await untilOutput(fresh.app, 'MomongaCode v2.0.0');
+    await untilOutput(fresh.app, notice);
     fresh.app.unmount();
   });
 

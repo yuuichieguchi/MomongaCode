@@ -280,7 +280,9 @@ const planItemRows = (item: Extract<Entry, { kind: 'plan' }>['entries'][number],
 export const rowsOfEntry = (entry: Entry, width: number, facts: RowFacts): Row[] => {
   switch (entry.kind) {
     case 'banner':
-      if (facts.hideEmptyBanner === true && entry.banner.notices.length === 0 && !facts.a11y.screenReader) return [];
+      if (facts.hideBannerChrome === true && !facts.a11y.screenReader) {
+        return entry.banner.notices.flatMap((notice) => wrapText(shown(`! ${notice}`), width, { token: 'warning', links: false }));
+      }
       return facts.a11y.screenReader
         ? plainBannerRows(entry.banner, width)
         : bannerRows(facts.bannerFigure === undefined ? entry.banner : { ...entry.banner, figure: entry.banner.figure && facts.bannerFigure }, width, facts.filled === true);
