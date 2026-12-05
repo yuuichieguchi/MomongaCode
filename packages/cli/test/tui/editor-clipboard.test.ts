@@ -185,26 +185,26 @@ describe('the clipboard keys of an input', () => {
     expect(secret.state.current.text).toBe('sk-secret');
   });
 
-  it('clears the selection and inserts the clipboard text at the pre-selection caret on the paste keys', async () => {
+  it('pastes the text of the clipboard over the selection on the paste keys', async () => {
     const fake = fakePorts({ clipboard: { kind: 'text', text: 'new' } });
     const target = targetOf(selectAll(typed('old')));
     expect(actOnClipboardKey(fake.ports, target.target, text('v', { ctrl: true }), STANDARD, CONTEXTS)).toBe(true);
     await settle();
-    expect(target.state.current.text).toBe('oldnew');
+    expect(target.state.current.text).toBe('new');
     expect(hasSelection(target.state.current)).toBe(false);
     const again = targetOf(selectAll(typed('old')));
     expect(actOnClipboardKey(fake.ports, again.target, text('v', { super: true }), MACOS, CONTEXTS)).toBe(true);
     await settle();
-    expect(again.state.current.text).toBe('oldnew');
+    expect(again.state.current.text).toBe('new');
     expect(hasSelection(again.state.current)).toBe(false);
   });
 
-  it('pastes into a hidden value at the pre-selection caret, and ignores an image or an empty clipboard', async () => {
+  it('pastes into a hidden value too, and ignores an image or an empty clipboard', async () => {
     const fake = fakePorts({ clipboard: { kind: 'text', text: 'sk-1' } });
     const secret = targetOf(selectAll(typed('sk-0')), { hidden: true });
     actOnClipboardKey(fake.ports, secret.target, text('v', { ctrl: true }), MACOS, CONTEXTS);
     await settle();
-    expect(secret.state.current.text).toBe('sk-0sk-1');
+    expect(secret.state.current.text).toBe('sk-1');
     expect(hasSelection(secret.state.current)).toBe(false);
     const empty = fakePorts();
     const kept = targetOf(typed('keep'));

@@ -220,66 +220,47 @@ describe('selecting in the input box with the mouse', () => {
     app.unmount();
   });
 
-  it('clears a mouse selection and inserts pasted text at the pre-selection caret (start, middle, or end)', async () => {
-    let now = 0;
-    const { app, terminal, backend } = await startReady({ now: () => now });
+  it('replaces a mouse selection on paste, backspace, or typing, and places the caret at the selection end', async () => {
+    const { app, terminal, backend } = await startReady({ copyOnSelect: false }, { imageInput: true, clipboard: { kind: 'image', image: { mediaType: 'image/png', data: 'aW1n' } } });
     await typing(app, terminal, 'hello world');
     const row = rowOf(app, 'hello world');
     terminal.emit(mouse('press', colOf(app, 'hello world', 6), row));
     terminal.emit(mouse('move', colOf(app, 'hello world', 11), row));
     terminal.emit(mouse('release', colOf(app, 'hello world', 11), row));
-    await backend.called('copy:world');
-    terminal.emit(pasted('world'));
-    await untilFrame(app, 'hello worldworld');
+    terminal.emit(pasted('there'));
+    await untilFrame(app, 'hello there');
+    expect(copies(backend)).toEqual([]);
 
-    const { app: app2, terminal: terminal2, backend: backend2 } = await startReady({ now: () => now });
-    await typing(app2, terminal2, 'hello world');
-    const row2 = rowOf(app2, 'hello world');
-    terminal2.emit(mouse('press', colOf(app2, 'hello world', 0), row2));
-    terminal2.emit(mouse('move', colOf(app2, 'hello world', 5), row2));
-    terminal2.emit(mouse('release', colOf(app2, 'hello world', 5), row2));
-    await backend2.called('copy:hello');
-    terminal2.emit(pasted('hello'));
-    await untilFrame(app2, 'hello worldhello');
+    const row2 = rowOf(app, 'hello there');
+    terminal.emit(mouse('press', colOf(app, 'hello there', 11), row2));
+    terminal.emit(mouse('move', colOf(app, 'hello there', 6), row2));
+    terminal.emit(mouse('release', colOf(app, 'hello there', 6), row2));
+    terminal.emit(named('backspace'));
+    await untilFrame(app, (shown) => shown.includes('hello') && !shown.includes('there'));
 
-    const { app: app3, terminal: terminal3, backend: backend3 } = await startReady({ now: () => now });
-    await typing(app3, terminal3, 'hello world');
-    const row3 = rowOf(app3, 'hello world');
-    const doubleCol = colOf(app3, 'hello world', 1);
-    for (const kind of ['press', 'release', 'press', 'release'] as const) terminal3.emit(mouse(kind, doubleCol, row3));
-    await backend3.called('copy:hello');
-    terminal3.emit(pasted('hello'));
-    await untilFrame(app3, 'hello worldhello');
+    const row3 = rowOf(app, 'hello');
+    terminal.emit(mouse('press', colOf(app, 'hello', 0), row3));
+    terminal.emit(mouse('move', colOf(app, 'hello', 5), row3));
+    terminal.emit(mouse('release', colOf(app, 'hello', 5), row3));
+    terminal.emit(typed('v', { ctrl: true }));
+    await untilFrame(app, '[Image #1]');
+    terminal.emit(typed('a', { super: true }));
+    terminal.emit(typed('v', { ctrl: true }));
+    await untilFrame(app, (shown) => shown.includes('[Image #2]') && !shown.includes('[Image #1]') && !shown.includes('attached [Image #1]'));
 
-    const { app: app4, terminal: terminal4, backend: backend4 } = await startReady();
-    await typing(app4, terminal4, 'hello world');
-    const row4 = rowOf(app4, 'hello world');
-    terminal4.emit(mouse('press', colOf(app4, 'hello world', 5), row4));
-    terminal4.emit(mouse('release', colOf(app4, 'hello world', 5), row4));
-    terminal4.emit(mouse('press', colOf(app4, 'hello world', 6), row4));
-    terminal4.emit(mouse('move', colOf(app4, 'hello world', 11), row4));
-    terminal4.emit(mouse('release', colOf(app4, 'hello world', 11), row4));
-    await backend4.called('copy:world');
-    terminal4.emit(pasted('world'));
-    await untilFrame(app4, 'helloworld world');
-
-    const { app: app5, terminal: terminal5, backend: backend5 } = await startReady();
-    await typing(app5, terminal5, 'hello world');
-    const row5 = rowOf(app5, 'hello world');
-    terminal5.emit(mouse('press', colOf(app5, 'hello world', 0), row5));
-    terminal5.emit(mouse('release', colOf(app5, 'hello world', 0), row5));
-    terminal5.emit(mouse('press', colOf(app5, 'hello world', 6), row5));
-    terminal5.emit(mouse('move', colOf(app5, 'hello world', 11), row5));
-    terminal5.emit(mouse('release', colOf(app5, 'hello world', 11), row5));
-    await backend5.called('copy:world');
-    terminal5.emit(pasted('world'));
-    await untilFrame(app5, 'worldhello world');
+    const { app: appAuto, terminal: terminalAuto, backend: backendAuto } = await startReady();
+    await typing(appAuto, terminalAuto, 'hello world');
+    const autoRow = rowOf(appAuto, 'hello world');
+    terminalAuto.emit(mouse('press', colOf(appAuto, 'hello world', 6), autoRow));
+    terminalAuto.emit(mouse('move', colOf(appAuto, 'hello world', 11), autoRow));
+    terminalAuto.emit(mouse('release', colOf(appAuto, 'hello world', 11), autoRow));
+    await backendAuto.called('copy:world');
+    terminalAuto.emit(pasted('world'));
+    terminalAuto.emit(typed('!'));
+    await untilFrame(appAuto, 'hello world!');
 
     app.unmount();
-    app2.unmount();
-    app3.unmount();
-    app4.unmount();
-    app5.unmount();
+    appAuto.unmount();
   });
 
   it('lets a selection of the input and a selection of the transcript replace each other', async () => {
@@ -330,15 +311,15 @@ describe('the clipboard keys of the input on macOS', () => {
     app.unmount();
   });
 
-  it('clears the selection and inserts a bracketed paste or clipboard paste at the pre-selection caret', async () => {
-    const { app, terminal } = await startReady({}, { clipboard: { kind: 'text', text: ' again' } });
+  it('replaces the selection with a bracketed paste or clipboard paste', async () => {
+    const { app, terminal } = await startReady({}, { clipboard: { kind: 'text', text: 'again' } });
     await typing(app, terminal, 'hello world');
     terminal.emit(named('left', { alt: true, shift: true }));
-    terminal.emit(pasted(' there'));
-    await untilFrame(app, 'hello world there');
+    terminal.emit(pasted('there'));
+    await untilFrame(app, 'hello there');
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('v', { ctrl: true }));
-    await untilFrame(app, 'hello world there again');
+    await untilFrame(app, (shown) => !shown.includes('hello there') && shown.includes('again'));
     app.unmount();
   });
 
@@ -460,12 +441,12 @@ describe('the clipboard keys of the input elsewhere', () => {
     app.unmount();
   });
 
-  it('clears the selection and inserts the clipboard at the pre-selection caret on ctrl+v', async () => {
+  it('pastes from the clipboard over the selection on ctrl+v', async () => {
     const { app, terminal } = await startReady({ keyBindings: standardKeys }, { clipboard: { kind: 'text', text: 'new' } });
     await typing(app, terminal, 'old');
     terminal.emit(typed('a', { ctrl: true }));
     terminal.emit(typed('v', { ctrl: true }));
-    await untilFrame(app, 'oldnew');
+    await untilFrame(app, (shown) => !shown.includes('old') && shown.includes('new'));
     app.unmount();
   });
 });
@@ -516,16 +497,16 @@ describe('the clipboard keys of the other-answer of a question', () => {
     terminal.emit(typed('hello world'));
     await untilFrame(app, 'hello world');
     terminal.emit(named('left', { alt: true, shift: true }));
-    terminal.emit(pasted(' there'));
-    await untilFrame(app, 'hello world there');
+    terminal.emit(pasted('there'));
+    await untilFrame(app, 'hello there');
     terminal.emit(typed('a', { super: true }));
     terminal.emit(named('escape'));
     await untilFrame(app, 'esc: back');
     expect(copies(backend)).toEqual([]);
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('x', { super: true }));
-    await backend.called('copy:hello world there');
-    await untilFrame(app, (shown) => !shown.includes('hello world there'));
+    await backend.called('copy:hello there');
+    await untilFrame(app, (shown) => !shown.includes('hello there'));
     terminal.emit(named('escape'));
     await untilFrame(app, (shown) => !shown.includes('esc: back'));
     backend.finishRun('run-1', runView({ id: 'run-1', sessionId: 'session-1', status: 'COMPLETED' }));
@@ -544,16 +525,16 @@ describe('the clipboard keys of the paste box of the sign-in screen', () => {
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('c', { super: true }));
     await vi.waitFor(() => expect(backend.clipboard).toEqual(['abc def']));
-    terminal.emit(pasted(' xyz'));
-    await untilFrame(app, '> abc def xyz');
+    terminal.emit(pasted('xyz'));
+    await untilFrame(app, '> xyz');
     terminal.emit(named('left', { alt: true, shift: true }));
     terminal.emit(named('escape'));
     await untilFrame(app, PASTE_LABEL);
     expect(backend.planCalls.map((call) => call.route)).not.toContain('sign-in/cancel');
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('x', { super: true }));
-    await vi.waitFor(() => expect(backend.clipboard).toEqual(['abc def', 'abc def xyz']));
-    await untilFrame(app, (shown) => !shown.includes('> abc def xyz'));
+    await vi.waitFor(() => expect(backend.clipboard).toEqual(['abc def', 'xyz']));
+    await untilFrame(app, (shown) => !shown.includes('> xyz'));
     app.unmount();
   });
 });
@@ -570,8 +551,8 @@ describe('the clipboard keys of the fields of an MCP request', () => {
     terminal.emit(typed('Ada Lovelace'));
     await untilFrame(app, 'Ada Lovelace');
     terminal.emit(named('left', { alt: true, shift: true }));
-    terminal.emit(pasted(' King'));
-    await untilFrame(app, 'Ada Lovelace King');
+    terminal.emit(pasted('King'));
+    await untilFrame(app, 'Ada King');
     terminal.emit(typed('a', { super: true }));
     terminal.emit(named('escape'));
     await untilFrame(app, 'MCP server calc asks for input');
@@ -579,8 +560,8 @@ describe('the clipboard keys of the fields of an MCP request', () => {
     expect(backend.calls.some((call) => call.startsWith('elicit:'))).toBe(false);
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('x', { super: true }));
-    await backend.called('copy:Ada Lovelace King');
-    await untilFrame(app, (shown) => !shown.includes('Ada Lovelace King'));
+    await backend.called('copy:Ada King');
+    await untilFrame(app, (shown) => !shown.includes('Ada King'));
     app.unmount();
   });
 });
@@ -597,18 +578,18 @@ describe('the clipboard keys of a text prompt', () => {
     return { app, terminal, backend };
   };
 
-  it('inserts a paste at the pre-selection caret, cuts the whole value, and clears the selection on Esc before leaving the prompt', async () => {
+  it('replaces the selection on paste, cuts the whole value, and clears the selection on Esc before leaving the prompt', async () => {
     const { app, terminal, backend } = await startPrompt();
     await untilFrame(app, '> npm test');
     terminal.emit(typed('a', { super: true }));
-    terminal.emit(pasted(' extra'));
-    await untilFrame(app, '> npm test extra');
-    terminal.emit(typed('a', { super: true }));
-    terminal.emit(typed('x', { super: true }));
-    await backend.called('copy:npm test extra');
-    await untilFrame(app, (shown) => !shown.includes('> npm test extra'));
     terminal.emit(pasted('yarn test'));
     await untilFrame(app, '> yarn test');
+    terminal.emit(typed('a', { super: true }));
+    terminal.emit(typed('x', { super: true }));
+    await backend.called('copy:yarn test');
+    await untilFrame(app, (shown) => !shown.includes('> yarn test'));
+    terminal.emit(pasted('bun test'));
+    await untilFrame(app, '> bun test');
     terminal.emit(named('left', { alt: true, shift: true }));
     terminal.emit(named('escape'));
     await untilFrame(app, 'The check command for this folder');
@@ -649,7 +630,7 @@ describe('the hidden key prompt', () => {
 
   const marks = (count: number): string => '•'.repeat(count);
 
-  it('shows the key as marks, inserts a paste at the pre-selection caret, and never copies or cuts it on macOS', async () => {
+  it('shows the key as marks, replaces the selection on paste, and never copies or cuts it on macOS', async () => {
     const driver = await reachKey();
     await driver.step('sk-secret-123', marks(13));
     expect(driver.frameNow()).not.toContain('sk-secret');
@@ -660,7 +641,7 @@ describe('the hidden key prompt', () => {
     expect(driver.backend.clipboard).toEqual([]);
     expect(driver.frameNow()).toContain(marks(13));
     driver.terminal.emit(pasted('456'));
-    await driver.untilShown((shown) => shown.includes(marks(16)) && !shown.includes(marks(17)));
+    await driver.untilShown((shown) => shown.includes(marks(3)) && !shown.includes(marks(4)));
     expect(driver.frameNow()).not.toContain('sk-secret');
     expect(driver.frameNow()).not.toContain('456');
     expect(driver.backend.clipboard).toEqual([]);

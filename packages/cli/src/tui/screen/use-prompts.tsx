@@ -7,7 +7,7 @@ import { currentRequest, decide, enterValue, leaveFields, withError } from '../.
 import type { ElicitationDecision, ElicitationFlow } from '../../elicit/flow.ts';
 import { PASTED_CALLBACK_MAX_BYTES, pastedCallbackProblem } from '../../plan/sign-in.ts';
 import type { TuiBackend } from '../backend.ts';
-import { applyAction, applyKeyEvent, clearSelection, emptyEditor, hasSelection, insertPlainPaste, insertText, placeText, selectionOf } from '../editor.ts';
+import { applyAction, applyKeyEvent, clearSelection, emptyEditor, hasSelection, insertText, placeText, selectionOf } from '../editor.ts';
 import type { EditorState } from '../editor.ts';
 import { editorUnsetHint } from '../external-editor.ts';
 import type { ExternalEditorPort } from '../external-editor.ts';
@@ -726,7 +726,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   const questionTarget = (pending: PendingElicitation): ClipboardTarget => ({
     get: () => questionEditorRef.current,
     set: replaceQuestionEditor,
-    paste: (text) => replaceQuestionEditor(insertPlainPaste(questionEditorRef.current, text.replace(/[\r\n]+/g, ' '))),
+    paste: (text) => replaceQuestionEditor(insertText(questionEditorRef.current, text.replace(/[\r\n]+/g, ' '))),
     active: () => {
       const live = store.state().elicitation;
       return live !== undefined && live.inputId === pending.inputId && !live.submitted && questionStateOf(live)?.mode === 'other';
@@ -737,7 +737,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
   const elicitTarget = (pending: PendingElicitation): ClipboardTarget => ({
     get: () => elicitEditorRef.current,
     set: replaceElicitEditor,
-    paste: (text) => replaceElicitEditor(insertPlainPaste(elicitEditorRef.current, text)),
+    paste: (text) => replaceElicitEditor(insertText(elicitEditorRef.current, text)),
     active: () => {
       const live = store.state().elicitation;
       return live !== undefined && live.inputId === pending.inputId && !live.submitted && flowOf(live).stage === 'fields';
@@ -926,23 +926,21 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     }
   };
 
-  const roomOf = (editor: EditorState, replacesSelection: boolean): number => {
-    const selection = replacesSelection ? selectionOf(editor) : undefined;
+  const roomOf = (editor: EditorState): number => {
+    const selection = selectionOf(editor);
     const freed = selection === undefined ? 0 : Buffer.byteLength(editor.text.slice(selection.start, selection.end), 'utf8');
     return WAITING_INPUT_BYTES - Buffer.byteLength(editor.text, 'utf8') + freed;
   };
 
   const pasteIntoWaiting = (layer: Layer, current: WaitingOverlay, text: string): void => {
     const before = editorOf(layer);
-    typeIntoWaiting(layer, current, insertPlainPaste(before, prefixWithin(text, roomOf(before, false))));
+    typeIntoWaiting(layer, current, insertText(before, prefixWithin(text, roomOf(before))));
   };
 
   const editWaiting = (layer: Layer, current: WaitingOverlay, event: KeyEvent, keys: KeyTable): void => {
     const typed = keys.typedOf(event);
-    if (typed !== undefined) {
-      const before = editorOf(layer);
-      typeIntoWaiting(layer, current, insertText(before, prefixWithin(typed, roomOf(before, true))));
-    } else typeIntoWaiting(layer, current, applyKeyEvent(editorOf(layer), event, keys).state);
+    if (typed !== undefined) pasteIntoWaiting(layer, current, typed);
+    else typeIntoWaiting(layer, current, applyKeyEvent(editorOf(layer), event, keys).state);
   };
 
   const submitWaiting = (layer: Layer, current: WaitingOverlay): void => {
@@ -1042,7 +1040,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     const target: ClipboardTarget = {
       get: () => editorOf(layer),
       set: (next) => replaceEditor(layer, next),
-      paste: (text) => replaceEditor(layer, insertPlainPaste(editorOf(layer), text)),
+      paste: (text) => replaceEditor(layer, insertText(editorOf(layer), text)),
       active: () => isShown(layer)?.overlay === current,
       hidden: current.request.hidden === true,
     };
@@ -1254,7 +1252,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         return true;
       }
       if (top?.overlay.kind === 'text') {
-        replaceEditor(top, insertPlainPaste(editorOf(top), text));
+        replaceEditor(top, insertText(editorOf(top), text));
         return true;
       }
       const state = store.state();
@@ -1262,11 +1260,11 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         const qState = questionStateOf(state.elicitation);
         if (qState !== undefined) {
           if (qState.mode === 'other' && !state.elicitation.submitted) {
-            replaceQuestionEditor(insertPlainPaste(questionEditorRef.current, text.replace(/[\r\n]+/g, ' ')));
+            replaceQuestionEditor(insertText(questionEditorRef.current, text.replace(/[\r\n]+/g, ' ')));
           }
           return true;
         }
-        if (state.elicitation.flow.stage === 'fields') replaceElicitEditor(insertPlainPaste(elicitEditorRef.current, text));
+        if (state.elicitation.flow.stage === 'fields') replaceElicitEditor(insertText(elicitEditorRef.current, text));
         return true;
       }
       return false;
