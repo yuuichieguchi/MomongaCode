@@ -17,7 +17,7 @@ const seaAssets = (): ComputerUseHost['embedded'] =>
   isSea() ? { present: (name) => getAssetKeys().includes(name), raw: (name) => new Uint8Array(getRawAsset(name)) } : undefined;
 
 export const computerUseSourceOf = ({ platform, embedded, prebuilt, extracted, extractedAppArchive }: ComputerUseHost): ComputerUseSource | undefined => {
-  if (platform !== 'darwin') return undefined;
+  if (platform !== 'darwin' && platform !== 'win32') return undefined;
   if (embedded === undefined) {
     return (paths, locks) => {
       const built = prebuilt(paths.executables, locks.mechanism);

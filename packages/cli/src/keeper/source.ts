@@ -132,6 +132,20 @@ const COMPUTER_USE_FROM_SOURCE: SourceBuiltHelper = {
   failure: (message) => new ComputerUseDistributionError(message),
 };
 
+const WINDOWS_COMPUTER_USE_FROM_SOURCE: SourceBuiltHelper = {
+  what: 'computer-use helper',
+  executable: 'computer-use helper executable',
+  source: 'native/windows-computer-use/main.cpp',
+  folder: 'computer-use',
+  manifestAsset: COMPUTER_USE_MANIFEST_ASSET,
+  compiler: 'zig',
+  neededBy: 'a from-source run on Windows',
+  parse: parseComputerUseManifest,
+  ensure: ensureBundledComputerUse,
+  checked: checkedComputerUse,
+  failure: (message) => new ComputerUseDistributionError(message),
+};
+
 const checkedFrom = async (helper: SourceBuiltHelper, ports: CheckPorts, built: string, expected?: { target: string; builder: string }): Promise<() => string> => {
   const { files, executablesRoot, random, lock } = ports;
   const manifestPath = path.join(built, helper.manifestAsset);
@@ -199,12 +213,14 @@ export const prebuiltPtyRelay = (ports: PrebuiltPorts): (() => Promise<() => str
 export const prebuiltOrSourceComputerUse = (
   prebuilt: PrebuiltPorts,
   source: SourceKeeperPorts,
-): (() => Promise<() => string>) =>
-  memoized(() => {
-    const built = path.join(prebuilt.builtDirectory, COMPUTER_USE_FROM_SOURCE.folder);
-    const manifest = path.join(built, COMPUTER_USE_FROM_SOURCE.manifestAsset);
+): (() => Promise<() => string>) => {
+  const helper = prebuilt.target.startsWith('win-') ? WINDOWS_COMPUTER_USE_FROM_SOURCE : COMPUTER_USE_FROM_SOURCE;
+  return memoized(() => {
+    const built = path.join(prebuilt.builtDirectory, helper.folder);
+    const manifest = path.join(built, helper.manifestAsset);
     if (prebuilt.files.exists(manifest)) {
-      return checkedFrom(COMPUTER_USE_FROM_SOURCE, prebuilt, built, { target: prebuilt.target, builder: prebuilt.builder });
+      return checkedFrom(helper, prebuilt, built, { target: prebuilt.target, builder: prebuilt.builder });
     }
-    return builtHelper(COMPUTER_USE_FROM_SOURCE, source);
+    return builtHelper(helper, source);
   });
+};

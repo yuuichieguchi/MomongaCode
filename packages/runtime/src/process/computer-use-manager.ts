@@ -105,7 +105,7 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
         })
       : createUnsupportedComputerUseDriver(
           options.platform,
-          `Desktop Computer Use is not supported on ${options.platform}; currently supported only on macOS.`,
+          `Desktop Computer Use is not supported on ${options.platform}; currently supported on macOS and Windows.`,
         ));
 
   const controller: ComputerUseController = createComputerUseController(driver);

@@ -19,8 +19,9 @@ import {
 } from './computer-use.ts';
 
 describe('scripts/computer-use', () => {
-  it('maps darwin targets and refuses non-darwin platforms cleanly', () => {
+  it('maps darwin and win32 targets and refuses unsupported platforms cleanly', () => {
     expect(computerUseTargetOf('darwin', 'arm64')).toBe('darwin-arm64');
+    expect(computerUseTargetOf('win32', 'x64')).toBe('win-x64');
     expect(() => computerUseTargetOf('linux', 'x64')).toThrow(/not for linux-x64/);
   });
 
@@ -37,7 +38,19 @@ describe('scripts/computer-use', () => {
     expect(cmd.args).toContain('/tmp/out/macos-computer-use');
   });
 
-  it('returns empty assets when target is non-macOS', async () => {
+  it('constructs a zig c++ cross-compile command for win-x64 with Windows UI Automation and GDI+ libraries', () => {
+    const cmd = computerUseCompileCommandOf(['main.cpp'], '/tmp/out/windows-computer-use.exe', 'win-x64', '/tmp/modcache');
+    expect(cmd.file).toBe('zig');
+    expect(cmd.args).toContain('c++');
+    expect(cmd.args).toContain('x86_64-windows-gnu');
+    expect(cmd.args).toContain('-municode');
+    expect(cmd.args).toContain('-lgdiplus');
+    expect(cmd.args).toContain('-lole32');
+    expect(cmd.args).toContain('-ldwmapi');
+    expect(cmd.args).toContain('/tmp/out/windows-computer-use.exe');
+  });
+
+  it('returns empty assets when target is unsupported', async () => {
     await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64')).resolves.toEqual({});
     await expect(buildComputerUseAssets('/tmp/unused', 'linux-x64', { appArchive: '/tmp/unused.zip' })).resolves.toEqual({});
   });

@@ -10,6 +10,9 @@ import {
   COMPUTER_USE_BINARY_NAME,
   COMPUTER_USE_MANIFEST_ASSET,
   LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT,
+  WINDOWS_COMPUTER_USE_BINARY_ASSET,
+  WINDOWS_COMPUTER_USE_BINARY_NAME,
+  WINDOWS_KEEPER_COMPILER_MISSING_EXIT,
   releaseTargetOf,
   sha256Hex,
 } from '@momonga/foundation';
@@ -20,6 +23,7 @@ import {
   buildComputerUseInfoPlist,
 } from '@momonga/tools';
 import { repoRoot } from './bundle.ts';
+import { zigCacheDir } from './windows-keeper.ts';
 
 export const COMPUTER_USE_SOURCE_DIR = `${repoRoot}native/macos-computer-use`;
 export const COMPUTER_USE_SOURCE_FILES = [
@@ -30,8 +34,28 @@ export const COMPUTER_USE_SOURCE_FILES = [
   `${COMPUTER_USE_SOURCE_DIR}/main.swift`,
 ] as const;
 
-export const COMPUTER_USE_TARGETS: Readonly<Partial<Record<ReleaseTargetName, { readonly swiftTarget: string }>>> = {
-  'darwin-arm64': { swiftTarget: 'arm64-apple-macosx14.0' },
+export const WINDOWS_COMPUTER_USE_SOURCE_DIR = `${repoRoot}native/windows-computer-use`;
+export const WINDOWS_COMPUTER_USE_SOURCE_FILES = [
+  `${WINDOWS_COMPUTER_USE_SOURCE_DIR}/main.cpp`,
+] as const;
+
+export type ComputerUseTargetSpec =
+  | { readonly kind: 'swift'; readonly swiftTarget: string; readonly asset: string; readonly name: string }
+  | { readonly kind: 'zig-cpp'; readonly zigTarget: string; readonly asset: string; readonly name: string };
+
+export const COMPUTER_USE_TARGETS: Readonly<Partial<Record<ReleaseTargetName, ComputerUseTargetSpec>>> = {
+  'darwin-arm64': {
+    kind: 'swift',
+    swiftTarget: 'arm64-apple-macosx14.0',
+    asset: COMPUTER_USE_BINARY_ASSET,
+    name: COMPUTER_USE_BINARY_NAME,
+  },
+  'win-x64': {
+    kind: 'zig-cpp',
+    zigTarget: 'x86_64-windows-gnu',
+    asset: WINDOWS_COMPUTER_USE_BINARY_ASSET,
+    name: WINDOWS_COMPUTER_USE_BINARY_NAME,
+  },
 };
 
 const FRAMEWORKS = [
@@ -44,6 +68,18 @@ const FRAMEWORKS = [
   'CoreMedia',
   'CoreImage',
   'Foundation',
+] as const;
+
+const WINDOWS_LIBS = [
+  '-luser32',
+  '-lgdi32',
+  '-lgdiplus',
+  '-lole32',
+  '-loleaut32',
+  '-lshell32',
+  '-lpsapi',
+  '-ldwmapi',
+  '-lshlwapi',
 ] as const;
 
 const computerUseTargetRefusal = (named: string): Error =>
@@ -68,6 +104,26 @@ export const computerUseCompileCommandOf = (
 ): { file: string; args: string[] } => {
   const row = COMPUTER_USE_TARGETS[target];
   if (row === undefined) throw computerUseTargetRefusal(target);
+  if (row.kind === 'zig-cpp') {
+    return {
+      file: 'zig',
+      args: [
+        'c++',
+        '-target',
+        row.zigTarget,
+        '-municode',
+        '-std=c++17',
+        '-Os',
+        '-s',
+        '-Wall',
+        '-Wextra',
+        '-o',
+        output,
+        ...sources,
+        ...WINDOWS_LIBS,
+      ],
+    };
+  }
   return {
     file: 'swiftc',
     args: [
@@ -88,9 +144,20 @@ const compilerMissing = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 export const compileComputerUse = (output: string, target: ReleaseTargetName, moduleCacheDir: string): void => {
+  const row = COMPUTER_USE_TARGETS[target];
+  if (row === undefined) throw computerUseTargetRefusal(target);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.mkdirSync(moduleCacheDir, { recursive: true });
-  const { file, args } = computerUseCompileCommandOf(COMPUTER_USE_SOURCE_FILES, output, target, moduleCacheDir);
+  const sources = row.kind === 'zig-cpp' ? WINDOWS_COMPUTER_USE_SOURCE_FILES : COMPUTER_USE_SOURCE_FILES;
+  const { file, args } = computerUseCompileCommandOf(sources, output, target, moduleCacheDir);
+  if (row.kind === 'zig-cpp') {
+    fs.mkdirSync(zigCacheDir, { recursive: true });
+    execFileSync(file, args, {
+      env: { ...process.env, ZIG_GLOBAL_CACHE_DIR: zigCacheDir, ZIG_LOCAL_CACHE_DIR: zigCacheDir },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    return;
+  }
   execFileSync(file, args, {
     env: { ...process.env, CLANG_MODULE_CACHE_PATH: moduleCacheDir },
     stdio: ['ignore', 'inherit', 'inherit'],
@@ -102,6 +169,10 @@ export const stageComputerUseApp = (
   appPath: string,
   target: ReleaseTargetName,
 ): string => {
+  const row = COMPUTER_USE_TARGETS[target];
+  if (row === undefined || row.kind !== 'swift') {
+    throw new Error(`--stage-app is only supported for macOS targets, not for ${target}`);
+  }
   const directory = path.join(workDir, 'computer-use');
   const moduleCacheDir = path.join(workDir, 'computer-use-swift-cache');
   fs.rmSync(directory, { recursive: true, force: true });
@@ -130,13 +201,14 @@ export const buildComputerUseAssets = async (
   target: ReleaseTargetName,
   options?: { readonly appArchive?: string },
 ): Promise<Record<string, string>> => {
-  if (COMPUTER_USE_TARGETS[target] === undefined) return {};
-  if (process.platform !== 'darwin') return {};
+  const row = COMPUTER_USE_TARGETS[target];
+  if (row === undefined) return {};
+  if (row.kind === 'swift' && process.platform !== 'darwin') return {};
   const directory = path.join(workDir, 'computer-use');
   fs.rmSync(directory, { recursive: true, force: true });
   fs.mkdirSync(directory, { recursive: true });
 
-  if (options?.appArchive !== undefined) {
+  if (row.kind === 'swift' && options?.appArchive !== undefined) {
     const archiveBytes = fs.readFileSync(options.appArchive);
     if (archiveBytes.length === 0) {
       throw new Error(`the computer-use app archive is empty: ${options.appArchive}`);
@@ -156,21 +228,21 @@ export const buildComputerUseAssets = async (
   }
 
   const moduleCacheDir = path.join(workDir, 'computer-use-swift-cache');
-  const binaryFile = path.join(directory, COMPUTER_USE_BINARY_ASSET);
+  const binaryFile = path.join(directory, row.asset);
   compileComputerUse(binaryFile, target, moduleCacheDir);
   const binary = fs.readFileSync(binaryFile);
   const manifest: BundledExecutableManifest = {
     target,
     binary: {
-      asset: COMPUTER_USE_BINARY_ASSET,
+      asset: row.asset,
       sha256: sha256Hex(binary),
       size: binary.length,
-      name: COMPUTER_USE_BINARY_NAME,
+      name: row.name,
     },
   };
   const manifestFile = path.join(directory, COMPUTER_USE_MANIFEST_ASSET);
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
-  return { [COMPUTER_USE_MANIFEST_ASSET]: manifestFile, [COMPUTER_USE_BINARY_ASSET]: binaryFile };
+  return { [COMPUTER_USE_MANIFEST_ASSET]: manifestFile, [row.asset]: binaryFile };
 };
 
 if (import.meta.main) {
@@ -182,18 +254,20 @@ if (import.meta.main) {
     },
   });
   const target = values.target === undefined ? computerUseTargetOf(process.platform, process.arch) : computerUseTargetNamed(values.target);
+  const row = COMPUTER_USE_TARGETS[target]!;
   try {
     if (values['stage-app'] !== undefined) {
       const staged = stageComputerUseApp(values['work-dir'], values['stage-app'], target);
       process.stdout.write(`${staged}\n`);
     } else {
       const assets = await buildComputerUseAssets(values['work-dir'], target);
-      const binary = assets[COMPUTER_USE_BINARY_ASSET];
+      const binary = assets[row.asset];
       if (binary !== undefined) process.stdout.write(`${binary}\n`);
     }
   } catch (error) {
     if (!compilerMissing(error)) throw error;
-    process.stderr.write('swiftc was not found on PATH, so the computer-use helper cannot be compiled\n');
-    process.exit(LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT);
+    const compiler = row.kind === 'zig-cpp' ? 'zig' : 'swiftc';
+    process.stderr.write(`${compiler} was not found on PATH, so the computer-use helper cannot be compiled\n`);
+    process.exit(row.kind === 'zig-cpp' ? WINDOWS_KEEPER_COMPILER_MISSING_EXIT : LINUX_SOCKET_GUARD_COMPILER_MISSING_EXIT);
   }
 }

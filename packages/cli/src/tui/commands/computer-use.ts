@@ -14,7 +14,7 @@ const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'takeover', usage: '[id]', description: 'Pause an agent desktop session and bring its app window to the front' },
   { name: 'resume', usage: '[id]', description: 'Resume a paused desktop session after taking control' },
   { name: 'stop', description: 'Immediately stop all active desktop Computer Use operations' },
-  { name: 'doctor', usage: '[--request]', description: 'Diagnose OS support, helper app bundle, and macOS permissions' },
+  { name: 'doctor', usage: '[--request]', description: 'Diagnose OS support, helper binary/app bundle, and desktop permissions' },
 ];
 
 export const formatComputerUseDoctor = (doctor: ComputerUseDoctorView): string => {

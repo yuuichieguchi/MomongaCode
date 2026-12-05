@@ -4,6 +4,8 @@ import type { BundledExecutableKind, BundledExecutableManifest, BundledExecutabl
 export const COMPUTER_USE_MANIFEST_ASSET = 'computer-use-manifest.json';
 export const COMPUTER_USE_BINARY_ASSET = 'macos-computer-use';
 export const COMPUTER_USE_BINARY_NAME = 'momonga-computer-use';
+export const WINDOWS_COMPUTER_USE_BINARY_ASSET = 'windows-computer-use.exe';
+export const WINDOWS_COMPUTER_USE_BINARY_NAME = 'momonga-computer-use.exe';
 export const COMPUTER_USE_APP_MANIFEST_ASSET = 'computer-use-app-manifest.json';
 export const COMPUTER_USE_APP_ARCHIVE_ASSET = 'macos-computer-use-app.zip';
 export const COMPUTER_USE_APP_ARCHIVE_NAME = 'momonga-computer-use-app.zip';

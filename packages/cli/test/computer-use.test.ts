@@ -24,7 +24,7 @@ const baseStatus = (overrides: Partial<ComputerUseStatusView> = {}): ComputerUse
 });
 
 describe('computerUseSourceOf', () => {
-  it('returns undefined on non-macOS platforms and provides a source on macOS', () => {
+  it('returns undefined on unsupported platforms and provides a source on macOS and Windows', () => {
     const linux = computerUseSourceOf({
       platform: 'linux',
       embedded: undefined,
@@ -40,6 +40,14 @@ describe('computerUseSourceOf', () => {
       extracted: async () => '/tmp/unused',
     });
     expect(mac).toBeDefined();
+
+    const win = computerUseSourceOf({
+      platform: 'win32',
+      embedded: undefined,
+      prebuilt: () => async () => () => 'C:\\tmp\\momonga-computer-use.exe',
+      extracted: async () => 'C:\\tmp\\unused.exe',
+    });
+    expect(win).toBeDefined();
   });
 
   it('prefers the embedded signed .app archive asset over the raw helper asset when present', async () => {

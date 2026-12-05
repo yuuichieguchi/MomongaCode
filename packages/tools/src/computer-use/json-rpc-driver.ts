@@ -65,7 +65,7 @@ export const createUnsupportedComputerUseDriver = (platform: string, reason: str
     accessibility: 'unsupported',
     screenRecording: 'unsupported',
     reason,
-    guidance: 'Desktop Computer Use is currently supported only on macOS.',
+    guidance: 'Desktop Computer Use is currently supported on macOS and Windows.',
   });
   return {
     supported: false,
@@ -346,7 +346,10 @@ export const createJsonRpcComputerUseDriver = (options: JsonRpcComputerUseDriver
           accessibility: 'unknown',
           screenRecording: 'unknown',
           reason: error instanceof Error ? error.message : String(error),
-          guidance: 'Run /computer-use doctor after checking macOS Accessibility and Screen Recording permissions.',
+          guidance:
+            options.platform === 'win32'
+              ? 'Run /computer-use doctor inside an interactive Windows desktop session.'
+              : 'Run /computer-use doctor after checking macOS Accessibility and Screen Recording permissions.',
         };
       }
     },
