@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EDITOR_ACTIONS } from '../../src/tui/editor.ts';
-import { createKeyTable, DEFAULT_KEY_TABLE, KEYS, KEY_CONTEXTS, keySpecOf, RESERVED_KEYS } from '../../src/tui/keys/table.ts';
+import { createKeyTable, DEFAULT_KEY_TABLE, KEYS, KEY_CONTEXTS, keySpecOf, keysForStyle, RESERVED_KEYS } from '../../src/tui/keys/table.ts';
 import type { KeyRow } from '../../src/tui/keys/table.ts';
 import type { KeyEvent, KeyName } from '../../src/tui/terminal/events.ts';
 import { MENU_ACTIONS } from '../../src/tui/screen/menu.tsx';
@@ -232,5 +232,77 @@ describe('the terminal pane rows', () => {
     expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], text('c', { ctrl: true }))).toBeUndefined();
     expect(DEFAULT_KEY_TABLE.actionOf(['terminal'], text('z', { ctrl: true }))).toBeUndefined();
     expect(DEFAULT_KEY_TABLE.keyHint('terminal.toggle')).toBe('ctrl+x t');
+  });
+});
+
+describe('the key style of the platform', () => {
+  const macos = DEFAULT_KEY_TABLE;
+  const standard = createKeyTable(keysForStyle('standard'), 'standard');
+  const idle = { selected: false, busy: false };
+  const selected = { selected: true, busy: false };
+  const working = { selected: true, busy: true };
+
+  it('keeps ctrl+a at the line start on macOS and puts select all, copy and cut on cmd', () => {
+    expect(macos.style()).toBe('macos');
+    expect(macos.actionOf(['chat'], text('a', { ctrl: true }))).toBe('editor.lineStart');
+    expect(macos.actionOf(['chat'], text('a', { super: true }))).toBe('editor.selectAll');
+    expect(macos.actionOf(['chat'], text('c', { super: true }))).toBe('editor.copy');
+    expect(macos.actionOf(['chat'], text('x', { super: true }))).toBe('editor.cut');
+    expect(macos.actionOf(['chat'], text('v', { super: true }))).toBe('prompt.pasteImage');
+  });
+
+  it('puts select all on ctrl+a elsewhere and leaves Home and ctrl+e at the line ends', () => {
+    expect(standard.style()).toBe('standard');
+    expect(standard.actionOf(['chat'], text('a', { ctrl: true }))).toBe('editor.selectAll');
+    expect(standard.actionOf(['chat'], named('home'))).toBe('editor.lineStart');
+    expect(standard.actionOf(['chat'], text('e', { ctrl: true }))).toBe('editor.lineEnd');
+    expect(standard.actionOf(['chat'], text('v', { ctrl: true }))).toBe('prompt.pasteImage');
+    expect(standard.hintFor('editor.lineStart')).toBe('home');
+  });
+
+  it('extends the selection with shift and the word keys', () => {
+    expect(macos.actionOf(['chat'], named('left', { shift: true }))).toBe('editor.selectLeft');
+    expect(macos.actionOf(['chat'], named('right', { shift: true }))).toBe('editor.selectRight');
+    expect(macos.actionOf(['chat'], named('up', { shift: true }))).toBe('editor.selectUp');
+    expect(macos.actionOf(['chat'], named('down', { shift: true }))).toBe('editor.selectDown');
+    expect(macos.actionOf(['chat'], named('home', { shift: true }))).toBe('editor.selectLineStart');
+    expect(macos.actionOf(['chat'], named('end', { shift: true }))).toBe('editor.selectLineEnd');
+    expect(macos.actionOf(['chat'], named('left', { alt: true, shift: true }))).toBe('editor.selectWordLeft');
+    expect(macos.actionOf(['chat'], named('right', { ctrl: true, shift: true }))).toBe('editor.selectWordRight');
+  });
+
+  it('never lets ctrl+c copy or ctrl+x cut on macOS', () => {
+    expect(macos.selectionActionOf(text('c', { super: true }), idle)).toBe('editor.copy');
+    expect(macos.selectionActionOf(text('x', { super: true }), idle)).toBe('editor.cut');
+    expect(macos.selectionActionOf(text('c', { ctrl: true }), selected)).toBeUndefined();
+    expect(macos.selectionActionOf(text('x', { ctrl: true }), selected)).toBeUndefined();
+  });
+
+  it('lets ctrl+c copy only a selection while idle, and ctrl+x cut only a selection, elsewhere', () => {
+    expect(standard.selectionActionOf(text('c', { ctrl: true }), selected)).toBe('editor.copy');
+    expect(standard.selectionActionOf(text('c', { ctrl: true }), idle)).toBeUndefined();
+    expect(standard.selectionActionOf(text('c', { ctrl: true }), working)).toBeUndefined();
+    expect(standard.selectionActionOf(text('x', { ctrl: true }), selected)).toBe('editor.cut');
+    expect(standard.selectionActionOf(text('x', { ctrl: true }), working)).toBe('editor.cut');
+    expect(standard.selectionActionOf(text('x', { ctrl: true }), idle)).toBeUndefined();
+    expect(standard.selectionActionOf(text('c', { ctrl: true, shift: true }), idle)).toBe('editor.copy');
+    expect(standard.selectionActionOf(text('x', { ctrl: true, shift: true }), idle)).toBe('editor.cut');
+  });
+
+  it('keeps ctrl+c an interrupt and ctrl+x the start of the chords in both styles', () => {
+    for (const table of [macos, standard]) {
+      expect(table.actionOf(['chat'], text('c', { ctrl: true }))).toBe('prompt.interrupt');
+      expect(table.chordStep(['chat'], undefined, text('x', { ctrl: true }))).toEqual({ kind: 'pending', prefix: 'ctrl+x' });
+    }
+  });
+
+  it('binds no key to two actions of one context in either style, and leaves no action without a key', () => {
+    for (const rows of [KEYS, keysForStyle('standard')]) {
+      for (const context of KEY_CONTEXTS) {
+        const keys = rows.filter((row) => row.context === context && row.id !== 'prompt.steer').flatMap((row) => [...row.default]);
+        expect(new Set(keys).size, context).toBe(keys.length);
+      }
+      for (const row of rows) expect(row.default.length, row.id).toBeGreaterThan(0);
+    }
   });
 });

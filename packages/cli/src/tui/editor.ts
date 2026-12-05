@@ -19,6 +19,7 @@ export type EditorState = {
   shell: boolean;
   undo: readonly Snapshot[];
   typing: boolean;
+  selectionAnchor: number | undefined;
 };
 
 export type EditorOutcome = { state: EditorState; submit?: string };
@@ -39,6 +40,15 @@ export const EDITOR_ACTIONS = [
   'editor.killWordAfter',
   'editor.yank',
   'editor.undo',
+  'editor.selectAll',
+  'editor.selectLeft',
+  'editor.selectRight',
+  'editor.selectUp',
+  'editor.selectDown',
+  'editor.selectLineStart',
+  'editor.selectLineEnd',
+  'editor.selectWordLeft',
+  'editor.selectWordRight',
   'editor.up',
   'editor.down',
 ] as const;
@@ -51,7 +61,7 @@ export const UNDO_STEPS_MAX = 100;
 export const PASTE_COLLAPSE_LINES = 3;
 export const PASTE_COLLAPSE_CHARACTERS = 800;
 
-export const emptyEditor = (history: readonly string[] = []): EditorState => ({ text: '', cursor: 0, history, historyIndex: undefined, draft: '', draftPastes: [], draftShell: false, killed: undefined, pastes: [], pasteCount: 0, shell: false, undo: [], typing: false });
+export const emptyEditor = (history: readonly string[] = []): EditorState => ({ text: '', cursor: 0, history, historyIndex: undefined, draft: '', draftPastes: [], draftShell: false, killed: undefined, pastes: [], pasteCount: 0, shell: false, undo: [], typing: false, selectionAnchor: undefined });
 
 const LINE_CONTINUATION = '\\';
 
@@ -116,7 +126,66 @@ const outsideSpans = (state: EditorState, cursor: number, toward: 'start' | 'end
   return span === undefined ? cursor : span[toward];
 };
 
-const movedTo = (state: EditorState, cursor: number, toward: 'start' | 'end' = 'end'): EditorState => ({ ...state, cursor: outsideSpans(state, cursor, toward), typing: false });
+const movedTo = (state: EditorState, cursor: number, toward: 'start' | 'end' = 'end'): EditorState => ({ ...state, cursor: outsideSpans(state, cursor, toward), selectionAnchor: undefined, typing: false });
+
+export type TextSelection = { readonly start: number; readonly end: number };
+
+export const selectionOf = (state: EditorState): TextSelection | undefined => {
+  const { selectionAnchor: anchor } = state;
+  if (anchor === undefined || anchor === state.cursor) return undefined;
+  const start = Math.min(anchor, state.cursor, state.text.length);
+  const end = Math.min(Math.max(anchor, state.cursor), state.text.length);
+  return start === end ? undefined : { start, end };
+};
+
+export const hasSelection = (state: EditorState): boolean => selectionOf(state) !== undefined;
+
+export const clearSelection = (state: EditorState): EditorState => (state.selectionAnchor === undefined ? state : { ...state, selectionAnchor: undefined });
+
+const clampedOffset = (state: EditorState, offset: number): number => Math.max(0, Math.min(offset, state.text.length));
+
+export const selectRange = (state: EditorState, anchor: number, cursor: number): EditorState => {
+  const from = clampedOffset(state, anchor);
+  const to = clampedOffset(state, cursor);
+  if (from === to) return movedTo(state, from);
+  const forward = from <= to;
+  const snappedFrom = outsideSpans(state, from, forward ? 'start' : 'end');
+  const snappedTo = outsideSpans(state, to, forward ? 'end' : 'start');
+  return { ...state, selectionAnchor: snappedFrom === snappedTo ? undefined : snappedFrom, cursor: snappedTo, typing: false };
+};
+
+export const selectAll = (state: EditorState): EditorState => selectRange(state, 0, state.text.length);
+
+export const selectedText = (state: EditorState): string => {
+  const selection = selectionOf(state);
+  if (selection === undefined) return '';
+  let text = '';
+  let at = selection.start;
+  for (const paste of state.pastes.toSorted((left, right) => left.start - right.start)) {
+    const end = paste.start + paste.label.length;
+    if (paste.start < selection.start || end > selection.end) continue;
+    text += state.text.slice(at, paste.start) + paste.text;
+    at = end;
+  }
+  return text + state.text.slice(at, selection.end);
+};
+
+export const wordRangeAt = (state: EditorState, offset: number): TextSelection => {
+  const at = clampedOffset(state, offset);
+  const span = spansOf(state).find((candidate) => candidate.start <= at && at < candidate.end);
+  if (span !== undefined) return span;
+  let found: Range = { start: 0, end: 0 };
+  for (const { index, segment } of words.segment(state.text)) {
+    found = { start: index, end: index + segment.length };
+    if (at < found.end) break;
+  }
+  return { start: outsideSpans(state, found.start, 'start'), end: outsideSpans(state, found.end, 'end') };
+};
+
+export const lineRangeAt = (state: EditorState, offset: number): TextSelection => {
+  const at = clampedOffset(state, offset);
+  return { start: at === 0 ? 0 : lineStart(state.text, at), end: lineEnd(state.text, at) };
+};
 
 const remembered = (state: EditorState): readonly Snapshot[] => [...state.undo, { text: state.text, cursor: state.cursor, pastes: state.pastes }].slice(-UNDO_STEPS_MAX);
 
@@ -126,15 +195,19 @@ const spliced = (state: EditorState, start: number, end: number, text: string, t
   cursor: start + text.length,
   pastes: shiftedSpans(state.pastes, start, end, text.length),
   historyIndex: undefined,
-  undo: typing && state.typing ? state.undo : remembered(state),
+  undo: typing && state.typing && start === end ? state.undo : remembered(state),
   typing,
+  selectionAnchor: undefined,
 });
 
 const removed = (state: EditorState, start: number, end: number): EditorState => (start === end ? { ...state, typing: false } : spliced(state, start, end, ''));
 
 const killed = (state: EditorState, start: number, end: number): EditorState => (start === end ? { ...state, typing: false } : { ...removed(state, start, end), killed: state.text.slice(start, end) });
 
-const inserted = (state: EditorState, text: string, typing: boolean): EditorState => spliced(state, state.cursor, state.cursor, text, typing);
+const inserted = (state: EditorState, text: string, typing: boolean): EditorState => {
+  const selection = selectionOf(state);
+  return selection === undefined ? spliced(state, state.cursor, state.cursor, text, typing) : spliced(state, selection.start, selection.end, text, typing);
+};
 
 const lineStart = (text: string, cursor: number): number => text.lastIndexOf('\n', cursor - 1) + 1;
 
@@ -169,6 +242,7 @@ const recalled = (state: EditorState, shown: Kept, historyIndex: number | undefi
   draftShell: draft.shell,
   shell: shown.shell,
   typing: false,
+  selectionAnchor: undefined,
 });
 
 const entry = (text: string): Kept => ({ text, pastes: [], shell: false });
@@ -207,8 +281,9 @@ export const insertPaste = (state: EditorState, pasted: string): EditorState => 
 };
 
 const withSpan = (state: EditorState, label: string, text: string): EditorState => {
+  const start = selectionOf(state)?.start ?? state.cursor;
   const after = inserted(state, label, false);
-  return { ...after, pastes: [...after.pastes, { start: state.cursor, label, text }] };
+  return { ...after, pastes: [...after.pastes, { start, label, text }] };
 };
 
 export const insertSpan = (state: EditorState, label: string): EditorState => withSpan(state, label, label);
@@ -244,23 +319,32 @@ export const placeCaret = (state: EditorState, cursor: number): EditorState => m
 
 export const withHistory = (state: EditorState, history: readonly string[]): EditorState => ({ ...state, history, historyIndex: undefined });
 
+export const cutSelection = (state: EditorState): { readonly state: EditorState; readonly text: string } => {
+  const selection = selectionOf(state);
+  const text = selectedText(state);
+  if (selection === undefined || text === '') return { state, text: '' };
+  return { state: { ...spliced(state, selection.start, selection.end, ''), killed: text }, text };
+};
+
 export const applyAction = (state: EditorState, action: EditorAction): EditorState => {
   const { text, cursor } = state;
+  const selection = selectionOf(state);
+  const anchor = state.selectionAnchor ?? cursor;
   switch (action) {
     case 'prompt.newline':
       return inserted(state, '\n', false);
     case 'editor.deleteBefore':
-      return removed(state, leftOf(state), cursor);
+      return selection === undefined ? removed(state, leftOf(state), cursor) : removed(state, selection.start, selection.end);
     case 'editor.deleteAfter':
-      return removed(state, cursor, rightOf(state));
+      return selection === undefined ? removed(state, cursor, rightOf(state)) : removed(state, selection.start, selection.end);
     case 'editor.lineStart':
       return movedTo(state, lineStart(text, cursor));
     case 'editor.lineEnd':
       return movedTo(state, lineEnd(text, cursor));
     case 'editor.left':
-      return movedTo(state, leftOf(state), 'start');
+      return movedTo(state, selection === undefined ? leftOf(state) : selection.start, 'start');
     case 'editor.right':
-      return movedTo(state, rightOf(state));
+      return movedTo(state, selection === undefined ? rightOf(state) : selection.end);
     case 'editor.wordLeft':
       return movedTo(state, wordStartBefore(text, cursor), 'start');
     case 'editor.wordRight':
@@ -278,19 +362,41 @@ export const applyAction = (state: EditorState, action: EditorAction): EditorSta
     case 'editor.undo': {
       const previous = state.undo.at(-1);
       if (previous === undefined) return { ...state, typing: false };
-      return { ...state, ...previous, historyIndex: undefined, undo: state.undo.slice(0, -1), typing: false };
+      return { ...state, ...previous, historyIndex: undefined, undo: state.undo.slice(0, -1), typing: false, selectionAnchor: undefined };
     }
-    case 'editor.up':
-      return moveVertically(state, -1) ?? recall(state, -1) ?? state;
-    case 'editor.down':
-      return moveVertically(state, 1) ?? recall(state, 1) ?? state;
+    case 'editor.selectAll':
+      return selectAll(state);
+    case 'editor.selectLeft':
+      return selectRange(state, anchor, leftOf(state));
+    case 'editor.selectRight':
+      return selectRange(state, anchor, rightOf(state));
+    case 'editor.selectUp':
+      return selectRange(state, anchor, moveVertically(state, -1)?.cursor ?? 0);
+    case 'editor.selectDown':
+      return selectRange(state, anchor, moveVertically(state, 1)?.cursor ?? text.length);
+    case 'editor.selectLineStart':
+      return selectRange(state, anchor, cursor === 0 ? 0 : lineStart(text, cursor));
+    case 'editor.selectLineEnd':
+      return selectRange(state, anchor, lineEnd(text, cursor));
+    case 'editor.selectWordLeft':
+      return selectRange(state, anchor, wordStartBefore(text, cursor));
+    case 'editor.selectWordRight':
+      return selectRange(state, anchor, wordEndAfter(text, cursor));
+    case 'editor.up': {
+      const from = selection === undefined ? state : movedTo(state, selection.start, 'start');
+      return moveVertically(from, -1) ?? recall(from, -1) ?? from;
+    }
+    case 'editor.down': {
+      const from = selection === undefined ? state : movedTo(state, selection.end);
+      return moveVertically(from, 1) ?? recall(from, 1) ?? from;
+    }
   }
 };
 
 export type EnterOutcome = { kind: 'newline'; state: EditorState } | { kind: 'blank' } | { kind: 'submit'; state: EditorState; text: string };
 
 export const enterOf = (state: EditorState): EnterOutcome => {
-  if (state.text[state.cursor - 1] === LINE_CONTINUATION) return { kind: 'newline', state: spliced(state, state.cursor - 1, state.cursor, '\n') };
+  if (selectionOf(state) === undefined && state.text[state.cursor - 1] === LINE_CONTINUATION) return { kind: 'newline', state: spliced(state, state.cursor - 1, state.cursor, '\n') };
   if (state.text.trim() === '') return { kind: 'blank' };
   const text = expandedText(state);
   return { kind: 'submit', state: emptyEditor(pushHistory(state.history, text)), text };

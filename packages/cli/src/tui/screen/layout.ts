@@ -97,6 +97,8 @@ export const naturalRows = (transcript: number, requests: Pick<RowRequests, 'hea
 
 export const inputTopOf = (rows: RowsAboveInput, paneRows: number): number => rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines;
 
+export const inputTextRowAt = (rows: RowAllocation, screenRow: number, paneRows: number): number => screenRow - (inputTopOf(rows, paneRows) + 1);
+
 export const infoRowOf = (rows: RowAllocation, paneRows: number): number =>
   rows.header + rows.viewport + paneRows + rows.waiting + rows.chips + rows.top + rows.menu + rows.lines + rows.input + rows.spacer + 1;
 

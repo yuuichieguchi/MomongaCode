@@ -29,6 +29,7 @@ export type TerminalPointerHost = {
   openLink(url: URL): void;
   showToast(text: string): void;
   reportError(error: unknown): void;
+  onSelect?(): void;
 };
 
 export type TerminalPointer = { selection: PaneSelection | undefined; copySelection(): boolean };
@@ -98,6 +99,7 @@ export const useTerminalPointer = (host: TerminalPointerHost): TerminalPointer =
 
   const press = (cell: PaneCell, emulator: Emulator): void => {
     const point = pointOf(cell, emulator);
+    host.onSelect?.();
     const count = clicks.current(point);
     const selection = count === 1 ? undefined : count === 2 ? paneWordSelection(emulator, point) : paneLineSelection(emulator, point);
     pane.select(selection);

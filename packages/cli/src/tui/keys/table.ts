@@ -31,6 +31,17 @@ export const KEYS = [
   { id: 'editor.killWordAfter', context: 'chat', default: ['alt+d'], description: 'delete the word after the caret' },
   { id: 'editor.yank', context: 'chat', default: ['ctrl+y'], description: 'insert the text last deleted' },
   { id: 'editor.undo', context: 'chat', default: ['ctrl+_'], description: 'undo' },
+  { id: 'editor.selectAll', context: 'chat', default: ['cmd+a'], description: 'select all of the input' },
+  { id: 'editor.copy', context: 'chat', default: ['cmd+c'], description: 'copy the selected input text' },
+  { id: 'editor.cut', context: 'chat', default: ['cmd+x'], description: 'cut the selected input text' },
+  { id: 'editor.selectLeft', context: 'chat', default: ['shift+left'], description: 'extend the selection one character left' },
+  { id: 'editor.selectRight', context: 'chat', default: ['shift+right'], description: 'extend the selection one character right' },
+  { id: 'editor.selectUp', context: 'chat', default: ['shift+up'], description: 'extend the selection one line up' },
+  { id: 'editor.selectDown', context: 'chat', default: ['shift+down'], description: 'extend the selection one line down' },
+  { id: 'editor.selectLineStart', context: 'chat', default: ['shift+home'], description: 'extend the selection to the line start' },
+  { id: 'editor.selectLineEnd', context: 'chat', default: ['shift+end'], description: 'extend the selection to the line end' },
+  { id: 'editor.selectWordLeft', context: 'chat', default: ['alt+shift+left', 'ctrl+shift+left'], description: 'extend the selection one word left' },
+  { id: 'editor.selectWordRight', context: 'chat', default: ['alt+shift+right', 'ctrl+shift+right'], description: 'extend the selection one word right' },
   { id: 'editor.up', context: 'chat', default: ['up'], description: 'line up, then older history' },
   { id: 'editor.down', context: 'chat', default: ['down'], description: 'line down, then newer history' },
   { id: 'history.search', context: 'chat', default: ['ctrl+r'], description: 'search the history' },
@@ -41,7 +52,7 @@ export const KEYS = [
   { id: 'run.stop', context: 'chat', default: ['escape'], description: 'stops the run' },
   { id: 'prompt.interrupt', context: 'chat', default: ['ctrl+c'], description: 'cancel the run or clear the input; twice on an empty input to exit' },
   { id: 'prompt.exit', context: 'chat', default: ['ctrl+d'], description: 'twice on an empty input to exit' },
-  { id: 'prompt.pasteImage', context: 'chat', default: ['ctrl+v', 'alt+v'], description: 'paste an image from the clipboard' },
+  { id: 'prompt.pasteImage', context: 'chat', default: ['ctrl+v', 'alt+v', 'cmd+v'], description: 'paste text or an image from the clipboard' },
   { id: 'shell.run', context: 'shell', default: ['enter'], description: 'run the command' },
   { id: 'shell.leave', context: 'shell', default: ['escape'], description: 'leave the shell mode' },
   { id: 'menu.up', context: 'menu', default: ['up'], description: 'move up in the menu' },
@@ -139,6 +150,17 @@ export type ActionId = (typeof KEYS)[number]['id'];
 
 export type ActionRow = KeyRow & { readonly id: ActionId };
 
+export type KeyStyle = 'macos' | 'standard';
+
+const STANDARD_KEYS: Readonly<Record<string, readonly KeySpec[]>> = {
+  'editor.lineStart': ['home'],
+  'editor.selectAll': ['ctrl+a', 'cmd+a'],
+  'editor.copy': ['ctrl+shift+c', 'cmd+c'],
+  'editor.cut': ['ctrl+shift+x', 'cmd+x'],
+};
+
+export const keysForStyle = (style: KeyStyle): readonly ActionRow[] => (style === 'macos' ? KEYS : KEYS.map((row) => ({ ...row, default: STANDARD_KEYS[row.id] ?? row.default })));
+
 export const RESERVED_KEYS: readonly KeySpec[] = ['ctrl+c', 'ctrl+d', 'ctrl+z', 'ctrl+m', 'ctrl+i', 'ctrl+['];
 
 const SPACE = 'space';
@@ -217,13 +239,19 @@ export type KeyTable = {
   actionOf(contexts: readonly KeyContext[], event: KeyEvent, plain?: 'plain'): ActionId | undefined;
   typedOf(event: KeyEvent): string | undefined;
   chordStep(contexts: readonly KeyContext[], pending: KeySpec | undefined, event: KeyEvent): ChordStep;
+  style(): KeyStyle;
+  selectionActionOf(event: KeyEvent, facts: SelectionFacts): SelectionAction | undefined;
 };
+
+export type SelectionAction = 'editor.copy' | 'editor.cut';
+
+export type SelectionFacts = { readonly selected: boolean; readonly busy: boolean };
 
 export const contextsOfRow = (row: KeyRow): readonly KeyContext[] => [row.context, ...(row.also ?? [])];
 
 export const readsIn = (row: KeyRow, context: string): boolean => contextsOfRow(row).some((own) => own === context);
 
-export const createKeyTable = (rows: readonly ActionRow[] = KEYS): KeyTable => {
+export const createKeyTable = (rows: readonly ActionRow[] = KEYS, style: KeyStyle = 'macos'): KeyTable => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const keysFor = (id: ActionId): readonly KeySpec[] => {
     const row = byId.get(id);
@@ -238,18 +266,30 @@ export const createKeyTable = (rows: readonly ActionRow[] = KEYS): KeyTable => {
     return undefined;
   };
   const startsWith = (contexts: readonly KeyContext[], prefix: KeySpec): boolean => rows.some((row) => contextsOfRow(row).some((context) => contexts.includes(context)) && row.default.some((spec) => spec.startsWith(`${prefix}${CHORD_JOIN}`)));
+  const actionOf = (contexts: readonly KeyContext[], event: KeyEvent, plain?: 'plain'): ActionId | undefined => {
+    const spec = plain === undefined ? keySpecOf(event) : pressedSpecOf(event);
+    return spec === undefined ? undefined : rowOf(contexts, spec)?.id;
+  };
+  const selectionActionOf = (event: KeyEvent, facts: SelectionFacts): SelectionAction | undefined => {
+    const action = actionOf(['chat'], event);
+    if (action === 'editor.copy' || action === 'editor.cut') return action;
+    if (style !== 'standard' || !facts.selected) return undefined;
+    const spec = keySpecOf(event);
+    if (spec === 'ctrl+c' && !facts.busy) return 'editor.copy';
+    if (spec === 'ctrl+x') return 'editor.cut';
+    return undefined;
+  };
   return {
     rows: () => rows,
     keysFor,
+    style: () => style,
+    selectionActionOf,
     hintFor: (id, reported = () => true) => keysFor(id).filter(reported).map(shownKey).join(HINT_JOIN),
     keyHint: (id) => {
       const [first] = keysFor(id);
       return first === undefined ? '' : shownKey(first);
     },
-    actionOf: (contexts, event, plain) => {
-      const spec = plain === undefined ? keySpecOf(event) : pressedSpecOf(event);
-      return spec === undefined ? undefined : rowOf(contexts, spec)?.id;
-    },
+    actionOf,
     typedOf: typedTextOf,
     chordStep: (contexts, pending, event) => {
       const pressed = pressedSpecOf(event);
@@ -267,7 +307,7 @@ export const DEFAULT_KEY_TABLE: KeyTable = createKeyTable();
 export const chordPressOf = (keys: KeyTable, id: ActionId): KeyTable => {
   const row = keys.rows().find((candidate) => candidate.id === id);
   const rowContexts = row === undefined ? [] : contextsOfRow(row);
-  return { ...keys, actionOf: (contexts) => (rowContexts.some((context) => contexts.includes(context)) ? id : undefined), typedOf: () => undefined };
+  return { ...keys, actionOf: (contexts) => (rowContexts.some((context) => contexts.includes(context)) ? id : undefined), typedOf: () => undefined, selectionActionOf: () => undefined };
 };
 
 export const newlineKeyHint = (keys: KeyTable, negotiation: NegotiationState): string => {

@@ -7,7 +7,7 @@ import { helpText } from '../../src/tui/slash.ts';
 import { capturedOf, captureTitle } from '../../src/tui/keys/capture.ts';
 import { createKeyBindings, ignoredNotice, KEY_FILE_MODE, KEY_FILE_STAT_MS } from '../../src/tui/keys/store.ts';
 import type { KeyFiles } from '../../src/tui/keys/store.ts';
-import { chordPressOf, createKeyTable, DEFAULT_KEY_TABLE, KEYS, keyReported, needsReport, newlineKeyHint } from '../../src/tui/keys/table.ts';
+import { chordPressOf, createKeyTable, DEFAULT_KEY_TABLE, KEYS, keyReported, keysForStyle, needsReport, newlineKeyHint } from '../../src/tui/keys/table.ts';
 import type { ActionId, KeyContext } from '../../src/tui/keys/table.ts';
 import type { KeyEvent, KeyName } from '../../src/tui/terminal/events.ts';
 import { seeded } from './screen-fakes.ts';
@@ -563,5 +563,42 @@ describe('a row read in a second context is a full member of it (also)', () => {
   it('shows the toggle once in /help, as before', () => {
     const shown = helpText({ commands: [], keys: DEFAULT_KEY_TABLE, negotiation: 'kitty', screen: 'fullscreen' });
     expect(shown.split('\n').filter((line) => line.includes('Focus the terminal pane'))).toHaveLength(1);
+  });
+});
+
+describe('the bindings of the key style of the platform', () => {
+  const standard = keysForStyle('standard');
+
+  it('resolves a file against the rows of the style, and keeps the style on the table', () => {
+    const report = resolveBindings(file(['chat', { 'ctrl+a': 'editor.lineStart' }]), standard);
+    expect(rejections(report)).toEqual([]);
+    expect(keysOf(report, 'editor.lineStart')).toEqual(['ctrl+a', 'home']);
+    expect(keysOf(report, 'editor.selectAll')).toEqual(['cmd+a']);
+    expect(createKeyTable(report.rows, 'standard').selectionActionOf(text('c', { ctrl: true }), { selected: true, busy: false })).toBe('editor.copy');
+  });
+
+  it('leaves the rows of the style when the file binds nothing, and does not let a file take ctrl+c or ctrl+x for copy and cut', () => {
+    expect(resolveBindings(file(), standard)).toEqual({ rows: standard, entries: [] });
+    expect(rejections(resolveBindings(file(['chat', { 'ctrl+c': 'editor.copy' }]), standard))).toEqual(['chat ctrl+c: ctrl+c is reserved']);
+    expect(rejections(resolveBindings(file(['chat', { 'ctrl+x': 'editor.cut' }]), standard))).toEqual(['chat ctrl+x: ctrl+x is both a key and the start of a chord in the context chat']);
+  });
+
+  it('gives a store the rows of its style, and lists the defaults of that style in /keybindings', async () => {
+    const files: KeyFiles = {
+      stat: async () => undefined,
+      read: async () => {
+        throw new Error('no file');
+      },
+      write: async () => undefined,
+    };
+    const store = createKeyBindings({ file: '/keys.json', shownFile: '~/keys.json', files, style: 'standard' });
+    await store.load();
+    expect(store.table().style()).toBe('standard');
+    expect(store.report().rows).toEqual(standard);
+    const { rows } = keybindingRows(store.report(), 'kitty', 'standard');
+    const label = (id: string): string => rows.map((row) => row.label).find((found) => found.startsWith(`${id} `)) ?? '';
+    expect(label('editor.selectAll')).toContain('ctrl+a, cmd+a');
+    expect(label('editor.selectAll')).not.toContain('(changed)');
+    expect(label('editor.lineStart')).not.toContain('(changed)');
   });
 });

@@ -208,6 +208,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const keyBindings = createKeyBindings({
     file: paths.keybindingsFile,
     shownFile: shortenHome(paths.keybindingsFile, paths.home),
+    style: ports.platform === 'darwin' ? 'macos' : 'standard',
     files: {
       stat: async (file) => ((await ports.files.exists(file)) ? ports.files.stat(file) : undefined),
       read: (file) => ports.files.readText(file),

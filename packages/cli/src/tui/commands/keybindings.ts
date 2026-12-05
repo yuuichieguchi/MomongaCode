@@ -4,8 +4,8 @@ import type { BindingEntry, BindingReport } from '../keys/bindings.ts';
 import { captureTitle } from '../keys/capture.ts';
 import { KEY_FILE_UNAVAILABLE } from '../keys/store.ts';
 import type { KeyBindings, KeyEdit } from '../keys/store.ts';
-import { contextsOfRow, isPlainKey, readsIn, KEYS, KEY_CONTEXTS, keyReported, needsReport, shownKey } from '../keys/table.ts';
-import type { ActionRow, KeySpec } from '../keys/table.ts';
+import { contextsOfRow, isPlainKey, readsIn, keysForStyle, KEY_CONTEXTS, keyReported, needsReport, shownKey } from '../keys/table.ts';
+import type { ActionRow, KeySpec, KeyStyle } from '../keys/table.ts';
 import type { OverlayPorts, PickRow } from '../picker.tsx';
 import { chooseThen } from '../flow-step.ts';
 import type { SlashCommand, SlashContext } from '../slash.ts';
@@ -32,14 +32,14 @@ export const resetOneQuestion = (action: string): string => `Reset ${action} to 
 
 export const rejectedLine = (entry: BindingEntry): string => `${entry.context}: ${entry.key} -> ${entry.action ?? 'null'}  rejected: ${entry.rejected ?? ''}`;
 
-const defaultsOf = (row: ActionRow): readonly KeySpec[] => KEYS.find((base) => base.id === row.id)?.default ?? [];
+const defaultsOf = (row: ActionRow, style: KeyStyle): readonly KeySpec[] => keysForStyle(style).find((base) => base.id === row.id)?.default ?? [];
 
 const sameKeys = (left: readonly KeySpec[], right: readonly KeySpec[]): boolean => left.length === right.length && left.every((key) => right.includes(key));
 
-export const actionRowLabel = (row: ActionRow, negotiation: NegotiationState): string => {
+export const actionRowLabel = (row: ActionRow, negotiation: NegotiationState, style: KeyStyle = 'macos'): string => {
   const keys = row.default.length === 0 ? NO_KEY : row.default.map(shownKey).join(', ');
   const marks = [
-    ...(sameKeys(row.default, defaultsOf(row)) ? [] : [CHANGED_MARK]),
+    ...(sameKeys(row.default, defaultsOf(row, style)) ? [] : [CHANGED_MARK]),
     ...(row.default.some((key) => needsReport(key) && !keyReported(key, negotiation)) ? [MAY_NOT_REPORT] : []),
   ];
   return [`${row.id}  ${keys}  ${row.description}`, ...marks].join(' ');
@@ -47,7 +47,7 @@ export const actionRowLabel = (row: ActionRow, negotiation: NegotiationState): s
 
 type Listed = { readonly kind: 'open' } | { readonly kind: 'reset-all' } | { readonly kind: 'action'; readonly row: ActionRow } | { readonly kind: 'heading' };
 
-export const keybindingRows = (report: BindingReport, negotiation: NegotiationState): { rows: PickRow[]; listed: Listed[] } => {
+export const keybindingRows = (report: BindingReport, negotiation: NegotiationState, style: KeyStyle = 'macos'): { rows: PickRow[]; listed: Listed[] } => {
   const rows: PickRow[] = [{ label: OPEN_FILE_ROW }, { label: RESET_ALL_ROW }];
   const listed: Listed[] = [{ kind: 'open' }, { kind: 'reset-all' }];
   for (const context of KEY_CONTEXTS) {
@@ -56,7 +56,7 @@ export const keybindingRows = (report: BindingReport, negotiation: NegotiationSt
     rows.push({ label: context, separator: true });
     listed.push({ kind: 'heading' });
     for (const row of inContext) {
-      rows.push({ label: actionRowLabel(row, negotiation) });
+      rows.push({ label: actionRowLabel(row, negotiation, style) });
       listed.push({ kind: 'action', row });
     }
   }
@@ -97,7 +97,7 @@ const bind = async (context: SlashContext, row: ActionRow, spec: KeySpec): Promi
 };
 
 const unbind = async (context: SlashContext, row: ActionRow): Promise<void> => {
-  const edit: KeyEdit = (document) => withoutKeysOf(document, { ...row, default: defaultsOf(row) }, row.default);
+  const edit: KeyEdit = (document) => withoutKeysOf(document, { ...row, default: defaultsOf(row, context.keyBindings.store.table().style()) }, row.default);
   const after = context.keyBindings.store.preview(edit).rows.find((other) => other.id === row.id);
   if (after !== undefined && after.default.length > 0) {
     context.info(`rejected: ${REASONS.noKey(row.id)}`);
@@ -128,7 +128,8 @@ export const keybindingsCommand: SlashCommand = {
     let at = 0;
     for (;;) {
       const report = store.report();
-      const { rows, listed } = keybindingRows(report, context.negotiation);
+      const style = store.table().style();
+      const { rows, listed } = keybindingRows(report, context.negotiation, style);
       const acted = await chooseThen(
         choose,
         () => ({
@@ -161,7 +162,7 @@ export const keybindingsCommand: SlashCommand = {
           }
           const { row } = chosen;
           if (choice.alt) {
-            if (await resetConfirmed(context, resetOneQuestion(row.id))) await save(context, (document) => withDefaultsOf(document, { ...row, default: defaultsOf(row) }));
+            if (await resetConfirmed(context, resetOneQuestion(row.id))) await save(context, (document) => withDefaultsOf(document, { ...row, default: defaultsOf(row, style) }));
           } else await rebind(context, row);
           return true;
         },

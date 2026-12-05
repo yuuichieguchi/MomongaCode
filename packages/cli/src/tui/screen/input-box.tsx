@@ -1,7 +1,7 @@
 import { Box, Text, useCursor } from 'ink';
 import { escapeTerminalLine } from '@momonga/protocol';
-import { characterEndAfter } from '../editor.ts';
-import type { EditorState } from '../editor.ts';
+import { characterEndAfter, selectionOf } from '../editor.ts';
+import type { EditorState, TextSelection } from '../editor.ts';
 import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
 import { INPUT_BOX_FRAME_ROWS } from './constants.ts';
 import { Control } from './control.tsx';
@@ -80,11 +80,7 @@ export const inputRowsOf = (editor: EditorState, columns: number, prefixWidth = 
 
 const windowTopOf = (layout: InputLayout, visible: number): number => Math.max(0, layout.caretRow - visible + 1);
 
-export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number, prefixWidth = 0): number | undefined => {
-  if (textRow >= visible) return undefined;
-  const layout = layoutInput(editor.text, editor.cursor, columns, prefixWidth);
-  const row = layout.rows[windowTopOf(layout, visible) + textRow];
-  if (row === undefined) return undefined;
+const offsetInRow = (row: InputRow, column: number, prefixWidth: number): number => {
   const wanted = column - 1 - CARD_TEXT_LEFT - prefixWidth;
   if (isPrintableAscii(row.text)) {
     if (row.text.length === 0) return row.end;
@@ -99,12 +95,61 @@ export const inputOffsetAt = (editor: EditorState, columns: number, visible: num
   return row.end;
 };
 
+export const inputOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number, prefixWidth = 0): number | undefined => {
+  if (textRow >= visible) return undefined;
+  const layout = layoutInput(editor.text, editor.cursor, columns, prefixWidth);
+  const row = layout.rows[windowTopOf(layout, visible) + textRow];
+  return row === undefined ? undefined : offsetInRow(row, column, prefixWidth);
+};
+
+export const inputDragOffsetAt = (editor: EditorState, columns: number, visible: number, textRow: number, column: number, prefixWidth = 0): number => {
+  const layout = layoutInput(editor.text, editor.cursor, columns, prefixWidth);
+  const top = windowTopOf(layout, visible);
+  if (textRow < 0) return layout.rows[top]?.start ?? 0;
+  const row = layout.rows[top + textRow];
+  if (textRow >= visible || row === undefined) return layout.rows[Math.min(layout.rows.length - 1, top + visible - 1)]?.end ?? editor.text.length;
+  return offsetInRow(row, column, prefixWidth);
+};
+
 const HIDDEN_MARK = '•';
 
 const caretPlace = (text: string, cursor: number, hidden: boolean): { text: string; cursor: number } => {
   if (!hidden) return { text, cursor };
   const marks = (part: string): string => HIDDEN_MARK.repeat(segmentsOf(part).length);
   return { text: marks(text), cursor: marks(text.slice(0, cursor)).length };
+};
+
+const shownSelection = (editor: EditorState, hidden: boolean): TextSelection | undefined => {
+  const selection = selectionOf(editor);
+  if (selection === undefined || !hidden) return selection;
+  const marks = (part: string): number => segmentsOf(part).length;
+  return { start: marks(editor.text.slice(0, selection.start)), end: marks(editor.text.slice(0, selection.end)) };
+};
+
+const selectedColumnsOf = (row: InputRow, selection: TextSelection | undefined): readonly [number, number] | undefined => {
+  if (selection === undefined) return undefined;
+  const from = Math.max(row.start, selection.start) - row.start;
+  const to = Math.min(row.end, selection.end) - row.start;
+  return to > from ? [from, to] : undefined;
+};
+
+const crossesLineBreak = (row: InputRow, selection: TextSelection | undefined): boolean => selection !== undefined && row.text === '' && selection.start <= row.start && row.end < selection.end;
+
+type Part = { text: string; selected: boolean; caret: boolean };
+
+const partsOf = (text: string, selected: readonly [number, number] | undefined, caret: readonly [number, number] | undefined): Part[] => {
+  const cuts = [...new Set([0, text.length, ...(selected ?? []), ...(caret ?? [])].map((cut) => Math.max(0, Math.min(cut, text.length))))].sort((left, right) => left - right);
+  const parts: Part[] = [];
+  for (let index = 0; index + 1 < cuts.length; index += 1) {
+    const from = cuts[index] ?? 0;
+    const to = cuts[index + 1] ?? from;
+    parts.push({
+      text: text.slice(from, to),
+      selected: selected !== undefined && from >= selected[0] && to <= selected[1],
+      caret: caret !== undefined && from >= caret[0] && to <= caret[1],
+    });
+  }
+  return parts;
 };
 
 export type EditorViewProps = { editor: EditorState; columns: number; rows: number | undefined; hidden: boolean; framed: boolean };
@@ -123,20 +168,40 @@ export function EditorView({ editor, columns, rows, hidden, framed }: EditorView
   const layout = layoutInput(shown.text, shown.cursor, columns, FIRST_PREFIX.length);
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
+  const selection = shownSelection(editor, hidden);
   return (
     <Box flexDirection="column" {...(framed ? { borderStyle: 'round' as const, ...borderOf('border'), paddingX: 1 } : {})}>
       {layout.rows.slice(first, first + visible).map((row, offset) => {
         const index = first + offset;
         const prefix = index === 0 ? FIRST_PREFIX : REST_PREFIX;
-        if (index !== layout.caretRow) return <Text key={index}>{`${prefix}${row.drawn}`}</Text>;
+        const selected = selectedColumnsOf(row, selection);
+        const emptySelected = crossesLineBreak(row, selection);
+        const isCaretRow = index === layout.caretRow;
+        if (selected === undefined && !emptySelected) {
+          if (!isCaretRow) return <Text key={index}>{`${prefix}${row.drawn}`}</Text>;
+          const caret = shown.cursor - row.start;
+          const atCaret = row.text.slice(caret, characterEndAfter(row.text, caret));
+          return (
+            <Text key={index}>
+              {prefix}
+              {inertText(row.text.slice(0, caret))}
+              <Text inverse>{atCaret === '' ? ' ' : inertText(atCaret)}</Text>
+              {inertText(row.text.slice(caret + atCaret.length))}
+            </Text>
+          );
+        }
         const caret = shown.cursor - row.start;
-        const atCaret = row.text.slice(caret, characterEndAfter(row.text, caret));
+        const atCaret = isCaretRow ? row.text.slice(caret, characterEndAfter(row.text, caret)) : '';
+        const parts = partsOf(row.text, selected, isCaretRow && atCaret !== '' ? [caret, caret + atCaret.length] : undefined);
         return (
           <Text key={index}>
             {prefix}
-            {inertText(row.text.slice(0, caret))}
-            <Text inverse>{atCaret === '' ? ' ' : inertText(atCaret)}</Text>
-            {inertText(row.text.slice(caret + atCaret.length))}
+            {parts.map((part, partIndex) => (
+              <Text key={partIndex} {...(part.caret ? { inverse: true } : part.selected ? selectionOver(undefined) : {})}>
+                {inertText(part.text)}
+              </Text>
+            ))}
+            {isCaretRow && atCaret === '' ? <Text inverse> </Text> : emptySelected ? <Text {...selectionOver(undefined)}> </Text> : null}
           </Text>
         );
       })}
@@ -311,6 +376,7 @@ export function CardText({ editor, columns, left, top, rows, mark, inactiveHint,
   const visible = rows ?? layout.rows.length;
   const first = windowTopOf(layout, visible);
   const inactive = inactiveHint !== undefined;
+  const selection = inactive ? undefined : selectionOf(editor);
   setCursorPosition(inactive || !caret ? undefined : { x: left + CARD_TEXT_LEFT + prefixWidth + layout.caretCol, y: top + layout.caretRow - first });
   if (inactive && editor.text === '') {
     return (
@@ -326,12 +392,30 @@ export function CardText({ editor, columns, left, top, rows, mark, inactiveHint,
       </Text>
     );
   }
-  return layout.rows.slice(first, first + visible).map((row, index) => (
-    <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
-      {`${first + index === 0 ? firstPrefix : restPrefix}${row.drawn}`}
-      {ghost === undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns, prefixWidth), layout.caretCol)}</Text>}
-    </Text>
-  ));
+  return layout.rows.slice(first, first + visible).map((row, index) => {
+    const selected = selectedColumnsOf(row, selection);
+    const emptySelected = crossesLineBreak(row, selection);
+    const body =
+      selected === undefined && !emptySelected ? (
+        row.drawn
+      ) : (
+        <>
+          {partsOf(row.text, selected, undefined).map((part, partIndex) => (
+            <Text key={partIndex} {...(part.selected ? selectionOver('surface.input') : {})}>
+              {inertText(part.text)}
+            </Text>
+          ))}
+          {emptySelected ? <Text {...selectionOver('surface.input')}> </Text> : null}
+        </>
+      );
+    return (
+      <Text key={first + index} {...(inactive ? styleOf(['dim']) : {})} wrap="truncate">
+        {first + index === 0 ? firstPrefix : restPrefix}
+        {body}
+        {ghost === undefined || selection !== undefined || first + index !== layout.caretRow ? null : <Text {...styleOf(['dim'])}>{ghostCells(ghost, textColumns(columns, prefixWidth), layout.caretCol)}</Text>}
+      </Text>
+    );
+  });
 }
 
 const CHIP_PADDING = ' ';

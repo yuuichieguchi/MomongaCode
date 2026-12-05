@@ -198,6 +198,7 @@ export type FakeBackendOptions = {
   settingsPlace?: { home: string; projectDir: string };
   files?: readonly string[];
   clipboard?: ClipboardContent;
+  copyOutcome?: { kind: 'failed'; cause: string };
   shell?: UserInputBackend['shell'];
   pendingShell?: readonly UserShellRecord[];
   mcpServers?: readonly McpServerView[];
@@ -1056,7 +1057,7 @@ export const fakeBackend = (options: FakeBackendOptions = {}): FakeBackend => {
     terminal,
     copyToClipboard: async (text) => {
       record(`copy:${text}`);
-      return { kind: 'copied', characters: [...text].length };
+      return options.copyOutcome ?? { kind: 'copied', characters: [...text].length };
     },
     skills: async () => ({ skills: [...(options.skills ?? [])], warnings: [...(options.skillWarnings ?? [])] }),
     agents: async () => ({ agents: [...(options.agents ?? [])], warnings: [] }),

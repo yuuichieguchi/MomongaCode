@@ -41,7 +41,7 @@ import { Abandoned, currentStep, isAbandoned, untilAborted } from './flow-step.t
 import { skillCommands } from './commands/skills.ts';
 import { createReplayQueue } from './replay.ts';
 import type { ReplayQueue } from './replay.ts';
-import { applyAction, emptyEditor, enterOf, expandedText, heldMessageOf, insertPaste, insertSpan, insertText, isEditorAction, placeCaret, placeMessages, placeText, pushHistory, withHistory } from './editor.ts';
+import { applyAction, clearSelection, emptyEditor, enterOf, expandedText, hasSelection, heldMessageOf, insertPaste, insertSpan, insertText, isEditorAction, lineRangeAt, placeCaret, placeMessages, placeText, pushHistory, selectRange, wordRangeAt, withHistory } from './editor.ts';
 import type { HeldMessage } from './editor.ts';
 import { acceptOf, ghostOf, suggestionAskOf } from './suggestion.ts';
 import type { SuggestionRunEnd } from './suggestion.ts';
@@ -72,7 +72,7 @@ import type { ModelDropUpAction, ModelDropUpModelItem, ModelDropUpProvider } fro
 import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
 import type { ModelsEdit } from '../commands/models.ts';
 import { wholeNumberWithin } from '../models-check.ts';
-import { CardText, ChipsRow, InfoRow, PLAIN_MARK, ghostCells, infoControlAt, infoLayout, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, prefixWidthOf, textColumns } from './screen/input-box.tsx';
+import { CardText, ChipsRow, InfoRow, PLAIN_MARK, ghostCells, infoControlAt, infoLayout, inputDragOffsetAt, inputOffsetAt, inputRowsOf, keptDraftLine, layoutInput, prefixWidthOf, textColumns } from './screen/input-box.tsx';
 import type { InfoControl } from './screen/input-box.tsx';
 import { HomeView, HOME_SUGGESTIONS, homeCardAt, homeLayout, homeNoticeLines } from './screen/home.tsx';
 import { SidebarView, openSessionIndexOf, resolvedSidebarFocus, sameSidebarTarget, sidebarHitAt, sidebarRowsOf, sidebarSectionAt, sidebarSectionsOf, sidebarShownItemsOf, sidebarTargetsOf, sidebarTopShowing, sidebarWheelTopOf } from './screen/sidebar.tsx';
@@ -91,7 +91,7 @@ import type { EarlyInput } from './screen/early-input.ts';
 import { untilNextKey } from './screen/input.ts';
 import type { ScreenTerminal } from './screen/input.ts';
 import type { RowAllocation, RowRequests } from './screen/layout.ts';
-import { LAYOUT_CHIPS_ROWS, allocate, drawnTranscriptRows, infoRowOf, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
+import { LAYOUT_CHIPS_ROWS, allocate, drawnTranscriptRows, infoRowOf, inputTextRowAt, inputTopOf, menuRowsCap, panelRowsCap, regionAt, scrollbackRows } from './screen/layout.ts';
 import { useTerminalPane } from './screen/use-terminal-pane.ts';
 import type { TerminalPaneView } from './screen/use-terminal-pane.ts';
 import { useTerminalPointer } from './screen/use-terminal-pointer.ts';
@@ -131,9 +131,11 @@ import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { listedModelOf } from '../commands/models.ts';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
 import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
-import { extractSelection } from './screen/selection.ts';
+import { createClickCounter, extractSelection } from './screen/selection.ts';
 import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS, WHEEL_ROWS } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
+import { copyEditorSelection as copyEditorText, cutEditorSelection as cutEditorText } from './screen/editor-clipboard.ts';
+import type { EditorClipboardPorts, EditorTarget } from './screen/editor-clipboard.ts';
 
 const READING_CLIPBOARD = 'reading the clipboard';
 import type { KeyEvent, MouseEvent, TerminalEvent } from './terminal/events.ts';
@@ -247,6 +249,14 @@ type Size = { readonly columns: number; readonly rows: number };
 const SEND_MARK_KEY: KeyEvent = { type: 'key', name: 'enter', ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
 
 const sizeChanged = (now: Size, painted: Size | undefined): boolean => painted === undefined || now.columns !== painted.columns || now.rows !== painted.rows;
+
+type InputDrag = { readonly anchor: number; readonly mode: 'char' | 'word' | 'line'; readonly start: number; readonly end: number; readonly selecting: boolean };
+
+const extendedInputSelection = (state: EditorState, drag: InputDrag, offset: number): EditorState => {
+  if (drag.mode === 'char') return selectRange(state, drag.anchor, offset);
+  const range = drag.mode === 'word' ? wordRangeAt(state, offset) : lineRangeAt(state, offset);
+  return offset < drag.start ? selectRange(state, drag.end, range.start) : selectRange(state, drag.start, range.end);
+};
 
 const paintDue = (shown: boolean, screen: ScreenMode, size: Size, altScreenHeld: boolean, painted: Size | undefined): boolean =>
   (screen === 'scrollback' && shown) !== altScreenHeld || (shown && sizeChanged(size, painted));
@@ -456,6 +466,8 @@ export function App(props: AppProps) {
   const listPress = useRef<{ row: number; col: number } | undefined>(undefined);
   const infoPress = useRef<{ control: InfoControl; row: number; col: number } | undefined>(undefined);
   const homePress = useRef<{ card: number; row: number; col: number } | undefined>(undefined);
+  const inputDrag = useRef<InputDrag | undefined>(undefined);
+  const [inputClicks] = useState(() => createClickCounter<number>(() => props.now(), (left, right) => left === right));
   const sidebarPress = useRef<{ row: number; col: number } | undefined>(undefined);
   const [sidebarFocus, setSidebarFocus] = useState<SidebarTargetEntry | undefined>(undefined);
   const sidebarFocusRef = useRef<SidebarTargetEntry | undefined>(undefined);
@@ -1751,6 +1763,7 @@ export function App(props: AppProps) {
     interruptRun: () => cancelAndArmExit('prompt.interrupt'),
     stopActive: () => cancelNewest(),
     reportError,
+    toast: (text) => view.showToast(text),
     fail,
     exit: leaveFromPrompt,
     append,
@@ -2984,10 +2997,28 @@ export function App(props: AppProps) {
     else if (content.kind === 'image') {
       imageCount.current += 1;
       const label = imageSpanLabel(imageCount.current);
-      replaceEditor(insertSpan(editorRef.current, label));
+      replaceEditor(insertSpan(clearSelection(editorRef.current), label));
       setAttachments([...attachmentsRef.current, { file: label, image: content.image, label }]);
     }
   };
+
+  const clearOtherSelections = (): void => {
+    view.clearSelection();
+    if (pane.selection() !== undefined) pane.select(undefined);
+  };
+
+  const editorClipboard: EditorClipboardPorts = {
+    copy: (text) => backend.copyToClipboard(text),
+    read: (signal) => backend.userInput.readClipboard(signal),
+    toast: (text) => view.showToast(text),
+    reportError,
+  };
+
+  const mainEditorTarget: EditorTarget = { get: () => editorRef.current, set: replaceEditor, active: () => !unmounted.current };
+
+  const copyEditorSelection = (state: EditorState): void => copyEditorText(editorClipboard, state);
+
+  const cutEditorSelection = (current: EditorState): void => cutEditorText(editorClipboard, mainEditorTarget, current);
 
   const runShell = (): void => {
     const outcome = enterOf(editorRef.current);
@@ -3277,7 +3308,7 @@ export function App(props: AppProps) {
     }
   };
 
-  const onEditorAction = (action: ActionId | undefined, typed: string | undefined): void => {
+  const onEditorAction = (action: ActionId | undefined, typed: string | undefined, event: KeyEvent, pressed: KeyTable): void => {
     const starting = phase.kind === 'starting';
     const working = (busyRef.current && !betweenRuns.current) || tasks.active() || commands.length > 0;
     const current = editorRef.current;
@@ -3295,6 +3326,19 @@ export function App(props: AppProps) {
         const first = sidebarTargetsOf(sidebarFactsNow())[0];
         if (first !== undefined) focusSidebar(first);
       }
+      return;
+    }
+    const selectionAction = pressed.selectionActionOf(event, { selected: hasSelection(current), busy: working });
+    if (selectionAction === 'editor.copy') {
+      copyEditorSelection(current);
+      return;
+    }
+    if (selectionAction === 'editor.cut') {
+      cutEditorSelection(current);
+      return;
+    }
+    if ((action === 'run.stop' || action === 'shell.leave') && hasSelection(current)) {
+      replaceEditor(clearSelection(current));
       return;
     }
     if (homeShownRef.current && current.text === '' && !busyRef.current) {
@@ -3353,8 +3397,11 @@ export function App(props: AppProps) {
     else if (action === 'prompt.pasteImage') runFlow(pasteFromClipboard);
     else if (action === 'editor.deleteBefore' && current.text === '' && attachmentsRef.current.length > 0) setAttachments(attachmentsRef.current.slice(0, -1));
     else if (action === 'editor.down' && current.text === '' && applyAction(current, action) === current && !sidebarShownRef.current && listRows().length > 0) chooseRow({ kind: 'main' });
-    else if (isEditorAction(action)) replaceEditor(applyAction(current, action));
-    else if (action === undefined && typed !== undefined) replaceEditor(typedIntoDraft(current, typed));
+    else if (isEditorAction(action)) {
+      const next = applyAction(current, action);
+      replaceEditor(next);
+      if (hasSelection(next)) clearOtherSelections();
+    } else if (action === undefined && typed !== undefined) replaceEditor(typedIntoDraft(current, typed));
   };
 
   const baseRouteFacts = (): Omit<KeyRouteFacts, 'suggestionShown'> => ({
@@ -3401,8 +3448,9 @@ export function App(props: AppProps) {
     if (route === 'shell') {
       const shellAction = pressed.actionOf(SHELL_CONTEXTS, event);
       if (shellAction === 'shell.run') runShell();
+      else if (shellAction === 'shell.leave' && hasSelection(editorRef.current)) replaceEditor(clearSelection(editorRef.current));
       else if (shellAction === 'shell.leave' || (action === 'editor.deleteBefore' && editorRef.current.text === '')) leaveShell();
-      else if (action !== 'prompt.submit' && action !== 'prompt.queue' && action !== 'prompt.steer') onEditorAction(action, typed);
+      else if (action !== 'prompt.submit' && action !== 'prompt.queue' && action !== 'prompt.steer') onEditorAction(action, typed, event, pressed);
       return;
     }
     if (route === 'menu') {
@@ -3488,7 +3536,7 @@ export function App(props: AppProps) {
       if (menuAct !== undefined) placeMenuText(menuAct.text);
       if (menuAct?.kind === 'complete') return;
       if (menuAction === 'menu.left' || menuAction === 'menu.right') {
-        onEditorAction(pressed.actionOf(EDITOR_CONTEXTS, event), typed);
+        onEditorAction(pressed.actionOf(EDITOR_CONTEXTS, event), typed, event, pressed);
         return;
       }
     }
@@ -3500,7 +3548,7 @@ export function App(props: AppProps) {
         return;
       }
     }
-    onEditorAction(action, typed);
+    onEditorAction(action, typed, event, pressed);
   };
 
   const focusedEmulator = (): Emulator => {
@@ -4043,6 +4091,9 @@ export function App(props: AppProps) {
     timers,
     partlyHanded: () => shownFeed.partlyHanded(),
     reprintGeneration: historyGeneration,
+    onSelect: () => {
+      if (hasSelection(editorRef.current)) replaceEditor(clearSelection(editorRef.current));
+    },
   });
   const followRows = listFollows ? drawnTranscriptRows(allocation.viewport, view.window.rows.length) : undefined;
   const paneTop = settingsShown ? settingsAllocation.viewport : allocation.header + (panel === undefined ? allocation.viewport : (followRows ?? allocation.viewport));
@@ -4059,6 +4110,9 @@ export function App(props: AppProps) {
     openLink: (url) => backend.openUrl(url, untilNextKey(terminal.input), (message) => reportError(new Error(message))),
     showToast: (text) => view.showToast(text),
     reportError,
+    onSelect: () => {
+      if (hasSelection(editorRef.current)) replaceEditor(clearSelection(editorRef.current));
+    },
   });
   shownSourceRef.current = view.source;
   const reprintWanted = reprintDue(terminalState.screen, terminalState.size, printedAt.current, () => shownFeed.outdated(view.source));
@@ -4346,7 +4400,10 @@ export function App(props: AppProps) {
     return false;
   };
   const onInputPress = useEffectEvent((event: TerminalEvent): boolean => {
-    if (!fullscreen || switching || panel !== undefined || inspector.shown) return false;
+    if (!fullscreen || switching || panel !== undefined || inspector.shown) {
+      inputDrag.current = undefined;
+      return false;
+    }
     if (event.type !== 'mouse' || event.button !== 'left') return false;
     const pressedHome = homePress.current;
     if (event.kind === 'release' && pressedHome !== undefined) {
@@ -4377,7 +4434,21 @@ export function App(props: AppProps) {
       }
       return true;
     }
+    const dragging = inputDrag.current;
+    if (dragging !== undefined && event.kind === 'move') {
+      const offset = inputDragOffsetAt(editorRef.current, columns, allocation.input, inputTextRowAt(allocation, event.row, paneRows), event.col, cardPrefixWidth);
+      const next = extendedInputSelection(editorRef.current, dragging, offset);
+      replaceEditor(next);
+      if (hasSelection(next) && !dragging.selecting) inputDrag.current = { ...dragging, selecting: true };
+      return true;
+    }
+    if (dragging !== undefined && event.kind === 'release') {
+      inputDrag.current = undefined;
+      if (dragging.selecting && hasSelection(editorRef.current) && copyOnSelect) copyEditorSelection(editorRef.current);
+      return true;
+    }
     if (event.kind !== 'press') return false;
+    inputDrag.current = undefined;
     homePress.current = undefined;
     infoPress.current = undefined;
     const hit = inputShown ? regionAt(allocation, event.row, paneRows) : undefined;
@@ -4407,8 +4478,21 @@ export function App(props: AppProps) {
       return false;
     }
     if (hit?.region !== 'input') return false;
-    const offset = inputOffsetAt(editor, columns, allocation.input, hit.row, event.col, cardPrefixWidth);
-    if (offset !== undefined) replaceEditor(placeCaret(editorRef.current, offset));
+    const offset = inputOffsetAt(editorRef.current, columns, allocation.input, hit.row, event.col, cardPrefixWidth);
+    if (offset === undefined) return true;
+    clearOtherSelections();
+    const count = inputClicks(offset);
+    const current = editorRef.current;
+    if (count === 1) {
+      const placed = placeCaret(current, offset);
+      replaceEditor(placed);
+      inputDrag.current = { anchor: placed.cursor, mode: 'char', start: placed.cursor, end: placed.cursor, selecting: false };
+      return true;
+    }
+    const range = count === 2 ? wordRangeAt(current, offset) : lineRangeAt(current, offset);
+    const selected = selectRange(current, range.start, range.end);
+    replaceEditor(selected);
+    inputDrag.current = { anchor: range.start, mode: count === 2 ? 'word' : 'line', start: range.start, end: range.end, selecting: hasSelection(selected) };
     return true;
   });
   useEffect(() => columnTerminal.input.claim('input-caret', (event) => onInputPress(event)), [columnTerminal]);
@@ -4562,8 +4646,15 @@ export function App(props: AppProps) {
   });
   useEffect(() => terminal.input.observe((event) => onPointer(event)), [terminal]);
   const shownHover = hovered !== undefined && hovered.screen === screenOfHover && fullscreen && !switching && !toolView.shown ? drawnHoverAt(hovered.at) : undefined;
+  const activeEditorSelected = (): boolean => {
+    const route = keyRouteOf(routeFacts());
+    if (route === 'editor' || route === 'shell' || route === 'menu' || route === 'suggestion') return hasSelection(editorRef.current);
+    if (route === 'overlay' || route === 'prompt') return prompts.hasEditorSelection();
+    return false;
+  };
   const onChord = useEffectEvent((event: TerminalEvent): boolean => {
     if (event.type !== 'key') return false;
+    if (chord.current === undefined && activeEditorSelected() && keys.selectionActionOf(event, { selected: true, busy: busyRef.current }) === 'editor.cut') return false;
     const step = keys.chordStep(chordContextsOf(routeFacts()), chord.current, event);
     chord.current = step.kind === 'pending' ? step.prefix : undefined;
     if (step.kind === 'none') return false;

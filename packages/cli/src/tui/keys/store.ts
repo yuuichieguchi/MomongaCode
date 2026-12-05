@@ -1,7 +1,7 @@
 import { EMPTY_KEY_DOCUMENT, KEY_FILE_MAX_BYTES, keyDocumentText, parseKeyFile, REASONS, resolveBindings } from './bindings.ts';
 import type { BindingReport, KeyDocument } from './bindings.ts';
-import { createKeyTable, KEYS } from './table.ts';
-import type { KeyTable } from './table.ts';
+import { createKeyTable, keysForStyle } from './table.ts';
+import type { KeyStyle, KeyTable } from './table.ts';
 
 export const KEY_FILE_MODE = 0o600;
 export const KEY_FILE_STAT_MS = 1000;
@@ -55,11 +55,13 @@ export type KeyBindingsOptions = {
   file: string;
   shownFile: string;
   files: KeyFiles;
+  style?: KeyStyle;
 };
 
 export const reloadFailed = (shownFile: string, error: unknown): string => `${shownFile} could not be read: ${error instanceof Error ? error.message : String(error)}`;
 
-export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions): KeyBindings => {
+export const createKeyBindings = ({ file, shownFile, files, style = 'macos' }: KeyBindingsOptions): KeyBindings => {
+  const base = keysForStyle(style);
   const listeners = new Set<() => void>();
   const noticeListeners = new Set<(text: string) => void>();
   const unheard: string[] = [];
@@ -70,8 +72,8 @@ export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions
   };
 
   let document: KeyDocument = EMPTY_KEY_DOCUMENT;
-  let report: BindingReport = { rows: KEYS, entries: [] };
-  let table = createKeyTable(report.rows);
+  let report: BindingReport = { rows: base, entries: [] };
+  let table = createKeyTable(report.rows, style);
   let seen: KeyFileStat | undefined;
   let statAt: number | undefined;
   let reading = false;
@@ -79,7 +81,7 @@ export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions
 
   const publish = (next: BindingReport): void => {
     report = next;
-    table = createKeyTable(next.rows);
+    table = createKeyTable(next.rows, style);
     for (const listener of [...listeners]) listener();
   };
 
@@ -89,7 +91,7 @@ export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions
     seen = found;
     if (found === undefined) {
       document = EMPTY_KEY_DOCUMENT;
-      publish(resolveBindings(document));
+      publish(resolveBindings(document, base));
       return undefined;
     }
     if (found.size > KEY_FILE_MAX_BYTES) refuse(REASONS.tooLarge);
@@ -98,7 +100,7 @@ export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions
       if (parsed.kind === 'refused') refuse(parsed.reason);
       else {
         document = parsed.document;
-        publish(resolveBindings(document));
+        publish(resolveBindings(document, base));
       }
     }
     return ignoredNotice(report, shownFile);
@@ -154,14 +156,14 @@ export const createKeyBindings = ({ file, shownFile, files }: KeyBindingsOptions
     },
     load: async () => readAndTell(await files.stat(file)),
     poll,
-    preview: (edit) => resolveBindings(edit(document)),
+    preview: (edit) => resolveBindings(edit(document), base),
     change: async (edit) => {
       if (report.fileProblem !== undefined) throw new Error(`${shownFile} cannot be changed here (${report.fileProblem}); correct or remove the file first`);
       const next = edit(document);
       await files.write(file, keyDocumentText(next), KEY_FILE_MODE);
       seen = await files.stat(file);
       document = next;
-      publish(resolveBindings(next));
+      publish(resolveBindings(next, base));
       return report;
     },
   };

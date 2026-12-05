@@ -7,7 +7,7 @@ import { currentRequest, decide, enterValue, leaveFields, withError } from '../.
 import type { ElicitationDecision, ElicitationFlow } from '../../elicit/flow.ts';
 import { PASTED_CALLBACK_MAX_BYTES, pastedCallbackProblem } from '../../plan/sign-in.ts';
 import type { TuiBackend } from '../backend.ts';
-import { applyAction, applyKeyEvent, emptyEditor, insertText, placeText } from '../editor.ts';
+import { applyAction, applyKeyEvent, clearSelection, emptyEditor, hasSelection, insertText, placeText, selectionOf } from '../editor.ts';
 import type { EditorState } from '../editor.ts';
 import { editorUnsetHint } from '../external-editor.ts';
 import type { ExternalEditorPort } from '../external-editor.ts';
@@ -20,6 +20,8 @@ import type { SelectFrame, SelectLayout, SelectLine, SelectOutcome, SelectSpec, 
 import type { KeyEvent, TerminalEvent } from '../terminal/events.ts';
 import { promptTakesFocus, toolOf, withElicitationFlow } from '../transcript.ts';
 import type { Entry, PendingApproval, PendingElicitation } from '../transcript.ts';
+import { actOnClipboardKey as actOnEditorClipboardKey } from './editor-clipboard.ts';
+import type { ClipboardTarget, EditorClipboardPorts } from './editor-clipboard.ts';
 import { WHEEL_ROWS } from './constants.ts';
 import { untilNextKey } from './input.ts';
 import type { ScreenTerminal } from './input.ts';
@@ -99,6 +101,7 @@ export type PromptsHost = {
   interruptRun(): void;
   stopActive(): void;
   reportError(error: unknown): void;
+  toast?(text: string): void;
   fail(error: unknown): void;
   exit(): void;
   append(entry: Entry): void;
@@ -130,6 +133,7 @@ export type Prompts = {
   overlayKey(event: KeyEvent, keys: KeyTable): boolean;
   runPromptKey(event: KeyEvent, keys: KeyTable): boolean;
   paste(text: string): boolean;
+  hasEditorSelection(): boolean;
   panel(facts: PanelFacts): DrawnPanel | undefined;
   press(facts: PanelFacts, row: number, col?: number): void;
   hover(facts: PanelFacts, row: number, col?: number): boolean;
@@ -710,8 +714,40 @@ export const usePrompts = (host: PromptsHost): Prompts => {
 
   const isSpaceKey = (event: KeyEvent, keys: KeyTable): boolean => keys.typedOf(event) === ' ';
 
+  const clipboardPorts: EditorClipboardPorts = {
+    copy: (text) => backend.copyToClipboard(text),
+    read: (signal) => backend.userInput.readClipboard(signal),
+    toast: (text) => host.toast?.(text),
+    reportError: host.reportError,
+  };
+
+  const actOnClipboardKey = (target: ClipboardTarget, event: KeyEvent, keys: KeyTable): boolean => actOnEditorClipboardKey(clipboardPorts, target, event, keys, TEXT_CONTEXTS);
+
+  const questionTarget = (pending: PendingElicitation): ClipboardTarget => ({
+    get: () => questionEditorRef.current,
+    set: replaceQuestionEditor,
+    paste: (text) => replaceQuestionEditor(insertText(questionEditorRef.current, text.replace(/[\r\n]+/g, ' '))),
+    active: () => {
+      const live = store.state().elicitation;
+      return live !== undefined && live.inputId === pending.inputId && !live.submitted && questionStateOf(live)?.mode === 'other';
+    },
+    hidden: false,
+  });
+
+  const elicitTarget = (pending: PendingElicitation): ClipboardTarget => ({
+    get: () => elicitEditorRef.current,
+    set: replaceElicitEditor,
+    paste: (text) => replaceElicitEditor(insertText(elicitEditorRef.current, text)),
+    active: () => {
+      const live = store.state().elicitation;
+      return live !== undefined && live.inputId === pending.inputId && !live.submitted && flowOf(live).stage === 'fields';
+    },
+    hidden: false,
+  });
+
   const questionKey = (pending: PendingElicitation, qState: QuestionFlowState, event: KeyEvent, keys: KeyTable): void => {
     if (qState.mode === 'other') {
+      if (!pending.submitted && actOnClipboardKey(questionTarget(pending), event, keys)) return;
       const action = selectActionOf(event, keys);
       if (action === 'select.interrupt') {
         host.interruptRun();
@@ -719,6 +755,10 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       }
       if (pending.submitted) return;
       if (action === 'select.escape') {
+        if (hasSelection(questionEditorRef.current)) {
+          replaceQuestionEditor(clearSelection(questionEditorRef.current));
+          return;
+        }
         commitQuestion(pending, leaveOtherMode(qState));
         return;
       }
@@ -803,12 +843,17 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       return;
     }
     const action = selectActionOf(event, keys);
+    if (!pending.submitted && actOnClipboardKey(elicitTarget(pending), event, keys)) return;
     if (action === 'select.interrupt') {
       host.interruptRun();
       return;
     }
     if (pending.submitted) return;
     if (action === 'select.escape') {
+      if (hasSelection(elicitEditorRef.current)) {
+        replaceElicitEditor(clearSelection(elicitEditorRef.current));
+        return;
+      }
       applyFlow(pending, leaveFields(flow));
       return;
     }
@@ -881,7 +926,11 @@ export const usePrompts = (host: PromptsHost): Prompts => {
     }
   };
 
-  const roomOf = (editor: EditorState): number => WAITING_INPUT_BYTES - Buffer.byteLength(editor.text, 'utf8');
+  const roomOf = (editor: EditorState): number => {
+    const selection = selectionOf(editor);
+    const freed = selection === undefined ? 0 : Buffer.byteLength(editor.text.slice(selection.start, selection.end), 'utf8');
+    return WAITING_INPUT_BYTES - Buffer.byteLength(editor.text, 'utf8') + freed;
+  };
 
   const pasteIntoWaiting = (layer: Layer, current: WaitingOverlay, text: string): void => {
     const before = editorOf(layer);
@@ -908,6 +957,20 @@ export const usePrompts = (host: PromptsHost): Prompts => {
 
   const waitingKey = (layer: Layer, current: WaitingOverlay, event: KeyEvent, keys: KeyTable): void => {
     const action = selectActionOf(event, keys);
+    if (!current.delivered) {
+      const target: ClipboardTarget = {
+        get: () => editorOf(layer),
+        set: (next) => typeIntoWaiting(layer, current, next),
+        paste: (text) => pasteIntoWaiting(layer, current, text),
+        active: () => isShown(layer)?.overlay === current && !current.delivered,
+        hidden: false,
+      };
+      if (actOnClipboardKey(target, event, keys)) return;
+      if (action === 'select.escape' && hasSelection(editorOf(layer))) {
+        replaceEditor(layer, clearSelection(editorOf(layer)));
+        return;
+      }
+    }
     if (action === 'select.escape' || action === 'select.interrupt') {
       current.handlers.cancel();
       if (layer.openedIn === undefined) {
@@ -974,6 +1037,18 @@ export const usePrompts = (host: PromptsHost): Prompts => {
 
   const textKey = (layer: Layer, current: TextOverlay, event: KeyEvent, keys: KeyTable): void => {
     const action = selectActionOf(event, keys);
+    const target: ClipboardTarget = {
+      get: () => editorOf(layer),
+      set: (next) => replaceEditor(layer, next),
+      paste: (text) => replaceEditor(layer, insertText(editorOf(layer), text)),
+      active: () => isShown(layer)?.overlay === current,
+      hidden: current.request.hidden === true,
+    };
+    if (actOnClipboardKey(target, event, keys)) return;
+    if (action === 'select.escape' && hasSelection(editorOf(layer))) {
+      replaceEditor(layer, clearSelection(editorOf(layer)));
+      return;
+    }
     if (action === 'select.escape') {
       left(layer, () => current.resolve(undefined));
       return;
@@ -1193,6 +1268,15 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         return true;
       }
       return false;
+    },
+    hasEditorSelection: () => {
+      const top = topLayer();
+      if (top !== undefined) return (top.overlay.kind === 'text' || top.overlay.kind === 'waiting') && hasSelection(editorOf(top));
+      const { elicitation } = store.state();
+      if (elicitation === undefined) return false;
+      const qState = questionStateOf(elicitation);
+      if (qState !== undefined) return qState.mode === 'other' && hasSelection(questionEditorRef.current);
+      return flowOf(elicitation).stage === 'fields' && hasSelection(elicitEditorRef.current);
     },
     panel: (facts) => {
       const active = panelActive(facts);

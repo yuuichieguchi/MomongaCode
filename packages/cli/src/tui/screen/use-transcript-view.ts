@@ -50,12 +50,13 @@ export type TranscriptViewHost = {
   hideBannerChrome?: boolean;
   timers: ScreenTimers;
   partlyHanded(): number | undefined;
+  onSelect?(): void;
   reprintGeneration?: number;
 };
 
 export type TranscriptHover = { readonly row: number; readonly range: readonly [number, number] | undefined };
 
-export type TranscriptViewState = { hoverAt(event: MouseEvent): TranscriptHover | undefined; source: ViewSource; window: ViewWindow; position: Position; selection: Selection | undefined; toast: string | undefined; showToast(text: string): void; act(action: ActionId): boolean; place(position: Position): void };
+export type TranscriptViewState = { hoverAt(event: MouseEvent): TranscriptHover | undefined; source: ViewSource; window: ViewWindow; position: Position; selection: Selection | undefined; toast: string | undefined; showToast(text: string): void; clearSelection(): void; act(action: ActionId): boolean; place(position: Position): void };
 
 type Drag = { anchor: Point; selecting: boolean };
 
@@ -170,6 +171,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
       change({ selection: undefined, toast: undefined, drag: undefined });
       return;
     }
+    host.onSelect?.();
     const count = clicks(point);
     const selection = count === 1 ? undefined : count === 2 ? wordSelection(source, point) : lineSelection(source, point);
     change({ selection, toast: undefined, drag: { anchor: selection?.anchor ?? point, selecting: selection !== undefined } });
@@ -253,5 +255,7 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
 
   useEffect(() => terminal.input.claim('transcript', (event) => onEvent(event)), [terminal]);
 
-  return { hoverAt, source, window, position, selection: held.selection, toast: held.toast, showToast: (text) => change({ toast: text }), act: (action) => host.fullscreen && (actOnSelection(action) || actOnViewport(action, true)), place: (next) => change({ position: next }) };
+  return { hoverAt, source, window, position, selection: held.selection, toast: held.toast, showToast: (text) => change({ toast: text }), clearSelection: () => {
+      if (held.selection !== undefined || held.drag !== undefined) change({ selection: undefined, drag: undefined });
+    }, act: (action) => host.fullscreen && (actOnSelection(action) || actOnViewport(action, true)), place: (next) => change({ position: next }) };
 };
