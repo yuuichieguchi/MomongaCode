@@ -46,7 +46,7 @@ const makeHost = (opts: {
       }
       return {
         windows,
-        window: windows[0],
+        ...(windows[0] === undefined ? {} : { window: windows[0] }),
         axTree,
         ...(input.includeScreenshot
           ? { screenshot: { mediaType: 'image/png' as const, data: Buffer.from('fake-png-bytes').toString('base64') } }

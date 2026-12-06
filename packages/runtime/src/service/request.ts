@@ -75,7 +75,8 @@ type RequestSchemaName =
   | 'MoveClientRequest'
   | 'ComputerUseToggleRequest'
   | 'ComputerUseViewerRequest'
-  | 'ComputerUseSessionControlRequest';
+  | 'ComputerUseSessionControlRequest'
+  | 'ComputerUseVerifyRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -109,6 +110,7 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   ComputerUseToggleRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseToggleRequest),
   ComputerUseViewerRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseViewerRequest),
   ComputerUseSessionControlRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseSessionControlRequest),
+  ComputerUseVerifyRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseVerifyRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;
