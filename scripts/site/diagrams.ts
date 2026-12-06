@@ -6,8 +6,11 @@ const svg = (width: number, height: number, body: string): string =>
 
 const box = (x: number, y: number, w: number, h: number, stroke = 'var(--line-strong)', fill = 'var(--page-background)', accent?: string): string =>
   [
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.25"/>`,
-    accent === undefined ? '' : `<rect x="${x}" y="${y}" width="4" height="${h}" rx="2" fill="${accent}"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}"/>`,
+    accent === undefined
+      ? ''
+      : `<path d="M ${x + 4} ${y + 2} A 10 10 0 0 0 ${x} ${y + 10} L ${x} ${y + h - 10} A 10 10 0 0 0 ${x + 4} ${y + h - 2} Z" fill="${accent}"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="${stroke}" stroke-width="1.25"/>`,
   ].join('');
 
 const label = (x: number, y: number, text: string, options: { size?: number; weight?: number; fill?: string; mono?: boolean; anchor?: 'start' | 'middle' | 'end' } = {}): string => {
@@ -188,6 +191,142 @@ export const verificationLoopDiagram = (): string => {
 
       pathArrow(p, 'M 344 100 L 344 156 L 104 156 L 104 104', 'var(--banner-membrane)', true, true),
       label(224, 144, 'failed & workspace changed → retry', { size: 11, weight: 500, fill: 'var(--banner-membrane)', mono: true }),
+    ].join(''),
+  );
+};
+
+export const memoryProvenanceDiagram = (): string => {
+  const p = 'prov';
+  return svg(
+    860,
+    206,
+    [
+      arrowDefs(p),
+      // Trusted path (top)
+      box(20, 20, 204, 68, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(122, 44, 'Clean untainted run', { size: 13, weight: 700, fill: 'var(--success)' }),
+      label(122, 66, 'Workspace files + verified checks', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+
+      line(p, 224, 54, 286, 54, true),
+
+      box(290, 20, 232, 68, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(406, 44, 'authority: trusted_run', { size: 12.5, weight: 700, mono: true }),
+      label(406, 66, 'Eligible for review & auto review', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+
+      // Tainted path (bottom)
+      box(20, 114, 204, 72, 'var(--warning)', 'var(--page-background)', 'var(--warning)'),
+      label(122, 138, 'Untrusted input ingested', { size: 13, weight: 700, fill: 'var(--warning)' }),
+      label(122, 158, 'MCP · network · outside read', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(122, 174, 'or previously tainted note', { size: 11, weight: 400, fill: 'var(--notice)' }),
+
+      line(p, 224, 150, 286, 150, false),
+
+      box(290, 114, 232, 72, 'var(--warning)', 'var(--page-background)', 'var(--warning)'),
+      label(406, 138, 'authority: tainted', { size: 12.5, weight: 700, fill: 'var(--warning)', mono: true }),
+      label(406, 158, 'Excluded from auto review', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(406, 174, 'Needs /memory review or clean match', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Convergence into HMAC seal
+      pathArrow(p, 'M 522 54 L 560 54 L 560 88 L 592 88', 'var(--banner-membrane)', false, true),
+      pathArrow(p, 'M 522 150 L 560 150 L 560 118 L 592 118', 'var(--notice)', false, false),
+
+      box(596, 36, 244, 132, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-fur)'),
+      label(718, 64, 'HMAC-SHA256 Chain', { size: 13.5, weight: 700 }),
+      label(718, 86, 'OS credential store subkey', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(718, 108, 'PoEM ledger + file SHA-256', { size: 11, weight: 500, fill: 'var(--code)', mono: true }),
+      label(718, 134, 'Tampered → fail closed', { size: 11.5, weight: 700, fill: 'var(--error)' }),
+      label(718, 153, '/memory verify · MemoryVerify', { size: 10.5, weight: 500, fill: 'var(--notice)', mono: true }),
+    ].join(''),
+  );
+};
+
+export const memoryAutoReviewDiagram = (): string => {
+  const p = 'arev';
+  return svg(
+    860,
+    218,
+    [
+      arrowDefs(p),
+      // Queue
+      box(20, 62, 184, 86, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(112, 86, 'Waiting Candidate', { size: 13, weight: 700 }),
+      label(112, 108, 'Trusted folder · idle', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(112, 127, 'Untainted notes only', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      line(p, 204, 105, 248, 105, true),
+
+      // Judge
+      box(252, 54, 224, 102, 'var(--banner-fur)', 'var(--page-background)', 'var(--banner-fur)'),
+      label(364, 79, 'Judging Model', { size: 13.5, weight: 700 }),
+      label(364, 101, 'Session model, choice-only,', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(364, 118, 'or offline CPU guard', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(364, 139, 'Judged once · run budget', { size: 10.5, weight: 500, fill: 'var(--notice)', mono: true }),
+
+      // Branch 1: Kept
+      pathArrow(p, 'M 476 80 L 516 80 L 516 44 L 552 44', 'var(--success)', false, false),
+      box(556, 14, 284, 58, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(698, 35, 'Safe + high confidence → Kept', { size: 12.5, weight: 700, fill: 'var(--success)' }),
+      label(698, 55, 'Active memory · one-line notice', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+
+      // Branch 2: Waiting
+      pathArrow(p, 'M 476 105 L 552 105', 'var(--warning)', false, false),
+      box(556, 80, 284, 58, 'var(--warning)', 'var(--page-background)', 'var(--warning)'),
+      label(698, 101, 'Any other verdict → Waiting', { size: 12.5, weight: 700, fill: 'var(--warning)' }),
+      label(698, 121, 'Low confidence / unsafe / error · never rejects', { size: 10.5, weight: 400, fill: 'var(--text-body)' }),
+
+      // Branch 3: Human override
+      pathArrow(p, 'M 476 132 L 516 132 L 516 174 L 552 174', 'var(--banner-membrane)', true, true),
+      box(556, 146, 284, 58, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(698, 167, 'Your decision always wins', { size: 12.5, weight: 700 }),
+      label(698, 187, 'Accept, reject, delete, or /memory promote', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+    ].join(''),
+  );
+};
+
+export const formalVerificationDiagram = (): string => {
+  const p = 'fv';
+  return svg(
+    860,
+    212,
+    [
+      arrowDefs(p),
+      // Top-left: Z3 & TLA+
+      box(20, 18, 250, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(145, 42, 'Z3 SMT & 44 TLA+ Specs', { size: 13, weight: 700 }),
+      label(145, 63, 'Policy rules · VIGIL · SkillGuard', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(145, 81, 'Deny precedence & secret reachability', { size: 10.5, weight: 500, fill: 'var(--notice)' }),
+
+      // Bottom-left: Crypto & Attestations
+      box(20, 116, 250, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-fur)'),
+      label(145, 140, 'Cryptographic Ledgers', { size: 13, weight: 700 }),
+      label(145, 161, 'HMAC-chained PoEM & memory seals', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(145, 179, 'Ed25519 Proof-Carrying PRs', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Middle-top: Skill evolution
+      box(306, 18, 236, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--success)'),
+      label(424, 42, 'Least-Privilege Skills', { size: 13, weight: 700 }),
+      label(424, 63, 'Clean runs → Z3-verified SKILL.md', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(424, 81, '/skills evolve · SkillEvolve', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Middle-bottom: Live OS Sandbox
+      box(306, 116, 236, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--warning)'),
+      label(424, 140, 'Live OS Isolation Checks', { size: 13, weight: 700 }),
+      label(424, 161, 'Seatbelt · bubblewrap · Win MXC', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(424, 179, '/sandbox check · SandboxCheck', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Arrows into right column
+      pathArrow(p, 'M 270 57 L 302 57', 'var(--banner-membrane)', false, true),
+      pathArrow(p, 'M 270 155 L 302 155', 'var(--notice)', false, false),
+      pathArrow(p, 'M 542 57 L 572 57 L 572 90 L 598 90', 'var(--banner-membrane)', false, true),
+      pathArrow(p, 'M 542 155 L 572 155 L 572 122 L 598 122', 'var(--notice)', false, false),
+
+      // Right: Invocation surface
+      box(602, 34, 238, 144, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(721, 64, 'Ask in Plain Language', { size: 13.5, weight: 700, fill: 'var(--success)' }),
+      label(721, 88, '9 built-in AI verification tools', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(721, 110, 'Same runtime safety boundaries', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(721, 136, 'or /policy · /sandbox · /trace', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+      label(721, 156, '/memory verify · /skills evolve', { size: 10.5, weight: 500, fill: 'var(--notice)', mono: true }),
     ].join(''),
   );
 };

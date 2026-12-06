@@ -31,21 +31,67 @@ MomongaCode is built around formal verification and verifiable runtime guarantee
 
 ### Formal Verification & Verifiable Isolation
 
-MomongaCode embeds a Z3 SMT solver, checks core state machines against 44 TLA+ specifications, verifies HMAC-chained execution ledgers (`/trace verify`), signs Ed25519 Proof-Carrying PR attestations (`/trace attest` and offline `/trace verify-attestation`), checks memory authority seals (`/memory verify`), distills clean runs into Z3-verified least-privilege skills (`/skills evolve`), and tests its own Seatbelt, bubblewrap, and Windows MXC boundaries live on the host (`/sandbox check`). Every one of these capabilities is also exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can simply ask for them in plain language during any session without memorizing slash commands. Every permission rule is verified against secret reachability and deny precedence with counterexamples replayed against the real decision function, while `/policy verify` checks VIGIL skill/trace contracts and SkillGuard taint-to-sink confinement (`/policy verify --file` checks standalone `settings.json` or `opencode.json` files offline and `/sandbox check` exercises live isolation boundaries without a model or daemon). See [Formal verification](verification.md) for proved properties and TLA+ details.
+MomongaCode backs its permission rules, execution ledgers, skills, and OS sandboxes with Z3 proofs, TLA+ models, and cryptographic seals.
+
+| Layer | What is verified | Slash command & AI tool |
+| --- | --- | --- |
+| **Z3 policy & skill proofs** | Deny precedence, secret reachability (with counterexamples replayed against the real decision function), VIGIL skill/trace contracts, and SkillGuard taint-to-sink confinement; `--file` checks standalone `settings.json` or `opencode.json` files offline | `/policy verify` · `PolicyVerify` |
+| **TLA+ state machines** | Core runtime, approval, handover, and verification state machines model-checked against 44 TLA+ specifications | [Formal verification](verification.md) |
+| **Ledgers & PR attestations** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR attestations verified offline | `/trace verify`, `/trace attest` · `TraceInspect`, `TraceAttest` |
+| **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
+| **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
+| **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
+
+> **Ask in plain language:** Every verification and diagnostics capability is exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Formal verification](verification.md) for proved properties and TLA+ details.
 
 ### Adaptive Agent Memory & Context Orchestration
 
 In MomongaCode, memory and context are built by the runtime from recorded events, not left to the model alone.
 
-- **Structured, evidence-backed memories.** Every memory has a kind (`fact`, `episode`, or `procedure`), a scope (`user` or `project`), an authority level (`person`, `trusted_run`, `tainted`, or `legacy`), and a lifecycle state (`active`, `candidate`, `archived`, `duplicate`, or `rejected`). You can attach evidence—a file with its SHA-256 hash, a commit, or a check linked to its execution-ledger sequence and MAC—and any memory bound to a file is automatically flagged as stale when that file changes. When a memory is recalled in a later run, MomongaCode shows its freshness (`verified`/`stale`) alongside its bound file paths and short commit SHA inline in the terminal UI, and includes them in the recalled context and `MemorySearch` results.
-- **Taint provenance, sealing, and verification.** Runs that ingest untrusted external input (MCP responses, network commands, reads outside the folder, or previously tainted notes) are marked tainted; notes saved afterwards carry `authority: tainted` and remain candidates awaiting review in trusted folders, excluded from `autoReview`. They can only become active when a person accepts them with `/memory review` or `momonga memory review` (raising authority to `person`) or when an independent verified untainted run corroborates the same fact (`corroboratedByRunId`). Memory records and authority transitions are HMAC-SHA256 chained using a subkey derived from your OS credential store when available (`unsealed` otherwise); tampered records fail closed and are reported by `/memory verify` (or `momonga memory verify [--json]`).
-- **Execution ledger grounding (PoEM).** Tool outcomes, permission resolutions, and completion checks are appended to a per-run HMAC-chained execution ledger. Completion gates and post-run reflection fail closed if the ledger is tampered or missing its sealing key, and model compaction flags `DONE`/`STATE` test claims that lack a matching verified ledger entry after the last edit. Verify any run's ledger in a session with `/trace verify [run-id]` or from the shell with `momonga trace verify` (`--json`).
-- **Human review and automatic decay.** Memories proposed by the agent sit in a review queue until you accept or reject them. Duplicates are flagged, replaced notes keep their full history, and active memories with stale file evidence or no bound file are archived after `memory.forgetAfterDays` without being kept or used (default: `90`).
-- **Memory auto review.** Off by default. Turn it on with `/memory auto on` (or `memory.autoReview: true` in your user settings) and a model of its own judges the memories waiting for review, one at a time, in review order. It keeps a memory only when it judges it safe with high confidence; every other outcome leaves the memory waiting for you, and the model never rejects. A memory is judged once. The model is `memory.autoReviewModel`: when none is set, turning it on (with `/memory auto on` or the `Auto review` row of `/config`) sets it to the model of the session you are in, with nothing to choose; `/memory auto` shows the current state and model, and `/memory auto model` (or the `Memory auto review` row of `/model` → `Model settings…` → `Models for other roles`) changes it and lets you download the built-in offline CPU models (`momonga-memory-guard-small`, ~178 MB, or `momonga-memory-guard-base`, ~346 MB) on demand. If you set `memory.autoReview: true` by hand with no model, the next terminal UI you start sets the model of its session. Both settings are honored in user settings only, and neither has anything to do with the permission mode of a session or with `autoMode.classifier`. Judging needs a trusted folder and does not start while a run is active; no session has to be open. Each judgement prints one line in every open session of the folder (a notice in an ACP client): `auto review kept memory <id>; model <model> judged it safe with high confidence`, `auto review left memory <id> waiting; model <model> judged it safe without high confidence`, `auto review left memory <id> waiting; model <model> judged it unsafe`, or `auto review left memory <id> waiting; <failure text>`. When no session of the folder is open, the next terminal UI started in that folder shows the lines once; `momonga memory review` does not show them. Your decision always wins: accept, reject or delete a memory at any time, and no line is shown for a memory you have since decided. `momonga memory show` prints `kept by: auto review, model <model>` for a memory auto review kept, and restoring an archived memory removes that line. Auto review never promotes a memory: `/memory promote` is always yours. The call is charged to the run the memory came from, under that run's budget; when the budget does not pay for it, the memory is left waiting with the budget text. `/memory auto off` stops it; the judgement in flight finishes. See [Judging models](judging-models.md) for configuring choice-only models.
-- **Adaptive memory budget.** Every 20 runs in a folder, MomongaCode adjusts how much of the context budget goes to memories based on actual usage: halved if fewer than 25% of injected memories were used, doubled if more than 75% were used and memories had to be dropped (clamped between 1/16 and 1/2 of the budget, starting at 1/4). On by default; turn off with `context.adaptiveBudget: false`.
-- **Budgeted context and searchable history.** Each model request is assembled under an explicit token budget from instruction files, rules, memories, active skills, and session history. When older history is compacted, the summary is checked against the content it replaces, and the agent can still look up earlier turns via `HistorySearch` and `HistoryRead`. Compaction starts, and old tool output is replaced by handles, once the context passes 70% of the room above the fixed prefix; `context.compactAt` (a whole number from 1 to 100) moves that mark.
-- **Enforced standing rules.** Standing rules (`/rule` or `momonga rule`) apply to a single folder or globally. Rules added with `--deny` or `--ask` are enforced by the permission system—not just pasted into the prompt.
-- **Benchmarked compaction improvements.** `/context improve` (or `momonga context improve`) generates candidate compaction guidelines, benchmarks them against your current guideline, and writes the results to a file. Nothing takes effect until you explicitly adopt a winner with `/context guideline adopt` (or `momonga context guideline adopt`).
+#### Evidence, taint, and cryptographic seals
+
+Every stored memory carries explicit structure and verifiable provenance instead of free-form notes:
+
+| Field | Values | Why it matters |
+| --- | --- | --- |
+| **Kind** | `fact`, `episode`, `procedure` | Separates durable facts, past runs, and reusable workflows |
+| **Scope** | `user`, `project` | Keeps global habits separate from single-folder knowledge |
+| **Authority** | `person`, `trusted_run`, `tainted`, `legacy` | Tracks whether a human, a clean run, or untrusted input produced the note |
+| **Lifecycle** | `active`, `candidate`, `archived`, `duplicate`, `rejected` | Keeps unreviewed notes out of active recall until approved |
+
+- **File & commit evidence:** Attach a file SHA-256 hash, a commit SHA, or a verified check linked to its execution-ledger sequence and MAC. When a bound file changes, MomongaCode flags the memory as `stale` and shows its freshness (`verified` / `stale`) inline on recall and in `MemorySearch`.
+- **Taint provenance & HMAC seals:** Runs that ingest untrusted input (MCP responses, network commands, outside reads, or tainted notes) mark new memories `authority: tainted`, keeping them out of auto review until you accept them with `/memory review` or an independent untainted run corroborates the fact (`corroboratedByRunId`). Records and authority transitions are HMAC-SHA256 chained from your OS credential store (`unsealed` when unavailable), fail closed on tampering, and can be checked anytime in natural language (*"Verify memory seals"*) or with `/memory verify`.
+- **Execution ledger (PoEM):** Tool outcomes, permission resolutions, and completion checks are appended to a per-run HMAC-chained ledger. Completion gates and reflection fail closed on tampering, compaction flags unbacked test claims, and `/trace verify` (or `TraceInspect`) verifies any run's ledger.
+
+#### Memory auto review
+
+Off by default—turn it on with `/memory auto on` to let a dedicated judging model triage waiting memories one by one without ever rejecting on your behalf.
+
+| Setting / behavior | Details |
+| --- | --- |
+| **Turn on or off** | `/memory auto on`, `/memory auto off`, or `memory.autoReview: true` in user settings (the judgement in flight finishes when turned off) |
+| **Judge model** | `memory.autoReviewModel` (defaults to the current session's model); change via `/memory auto model` or download built-in offline CPU guards (`momonga-memory-guard-small` ~178 MB / `momonga-memory-guard-base` ~346 MB) |
+| **When it runs** | Trusted folders only, while no run is active (no open session required); completely independent of permission mode and `autoMode.classifier` |
+| **Decision rule** | Keeps a memory **only** when judged safe with high confidence; low-confidence safe, unsafe, or failed checks leave the memory waiting for you (each memory is judged once) |
+| **Tainted notes** | Always excluded from auto review—must be accepted via `/memory review` or corroborated by a clean run |
+| **Budget & visibility** | Charged to the originating run's budget (stays waiting if budget is spent); prints a one-line notice in open sessions (or on the next terminal UI start) and records `kept by: auto review, model <model>` in memory details |
+
+> **Your decision always wins:** Auto review never rejects a memory and never promotes one to a skill (`/memory promote` is always yours). Accept, reject, or delete any memory at any time—and see [Judging models](judging-models.md) for configuring choice-only judging models.
+
+#### Adaptive budget, compaction, and decay
+
+Three automatic background loops keep long-running sessions fast and relevant without manual cleanup:
+
+| Loop | Cadence / trigger | How it self-tunes | Configure |
+| --- | --- | --- | --- |
+| **Adaptive memory budget** | Every 20 runs | Halves memory share if `<25%` of injected notes were used; doubles if `>75%` were used and notes were dropped (starts at `1/4`, stays within `1/16`–`1/2`) | `context.adaptiveBudget: false` |
+| **Budgeted compaction** | `70%` above fixed prefix | Compacts older turns, checks the summary against the content it replaces, and swaps old tool outputs for handles while keeping history searchable via `HistorySearch` / `HistoryRead` | `context.compactAt` (`1`–`100`) |
+| **Automatic decay** | `90` days unused | Archives active memories that have stale file evidence or no bound file when unused; duplicates are flagged and replaced notes keep full history | `memory.forgetAfterDays` |
+
+#### Standing rules and benchmarked compaction
+
+- **Enforced standing rules (`/rule`):** Apply rules to a single folder or globally. Rules added with `--deny` or `--ask` are enforced by the permission system—not merely pasted into the prompt.
+- **Benchmarked compaction improvements (`/context improve`):** Generates candidate compaction guidelines and benchmarks them against your current guideline; nothing takes effect until you explicitly adopt a winner with `/context guideline adopt`.
 
 ### Agent Token Efficiency Engineering
 

@@ -1,5 +1,5 @@
+import { ConfigError } from '@momonga/config';
 import type { ComputerUseDoctorView, ComputerUseSessionView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand } from '@momonga/protocol';
-import { writeSetting } from '../settings-screen.tsx';
 import type { SlashCommand, SlashContext, SlashSubcommand } from '../slash.ts';
 import { noSubcommandRows } from './shell-commands.ts';
 
@@ -103,9 +103,13 @@ export const computerUseCommand: SlashCommand = {
         return;
       }
       if (save) {
-        const refusal = await writeSetting(context, 'user', { kind: 'set', path: ['computerUse', 'enabled'], value: enabled });
-        if (refusal !== undefined) {
-          context.info(`Computer Use is ${enabled ? 'on' : 'off'} for this session, but saving user settings failed: ${refusal.refused}`);
+        try {
+          await context.background('saving the setting', (signal) =>
+            context.backend.editSettings('user', { kind: 'set', path: ['computerUse', 'enabled'], value: enabled }, signal),
+          );
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          context.info(`Computer Use is ${enabled ? 'on' : 'off'} for this session, but saving user settings failed: ${error.message}`);
           return;
         }
       }

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { readEmbeddedReleaseRepo } from './release-key.ts';
 import { INSTALLERS, INSTALLER_CONTENT_TYPE, SITE_ORIGIN, SITE_OUTPUT } from './site-target.ts';
-import { architectureDiagram, daemonHandoverDiagram, memoryLoopDiagram, verificationLoopDiagram } from './site/diagrams.ts';
+import { architectureDiagram, daemonHandoverDiagram, formalVerificationDiagram, memoryAutoReviewDiagram, memoryLoopDiagram, memoryProvenanceDiagram, verificationLoopDiagram } from './site/diagrams.ts';
 import { iconFigure, landingFigure } from './site/figure.ts';
 import { docsHub, docsLayout, leafList, page } from './site/layout.ts';
 import type { Assets, Chrome } from './site/layout.ts';
@@ -175,7 +175,21 @@ const insertAfterHeading = (html: string, id: string, snippet: string): string =
 
 const withDiagrams = (url: string, html: string): string => {
   if (url === '/docs/architecture') return insertAfterHeading(html, 'architecture', architectureDiagram());
-  if (url === '/docs/why-momongacode') return insertAfterHeading(html, 'adaptive-agent-memory--context-orchestration', memoryLoopDiagram());
+  if (url === '/docs/why-momongacode') {
+    return insertAfterHeading(
+      insertAfterHeading(
+        insertAfterHeading(
+          insertAfterHeading(html, 'formal-verification--verifiable-isolation', formalVerificationDiagram()),
+          'adaptive-agent-memory--context-orchestration',
+          memoryLoopDiagram(),
+        ),
+        'evidence-taint-and-cryptographic-seals',
+        memoryProvenanceDiagram(),
+      ),
+      'memory-auto-review',
+      memoryAutoReviewDiagram(),
+    );
+  }
   if (url === '/docs/usage') {
     return insertAfterHeading(insertAfterHeading(html, 'updating-momongacode', daemonHandoverDiagram()), 'verifiable-completion', verificationLoopDiagram());
   }
