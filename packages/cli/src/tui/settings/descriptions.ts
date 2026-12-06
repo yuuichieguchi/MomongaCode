@@ -43,7 +43,7 @@ export const SETTING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'lsp.enabled': 'Enables semantic code intelligence tools and diagnostics from language servers in trusted folders.',
   'lsp.diagnosticsOnEdit': 'Appends language server errors and warnings after Edit and Write calls.',
   'lsp.servers': 'Configures custom language servers or overrides built-in language server definitions.',
-  'computerUse.enabled': 'Enables ComputerObserve and ComputerAct tools on macOS, managed with /computer-use.',
+  'computerUse.enabled': 'Enables ComputerObserve and ComputerAct tools on macOS, Windows, and Linux, managed with /computer-use.',
   'memory.reflection.enabled': 'Drafts memory notes with a model call after a verified run in a trusted folder.',
   'memory.reflection.maxTokens': 'Sets the most tokens a reflection may write when it drafts notes.',
   'memory.forgetAfterDays': 'Archives an unused note after this many days if it cites no files or a cited file changed.',

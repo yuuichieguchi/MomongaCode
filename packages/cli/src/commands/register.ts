@@ -24,6 +24,7 @@ import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs } from './jobs.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
+import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
 import { inspectSession } from './inspect.ts';
 import { policyVerify } from './policy.ts';
 import { skillEvolve, skillInspect } from './skill.ts';
@@ -959,7 +960,34 @@ const registerSessions: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const registerComputerUse: CommandGroup = (program, deps) => {
+  const cu = program.command('computer-use').description('diagnose 3-OS desktop Computer Use and run GUI E2E verification specs');
+  cu
+    .command('doctor')
+    .description('check OS support, native helper availability, and desktop accessibility permissions')
+    .option('--request', 'prompt the operating system for desktop permissions when supported')
+    .option('--json', 'print the diagnostics as JSON')
+    .action(async (options: { request?: true; json?: true }) => {
+      deps.complete(await computerUseDoctor(deps.ports, await pathsOf(deps.ports), { prompt: options.request === true, json: options.json === true }));
+    });
+  cu
+    .command('verify <spec-path>')
+    .description('run a 3-OS GUI E2E verification spec against a live desktop app')
+    .option('--session <id>', 'run inside an existing session id')
+    .option('--enable', 'enable desktop Computer Use for the session before running')
+    .option('--json', 'print the verification report as JSON')
+    .action(async (specPath: string, options: { session?: string; enable?: true; json?: true }) => {
+      deps.complete(
+        await computerUseVerify(deps.ports, await pathsOf(deps.ports), specPath, {
+          ...(options.session === undefined ? {} : { sessionId: options.session }),
+          enable: options.enable === true,
+          json: options.json === true,
+        }),
+      );
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

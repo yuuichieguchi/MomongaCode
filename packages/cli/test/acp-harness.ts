@@ -307,6 +307,7 @@ export const fakeRuntime = (): FakeRuntime => {
     computerUseTakeover: unexpected('computerUseTakeover'),
     computerUseResume: unexpected('computerUseResume'),
     computerUseStop: unexpected('computerUseStop'),
+    computerUseVerify: unexpected('computerUseVerify'),
     setModel: async (id, model) => {
       record(`setModel ${id} ${model}`);
       const failure = runtime.failures.get('setModel');

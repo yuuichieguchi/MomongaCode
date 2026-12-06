@@ -120,6 +120,23 @@ describe('/computer-use slash command', () => {
         status: baseStatus(),
         message: 'Stopped all Computer Use sessions for this session.',
       })),
+      verify: vi.fn(async (specPath: string) => ({
+        ok: true,
+        report: {
+          ok: true,
+          name: 'Smoke Test',
+          specPath,
+          platform: 'darwin',
+          appName: 'Calculator',
+          windowTitle: 'Calculator',
+          durationMs: 42,
+          passedSteps: 2,
+          failedSteps: 0,
+          steps: [],
+          finalScreenshotSha256: 'a'.repeat(64),
+          summary: 'GUI E2E "Smoke Test" (darwin, app=Calculator): PASSED (2/2 steps, 42ms)',
+        },
+      })),
       ...overrides,
     };
 
@@ -188,6 +205,13 @@ describe('/computer-use slash command', () => {
 
     await computerUseCommand.run('stop', context);
     expect(port.stop).toHaveBeenCalled();
+
+    await computerUseCommand.run('verify .momonga/gui-e2e.json', context);
+    expect(port.verify).toHaveBeenCalledWith('.momonga/gui-e2e.json', expect.any(AbortSignal));
+    expect(messages.at(-1)).toContain('PASSED');
+
+    await computerUseCommand.run('verify', context);
+    expect(messages.at(-1)).toContain('usage: /computer-use verify <spec-path>');
 
     await computerUseCommand.run('off', context);
     expect(port.toggle).toHaveBeenCalledWith(false, expect.any(AbortSignal));

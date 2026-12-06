@@ -8,7 +8,7 @@ import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
 import type { OutputStyle, ReasoningEffort, SessionScreen, TrustItemsView } from '@momonga/protocol';
-import type { ActiveSessionView, AddRuleRequest, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseViewerCommand, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
+import type { ActiveSessionView, AddRuleRequest, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
 import type { EditSettingsResult } from '@momonga/config';
@@ -187,6 +187,7 @@ export type TuiBackend = {
     takeover(sessionKey: string | undefined, signal: AbortSignal): Promise<ComputerUseActionResponse>;
     resume(sessionKey: string | undefined, signal: AbortSignal): Promise<ComputerUseActionResponse>;
     stop(signal: AbortSignal): Promise<ComputerUseActionResponse>;
+    verify(specPath: string, signal: AbortSignal): Promise<ComputerUseVerifyResponse>;
   };
   skills(): Promise<SkillsResponse>;
   agents(): Promise<AgentsResponse>;
@@ -584,6 +585,7 @@ export const createTuiBackend = (
       takeover: (sessionKey, signal) => runtime().computerUseTakeover(current().id, sessionKey, signal),
       resume: (sessionKey, signal) => runtime().computerUseResume(current().id, sessionKey, signal),
       stop: (signal) => runtime().computerUseStop(current().id, signal),
+      verify: (specPath, signal) => runtime().computerUseVerify(current().id, specPath, signal),
     },
     copyToClipboard: async (text) => {
       const terminal = ports.terminal;

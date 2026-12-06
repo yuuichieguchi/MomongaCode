@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseViewerCommand, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
+import type { CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -34,6 +34,7 @@ import {
   checkComputerUseAction,
   checkComputerUseDoctor,
   checkComputerUseStatus,
+  checkComputerUseVerify,
   checkMcpAuthorization,
   checkMcpServers,
   checkStartWarnings,
@@ -239,6 +240,7 @@ export type RuntimeClient = {
   computerUseTakeover(sessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
   computerUseResume(sessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
   computerUseStop(sessionId: string, signal?: AbortSignal): Promise<ComputerUseActionResponse>;
+  computerUseVerify(sessionId: string, specPath: string, signal?: AbortSignal): Promise<ComputerUseVerifyResponse>;
   cancel(id: string): Promise<{ status: 200 | 202; run: RunView }>;
   trace(runId: string): Promise<RunTraceView>;
   toolResult(runId: string, callId: string, offset: number): Promise<ToolResultPage>;
@@ -1308,6 +1310,11 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/stop`;
       const { body } = await send('POST', path, [200], { body: {}, ...(signal === undefined ? {} : { signal }) });
       return checkComputerUseAction(body, `POST ${path}`);
+    },
+    computerUseVerify: async (sessionId, specPath, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/computer-use/verify`;
+      const { body } = await send('POST', path, [200], { body: { specPath }, ...(signal === undefined ? {} : { signal }) });
+      return checkComputerUseVerify(body, `POST ${path}`);
     },
     runSuccessor,
     getRun,

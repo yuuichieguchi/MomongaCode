@@ -51,6 +51,7 @@ import {
   COMPUTER_USE_PERMISSION_STATES,
   COMPUTER_USE_SESSION_STATES,
   COMPUTER_USE_VIEWER_COMMANDS,
+  GUI_E2E_STEP_STATUSES,
 } from './computer-use.ts';
 import {
   PEER_MESSAGE_DECISIONS,
@@ -1831,6 +1832,37 @@ const computerUseStatusView = closed(
   ['enabled', 'configuredEnabled', 'supported', 'viewerOpen', 'doctor', 'sessions', 'approvedApps'],
 );
 
+const guiE2eStepReport = closed(
+  {
+    index: nonNegativeInteger,
+    kind: string,
+    status: enumOf(GUI_E2E_STEP_STATUSES),
+    durationMs: nonNegativeInteger,
+    detail: string,
+    matchedNodePath: string,
+    screenshotSha256: string,
+  },
+  ['index', 'kind', 'status', 'durationMs', 'detail'],
+);
+
+const guiE2eReport = closed(
+  {
+    ok: boolean,
+    name: string,
+    specPath: string,
+    platform: string,
+    appName: string,
+    windowTitle: string,
+    durationMs: nonNegativeInteger,
+    passedSteps: nonNegativeInteger,
+    failedSteps: nonNegativeInteger,
+    steps: { type: 'array', items: guiE2eStepReport },
+    finalScreenshotSha256: string,
+    summary: string,
+  },
+  ['ok', 'name', 'platform', 'appName', 'durationMs', 'passedSteps', 'failedSteps', 'steps', 'summary'],
+);
+
 export type CarriedScreen = { carry: string };
 
 export type SessionScreen = 'new' | CarriedScreen;
@@ -1932,6 +1964,8 @@ export const RUN_API_SCHEMAS = {
   ComputerUseViewerRequest: root(closed({ action: enumOf(COMPUTER_USE_VIEWER_COMMANDS) }, ['action'])),
   ComputerUseSessionControlRequest: root(closed({ sessionKey: { type: 'string', minLength: 1 } }, [])),
   ComputerUseActionResponse: root(closed({ ok: boolean, status: computerUseStatusView, message: string }, ['ok', 'status'])),
+  ComputerUseVerifyRequest: root(closed({ specPath: { type: 'string', minLength: 1 } }, ['specPath'])),
+  ComputerUseVerifyResponse: root(closed({ ok: boolean, report: guiE2eReport, message: string }, ['ok'])),
   UserShellFrame: root({
     anyOf: [
       closed({ type: constant('unprotected'), reason: string }, ['type', 'reason']),

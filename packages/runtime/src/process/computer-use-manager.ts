@@ -1,8 +1,11 @@
+import { readFile } from 'node:fs/promises';
+import { parseOutsideJson } from '@momonga/foundation';
 import type {
   ComputerUseActionPreview,
   ComputerUseDoctorView,
   ComputerUseSessionView,
   ComputerUseStatusView,
+  ComputerUseVerifyResponse,
   ComputerUseViewerCommand,
   ImageAttachment,
 } from '@momonga/protocol';
@@ -11,6 +14,9 @@ import {
   createComputerUseController,
   createJsonRpcComputerUseDriver,
   createUnsupportedComputerUseDriver,
+  parseGuiE2eSpec,
+  resolveGuiE2eSpecPath,
+  runGuiE2eSpec,
 } from '@momonga/tools';
 import type {
   ComputerUseController,
@@ -64,6 +70,7 @@ export type ComputerUseAdminPort = {
   takeover(rootSessionId: string, sessionKey: string | undefined, signal: AbortSignal): Promise<{ session?: ComputerUseSessionView; status: ComputerUseStatusView }>;
   resume(rootSessionId: string, sessionKey: string | undefined, signal: AbortSignal): Promise<{ session?: ComputerUseSessionView; status: ComputerUseStatusView }>;
   stopAll(rootSessionId: string, signal: AbortSignal): Promise<ComputerUseStatusView>;
+  verify(rootSessionId: string, cwd: string, specPath: string, signal: AbortSignal): Promise<ComputerUseVerifyResponse>;
 };
 
 export type ComputerUseManagerOptions = {
@@ -222,6 +229,49 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
       await stopSession(rootSessionId);
       options.onStopRuns?.(runsOfRoot(rootSessionId));
       return buildStatus(rootSessionId, signal);
+    },
+    verify: async (rootSessionId, cwd, specPath, signal) => {
+      const resolved = resolveGuiE2eSpecPath(cwd, specPath);
+      if (!resolved.ok) return { ok: false, message: resolved.reason };
+      let rawText: string;
+      try {
+        rawText = await readFile(resolved.absolutePath, 'utf8');
+      } catch (error) {
+        return { ok: false, message: `Could not read GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      let parsedJson: unknown;
+      try {
+        parsedJson = parseOutsideJson(rawText);
+      } catch (error) {
+        return { ok: false, message: `Invalid JSON in GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      const parsedSpec = parseGuiE2eSpec(parsedJson);
+      if (!parsedSpec.ok) return { ok: false, message: `Invalid GUI E2E spec ${specPath}: ${parsedSpec.error}` };
+      const verifyKey = `verify:${rootSessionId}:${Date.now()}`;
+      runToRoot.set(verifyKey, rootSessionId);
+      try {
+        const host: ComputerUseToolHost = {
+          sessionId: rootSessionId,
+          sessionKey: verifyKey,
+          label: `gui-e2e:${parsedSpec.spec.name}`,
+          isEnabled: () => isEnabled(rootSessionId),
+          isAppApproved: (appName) => isAppApproved(rootSessionId, appName),
+          approveApp: (appName) => approveAppForSession(rootSessionId, appName),
+          observe: (input, opts) => controller.observe(verifyKey, `gui-e2e:${parsedSpec.spec.name}`, input, opts),
+          act: (input, opts) => controller.act(verifyKey, `gui-e2e:${parsedSpec.spec.name}`, input, opts),
+          sessionState: () => controller.sessionState(verifyKey),
+        };
+        const report = await runGuiE2eSpec(parsedSpec.spec, {
+          host,
+          platform: options.platform,
+          specPath,
+          signal,
+        });
+        return { ok: report.ok, report, ...(report.ok ? {} : { message: report.summary }) };
+      } finally {
+        await controller.stopSession(verifyKey).catch(() => undefined);
+        runToRoot.delete(verifyKey);
+      }
     },
     previewAction: async (rootSessionId, preview, signal) => {
       runToRoot.set(preview.sessionKey, rootSessionId);

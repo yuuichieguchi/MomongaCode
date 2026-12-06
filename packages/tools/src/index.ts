@@ -316,7 +316,15 @@ export {
   createUnsupportedComputerUseDriver,
   formatAxTree,
   formatWindowList,
+  GUI_E2E_DEFAULT_POLL_MS,
+  GUI_E2E_DEFAULT_TIMEOUT_MS,
+  GUI_E2E_MAX_TIMEOUT_MS,
+  GUI_E2E_MAX_WAIT_MS,
   isFocusFallbackAction,
+  matchesAxNode,
+  parseGuiE2eSpec,
+  resolveGuiE2eSpecPath,
+  runGuiE2eSpec,
 } from './computer-use/index.ts';
 export type {
   ComputerUseActDriverResult,
@@ -337,7 +345,12 @@ export type {
   ComputerUseTransportExit,
   ComputerUseTransportSession,
   ComputerUseWindowInfo,
+  GuiE2eSpec,
+  GuiE2eStep,
+  GuiElementMatcher,
   JsonRpcComputerUseDriverOptions,
+  ParseGuiE2eSpecResult,
+  RunGuiE2eOptions,
 } from './computer-use/index.ts';
 export {
   COMPUTER_USE_APP_BINARY_NAME,

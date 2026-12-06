@@ -2,6 +2,8 @@ import type {
   ComputerUseActionResponse,
   ComputerUseSessionControlRequest,
   ComputerUseToggleRequest,
+  ComputerUseVerifyRequest,
+  ComputerUseVerifyResponse,
   ComputerUseViewerRequest,
 } from '@momonga/protocol';
 import type { RuntimeStore } from '@momonga/store';
@@ -148,6 +150,26 @@ export const registerComputerUseRoutes = (route: RouteRegistrar, deps: ComputerU
     return json({ ok: true, status, message: 'Stopped all Computer Use sessions for this session.' } satisfies ComputerUseActionResponse);
   };
 
+  const verify: Handler = async (context) => {
+    deps.refuseWhileRetiring();
+    const sessionId = context.req.param('id') ?? '';
+    const session = store.getSession(sessionId);
+    if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
+    const rootId = store.rootSessionId(session.id);
+    const body = validateBody<ComputerUseVerifyRequest>(
+      'ComputerUseVerifyRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes),
+    );
+    if (deps.computerUse === undefined) {
+      return json({
+        ok: false,
+        message: `Desktop Computer Use is not supported on ${deps.platform}; currently supported on macOS, Windows, and Linux.`,
+      } satisfies ComputerUseVerifyResponse);
+    }
+    const result = await deps.computerUse.verify(rootId, session.cwd, body.specPath, signalOf(context.req.raw));
+    return json(result);
+  };
+
   route('/v1/computer-use/doctor', { GET: getDoctor }, { person: ['GET'] });
   route('/v1/sessions/:id/computer-use', { GET: getStatus }, { person: ['GET'] });
   route('/v1/sessions/:id/computer-use/toggle', { POST: toggle }, { person: ['POST'] });
@@ -155,6 +177,7 @@ export const registerComputerUseRoutes = (route: RouteRegistrar, deps: ComputerU
   route('/v1/sessions/:id/computer-use/takeover', { POST: takeover }, { person: ['POST'] });
   route('/v1/sessions/:id/computer-use/resume', { POST: resume }, { person: ['POST'] });
   route('/v1/sessions/:id/computer-use/stop', { POST: stop }, { person: ['POST'] });
+  route('/v1/sessions/:id/computer-use/verify', { POST: verify }, { person: ['POST'] });
 };
 
 const rootSessionIdFor = (id: string): string => id;

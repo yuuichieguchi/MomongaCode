@@ -1,9 +1,9 @@
-import type { ComputerUseDoctorView, ComputerUseSessionView, ComputerUseStatusView, ComputerUseViewerCommand } from '@momonga/protocol';
+import type { ComputerUseDoctorView, ComputerUseSessionView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand } from '@momonga/protocol';
 import { writeSetting } from '../settings-screen.tsx';
 import type { SlashCommand, SlashContext, SlashSubcommand } from '../slash.ts';
 import { noSubcommandRows } from './shell-commands.ts';
 
-const COMPUTER_USE_USAGE = 'on [--save] | off [--save] | status | viewer [open|close] | sessions | takeover [id] | resume [id] | stop | doctor [--request]';
+const COMPUTER_USE_USAGE = 'on [--save] | off [--save] | status | viewer [open|close] | sessions | takeover [id] | resume [id] | stop | verify <spec-path> | doctor [--request]';
 
 const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'on', usage: '[--save]', description: 'Enable desktop Computer Use for this session (or save in user settings with --save)' },
@@ -14,8 +14,14 @@ const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'takeover', usage: '[id]', description: 'Pause an agent desktop session and bring its app window to the front' },
   { name: 'resume', usage: '[id]', description: 'Resume a paused desktop session after taking control' },
   { name: 'stop', description: 'Immediately stop all active desktop Computer Use operations' },
+  { name: 'verify', usage: '<spec-path>', description: 'Run a 3-OS GUI E2E verification spec against a live desktop app' },
   { name: 'doctor', usage: '[--request]', description: 'Diagnose OS support, helper binary/app bundle, and desktop permissions' },
 ];
+
+export const formatComputerUseVerify = (result: ComputerUseVerifyResponse): string => {
+  if (result.report !== undefined) return result.report.summary;
+  return result.message ?? (result.ok ? 'GUI E2E verification passed.' : 'GUI E2E verification failed.');
+};
 
 export const formatComputerUseDoctor = (doctor: ComputerUseDoctorView): string => {
   const lines = [
@@ -144,6 +150,17 @@ export const computerUseCommand: SlashCommand = {
     if (sub === 'stop') {
       const result = await context.background('stopping all computer-use operations', (signal) => port.stop(signal));
       context.info(result.message ?? 'Stopped all Computer Use operations.');
+      return;
+    }
+
+    if (sub === 'verify') {
+      const specPath = rest.join(' ').trim();
+      if (specPath === '') {
+        context.info('usage: /computer-use verify <spec-path>');
+        return;
+      }
+      const result = await context.background(`running GUI E2E verification (${specPath})`, (signal) => port.verify(specPath, signal));
+      context.info(formatComputerUseVerify(result));
       return;
     }
 

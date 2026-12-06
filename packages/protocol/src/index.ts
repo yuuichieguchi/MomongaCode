@@ -980,6 +980,10 @@ export {
   COMPUTER_USE_SESSION_STATES,
   COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
   COMPUTER_USE_VIEWER_COMMANDS,
+  GUI_E2E_CONDITION_PREFIX,
+  GUI_E2E_STEP_STATUSES,
+  guiE2eSpecPathOf,
+  isGuiE2eCondition,
 } from './computer-use.ts';
 export type {
   ComputerUseActionPreview,
@@ -991,8 +995,13 @@ export type {
   ComputerUseSessionView,
   ComputerUseStatusView,
   ComputerUseToggleRequest,
+  ComputerUseVerifyRequest,
+  ComputerUseVerifyResponse,
   ComputerUseViewerCommand,
   ComputerUseViewerRequest,
+  GuiE2eReport,
+  GuiE2eStepReport,
+  GuiE2eStepStatus,
 } from './computer-use.ts';
 export type { JsonSchema } from './schema-helpers.ts';
 export { closed, nonEmptyString, nonNegativeInteger } from './schema-helpers.ts';

@@ -1,4 +1,4 @@
-import { conditionIdOf, readMandate } from '@momonga/protocol';
+import { COMPUTER_ACT_TOOL_NAME, conditionIdOf, isGuiE2eCondition, readMandate } from '@momonga/protocol';
 import type { CompletionDeclaration, ConditionSource, ConditionWhen, Mandate, PermissionMode, PinnedCondition, PinnedMandate } from '@momonga/protocol';
 import { readAgentPin } from '@momonga/agents';
 import type { PermissionRule } from '@momonga/config';
@@ -36,7 +36,10 @@ export type DeniedCondition = { command: string; source: ConditionSource; rule: 
 
 export const deniedConditionOf = (rules: readonly PermissionRule[], mode: PermissionMode, conditions: ReadonlyArray<{ command: string; source: ConditionSource }>): DeniedCondition | undefined => {
   for (const condition of conditions) {
-    const rule = denyingRuleFor(rules, mode, shellCommandSubject(condition.command));
+    const subject = isGuiE2eCondition(condition.command)
+      ? ({ kind: 'none', tool: COMPUTER_ACT_TOOL_NAME } as const)
+      : shellCommandSubject(condition.command);
+    const rule = denyingRuleFor(rules, mode, subject);
     if (rule !== undefined) return { command: condition.command, source: condition.source, rule };
   }
   return undefined;

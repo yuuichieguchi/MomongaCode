@@ -13,6 +13,17 @@ export type { ComputerUseLaunch, JsonRpcComputerUseDriverOptions } from './json-
 export { approvalOptionsForComputerUse, classifyComputerActionRisk, classifyObserveRisk, isFocusFallbackAction } from './risk.ts';
 export type { ComputerUseRiskAssessment } from './risk.ts';
 export { createComputerActTool, createComputerObserveTool, createComputerUseTools, formatAxTree, formatWindowList } from './tools.ts';
+export {
+  GUI_E2E_DEFAULT_POLL_MS,
+  GUI_E2E_DEFAULT_TIMEOUT_MS,
+  GUI_E2E_MAX_TIMEOUT_MS,
+  GUI_E2E_MAX_WAIT_MS,
+  matchesAxNode,
+  parseGuiE2eSpec,
+  resolveGuiE2eSpecPath,
+  runGuiE2eSpec,
+} from './gui-verify.ts';
+export type { GuiE2eSpec, GuiE2eStep, GuiElementMatcher, ParseGuiE2eSpecResult, RunGuiE2eOptions } from './gui-verify.ts';
 export type {
   ComputerUseActDriverResult,
   ComputerUseActInput,
