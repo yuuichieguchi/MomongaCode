@@ -939,8 +939,19 @@ const startWithTasksAndTwelveSubagents = async () => {
   return started;
 };
 
-describe('desktop-look button panels and O3(b)', () => {
-  it('renders filled horizontal button cards for approvals and outlined cards for pickers, with two-click O3(b) on enter lists', async () => {
+describe('desktop-look filled prompt cards and O3(b)', () => {
+  it('renders filled vertical list cards for trust and approvals and outlined cards for pickers, with two-click O3(b) on enter lists', async () => {
+    const trusted = startSurfaces({ reply: DARK_REPLY, backend: { trust: { path: '/work/project', decision: null } } });
+    const trustCard = await untilFrame(trusted.app, 'Do you trust the files in /work/project?');
+    expect(trustCard).toContain('▗▄');
+    expect(trustCard).toContain('▝▀');
+    expect(trustCard).toContain(SURFACE_PAINT.input);
+    const trustPlain = stripVTControlCharacters(trustCard).split('\n');
+    expect(trustPlain.some((line) => line.includes('› 1. Yes, I trust this folder'))).toBe(true);
+    expect(trustPlain.some((line) => line.includes('  2. No, continue without its project settings'))).toBe(true);
+    expect(trustPlain.some((line) => line.includes('Yes, I trust this folder') && line.includes('No, continue without its project settings'))).toBe(false);
+    trusted.app.unmount();
+
     const { app, backend, terminal } = startSurfaces({ reply: DARK_REPLY });
     await untilFrame(app, '◇ manual');
 
@@ -960,16 +971,20 @@ describe('desktop-look button panels and O3(b)', () => {
     click(terminal, acceptHit.row, acceptHit.col);
     await untilFrame(app, '◇ acceptEdits');
 
-    // Run + tool approval opens a filled card with horizontal buttons (no brackets on filled surface).
+    // Run + tool approval opens a filled card with vertical numbered choices.
     await runStarted(backend, app, 'run check');
     backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'c1', name: 'Bash', kind: 'execute', title: 'Bash c1', rawInput: { command: 'npm test' } }));
     backend.emit(frame({ type: 'tool.permission.requested', approvalId: 'ap1', callId: 'c1', subjectDigest: 'd', reason: 'asks', options: [ALLOW_ONCE, ALWAYS_REJECT], shown: { title: 'approval', input: {} } }));
     const approval = await untilFrame(app, (shown) => shown.includes('Permission requested: Bash c1') && shown.includes('Allow once') && shown.includes('Always reject'));
     expect(approval).toContain('▗▄');
     expect(approval).toContain('▝▀');
-    expect(stripVTControlCharacters(approval).split('\n').some((line) => line.includes('Allow once') && line.includes('Always reject'))).toBe(true);
+    expect(approval).toContain(SURFACE_PAINT.input);
+    const approvalLines = stripVTControlCharacters(approval).split('\n');
+    expect(approvalLines.some((line) => line.includes('› 1. Allow once'))).toBe(true);
+    expect(approvalLines.some((line) => line.includes('  2. Always reject'))).toBe(true);
+    expect(approvalLines.some((line) => line.includes('Allow once') && line.includes('Always reject'))).toBe(false);
 
-    // Click Always reject on horizontal buttons, wait for approve call, then emit resolution.
+    // Click Always reject on vertical row, wait for approve call, then emit resolution.
     const rejectHit = hitCoords(app, 'Always reject', 1);
     click(terminal, rejectHit.row, rejectHit.col);
     await untilFrame(app, 'sending...');

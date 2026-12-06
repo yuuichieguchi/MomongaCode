@@ -30,6 +30,7 @@ describe('the question that proposes the check a folder declares', () => {
     const ports = overlay(undefined);
     await askProjectCheck(CHECKS, ports);
     expect(ports.asked[0]?.rows.map((entry) => entry.label)).toEqual([useCheckRow(CHECKS[0]), useCheckRow(CHECKS[1]), TYPE_CHECK_ROW, DECLINE_CHECK_ROW]);
+    expect(ports.asked[0]?.filledCard).toBe(true);
   });
 
   it('accepts the chosen declared check', async () => {

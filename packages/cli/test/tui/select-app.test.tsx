@@ -29,7 +29,7 @@ const screenColOf = (app: Instance, text: string): number => {
   return displayWidth(line.slice(0, line.indexOf(text))) + 2;
 };
 
-const TRUST_HINT = 'left/right to move · enter to choose · esc: No, continue without its project settings';
+const TRUST_HINT = 'up/down to move · enter to choose · esc: No, continue without its project settings';
 const NO_TRUST = 'No, continue without its project settings';
 
 const ALLOW = { optionId: 'o1', name: 'Allow once', kind: 'allow_once' };
@@ -57,16 +57,16 @@ describe('the folder trust prompt is the selection component and only enter deci
     return started;
   };
 
-  it('starts on Yes, shows horizontal buttons and names the keys that act', async () => {
+  it('starts on Yes, shows numbered rows and names the keys that act', async () => {
     const { app } = await trusting();
     const shown = app.lastFrame() ?? '';
-    expect(shown).toContain('[ Yes, I trust this folder ]');
-    expect(shown).toContain(`[ ${NO_TRUST} ]`);
+    expect(shown).toContain('› 1. Yes, I trust this folder');
+    expect(shown).toContain(`  2. ${NO_TRUST}`);
     expect(shown).toContain(TRUST_HINT);
     app.unmount();
   });
 
-  it('a digit only moves the highlight and enter decides the highlighted button', async () => {
+  it('a digit only moves the highlight and enter decides the highlighted row', async () => {
     const { app, backend } = await trusting();
     app.stdin.write('2');
     expect(backend.calls).toEqual(['boot']);
@@ -84,7 +84,7 @@ describe('the folder trust prompt is the selection component and only enter deci
     app.unmount();
   });
 
-  it('a first press on an unselected button moves highlight and a second press decides it (O3(b))', async () => {
+  it('a first press on an unselected row moves highlight and a second press decides it (O3(b))', async () => {
     const { app, backend, terminal } = await trusting();
     const row = screenRowOf(app, NO_TRUST);
     const col = screenColOf(app, NO_TRUST);
@@ -101,9 +101,9 @@ describe('the tool approval is the selection component and decides at once', () 
   it('names the keys that act, with the row escape decides', async () => {
     const { app } = await approving([ALLOW, ALWAYS_REJECT, REJECT]);
     const shown = app.lastFrame() ?? '';
-    expect(shown).toContain('[ Allow once ]');
-    expect(shown).toContain('[ Reject once ]');
-    expect(shown).toContain('1-9 or enter to choose · left/right to move · esc: Reject once · ctrl+c: cancel the run');
+    expect(shown).toContain('› 1. Allow once');
+    expect(shown).toContain('  3. Reject once');
+    expect(shown).toContain('1-9 or enter to choose · up/down to move · esc: Reject once · ctrl+c: cancel the run');
     app.unmount();
   });
 
@@ -125,7 +125,7 @@ describe('the tool approval is the selection component and decides at once', () 
 
   it('escape does nothing and is not in the hint when no option rejects', async () => {
     const { app, backend } = await approving([ALLOW]);
-    expect(app.lastFrame()).toContain('1-9 or enter to choose · left/right to move · ctrl+c: cancel the run');
+    expect(app.lastFrame()).toContain('1-9 or enter to choose · up/down to move · ctrl+c: cancel the run');
     app.stdin.write(KEYS.escape);
     app.stdin.write('1');
     await backend.called('approve:ap1:o1');
@@ -141,7 +141,7 @@ describe('the tool approval is the selection component and decides at once', () 
     app.unmount();
   });
 
-  it('a press on a button decides it as enter on that choice would', async () => {
+  it('a press on a row decides it as enter on that choice would', async () => {
     const { app, backend, terminal } = await approving([ALLOW, REJECT], { columns: 80, rows: 16 });
     expect(terminal.emit(press(screenRowOf(app, 'Reject once'), screenColOf(app, 'Reject once')))).toBe(true);
     await backend.called('approve:ap1:o3');
@@ -246,9 +246,10 @@ describe('the decision of an MCP input is the selection component', () => {
     const { app, backend } = await asked();
     expect(app.lastFrame()).toContain('enter to confirm the value · esc: decline or cancel instead');
     app.stdin.write(KEYS.escape);
-    const decision = await untilFrame(app, '[ Decline ]');
-    expect(decision).toContain('[ Submit ]');
-    expect(decision).toContain('1-9 or enter to choose · left/right to move · esc: Decline · ctrl+c: cancel the run');
+    const decision = await untilFrame(app, '  2. Decline');
+    expect(decision).toContain('› 1. Submit');
+    expect(decision).toContain('  3. Cancel');
+    expect(decision).toContain('1-9 or enter to choose · up/down to move · esc: Decline · ctrl+c: cancel the run');
     app.stdin.write(KEYS.escape);
     await backend.called('elicit:in1');
     expect(backend.elicitationAnswers[0]?.responses).toEqual({ profile: { action: 'decline' } });
@@ -259,7 +260,7 @@ describe('the decision of an MCP input is the selection component', () => {
   it('ctrl+c cancels the run', async () => {
     const { app, backend } = await asked();
     app.stdin.write(KEYS.escape);
-    await untilFrame(app, '[ Decline ]');
+    await untilFrame(app, '  2. Decline');
     app.stdin.write(KEYS.ctrlC);
     await backend.called('cancel:run-1');
     expect(backend.elicitationAnswers).toEqual([]);

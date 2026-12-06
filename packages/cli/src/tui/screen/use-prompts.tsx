@@ -15,7 +15,7 @@ import { capturedOf } from '../keys/capture.ts';
 import type { ActionId, KeyContext, KeyTable } from '../keys/table.ts';
 import { LOADING_HINTS, OverlayView, overlayPanelRows, pickerSpec } from '../picker.tsx';
 import type { KeptScreen, Loaded, LoadingHint, Overlay, OverlayPorts, PanelOverlay, PickChoice, PickRequest, PickUpdate, WaitingOverlay } from '../picker.tsx';
-import { detailCapacity, detailPanelRows, detailTop, DetailView, SELECT_CONTEXTS, selectClick, selectHitAt, selectHover, selectKey, selectLayout, selectPanelRows, selectStart, selectText, SelectView, selectWheel, selectWithFilter } from '../select.tsx';
+import { detailCapacity, detailPanelRows, detailTop, DetailView, SELECT_CONTEXTS, selectClick, selectHover, selectKey, selectLayout, selectPanelRows, selectRowAt, selectStart, selectText, SelectView, selectWheel, selectWithFilter } from '../select.tsx';
 import type { SelectFrame, SelectLayout, SelectLine, SelectOutcome, SelectSpec, SelectState, SelectStep, TextRow } from '../select.tsx';
 import type { KeyEvent, TerminalEvent } from '../terminal/events.ts';
 import { promptTakesFocus, toolOf, withElicitationFlow } from '../transcript.ts';
@@ -570,18 +570,18 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       if (layout.more > 0) scrollDetail(active, 0);
       return;
     }
-    apply(active, selectKey(active.spec, stateOf(active), event, keys, layout.capacity, layout.buttons !== undefined));
+    apply(active, selectKey(active.spec, stateOf(active), event, keys, layout.capacity));
   };
 
-  const selectPress = (active: Active, row: number, col?: number): void => {
+  const selectPress = (active: Active, row: number): void => {
     if (active.sending || detailOf(active) !== undefined) return;
-    const index = selectHitAt(layoutOf(active), row, col);
+    const index = selectRowAt(layoutOf(active), row);
     if (index !== undefined) apply(active, selectClick(active.spec, stateOf(active), index));
   };
 
-  const selectHoverAt = (active: Active, row: number, col?: number): boolean => {
+  const selectHoverAt = (active: Active, row: number): boolean => {
     if (active.sending || detailOf(active) !== undefined) return false;
-    const index = selectHitAt(layoutOf(active), row, col);
+    const index = selectRowAt(layoutOf(active), row);
     if (index === undefined) return false;
     const state = stateOf(active);
     const next = selectHover(active.spec, state, index);
@@ -1314,10 +1314,10 @@ export const usePrompts = (host: PromptsHost): Prompts => {
         rows: elicitationFieldsRows({ ...fieldsProps, screenReader: host.screenReader }),
       };
     },
-    press: (facts, row, col) => {
+    press: (facts, row) => {
       const active = panelActive(facts);
       if (active !== undefined) {
-        selectPress(active, row, col);
+        selectPress(active, row);
         return;
       }
       const pending = fieldsShown(facts);
@@ -1338,9 +1338,9 @@ export const usePrompts = (host: PromptsHost): Prompts => {
       if (next.mode === 'other') enterOtherEditor(next.otherText);
       commitQuestion(pending, next);
     },
-    hover: (facts, row, col) => {
+    hover: (facts, row) => {
       const active = panelActive(facts);
-      if (active !== undefined) return selectHoverAt(active, row, col);
+      if (active !== undefined) return selectHoverAt(active, row);
       const pending = fieldsShown(facts);
       if (pending === undefined || pending.submitted) return false;
       const qState = questionStateOf(pending);

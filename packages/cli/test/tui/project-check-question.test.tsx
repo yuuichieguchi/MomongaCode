@@ -19,7 +19,9 @@ describe('the check a trusted folder declares is proposed at the start', () => {
   it('stores the accepted check for the folder', async () => {
     const { backend, app } = start({ checkProposal: { ask: true, checks: [NPM_TEST] } });
     const question = await untilFrame(app, useCheckRow(NPM_TEST));
-    expect(question).toContain(DECLINE_CHECK_ROW);
+    expect(question).toContain(`› 1. ${useCheckRow(NPM_TEST)}`);
+    expect(question).toContain(`  3. ${DECLINE_CHECK_ROW}`);
+    expect(question).toContain('up/down to move · enter to choose · esc: go back');
     app.stdin.write(KEYS.enter);
     await backend.called('check:{"commands":["npm test"]}');
     await untilFrame(app, '◇ manual');

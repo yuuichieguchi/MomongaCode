@@ -74,8 +74,6 @@ export const KEYS = [
   { id: 'sidebar.close', context: 'sidebar', default: ['escape'], description: 'return focus from the sidebar to the input' },
   { id: 'select.up', context: 'select', default: ['up', 'ctrl+p', 'k'], description: 'move up' },
   { id: 'select.down', context: 'select', default: ['down', 'ctrl+n', 'j'], description: 'move down' },
-  { id: 'select.left', context: 'select', default: ['left'], description: 'previous button' },
-  { id: 'select.right', context: 'select', default: ['right'], description: 'next button' },
   { id: 'select.pageUp', context: 'select', default: ['pageup'], description: 'move up by a page' },
   { id: 'select.pageDown', context: 'select', default: ['pagedown'], description: 'move down by a page' },
   { id: 'select.first', context: 'select', default: ['home'], description: 'move to the first row' },

@@ -136,7 +136,7 @@ describe('the layout of the full screen', () => {
     const lines = linesOf(await untilFrame(app, (now) => now.includes('Permission requested: Bash ls') && now.includes('to choose')));
     expect(lines).toHaveLength(16);
     expect(lines.filter((line) => line.includes('Ask anything'))).toEqual([]);
-    expect(lines.slice(8, 15).map((line) => line.replace(/^│ /, '').replace(/ *│$/, ''))).toEqual([expect.stringMatching(/^╭─+╮$/), 'Permission requested: Bash ls', 'asks', '', '[ Allow once ]', '1-9 or enter to choose · left/right to move · ctrl+c: cancel the run', expect.stringMatching(/^╰─+╯$/)]);
+    expect(lines.slice(9, 15).map((line) => line.replace(/^│ /, '').replace(/ *│$/, ''))).toEqual([expect.stringMatching(/^╭─+╮$/), 'Permission requested: Bash ls', 'asks', '› 1. Allow once', '1-9 or enter to choose · up/down to move · ctrl+c: cancel the run', expect.stringMatching(/^╰─+╯$/)]);
     expect(lines[15]).toMatch(FOOTER);
     app.unmount();
   });

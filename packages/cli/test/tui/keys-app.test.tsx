@@ -206,13 +206,13 @@ describe('a rebound key on the screen', () => {
     const started = await withFile(file(['select', { f3: 'select.decide', enter: null, q: 'select.escape', escape: null }]), { trust: { path: '/work/project', decision: null } });
     const { app, backend, terminal } = started;
     const shown = await untilFrame(app, 'f3 to choose');
-    expect(shown).toContain('left/right to move · f3 to choose · q: No, continue without its project settings');
-    expect(shown).toContain('[ Yes, I trust this folder ]');
-    expect(shown).toContain('[ No, continue without its project settings ]');
+    expect(shown).toContain('up/down to move · f3 to choose · q: No, continue without its project settings');
+    expect(shown).toContain('› 1. Yes, I trust this folder');
+    expect(shown).toContain('  2. No, continue without its project settings');
     app.stdin.write(PRESS.enter);
     app.stdin.write(PRESS.escape);
     expect(backend.calls.filter((name) => name.startsWith('trust:'))).toEqual([]);
-    app.stdin.write(PRESS.right);
+    app.stdin.write(PRESS.down);
     terminal.emit(named('f3'));
     await backend.called('trust:untrusted');
     app.unmount();

@@ -31,7 +31,7 @@ export const askProjectCheck = async (
   const rows = [...checks.map(useCheckRow), TYPE_CHECK_ROW, DECLINE_CHECK_ROW];
   const answered = await chooseThen(
     choose,
-    () => ({ title: QUESTION_TITLE, lines: QUESTION_LINES, rows: rows.map((label) => ({ label })), initial: 0, decideOn: 'enter', escape: 'back', filter: false, buttons: true }),
+    () => ({ title: QUESTION_TITLE, lines: QUESTION_LINES, rows: rows.map((label) => ({ label })), initial: 0, decideOn: 'enter', escape: 'back', filter: false, filledCard: true }),
     async (choice): Promise<AcceptedCheck | undefined> => {
       const chosen = checks[choice.index];
       if (chosen !== undefined) return { commands: [chosen.command] };

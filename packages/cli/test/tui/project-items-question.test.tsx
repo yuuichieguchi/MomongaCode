@@ -22,7 +22,9 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     expect(question).toContain('PreToolUse hook group');
     expect(question).toContain('/work/.momonga/settings.json');
     expect(question).toContain('./scripts/check.sh --fix');
-    expect(question).toContain(NOT_NOW_ROW);
+    expect(question).toContain(`› 1. ${APPROVE_ROW}`);
+    expect(question).toContain(`  2. ${NOT_NOW_ROW}`);
+    expect(question).toContain('up/down to move · enter to choose · esc: go back');
     app.stdin.write(KEYS.enter);
     await backend.called(`approve:${JSON.stringify([{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1' }])}`);
     await untilFrame(app, '◇ manual');

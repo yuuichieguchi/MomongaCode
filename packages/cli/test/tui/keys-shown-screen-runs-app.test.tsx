@@ -245,9 +245,12 @@ type LaunchPanel = {
 
 const ITEMS = { items: [{ kind: 'hook', event: 'PreToolUse', group: { matcher: 'Bash', hooks: [{ type: 'command' as const, command: './scripts/check.sh --fix' }] }, digest: 'd1', source: '/work/.momonga/settings.json', change: { kind: 'new' } }], refused: [] } as never;
 
+const NPM_CHECK = { source: 'package.json', command: 'npm test' } as const;
+
 const launchPanels: readonly LaunchPanel[] = [
   { name: 'the folder trust panel', given: (early) => ({ options: { ...OPTIONS, trust: { path: '/work/project', decision: null } }, ready: 'Do you trust the files in /work/project?', early }), shown: 'Do you trust the files in /work/project?', answer: `2${KEYS.enter}`, answered: (driver) => driver.backend.calls.some((call) => call.startsWith('trust:')) },
   { name: 'the trust items question', given: (early) => ({ options: { ...OPTIONS, trustItems: ITEMS }, ready: APPROVE_ROW, early }), shown: APPROVE_ROW, answer: KEYS.enter, answered: (driver) => driver.backend.calls.some((call) => call.startsWith('approve:')) },
+  { name: 'the project check question', given: (early) => ({ options: { ...OPTIONS, checkProposal: { ask: true, checks: [NPM_CHECK] } }, ready: 'Use npm test (from package.json)', early }), shown: 'Use npm test (from package.json)', answer: KEYS.enter, answered: (driver) => driver.backend.calls.some((call) => call.startsWith('check:')) },
   { name: 'the welcome list', given: (early) => ({ options: { models: [], accounts: [], callbackArrives: false }, ready: 'Continue with ChatGPT', early }), shown: 'Continue with ChatGPT', answer: KEYS.enter, answered: (driver) => driver.backend.planCalls.some((call) => call.route === 'sign-in/begin') },
   { name: 'the conversation pick', given: (early) => ({ options: { ...OPTIONS, conversations: [CONVERSATION] }, extra: { reopen: { kind: 'pick' } }, ready: RESUME_PICKER_TITLE, early }), shown: RESUME_PICKER_TITLE, answer: KEYS.enter, answered: (driver) => driver.backend.calls.some((call) => call.startsWith('resume:')) },
 ];
