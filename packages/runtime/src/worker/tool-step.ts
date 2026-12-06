@@ -519,7 +519,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       const writesFile = action === 'attest' && outPath !== '';
       if (!writesFile) return { kind: 'allow', overrideModeAsk: true };
       if (session.permissionMode === 'manual') {
-        return { kind: 'ask', reason: `Writing signed execution attestation to ${outPath} requires permission` };
+        return { kind: 'ask', humanOnly: true, reason: `Writing signed execution attestation to ${outPath} requires permission` };
       }
       return base;
     }
