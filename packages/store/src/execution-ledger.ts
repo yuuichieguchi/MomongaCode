@@ -36,6 +36,7 @@ export type VerifiedLedgerCheck = {
   command: string;
   exitCode: number | undefined;
   outcome: string;
+  screenshotSha256?: string;
   eventSeq: number;
   mutationSeq: number;
   ledgerSeq: number;
@@ -45,6 +46,9 @@ export type VerifiedLedgerCheck = {
 export type VerifiedLedgerChecksResult = {
   ok: boolean;
   status: LedgerVerificationStatus;
+  entries: number;
+  tailMac: string | null;
+  findings: readonly TraceLedgerVerificationFinding[];
   lastMutationSeq: number;
   checks: readonly VerifiedLedgerCheck[];
 };
@@ -250,9 +254,18 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
 
   const verifiedChecksAfterLastMutation = async (runId: string): Promise<VerifiedLedgerChecksResult> => {
     const entries = entriesOf(runId);
+    const tailMac = entries.at(-1)?.mac ?? null;
     const report = await verifyEntries(runId, entries);
     if (report.status === 'tampered' || report.status === 'key_missing') {
-      return { ok: false, status: report.status, lastMutationSeq: 0, checks: [] };
+      return {
+        ok: false,
+        status: report.status,
+        entries: report.entries,
+        tailMac,
+        findings: report.findings,
+        lastMutationSeq: 0,
+        checks: [],
+      };
     }
     let lastMutationSeq = 0;
     const checks: VerifiedLedgerCheck[] = [];
@@ -273,12 +286,14 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
       const conditionId = typeof payload['conditionId'] === 'string' ? payload['conditionId'] : '';
       const command = typeof payload['command'] === 'string' ? payload['command'] : '';
       const exitCode = typeof payload['exitCode'] === 'number' ? payload['exitCode'] : undefined;
+      const screenshotSha256 = typeof payload['screenshotSha256'] === 'string' ? payload['screenshotSha256'] : undefined;
       if (outcome === 'passed' && mutationSeq === lastMutationSeq) {
         checks.push({
           conditionId,
           command,
           exitCode,
           outcome,
+          ...(screenshotSha256 === undefined ? {} : { screenshotSha256 }),
           eventSeq: entry.eventSeq,
           mutationSeq,
           ledgerSeq: entry.entrySeq,
@@ -286,7 +301,15 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
         });
       }
     }
-    return { ok: true, status: report.status, lastMutationSeq, checks };
+    return {
+      ok: true,
+      status: report.status,
+      entries: report.entries,
+      tailMac,
+      findings: report.findings,
+      lastMutationSeq,
+      checks,
+    };
   };
 
   return { append, appendSync, entriesOf, verifyRun, verifiedChecksAfterLastMutation };

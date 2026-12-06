@@ -234,8 +234,8 @@ const collectGitSnapshot = async (ports: CliPorts): Promise<AttestationGitSnapsh
   return { headCommit, branch, worktreeDirty, diffSha256, changedFiles };
 };
 
-const ensurePortAttestationKeyPair = async (ports: CliPorts): Promise<AttestationKeyPair> => {
-  const directory = path.join(ports.home, 'attestation');
+const ensurePortAttestationKeyPair = async (ports: CliPorts, paths: Pick<MomongaPaths, 'root'>): Promise<AttestationKeyPair> => {
+  const directory = path.join(paths.root, 'attestation');
   const privateKeyPath = path.join(directory, 'ed25519.key');
   const publicKeyPath = path.join(directory, 'ed25519.pub');
   const existingPrivate = await ports.files.readTextIfPresent(privateKeyPath);
@@ -280,7 +280,7 @@ export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: s
     const [evidence, git, keyPair] = await Promise.all([
       client.traceAttestationEvidence(id),
       collectGitSnapshot(ports),
-      ensurePortAttestationKeyPair(ports),
+      ensurePortAttestationKeyPair(ports, paths),
     ]);
     const payload: AttestationPayload = {
       schemaVersion: ATTESTATION_SCHEMA_VERSION,
@@ -293,6 +293,7 @@ export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: s
         command: check.command,
         exitCode: check.exitCode,
         outcome: check.outcome,
+        ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
         eventSeq: check.eventSeq,
         mutationSeq: check.mutationSeq,
         ledgerSeq: check.ledgerSeq,
@@ -354,8 +355,8 @@ export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, 
   return result.ok ? 0 : 1;
 };
 
-export const showAttestationPublicKey = async (ports: CliPorts, json: boolean): Promise<number> => {
-  const keyPair = await ensurePortAttestationKeyPair(ports);
+export const showAttestationPublicKey = async (ports: CliPorts, paths: Pick<MomongaPaths, 'root'>, json: boolean): Promise<number> => {
+  const keyPair = await ensurePortAttestationKeyPair(ports, paths);
   if (json) {
     ports.stdout.write(`${JSON.stringify({ keyId: keyPair.keyId, publicKeyPath: keyPair.publicKeyPath, publicKeyPem: keyPair.publicKeyPem })}\n`);
   } else {

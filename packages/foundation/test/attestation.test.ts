@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ATTESTATION_SCHEMA_VERSION,
   attestationKeyIdOf,
-  ensureAttestationKeyPair,
   formatAttestationMarkdown,
   generateAttestationKeyPair,
   isProofCarryingAttestation,
@@ -13,6 +12,7 @@ import {
   verifyAttestation,
 } from '@momonga/foundation';
 import type { AttestationPayload } from '@momonga/foundation';
+import { ensureAttestationKeyPair } from '../src/attestation.ts';
 import { testKernelLock, withTempDir } from '@momonga/testkit';
 
 const samplePayload = (overrides: Partial<AttestationPayload> = {}): AttestationPayload => ({
@@ -43,6 +43,7 @@ const samplePayload = (overrides: Partial<AttestationPayload> = {}): Attestation
       mutationSeq: 3,
       ledgerSeq: 5,
       ledgerMac: 'b'.repeat(64),
+      screenshotSha256: 'c'.repeat(64),
     },
   ],
   boundary: {

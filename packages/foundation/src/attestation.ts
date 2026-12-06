@@ -32,6 +32,7 @@ export type AttestationVerifiedCheck = {
   readonly command: string;
   readonly exitCode: number | undefined;
   readonly outcome: string;
+  readonly screenshotSha256?: string;
   readonly eventSeq: number;
   readonly mutationSeq: number;
   readonly ledgerSeq: number;
@@ -148,6 +149,7 @@ const stripUndefinedCheckFields = (check: AttestationVerifiedCheck): Record<stri
   command: check.command,
   ...(check.exitCode === undefined ? {} : { exitCode: check.exitCode }),
   outcome: check.outcome,
+  ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
   eventSeq: check.eventSeq,
   mutationSeq: check.mutationSeq,
   ledgerSeq: check.ledgerSeq,
@@ -340,7 +342,8 @@ export const formatAttestationMarkdown = (attestation: ProofCarryingAttestation,
   if (payload.verifiedChecks.length > 0) {
     lines.push('### Verified Checks After Last Mutation', '');
     for (const check of payload.verifiedChecks) {
-      lines.push(`- \`${check.command}\` — **${check.outcome}** (exit ${check.exitCode ?? '?'}, ledger seq ${check.ledgerSeq})`);
+      const shot = check.screenshotSha256 === undefined ? '' : `, screenshot \`${check.screenshotSha256.slice(0, 16)}…\``;
+      lines.push(`- \`${check.command}\` — **${check.outcome}** (exit ${check.exitCode ?? '?'}, ledger seq ${check.ledgerSeq}${shot})`);
     }
     lines.push('');
   } else {

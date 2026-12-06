@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { isRecord, sha256Hex } from '@momonga/foundation';
+import { isRecord, sha256Hex, sleep, systemTiming, waitUntil } from '@momonga/foundation';
+import type { Timing } from '@momonga/foundation';
 import type { GuiE2eReport, GuiE2eStepReport } from '@momonga/protocol';
 import type { ComputerUseAxNode, ComputerUseObserveDriverResult, ComputerUseToolHost, ComputerUseWindowInfo } from './types.ts';
 
@@ -323,26 +324,8 @@ export type RunGuiE2eOptions = {
   readonly platform: string;
   readonly specPath?: string;
   readonly signal: AbortSignal;
-  readonly now?: () => number;
-  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  readonly timing?: Timing;
 };
-
-const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason ?? new Error('Aborted'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason ?? new Error('Aborted'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 
 const formatSummary = (report: Omit<GuiE2eReport, 'summary'>): string => {
   const header = `GUI E2E "${report.name}" (${report.platform}, app=${report.appName}${report.windowTitle ? `, window="${report.windowTitle}"` : ''}): ${report.ok ? 'PASSED' : 'FAILED'} (${report.passedSteps}/${report.steps.length} steps, ${report.durationMs}ms)`;
@@ -364,8 +347,8 @@ const formatSummary = (report: Omit<GuiE2eReport, 'summary'>): string => {
 };
 
 export const runGuiE2eSpec = async (spec: GuiE2eSpec, options: RunGuiE2eOptions): Promise<GuiE2eReport> => {
-  const now = options.now ?? (() => Date.now());
-  const sleep = options.sleep ?? defaultSleep;
+  const timing = options.timing ?? systemTiming;
+  const now = (): number => timing.monotonicMs();
   const startedAt = now();
   const timeoutMs = spec.timeoutMs ?? GUI_E2E_DEFAULT_TIMEOUT_MS;
   const deadline = startedAt + timeoutMs;
@@ -459,17 +442,19 @@ export const runGuiE2eSpec = async (spec: GuiE2eSpec, options: RunGuiE2eOptions)
         { signal: options.signal },
       );
       const launchDeadline = Math.min(deadline, now() + LAUNCH_WAIT_MAX_MS);
-      while (now() < launchDeadline) {
-        if (checkGuards() !== undefined) break;
-        const probe = await inspectActiveWindow(false);
-        if (probe.window !== undefined) break;
-        await sleep(GUI_E2E_DEFAULT_POLL_MS, options.signal);
-      }
+      await waitUntil(
+        timing,
+        async () => {
+          if (checkGuards() !== undefined) return true;
+          const probe = await inspectActiveWindow(false);
+          return probe.window !== undefined ? true : undefined;
+        },
+        { intervalMs: GUI_E2E_DEFAULT_POLL_MS, deadline: launchDeadline, signal: options.signal },
+      );
     }
   }
 
-  for (let index = 0; index < spec.steps.length; index += 1) {
-    const step = spec.steps[index]!;
+  for (const [index, step] of spec.steps.entries()) {
     const stepStart = now();
     const guardFailure = checkGuards();
     if (guardFailure !== undefined) {
@@ -500,28 +485,33 @@ export const runGuiE2eSpec = async (spec: GuiE2eSpec, options: RunGuiE2eOptions)
           break;
         }
         case 'wait': {
-          await sleep(step.ms, options.signal);
+          if ((await sleep(timing, step.ms, options.signal)) === 'aborted') {
+            throw new Error('GUI E2E verification was cancelled.');
+          }
           steps.push({ index, kind: step.kind, status: 'passed', durationMs: Math.max(0, now() - stepStart), detail: `waited ${step.ms}ms` });
           break;
         }
         case 'wait_for_element': {
-          const waitTimeout = Math.min(step.timeoutMs ?? 10_000, Math.max(1, deadline - now()));
+          const waitTimeout = Math.min(step.timeoutMs ?? LAUNCH_WAIT_MAX_MS, Math.max(1, deadline - now()));
           const pollMs = step.pollMs ?? GUI_E2E_DEFAULT_POLL_MS;
           const stepDeadline = now() + waitTimeout;
-          let matched: ComputerUseAxNode | undefined;
           let lastNodes: ComputerUseAxNode[] = [];
-          while (now() <= stepDeadline) {
-            const g = checkGuards();
-            if (g !== undefined) throw new Error(g);
-            const { window, nodes } = await inspectActiveWindow(false);
-            lastNodes = nodes;
-            if (window !== undefined) {
-              matched = nodes.find((n) => matchesAxNode(n, step.match));
-              if (matched !== undefined) break;
-            }
-            if (now() + pollMs > stepDeadline) break;
-            await sleep(pollMs, options.signal);
+          const waited = await waitUntil(
+            timing,
+            async () => {
+              const g = checkGuards();
+              if (g !== undefined) throw new Error(g);
+              const { window, nodes } = await inspectActiveWindow(false);
+              lastNodes = nodes;
+              if (window === undefined) return undefined;
+              return nodes.find((n) => matchesAxNode(n, step.match));
+            },
+            { intervalMs: pollMs, deadline: stepDeadline, signal: options.signal },
+          );
+          if (waited.kind === 'aborted') {
+            throw new Error('GUI E2E verification was cancelled.');
           }
+          const matched = waited.kind === 'found' ? waited.value : undefined;
           if (matched === undefined) {
             steps.push({
               index,
@@ -755,8 +745,8 @@ export const runGuiE2eSpec = async (spec: GuiE2eSpec, options: RunGuiE2eOptions)
               return finish(false, activeWindow?.title, undefined);
             }
             matchedPath = target.path;
-            x = Math.round(target.frame.x + target.frame.width / 2);
-            y = Math.round(target.frame.y + target.frame.height / 2);
+            x = Math.round(target.frame.x + target.frame.width / 2 - window.bounds.x);
+            y = Math.round(target.frame.y + target.frame.height / 2 - window.bounds.y);
           }
           const res = await options.host.act(
             {

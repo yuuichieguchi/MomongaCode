@@ -827,6 +827,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           ...(payload.outcome === undefined ? {} : { outcome: payload.outcome }),
           ...(payload.mutationSeq === undefined ? {} : { mutationSeq: payload.mutationSeq }),
           ...(payload.exitCode === undefined ? {} : { exitCode: payload.exitCode }),
+          ...(payload.screenshotSha256 === undefined ? {} : { screenshotSha256: payload.screenshotSha256 }),
         };
     }
   };

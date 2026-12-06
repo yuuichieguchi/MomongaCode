@@ -119,6 +119,7 @@ describe('Autonomous implement -> 3-OS GUI E2E verification -> auto-fix loop', (
     const manager = createComputerUseManager({
       driver,
       platform: process.platform,
+      readTextFile: (targetPath) => fs.promises.readFile(targetPath, 'utf8'),
       readConfiguredEnabled: () => true,
     });
 
@@ -159,6 +160,7 @@ describe('Autonomous implement -> 3-OS GUI E2E verification -> auto-fix loop', (
       });
       expect(verifications[1]?.output).toContain('PASSED');
       expect(verifications[1]?.output).toContain('finalScreenshotSha256:');
+      expect(verifications[1]?.screenshotSha256).toMatch(/^[0-9a-f]{64}$/);
 
       const ledgerChecks = await env.store.executionLedger.verifiedChecksAfterLastMutation(run.id);
       expect(ledgerChecks.checks).toHaveLength(1);
@@ -166,6 +168,7 @@ describe('Autonomous implement -> 3-OS GUI E2E verification -> auto-fix loop', (
         command: 'gui-e2e:.momonga/gui-e2e.json',
         outcome: 'passed',
         exitCode: 0,
+        screenshotSha256: verifications[1]?.screenshotSha256,
       });
     } finally {
       await manager.dispose();

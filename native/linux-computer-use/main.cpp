@@ -603,14 +603,24 @@ struct LinuxCapabilities {
 
   bool canCapture() const {
     if (server == DisplayServer::Headless) return false;
-    if (server == DisplayServer::Wayland) return hasGrim || hasGdbus || hasGnomeScreenshot;
+    if (server == DisplayServer::Wayland) return hasGrim || hasGnomeScreenshot;
     return hasImport || hasMaim || hasScrot || hasGnomeScreenshot;
   }
 
-  bool canInjectInput() const {
+  bool canInjectPointer() const {
     if (server == DisplayServer::Headless) return false;
-    if (server == DisplayServer::Wayland) return hasYdotool || hasWtype || (hasXdotool && !envOf("DISPLAY").empty());
+    if (server == DisplayServer::Wayland) return hasYdotool || (hasXdotool && !envOf("DISPLAY").empty());
     return hasXdotool;
+  }
+
+  bool canInjectKeyboard() const {
+    if (server == DisplayServer::Headless) return false;
+    if (server == DisplayServer::Wayland) return hasWtype || hasYdotool || (hasXdotool && !envOf("DISPLAY").empty());
+    return hasXdotool;
+  }
+
+  bool canInjectInput() const {
+    return canInjectPointer() && canInjectKeyboard();
   }
 };
 
@@ -844,44 +854,35 @@ def resolve_path(root, path_str):
             raise RuntimeError(f"Accessibility element {path_str} no longer exists in the window.")
     return cur
 
-def main():
-    req = json.loads(sys.stdin.read())
+def handle_req(req):
     op = req.get('op')
     if op == 'list_windows':
-        print(json.dumps({'ok': True, 'windows': list_atspi_windows()}))
-        return
+        return {'ok': True, 'windows': list_atspi_windows()}
     win = find_window_node(req.get('pid', 0), req.get('appName', ''), req.get('title', ''))
     if not win:
-        print(json.dumps({'ok': False, 'error': 'Window exposed no AT-SPI2 accessibility node.'}))
-        return
+        return {'ok': False, 'error': 'Window exposed no AT-SPI2 accessibility node.'}
     if op == 'inspect':
         max_depth = max(1, min(int(req.get('maxDepth', 4)), 8))
         tree = build_tree(win, '', 0, max_depth, {'visited': 0})
-        print(json.dumps({'ok': True, 'axTree': tree}))
-        return
+        return {'ok': True, 'axTree': tree}
     if op == 'ax_press':
         el = resolve_path(win, req['elementPath'])
         act = el.get_action_iface()
         if not act or act.get_n_actions() == 0:
-            print(json.dumps({'ok': False, 'error': f"Element {req['elementPath']} exposes no AT-SPI2 action."}))
-            return
+            return {'ok': False, 'error': f"Element {req['elementPath']} exposes no AT-SPI2 action."}
         ok = act.do_action(0)
-        print(json.dumps({'ok': bool(ok), 'frame': get_bounds(el), 'error': None if ok else 'AT-SPI2 do_action failed.'}))
-        return
+        return {'ok': bool(ok), 'frame': get_bounds(el), 'error': None if ok else 'AT-SPI2 do_action failed.'}
     if op == 'ax_set_value':
         el = resolve_path(win, req['elementPath'])
         ed = el.get_editable_text_iface()
         if not ed:
-            print(json.dumps({'ok': False, 'error': f"Element {req['elementPath']} is not editable via AT-SPI2."}))
-            return
+            return {'ok': False, 'error': f"Element {req['elementPath']} is not editable via AT-SPI2."}
         ed.set_text_contents(req['value'])
-        print(json.dumps({'ok': True, 'frame': get_bounds(el)}))
-        return
+        return {'ok': True, 'frame': get_bounds(el)}
     if op == 'ax_menu':
         menu_path = req.get('menuPath', [])
         if not menu_path:
-            print(json.dumps({'ok': False, 'error': 'ax_menu requires non-empty menuPath.'}))
-            return
+            return {'ok': False, 'error': 'ax_menu requires non-empty menuPath.'}
         def find_named(node, target_lower, depth=0):
             if depth > 6:
                 return None
@@ -896,24 +897,34 @@ def main():
                     return found
             return None
         cur = win
-        for step_idx, item_name in enumerate(menu_path):
+        for item_name in menu_path:
             matched = find_named(cur, item_name.lower())
             if not matched:
-                print(json.dumps({'ok': False, 'error': f'Menu item "{item_name}" was not found.'}))
-                return
+                return {'ok': False, 'error': f'Menu item "{item_name}" was not found.'}
             act = matched.get_action_iface()
             if act and act.get_n_actions() > 0:
                 act.do_action(0)
             cur = matched
-        print(json.dumps({'ok': True}))
-        return
-    print(json.dumps({'ok': False, 'error': f'Unknown AT-SPI2 op: {op}'}))
+        return {'ok': True}
+    return {'ok': False, 'error': f'Unknown AT-SPI2 op: {op}'}
+
+def serve():
+    for raw_line in sys.stdin:
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            req = json.loads(raw_line)
+            if req.get('op') == 'shutdown':
+                return
+            resp = handle_req(req)
+        except Exception as e:
+            resp = {'ok': False, 'error': str(e)}
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
 
 if __name__ == '__main__':
-    try:
-        main()
-    except Exception as e:
-        print(json.dumps({'ok': False, 'error': str(e)}))
+    serve()
 )PY";
 
 // ---------------------------------------------------------------------------
@@ -1157,9 +1168,155 @@ std::string processNameOfPid(int64_t pid) {
   return "Unknown";
 }
 
+class PersistentAtSpiWorker {
+ public:
+  PersistentAtSpiWorker() = default;
+  ~PersistentAtSpiWorker() { shutdown(); }
+
+  Json request(const Json& req, int timeoutMs = 10000) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!ensureRunningLocked()) {
+      throw HelperError("Failed to start persistent AT-SPI2 worker process.");
+    }
+    std::string payload = serializeJson(req) + "\n";
+    size_t written = 0;
+    while (written < payload.size()) {
+      ssize_t n = write(inFd_, payload.data() + written, payload.size() - written);
+      if (n <= 0) {
+        terminateLocked();
+        throw HelperError("AT-SPI2 worker stdin pipe closed unexpectedly.");
+      }
+      written += static_cast<size_t>(n);
+    }
+
+    std::string line;
+    int elapsed = 0;
+    constexpr int kStepMs = 25;
+    while (elapsed < timeoutMs) {
+      size_t nl = readBuf_.find('\n');
+      if (nl != std::string::npos) {
+        line = readBuf_.substr(0, nl);
+        readBuf_.erase(0, nl + 1);
+        break;
+      }
+      struct pollfd pfd{};
+      pfd.fd = outFd_;
+      pfd.events = POLLIN;
+      int rc = poll(&pfd, 1, kStepMs);
+      if (rc == 0) {
+        elapsed += kStepMs;
+        continue;
+      }
+      if (rc < 0) {
+        terminateLocked();
+        throw HelperError("poll() failed waiting for AT-SPI2 worker.");
+      }
+      char buf[8192];
+      ssize_t n = read(outFd_, buf, sizeof(buf));
+      if (n > 0) {
+        readBuf_.append(buf, static_cast<size_t>(n));
+      } else if (n == 0) {
+        terminateLocked();
+        throw HelperError("AT-SPI2 worker exited unexpectedly.");
+      }
+    }
+    if (line.empty() && elapsed >= timeoutMs) {
+      terminateLocked();
+      throw HelperError("AT-SPI2 worker timed out.");
+    }
+    JsonParser p(trimAscii(line));
+    auto parsed = p.parse();
+    if (!parsed || !parsed->isObject()) {
+      throw HelperError("AT-SPI2 worker returned invalid JSON.");
+    }
+    return *parsed;
+  }
+
+  void shutdown() {
+    std::lock_guard<std::mutex> lock(mu_);
+    terminateLocked();
+  }
+
+ private:
+  std::mutex mu_;
+  pid_t pid_ = -1;
+  int inFd_ = -1;
+  int outFd_ = -1;
+  std::string readBuf_;
+
+  bool ensureRunningLocked() {
+    if (pid_ > 0) {
+      int status = 0;
+      pid_t w = waitpid(pid_, &status, WNOHANG);
+      if (w == 0) return true;
+      pid_ = -1;
+      if (inFd_ >= 0) { close(inFd_); inFd_ = -1; }
+      if (outFd_ >= 0) { close(outFd_); outFd_ = -1; }
+      readBuf_.clear();
+    }
+    int inPipe[2] = {-1, -1};
+    int outPipe[2] = {-1, -1};
+    if (pipe(inPipe) != 0 || pipe(outPipe) != 0) {
+      if (inPipe[0] >= 0) { close(inPipe[0]); close(inPipe[1]); }
+      if (outPipe[0] >= 0) { close(outPipe[0]); close(outPipe[1]); }
+      return false;
+    }
+    pid_t child = fork();
+    if (child < 0) {
+      close(inPipe[0]); close(inPipe[1]);
+      close(outPipe[0]); close(outPipe[1]);
+      return false;
+    }
+    if (child == 0) {
+      dup2(inPipe[0], STDIN_FILENO);
+      dup2(outPipe[1], STDOUT_FILENO);
+      int nullFd = open("/dev/null", O_WRONLY);
+      if (nullFd >= 0) {
+        dup2(nullFd, STDERR_FILENO);
+        close(nullFd);
+      }
+      close(inPipe[0]); close(inPipe[1]);
+      close(outPipe[0]); close(outPipe[1]);
+      execlp("python3", "python3", "-u", "-c", kAtSpiScript, static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    close(inPipe[0]);
+    close(outPipe[1]);
+    fcntl(outPipe[0], F_SETFL, O_NONBLOCK);
+    pid_ = child;
+    inFd_ = inPipe[1];
+    outFd_ = outPipe[0];
+    readBuf_.clear();
+    return true;
+  }
+
+  void terminateLocked() {
+    if (inFd_ >= 0) {
+      const char* bye = "{\"op\":\"shutdown\"}\n";
+      (void)write(inFd_, bye, std::strlen(bye));
+      close(inFd_);
+      inFd_ = -1;
+    }
+    if (outFd_ >= 0) {
+      close(outFd_);
+      outFd_ = -1;
+    }
+    if (pid_ > 0) {
+      kill(pid_, SIGTERM);
+      int st = 0;
+      waitpid(pid_, &st, 0);
+      pid_ = -1;
+    }
+    readBuf_.clear();
+  }
+};
+
 class LinuxDesktopController {
  public:
   explicit LinuxDesktopController(LinuxCapabilities cap) : cap_(std::move(cap)) {}
+  ~LinuxDesktopController() { shutdown(); }
+
+  void shutdown() { atSpiWorker_.shutdown(); }
 
   const LinuxCapabilities& capabilities() const { return cap_; }
 
@@ -1172,7 +1329,8 @@ class LinuxDesktopController {
     bool hasDisplay = cap_.server != DisplayServer::Headless;
     bool axOk = hasDisplay && cap_.hasAtSpi;
     bool capOk = cap_.canCapture();
-    bool inputOk = cap_.canInjectInput();
+    bool pointerOk = cap_.canInjectPointer();
+    bool keyboardOk = cap_.canInjectKeyboard();
 
     r.objVal["accessibility"] = Json::makeString(axOk ? "granted" : "denied");
     r.objVal["screenRecording"] = Json::makeString(capOk ? "granted" : "denied");
@@ -1180,11 +1338,12 @@ class LinuxDesktopController {
     if (!hasDisplay) {
       r.objVal["reason"] = Json::makeString("No active Linux display session (WAYLAND_DISPLAY and DISPLAY are unset).");
       r.objVal["guidance"] = Json::makeString("Run inside a Wayland or X11 desktop session (or start Xvfb and export DISPLAY) and run /computer-use doctor again.");
-    } else if (!axOk || !capOk || !inputOk) {
+    } else if (!axOk || !capOk || !pointerOk || !keyboardOk) {
       std::vector<std::string> missing;
       if (!axOk) missing.push_back("AT-SPI2 (python3-gi, gir1.2-atspi-2.0)");
-      if (!capOk) missing.push_back(cap_.server == DisplayServer::Wayland ? "screenshot tool (grim or gnome-screenshot)" : "screenshot tool (imagemagick/import, maim, or scrot)");
-      if (!inputOk) missing.push_back(cap_.server == DisplayServer::Wayland ? "Wayland input tool (ydotool or wtype)" : "X11 input tool (xdotool)");
+      if (!capOk) missing.push_back(cap_.server == DisplayServer::Wayland ? "screenshot tool (grim or gnome-screenshot)" : "screenshot tool (imagemagick/import, maim, scrot, or gnome-screenshot)");
+      if (!pointerOk) missing.push_back(cap_.server == DisplayServer::Wayland ? "Wayland pointer tool (ydotool)" : "X11 input tool (xdotool)");
+      if (!keyboardOk && pointerOk) missing.push_back(cap_.server == DisplayServer::Wayland ? "Wayland keyboard tool (wtype or ydotool)" : "X11 input tool (xdotool)");
       std::string joined;
       for (size_t i = 0; i < missing.size(); ++i) {
         if (i > 0) joined += ", ";
@@ -1298,6 +1457,11 @@ class LinuxDesktopController {
           return runCommand({"scrot", "-u", path}).exitCode == 0;
         });
       }
+      if (pngBytes.empty() && cap_.hasGnomeScreenshot) {
+        pngBytes = captureToTempFile([](const std::string& path) {
+          return runCommand({"gnome-screenshot", "-w", "-f", path}).exitCode == 0;
+        });
+      }
     }
     if (pngBytes.empty()) throw HelperError("Failed to capture screenshot for window " + std::to_string(win.windowId) + ".");
     Json out = Json::makeObject();
@@ -1380,11 +1544,10 @@ class LinuxDesktopController {
       return makeActResult("Triggered menu " + joined, win, false, std::nullopt);
     }
 
-    if (!cap_.canInjectInput()) {
-      throw HelperError("No input injection tool available for Linux (" + cap_.serverName() + "). Run /computer-use doctor.");
-    }
-
     if (action == "click" || action == "double_click" || action == "right_click") {
+      if (!cap_.canInjectPointer()) {
+        throw HelperError("No pointer injection tool available for Linux (" + cap_.serverName() + "). Install ydotool (Wayland) or xdotool (X11).");
+      }
       auto xOpt = input.getNumber("x");
       auto yOpt = input.getNumber("y");
       if (!xOpt || !yOpt) throw HelperError(action + " requires x and y coordinates.");
@@ -1396,6 +1559,9 @@ class LinuxDesktopController {
     }
 
     if (action == "drag") {
+      if (!cap_.canInjectPointer()) {
+        throw HelperError("No pointer injection tool available for Linux (" + cap_.serverName() + "). Install ydotool (Wayland) or xdotool (X11).");
+      }
       auto xOpt = input.getNumber("x");
       auto yOpt = input.getNumber("y");
       auto txOpt = input.getNumber("toX");
@@ -1411,6 +1577,9 @@ class LinuxDesktopController {
     }
 
     if (action == "type") {
+      if (!cap_.canInjectKeyboard()) {
+        throw HelperError("No keyboard injection tool available for Linux (" + cap_.serverName() + "). Install wtype/ydotool (Wayland) or xdotool (X11).");
+      }
       auto textOpt = input.getString("text");
       if (!textOpt) throw HelperError("type requires text.");
       activateWindow(win);
@@ -1419,6 +1588,9 @@ class LinuxDesktopController {
     }
 
     if (action == "key") {
+      if (!cap_.canInjectKeyboard()) {
+        throw HelperError("No keyboard injection tool available for Linux (" + cap_.serverName() + "). Install wtype/ydotool (Wayland) or xdotool (X11).");
+      }
       auto keyOpt = input.getString("key");
       if (!keyOpt) throw HelperError("key requires key name.");
       std::vector<std::string> mods;
@@ -1431,6 +1603,9 @@ class LinuxDesktopController {
     }
 
     if (action == "scroll") {
+      if (!cap_.canInjectPointer()) {
+        throw HelperError("No pointer injection tool available for Linux (" + cap_.serverName() + "). Install ydotool (Wayland) or xdotool (X11).");
+      }
       int dx = static_cast<int>(input.getNumber("deltaX").value_or(0.0));
       int dy = static_cast<int>(input.getNumber("deltaY").value_or(-3.0));
       activateWindow(win);
@@ -1446,14 +1621,10 @@ class LinuxDesktopController {
 
  private:
   LinuxCapabilities cap_;
+  mutable PersistentAtSpiWorker atSpiWorker_;
 
   Json runAtSpi(const Json& req) const {
-    auto res = runCommand({"python3", "-c", kAtSpiScript}, serializeJson(req), 10000);
-    if (res.exitCode != 0) throw HelperError("AT-SPI2 bridge failed: " + trimAscii(res.stderrData));
-    JsonParser p(trimAscii(res.stdoutData));
-    auto parsed = p.parse();
-    if (!parsed || !parsed->isObject()) throw HelperError("AT-SPI2 bridge returned invalid JSON.");
-    return *parsed;
+    return atSpiWorker_.request(req, 10000);
   }
 
   std::vector<WindowInfo> listAtSpiWindows() const {
@@ -1925,5 +2096,6 @@ int main(int argc, char** argv) {
   }
 
   viewer.shutdown();
+  desktop.shutdown();
   return 0;
 }

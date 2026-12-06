@@ -1,7 +1,15 @@
 import { ConfigError } from '@momonga/config';
-import type { ComputerUseDoctorView, ComputerUseSessionView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand } from '@momonga/protocol';
+import type { ComputerUseViewerCommand } from '@momonga/protocol';
+import {
+  formatComputerUseDoctor,
+  formatComputerUseSessions,
+  formatComputerUseStatus,
+  formatComputerUseVerify,
+} from '../../commands/computer-use.ts';
 import type { SlashCommand, SlashContext, SlashSubcommand } from '../slash.ts';
 import { noSubcommandRows } from './shell-commands.ts';
+
+export { formatComputerUseDoctor, formatComputerUseSessions, formatComputerUseStatus, formatComputerUseVerify };
 
 const COMPUTER_USE_USAGE = 'on [--save] | off [--save] | status | viewer [open|close] | sessions | takeover [id] | resume [id] | stop | verify <spec-path> | doctor [--request]';
 
@@ -17,47 +25,6 @@ const COMPUTER_USE_SUBCOMMANDS: readonly SlashSubcommand[] = [
   { name: 'verify', usage: '<spec-path>', description: 'Run a 3-OS GUI E2E verification spec against a live desktop app' },
   { name: 'doctor', usage: '[--request]', description: 'Diagnose OS support, helper binary/app bundle, and desktop permissions' },
 ];
-
-export const formatComputerUseVerify = (result: ComputerUseVerifyResponse): string => {
-  if (result.report !== undefined) return result.report.summary;
-  return result.message ?? (result.ok ? 'GUI E2E verification passed.' : 'GUI E2E verification failed.');
-};
-
-export const formatComputerUseDoctor = (doctor: ComputerUseDoctorView): string => {
-  const lines = [
-    `Computer Use support: ${doctor.supported ? 'supported' : 'unsupported'} (${doctor.platform})`,
-    `Helper available: ${doctor.helperAvailable ? 'yes' : 'no'}`,
-    `Accessibility permission: ${doctor.accessibility}`,
-    `Screen Recording permission: ${doctor.screenRecording}`,
-  ];
-  if (doctor.appPath !== undefined) lines.push(`Helper app: ${doctor.appPath}`);
-  if (doctor.reason !== undefined) lines.push(`Reason: ${doctor.reason}`);
-  if (doctor.guidance !== undefined) lines.push(`Next step: ${doctor.guidance}`);
-  return lines.join('\n');
-};
-
-export const formatComputerUseSessions = (sessions: readonly ComputerUseSessionView[]): string => {
-  if (sessions.length === 0) return 'No active Computer Use desktop sessions.';
-  return sessions
-    .map(
-      (entry) =>
-        `  ${entry.sessionKey}  ${entry.label}  ${entry.appName || '(idle)'}${entry.windowTitle ? ` — "${entry.windowTitle}"` : ''}  [${entry.state}]${entry.approvedForSession ? ' (approved)' : ''}`,
-    )
-    .join('\n');
-};
-
-export const formatComputerUseStatus = (status: ComputerUseStatusView): string => {
-  const lines = [
-    `Computer Use: ${status.enabled ? 'on' : 'off'} (saved default: ${status.configuredEnabled ? 'on' : 'off'})`,
-    `Viewer window: ${status.viewerOpen ? 'open' : 'closed'}`,
-    `Approved apps for this session: ${status.approvedApps.length === 0 ? 'none' : status.approvedApps.join(', ')}`,
-    formatComputerUseDoctor(status.doctor),
-  ];
-  if (status.sessions.length > 0) {
-    lines.push('Active desktop sessions:', formatComputerUseSessions(status.sessions));
-  }
-  return lines.join('\n');
-};
 
 const requirePort = (context: SlashContext) => {
   const port = context.backend.computerUse;

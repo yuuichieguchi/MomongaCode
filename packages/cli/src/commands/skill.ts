@@ -1,10 +1,6 @@
 import path from 'node:path';
-import { systemWaitTiming } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
-import type { SkillPolicySpec, SkillsInspectResponse } from '@momonga/protocol';
-import { distillVerifiedSkill } from '@momonga/skills';
-import { openZ3, resolveInstalledZ3, verifyVigilAndSkillGuard } from '@momonga/verify';
-import type { PropertyResult } from '@momonga/verify';
+import type { SkillsInspectResponse } from '@momonga/protocol';
 import { ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import type { CliPorts } from '../ports.ts';
 import { connectRuntime } from '../run/open-session.ts';
@@ -80,38 +76,7 @@ export const skillInspect = async (
   }
 };
 
-export const verifySkillDraftWithZ3 = async (
-  name: string,
-  policy: SkillPolicySpec,
-  security: SkillsInspectResponse['security'],
-  tracePolicies: SkillsInspectResponse['tracePolicies'],
-  signal: AbortSignal,
-): Promise<{ ok: boolean; results: PropertyResult[]; findings: string[] }> => {
-  const z3 = await openZ3({ entry: resolveInstalledZ3(import.meta.url) }, systemWaitTiming);
-  try {
-    const results = await verifyVigilAndSkillGuard(z3.api, {
-      rules: [],
-      skills: [{ name, policy }],
-      tracePolicies,
-      security,
-      budgetMs: 10_000,
-      signal,
-    });
-    const findings: string[] = [];
-    for (const prop of results) {
-      if (prop.verdict.status === 'refuted') {
-        for (const f of prop.verdict.findings) findings.push(`${prop.id}: ${f.message}`);
-      } else if (prop.verdict.status === 'unknown') {
-        findings.push(`${prop.id}: solver returned unknown (${prop.verdict.reason})`);
-      }
-    }
-    return { ok: findings.length === 0, results, findings };
-  } finally {
-    await z3.close();
-  }
-};
-
-/** Distill a completed run into a least-privilege skill, prove its VIGIL/SkillGuard contracts with Z3, and save it. */
+/** Distill a completed run into a least-privilege skill, prove its VIGIL/SkillGuard contracts with Z3 via runtime, and save it. */
 export const skillEvolve = async (
   ports: CliPorts,
   paths: MomongaPaths,
@@ -121,59 +86,46 @@ export const skillEvolve = async (
   const runtime = connectRuntime(ports, paths);
   try {
     const runId = options.runId ?? (await latestRunIdOf(runtime, ports.cwd));
-    const [source, inspected] = await Promise.all([
-      runtime.runSkillSource(runId),
-      runtime.skillsInspect(ports.cwd),
-    ]);
-
-    const distilled = distillVerifiedSkill(
+    const evolved = await runtime.evolveSkill(
+      runId,
       {
-        ...source,
-        deniedTools: [],
-      },
-      {
+        project: ports.cwd,
         name: options.name,
         ...(options.description === undefined ? {} : { description: options.description }),
       },
-    );
-
-    if (!distilled.ok) {
-      const report = { ok: false, stage: 'distill', runId, name: options.name, reasons: distilled.reasons };
-      ports.stdout.write(
-        options.json
-          ? `${JSON.stringify(report)}\n`
-          : `Skill evolution refused for "${options.name}" (run ${runId}):\n${distilled.reasons.map((r) => `  - ${r}`).join('\n')}\n`,
-      );
-      return 1;
-    }
-
-    const z3Check = await verifySkillDraftWithZ3(
-      distilled.draft.name,
-      distilled.draft.policy,
-      inspected.security,
-      inspected.tracePolicies,
       ports.interrupt,
     );
 
-    if (!z3Check.ok) {
+    if (!evolved.ok) {
+      if (evolved.stage === 'distill') {
+        const reasons = evolved.reasons ?? [];
+        const report = { ok: false, stage: 'distill', runId, name: options.name, reasons };
+        ports.stdout.write(
+          options.json
+            ? `${JSON.stringify(report)}\n`
+            : `Skill evolution refused for "${options.name}" (run ${runId}):\n${reasons.map((r) => `  - ${r}`).join('\n')}\n`,
+        );
+        return 1;
+      }
+      const findings = evolved.findings ?? [];
       const report = {
         ok: false,
         stage: 'z3',
         runId,
-        name: distilled.draft.name,
-        findings: z3Check.findings,
-        properties: z3Check.results.map((r) => ({ id: r.id, status: r.verdict.status })),
+        name: evolved.name,
+        findings,
+        properties: evolved.z3 ?? [],
       };
       ports.stdout.write(
         options.json
           ? `${JSON.stringify(report)}\n`
-          : `Z3 contract verification failed for evolved skill "${distilled.draft.name}":\n${z3Check.findings.map((f) => `  - ${f}`).join('\n')}\n`,
+          : `Z3 contract verification failed for evolved skill "${evolved.name}":\n${findings.map((f) => `  - ${f}`).join('\n')}\n`,
       );
       return 1;
     }
 
-    const baseRoot = options.user ? path.join(ports.home, 'skills') : path.join(ports.cwd, '.momonga', 'skills');
-    const skillFile = path.join(baseRoot, distilled.draft.name, 'SKILL.md');
+    const baseRoot = options.user ? paths.skills : path.join(ports.cwd, '.momonga', 'skills');
+    const skillFile = path.join(baseRoot, evolved.name, 'SKILL.md');
 
     if (!options.dryRun) {
       if (await ports.files.exists(skillFile)) {
@@ -182,32 +134,33 @@ export const skillEvolve = async (
         return 1;
       }
       await ports.files.mkdir(path.dirname(skillFile));
-      await ports.files.writeTextAtomically(skillFile, distilled.draft.markdown, 0o644);
+      await ports.files.writeTextAtomically(skillFile, evolved.markdown, 0o644);
     }
 
     const report = {
       ok: true,
       dryRun: options.dryRun,
       runId,
-      name: distilled.draft.name,
+      name: evolved.name,
       path: skillFile,
-      policySha256: distilled.draft.policySha256,
-      policy: distilled.draft.policy,
-      z3: z3Check.results.map((r) => ({ id: r.id, status: r.verdict.status })),
-      warnings: distilled.warnings,
+      policySha256: evolved.policySha256,
+      policy: evolved.policy,
+      z3: evolved.z3,
+      warnings: evolved.warnings,
     };
 
     if (options.json) {
       ports.stdout.write(`${JSON.stringify(report)}\n`);
     } else {
+      const z3Summary = evolved.z3.length > 0 ? evolved.z3.map((r) => `${r.id}=${r.status}`).join(', ') : 'proved';
       const lines = [
-        `${options.dryRun ? 'Verified skill preview (dry-run)' : 'Evolved and verified skill'}: ${distilled.draft.name}`,
-        `  run: ${runId} (ledger: ${source.ledgerStatus}, checks: ${source.verifiedChecks.length})`,
-        `  z3: ${z3Check.results.map((r) => `${r.id}=${r.verdict.status}`).join(', ')}`,
-        `  policy sha256: ${distilled.draft.policySha256}`,
+        `${options.dryRun ? 'Verified skill preview (dry-run)' : 'Evolved and verified skill'}: ${evolved.name}`,
+        `  run: ${runId} (ledger: ${evolved.ledgerStatus}, checks: ${evolved.verifiedChecksCount})`,
+        `  z3: ${z3Summary}`,
+        `  policy sha256: ${evolved.policySha256}`,
         `  path: ${skillFile}`,
       ];
-      if (options.dryRun) lines.push('', distilled.draft.markdown);
+      if (options.dryRun) lines.push('', evolved.markdown);
       ports.stdout.write(`${lines.join('\n')}\n`);
     }
     return 0;

@@ -1148,6 +1148,7 @@ export type {
 } from './inspector.ts';
 export { INSPECTOR_MEMORY_CONTROL_ACTIONS, INSPECTOR_REQUEST_SCHEMAS } from './inspector-schema.ts';
 export {
+  SKILL_EVOLVE_PROPERTY_STATUSES,
   SKILL_GUARD_MODES,
   SKILL_GUARD_CONFINED_CODE,
   SKILL_POLICY_NETWORK_MODES,
@@ -1157,6 +1158,9 @@ export {
 export type {
   ResolvedSecuritySettings,
   SecuritySettings,
+  SkillEvolvePropertyStatus,
+  SkillEvolveRequest,
+  SkillEvolveResponse,
   SkillGuardMode,
   SkillInspectEntry,
   SkillPolicyNetwork,

@@ -154,6 +154,7 @@ export type ComputerUseToolHost = {
   sessionId: string;
   sessionKey: string;
   label: string;
+  platform?: string;
   isEnabled(): boolean;
   isAppApproved(appName: string): boolean;
   approveApp(appName: string): void;

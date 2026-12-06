@@ -13,7 +13,13 @@ import { verdictOfKey, verdictOrUnverified } from '../worker/rule-verdict.ts';
 import type { VerdictCache } from '../worker/rule-verdict.ts';
 import { sessionScratchRoleIn } from './session-scratch-role.ts';
 
-export type FolderVerifyRequest = { cwd: string; mode?: PermissionMode; secrets: readonly string[]; mandate?: string };
+export type FolderVerifyRequest = {
+  cwd: string;
+  mode?: PermissionMode;
+  secrets: readonly string[];
+  mandate?: string;
+  candidateSkill?: { readonly name: string; readonly policy: SkillPolicySpec };
+};
 
 export type PolicyVerification = (request: FolderVerifyRequest, signal: AbortSignal) => Promise<PolicyVerifyResponse>;
 
@@ -67,7 +73,7 @@ export const folderPolicyVerification =
           security?: ResolvedSecuritySettings;
         }
       | undefined;
-    if (sources.security !== undefined || sources.skills !== undefined) {
+    if (sources.security !== undefined || sources.skills !== undefined || request.candidateSkill !== undefined) {
       const securityConfig = (await sources.security?.(cwd, signal)) ?? {
         security: defaultSecuritySettings(),
         skillPolicies: {},
@@ -85,6 +91,16 @@ export const folderPolicyVerification =
       }
       for (const [name, policy] of Object.entries(securityConfig.skillPolicies)) {
         if (!byName.has(name)) byName.set(name, { name, policy });
+      }
+      if (request.candidateSkill !== undefined) {
+        const mergedCandidate = mergeSkillPolicySpec(
+          request.candidateSkill.policy,
+          securityConfig.skillPolicies[request.candidateSkill.name],
+        );
+        byName.set(request.candidateSkill.name, {
+          name: request.candidateSkill.name,
+          ...(mergedCandidate === undefined ? {} : { policy: mergedCandidate }),
+        });
       }
       vigilChecks = {
         skills: [...byName.values()],
@@ -113,7 +129,7 @@ export const folderPolicyVerification =
     const hasVigilIssue =
       verification.verdict.refuted.some((entry) => entry.property === 'vigil-contracts' || entry.property === 'skill-guard-reach') ||
       verification.verdict.unknown.some((entry) => entry.property === 'vigil-contracts' || entry.property === 'skill-guard-reach');
-    const stored = mandate === undefined && !hasVigilIssue && isFinalRuleVerdict(verification.verdict);
+    const stored = mandate === undefined && request.candidateSkill === undefined && !hasVigilIssue && isFinalRuleVerdict(verification.verdict);
     if (stored) sources.ruleVerdicts.put(fingerprint, verification.verdict);
     const { exitCode } = verification.findings;
     if (typeof exitCode !== 'number') throw new Error('the verification gave findings without an exit code');

@@ -695,7 +695,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
     const ports = await step('ports', async () => {
       const composition = createSettingsComposition({ planProfiles, home: canonicalHome, platform, cache, store, lock: kernelLock });
       const computerUseTransport =
-        options.computerUse === undefined
+        options.computerUse === undefined || platform !== 'darwin'
           ? undefined
           : createMacOsAppComputerUseTransport({
               appSupportRoot: path.join(canonicalHome, 'Library', 'Application Support', 'MomongaCode'),
@@ -706,6 +706,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         ...(options.computerUse === undefined ? {} : { executable: options.computerUse(paths, options.locks) }),
         ...(computerUseTransport === undefined ? {} : { transport: computerUseTransport }),
         platform,
+        readTextFile: (targetPath) => fileSystem.readTextFile(targetPath),
+        timing: systemTiming,
         readConfiguredEnabled: () => composition.takeUserSnapshot().settings.computerUse.enabled,
         onStopRuns: (runIds) => {
           for (const id of runIds) void store.requestCancel(id).catch(() => undefined);

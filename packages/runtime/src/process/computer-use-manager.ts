@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
 import { parseOutsideJson } from '@momonga/foundation';
+import type { Timing } from '@momonga/foundation';
 import type {
   ComputerUseActionPreview,
   ComputerUseDoctorView,
@@ -7,10 +7,12 @@ import type {
   ComputerUseStatusView,
   ComputerUseVerifyResponse,
   ComputerUseViewerCommand,
+  GuiE2eReport,
   ImageAttachment,
 } from '@momonga/protocol';
 import {
   COMPUTER_USE_MAX_EPHEMERAL_IMAGES,
+  GUI_E2E_DEFAULT_TIMEOUT_MS,
   createComputerUseController,
   createJsonRpcComputerUseDriver,
   createUnsupportedComputerUseDriver,
@@ -79,8 +81,22 @@ export type ComputerUseManagerOptions = {
   launch?: ComputerUseLaunch;
   transport?: ComputerUseTransport;
   platform: string;
+  readTextFile?: (filePath: string) => Promise<string>;
+  timing?: Timing;
   readConfiguredEnabled: () => boolean;
   onStopRuns?: (runIds: readonly string[]) => void;
+};
+
+export type RunGuiSpecInput = {
+  rootSessionId: string;
+  sessionKey: string;
+  label?: string;
+  cwd: string;
+  specPath: string;
+  timeoutMs?: number;
+  maxTimeoutMs?: number;
+  stopSessionOnEnd?: boolean;
+  signal: AbortSignal;
 };
 
 export type ComputerUseManager = ComputerUseAdminPort & {
@@ -93,6 +109,7 @@ export type ComputerUseManager = ComputerUseAdminPort & {
   clearPreview(sessionKey: string, signal: AbortSignal): Promise<void>;
   takeControl(rootSessionId: string, sessionKey?: string, signal?: AbortSignal): Promise<ComputerUseSessionView | undefined>;
   hostForRun(input: { rootSessionId: string; runId: string; label: string }): ComputerUseToolHost;
+  runSpec(input: RunGuiSpecInput): Promise<{ ok: true; report: GuiE2eReport } | { ok: false; report?: GuiE2eReport; message: string }>;
   stopRun(runId: string): Promise<void>;
   stopSession(rootSessionId: string): Promise<void>;
   dispose(): Promise<void>;
@@ -120,6 +137,7 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
   const enabledOverrides = new Map<string, boolean>();
   const approvedBySession = new Map<string, Map<string, string>>();
   const runToRoot = new Map<string, string>();
+  let nextVerifySeq = 0;
 
   const isEnabled = (rootSessionId: string): boolean => {
     if (!controller.supported) return false;
@@ -187,6 +205,61 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
     options.onStopRuns?.([...runToRoot.keys()]);
   });
 
+  const runSpec: ComputerUseManager['runSpec'] = async (input) => {
+    const resolved = resolveGuiE2eSpecPath(input.cwd, input.specPath);
+    if (!resolved.ok) return { ok: false, message: resolved.reason };
+    if (options.readTextFile === undefined) {
+      return { ok: false, message: 'GUI E2E spec file reader is not configured on this runtime.' };
+    }
+    let rawText: string;
+    try {
+      rawText = await options.readTextFile(resolved.absolutePath);
+    } catch (error) {
+      return { ok: false, message: `Could not read GUI E2E spec ${input.specPath}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = parseOutsideJson(rawText);
+    } catch (error) {
+      return { ok: false, message: `Invalid JSON in GUI E2E spec ${input.specPath}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    const parsedSpec = parseGuiE2eSpec(parsedJson);
+    if (!parsedSpec.ok) return { ok: false, message: `Invalid GUI E2E spec ${input.specPath}: ${parsedSpec.error}` };
+    const label = input.label ?? `gui-e2e:${parsedSpec.spec.name}`;
+    runToRoot.set(input.sessionKey, input.rootSessionId);
+    try {
+      const host: ComputerUseToolHost = {
+        sessionId: input.rootSessionId,
+        sessionKey: input.sessionKey,
+        label,
+        isEnabled: () => isEnabled(input.rootSessionId),
+        isAppApproved: (appName) => isAppApproved(input.rootSessionId, appName),
+        approveApp: (appName) => approveAppForSession(input.rootSessionId, appName),
+        observe: (obsInput, opts) => controller.observe(input.sessionKey, label, obsInput, opts),
+        act: (actInput, opts) => controller.act(input.sessionKey, label, actInput, opts),
+        sessionState: () => controller.sessionState(input.sessionKey),
+      };
+      const baseTimeout = input.timeoutMs ?? parsedSpec.spec.timeoutMs ?? GUI_E2E_DEFAULT_TIMEOUT_MS;
+      const effectiveTimeout = input.maxTimeoutMs === undefined ? baseTimeout : Math.min(baseTimeout, input.maxTimeoutMs);
+      const report = await runGuiE2eSpec(
+        { ...parsedSpec.spec, timeoutMs: effectiveTimeout },
+        {
+          host,
+          platform: options.platform,
+          specPath: input.specPath,
+          signal: input.signal,
+          ...(options.timing === undefined ? {} : { timing: options.timing }),
+        },
+      );
+      return report.ok ? { ok: true, report } : { ok: false, report, message: report.summary };
+    } finally {
+      if (input.stopSessionOnEnd === true) {
+        await controller.stopSession(input.sessionKey).catch(() => undefined);
+        runToRoot.delete(input.sessionKey);
+      }
+    }
+  };
+
   return {
     get supported() {
       return controller.supported;
@@ -230,48 +303,18 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
       options.onStopRuns?.(runsOfRoot(rootSessionId));
       return buildStatus(rootSessionId, signal);
     },
+    runSpec: (input) => runSpec(input),
     verify: async (rootSessionId, cwd, specPath, signal) => {
-      const resolved = resolveGuiE2eSpecPath(cwd, specPath);
-      if (!resolved.ok) return { ok: false, message: resolved.reason };
-      let rawText: string;
-      try {
-        rawText = await readFile(resolved.absolutePath, 'utf8');
-      } catch (error) {
-        return { ok: false, message: `Could not read GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}` };
-      }
-      let parsedJson: unknown;
-      try {
-        parsedJson = parseOutsideJson(rawText);
-      } catch (error) {
-        return { ok: false, message: `Invalid JSON in GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}` };
-      }
-      const parsedSpec = parseGuiE2eSpec(parsedJson);
-      if (!parsedSpec.ok) return { ok: false, message: `Invalid GUI E2E spec ${specPath}: ${parsedSpec.error}` };
-      const verifyKey = `verify:${rootSessionId}:${Date.now()}`;
-      runToRoot.set(verifyKey, rootSessionId);
-      try {
-        const host: ComputerUseToolHost = {
-          sessionId: rootSessionId,
-          sessionKey: verifyKey,
-          label: `gui-e2e:${parsedSpec.spec.name}`,
-          isEnabled: () => isEnabled(rootSessionId),
-          isAppApproved: (appName) => isAppApproved(rootSessionId, appName),
-          approveApp: (appName) => approveAppForSession(rootSessionId, appName),
-          observe: (input, opts) => controller.observe(verifyKey, `gui-e2e:${parsedSpec.spec.name}`, input, opts),
-          act: (input, opts) => controller.act(verifyKey, `gui-e2e:${parsedSpec.spec.name}`, input, opts),
-          sessionState: () => controller.sessionState(verifyKey),
-        };
-        const report = await runGuiE2eSpec(parsedSpec.spec, {
-          host,
-          platform: options.platform,
-          specPath,
-          signal,
-        });
-        return { ok: report.ok, report, ...(report.ok ? {} : { message: report.summary }) };
-      } finally {
-        await controller.stopSession(verifyKey).catch(() => undefined);
-        runToRoot.delete(verifyKey);
-      }
+      nextVerifySeq += 1;
+      const verifyKey = `verify:${rootSessionId}:${nextVerifySeq}`;
+      return runSpec({
+        rootSessionId,
+        sessionKey: verifyKey,
+        cwd,
+        specPath,
+        stopSessionOnEnd: true,
+        signal,
+      });
     },
     previewAction: async (rootSessionId, preview, signal) => {
       runToRoot.set(preview.sessionKey, rootSessionId);
@@ -289,6 +332,7 @@ export const createComputerUseManager = (options: ComputerUseManagerOptions): Co
         sessionId: rootSessionId,
         sessionKey: runId,
         label,
+        platform: options.platform,
         isEnabled: () => isEnabled(rootSessionId),
         isAppApproved: (appName) => isAppApproved(rootSessionId, appName),
         approveApp: (appName) => approveAppForSession(rootSessionId, appName),

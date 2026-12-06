@@ -443,6 +443,7 @@ export const fakeRuntime = (): FakeRuntime => {
     policyVerify: unexpected('policyVerify'),
     skillsInspect: unexpected('skillsInspect'),
     runSkillSource: unexpected('runSkillSource'),
+    evolveSkill: unexpected('evolveSkill'),
     guidelines: unexpected('guidelines'),
     adoptGuideline: unexpected('adoptGuideline'),
     rollbackGuideline: unexpected('rollbackGuideline'),

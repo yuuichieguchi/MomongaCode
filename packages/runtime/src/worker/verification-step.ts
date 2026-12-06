@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ABANDON_KILL_GRACE_MS, newCallId, parseOutsideJson, reapMarkedProcesses } from '@momonga/foundation';
+import { ABANDON_KILL_GRACE_MS, newCallId, reapMarkedProcesses } from '@momonga/foundation';
 import { NO_CHECK_DECLARED_CODE, VERIFICATION_FEEDBACK_PREFIX, conditionOwed, failureBeforeRound, guiE2eSpecPathOf, isGuiE2eCondition, openRoundOf } from '@momonga/protocol';
 import type { ConditionResult, PinnedCondition, RunEventPayload, VerificationOutcome } from '@momonga/protocol';
-import { EarlierAttemptNotStoppedError, parseGuiE2eSpec, resolveGuiE2eSpecPath, runGuiE2eSpec, runSandboxedCommand, verificationMarkerName } from '@momonga/tools';
+import { EarlierAttemptNotStoppedError, runSandboxedCommand, verificationMarkerName } from '@momonga/tools';
 import type { SandboxedCommandResult } from '@momonga/tools';
 import type { ClaimContext, Flow } from './claim-context.ts';
 import { cancelIfInterrupted } from './context-step.ts';
@@ -105,7 +104,13 @@ const runGuiE2eHeldCheck = async (
   const startedAt = clock.now();
   ctx.journal.append([{ type: 'verification.started', round, conditionId: condition.id, command: condition.command, mutationSeq, attempt }]);
 
-  const finishGuiCheck = async (outcome: VerificationOutcome, exitCode: number, output: string, durationMs: number): Promise<Checked> => {
+  const finishGuiCheck = async (
+    outcome: VerificationOutcome,
+    exitCode: number,
+    output: string,
+    durationMs: number,
+    screenshotSha256?: string,
+  ): Promise<Checked> => {
     const call = { callId: newCallId(clock), tool: CHECK_OUTPUT_TOOL };
     const fits = await ctx.outputFit.fits(output, call);
     const handle = fits ? undefined : (await ctx.options.blobs.put(output, { mediaType: OUTPUT_MEDIA_TYPE, runId: ctx.run.id })).handle;
@@ -121,6 +126,7 @@ const runGuiE2eHeldCheck = async (
         exitCode,
         durationMs,
         output: inline,
+        ...(screenshotSha256 === undefined ? {} : { screenshotSha256 }),
         ...(handle === undefined ? {} : { truncated: true as const, handle }),
         mutationSeq,
       },
@@ -133,53 +139,31 @@ const runGuiE2eHeldCheck = async (
   if (specPath === undefined) {
     return finishGuiCheck('failed', 1, 'GUI E2E condition is missing a spec file path after "gui-e2e:".', Math.max(0, clock.now() - startedAt));
   }
-  const cwd = tools.sessionState(commands.session).cwd;
-  const resolved = resolveGuiE2eSpecPath(cwd, specPath);
-  if (!resolved.ok) {
-    return finishGuiCheck('failed', 1, resolved.reason, Math.max(0, clock.now() - startedAt));
-  }
   if (tools.computerUse === undefined) {
     return finishGuiCheck('failed', 1, 'Desktop Computer Use is not available on this host.', Math.max(0, clock.now() - startedAt));
   }
 
-  let rawText: string;
-  try {
-    rawText = await readFile(resolved.absolutePath, 'utf8');
-  } catch (error) {
-    return finishGuiCheck('failed', 1, `Could not read GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}`, Math.max(0, clock.now() - startedAt));
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = parseOutsideJson(rawText);
-  } catch (error) {
-    return finishGuiCheck('failed', 1, `Invalid JSON in GUI E2E spec ${specPath}: ${error instanceof Error ? error.message : String(error)}`, Math.max(0, clock.now() - startedAt));
-  }
-
-  const parsedSpec = parseGuiE2eSpec(parsedJson);
-  if (!parsedSpec.ok) {
-    return finishGuiCheck('failed', 1, `Invalid GUI E2E spec ${specPath}: ${parsedSpec.error}`, Math.max(0, clock.now() - startedAt));
-  }
-
+  const cwd = tools.sessionState(commands.session).cwd;
   const rootSessionId = ctx.options.store.rootSessionId(commands.session.id);
-  const host = tools.computerUse.hostForRun({
+  const specOutcome = await tools.computerUse.runSpec({
     rootSessionId,
-    runId: ctx.run.id,
+    sessionKey: ctx.run.id,
     label: `gui-e2e:${condition.id}`,
+    cwd,
+    specPath,
+    ...(condition.timeoutMs === undefined ? {} : { timeoutMs: condition.timeoutMs }),
+    maxTimeoutMs: Math.max(1, ctx.run.deadlineAt - clock.now()),
+    signal: ctx.control.signal,
   });
-  const effectiveTimeout = Math.min(condition.timeoutMs ?? parsedSpec.spec.timeoutMs ?? 30_000, Math.max(1, ctx.run.deadlineAt - clock.now()));
-  const report = await runGuiE2eSpec(
-    { ...parsedSpec.spec, timeoutMs: effectiveTimeout },
-    {
-      host,
-      platform: process.platform,
-      specPath,
-      signal: ctx.control.signal,
-      now: () => clock.now(),
-    },
-  );
   if (ctx.control.signal.aborted) return 'interrupted';
-  return finishGuiCheck(report.ok ? 'passed' : 'failed', report.ok ? 0 : 1, report.summary, report.durationMs);
+  if (specOutcome.report !== undefined) {
+    const { report } = specOutcome;
+    return finishGuiCheck(report.ok ? 'passed' : 'failed', report.ok ? 0 : 1, report.summary, report.durationMs, report.finalScreenshotSha256);
+  }
+  if (specOutcome.ok) {
+    return finishGuiCheck('passed', 0, '', Math.max(0, clock.now() - startedAt));
+  }
+  return finishGuiCheck('failed', 1, specOutcome.message, Math.max(0, clock.now() - startedAt));
 };
 
 const runHeldCheck = async (

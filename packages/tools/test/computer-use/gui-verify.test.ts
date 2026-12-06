@@ -176,6 +176,44 @@ describe('runGuiE2eSpec (3-OS GUI E2E engine)', () => {
     expect(actions.find((a) => a.action === 'click')).toMatchObject({ x: 140, y: 180 });
   });
 
+  it('converts screen-space AX element frames into window-relative coordinates when window bounds are offset', async () => {
+    const actions: ComputerUseActInput[] = [];
+    const offsetWindow: ComputerUseWindowInfo = {
+      ...SAMPLE_WINDOW,
+      bounds: { x: 220, y: 150, width: 1200, height: 800 },
+    };
+    const host = makeHost({
+      windows: [offsetWindow],
+      axTree: [
+        {
+          path: '0/1',
+          role: 'Button',
+          title: 'Save',
+          enabled: true,
+          actions: ['AXPress'],
+          frame: { x: 320, y: 310, width: 80, height: 40 },
+        },
+      ],
+      onAct: (input) => actions.push(input),
+    });
+
+    const parsed = parseGuiE2eSpec({
+      name: 'Offset window click',
+      appName: 'DemoApp',
+      steps: [{ kind: 'click', match: { role: 'Button', title: 'Save' } }],
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const report = await runGuiE2eSpec(parsed.spec, {
+      host,
+      platform: 'darwin',
+      signal: new AbortController().signal,
+    });
+
+    expect(report.ok).toBe(true);
+    expect(actions.find((a) => a.action === 'click')).toMatchObject({ x: 140, y: 180, windowId: 101 });
+  });
+
   it('fails with visible AX diagnostics when expected text is absent or forbidden text appears', async () => {
     const host = makeHost({
       axTree: [

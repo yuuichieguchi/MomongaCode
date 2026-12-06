@@ -436,7 +436,7 @@ You do not need to memorize slash commands to use MomongaCode's verification and
 | *"Show token spend, USD cost, and prompt-cache hit rate"* | `CostInspect` | `/cost --breakdown` | Read-only (auto-allowed) |
 | *"Verify memory authority chains and HMAC seals"* | `MemoryVerify` | `/memory verify` | Read-only (auto-allowed) |
 
-Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
+Authority-changing actions (`/permissions`, `momonga trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
 
 **Slash and shell commands:**
 

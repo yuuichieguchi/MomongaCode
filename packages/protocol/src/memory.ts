@@ -266,6 +266,7 @@ export type TraceAttestationCheck = {
   mutationSeq: number;
   ledgerSeq: number;
   ledgerMac: string | null;
+  screenshotSha256?: string;
 };
 
 export type TraceAttestationEvidence = {

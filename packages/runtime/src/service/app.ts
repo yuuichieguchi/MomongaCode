@@ -1256,7 +1256,17 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   route('/v1/runs/:id/approvals', { GET: listRunApprovals });
   route('/v1/runs/:id/events', { GET: runEvents });
   route('/v1/approvals/:id', { GET: getApproval, POST: resolveApproval }, { person: ['POST'] });
-  registerReportRoutes(route, { store, now: () => deps.clock.now(), maxBodyBytes: deps.maxBodyBytes, reportCost: deps.reportCost, runTraceContent: deps.runTraceContent, recomputeFacts: deps.recomputeFacts });
+  registerReportRoutes(route, {
+    store,
+    sandboxKind: (signal) => deps.health.sandbox(signal),
+    permissionRules: deps.permissionRules,
+    policyVerification: deps.policyVerification,
+    now: () => deps.clock.now(),
+    maxBodyBytes: deps.maxBodyBytes,
+    reportCost: deps.reportCost,
+    runTraceContent: deps.runTraceContent,
+    recomputeFacts: deps.recomputeFacts,
+  });
   const inspectorState = deps.inspectorState ?? createSessionInspectorState(deps.clock);
   registerTrustRoutes(route, { store, maxBodyBytes: deps.maxBodyBytes, home: deps.home, planProfiles: deps.planProfiles });
   registerMemoryRoutes(route, {

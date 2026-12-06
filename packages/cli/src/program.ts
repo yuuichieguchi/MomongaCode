@@ -384,7 +384,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .description('show the local Ed25519 public key used to sign execution attestations')
     .option('--json', 'print the key ID, path, and PEM as JSON')
     .action(async (options: { json?: true }) => {
-      deps.complete(await showAttestationPublicKey(ports, options.json === true));
+      deps.complete(await showAttestationPublicKey(ports, await pathsOf(ports), options.json === true));
     });
 
   program

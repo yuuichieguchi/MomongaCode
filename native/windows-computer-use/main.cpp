@@ -1,5 +1,9 @@
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 
@@ -820,12 +824,13 @@ class ViewerWindowController {
     MSG dummy{};
     PeekMessageW(&dummy, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
 
+    HBRUSH classBrush = CreateSolidBrush(RGB(20, 22, 26));
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = &ViewerWindowController::wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(20, 22, 26));
+    wc.hbrBackground = classBrush;
     wc.lpszClassName = L"MomongaComputerUseViewer";
     RegisterClassExW(&wc);
 
@@ -849,6 +854,9 @@ class ViewerWindowController {
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
+
+    UnregisterClassW(L"MomongaComputerUseViewer", wc.hInstance);
+    if (classBrush) DeleteObject(classBrush);
   }
 
   void ensureWindowCreated() {
@@ -872,7 +880,7 @@ class ViewerWindowController {
       CreateWindowExW(0, L"BUTTON", L"Take control", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 12, 8, 120, 28, h, reinterpret_cast<HMENU>(static_cast<intptr_t>(kBtnTakeover)), GetModuleHandleW(nullptr), nullptr);
       CreateWindowExW(0, L"BUTTON", L"Resume", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 140, 8, 100, 28, h, reinterpret_cast<HMENU>(static_cast<intptr_t>(kBtnResume)), GetModuleHandleW(nullptr), nullptr);
       CreateWindowExW(0, L"BUTTON", L"Stop all (Esc)", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 248, 8, 130, 28, h, reinterpret_cast<HMENU>(static_cast<intptr_t>(kBtnStopAll)), GetModuleHandleW(nullptr), nullptr);
-      SetTimer(h, kRefreshTimerId, 120, nullptr);
+      SetTimer(h, kRefreshTimerId, 330, nullptr);
     }
     ShowWindow(h, SW_SHOWNOACTIVATE);
     InvalidateRect(h, nullptr, FALSE);
@@ -925,7 +933,7 @@ class ViewerWindowController {
       HBITMAP shot = nullptr;
       int sw = 0;
       int sh = 0;
-      if (IsWindow(targetHwnd) && captureWindowHBitmap(targetHwnd, shot, sw, sh)) {
+      if (IsWindow(targetHwnd) && !IsIconic(targetHwnd) && captureWindowHBitmap(targetHwnd, shot, sw, sh)) {
         double scale = std::min(static_cast<double>(canvasW) / sw, static_cast<double>(canvasH) / sh);
         int dw = std::max(1, static_cast<int>(std::lround(sw * scale)));
         int dh = std::max(1, static_cast<int>(std::lround(sh * scale)));
@@ -1719,16 +1727,20 @@ class WindowsAutomationController {
 
   static void sendUnicodeText(const std::string& text) {
     std::wstring w = utf8ToWide(text);
+    if (w.empty()) return;
+    std::vector<INPUT> seq;
+    seq.reserve(w.size() * 2);
     for (wchar_t ch : w) {
-      INPUT pair[2]{};
-      pair[0].type = INPUT_KEYBOARD;
-      pair[0].ki.wScan = static_cast<WORD>(ch);
-      pair[0].ki.dwFlags = KEYEVENTF_UNICODE;
-      pair[1].type = INPUT_KEYBOARD;
-      pair[1].ki.wScan = static_cast<WORD>(ch);
-      pair[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-      SendInput(2, pair, sizeof(INPUT));
+      INPUT down{};
+      down.type = INPUT_KEYBOARD;
+      down.ki.wScan = static_cast<WORD>(ch);
+      down.ki.dwFlags = KEYEVENTF_UNICODE;
+      seq.push_back(down);
+      INPUT up = down;
+      up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+      seq.push_back(up);
     }
+    SendInput(static_cast<UINT>(seq.size()), seq.data(), sizeof(INPUT));
   }
 
   static WORD resolveVirtualKey(const std::string& name) {

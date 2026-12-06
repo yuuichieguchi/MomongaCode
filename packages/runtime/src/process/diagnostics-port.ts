@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { defaultSecuritySettings, mergeSkillPolicySpec } from '@momonga/config';
 import {
   ATTESTATION_SCHEMA_VERSION,
+  MINIMAL_CHILD_PATH,
+  createHostExec,
   ensureAttestationKeyPair,
   formatAttestationMarkdown,
   isProofCarryingAttestation,
@@ -25,6 +25,7 @@ import type {
   ProofCarryingAttestation,
   Random,
 } from '@momonga/foundation';
+import { RULE_VERIFY_BUDGET_MS } from '@momonga/protocol';
 import type {
   CostBreakdownView,
   GatewayCostReportView,
@@ -54,8 +55,6 @@ import type { Z3Source } from '@momonga/verify';
 import type { DiagnosticsPort, SettingsPort, SkillsPort } from '../ports.ts';
 import type { PolicyVerification } from './folder-verification.ts';
 import type { SandboxKind } from './sandbox-kind.ts';
-
-const execFileAsync = promisify(execFile);
 
 export type DiagnosticsPortOptions = {
   readonly store: RuntimeStore;
@@ -101,14 +100,12 @@ const resolveInsideWorkspace = (cwd: string, candidate: string): { ok: true; abs
   return { ok: true, absolutePath: resolved };
 };
 
+const execGit = createHostExec({ PATH: MINIMAL_CHILD_PATH });
+
 const runGitCommand = async (cwd: string, args: readonly string[], signal: AbortSignal): Promise<string | undefined> => {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
-      signal,
-      maxBuffer: 8 * 1024 * 1024,
-      encoding: 'utf8',
-    });
-    return stdout;
+    const result = await execGit('git', ['-C', cwd, ...args], { signal });
+    return result.exitCode === 0 ? result.stdout : undefined;
   } catch {
     return undefined;
   }
@@ -182,26 +179,22 @@ const buildAttestationEvidence = async (
       boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
     };
   }
-  const [report, checked] = await Promise.all([
-    store.executionLedger.verifyRun(runId),
-    store.executionLedger.verifiedChecksAfterLastMutation(runId),
-  ]);
-  const entries = store.executionLedger.entriesOf(runId);
-  const tailMac = entries.at(-1)?.mac ?? null;
+  const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId);
   return {
     runId,
     ledger: {
-      status: report.status,
-      entries: report.entries,
+      status: checked.status,
+      entries: checked.entries,
       lastMutationSeq: checked.lastMutationSeq,
-      tailMac,
-      findingsCount: report.findings.length,
+      tailMac: checked.tailMac,
+      findingsCount: checked.findings.length,
     },
     verifiedChecks: checked.checks.map((c) => ({
       conditionId: c.conditionId,
       command: c.command,
       ...(c.exitCode === undefined ? {} : { exitCode: c.exitCode }),
       outcome: c.outcome,
+      ...(c.screenshotSha256 === undefined ? {} : { screenshotSha256: c.screenshotSha256 }),
       eventSeq: c.eventSeq,
       mutationSeq: c.mutationSeq,
       ledgerSeq: c.ledgerSeq,
@@ -253,12 +246,9 @@ const buildRunSkillSource = async (store: RuntimeStore, runId: string): Promise<
   let ledgerFindingsCount = 0;
   let verifiedChecks: RunSkillSourceResponse['verifiedChecks'] = [];
   if (store.executionLedger !== undefined) {
-    const [report, checked] = await Promise.all([
-      store.executionLedger.verifyRun(runId),
-      store.executionLedger.verifiedChecksAfterLastMutation(runId),
-    ]);
-    ledgerStatus = report.status;
-    ledgerFindingsCount = report.findings.length;
+    const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId);
+    ledgerStatus = checked.status;
+    ledgerFindingsCount = checked.findings.length;
     verifiedChecks = checked.checks.map((c) => ({
       command: c.command,
       ...(c.exitCode === undefined ? {} : { exitCode: c.exitCode }),
@@ -294,11 +284,12 @@ const formatTraceSummary = (trace: RunTraceView): string => {
 
 export const createDiagnosticsPort = (options: DiagnosticsPortOptions): DiagnosticsPort => ({
   load: async (session, currentRunId) => {
+    const momongaRoot = path.join(options.home, '.momonga');
     const port: DiagnosticsToolPort = {
       traceAttest: async (input: TraceAttestInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
         const action = input.action ?? 'attest';
         if (action === 'pubkey') {
-          const keyPair = await ensureAttestationKeyPair(options.home, {
+          const keyPair = await ensureAttestationKeyPair(momongaRoot, {
             files: options.files,
             random: options.random,
             lock: options.lock,
@@ -345,7 +336,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
           let trustedPublicKeyPem: string | undefined;
           if (input.publicKeyPath !== undefined) {
             const keyCandidate = path.resolve(session.cwd, input.publicKeyPath);
-            const attestationDir = path.join(options.home, 'attestation');
+            const attestationDir = path.join(momongaRoot, 'attestation');
             if (!isPathWithin(session.cwd, keyCandidate) && !isPathWithin(attestationDir, keyCandidate)) {
               return { ok: false, output: `Public key path ${input.publicKeyPath} must be inside the workspace or ${attestationDir}.` };
             }
@@ -367,7 +358,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
         const [sandbox, git, keyPair] = await Promise.all([
           options.sandboxKind(signal),
           collectGitSnapshot(session.cwd, signal),
-          ensureAttestationKeyPair(options.home, {
+          ensureAttestationKeyPair(momongaRoot, {
             files: options.files,
             random: options.random,
             lock: options.lock,
@@ -388,6 +379,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             command: check.command,
             exitCode: check.exitCode,
             outcome: check.outcome,
+            ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
             eventSeq: check.eventSeq,
             mutationSeq: check.mutationSeq,
             ledgerSeq: check.ledgerSeq,
@@ -423,17 +415,24 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
 
       skillEvolve: async (input: SkillEvolveInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
         const targetRunId = input.runId ?? defaultRunIdFor(options.store, session, currentRunId, true);
-        const source = await buildRunSkillSource(options.store, targetRunId);
+        const [source, securityConfig, rules] = await Promise.all([
+          buildRunSkillSource(options.store, targetRunId),
+          options.settings.security?.(session, signal) ??
+            Promise.resolve({
+              security: defaultSecuritySettings(),
+              skillPolicies: {},
+              tracePolicies: [],
+            }),
+          options.settings.rules(session, signal),
+        ]);
         if (source === undefined) {
           return { ok: false, output: `Run ${targetRunId} does not exist.` };
         }
-        const securityConfig = (await options.settings.security?.(session, signal)) ?? {
-          security: defaultSecuritySettings(),
-          skillPolicies: {},
-          tracePolicies: [],
-        };
+        const deniedTools = rules
+          .filter((rule) => rule.effect === 'deny' && (rule.specifier === undefined || rule.specifier === '*' || rule.specifier === '**'))
+          .flatMap((rule) => (rule.tool === 'Edit' ? ['Edit', 'Write'] : [rule.tool]));
         const distilled = distillVerifiedSkill(
-          { ...source, deniedTools: [] },
+          { ...source, deniedTools },
           {
             name: input.name,
             ...(input.description === undefined ? {} : { description: input.description }),
@@ -450,11 +449,11 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
         const findings: string[] = [];
         try {
           z3Results = await verifyVigilAndSkillGuard(z3.api, {
-            rules: [],
+            rules,
             skills: [{ name: distilled.draft.name, policy: distilled.draft.policy }],
             tracePolicies: securityConfig.tracePolicies,
             security: securityConfig.security,
-            budgetMs: 10_000,
+            budgetMs: RULE_VERIFY_BUDGET_MS,
             signal,
           });
           for (const prop of z3Results) {
@@ -473,7 +472,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             output: `Z3 contract verification failed for evolved skill "${distilled.draft.name}":\n${findings.map((f) => `  - ${f}`).join('\n')}`,
           };
         }
-        const baseRoot = input.user === true ? path.join(options.home, 'skills') : path.join(session.cwd, '.momonga', 'skills');
+        const baseRoot = input.user === true ? path.join(momongaRoot, 'skills') : path.join(session.cwd, '.momonga', 'skills');
         const skillFile = path.join(baseRoot, distilled.draft.name, 'SKILL.md');
         const dryRun = input.dryRun === true;
         if (!dryRun) {

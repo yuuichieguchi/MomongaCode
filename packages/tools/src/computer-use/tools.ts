@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { parseOutsideJson } from '@momonga/foundation';
+import { nodeFileSystem, parseOutsideJson } from '@momonga/foundation';
 import {
   COMPUTER_ACT_TOOL_NAME,
   COMPUTER_OBSERVE_TOOL_NAME,
@@ -302,9 +301,10 @@ export const createComputerVerifyTool = (host?: ComputerUseToolHost) =>
       const activeHost = requireHost(ctx.computerUse ?? host);
       const resolved = resolveGuiE2eSpecPath(ctx.session.cwd, input.specPath);
       if (!resolved.ok) throw new ToolExecutionError(resolved.reason);
+      const readSpecText = ctx.files?.readTextFile ?? nodeFileSystem.readTextFile;
       let rawText: string;
       try {
-        rawText = await readFile(resolved.absolutePath, 'utf8');
+        rawText = await readSpecText(resolved.absolutePath);
       } catch (error) {
         throw new ToolExecutionError(`Could not read GUI E2E spec ${input.specPath}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -320,7 +320,7 @@ export const createComputerVerifyTool = (host?: ComputerUseToolHost) =>
       }
       const report = await runGuiE2eSpec(parsedSpec.spec, {
         host: activeHost,
-        platform: process.platform,
+        platform: activeHost.platform ?? 'unknown',
         specPath: input.specPath,
         signal: ctx.signal,
       });

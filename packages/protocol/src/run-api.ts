@@ -46,7 +46,7 @@ import type { ImageMediaType, InboxDelivery, InboxRowView, MessageAttachment, Us
 import type { ReflectionJobView } from './memory.ts';
 import { UNPRICED_CODES } from './token-anatomy.ts';
 import type { BilledDetail, NewBilledDetail, TokenAnatomy, UnpricedCode } from './token-anatomy.ts';
-import { SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES } from './skill-policy.ts';
+import { SKILL_EVOLVE_PROPERTY_STATUSES, SKILL_GUARD_MODES, SKILL_POLICY_NETWORK_MODES } from './skill-policy.ts';
 import {
   COMPUTER_USE_PERMISSION_STATES,
   COMPUTER_USE_SESSION_STATES,
@@ -799,6 +799,7 @@ const PAYLOAD_SCHEMAS: { [Type in RunEventPayload['type'] | SessionEvent['type']
       truncated: boolean,
       handle: string,
       mutationSeq: nonNegativeInteger,
+      screenshotSha256: string,
     },
     required: ['round', 'conditionId', 'command', 'outcome', 'durationMs', 'output', 'mutationSeq'],
   },
@@ -2291,6 +2292,54 @@ export const RUN_API_SCHEMAS = {
       ['runId', 'userPrompt', 'ledgerStatus', 'ledgerFindingsCount', 'tainted', 'taintReasons', 'steps', 'verifiedChecks'],
     ),
   ),
+  SkillEvolveRequest: root(
+    closed(
+      {
+        project: { type: 'string', minLength: 1 },
+        name: { type: 'string', minLength: 1 },
+        description: string,
+      },
+      ['project', 'name'],
+    ),
+  ),
+  SkillEvolveResponse: root({
+    oneOf: [
+      closed(
+        {
+          ok: { type: 'boolean', const: true },
+          runId: string,
+          name: string,
+          description: string,
+          policy: skillPolicySchema,
+          policySha256: string,
+          markdown: string,
+          ledgerStatus: enumOf(LEDGER_VERIFICATION_STATUSES),
+          verifiedChecksCount: nonNegativeInteger,
+          z3: {
+            type: 'array',
+            items: closed({ id: string, status: enumOf(SKILL_EVOLVE_PROPERTY_STATUSES) }, ['id', 'status']),
+          },
+          warnings: { type: 'array', items: string },
+        },
+        ['ok', 'runId', 'name', 'description', 'policy', 'policySha256', 'markdown', 'ledgerStatus', 'verifiedChecksCount', 'z3', 'warnings'],
+      ),
+      closed(
+        {
+          ok: { type: 'boolean', const: false },
+          stage: enumOf(['distill', 'z3']),
+          runId: string,
+          name: string,
+          reasons: { type: 'array', items: string },
+          findings: { type: 'array', items: string },
+          z3: {
+            type: 'array',
+            items: closed({ id: string, status: enumOf(SKILL_EVOLVE_PROPERTY_STATUSES) }, ['id', 'status']),
+          },
+        },
+        ['ok', 'stage', 'runId', 'name'],
+      ),
+    ],
+  }),
   AgentsResponse: root(closed({ agents: { type: 'array', items: agentView }, warnings: { type: 'array', items: string } }, ['agents', 'warnings'])),
   RunTrace: root(
     closed(
@@ -2412,6 +2461,7 @@ export const RUN_API_SCHEMAS = {
               mutationSeq: nonNegativeInteger,
               ledgerSeq: nonNegativeInteger,
               ledgerMac: nullable(string),
+              screenshotSha256: string,
             },
             ['conditionId', 'command', 'outcome', 'eventSeq', 'mutationSeq', 'ledgerSeq', 'ledgerMac'],
           ),

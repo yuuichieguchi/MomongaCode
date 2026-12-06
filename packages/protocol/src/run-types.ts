@@ -380,6 +380,7 @@ export type RunEventPayload =
       truncated?: boolean;
       handle?: string;
       mutationSeq: number;
+      screenshotSha256?: string;
     }
   | { type: 'tool.loaded'; names: string[] }
   | { type: 'tool.offered'; names: string[] }

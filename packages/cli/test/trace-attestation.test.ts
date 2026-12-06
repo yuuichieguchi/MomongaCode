@@ -52,14 +52,17 @@ describe('trace attestation commands', () => {
     expect(names).toEqual(expect.arrayContaining(['verify', 'attest', 'verify-attestation', 'pubkey']));
   });
 
-  it('generates and displays the local Ed25519 public key offline via showAttestationPublicKey', async (ctx) => {
+  it('generates and displays the local Ed25519 public key offline via showAttestationPublicKey under .momonga/attestation', async (ctx) => {
     const dir = withTempDir(ctx);
-    const { ports, stdout } = fakePorts(path.join(dir, 'home'), dir);
-    const code = await showAttestationPublicKey(ports, true);
+    const home = path.join(dir, 'home');
+    const root = path.join(home, '.momonga');
+    const { ports, stdout } = fakePorts(home, dir);
+    const code = await showAttestationPublicKey(ports, { root }, true);
     expect(code).toBe(0);
     const parsed = JSON.parse(stdout.join('')) as { keyId: string; publicKeyPath: string; publicKeyPem: string };
     expect(parsed.keyId).toMatch(/^ed25519:[0-9a-f]{16}$/);
     expect(parsed.publicKeyPem).toContain('BEGIN PUBLIC KEY');
+    expect(parsed.publicKeyPath).toBe(path.join(root, 'attestation', 'ed25519.pub'));
     expect(fs.existsSync(parsed.publicKeyPath)).toBe(true);
   });
 

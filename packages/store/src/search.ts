@@ -131,6 +131,16 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
        ORDER BY search_index.rowid DESC LIMIT :fetch`,
     ),
   };
+  const scanCandidatesStatements = {
+    project: db.prepare(
+      `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, 0.0 AS score
+       FROM (SELECT * FROM search_docs d WHERE ${PROJECT_VISIBLE} ORDER BY d.at DESC, d.id DESC LIMIT :scanLimit) d`,
+    ),
+    all: db.prepare(
+      `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, 0.0 AS score
+       FROM (SELECT * FROM search_docs d WHERE ${ALL_VISIBLE} ORDER BY d.at DESC, d.id DESC LIMIT :scanLimit) d`,
+    ),
+  };
 
   const cursorOf = (): number => {
     const cursorRow = readCursor.get();
@@ -250,11 +260,14 @@ export const createSearchStore = (db: DatabaseSync, context: DecodeContext, read
     const probe = scanProbeStatements[scopeKey].get({ project: visibility.project, probe: scanLimit + 1 });
     if (probe === undefined) throw new Error('the scan probe returned no row');
     const bounded = readerFor('search_docs', 'probe', probe).number('visible') > scanLimit;
-    const statement = db.prepare(
-      `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, 0.0 AS score
-       FROM (SELECT * FROM search_docs d WHERE ${visible} ORDER BY d.at DESC, d.id DESC LIMIT :scanLimit) d
-       WHERE 1 = 1${filters.sql}`,
-    );
+    const statement =
+      shortTerms.length === 0
+        ? scanCandidatesStatements[scopeKey]
+        : db.prepare(
+            `SELECT d.id, d.run_id, d.level, d.step, d.outcome, d.at, 0.0 AS score
+             FROM (SELECT * FROM search_docs d WHERE ${visible} ORDER BY d.at DESC, d.id DESC LIMIT :scanLimit) d
+             WHERE 1 = 1${filters.sql}`,
+          );
     const candidates = statement.all({ project: visibility.project, scanLimit, ...filters.params }).map(candidateOf);
     return bounded ? { candidates, searched: scanLimit } : { candidates };
   };

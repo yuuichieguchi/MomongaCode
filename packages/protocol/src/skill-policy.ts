@@ -112,3 +112,40 @@ export type RunSkillSourceResponse = {
   steps: RunSkillSourceStep[];
   verifiedChecks: RunSkillSourceCheck[];
 };
+
+export const SKILL_EVOLVE_PROPERTY_STATUSES = ['proved', 'noted', 'refuted', 'unknown'] as const;
+
+export type SkillEvolvePropertyStatus = {
+  id: string;
+  status: (typeof SKILL_EVOLVE_PROPERTY_STATUSES)[number];
+};
+
+export type SkillEvolveRequest = {
+  project: string;
+  name: string;
+  description?: string;
+};
+
+export type SkillEvolveResponse =
+  | {
+      ok: true;
+      runId: string;
+      name: string;
+      description: string;
+      policy: SkillPolicySpec;
+      policySha256: string;
+      markdown: string;
+      ledgerStatus: 'valid' | 'unsealed' | 'legacy' | 'tampered' | 'key_missing';
+      verifiedChecksCount: number;
+      z3: SkillEvolvePropertyStatus[];
+      warnings: string[];
+    }
+  | {
+      ok: false;
+      stage: 'distill' | 'z3';
+      runId: string;
+      name: string;
+      reasons?: string[];
+      findings?: string[];
+      z3?: SkillEvolvePropertyStatus[];
+    };

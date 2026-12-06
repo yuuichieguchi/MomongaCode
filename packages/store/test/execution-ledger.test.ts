@@ -20,7 +20,18 @@ describe('execution ledger (PoEM)', () => {
       callEvent('c1'),
       { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'edited', mutated: true },
       { type: 'verification.started', round: 1, conditionId: 'test', command: 'npm test', mutationSeq: 3, attempt: 1 },
-      { type: 'verification.completed', round: 1, conditionId: 'test', command: 'npm test', outcome: 'passed', exitCode: 0, durationMs: 12, output: 'ok', mutationSeq: 3 },
+      {
+        type: 'verification.completed',
+        round: 1,
+        conditionId: 'test',
+        command: 'npm test',
+        outcome: 'passed',
+        exitCode: 0,
+        durationMs: 12,
+        output: 'ok',
+        mutationSeq: 3,
+        screenshotSha256: 'ab'.repeat(32),
+      },
     ]);
     expect(appended.kind).toBe('ok');
     const events = store.readRunEvents(run.id, 0, 20);
@@ -35,7 +46,14 @@ describe('execution ledger (PoEM)', () => {
     const r2 = await store.executionLedger.append(run.id, {
       eventSeq: checkEvent.seq,
       kind: 'verification.completed',
-      payload: { conditionId: 'test', command: 'npm test', outcome: 'passed', exitCode: 0, mutationSeq: mutEvent.seq },
+      payload: {
+        conditionId: 'test',
+        command: 'npm test',
+        outcome: 'passed',
+        exitCode: 0,
+        mutationSeq: mutEvent.seq,
+        screenshotSha256: 'ab'.repeat(32),
+      },
     });
     expect(r1.seal).toBe('sealed');
     expect(r2.entrySeq).toBe(2);
@@ -46,6 +64,9 @@ describe('execution ledger (PoEM)', () => {
 
     const checks = await store.executionLedger.verifiedChecksAfterLastMutation(run.id);
     expect(checks.ok).toBe(true);
+    expect(checks.entries).toBe(2);
+    expect(checks.tailMac).toBe(r2.mac);
+    expect(checks.findings).toEqual([]);
     expect(checks.lastMutationSeq).toBe(mutEvent.seq);
     expect(checks.checks).toEqual([
       {
@@ -53,6 +74,7 @@ describe('execution ledger (PoEM)', () => {
         command: 'npm test',
         exitCode: 0,
         outcome: 'passed',
+        screenshotSha256: 'ab'.repeat(32),
         eventSeq: checkEvent.seq,
         mutationSeq: mutEvent.seq,
         ledgerSeq: 2,
@@ -72,7 +94,11 @@ describe('execution ledger (PoEM)', () => {
     const mutEvent = events.find((event) => event.type === 'tool.completed')!;
     const checkEvent = events.find((event) => event.type === 'verification.completed')!;
     await store.executionLedger.append(run.id, { eventSeq: mutEvent.seq, kind: 'tool.completed', payload: { callId: 'c1', mutates: true } });
-    await store.executionLedger.append(run.id, { eventSeq: checkEvent.seq, kind: 'verification.completed', payload: { conditionId: 'test', command: 'npm test', outcome: 'passed', exitCode: 0, mutationSeq: mutEvent.seq } });
+    const appendedCheck = await store.executionLedger.append(run.id, {
+      eventSeq: checkEvent.seq,
+      kind: 'verification.completed',
+      payload: { conditionId: 'test', command: 'npm test', outcome: 'passed', exitCode: 0, mutationSeq: mutEvent.seq },
+    });
 
     // Tamper payload_json in SQLite
     const db = rawDb(dbPath);
@@ -83,7 +109,15 @@ describe('execution ledger (PoEM)', () => {
     expect(tampered.findings.length).toBeGreaterThan(0);
 
     const checks = await store.executionLedger.verifiedChecksAfterLastMutation(run.id);
-    expect(checks).toEqual({ ok: false, status: 'tampered', lastMutationSeq: 0, checks: [] });
+    expect(checks).toEqual({
+      ok: false,
+      status: 'tampered',
+      entries: 2,
+      tailMac: appendedCheck.mac,
+      findings: tampered.findings,
+      lastMutationSeq: 0,
+      checks: [],
+    });
 
     // Delete entry 2 and confirm cross-check against run_events flags missing entry
     db.prepare('DELETE FROM execution_ledger WHERE run_id = ? AND entry_seq = 2').run(run.id);
@@ -98,7 +132,11 @@ describe('execution ledger (PoEM)', () => {
     expect((await unsealedEnv.store.executionLedger.verifyRun(unsealedEnv.run.id)).status).toBe('unsealed');
 
     const env = await startRun(createStaticProvenanceKeyProvider(ROOT_KEY_HEX, 'key-only-here'));
-    await env.store.executionLedger.append(env.run.id, { eventSeq: 1, kind: 'verification.completed', payload: { outcome: 'passed', mutationSeq: 0 } });
+    const sealedEntry = await env.store.executionLedger.append(env.run.id, {
+      eventSeq: 1,
+      kind: 'verification.completed',
+      payload: { outcome: 'passed', mutationSeq: 0 },
+    });
     env.store.close();
     const reopened = openStoreAt(env.dbPath, env.clock, { provenanceKeyProvider: createUnsealedProvenanceKeyProvider('key gone') });
     const report = await reopened.executionLedger.verifyRun(env.run.id);
@@ -107,6 +145,9 @@ describe('execution ledger (PoEM)', () => {
     expect(await reopened.executionLedger.verifiedChecksAfterLastMutation(env.run.id)).toEqual({
       ok: false,
       status: 'key_missing',
+      entries: 1,
+      tailMac: sealedEntry.mac,
+      findings: report.findings,
       lastMutationSeq: 0,
       checks: [],
     });
