@@ -62,6 +62,24 @@ export const COMPUTER_OBSERVE_TOOL_NAME = 'ComputerObserve';
 
 export const COMPUTER_ACT_TOOL_NAME = 'ComputerAct';
 
+export const COMPUTER_VERIFY_TOOL_NAME = 'ComputerVerify';
+
+export const TRACE_ATTEST_TOOL_NAME = 'TraceAttest';
+
+export const SKILL_EVOLVE_TOOL_NAME = 'SkillEvolve';
+
+export const POLICY_VERIFY_TOOL_NAME = 'PolicyVerify';
+
+export const SANDBOX_CHECK_TOOL_NAME = 'SandboxCheck';
+
+export const SKILL_INSPECT_TOOL_NAME = 'SkillInspect';
+
+export const TRACE_INSPECT_TOOL_NAME = 'TraceInspect';
+
+export const COST_INSPECT_TOOL_NAME = 'CostInspect';
+
+export const MEMORY_VERIFY_TOOL_NAME = 'MemoryVerify';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -78,4 +96,13 @@ export const TOOL_NAMES: readonly string[] = [
   SEND_MESSAGE_TOOL_NAME,
   COMPUTER_OBSERVE_TOOL_NAME,
   COMPUTER_ACT_TOOL_NAME,
+  COMPUTER_VERIFY_TOOL_NAME,
+  TRACE_ATTEST_TOOL_NAME,
+  SKILL_EVOLVE_TOOL_NAME,
+  POLICY_VERIFY_TOOL_NAME,
+  SANDBOX_CHECK_TOOL_NAME,
+  SKILL_INSPECT_TOOL_NAME,
+  TRACE_INSPECT_TOOL_NAME,
+  COST_INSPECT_TOOL_NAME,
+  MEMORY_VERIFY_TOOL_NAME,
 ];

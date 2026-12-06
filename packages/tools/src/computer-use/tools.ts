@@ -1,9 +1,13 @@
+import { readFile } from 'node:fs/promises';
+import { parseOutsideJson } from '@momonga/foundation';
 import {
   COMPUTER_ACT_TOOL_NAME,
   COMPUTER_OBSERVE_TOOL_NAME,
+  COMPUTER_VERIFY_TOOL_NAME,
   MAX_RUN_TIMEOUT_MS,
 } from '@momonga/protocol';
 import { ToolExecutionError, ToolInputError, defineTool } from '../types.ts';
+import { parseGuiE2eSpec, resolveGuiE2eSpecPath, runGuiE2eSpec } from './gui-verify.ts';
 import { COMPUTER_USE_TOOL_TIMEOUT_MS } from './constants.ts';
 import type {
   ComputerUseActInput,
@@ -255,7 +259,80 @@ export const createComputerActTool = (host?: ComputerUseToolHost) =>
     },
   });
 
+export type ComputerVerifyInput = {
+  specPath: string;
+};
+
+export const createComputerVerifyTool = (host?: ComputerUseToolHost) =>
+  defineTool<ComputerVerifyInput>({
+    name: COMPUTER_VERIFY_TOOL_NAME,
+    tier: 'optional',
+    kind: 'other',
+    sideEffect: 'write',
+    subjectKind: 'none',
+    description:
+      'Runs a declarative 3-OS GUI E2E verification spec JSON file (inside the workspace) against a live desktop application via Computer Use (macOS Accessibility, Windows UIA, Linux X11/Wayland + AT-SPI2). Returns step-by-step pass/fail results, visible accessibility-tree diagnostics on failure, and a SHA-256 screenshot digest on pass. Requires an interactive session with Computer Use enabled.',
+    conciseDescription:
+      'Runs a declarative 3-OS GUI E2E verification spec JSON against a live desktop app and returns pass/fail diagnostics and screenshot SHA-256.',
+    conciseParameterDescriptions: {
+      specPath: 'Relative path to the GUI E2E spec JSON file inside the workspace',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        specPath: {
+          type: 'string',
+          minLength: 1,
+          description: 'Relative path inside the workspace to a GUI E2E verification spec JSON file (for example, .momonga/gui-e2e.json)',
+        },
+      },
+      required: ['specPath'],
+      additionalProperties: false,
+    },
+    timeoutMs: MAX_RUN_TIMEOUT_MS,
+    title: (input) => `ComputerVerify ${input.specPath}`,
+    subject: () => ({ kind: 'none', tool: COMPUTER_VERIFY_TOOL_NAME }),
+    precondition: async (input) => {
+      if (input.specPath.trim() === '') throw new ToolInputError('specPath must be a non-empty relative path.');
+    },
+    execute: async (input, ctx) => {
+      if (ctx.interactive !== true) {
+        throw new ToolExecutionError('ComputerVerify requires an interactive session and cannot run in print or command mode.');
+      }
+      const activeHost = requireHost(ctx.computerUse ?? host);
+      const resolved = resolveGuiE2eSpecPath(ctx.session.cwd, input.specPath);
+      if (!resolved.ok) throw new ToolExecutionError(resolved.reason);
+      let rawText: string;
+      try {
+        rawText = await readFile(resolved.absolutePath, 'utf8');
+      } catch (error) {
+        throw new ToolExecutionError(`Could not read GUI E2E spec ${input.specPath}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      let parsedJson: unknown;
+      try {
+        parsedJson = parseOutsideJson(rawText);
+      } catch (error) {
+        throw new ToolExecutionError(`Invalid JSON in GUI E2E spec ${input.specPath}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const parsedSpec = parseGuiE2eSpec(parsedJson);
+      if (!parsedSpec.ok) {
+        throw new ToolExecutionError(`Invalid GUI E2E spec ${input.specPath}: ${parsedSpec.error}`);
+      }
+      const report = await runGuiE2eSpec(parsedSpec.spec, {
+        host: activeHost,
+        platform: process.platform,
+        specPath: input.specPath,
+        signal: ctx.signal,
+      });
+      return {
+        status: report.ok ? 'completed' : 'failed',
+        output: report.summary,
+      };
+    },
+  });
+
 export const createComputerUseTools = (host?: ComputerUseToolHost) => [
   createComputerObserveTool(host),
   createComputerActTool(host),
+  createComputerVerifyTool(host),
 ];

@@ -459,6 +459,7 @@ const driveClaim = async (
       ...(await options.history.load(session, control.signal)).tools,
       ...(await options.governance.load(session, control.signal)).tools,
       ...(options.sessionMessaging === undefined ? [] : (await options.sessionMessaging.load(session, run.id, control.signal)).tools),
+      ...(options.diagnostics === undefined ? [] : (await options.diagnostics.load(session, run.id, control.signal)).tools),
     ].filter(
       (tool) => tool !== undefined,
     ),

@@ -12,7 +12,8 @@ export { createJsonRpcComputerUseDriver, createUnsupportedComputerUseDriver } fr
 export type { ComputerUseLaunch, JsonRpcComputerUseDriverOptions } from './json-rpc-driver.ts';
 export { approvalOptionsForComputerUse, classifyComputerActionRisk, classifyObserveRisk, isFocusFallbackAction } from './risk.ts';
 export type { ComputerUseRiskAssessment } from './risk.ts';
-export { createComputerActTool, createComputerObserveTool, createComputerUseTools, formatAxTree, formatWindowList } from './tools.ts';
+export { createComputerActTool, createComputerObserveTool, createComputerUseTools, createComputerVerifyTool, formatAxTree, formatWindowList } from './tools.ts';
+export type { ComputerVerifyInput } from './tools.ts';
 export {
   GUI_E2E_DEFAULT_POLL_MS,
   GUI_E2E_DEFAULT_TIMEOUT_MS,

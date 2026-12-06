@@ -167,6 +167,12 @@ export type SessionMessagingPort = {
   load(session: Session, runId: string, signal: AbortSignal): Promise<SessionMessagingSet>;
 };
 
+export type DiagnosticsSet = { tools: readonly AnyTool[] };
+
+export type DiagnosticsPort = {
+  load(session: Session, runId: string, signal: AbortSignal): Promise<DiagnosticsSet>;
+};
+
 export type AgentCatalogPort = { load(session: Session, signal: AbortSignal): Promise<AgentSet> };
 
 export type AgentsPort = AgentCatalogPort & { runs: ChildRuns };

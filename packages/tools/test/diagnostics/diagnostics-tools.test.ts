@@ -1,0 +1,165 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  COMPUTER_VERIFY_TOOL_NAME,
+  COST_INSPECT_TOOL_NAME,
+  MEMORY_VERIFY_TOOL_NAME,
+  POLICY_VERIFY_TOOL_NAME,
+  SANDBOX_CHECK_TOOL_NAME,
+  SKILL_EVOLVE_TOOL_NAME,
+  SKILL_INSPECT_TOOL_NAME,
+  TRACE_ATTEST_TOOL_NAME,
+  TRACE_INSPECT_TOOL_NAME,
+} from '@momonga/protocol';
+import {
+  ToolExecutionError,
+  ToolInputError,
+  createComputerVerifyTool,
+  createDiagnosticsTools,
+  validateToolInput,
+} from '@momonga/tools';
+import type { ComputerUseToolHost, DiagnosticsToolPort, ToolContext } from '@momonga/tools';
+
+const makePort = (): DiagnosticsToolPort => ({
+  traceAttest: vi.fn(async (input) => ({ ok: true, output: `attest:${input.action ?? 'attest'}` })),
+  skillEvolve: vi.fn(async (input) => ({ ok: true, output: `evolve:${input.name}:${String(input.dryRun ?? false)}` })),
+  policyVerify: vi.fn(async (input) => ({ ok: true, output: `policy:${input.file ?? 'folder'}` })),
+  sandboxCheck: vi.fn(async () => ({ ok: true, output: 'sandbox:ok' })),
+  skillInspect: vi.fn(async (input) => ({ ok: true, output: `skills:${input.name ?? 'all'}` })),
+  traceInspect: vi.fn(async (input) => ({ ok: true, output: `trace:${input.runId ?? 'latest'}` })),
+  costInspect: vi.fn(async (input) => ({ ok: true, output: `cost:${input.runId ?? 'session'}` })),
+  memoryVerify: vi.fn(async () => ({ ok: true, output: 'memory:valid' })),
+});
+
+const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContext =>
+  ({
+    signal: new AbortController().signal,
+    session: { cwd },
+    interactive: true,
+    ...extras,
+  }) as unknown as ToolContext;
+
+describe('createDiagnosticsTools', () => {
+  it('registers all 8 MomongaCode native diagnostic and verification tools with expected sideEffect classifications', () => {
+    const port = makePort();
+    const tools = createDiagnosticsTools({ port });
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+
+    expect([...byName.keys()]).toEqual([
+      TRACE_ATTEST_TOOL_NAME,
+      SKILL_EVOLVE_TOOL_NAME,
+      POLICY_VERIFY_TOOL_NAME,
+      SANDBOX_CHECK_TOOL_NAME,
+      SKILL_INSPECT_TOOL_NAME,
+      TRACE_INSPECT_TOOL_NAME,
+      COST_INSPECT_TOOL_NAME,
+      MEMORY_VERIFY_TOOL_NAME,
+    ]);
+
+    expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(SKILL_EVOLVE_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(POLICY_VERIFY_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(SANDBOX_CHECK_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(SKILL_INSPECT_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(TRACE_INSPECT_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(COST_INSPECT_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(MEMORY_VERIFY_TOOL_NAME)?.sideEffect).toBe('read_only');
+  });
+
+  it('enforces preconditions on TraceAttest verify and SkillEvolve name', async () => {
+    const port = makePort();
+    const tools = createDiagnosticsTools({ port });
+    const traceAttest = tools.find((tool) => tool.name === TRACE_ATTEST_TOOL_NAME)!;
+    const skillEvolve = tools.find((tool) => tool.name === SKILL_EVOLVE_TOOL_NAME)!;
+
+    await expect(traceAttest.precondition?.({ action: 'verify' }, {} as never)).rejects.toThrow(ToolInputError);
+    await expect(skillEvolve.precondition?.({ name: '../Bad_Name' }, {} as never)).rejects.toThrow(ToolInputError);
+
+    const valid = await validateToolInput(skillEvolve, { name: 'verify-pr', dryRun: true });
+    expect(valid.ok).toBe(true);
+  });
+
+  it('delegates execution to DiagnosticsToolPort and maps ok/failed status', async () => {
+    const port = makePort();
+    port.memoryVerify = vi.fn(async () => ({ ok: false, output: 'status: tampered' }));
+    const tools = createDiagnosticsTools({ port });
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const ctx = stubContext(process.cwd());
+
+    expect(await byName.get(POLICY_VERIFY_TOOL_NAME)!.execute({ file: '.claude/settings.json' }, ctx, undefined)).toEqual({
+      status: 'completed',
+      output: 'policy:.claude/settings.json',
+    });
+    expect(await byName.get(SANDBOX_CHECK_TOOL_NAME)!.execute({}, ctx, undefined)).toEqual({
+      status: 'completed',
+      output: 'sandbox:ok',
+    });
+    expect(await byName.get(MEMORY_VERIFY_TOOL_NAME)!.execute({}, ctx, undefined)).toEqual({
+      status: 'failed',
+      output: 'status: tampered',
+    });
+  });
+});
+
+describe('createComputerVerifyTool', () => {
+  it('blocks non-interactive execution and workspace path traversal, and runs valid specs', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'momonga-cv-'));
+    try {
+      const specPath = path.join(tmpDir, 'gui-e2e.json');
+      await writeFile(
+        specPath,
+        JSON.stringify({
+          name: 'Smoke',
+          appName: 'DemoApp',
+          steps: [{ kind: 'expect_window', titleContains: 'Main' }],
+        }),
+        'utf8',
+      );
+
+      const host: ComputerUseToolHost = {
+        sessionId: 'sess-1',
+        sessionKey: 'run-1',
+        label: 'Main agent',
+        isEnabled: () => true,
+        isAppApproved: () => true,
+        approveApp: () => undefined,
+        sessionState: () => 'active',
+        observe: vi.fn(async () => ({
+          windows: [
+            {
+              windowId: 7,
+              appName: 'DemoApp',
+              pid: 123,
+              title: 'DemoApp — Main',
+              bounds: { x: 0, y: 0, width: 800, height: 600 },
+              minimized: false,
+              onScreen: true,
+            },
+          ],
+        })),
+        act: vi.fn(async () => ({ performed: 'noop', appName: 'DemoApp', windowId: 7 })),
+      };
+
+      const tool = createComputerVerifyTool(host);
+      expect(tool.name).toBe(COMPUTER_VERIFY_TOOL_NAME);
+
+      await expect(
+        tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: false, computerUse: host }), undefined),
+      ).rejects.toThrow(ToolExecutionError);
+
+      await expect(
+        tool.execute({ specPath: '../escape.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined),
+      ).rejects.toThrow(ToolExecutionError);
+
+      const result = await tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined);
+      expect(result.status).toBe('completed');
+      if (result.status !== 'pending') {
+        expect(result.output).toContain('PASSED');
+      }
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

@@ -80,6 +80,7 @@ import { DEFAULT_SESSION_INBOUND_POLICY, FACTS_SWEEP_BATCH_RUNS, FIDELITY_FOLD_V
 import type { DaemonCurrentFrame } from '@momonga/protocol';
 import { createSessionMessagingService } from '../service/session-messaging.ts';
 import { createSessionMessagingPort } from './session-messaging-port.ts';
+import { createDiagnosticsPort } from './diagnostics-port.ts';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
 import { startMemorySweeper } from '../service/memory-sweeper.ts';
 import { createRunService } from '../service/service.ts';
@@ -925,6 +926,60 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       userInput,
       platform,
     });
+    const sandboxKindFn = async (healthSignal: AbortSignal): Promise<SandboxKind> => {
+      const lease = await sandboxes.acquire(healthSignal);
+      const { kind } = lease.value.sandbox;
+      lease.release();
+      return kind;
+    };
+    const policyVerificationFn = folderPolicyVerification({
+      ...verificationSources,
+      mandates: async (requestSignal) => (await settingsComposition.userSnapshot(requestSignal)).settings.mandates,
+      security: (cwd: string, requestSignal: AbortSignal) => settingsComposition.settings.security!({ cwd }, requestSignal),
+      skills: (cwd: string, requestSignal: AbortSignal) => skillsPort.load({ cwd }, requestSignal),
+    });
+    const runTraceFn = async (runId: string, requestSignal: AbortSignal) => {
+      requestSignal.throwIfAborted();
+      await settledOrAborted(telemetries.current().telemetry.flushLocal(), requestSignal);
+      const trace = await runTraceOf({ local: traceStore, gateway: gatewayClient }, runId, requestSignal);
+      return trace === undefined
+        ? undefined
+        : { ...trace, calls: traceCallsOf(await store.readModelCallEvents(runId)), events: traceEventsOf(store.readRunEventsOfTypes(runId, [...TRACE_EVENT_TYPES])) };
+    };
+    const runCostFn = (runs: readonly { runId: string; sessionId: string }[], costSignal: AbortSignal, includeRunless: boolean) =>
+      costReportOf({
+        runs,
+        includeRunless,
+        recordedCosts: () => readRecordedCosts(store, runs.map((run) => run.runId), includeRunless),
+        fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, costSignal),
+      });
+    const runCostBreakdownFn = (runs: readonly { runId: string; sessionId: string }[], costSignal: AbortSignal, includeRunless: boolean) =>
+      costBreakdownOf({
+        runIds: runs.map((run) => run.runId),
+        recordsOf: (runId) => store.readModelCallEvents(runId),
+        recordedCosts: () => readRecordedCosts(store, runs.map((run) => run.runId), includeRunless),
+        sideTimingsOf: (runId) => sideTimingsOfRun(store, runId),
+        runlessTimingsOf: () => runlessTimingsOf(store),
+        fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, costSignal),
+      });
+    const diagnosticsPort = createDiagnosticsPort({
+      store,
+      home: canonicalHome,
+      platform,
+      clock,
+      files: fileSystem,
+      random: systemRandom,
+      lock: kernelLock,
+      helperSelf,
+      tmpdir: tmpdir(),
+      sandboxKind: sandboxKindFn,
+      skills: skillsPort,
+      settings: settingsComposition.settings,
+      policyVerification: policyVerificationFn,
+      runTrace: runTraceFn,
+      runCost: runCostFn,
+      runCostBreakdown: runCostBreakdownFn,
+    });
     const runService = await step('service', () =>
       createRunService({
         planProfiles,
@@ -945,12 +1000,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           days: resolveRetentionSettings(settingsComposition.takeUserSnapshot().settings.retention).days,
           lastSweep: lastRetentionSweep,
         }),
-        sandboxKind: async (healthSignal) => {
-          const lease = await sandboxes.acquire(healthSignal);
-          const { kind } = lease.value.sandbox;
-          lease.release();
-          return kind;
-        },
+        sandboxKind: sandboxKindFn,
         protectedRootAreas: protectedRootAreasOf(paths),
         notifier,
         issues: createIssueSource({ userSnapshot: (requestSignal) => settingsComposition.userSnapshot(requestSignal), forgeOf: toolRuntime.forgeOf }),
@@ -982,12 +1032,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         agents: agentsPort,
         permissionRules: (session, requestSignal) => permissionRulesFor({ store, settings: settingsComposition.settings, clock, home: canonicalHome }, session, requestSignal),
         gatewayStanding: supervisedGatewayStanding(fixedSocket(own.sockets.supervisor)),
-        policyVerification: folderPolicyVerification({
-          ...verificationSources,
-          mandates: async (requestSignal) => (await settingsComposition.userSnapshot(requestSignal)).settings.mandates,
-          security: (cwd: string, requestSignal: AbortSignal) => settingsComposition.settings.security!({ cwd }, requestSignal),
-          skills: (cwd: string, requestSignal: AbortSignal) => skillsPort.load({ cwd }, requestSignal),
-        }),
+        policyVerification: policyVerificationFn,
         mandateVerification,
         userInput,
         terminal,
@@ -998,30 +1043,9 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         timers,
         cancelUpstream: tracker.cancel,
         releaseStopped: createStoppedRunReleaser({ store, tools: toolRuntime.port }),
-        runTrace: async (runId, requestSignal) => {
-          requestSignal.throwIfAborted();
-          await settledOrAborted(telemetries.current().telemetry.flushLocal(), requestSignal);
-          const trace = await runTraceOf({ local: traceStore, gateway: gatewayClient }, runId, requestSignal);
-          return trace === undefined
-            ? undefined
-            : { ...trace, calls: traceCallsOf(await store.readModelCallEvents(runId)), events: traceEventsOf(store.readRunEventsOfTypes(runId, [...TRACE_EVENT_TYPES])) };
-        },
-        runCost: (runs, signal, includeRunless) =>
-          costReportOf({
-            runs,
-            includeRunless,
-            recordedCosts: () => readRecordedCosts(store, runs.map((run) => run.runId), includeRunless),
-            fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, signal),
-          }),
-        runCostBreakdown: (runs, signal, includeRunless) =>
-          costBreakdownOf({
-            runIds: runs.map((run) => run.runId),
-            recordsOf: (runId) => store.readModelCallEvents(runId),
-            recordedCosts: () => readRecordedCosts(store, runs.map((run) => run.runId), includeRunless),
-            sideTimingsOf: (runId) => sideTimingsOfRun(store, runId),
-            runlessTimingsOf: () => runlessTimingsOf(store),
-            fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, signal),
-          }),
+        runTrace: runTraceFn,
+        runCost: runCostFn,
+        runCostBreakdown: runCostBreakdownFn,
         recomputeFacts: (runIds, signal) => recomputeFactsOf(journalThread, runIds, signal),
         agentAccounts: agentAccountsOf({ profiles: agentProfileSet, checks: agentChecks, planTargets: agentPlanTargets }),
         reportCost: async (runIds) => reportCostOf(store, runIds),
@@ -1086,6 +1110,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           history: historyPort,
           governance: governancePort,
           sessionMessaging: sessionMessagingPort,
+          diagnostics: diagnosticsPort,
           agents: agentsPort,
           agentSessions,
           tools: toolRuntime.port,

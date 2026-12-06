@@ -45,6 +45,8 @@ export type {
   KeylessCallOptions,
   KeylessStreamPort,
   GatewayPort,
+  DiagnosticsPort,
+  DiagnosticsSet,
   GovernancePort,
   GovernanceSet,
   HistoryPort,
@@ -182,5 +184,7 @@ export type { RuntimeCloseResult, RuntimeProcess, StartRuntimeProcessOptions } f
 export { RUNTIME_ENTRY_FLAGS, runRuntimeEntry } from './process/entry.ts';
 export { createUserInputPort } from './process/user-input.ts';
 export { createTerminalPort } from './process/terminal-port.ts';
+export { createDiagnosticsPort } from './process/diagnostics-port.ts';
+export type { DiagnosticsPortOptions } from './process/diagnostics-port.ts';
 export type { PtyRelaySource } from './process/start-runtime-process.ts';
 export type { UserInputOptions } from './process/user-input.ts';
