@@ -114,18 +114,18 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/memories`, `PATCH /v1/memories/:id`, `DELETE /v1/memories/:id`, `POST /v1/memories/:id/accept`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/restore`, `POST /v1/memories/:id/promote`, `POST /v1/memory-judgements/shown`
 - `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`
 - `POST /v1/lsp/restart`, `POST /v1/lsp/stop`
-- `GET /v1/computer-use/doctor`, `GET /v1/sessions/:id/computer-use`, `POST /v1/sessions/:id/computer-use/toggle`, `POST /v1/sessions/:id/computer-use/viewer`, `POST /v1/sessions/:id/computer-use/takeover`, `POST /v1/sessions/:id/computer-use/resume`, `POST /v1/sessions/:id/computer-use/stop`
+- `GET /v1/computer-use/doctor`, `GET /v1/sessions/:id/computer-use`, `POST /v1/sessions/:id/computer-use/toggle`, `POST /v1/sessions/:id/computer-use/viewer`, `POST /v1/sessions/:id/computer-use/takeover`, `POST /v1/sessions/:id/computer-use/resume`, `POST /v1/sessions/:id/computer-use/stop`, `POST /v1/sessions/:id/computer-use/verify`
 - `PUT /v1/trust`, `DELETE /v1/trust`
 
 The terminal host of the terminal pane checks the same capability, in constant time, on the first message of every connection, reading it from the home each time. The shell of the pane runs under the same protection as a `!` command: where that protection is available the home is denied to it, and where it is not the person is warned as for `!`.
 
 ## Provenance verification routes
 
-Read-only integrity routes (`GET /v1/memories/verify` and `GET /v1/runs/:id/ledger/verify`) inspect HMAC-SHA256 provenance chains derived via HKDF-SHA256 from the OS credential store key (`momonga/tma-nm-authority/v1` and `momonga/poem-ledger/v1`). When no OS credential store exists, new records record `seal = 'unsealed'` with no plaintext key fallback; tampered or `key_missing` ledgers fail closed at completion and reflection gates, and tampered memories are excluded from recall and search.
+Read-only integrity routes (`GET /v1/memories/verify`, `GET /v1/runs/:id/ledger/verify`, and `GET /v1/runs/:id/ledger/attestation-evidence`) inspect HMAC-SHA256 provenance chains derived via HKDF-SHA256 from the OS credential store key (`momonga/tma-nm-authority/v1` and `momonga/poem-ledger/v1`). When no OS credential store exists, new records record `seal = 'unsealed'` with no plaintext key fallback; tampered or `key_missing` ledgers fail closed at completion and reflection gates, and tampered memories are excluded from recall and search. Proof-Carrying PR attestations sign the verified ledger summary, post-mutation checks, and git snapshot with a host-local Ed25519 key pair stored under `~/.momonga/attestation/ed25519.key` (`0600`) and `ed25519.pub` (`0644`), and are verified offline without daemon access.
 
-## Skill inspection routes
+## Skill inspection and evolution routes
 
-The read-only skill inspection route (`GET /v1/skills/inspect`) reports active `security.vigil` and `security.skillGuard` settings, folder `tracePolicies`, parsed `SKILL.md` `policy:` frontmatter, parse errors (`policyError`), and monotonic narrowing notes without altering state or activating skills.
+The read-only skill routes (`GET /v1/skills/inspect` and `GET /v1/runs/:id/skill-source`) report active `security.vigil` and `security.skillGuard` settings, folder `tracePolicies`, parsed `SKILL.md` `policy:` frontmatter, parse errors (`policyError`), monotonic narrowing notes, and run provenance/tool summaries without altering state or activating skills. Skill evolution (`momonga skill evolve` / `/skills evolve`) refuses tainted runs, unclean ledgers, sensitive paths, and workspace escapes, and proves the synthesized `policy:` with Z3 before writing `SKILL.md`.
 
 ## Other processes of the same account
 
