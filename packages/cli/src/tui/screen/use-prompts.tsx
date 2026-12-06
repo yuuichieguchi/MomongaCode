@@ -903,6 +903,7 @@ export const usePrompts = (host: PromptsHost): Prompts => {
 
   const panelActive = ({ trustPath, ready }: PanelFacts): Active | undefined => {
     if (trustPath !== undefined) return trustActive(trustPath);
+    if (sent.current === TRUST_OWNER) sent.current = undefined;
     const top = topLayer();
     if (top !== undefined) return top.overlay.kind === 'pick' ? pickActive(top, top.overlay) : undefined;
     if (!ready) return undefined;

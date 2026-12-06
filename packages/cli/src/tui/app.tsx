@@ -1745,6 +1745,7 @@ export function App(props: AppProps) {
     const decide = async (): Promise<void> => {
       await backend.decideTrust(decision);
       trustSettled(decision);
+      enterPhase({ kind: 'starting' });
       await connectAtLaunch();
     };
     decide().catch(fail);
@@ -3640,7 +3641,7 @@ export function App(props: AppProps) {
 
   const judgedScreen = (): string | undefined => (arrivals.current > 0 ? arrivedScreen.current : drawnScreen.current);
 
-  const isLaunchScreen = (): boolean => drawnScreen.current === undefined || judgedScreen() === 'starting' || judgedScreen() === 'welcome';
+  const isLaunchScreen = (): boolean => drawnScreen.current === undefined || judgedScreen() === 'starting' || judgedScreen() === 'trust' || judgedScreen() === 'welcome';
 
   const returningToPrompt = (): boolean => screenNow() === 'prompt' && !isLaunchScreen();
 

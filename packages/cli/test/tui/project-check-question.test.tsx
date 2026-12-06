@@ -41,4 +41,37 @@ describe('the check a trusted folder declares is proposed at the start', () => {
     expect(frame).not.toContain(DECLINE_CHECK_ROW);
     none.app.unmount();
   });
+
+  it('transitions from the undecided folder trust prompt to the declared check question and opens the session without hanging on sending...', async () => {
+    const { backend, app } = start({ trust: { path: '/work/project', decision: null }, checkProposal: { ask: true, checks: [NPM_TEST] } });
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    app.stdin.write(KEYS.enter);
+    const question = await untilFrame(app, useCheckRow(NPM_TEST));
+    expect(question).not.toContain('Do you trust the files in /work/project?');
+    expect(question).not.toContain('sending...');
+    expect(question).toContain(`› 1. ${useCheckRow(NPM_TEST)}`);
+    app.stdin.write(KEYS.enter);
+    await backend.called('check:{"commands":["npm test"]}');
+    await untilFrame(app, '◇ manual');
+    expect(backend.calls.slice(0, 4)).toEqual(['boot', 'trust:trusted', 'check:{"commands":["npm test"]}', 'openSession']);
+    app.unmount();
+  });
+
+  it('transitions from the undecided folder trust prompt to Type another command text overlay and records the custom check', async () => {
+    const { backend, app } = start({ trust: { path: '/work/project', decision: null }, checkProposal: { ask: true, checks: [NPM_TEST] } });
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, useCheckRow(NPM_TEST));
+    app.stdin.write(KEYS.down);
+    await untilFrame(app, '› 2. Type another command');
+    app.stdin.write(KEYS.enter);
+    const editor = await untilFrame(app, 'The check command for this folder');
+    expect(editor).toContain('npm test');
+    app.stdin.write(' -- --run');
+    await untilFrame(app, 'npm test -- --run');
+    app.stdin.write(KEYS.enter);
+    await backend.called('check:{"commands":["npm test -- --run"]}');
+    await untilFrame(app, '◇ manual');
+    app.unmount();
+  });
 });

@@ -98,4 +98,20 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     await backend.called(`approve:${JSON.stringify([{ kind: 'agent', name: 'reviewer', text, digest: 'a1' }])}`);
     app.unmount();
   });
+
+  it('transitions from the undecided folder trust prompt to the project item approval without hanging on sending...', async () => {
+    const { backend, app } = start({
+      trust: { path: '/work/project', decision: null },
+      trustItems: { items: [{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1', source: '/work/.momonga/settings.json', change: { kind: 'new' } }], refused: [] },
+    });
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    app.stdin.write(KEYS.enter);
+    const question = await untilFrame(app, APPROVE_ROW);
+    expect(question).not.toContain('Do you trust the files in /work/project?');
+    expect(question).not.toContain('sending...');
+    app.stdin.write(KEYS.enter);
+    await backend.called(`approve:${JSON.stringify([{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1' }])}`);
+    await untilFrame(app, '◇ manual');
+    app.unmount();
+  });
 });

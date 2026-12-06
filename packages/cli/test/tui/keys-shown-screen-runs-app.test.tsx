@@ -271,6 +271,32 @@ describe('7: a panel that appears on its own at launch takes no key pressed befo
     }
   }
 
+  const afterTrustPanels = launchPanels.filter((panel) => panel.name !== 'the folder trust panel');
+  for (const panel of afterTrustPanels) {
+    for (const [name, early] of [['a digit', '2'], ['enter', KEYS.enter], ['esc', '\u001b[27u']] as const) {
+      it(`${panel.name} after trusting the folder: ${name} right after Yes does not answer or dismiss it; its answer after the settle does`, async () => {
+        const base = panel.given('');
+        const { early: _unusedEarly, ...rest } = base;
+        const driver = await startAtRealTiming({
+          ...rest,
+          options: { ...base.options, trust: { path: '/work/project', decision: null } },
+          ready: 'Do you trust the files in /work/project?',
+        });
+        driver.oneWrite(`${KEYS.enter}${early}`);
+        await driver.untilShown(panel.shown);
+        await driver.pause(1500);
+        expect(driver.frameNow()).not.toContain('Do you trust the files in /work/project?');
+        expect(driver.frameNow()).not.toContain('sending...');
+        expect(panel.answered(driver)).toBe(false);
+        expect(shows(panel.shown)(driver.frameNow())).toBe(true);
+        driver.app.stdin.write(panel.answer);
+        await driver.pause(300);
+        expect(panel.answered(driver)).toBe(true);
+        driver.app.unmount();
+      });
+    }
+  }
+
   it('esc on Finishing the sign-in… once it is drawn cancels the sign-in: the waiting screen closes and the sign-in is not kept', async () => {
     const completing = Promise.withResolvers<void>();
     const driver = await startAtRealTiming({ ...OPTIONS, accounts: [], complete: IDENTITY_UNCONFIRMED, completeHeld: completing.promise });
