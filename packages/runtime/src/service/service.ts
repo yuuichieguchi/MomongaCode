@@ -40,6 +40,8 @@ import type { ServiceTimers } from './timers.ts';
 import type { ReportRouteDeps } from './report-routes.ts';
 import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { SessionMessagingService } from './session-messaging.ts';
+import { createWorkflowService } from './workflow-service.ts';
+import type { WorkflowService } from './workflow-service.ts';
 import { reportOutsideLifetimeEnd } from './lifetime-report.ts';
 
 export { SWEEP_INTERVAL_MS };
@@ -82,6 +84,7 @@ export type RunServiceOptions = {
   mandateVerification: MandateRunVerification;
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   sessionMessaging?: SessionMessagingService;
+  workflow?: WorkflowService;
   userInput: UserInputPort;
   terminal: TerminalPort;
   gateway: SuggestionGateway;
@@ -267,6 +270,21 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     redactor: options.redactor,
     ...(options.inspectorState === undefined ? {} : { inspectorState: options.inspectorState }),
     ...(options.sessionMessaging === undefined ? {} : { sessionMessaging: options.sessionMessaging }),
+    workflow:
+      options.workflow ??
+      createWorkflowService({
+        store: options.store,
+        clock: options.clock,
+        timers,
+        files: options.files,
+        random: systemRandom,
+        lock: options.lock,
+        notifier: options.notifier,
+        defaults: { runTimeoutMs, limits: options.defaults.limits },
+        gateway: options.gateway,
+        modelListing: options.modelListing,
+        modelReasoningNotices: options.modelReasoningNotices,
+      }),
     hooks: options.hooks,
     shellFolderOf: options.hookCommands.shellFolderOf,
     generation,

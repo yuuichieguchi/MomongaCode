@@ -7,6 +7,7 @@ export { ChildRunError } from './types.ts';
 export type {
   AgentDefinition,
   AgentFileScope,
+  AgentIsolation,
   BuiltInAgentDefinition,
   FileAgentDefinition,
   AgentLoadRequest,

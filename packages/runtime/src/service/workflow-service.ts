@@ -1,0 +1,1227 @@
+import path from 'node:path';
+import {
+  MINIMAL_CHILD_PATH,
+  createHostExec,
+  isRecord,
+  sha256Hex,
+  writeFileAtomically,
+} from '@momonga/foundation';
+import type {
+  Clock,
+  FileSystem,
+  KernelLockMechanism,
+  Random,
+} from '@momonga/foundation';
+import {
+  ADVISOR_CONSULT_TOOL_NAME,
+  JOB_WATCH_OUTCOMES,
+  admitRequest,
+  assistantTextOf,
+  canDoJob,
+  displayMapOf,
+  nanoOfCost,
+  outputReserveFor,
+  resolveStoredModelRef,
+  resolveTypedModelRef,
+  storedModelRef,
+  typedModelText,
+} from '@momonga/protocol';
+import type {
+  AdvisorConsultRequest,
+  AdvisorConsultResponse,
+  CallTiming,
+  CreateResponseBody,
+  DiffHunk,
+  InputItem,
+  JobWatchOutcome,
+  JobWatchRequest,
+  JobWatchResponse,
+  McpQuotaStatusResponse,
+  McpReapRequest,
+  McpReapResponse,
+  McpServerQuotaView,
+  ModelViews,
+  MomongaResponseExtension,
+  SessionForkRequest,
+  SessionForkResponse,
+  SessionUndoRequest,
+  SessionUndoResponse,
+  UndoRevertedFile,
+  Usage,
+  WorktreeActionRequest,
+  WorktreeActionResponse,
+  WorktreeEntryView,
+  WorktreePullRequestView,
+} from '@momonga/protocol';
+import { knownValue } from '@momonga/store';
+import type { Run, RunCharge, RuntimeStore, Session } from '@momonga/store';
+import { createLineFilter } from '@momonga/tools';
+import type { ForgeAccess } from '@momonga/tools';
+import type { McpPool } from '@momonga/mcp';
+import { ownCapabilitiesOf } from '../model-capabilities.ts';
+import { openSessionsModelUse } from '../model-warnings.ts';
+import type { ModelNotices } from '../model-warnings.ts';
+import { streamAdmittedKeyless, withAdmission } from '../worker/admitted-request.ts';
+import type { BudgetAccount } from '../worker/admitted-request.ts';
+import { readCompactPin } from '../worker/compact-pin.ts';
+import { EXACT_MODEL } from '../worker/exact-model.ts';
+import { readRunLimits } from '../worker/limits.ts';
+import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model-stream.ts';
+import type { ModelResult } from '../worker/model-stream.ts';
+import type { RunServiceDefaults } from './app.ts';
+import { ApiError, conflict, invalidRequest, notFound, serviceUnavailable } from './errors.ts';
+import type { RunNotifier } from './notifier.ts';
+import type { SuggestionGateway } from './suggestion-routes.ts';
+import { elapsedMsSince } from './timers.ts';
+import type { ServiceTimers } from './timers.ts';
+
+export type ActiveMcpPoolEntry = {
+  readonly key: string;
+  readonly pool: McpPool;
+  readonly activeRuns: number;
+};
+
+export type WorkflowForgeLookup = {
+  readonly forges: () => readonly { id: string; descriptor: string; hosts: string[]; apiBaseUrl: string }[];
+  readonly forgeAccess?: () => Pick<ForgeAccess, 'request'>;
+};
+
+export type WorkflowJobPeeker = {
+  peekSession(
+    sessionId: string,
+    jobId: string,
+    fromOffset: number,
+  ): Promise<{ job: JobWatchResponse extends { status: infer S } ? { id: string; status: S; exitCode?: number; signal?: string } : never; text: string; nextOffset: number; totalBytes: number }>;
+};
+
+export type WorkflowServiceOptions = {
+  readonly store: RuntimeStore;
+  readonly clock: Clock;
+  readonly timers: ServiceTimers;
+  readonly files: FileSystem;
+  readonly random: Random;
+  readonly lock: KernelLockMechanism;
+  readonly notifier: Pick<RunNotifier, 'watchSession' | 'watchedSessionIds'>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly defaults: RunServiceDefaults;
+  readonly gateway?: SuggestionGateway;
+  readonly modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; roles?: { analysis?: string | undefined; compaction?: string | undefined } | undefined }>;
+  readonly modelReasoningNotices?: ModelNotices;
+  readonly mcpPools?: () => readonly ActiveMcpPoolEntry[];
+  readonly mcpLimits?: () => { maxMemoryMb: number; idleReapMs: number; closeGraceMs: number };
+  readonly forgeLookup?: WorkflowForgeLookup;
+  readonly jobPeeker?: WorkflowJobPeeker;
+  readonly execCommand?: ReturnType<typeof createHostExec>;
+};
+
+export type WorkflowService = {
+  undoSession(sessionId: string, request: SessionUndoRequest, signal: AbortSignal): Promise<SessionUndoResponse>;
+  forkSession(sessionId: string, request: SessionForkRequest, signal: AbortSignal): Promise<SessionForkResponse>;
+  manageWorktree(cwd: string, request: WorktreeActionRequest, signal: AbortSignal): Promise<WorktreeActionResponse>;
+  provisionSubagentWorktree(parentCwd: string, slug: string, signal: AbortSignal): Promise<{ path: string; branch: string; initialHead: string }>;
+  cleanupSubagentWorktreeIfClean(parentCwd: string, worktreePath: string, initialHead: string, signal: AbortSignal): Promise<boolean>;
+  mcpQuotaStatus(signal: AbortSignal): Promise<McpQuotaStatusResponse>;
+  reapMcpServers(request: McpReapRequest, signal: AbortSignal, options?: { backgroundSweep?: boolean }): Promise<McpReapResponse>;
+  consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal: AbortSignal): Promise<AdvisorConsultResponse>;
+  watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal: AbortSignal): Promise<JobWatchResponse>;
+};
+
+const ADVISOR_SYSTEM_PROMPT = [
+  'You are the MomongaCode Advisor model: a senior systems architect and security reviewer.',
+  'Provide concise, high-signal, actionable technical guidance to the executor agent or developer.',
+  'Focus on root causes, edge cases, invariants, and concrete next steps without filler.',
+].join(' ');
+
+const ADVISOR_MAX_OUTPUT_TOKENS = 2048;
+const ADVISOR_MAX_FILE_CHARS = 12_000;
+const BRANCH_SUMMARY_MAX_CHARS = 2400;
+const JOB_WATCH_POLL_MS = 200;
+
+const isPathWithin = (root: string, candidate: string): boolean => {
+  const rel = path.relative(path.resolve(root), path.resolve(candidate));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+const splitLinesPreserve = (text: string): { lines: string[]; trailingNewline: boolean } => {
+  if (text === '') return { lines: [], trailingNewline: false };
+  const trailingNewline = text.endsWith('\n');
+  const raw = text.replace(/\r?\n$/, '');
+  return { lines: raw === '' ? [] : raw.split(/\r?\n/), trailingNewline };
+};
+
+const applyReverseHunks = (currentText: string, hunks: readonly DiffHunk[]): string | undefined => {
+  const { lines: working, trailingNewline } = splitLinesPreserve(currentText);
+  const ordered = [...hunks].sort((left, right) => right.newStart - left.newStart);
+  for (const hunk of ordered) {
+    const startIdx = hunk.newStart - 1;
+    if (startIdx < 0 || startIdx > working.length) return undefined;
+    const expectedAfter: string[] = [];
+    const restoredBefore: string[] = [];
+    for (const rawLine of hunk.lines) {
+      const prefix = rawLine[0];
+      const body = rawLine.slice(1);
+      if (prefix === ' ') {
+        expectedAfter.push(body);
+        restoredBefore.push(body);
+      } else if (prefix === '+') {
+        expectedAfter.push(body);
+      } else if (prefix === '-') {
+        restoredBefore.push(body);
+      } else {
+        return undefined;
+      }
+    }
+    const actualSlice = working.slice(startIdx, startIdx + expectedAfter.length);
+    if (actualSlice.length !== expectedAfter.length) return undefined;
+    for (let idx = 0; idx < expectedAfter.length; idx += 1) {
+      if (actualSlice[idx] !== expectedAfter[idx]) return undefined;
+    }
+    working.splice(startIdx, expectedAfter.length, ...restoredBefore);
+  }
+  if (working.length === 0) return '';
+  return `${working.join('\n')}${trailingNewline ? '\n' : ''}`;
+};
+
+const summarizeRunTurn = async (
+  store: RuntimeStore,
+  run: Run,
+): Promise<{ prompt: string; reply: string; files: string[]; status: string }> => {
+  const events = store.readRunEvents(run.id, 0, 500);
+  const userMsg = events.find((event) => event.type === 'user.message');
+  const prompt = userMsg?.type === 'user.message' ? userMsg.text.trim() : '';
+  const reply = (await store.finalTextOf(run.id)).trim();
+  const touched = new Set<string>();
+  for (const event of events) {
+    if ((event.type === 'tool.completed' || event.type === 'tool.reconciled') && event.files !== undefined) {
+      for (const file of event.files) {
+        if (file.access === 'write') touched.add(file.path);
+      }
+    }
+  }
+  return {
+    prompt: prompt.slice(0, 600),
+    reply: reply.slice(0, 800),
+    files: [...touched],
+    status: String(run.status),
+  };
+};
+
+const buildCarriedTranscript = async (
+  store: RuntimeStore,
+  runs: readonly Run[],
+  header: string,
+  branchSummary: string | null,
+): Promise<string | null> => {
+  if (runs.length === 0 && (branchSummary === null || branchSummary.trim() === '')) return null;
+  const sections: string[] = [header];
+  for (let idx = 0; idx < runs.length; idx += 1) {
+    const turn = await summarizeRunTurn(store, runs[idx]!);
+    sections.push(
+      [
+        `### Turn ${idx + 1} (${runs[idx]!.id}, ${turn.status})`,
+        `User: ${turn.prompt || '(empty)'}`,
+        ...(turn.files.length === 0 ? [] : [`Files modified: ${turn.files.join(', ')}`]),
+        `Assistant: ${turn.reply || '(no final reply)'}`,
+      ].join('\n'),
+    );
+  }
+  if (branchSummary !== null && branchSummary.trim() !== '') {
+    sections.push(`### Dropped Branch Summary\n${branchSummary.trim()}`);
+  }
+  return sections.join('\n\n');
+};
+
+const buildBranchSummaryOfDropped = async (store: RuntimeStore, droppedRuns: readonly Run[]): Promise<string | null> => {
+  if (droppedRuns.length === 0) return null;
+  const lines: string[] = [
+    `Condensed summary of ${droppedRuns.length} dropped exploratory turn(s) from the parent branch:`,
+  ];
+  for (const run of droppedRuns) {
+    const turn = await summarizeRunTurn(store, run);
+    const promptSnippet = turn.prompt.replace(/\s+/g, ' ').slice(0, 180);
+    const replySnippet = turn.reply.replace(/\s+/g, ' ').slice(0, 240);
+    const fileNote = turn.files.length > 0 ? ` [touched: ${turn.files.map((p) => path.basename(p)).join(', ')}]` : '';
+    lines.push(`- Run ${run.id} (${turn.status})${fileNote}: asked "${promptSnippet}" -> ${replySnippet || 'no final output'}`);
+  }
+  return lines.join('\n').slice(0, BRANCH_SUMMARY_MAX_CHARS);
+};
+
+const cloneSessionFrom = (store: RuntimeStore, source: Session, nameOverride?: string | null): Session => {
+  const permissionMode = knownValue(source.permissionMode, `permissionMode of session ${source.id}`);
+  const outputStyle =
+    source.outputStyle === null ? undefined : knownValue(source.outputStyle, `outputStyle of session ${source.id}`);
+  return store.createSession({
+    cwd: source.cwd,
+    env: { ...source.env },
+    permissionMode,
+    model: source.model,
+    name: nameOverride !== undefined ? nameOverride : source.name,
+    ...(source.inboundPolicy === null || source.inboundPolicy === 'unknown' ? {} : { inboundPolicy: source.inboundPolicy }),
+    ...(source.effort === null ? {} : { effort: source.effort }),
+    ...(source.agentMode === null ? {} : { agentMode: source.agentMode }),
+    ...(outputStyle === undefined ? {} : { outputStyle }),
+    bypassAllowed: source.bypassAllowed,
+    ...(source.sandboxNetwork === null ? {} : { sandboxNetwork: source.sandboxNetwork }),
+    additionalDirectories: [...source.additionalDirectories],
+    mcpServers: { ...source.mcpServers },
+    carryWarningsFrom: source.id,
+  });
+};
+
+type ParsedPorcelainWorktree = {
+  path: string;
+  head: string;
+  branch: string | null;
+  bare: boolean;
+  detached: boolean;
+};
+
+export const parseGitWorktreePorcelain = (stdout: string): ParsedPorcelainWorktree[] => {
+  const entries: ParsedPorcelainWorktree[] = [];
+  const blocks = stdout.trim().split(/\n\n+/);
+  for (const block of blocks) {
+    const lines = block.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+    if (lines.length === 0) continue;
+    let wtPath = '';
+    let head = '';
+    let branch: string | null = null;
+    let bare = false;
+    let detached = false;
+    for (const line of lines) {
+      if (line.startsWith('worktree ')) wtPath = line.slice('worktree '.length).trim();
+      else if (line.startsWith('HEAD ')) head = line.slice('HEAD '.length).trim();
+      else if (line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length).trim();
+        branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+      } else if (line === 'bare') bare = true;
+      else if (line === 'detached') detached = true;
+    }
+    if (wtPath !== '') {
+      entries.push({ path: wtPath, head, branch, bare, detached });
+    }
+  }
+  return entries;
+};
+
+export const parsePsPgidRss = (stdout: string): Map<number, { pid: number; rssKb: number }> => {
+  const byPgid = new Map<number, { pid: number; rssKb: number }>();
+  for (const rawLine of stdout.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (trimmed === '') continue;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 3) continue;
+    const pgid = Number(parts[0]);
+    const pid = Number(parts[1]);
+    const rssKb = Number(parts[2]);
+    if (!Number.isInteger(pgid) || pgid <= 0 || !Number.isFinite(rssKb) || rssKb < 0) continue;
+    const prev = byPgid.get(pgid);
+    byPgid.set(pgid, {
+      pid: prev === undefined ? (Number.isInteger(pid) ? pid : pgid) : Math.min(prev.pid, Number.isInteger(pid) ? pid : pgid),
+      rssKb: (prev?.rssKb ?? 0) + rssKb,
+    });
+  }
+  return byPgid;
+};
+
+export const createWorkflowService = (options: WorkflowServiceOptions): WorkflowService => {
+  const { store, clock, timers, files, random, lock, notifier } = options;
+  const execHost = options.execCommand ?? createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
+
+  const requireRootSession = (sessionId: string): Session => {
+    const session = store.getSession(sessionId);
+    if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
+    if (store.rootSessionId(session.id) !== session.id) {
+      throw conflict('child_session', `session ${session.id} belongs to a subagent run and takes no direct workflow requests`);
+    }
+    return session;
+  };
+
+  const gitRootOf = async (cwd: string, signal: AbortSignal): Promise<string> => {
+    const res = await execHost('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { signal }).catch(() => undefined);
+    if (res === undefined || res.exitCode !== 0 || res.stdout.trim() === '') {
+      throw invalidRequest(`Folder ${cwd} is not inside a git worktree.`, 'cwd');
+    }
+    return res.stdout.trim();
+  };
+
+  const revertMutatedFilesOfRuns = async (
+    cwd: string,
+    targetRuns: readonly Run[],
+    dryRun: boolean,
+    signal: AbortSignal,
+  ): Promise<UndoRevertedFile[]> => {
+    type FileStep = {
+      path: string;
+      postSha256?: string;
+      hunks?: DiffHunk[];
+      diffOmitted?: string;
+      createdFile: boolean;
+    };
+    const stepsByFile = new Map<string, FileStep[]>();
+    for (const run of targetRuns) {
+      const events = store.readRunEvents(run.id, 0, 2000);
+      for (const event of events) {
+        if (event.type !== 'tool.completed' && event.type !== 'tool.reconciled') continue;
+        if (event.type === 'tool.completed' && event.status !== 'completed') continue;
+        if (event.type === 'tool.reconciled' && event.outcome !== 'already_applied') continue;
+        const writeFiles = (event.files ?? []).filter((f) => f.access === 'write');
+        for (const wf of writeFiles) {
+          if (!isPathWithin(cwd, wf.path)) continue;
+          const list = stepsByFile.get(wf.path) ?? [];
+          list.push({
+            path: wf.path,
+            ...(wf.sha256 === undefined ? {} : { postSha256: wf.sha256 }),
+            ...(event.hunks === undefined ? {} : { hunks: event.hunks }),
+            ...(event.diffOmitted === undefined ? {} : { diffOmitted: event.diffOmitted }),
+            createdFile: event.output.startsWith('Created '),
+          });
+          stepsByFile.set(wf.path, list);
+        }
+      }
+    }
+
+    const results: UndoRevertedFile[] = [];
+    for (const [filePath, steps] of stepsByFile) {
+      const rel = path.relative(cwd, filePath);
+      const latestStep = steps.at(-1)!;
+      const diskBytes = await files.readFile(filePath).catch(() => undefined);
+      if (diskBytes === undefined) {
+        results.push({ path: rel, action: 'skipped', reason: 'file is already absent on disk' });
+        continue;
+      }
+      if (latestStep.postSha256 !== undefined && sha256Hex(diskBytes) !== latestStep.postSha256) {
+        results.push({ path: rel, action: 'skipped', reason: 'modified after the run completed' });
+        continue;
+      }
+
+      const firstStep = steps[0]!;
+      const headCheck = await execHost('git', ['-C', cwd, 'cat-file', '-e', `HEAD:${rel.split(path.sep).join('/')}`], { signal }).catch(() => undefined);
+      const existsInHead = headCheck !== undefined && headCheck.exitCode === 0;
+
+      if (firstStep.createdFile && !existsInHead) {
+        if (!dryRun) {
+          await files.rm(filePath).catch(() => undefined);
+        }
+        results.push({ path: rel, action: 'removed' });
+        continue;
+      }
+
+      let restoredText: string | undefined = new TextDecoder('utf-8').decode(diskBytes);
+      let allHunksReversible = true;
+      for (const step of [...steps].reverse()) {
+        if (step.hunks === undefined || step.diffOmitted !== undefined || restoredText === undefined) {
+          allHunksReversible = false;
+          break;
+        }
+        restoredText = applyReverseHunks(restoredText, step.hunks);
+        if (restoredText === undefined) {
+          allHunksReversible = false;
+          break;
+        }
+      }
+
+      if (allHunksReversible && restoredText !== undefined) {
+        if (!dryRun) {
+          await writeFileAtomically(files, random, filePath, restoredText, { mode: 0o644, lock });
+        }
+        results.push({ path: rel, action: 'restored' });
+        continue;
+      }
+
+      if (existsInHead) {
+        const gitShow = await execHost('git', ['-C', cwd, 'show', `HEAD:${rel.split(path.sep).join('/')}`], { signal }).catch(() => undefined);
+        if (gitShow !== undefined && gitShow.exitCode === 0) {
+          if (!dryRun) {
+            await writeFileAtomically(files, random, filePath, gitShow.stdout, { mode: 0o644, lock });
+          }
+          results.push({ path: rel, action: 'restored', reason: 'restored from git HEAD' });
+          continue;
+        }
+      }
+
+      results.push({ path: rel, action: 'skipped', reason: 'no reversible diff hunk or git HEAD baseline' });
+    }
+    return results;
+  };
+
+  const undoSession: WorkflowService['undoSession'] = async (sessionId, request, signal) => {
+    const session = requireRootSession(sessionId);
+    if (store.userShell.runActive(session.id)) {
+      throw conflict('run_active', 'A run of this session is active; wait for it to finish or cancel it before undoing.');
+    }
+    const turns = request.turns ?? 1;
+    const scope = request.scope ?? 'both';
+    const dryRun = request.dryRun === true;
+    const allRuns = store.listRuns(session.id).filter((run) => readCompactPin(run.pins) === undefined);
+    if (allRuns.length === 0) {
+      return {
+        dryRun,
+        scope,
+        turns,
+        targetRunIds: [],
+        preservedRunsCount: 0,
+        revertedFiles: [],
+        newSessionId: null,
+        summary: 'Session has no completed turns to undo.',
+      };
+    }
+    const cutIndex = Math.max(0, allRuns.length - turns);
+    const preservedRuns = allRuns.slice(0, cutIndex);
+    const targetRuns = allRuns.slice(cutIndex);
+    const revertedFiles =
+      scope === 'files' || scope === 'both'
+        ? await revertMutatedFilesOfRuns(session.cwd, targetRuns, dryRun, signal)
+        : [];
+
+    let newSessionId: string | null = null;
+    if (!dryRun && (scope === 'messages' || scope === 'both')) {
+      const rewound = cloneSessionFrom(store, session);
+      const carried = await buildCarriedTranscript(
+        store,
+        preservedRuns,
+        `Rewound from session ${session.id} (undid ${targetRuns.length} turn(s); PoEM ledger preserved in original session):`,
+        null,
+      );
+      if (carried !== null) {
+        store.sessionFacts.addPendingContext(rewound.id, { event: 'SessionStart', text: carried });
+      }
+      newSessionId = rewound.id;
+    }
+
+    const restoredCount = revertedFiles.filter((f) => f.action === 'restored' || f.action === 'removed').length;
+    const skippedCount = revertedFiles.filter((f) => f.action === 'skipped').length;
+    const summaryParts = [
+      `${dryRun ? '[dry-run] Would undo' : 'Undid'} ${targetRuns.length} turn(s) (scope=${scope}, preserved=${preservedRuns.length}).`,
+      ...(scope === 'messages'
+        ? []
+        : [`Workspace files: ${restoredCount} reverted${skippedCount > 0 ? `, ${skippedCount} skipped` : ''}.`]),
+      ...(newSessionId === null ? [] : [`Continuation session: ${newSessionId}.`]),
+    ];
+    return {
+      dryRun,
+      scope,
+      turns,
+      targetRunIds: targetRuns.map((r) => r.id),
+      preservedRunsCount: preservedRuns.length,
+      revertedFiles,
+      newSessionId,
+      summary: summaryParts.join(' '),
+    };
+  };
+
+  const forkSession: WorkflowService['forkSession'] = async (sessionId, request, signal) => {
+    signal.throwIfAborted();
+    const session = requireRootSession(sessionId);
+    const dryRun = request.dryRun === true;
+    const summarizeDropped = request.summarizeDropped !== false;
+    const allRuns = store.listRuns(session.id).filter((run) => readCompactPin(run.pins) === undefined);
+
+    let keepCount = allRuns.length;
+    if (request.fromRunId !== undefined) {
+      const idx = allRuns.findIndex((run) => run.id === request.fromRunId);
+      if (idx === -1) {
+        throw notFound(`Run ${request.fromRunId} was not found in session ${session.id}.`);
+      }
+      keepCount = idx + 1;
+    } else if (request.keepTurns !== undefined) {
+      keepCount = Math.min(allRuns.length, Math.max(0, request.keepTurns));
+    }
+
+    const keptRuns = allRuns.slice(0, keepCount);
+    const droppedRuns = allRuns.slice(keepCount);
+    const branchSummary = summarizeDropped ? await buildBranchSummaryOfDropped(store, droppedRuns) : null;
+
+    let forkedSessionId: string | null = null;
+    if (!dryRun) {
+      const forkName = request.name ?? (session.name ? `${session.name} (fork)` : `fork-${session.id.slice(-6)}`);
+      const forked = cloneSessionFrom(store, session, forkName.slice(0, 80));
+      const carried = await buildCarriedTranscript(
+        store,
+        keptRuns,
+        `Forked from session ${session.id} after ${keptRuns.length} turn(s):`,
+        branchSummary,
+      );
+      if (carried !== null) {
+        store.sessionFacts.addPendingContext(forked.id, { event: 'SessionStart', text: carried });
+      }
+      forkedSessionId = forked.id;
+    }
+
+    const summary = `${dryRun ? '[dry-run] Fork preview' : `Created forked session ${forkedSessionId}`}: kept ${keptRuns.length} turn(s), dropped ${droppedRuns.length} turn(s)${branchSummary !== null ? ' (with branch summary)' : ''}.`;
+    return {
+      dryRun,
+      sourceSessionId: session.id,
+      forkedSessionId,
+      keptRunsCount: keptRuns.length,
+      droppedRunsCount: droppedRuns.length,
+      branchSummary,
+      summary,
+    };
+  };
+
+  const lookupOpenPullRequestsByBranch = async (
+    root: string,
+    branches: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Map<string, WorktreePullRequestView>> => {
+    const byBranch = new Map<string, WorktreePullRequestView>();
+    if (branches.length === 0 || options.forgeLookup === undefined) return byBranch;
+    const remoteRes = await execHost('git', ['-C', root, 'remote', 'get-url', 'origin'], { signal }).catch(() => undefined);
+    const remoteUrl = remoteRes?.exitCode === 0 ? remoteRes.stdout.trim() : '';
+    if (remoteUrl === '') return byBranch;
+
+    const httpsMatch = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+?)(?:\.git)?$/.exec(remoteUrl);
+    const sshMatch = /^[^@]+@([^:]+):([^/]+\/[^/]+?)(?:\.git)?$/.exec(remoteUrl);
+    const host = httpsMatch?.[1] ?? sshMatch?.[1];
+    if (host === undefined) return byBranch;
+
+    const configuredForge = options.forgeLookup.forges().find((f) => f.hosts.includes(host));
+    const access = options.forgeLookup.forgeAccess?.();
+    if (configuredForge === undefined || access === undefined) return byBranch;
+
+    for (const branch of branches.slice(0, 12)) {
+      try {
+        const answer = await access.request({
+          remoteUrl,
+          operation: 'listPullRequests',
+          args: { head: branch },
+          signal,
+          boundMs: 5000,
+        });
+        const first = answer.items[0];
+        if (first !== undefined && isRecord(first)) {
+          const num = Number(first['number']);
+          const url = typeof first['url'] === 'string' ? first['url'] : '';
+          const state = typeof first['state'] === 'string' ? first['state'] : 'open';
+          const title = typeof first['title'] === 'string' ? first['title'] : branch;
+          if (Number.isInteger(num) && num > 0 && url !== '') {
+            byBranch.set(branch, { number: num, state, title, url });
+          }
+        }
+      } catch {
+        // Best-effort PR rollup; offline or unauthenticated environments simply omit PR badges.
+      }
+    }
+    return byBranch;
+  };
+
+  const listWorktreeEntries = async (
+    root: string,
+    includePullRequests: boolean,
+    signal: AbortSignal,
+  ): Promise<WorktreeEntryView[]> => {
+    const listed = await execHost('git', ['-C', root, 'worktree', 'list', '--porcelain'], { signal });
+    if (listed.exitCode !== 0) {
+      throw invalidRequest(`git worktree list failed: ${listed.stderr.trim() || listed.stdout.trim()}`, 'action');
+    }
+    const parsed = parseGitWorktreePorcelain(listed.stdout);
+    const managedRoot = path.join(root, '.momonga', 'worktrees');
+    const activeRecords = store.listActiveSessionRecords(notifier.watchedSessionIds());
+    const candidateBranches = parsed
+      .map((wt) => wt.branch)
+      .filter((branch): branch is string => branch !== null && branch !== 'main' && branch !== 'master');
+    const prByBranch = includePullRequests ? await lookupOpenPullRequestsByBranch(root, candidateBranches, signal) : new Map<string, WorktreePullRequestView>();
+
+    const entries: WorktreeEntryView[] = [];
+    for (const wt of parsed) {
+      const statusRes = wt.bare
+        ? undefined
+        : await execHost('git', ['-C', wt.path, 'status', '--porcelain'], { signal }).catch(() => undefined);
+      const dirty = statusRes !== undefined && statusRes.exitCode === 0 && statusRes.stdout.trim() !== '';
+      const activeSessionIds = activeRecords
+        .filter((rec) => path.resolve(rec.session.cwd) === path.resolve(wt.path))
+        .map((rec) => rec.session.id);
+      const pr = wt.branch !== null ? (prByBranch.get(wt.branch) ?? null) : null;
+      entries.push({
+        path: wt.path,
+        branch: wt.branch,
+        head: wt.head,
+        bare: wt.bare,
+        detached: wt.detached,
+        dirty,
+        managed: isPathWithin(managedRoot, wt.path) && path.resolve(wt.path) !== path.resolve(managedRoot),
+        activeSessionIds,
+        ...(includePullRequests ? { pr } : {}),
+      });
+    }
+    return entries;
+  };
+
+  const manageWorktree: WorkflowService['manageWorktree'] = async (cwd, request, signal) => {
+    const root = await gitRootOf(cwd, signal);
+    const includePr = request.includePullRequests !== false;
+
+    if (request.action === 'list') {
+      const worktrees = await listWorktreeEntries(root, includePr, signal);
+      return {
+        action: 'list',
+        root,
+        worktrees,
+        summary: `${worktrees.length} worktree(s) in ${root}.`,
+      };
+    }
+
+    if (request.action === 'create') {
+      const rawName = (request.name ?? '').trim();
+      if (rawName === '' || !/^[A-Za-z0-9._/-]+$/.test(rawName) || rawName.includes('..') || rawName.startsWith('-')) {
+        throw invalidRequest('Invalid worktree name: use letters, digits, dots, underscores, slashes, or hyphens.', 'name');
+      }
+      const slug = rawName.replace(/\//g, '-');
+      const targetDir = path.join(root, '.momonga', 'worktrees', slug);
+      await files.mkdir(path.dirname(targetDir));
+      const branchName = rawName.includes('/') ? rawName : `momonga/${rawName}`;
+      const baseRef = request.baseRef?.trim() || 'HEAD';
+      const checkBranch = await execHost('git', ['-C', root, 'show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { signal });
+      const args =
+        checkBranch.exitCode === 0
+          ? ['-C', root, 'worktree', 'add', targetDir, branchName]
+          : ['-C', root, 'worktree', 'add', '-b', branchName, targetDir, baseRef];
+      const addRes = await execHost('git', args, { signal });
+      if (addRes.exitCode !== 0) {
+        throw invalidRequest(`git worktree add failed: ${addRes.stderr.trim() || addRes.stdout.trim()}`, 'name');
+      }
+      const worktrees = await listWorktreeEntries(root, includePr, signal);
+      return {
+        action: 'create',
+        root,
+        createdPath: targetDir,
+        worktrees,
+        summary: `Created worktree ${targetDir} on branch ${branchName}.`,
+      };
+    }
+
+    if (request.action === 'remove') {
+      const rawTarget = (request.path ?? '').trim();
+      if (rawTarget === '') throw invalidRequest('Worktree path or slug is required for remove.', 'path');
+      const candidateManaged = path.join(root, '.momonga', 'worktrees', rawTarget);
+      const existingEntries = await listWorktreeEntries(root, false, signal);
+      const matched =
+        existingEntries.find((wt) => path.resolve(wt.path) === path.resolve(cwd, rawTarget)) ??
+        existingEntries.find((wt) => path.resolve(wt.path) === path.resolve(candidateManaged)) ??
+        existingEntries.find((wt) => wt.branch === rawTarget || wt.branch === `momonga/${rawTarget}`);
+      if (matched === undefined) {
+        throw notFound(`Worktree matching ${JSON.stringify(rawTarget)} was not found.`);
+      }
+      if (path.resolve(matched.path) === path.resolve(root)) {
+        throw invalidRequest('Refusing to remove the primary repository worktree.', 'path');
+      }
+      if (matched.dirty && request.force !== true) {
+        throw new ApiError({ status: 409, type: 'conflict', code: 'worktree_dirty', message: `Worktree ${matched.path} has uncommitted changes; pass force to remove it.` });
+      }
+      const rmArgs = ['-C', root, 'worktree', 'remove', ...(request.force === true ? ['--force'] : []), matched.path];
+      const rmRes = await execHost('git', rmArgs, { signal });
+      if (rmRes.exitCode !== 0) {
+        throw invalidRequest(`git worktree remove failed: ${rmRes.stderr.trim() || rmRes.stdout.trim()}`, 'path');
+      }
+      const worktrees = await listWorktreeEntries(root, includePr, signal);
+      return {
+        action: 'remove',
+        root,
+        removedPath: matched.path,
+        worktrees,
+        summary: `Removed worktree ${matched.path}.`,
+      };
+    }
+
+    const pruneRes = await execHost('git', ['-C', root, 'worktree', 'prune', '--verbose'], { signal });
+    if (pruneRes.exitCode !== 0) {
+      throw invalidRequest(`git worktree prune failed: ${pruneRes.stderr.trim() || pruneRes.stdout.trim()}`, 'action');
+    }
+    const prunedCount = pruneRes.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '').length;
+    const worktrees = await listWorktreeEntries(root, includePr, signal);
+    return {
+      action: 'prune',
+      root,
+      prunedCount,
+      worktrees,
+      summary: `Pruned ${prunedCount} stale worktree metadata record(s).`,
+    };
+  };
+
+  const provisionSubagentWorktree: WorkflowService['provisionSubagentWorktree'] = async (parentCwd, slug, signal) => {
+    const root = await gitRootOf(parentCwd, signal);
+    const safeSlug = slug.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 48);
+    const targetPath = path.join(root, '.momonga', 'worktrees', safeSlug);
+    const branch = `momonga/${safeSlug}`;
+    await files.mkdir(path.dirname(targetPath));
+    const headRes = await execHost('git', ['-C', root, 'rev-parse', 'HEAD'], { signal });
+    const initialHead = headRes.exitCode === 0 ? headRes.stdout.trim() : '';
+    const existing = await execHost('git', ['-C', root, 'worktree', 'list', '--porcelain'], { signal });
+    if (existing.exitCode === 0 && parseGitWorktreePorcelain(existing.stdout).some((wt) => path.resolve(wt.path) === path.resolve(targetPath))) {
+      return { path: targetPath, branch, initialHead };
+    }
+    const addRes = await execHost('git', ['-C', root, 'worktree', 'add', '-B', branch, targetPath, 'HEAD'], { signal });
+    if (addRes.exitCode !== 0) {
+      throw new Error(`Could not create isolated git worktree ${targetPath}: ${addRes.stderr.trim() || addRes.stdout.trim()}`);
+    }
+    return { path: targetPath, branch, initialHead };
+  };
+
+  const cleanupSubagentWorktreeIfClean: WorkflowService['cleanupSubagentWorktreeIfClean'] = async (
+    parentCwd,
+    worktreePath,
+    initialHead,
+    signal,
+  ) => {
+    const root = await gitRootOf(parentCwd, signal).catch(() => undefined);
+    if (root === undefined) return false;
+    const [headRes, statusRes] = await Promise.all([
+      execHost('git', ['-C', worktreePath, 'rev-parse', 'HEAD'], { signal }).catch(() => undefined),
+      execHost('git', ['-C', worktreePath, 'status', '--porcelain'], { signal }).catch(() => undefined),
+    ]);
+    if (headRes?.exitCode !== 0 || statusRes?.exitCode !== 0) return false;
+    if (headRes.stdout.trim() !== initialHead || statusRes.stdout.trim() !== '') {
+      return false;
+    }
+    const rmRes = await execHost('git', ['-C', root, 'worktree', 'remove', worktreePath], { signal }).catch(() => undefined);
+    return rmRes?.exitCode === 0;
+  };
+
+  const readPsRssTable = async (signal: AbortSignal): Promise<Map<number, { pid: number; rssKb: number }>> => {
+    const psRes = await execHost('ps', ['-axo', 'pgid=,pid=,rss='], { signal }).catch(() => undefined);
+    if (psRes === undefined || psRes.exitCode !== 0) return new Map();
+    return parsePsPgidRss(psRes.stdout);
+  };
+
+  const mcpQuotaStatus: WorkflowService['mcpQuotaStatus'] = async (signal) => {
+    const limits = options.mcpLimits?.() ?? { maxMemoryMb: 2048, idleReapMs: 1_800_000, closeGraceMs: 2000 };
+    const pools = options.mcpPools?.() ?? [];
+    const rssByPgid = await readPsRssTable(signal);
+    const now = clock.now();
+    const servers: McpServerQuotaView[] = [];
+    let totalRssMb = 0;
+
+    for (const poolEntry of pools) {
+      for (const diag of poolEntry.pool.diagnostics()) {
+        const connected = diag.state === 'connected';
+        const psEntry = diag.pgid !== undefined ? rssByPgid.get(diag.pgid) : undefined;
+        const rssMb = psEntry !== undefined ? Math.round((psEntry.rssKb / 1024) * 10) / 10 : null;
+        if (rssMb !== null) totalRssMb += rssMb;
+        const lastActivityAt = diag.lastActivityAt ?? null;
+        const idleMs = connected && lastActivityAt !== null ? Math.max(0, now - lastActivityAt) : null;
+        const overMemoryBound = limits.maxMemoryMb > 0 && rssMb !== null && rssMb > limits.maxMemoryMb;
+        const idleEligible =
+          connected &&
+          poolEntry.activeRuns === 0 &&
+          limits.idleReapMs > 0 &&
+          idleMs !== null &&
+          idleMs >= limits.idleReapMs;
+        servers.push({
+          name: diag.server,
+          poolSessionKey: poolEntry.key.slice(0, 12),
+          transport: diag.pgid !== undefined || diag.route === undefined ? 'stdio' : 'http',
+          connected,
+          pid: psEntry?.pid ?? (diag.pgid ?? null),
+          rssMb,
+          maxMemoryMb: limits.maxMemoryMb,
+          overMemoryBound,
+          idleMs,
+          idleReapMs: limits.idleReapMs,
+          idleEligible,
+          lastActivityAt,
+        });
+      }
+    }
+
+    return {
+      maxMemoryMb: limits.maxMemoryMb,
+      idleReapMs: limits.idleReapMs,
+      totalRssMb: Math.round(totalRssMb * 10) / 10,
+      servers,
+    };
+  };
+
+  const reapMcpServers: WorkflowService['reapMcpServers'] = async (request, signal, reapOptions) => {
+    const limits = options.mcpLimits?.() ?? { maxMemoryMb: 2048, idleReapMs: 1_800_000, closeGraceMs: 2000 };
+    const pools = options.mcpPools?.() ?? [];
+    const rssByPgid = await readPsRssTable(signal);
+    const now = clock.now();
+    const filterReason = request.reason ?? (reapOptions?.backgroundSweep ? 'all' : 'manual');
+    const reaped: McpReapResponse['reaped'] = [];
+    let remainingConnected = 0;
+
+    for (const poolEntry of pools) {
+      for (const diag of poolEntry.pool.diagnostics()) {
+        if (diag.state !== 'connected') continue;
+        if (request.server !== undefined && diag.server !== request.server) {
+          remainingConnected += 1;
+          continue;
+        }
+        if (reapOptions?.backgroundSweep === true && poolEntry.activeRuns > 0) {
+          remainingConnected += 1;
+          continue;
+        }
+        const psEntry = diag.pgid !== undefined ? rssByPgid.get(diag.pgid) : undefined;
+        const rssMb = psEntry !== undefined ? Math.round((psEntry.rssKb / 1024) * 10) / 10 : null;
+        const lastActivityAt = diag.lastActivityAt ?? null;
+        const idleMs = lastActivityAt !== null ? Math.max(0, now - lastActivityAt) : null;
+        const overMemory = limits.maxMemoryMb > 0 && rssMb !== null && rssMb > limits.maxMemoryMb;
+        const overIdle = limits.idleReapMs > 0 && idleMs !== null && idleMs >= limits.idleReapMs;
+
+        let matchReason: string | undefined;
+        if (filterReason === 'manual') matchReason = 'manual';
+        else if (filterReason === 'memory' && overMemory) matchReason = `rss ${rssMb} MB > ${limits.maxMemoryMb} MB`;
+        else if (filterReason === 'idle' && overIdle) matchReason = `idle ${Math.round((idleMs ?? 0) / 1000)}s`;
+        else if (filterReason === 'all' && (overMemory || overIdle || (!reapOptions?.backgroundSweep && request.server !== undefined))) {
+          matchReason = overMemory
+            ? `rss ${rssMb} MB > ${limits.maxMemoryMb} MB`
+            : overIdle
+              ? `idle ${Math.round((idleMs ?? 0) / 1000)}s`
+              : 'manual';
+        }
+
+        if (matchReason !== undefined && poolEntry.pool.reapServer !== undefined) {
+          const didReap = await poolEntry.pool.reapServer(diag.server, limits.closeGraceMs);
+          if (didReap) {
+            reaped.push({
+              name: diag.server,
+              poolSessionKey: poolEntry.key.slice(0, 12),
+              reason: matchReason,
+              rssMb,
+            });
+            continue;
+          }
+        }
+        remainingConnected += 1;
+      }
+    }
+
+    const summary =
+      reaped.length === 0
+        ? `No MCP servers matched reap criteria (${remainingConnected} connected).`
+        : `Reaped ${reaped.length} MCP server connection(s): ${reaped.map((r) => `${r.name} (${r.reason})`).join(', ')}.`;
+    return { reaped, remainingConnected, summary };
+  };
+
+  const resolveAdvisorModel = async (session: Session, signal: AbortSignal): Promise<string> => {
+    if (options.modelListing === undefined) return session.model;
+    const listing = await options.modelListing(signal);
+    const analysisRole = listing.roles?.analysis;
+    if (analysisRole !== undefined) {
+      const resolved =
+        resolveStoredModelRef(storedModelRef(analysisRole), listing.views) ??
+        (() => {
+          const typed = resolveTypedModelRef(typedModelText(analysisRole), listing.views);
+          return typed.kind === 'found' ? typed.model : undefined;
+        })();
+      if (resolved !== undefined && canDoJob(resolved, 'session')) {
+        return resolved.canon;
+      }
+    }
+    return session.model;
+  };
+
+  const consultAdvisor: WorkflowService['consultAdvisor'] = async (sessionId, request, signal) => {
+    const session = store.getSession(sessionId);
+    if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
+    if (options.gateway === undefined) {
+      throw serviceUnavailable('gateway_unavailable', 'Model gateway is not available for advisor consultation.');
+    }
+    const gateway = options.gateway;
+    const model = await resolveAdvisorModel(session, signal);
+    const listed = await gateway.model(model, { signal });
+    const member = listed.chain[0];
+    if (member === undefined) {
+      throw invalidRequest(`Advisor model ${model} has no active chain member.`, 'question');
+    }
+    const capabilities = ownCapabilitiesOf(member.capabilities, model);
+    const maxOutputTokens = Math.min(
+      ADVISOR_MAX_OUTPUT_TOKENS,
+      Math.max(256, Math.min(capabilities.maxOutputTokens, outputReserveFor(capabilities))),
+    );
+
+    const fileBlocks: string[] = [];
+    for (const relFile of (request.focusFiles ?? []).slice(0, 5)) {
+      const trimmed = relFile.trim();
+      if (trimmed === '') continue;
+      const absPath = path.resolve(session.cwd, trimmed);
+      if (!isPathWithin(session.cwd, absPath)) {
+        throw invalidRequest(`Focus file ${trimmed} resolves outside the workspace (${session.cwd}).`, 'focusFiles');
+      }
+      const content = await files.readTextFile(absPath).catch(() => undefined);
+      if (content !== undefined) {
+        fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${content.slice(0, ADVISOR_MAX_FILE_CHARS)}\n\`\`\``);
+      }
+    }
+
+    const runs = store.listRuns(store.rootSessionId(session.id));
+    const anchorRun =
+      (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
+      runs.at(-1);
+
+    const promptParts: string[] = [`## Question\n${request.question.trim()}`];
+    if (request.context !== undefined && request.context.trim() !== '') {
+      promptParts.push(`## Provided Context\n${request.context.trim()}`);
+    }
+    if (fileBlocks.length > 0) {
+      promptParts.push(`## Workspace Files\n${fileBlocks.join('\n\n')}`);
+    }
+    const inputItems: InputItem[] = [
+      {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: promptParts.join('\n\n') }],
+      },
+    ];
+
+    const counted = await gateway.countTokens(
+      { model, input: inputItems, instructions: ADVISOR_SYSTEM_PROMPT, momonga: { ...EXACT_MODEL } },
+      { signal },
+    );
+
+    const runForCharge =
+      anchorRun !== undefined && (anchorRun.status === 'COMPLETED' || anchorRun.status === 'STOPPED' || anchorRun.status === 'FAILED' || anchorRun.status === 'CANCELLED')
+        ? anchorRun
+        : undefined;
+
+    const limits = readRunLimits(anchorRun?.limits ?? {}, options.defaults.limits);
+    const account: BudgetAccount = {
+      limits: {
+        maxTotalTokens: limits.maxTotalTokens,
+        ...(limits.maxCostNano === undefined ? {} : { maxCostNano: limits.maxCostNano }),
+      },
+      quote: (targetModel) => gateway.quote(targetModel, { signal }),
+      spend: () =>
+        anchorRun !== undefined
+          ? store.treeSpend(anchorRun.id)
+          : { totalTokens: 0, costNano: 0, unpricedCalls: 0, reservedTokens: 0, reservedNano: 0 },
+      ledger: {
+        admitModelRequest: (ask) =>
+          runForCharge !== undefined
+            ? store.admitModelRequest({ runId: runForCharge.id, settled: true }, ask)
+            : admitRequest(
+                ask,
+                anchorRun !== undefined
+                  ? store.treeSpend(anchorRun.id)
+                  : { totalTokens: 0, costNano: 0, unpricedCalls: 0, reservedTokens: 0, reservedNano: 0 },
+              ),
+      },
+      tail: Promise.resolve(),
+    };
+
+    let recordedUsage: { inputTokens: number; outputTokens: number; totalTokens: number; costUsd: number | null } = {
+      inputTokens: counted.input_tokens,
+      outputTokens: 0,
+      totalTokens: counted.input_tokens,
+      costUsd: null,
+    };
+
+    const sent = await withAdmission(
+      account,
+      {
+        model,
+        size: {
+          inputTokens: counted.input_tokens,
+          marginTokens: counted.error_bound,
+          maxOutputTokens,
+          outputFloor: Math.min(256, maxOutputTokens),
+        },
+      },
+      async ({ admitted, proof }): Promise<{ terminal: ModelResult | undefined }> => {
+        const startedAt = timers.monotonicMs();
+        const body: CreateResponseBody = {
+          model,
+          instructions: ADVISOR_SYSTEM_PROMPT,
+          input: inputItems,
+          max_output_tokens: admitted.maxOutputTokens,
+          stream: true,
+          momonga: { ...EXACT_MODEL },
+        };
+        const noticesSink =
+          options.modelReasoningNotices !== undefined
+            ? openSessionsModelUse(
+                { store, notices: options.modelReasoningNotices },
+                () => [store.rootSessionId(session.id)],
+                () => notifier.watchedSessionIds(),
+              )
+            : async () => undefined;
+        const events = streamAdmittedKeyless(
+          gateway,
+          proof,
+          body,
+          {
+            deadlineAt: clock.now() + options.defaults.runTimeoutMs,
+            signal,
+            role: 'suggestion',
+            runId: anchorRun?.id ?? `advisor-${session.id}`,
+            sessionId: store.rootSessionId(session.id),
+          },
+          noticesSink,
+        )[Symbol.asyncIterator]();
+
+        let terminal: ModelResult | undefined;
+        let firstEventMs: number | undefined;
+        let charge: RunCharge | undefined;
+        try {
+          for (let step = await events.next(); step.done !== true; step = await events.next()) {
+            const event = step.value;
+            if (firstEventMs === undefined && carriesOutput(event)) {
+              firstEventMs = elapsedMsSince(timers, startedAt);
+            }
+            terminal = terminalResultOf(event) ?? terminal;
+            if (
+              (event.type === 'response.completed' ||
+                event.type === 'response.incomplete' ||
+                event.type === 'response.failed') &&
+              event.response.usage !== null
+            ) {
+              const usage: Usage = event.response.usage;
+              const extension: MomongaResponseExtension | undefined = event.response.momonga;
+              const timing: CallTiming = {
+                ...(firstEventMs === undefined ? {} : { firstEventMs }),
+                durationMs: elapsedMsSince(timers, startedAt),
+              };
+              const detail = billedDetailOf(usage, extension, timing, event.response.id);
+              const costNano = detail.cost === undefined ? null : nanoOfCost(detail.cost);
+              recordedUsage = {
+                inputTokens: usage.input_tokens,
+                outputTokens: usage.output_tokens,
+                totalTokens: usage.total_tokens,
+                costUsd: costNano === null ? null : costNano / 1_000_000_000,
+              };
+              if (runForCharge !== undefined) {
+                charge = {
+                  runId: runForCharge.id,
+                  charged: {
+                    type: 'usage.charged',
+                    purpose: 'suggestion',
+                    inputTokens: usage.input_tokens,
+                    outputTokens: usage.output_tokens,
+                    totalTokens: usage.total_tokens,
+                    ...detail,
+                  },
+                };
+              }
+            }
+          }
+        } finally {
+          if (charge !== undefined) store.chargeEndedRun(charge);
+        }
+        return { terminal };
+      },
+    );
+
+    if (sent.kind === 'exhausted') {
+      throw new ApiError({
+        status: 409,
+        type: 'conflict',
+        code: 'budget_exceeded',
+        message: `Advisor consultation exceeded run budget (${sent.exhausted.dimension}: spent ${sent.exhausted.spent} / ${sent.exhausted.limit}).`,
+      });
+    }
+    if (sent.kind !== 'sent') {
+      throw new ApiError({ status: 409, type: 'conflict', code: 'lease_lost', message: 'Advisor consultation lost its budget reservation.' });
+    }
+    const terminal = sent.value.terminal;
+    if (terminal === undefined || terminal.kind === 'failed') {
+      throw new ApiError({ status: 502, type: 'server_error', code: 'advisor_failed', message: `Advisor model ${model} did not return a completed response.` });
+    }
+    const advice = assistantTextOf(terminal.response.output).trim();
+    const displayModel =
+      options.modelListing !== undefined
+        ? (displayMapOf((await options.modelListing(signal)).views).get(model) ?? model)
+        : model;
+    return {
+      model: displayModel,
+      advice: advice === '' ? '(Advisor returned an empty response.)' : advice,
+      ...recordedUsage,
+    };
+  };
+
+  const watchJob: WorkflowService['watchJob'] = async (sessionId, jobId, request, signal) => {
+    const session = requireRootSession(sessionId);
+    const jobRow = store.jobs.get(jobId);
+    if (jobRow === undefined || jobRow.sessionId !== session.id) {
+      throw notFound(`job ${jobId} does not exist in session ${session.id}`);
+    }
+    if (options.jobPeeker === undefined) {
+      throw new ApiError({ status: 409, type: 'conflict', code: 'jobs_unavailable', message: 'Background job watching is not available in this runtime.' });
+    }
+    const timeoutMs = request.timeoutMs ?? 15_000;
+    const maxMatches = request.maxMatches ?? 20;
+    const fromOffset = request.fromOffset ?? 0;
+    const keep = request.pattern === undefined ? undefined : createLineFilter(request.pattern, { signal });
+    const deadline = clock.now() + timeoutMs;
+
+    for (;;) {
+      signal.throwIfAborted();
+      const snapshot = await options.jobPeeker.peekSession(session.id, jobId, fromOffset);
+      const nonEmptyLines = snapshot.text === '' ? [] : snapshot.text.split('\n').filter((line) => line !== '');
+      const matches = keep === undefined ? [] : [...(await keep(nonEmptyLines))].slice(0, maxMatches);
+      if (matches.length > 0) {
+        const outcome: JobWatchOutcome = JOB_WATCH_OUTCOMES[0];
+        return {
+          jobId: snapshot.job.id,
+          outcome,
+          status: snapshot.job.status,
+          ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
+          ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
+          matches,
+          nextOffset: snapshot.nextOffset,
+          totalBytes: snapshot.totalBytes,
+          summary: `Job ${snapshot.job.id} matched ${matches.length} line(s).`,
+        };
+      }
+      if (snapshot.job.status !== 'running') {
+        const tail = nonEmptyLines.slice(-Math.min(10, maxMatches));
+        return {
+          jobId: snapshot.job.id,
+          outcome: 'exited',
+          status: snapshot.job.status,
+          ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
+          ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
+          matches: tail,
+          nextOffset: snapshot.nextOffset,
+          totalBytes: snapshot.totalBytes,
+          summary: `Job ${snapshot.job.id} ended (${snapshot.job.status}${snapshot.job.exitCode !== undefined ? `, exit ${snapshot.job.exitCode}` : ''}).`,
+        };
+      }
+      const remaining = deadline - clock.now();
+      if (remaining <= 0) {
+        return {
+          jobId: snapshot.job.id,
+          outcome: 'timeout',
+          status: snapshot.job.status,
+          matches: [],
+          nextOffset: snapshot.nextOffset,
+          totalBytes: snapshot.totalBytes,
+          summary: `Job ${snapshot.job.id} is still running after ${timeoutMs} ms without matching output.`,
+        };
+      }
+      await new Promise<void>((resolve, reject) => {
+        const waitMs = Math.min(JOB_WATCH_POLL_MS, remaining);
+        let settled = false;
+        const finish = (err?: unknown): void => {
+          if (settled) return;
+          settled = true;
+          timers.clearTimeout(timer);
+          unwatch();
+          signal.removeEventListener('abort', onAbort);
+          if (err !== undefined) reject(err);
+          else resolve();
+        };
+        const onAbort = (): void => finish(signal.reason);
+        const timer = timers.setTimeout(() => finish(), waitMs);
+        const unwatch = notifier.watchSession(session.id, () => finish());
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  };
+
+  return {
+    undoSession,
+    forkSession,
+    manageWorktree,
+    provisionSubagentWorktree,
+    cleanupSubagentWorktreeIfClean,
+    mcpQuotaStatus,
+    reapMcpServers,
+    consultAdvisor,
+    watchJob,
+  };
+};
+
+export { ADVISOR_CONSULT_TOOL_NAME };

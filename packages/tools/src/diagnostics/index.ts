@@ -1,17 +1,23 @@
 import path from 'node:path';
 import {
+  ADVISOR_CONSULT_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
+  MCP_REAP_REASONS,
   MEMORY_VERIFY_TOOL_NAME,
   PERMISSION_MODES,
   POLICY_VERIFY_TOOL_NAME,
   SANDBOX_CHECK_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   SKILL_INSPECT_TOOL_NAME,
   TRACE_ATTEST_TOOL_NAME,
   TRACE_INSPECT_TOOL_NAME,
+  WORKTREE_ACTIONS,
+  WORKTREE_MANAGE_TOOL_NAME,
   isValidSkillName,
 } from '@momonga/protocol';
-import type { PermissionMode, ToolFile } from '@momonga/protocol';
+import type { McpReapReason, PermissionMode, ToolFile, WorktreeAction } from '@momonga/protocol';
 import { ToolInputError, defineTool } from '../types.ts';
 import type { AnyTool } from '../types.ts';
 
@@ -61,6 +67,35 @@ export type CostInspectInput = {
 
 export type MemoryVerifyInput = Record<string, never>;
 
+export type SessionForkInput = {
+  fromRunId?: string;
+  keepTurns?: number;
+  summarizeDropped?: boolean;
+  name?: string;
+  dryRun?: boolean;
+};
+
+export type WorktreeManageInput = {
+  action: WorktreeAction;
+  name?: string;
+  baseRef?: string;
+  path?: string;
+  force?: boolean;
+  includePullRequests?: boolean;
+};
+
+export type McpInspectInput = {
+  action?: 'status' | 'reap';
+  server?: string;
+  reason?: McpReapReason;
+};
+
+export type AdvisorConsultInput = {
+  question: string;
+  context?: string;
+  focusFiles?: string[];
+};
+
 export type DiagnosticsToolResult = {
   readonly ok: boolean;
   readonly output: string;
@@ -77,6 +112,10 @@ export type DiagnosticsToolPort = {
   traceInspect(input: TraceInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   costInspect(input: CostInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   memoryVerify(signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  sessionFork(input: SessionForkInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  worktreeManage(input: WorktreeManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  mcpInspect(input: McpInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  advisorConsult(input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
 };
 
 export type DiagnosticsToolsOptions = {
@@ -401,6 +440,181 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     subject: () => ({ kind: 'none', tool: MEMORY_VERIFY_TOOL_NAME }),
     execute: async (_input, ctx) => {
       const res = await port.memoryVerify(ctx.signal);
+      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+    },
+  }),
+
+  defineTool<SessionForkInput>({
+    name: SESSION_FORK_TOOL_NAME,
+    tier: 'optional',
+    kind: 'other',
+    sideEffect: 'write',
+    subjectKind: 'none',
+    description:
+      'Branches the current session into an independent child session preserving earlier turns and optionally generating a concise branch summary of dropped exploratory turns. Set dryRun: true to preview the kept/dropped run split and branch summary without creating a session; creating a forked session requires human approval.',
+    conciseDescription: 'Branches this session from a prior turn with an optional summary of dropped turns (dryRun previews).',
+    conciseParameterDescriptions: {
+      fromRunId: 'Run ID to branch after',
+      keepTurns: 'Completed turns to keep',
+      summarizeDropped: 'Summarize dropped turns',
+      name: 'Optional session label',
+      dryRun: 'Preview without creating session',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fromRunId: { type: 'string', minLength: 1, description: 'Optional run ID to branch after; omit to use keepTurns from the start of the session' },
+        keepTurns: { type: 'integer', minimum: 0, description: 'Number of earliest completed turns to keep in the forked session when fromRunId is omitted' },
+        summarizeDropped: { type: 'boolean', description: 'Whether to attach a condensed branch summary of dropped turns to the new session (default: true)' },
+        name: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional human-readable label for the newly created forked session' },
+        dryRun: { type: 'boolean', description: 'When true, preview kept/dropped turns and branch summary without creating a session' },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => `SessionFork${input.dryRun ? ' (dry-run)' : ''}${input.name ? ` ${input.name}` : ''}`,
+    subject: () => ({ kind: 'none', tool: SESSION_FORK_TOOL_NAME }),
+    execute: async (input, ctx) => {
+      const res = await port.sessionFork(input, ctx.signal);
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
+    },
+  }),
+
+  defineTool<WorktreeManageInput>({
+    name: WORKTREE_MANAGE_TOOL_NAME,
+    tier: 'optional',
+    kind: 'other',
+    sideEffect: 'write',
+    subjectKind: 'none',
+    description:
+      'Lists, creates, removes, or prunes git worktrees for parallel isolated development, rolling up dirty state, active MomongaCode sessions, and open forge pull request status per branch. Listing worktrees is read-only; creating, removing, or pruning worktrees requires human approval.',
+    conciseDescription: 'Lists, creates, removes, or prunes git worktrees with session and pull request status.',
+    conciseParameterDescriptions: {
+      action: 'list, create, remove, or prune',
+      name: 'Worktree slug for create',
+      baseRef: 'Base git ref for create',
+      path: 'Worktree path to remove',
+      force: 'Force dirty worktree removal',
+      includePullRequests: 'Include open PR status',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...WORKTREE_ACTIONS], description: 'Worktree operation to perform: list, create, remove, or prune' },
+        name: { type: 'string', minLength: 1, description: 'Branch or worktree slug when action is create (creates under .momonga/worktrees/<name>)' },
+        baseRef: { type: 'string', minLength: 1, description: 'Optional base git ref or commit to branch from when action is create (default: HEAD)' },
+        path: { type: 'string', minLength: 1, description: 'Target worktree path or slug when action is remove' },
+        force: { type: 'boolean', description: 'Force removal of a worktree with uncommitted changes when action is remove' },
+        includePullRequests: { type: 'boolean', description: 'Query configured forges for open pull request status on each worktree branch (default: true)' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => {
+      if (input.action === 'create') return `WorktreeManage create ${input.name ?? ''}`.trim();
+      if (input.action === 'remove') return `WorktreeManage remove ${input.path ?? ''}`.trim();
+      return `WorktreeManage ${input.action}`;
+    },
+    subject: () => ({ kind: 'none', tool: WORKTREE_MANAGE_TOOL_NAME }),
+    precondition: async (input) => {
+      if (input.action === 'create' && (!input.name || !/^[A-Za-z0-9._/-]+$/.test(input.name) || input.name.includes('..'))) {
+        throw new ToolInputError('WorktreeManage with action "create" requires a valid branch/worktree name.');
+      }
+      if (input.action === 'remove' && (!input.path || input.path.trim() === '')) {
+        throw new ToolInputError('WorktreeManage with action "remove" requires path.');
+      }
+    },
+    execute: async (input, ctx) => {
+      const res = await port.worktreeManage(input, ctx.signal);
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
+    },
+  }),
+
+  defineTool<McpInspectInput>({
+    name: MCP_INSPECT_TOOL_NAME,
+    tier: 'optional',
+    kind: 'other',
+    sideEffect: 'write',
+    subjectKind: 'none',
+    description:
+      'Inspects live MCP server connections, process resident memory (RSS MB) against mcp.maxMemoryMb, and idle duration against mcp.idleReapMs, or reaps idle/over-budget MCP server processes so they reconnect cleanly on next call. Status inspection is read-only; reaping connections requires human approval.',
+    conciseDescription: 'Inspects MCP server RSS memory and idle timers, or reaps idle/over-budget servers.',
+    conciseParameterDescriptions: {
+      action: 'status or reap',
+      server: 'Optional server name',
+      reason: 'manual, idle, memory, or all',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'reap'], description: 'Operation to perform: status (read-only inspection) or reap (disconnect matching servers)' },
+        server: { type: 'string', minLength: 1, description: 'Optional MCP server name to target when action is reap; omit to reap all matching servers' },
+        reason: { type: 'string', enum: [...MCP_REAP_REASONS], description: 'Filter for reap: manual (named or all), idle (past idleReapMs), memory (over maxMemoryMb), or all' },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => `McpInspect ${input.action ?? 'status'}${input.server ? ` ${input.server}` : ''}`,
+    subject: () => ({ kind: 'none', tool: MCP_INSPECT_TOOL_NAME }),
+    execute: async (input, ctx) => {
+      const res = await port.mcpInspect(input, ctx.signal);
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
+    },
+  }),
+
+  defineTool<AdvisorConsultInput>({
+    name: ADVISOR_CONSULT_TOOL_NAME,
+    tier: 'optional',
+    kind: 'read',
+    sideEffect: 'read_only',
+    description:
+      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget.',
+    conciseDescription: 'Consults the advisor model (models.roles.analysis) for architectural or debugging guidance.',
+    conciseParameterDescriptions: {
+      question: 'Question for the advisor',
+      context: 'Optional supporting context',
+      focusFiles: 'Relative files to attach',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', minLength: 1, description: 'Specific architectural, security, or debugging question for the advisor model' },
+        context: { type: 'string', minLength: 1, description: 'Optional code snippets, constraints, or hypotheses to include in the consultation' },
+        focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'Optional relative workspace file paths to read and attach as grounded context (up to 5 files)' },
+      },
+      required: ['question'],
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => `AdvisorConsult: ${input.question.slice(0, 48)}`,
+    locations: (input, ctx) =>
+      Array.isArray(input.focusFiles)
+        ? input.focusFiles.filter((file) => file.trim() !== '').map((file) => ({ path: path.resolve(ctx.cwd, file.trim()) }))
+        : [],
+    subject: (input, ctx) =>
+      Array.isArray(input.focusFiles) && input.focusFiles.some((file) => file.trim() !== '')
+        ? {
+            kind: 'path',
+            tool: ADVISOR_CONSULT_TOOL_NAME,
+            paths: input.focusFiles.filter((file) => file.trim() !== '').map((file) => path.resolve(ctx.cwd, file.trim())),
+            access: 'read',
+          }
+        : { kind: 'none', tool: ADVISOR_CONSULT_TOOL_NAME },
+    execute: async (input, ctx) => {
+      const res = await port.advisorConsult(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };
     },
   }),

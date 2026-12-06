@@ -24,3 +24,7 @@ export { createSessionMessagingService, PERMISSION_MODE_RANK } from './session-m
 export type { SessionMessagingDeps, SessionMessagingService, ListActiveSessionsOptions, SendSessionMessageInput } from './session-messaging.ts';
 export { registerInspectorRoutes } from './inspector-routes.ts';
 export type { InspectorRouteDeps, InspectorRouteStore } from './inspector-routes.ts';
+export { createWorkflowService, parseGitWorktreePorcelain, parsePsPgidRss } from './workflow-service.ts';
+export type { ActiveMcpPoolEntry, WorkflowForgeLookup, WorkflowJobPeeker, WorkflowService, WorkflowServiceOptions } from './workflow-service.ts';
+export { registerWorkflowRoutes } from './workflow-routes.ts';
+export type { WorkflowRoutesDeps } from './workflow-routes.ts';

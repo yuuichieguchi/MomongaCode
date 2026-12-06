@@ -5,15 +5,19 @@ import { computeFileRules } from '@momonga/policy';
 import { HOST_SANDBOX_KIND, protectedSetWith, testProbes } from '@momonga/testkit';
 import { nodeFileSystem, resolveLayoutLocks, ruleEnforcementOf, systemClock, systemRandom } from '@momonga/foundation';
 import {
+  ADVISOR_CONSULT_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
   POLICY_VERIFY_TOOL_NAME,
   SANDBOX_CHECK_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   SKILL_INSPECT_TOOL_NAME,
   TRACE_ATTEST_TOOL_NAME,
   TRACE_INSPECT_TOOL_NAME,
+  WORKTREE_MANAGE_TOOL_NAME,
 } from '@momonga/protocol';
 import type { ComputerUseDoctorView } from '@momonga/protocol';
 import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
@@ -66,6 +70,22 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
     memoryVerify: async () => {
       calls.push('MemoryVerify');
       return { ok: true, output: 'status: valid' };
+    },
+    sessionFork: async (input) => {
+      calls.push(`SessionFork:dryRun=${String(input.dryRun === true)}`);
+      return { ok: true, output: 'forked' };
+    },
+    worktreeManage: async (input) => {
+      calls.push(`WorktreeManage:${input.action}`);
+      return { ok: true, output: `worktree ${input.action}` };
+    },
+    mcpInspect: async (input) => {
+      calls.push(`McpInspect:${input.action ?? 'status'}`);
+      return { ok: true, output: `mcp ${input.action ?? 'status'}` };
+    },
+    advisorConsult: async (input) => {
+      calls.push(`AdvisorConsult:${input.question}`);
+      return { ok: true, output: 'advisor answer' };
     },
   };
   return {
@@ -158,6 +178,44 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(await env.runOnce(worker)).toBe('yielded');
     expect(env.run(evolveRun.id).status).toBe('COMPLETED');
     expect(diag.calls).toContain('SkillEvolve:verify-pr:dryRun=false');
+
+    // 4. Read-only / dryRun workflow tools auto-allow, while mutating SessionFork / WorktreeManage / McpInspect require humanOnly approval even in bypassPermissions
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'c_fork_dry', name: SESSION_FORK_TOOL_NAME, args: { dryRun: true } },
+        { callId: 'c_wt_list', name: WORKTREE_MANAGE_TOOL_NAME, args: { action: 'list' } },
+        { callId: 'c_mcp_stat', name: MCP_INSPECT_TOOL_NAME, args: { action: 'status' } },
+        { callId: 'c_adv', name: ADVISOR_CONSULT_TOOL_NAME, args: { question: 'Check deadlock invariant' } },
+      ]),
+      textStep('Read-only workflow tools completed.'),
+    );
+    const wfReadRun = await startRun(env, 'Run workflow reads', { clientId: tuiClient.record.clientId });
+    expect(await env.runOnce(worker)).toBe('yielded');
+    expect(env.run(wfReadRun.id).status).toBe('COMPLETED');
+    expect(diag.calls).toContain('SessionFork:dryRun=true');
+    expect(diag.calls).toContain('WorktreeManage:list');
+    expect(diag.calls).toContain('McpInspect:status');
+    expect(diag.calls).toContain('AdvisorConsult:Check deadlock invariant');
+
+    for (const [callId, toolName, args] of [
+      ['c_fork_real', SESSION_FORK_TOOL_NAME, { keepTurns: 1 }],
+      ['c_wt_create', WORKTREE_MANAGE_TOOL_NAME, { action: 'create', name: 'exp-1' }],
+      ['c_mcp_reap', MCP_INSPECT_TOOL_NAME, { action: 'reap', reason: 'idle' }],
+    ] as const) {
+      env.gateway.script.push(callsStep([{ callId, name: toolName, args }]), textStep('Approved.'));
+      const gatedRun = await startRun(env, `Gate ${toolName}`, {
+        sessionId: bypassSession.id,
+        clientId: bypassClient.record.clientId,
+      });
+      expect(await env.runOnce(worker)).toBe('yielded');
+      expect(env.run(gatedRun.id).status).toBe('WAITING_HUMAN');
+      const pending = await env.store.pendingApprovalViews(gatedRun.id);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]?.reason).toContain('human approval');
+      await env.store.resolveApproval(pending[0]!.id, 'allow_once', 'tui');
+      expect(await env.runOnce(worker)).toBe('yielded');
+      expect(env.run(gatedRun.id).status).toBe('COMPLETED');
+    }
   });
 
   it('enforces protected-path human approval and Edit(...) deny rules on TraceAttest(out) in acceptEdits and bypassPermissions', async () => {

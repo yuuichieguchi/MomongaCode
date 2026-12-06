@@ -3,7 +3,7 @@ import { COMPACT_AT_PERCENT, MAX_COST_USD, QUIESCENT_BEHAVIOURS, MANAGED_DECLARA
 import { APPROVAL_DIGEST_PATTERN } from './approval-digest.ts';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, defaultVerificationSettings } from './context-settings.ts';
 import { DEFAULT_SECURITY_SKILL_GUARD, DEFAULT_SECURITY_VIGIL } from './security-settings.ts';
-import { DEFAULT_AUTO_UPDATES, DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS, DEFAULT_NETWORK_ENVIRONMENT, DEFAULT_PLAINTEXT_TOKEN_FILES, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
+import { DEFAULT_AUTO_UPDATES, DEFAULT_CAPTURE_MESSAGE_CONTENT, DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_ENABLE_ALL_PROJECT_MCP_SERVERS, DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB, DEFAULT_NETWORK_ENVIRONMENT, DEFAULT_PLAINTEXT_TOKEN_FILES, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
 import type { ManagedDeclarableField } from '@momonga/protocol';
 
 export const INHERITED_CLASSIFIER = 'inherit';
@@ -24,7 +24,7 @@ export const TUI_SETTING_VALUES = { theme: TUI_THEMES, notify: TUI_NOTIFY_MODES,
 
 export const SANDBOX_DEFAULT_PLATFORMS = ['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[];
 
-export const SETTING_UNITS = { milliseconds: 'milliseconds', seconds: 'seconds', days: 'days', usd: 'USD', usdPerMillionTokens: 'USD per million tokens', percent: 'percent' } as const;
+export const SETTING_UNITS = { milliseconds: 'milliseconds', seconds: 'seconds', days: 'days', usd: 'USD', usdPerMillionTokens: 'USD per million tokens', percent: 'percent', megabytes: 'megabytes' } as const;
 
 
 const MEMORY_DEFAULTS = defaultMemorySettings();
@@ -623,6 +623,8 @@ export const SETTING_UNIT_OF: Readonly<Record<string, SettingUnit>> = {
   'mcp.toolTotalTimeoutMs': SETTING_UNITS.milliseconds,
   'mcp.closeGraceMs': SETTING_UNITS.milliseconds,
   'mcp.connectTimeoutMs': SETTING_UNITS.milliseconds,
+  'mcp.maxMemoryMb': SETTING_UNITS.megabytes,
+  'mcp.idleReapMs': SETTING_UNITS.milliseconds,
   'models.headersTimeoutMs': SETTING_UNITS.milliseconds,
   'models.idleTimeoutMs': SETTING_UNITS.milliseconds,
   'memory.forgetAfterDays': SETTING_UNITS.days,
@@ -729,6 +731,8 @@ export const SETTINGS_SCHEMA = {
         toolTotalTimeoutMs: withDefault(POSITIVE_INTEGER, MCP_TOOL_TOTAL_TIMEOUT_MS),
         closeGraceMs: { type: 'integer', minimum: SHUTDOWN_SETTING_LIMITS.mcpCloseGraceMs.min, maximum: SHUTDOWN_SETTING_LIMITS.mcpCloseGraceMs.max, default: SHUTDOWN_SETTING_LIMITS.mcpCloseGraceMs.default },
         connectTimeoutMs: { type: 'integer', minimum: MCP_CONNECT_TIMEOUT_LIMITS.min, maximum: MCP_CONNECT_TIMEOUT_LIMITS.max, default: MCP_CONNECT_TIMEOUT_LIMITS.default },
+        maxMemoryMb: withDefault(NON_NEGATIVE_INTEGER, DEFAULT_MCP_MAX_MEMORY_MB),
+        idleReapMs: withDefault(NON_NEGATIVE_INTEGER, DEFAULT_MCP_IDLE_REAP_MS),
       },
       additionalProperties: false,
     },

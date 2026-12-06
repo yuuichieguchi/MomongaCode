@@ -22,6 +22,7 @@ export type McpPoolCache = {
   release(runId: string): boolean;
   closeAll(graceMs: number): Promise<void>;
   size(): number;
+  entries(): readonly { key: string; pool: McpPool; activeRuns: number }[];
 };
 
 type Entry = { pool: McpPool; refs: Set<string>; idle?: unknown };
@@ -147,5 +148,6 @@ export const createMcpPoolCache = ({ store, notifier, timers, logger, report, re
       await Promise.allSettled([...open.map((entry) => entry.pool.close(graceMs)), ...closing]);
     },
     size: () => pools.size,
+    entries: () => [...pools.entries()].map(([key, entry]) => ({ key, pool: entry.pool, activeRuns: entry.refs.size })),
   };
 };

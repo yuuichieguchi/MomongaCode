@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SANDBOX_NETWORK, MCP_CONNECT_TIMEOUT_LIMITS, MCP_TOOL_IDLE_TIMEOUT_MS, MCP_TOOL_TOTAL_TIMEOUT_MS, SHUTDOWN_SETTING_LIMITS, STARTUP_TIMEOUT_MS } from '@momonga/foundation';
 import { HOOK_DEFAULT_TIMEOUT_SECONDS } from '@momonga/protocol';
 import {
+  DEFAULT_MCP_IDLE_REAP_MS,
+  DEFAULT_MCP_MAX_MEMORY_MB,
   DEFAULT_RETENTION_DAYS,
   SETTINGS_SCHEMA,
   SETTING_DEFAULTS_BY,
@@ -76,6 +78,8 @@ const DEFAULTS: readonly [string, unknown][] = [
   ['mcp.toolTotalTimeoutMs', MCP_TOOL_TOTAL_TIMEOUT_MS],
   ['mcp.closeGraceMs', SHUTDOWN_SETTING_LIMITS.mcpCloseGraceMs.default],
   ['mcp.connectTimeoutMs', MCP_CONNECT_TIMEOUT_LIMITS.default],
+  ['mcp.maxMemoryMb', DEFAULT_MCP_MAX_MEMORY_MB],
+  ['mcp.idleReapMs', DEFAULT_MCP_IDLE_REAP_MS],
   ['gateway.closeGraceMs', SHUTDOWN_SETTING_LIMITS.closeGraceMs.default],
   ['gateway.managedServerStopGraceMs', SHUTDOWN_SETTING_LIMITS.managedServerStopGraceMs.default],
   ['runtime.drainTimeoutMs', SHUTDOWN_SETTING_LIMITS.drainTimeoutMs.default],
@@ -102,6 +106,8 @@ const UNITS: readonly [string, string][] = [
   ['mcp.toolTotalTimeoutMs', 'milliseconds'],
   ['mcp.closeGraceMs', 'milliseconds'],
   ['mcp.connectTimeoutMs', 'milliseconds'],
+  ['mcp.maxMemoryMb', 'megabytes'],
+  ['mcp.idleReapMs', 'milliseconds'],
   ['models.headersTimeoutMs', 'milliseconds'],
   ['models.idleTimeoutMs', 'milliseconds'],
   ['gateway.closeGraceMs', 'milliseconds'],

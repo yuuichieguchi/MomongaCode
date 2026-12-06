@@ -4,7 +4,7 @@ import type { Clock, FileSystem, MarkerMode, MarkerState, ProcessGroupPort, Timi
 import type { SandboxedProcess } from '@momonga/sandbox';
 import type { Job, JobResult, RuntimeStore } from '@momonga/store';
 import { RetiringYield, ToolExecutionError, createMarkerOwners, launchFailureAfterDrain, pumpOutput, unnamedLivenessNotes } from '@momonga/tools';
-import type { BackgroundJobs, Drained, JobOutputReader, LineFilter, MarkerOwners } from '@momonga/tools';
+import type { BackgroundJobPeek, BackgroundJobs, Drained, JobOutputReader, LineFilter, MarkerOwners } from '@momonga/tools';
 import { toJobView as viewOf } from '../service/views.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { asError } from './as-error.ts';
@@ -48,6 +48,7 @@ export type ProcessProbes = {
 };
 
 export type BackgroundJobRegistry = BackgroundJobs & {
+  peekSession(sessionId: string, jobId: string, fromOffset: number): Promise<BackgroundJobPeek>;
   liveKeys(): ReadonlySet<string>;
   finalized(jobId: string): Promise<void>;
   liveCount(): number;
@@ -474,6 +475,40 @@ export const createBackgroundJobs = (options: BackgroundJobsOptions): Background
     return { text, omitted: Math.max(0, job.outputStart - from), total: job.outputTotal };
   };
 
+  const peekOfJob = async (job: Job, fromOffset: number): Promise<BackgroundJobPeek> => {
+    const from = Math.max(0, fromOffset);
+    const entry = live.get(job.id);
+    let text = '';
+    let total = 0;
+    if (entry !== undefined) {
+      const window = entry.output.window();
+      const begin = Math.max(from, window.start);
+      text = window.bytes.subarray(begin - window.start).toString('utf8');
+      total = window.total;
+    } else if (job.status === 'running' && job.outputPath !== undefined) {
+      const window = await readJobFileWindow(options.files, job.outputPath, from, JOB_OUTPUT_WINDOW_BYTES);
+      if (window !== undefined) {
+        text = window.bytes.toString('utf8');
+        total = window.total;
+      } else {
+        const reread = store.jobs.get(job.id);
+        if (reread !== undefined && reread.status !== 'running') {
+          const stored = await readStored(reread, from);
+          text = stored.text;
+          total = stored.total;
+        } else {
+          total = job.readOffset;
+        }
+      }
+    } else {
+      const stored = await readStored(job, from);
+      text = stored.text;
+      total = stored.total;
+    }
+    const current = store.jobs.get(job.id) ?? job;
+    return { job: viewOf(current), text, nextOffset: total, totalBytes: total };
+  };
+
   return {
     start,
     adopt,
@@ -493,6 +528,12 @@ export const createBackgroundJobs = (options: BackgroundJobsOptions): Background
       const fileFailure = live.get(job.id)?.file.failure();
       const unavailable = fileFailure === undefined ? '' : `[output file unavailable: ${fileFailure}]`;
       return { job: viewOf(current), output: unavailable === '' ? shown : shown === '' ? unavailable : `${shown}\n${unavailable}` };
+    },
+    peek: async (runId, jobId, fromOffset) => peekOfJob(authorize(runId, jobId), fromOffset),
+    peekSession: async (sessionId, jobId, fromOffset) => {
+      const job = store.jobs.get(jobId);
+      if (job === undefined || job.sessionId !== store.rootSessionId(sessionId)) throw new ToolExecutionError(`Unknown job ${jobId}`);
+      return peekOfJob(job, fromOffset);
     },
     kill: async (runId, jobId) => {
       const job = authorize(runId, jobId);

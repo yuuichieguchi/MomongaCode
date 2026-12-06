@@ -37,15 +37,20 @@ import { distillVerifiedSkill, narrowingNotesOf } from '@momonga/skills';
 import type { RuntimeStore, Session } from '@momonga/store';
 import { createDiagnosticsTools } from '@momonga/tools';
 import type {
+  AdvisorConsultInput,
   CostInspectInput,
   DiagnosticsToolPort,
   DiagnosticsToolResult,
+  McpInspectInput,
   PolicyVerifyInput,
+  SessionForkInput,
   SkillEvolveInput,
   SkillInspectInput,
   TraceAttestInput,
   TraceInspectInput,
+  WorktreeManageInput,
 } from '@momonga/tools';
+import type { WorkflowService } from '../service/workflow-service.ts';
 import { defaultStandalonePolicyFileVerifier } from './rule-verifier.ts';
 import type { StandalonePolicyFileVerifier } from './rule-verifier.ts';
 import type { DiagnosticsPort, SettingsPort, SkillsPort } from '../ports.ts';
@@ -89,6 +94,7 @@ export type DiagnosticsPortOptions = {
   ) => Promise<{ breakdown: CostBreakdownView; text: string }>;
   readonly verifyPolicyFile?: StandalonePolicyFileVerifier;
   readonly runSandboxCheckFn?: (options: SandboxCheckOptions) => Promise<SandboxCheckReport>;
+  readonly workflow?: WorkflowService;
 };
 
 const isPathWithin = (root: string, target: string): boolean => {
@@ -653,6 +659,106 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
           ];
           const ok = report.status === 'valid' || report.status === 'unsealed' || report.status === 'legacy';
           return { ok, output: lines.join('\n') };
+        },
+
+        sessionFork: async (input: SessionForkInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'Session branching is not available in this runtime.' };
+          }
+          try {
+            const rootId = options.store.rootSessionId(session.id);
+            const res = await options.workflow.forkSession(rootId, input, signal);
+            const lines = [res.summary];
+            if (res.forkedSessionId !== null) lines.push(`  forkedSessionId: ${res.forkedSessionId}`);
+            if (res.branchSummary !== null) lines.push('', res.branchSummary);
+            return { ok: true, output: lines.join('\n') };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        worktreeManage: async (input: WorktreeManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'Worktree management is not available in this runtime.' };
+          }
+          try {
+            const res = await options.workflow.manageWorktree(session.cwd, input, signal);
+            const lines = [res.summary];
+            for (const wt of res.worktrees) {
+              const flags = [
+                wt.branch ?? (wt.detached ? 'detached' : 'bare'),
+                wt.dirty ? 'dirty' : 'clean',
+                ...(wt.managed ? ['managed'] : []),
+                ...(wt.activeSessionIds.length > 0 ? [`sessions:${wt.activeSessionIds.length}`] : []),
+                ...(wt.pr !== undefined && wt.pr !== null ? [`PR #${wt.pr.number} (${wt.pr.state})`] : []),
+              ];
+              lines.push(`  - ${wt.path} [${flags.join(', ')}]`);
+            }
+            return { ok: true, output: lines.join('\n') };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        mcpInspect: async (input: McpInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'MCP quota inspection is not available in this runtime.' };
+          }
+          try {
+            if (input.action === 'reap') {
+              const reaped = await options.workflow.reapMcpServers(
+                {
+                  ...(input.server === undefined ? {} : { server: input.server }),
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                signal,
+              );
+              return { ok: true, output: reaped.summary };
+            }
+            const status = await options.workflow.mcpQuotaStatus(signal);
+            const lines = [
+              `MCP quota bounds: maxMemoryMb=${status.maxMemoryMb} MB, idleReapMs=${status.idleReapMs} ms, totalRssMb=${status.totalRssMb} MB`,
+            ];
+            if (status.servers.length === 0) {
+              lines.push('  (no active MCP pool entries)');
+            } else {
+              for (const srv of status.servers) {
+                const mem = srv.rssMb === null ? 'n/a' : `${srv.rssMb} MB${srv.overMemoryBound ? ' [OVER]' : ''}`;
+                const idle = srv.idleMs === null ? 'n/a' : `${Math.round(srv.idleMs / 1000)}s${srv.idleEligible ? ' [IDLE]' : ''}`;
+                lines.push(
+                  `  - ${srv.name} (${srv.transport}, ${srv.connected ? 'connected' : 'idle'}): rss=${mem}, idle=${idle}`,
+                );
+              }
+            }
+            return { ok: true, output: lines.join('\n') };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        advisorConsult: async (input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'Advisor consultation is not available in this runtime.' };
+          }
+          try {
+            const res = await options.workflow.consultAdvisor(
+              session.id,
+              {
+                question: input.question,
+                ...(input.context === undefined ? {} : { context: input.context }),
+                ...(input.focusFiles === undefined ? {} : { focusFiles: input.focusFiles }),
+                runId: currentRunId,
+              },
+              signal,
+            );
+            const costLabel = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
+            return {
+              ok: true,
+              output: `[Advisor: ${res.model} (${res.totalTokens} tok${costLabel})]\n${res.advice}`,
+            };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
         },
       };
 

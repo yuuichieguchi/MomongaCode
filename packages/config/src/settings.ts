@@ -670,7 +670,7 @@ export type GatewaySettings = { closeGraceMs?: number; managedServerStopGraceMs?
 
 export type RuntimeSettings = { drainTimeoutMs?: number };
 
-export type McpSettings = McpCallSettings & { closeGraceMs?: number; connectTimeoutMs?: number };
+export type McpSettings = McpCallSettings & { closeGraceMs?: number; connectTimeoutMs?: number; maxMemoryMb?: number; idleReapMs?: number };
 
 export const STOP_SETTING_KEYS = {
   closeGraceMs: { object: 'gateway', key: 'closeGraceMs' },

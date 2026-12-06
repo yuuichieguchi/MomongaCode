@@ -21,7 +21,20 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
       { name: 'logout', usage: '<account>', description: 'sign out a saved account' },
     ], elsewhere: { login: 'sign in with /login' } },
   { name: 'status', usage: '[run-id] [--json]', description: 'show a run, the subagent runs under it and the approvals waiting in them' },
-  { name: 'jobs', usage: '[session-id] [--json]', description: 'list the background jobs of a session, including those of its subagents', sessionArgument: true },
+  {
+    name: 'jobs',
+    usage: '[session-id] [--json] | watch <job-id> [--pattern <regex>] [--timeout <seconds>] [--from-offset <bytes>] [--max-matches <n>] [--json]',
+    description: 'list the background jobs of a session, or watch a background job until output matches or it ends',
+    standalone: true,
+    sessionArgument: true,
+    subcommands: [
+      {
+        name: 'watch',
+        usage: '<job-id> [--pattern <regex>] [--timeout <seconds>] [--from-offset <bytes>] [--max-matches <n>] [--json]',
+        description: 'wait on a background job until an output line matches a pattern or the job ends',
+      },
+    ],
+  },
   {
     name: 'trace',
     usage: '[run-id] [--json] | verify [run-id] [--json] | attest [run-id] [--out <file>] [--markdown] [--json] | verify-attestation <file> [--public-key <file>] [--check-git] [--json] | pubkey [--json]',
@@ -34,10 +47,17 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
       { name: 'pubkey', usage: '[--json]', description: 'show the local Ed25519 public key used to sign attestations' },
     ],
   },
-  { name: 'mcp', usage: 'list [--json] | login <server> [--no-browser]', description: 'inspect and authorize the MCP servers of this folder', subcommands: [
+  {
+    name: 'mcp',
+    usage: 'list [--json] | login <server> [--no-browser] | status [--json] | reap [server] [--reason <reason>] [--json]',
+    description: 'inspect, authorize and reap the MCP servers of this folder',
+    subcommands: [
       { name: 'list', usage: '[--json]', description: 'list the MCP servers with their transport and authorization state' },
       { name: 'login', usage: '<server> [--no-browser]', description: 'authorize a remote MCP server in the browser' },
-    ] },
+      { name: 'status', usage: '[--json]', description: 'show live MCP server memory and idle timers against configured bounds' },
+      { name: 'reap', usage: '[server] [--reason <reason>] [--json]', description: 'disconnect idle or over-budget MCP server connections' },
+    ],
+  },
   {
     name: 'lsp',
     usage: '[status [--json] | restart [server] | stop [server]]',
@@ -130,6 +150,10 @@ const answerWithoutRunning = (entry: ShellSlash | undefined, words: readonly str
 };
 
 const argvOf = (entry: ShellSlash | undefined, name: string, words: readonly string[], context: SlashContext): readonly string[] | undefined => {
+  if (name === 'jobs' && words[0] === 'watch' && !words.includes('--session')) {
+    const own = context.sessions.current();
+    return own === undefined ? [name, ...words] : [name, ...words, '--session', own];
+  }
   if (entry?.sessionArgument === undefined || words.some((word) => !word.startsWith('-'))) return [name, ...words];
   const own = context.sessions.current();
   return own === undefined ? undefined : [name, own, ...words];

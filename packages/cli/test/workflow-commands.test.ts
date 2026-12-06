@@ -1,0 +1,199 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  formatAdvisorResponse,
+  formatForkResponse,
+  formatUndoResponse,
+  formatWorktreeResponse,
+  parseUndoScope,
+} from '../src/commands/workflow.ts';
+import { formatMcpQuotaStatus } from '../src/commands/mcp.ts';
+import { formatJobWatch } from '../src/commands/jobs.ts';
+import { createSlashRegistry } from '../src/tui/slash.ts';
+import { DEFAULT_SLASH_COMMANDS } from '../src/tui/commands/index.ts';
+import { contextOf } from './tui/slash-context.ts';
+
+describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktree, /advisor, /delegate --worktree)', () => {
+  it('formats undo, fork, worktree, advisor, mcp status, and job watch outputs cleanly', () => {
+    expect(parseUndoScope('both')).toBe('both');
+    expect(() => parseUndoScope('invalid')).toThrow(/--scope must be one of/);
+
+    const undoText = formatUndoResponse({
+      dryRun: false,
+      scope: 'both',
+      turns: 1,
+      targetRunIds: ['run_2'],
+      preservedRunsCount: 1,
+      revertedFiles: [{ path: 'src/a.ts', action: 'restored' }],
+      newSessionId: 'sess_rewound',
+      summary: 'Undid 1 turn(s).',
+    });
+    expect(undoText).toContain('Undid 1 turn(s).');
+    expect(undoText).toContain('restored  src/a.ts');
+    expect(undoText).toContain('momonga --resume sess_rewound');
+
+    const forkText = formatForkResponse({
+      dryRun: false,
+      sourceSessionId: 'sess_1',
+      forkedSessionId: 'sess_fork_2',
+      keptRunsCount: 2,
+      droppedRunsCount: 1,
+      branchSummary: 'Condensed summary of 1 dropped exploratory turn(s)',
+      summary: 'Created forked session sess_fork_2.',
+    });
+    expect(forkText).toContain('sess_fork_2');
+    expect(forkText).toContain('Condensed summary');
+
+    const wtText = formatWorktreeResponse({
+      action: 'list',
+      root: '/repo',
+      worktrees: [
+        {
+          path: '/repo/.momonga/worktrees/feat-1',
+          branch: 'momonga/feat-1',
+          head: 'abcdef1234567890',
+          bare: false,
+          detached: false,
+          dirty: false,
+          managed: true,
+          activeSessionIds: ['s1'],
+          pr: { number: 19, state: 'open', title: 'Feat 1', url: 'https://github.com/acme/repo/pull/19' },
+        },
+      ],
+      summary: '1 worktree(s) in /repo.',
+    });
+    expect(wtText).toContain('momonga/feat-1');
+    expect(wtText).toContain('PR #19 [open]');
+
+    const advText = formatAdvisorResponse({
+      model: 'claude-opus-advisor',
+      advice: 'Check lock ordering.',
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 120,
+      costUsd: 0.0025,
+    });
+    expect(advText).toContain('[Advisor: claude-opus-advisor (120 tokens, $0.0025)]');
+
+    const mcpText = formatMcpQuotaStatus({
+      maxMemoryMb: 2048,
+      idleReapMs: 1_800_000,
+      totalRssMb: 512.4,
+      servers: [
+        {
+          name: 'ts-mcp',
+          poolSessionKey: 'pool_abc',
+          transport: 'stdio',
+          connected: true,
+          pid: 1234,
+          rssMb: 512.4,
+          maxMemoryMb: 2048,
+          overMemoryBound: false,
+          idleMs: 5000,
+          idleReapMs: 1_800_000,
+          idleEligible: false,
+          lastActivityAt: 1000,
+        },
+      ],
+    });
+    expect(mcpText).toContain('ts-mcp');
+    expect(mcpText).toContain('512.4 MB');
+
+    const watchText = formatJobWatch({
+      jobId: 'bash_1',
+      outcome: 'matched',
+      status: 'running',
+      matches: ['Server listening on 3000'],
+      nextOffset: 64,
+      totalBytes: 64,
+      summary: 'Job bash_1 matched 1 line(s).',
+    });
+    expect(watchText).toContain('outcome=matched');
+    expect(watchText).toContain('Server listening on 3000');
+  });
+
+  it('executes /undo, /fork, /worktree, /advisor, and /delegate --worktree in the TUI slash registry', async () => {
+    const registry = createSlashRegistry(DEFAULT_SLASH_COMMANDS);
+    const resumed: string[] = [];
+    const startedRuns: Array<{ text: string; options: unknown }> = [];
+    const infos: string[] = [];
+
+    const { context: base } = contextOf({
+      info: (text) => void infos.push(text),
+      startRun: async (text, options) => {
+        startedRuns.push({ text, options });
+      },
+    });
+    const ctx = {
+      ...base,
+      sessions: {
+        ...base.sessions,
+        current: () => 'sess_current',
+        resume: async (id: string) => {
+          resumed.push(id);
+        },
+      },
+      backend: {
+        ...base.backend,
+        undoSession: vi.fn(async () => ({
+          dryRun: false,
+          scope: 'both' as const,
+          turns: 1,
+          targetRunIds: ['r2'],
+          preservedRunsCount: 1,
+          revertedFiles: [],
+          newSessionId: 'sess_after_undo',
+          summary: 'Undid 1 turn(s).',
+        })),
+        forkSession: vi.fn(async () => ({
+          dryRun: false,
+          sourceSessionId: 'sess_current',
+          forkedSessionId: 'sess_forked',
+          keptRunsCount: 1,
+          droppedRunsCount: 1,
+          branchSummary: 'Dropped 1 turn.',
+          summary: 'Created forked session sess_forked.',
+        })),
+        manageWorktree: vi.fn(async (req) => ({
+          action: req.action,
+          root: '/repo',
+          ...(req.action === 'create' ? { createdPath: `/repo/.momonga/worktrees/${req.name}` } : {}),
+          worktrees: [],
+          summary: req.action === 'create' ? `Created worktree /repo/.momonga/worktrees/${req.name}.` : '0 worktree(s).',
+        })),
+        consultAdvisor: vi.fn(async (req) => ({
+          model: 'advisor-pro',
+          advice: `Answer to: ${req.question}`,
+          inputTokens: 50,
+          outputTokens: 25,
+          totalTokens: 75,
+          costUsd: null,
+        })),
+      },
+    };
+
+    await registry.find('undo')!.run('1', ctx);
+    expect(resumed).toContain('sess_after_undo');
+
+    await registry.find('fork')!.run('--keep-turns 1', ctx);
+    expect(resumed).toContain('sess_forked');
+
+    await registry.find('worktree')!.run('', ctx);
+    expect(ctx.backend.manageWorktree).toHaveBeenCalledWith({ action: 'list', includePullRequests: true }, expect.any(AbortSignal));
+
+    await registry.find('advisor')!.run('--file src/index.ts Why is lock contention high?', ctx);
+    expect(ctx.backend.consultAdvisor).toHaveBeenCalledWith(
+      { question: 'Why is lock contention high?', focusFiles: ['src/index.ts'] },
+      expect.any(AbortSignal),
+    );
+    expect(infos.some((line) => line.includes('Answer to: Why is lock contention high?'))).toBe(true);
+
+    await registry.find('delegate')!.run('--worktree=iso-fix autonomous Fix flaky test', ctx);
+    expect(ctx.backend.manageWorktree).toHaveBeenCalledWith(
+      { action: 'create', name: 'iso-fix', includePullRequests: false },
+      expect.any(AbortSignal),
+    );
+    expect(startedRuns).toHaveLength(1);
+    expect(startedRuns[0]?.text).toContain('/repo/.momonga/worktrees/iso-fix');
+    expect(startedRuns[0]?.options).toEqual({ mandate: { profile: 'autonomous' } });
+  });
+});

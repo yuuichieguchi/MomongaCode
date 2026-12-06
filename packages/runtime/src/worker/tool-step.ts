@@ -2,13 +2,17 @@ import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, isRecord, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import {
+  AGENT_TOOL_NAME,
   COMPUTER_ACT_TOOL_NAME,
   COMPUTER_OBSERVE_TOOL_NAME,
   COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
   COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
   COMPUTER_VERIFY_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   TRACE_ATTEST_TOOL_NAME,
+  WORKTREE_MANAGE_TOOL_NAME,
   diffFieldsOf,
   isUserQuestionServer,
   termsOf,
@@ -527,6 +531,32 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       const skillName = typeof raw['name'] === 'string' ? raw['name'] : 'skill';
       const scopeLabel = raw['user'] === true ? 'user (~/.momonga/skills)' : 'folder (.momonga/skills)';
       return { kind: 'ask', humanOnly: true, reason: `Saving Z3-verified skill "${skillName}" to ${scopeLabel} requires human approval` };
+    }
+    if (guardInput.tool.name === SESSION_FORK_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      if (raw['dryRun'] === true) return { kind: 'allow', overrideModeAsk: true };
+      return { kind: 'ask', humanOnly: true, reason: 'Creating a forked session requires human approval' };
+    }
+    if (guardInput.tool.name === WORKTREE_MANAGE_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'list';
+      if (action === 'list') return { kind: 'allow', overrideModeAsk: true };
+      return { kind: 'ask', humanOnly: true, reason: `Git worktree ${action} requires human approval` };
+    }
+    if (guardInput.tool.name === MCP_INSPECT_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'status';
+      if (action === 'status') return { kind: 'allow', overrideModeAsk: true };
+      const target = typeof raw['server'] === 'string' ? raw['server'] : 'matching MCP servers';
+      return { kind: 'ask', humanOnly: true, reason: `Reaping ${target} requires human approval` };
+    }
+    if (guardInput.tool.name === AGENT_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      if (raw['isolation'] === 'worktree') {
+        const sub = typeof raw['subagent_type'] === 'string' ? raw['subagent_type'] : 'subagent';
+        return { kind: 'ask', humanOnly: true, reason: `Spawning subagent "${sub}" in an isolated git worktree requires human approval` };
+      }
+      return base;
     }
     if (
       guardInput.tool.name !== COMPUTER_OBSERVE_TOOL_NAME &&

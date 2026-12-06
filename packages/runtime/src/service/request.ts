@@ -76,7 +76,13 @@ type RequestSchemaName =
   | 'ComputerUseToggleRequest'
   | 'ComputerUseViewerRequest'
   | 'ComputerUseSessionControlRequest'
-  | 'ComputerUseVerifyRequest';
+  | 'ComputerUseVerifyRequest'
+  | 'SessionUndoRequest'
+  | 'SessionForkRequest'
+  | 'WorktreeActionRequest'
+  | 'McpReapRequest'
+  | 'AdvisorConsultRequest'
+  | 'JobWatchRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -111,6 +117,12 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   ComputerUseViewerRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseViewerRequest),
   ComputerUseSessionControlRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseSessionControlRequest),
   ComputerUseVerifyRequest: requestValidator(RUN_API_SCHEMAS.ComputerUseVerifyRequest),
+  SessionUndoRequest: requestValidator(RUN_API_SCHEMAS.SessionUndoRequest),
+  SessionForkRequest: requestValidator(RUN_API_SCHEMAS.SessionForkRequest),
+  WorktreeActionRequest: requestValidator(RUN_API_SCHEMAS.WorktreeActionRequest),
+  McpReapRequest: requestValidator(RUN_API_SCHEMAS.McpReapRequest),
+  AdvisorConsultRequest: requestValidator(RUN_API_SCHEMAS.AdvisorConsultRequest),
+  JobWatchRequest: requestValidator(RUN_API_SCHEMAS.JobWatchRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

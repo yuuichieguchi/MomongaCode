@@ -59,6 +59,8 @@ export const SETTING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'mcp.toolIdleTimeoutStdioMs': 'Stops a tool call to a command server that sends no reply or progress this long.',
   'mcp.toolTotalTimeoutMs': 'Stops any MCP tool call that runs this long, unless its server sets its own.',
   'mcp.connectTimeoutMs': 'Waits this long for an MCP server to connect before giving up.',
+  'mcp.maxMemoryMb': 'Reaps an idle command MCP server whose process group exceeds this resident memory bound; 0 disables.',
+  'mcp.idleReapMs': 'Disconnects an MCP server with no tool activity for this long so it starts fresh next call; 0 disables.',
   hooks: 'Opens the screen for commands that run at set points of a run.',
   models: 'Opens the screen for model connections, the start model, fallbacks, roles and waits.',
   'models.dialects': 'Declares extra tool-schema rewrite rules that models can name.',

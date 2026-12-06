@@ -1,5 +1,5 @@
 import type { JobView } from '@momonga/protocol';
-import { BASH_OUTPUT_TOOL_NAME, COMMAND_TOOL_NAME, KILL_BASH_TOOL_NAME } from '@momonga/protocol';
+import { BASH_OUTPUT_TOOL_NAME, COMMAND_TOOL_NAME, JOB_WATCH_TOOL_NAME, KILL_BASH_TOOL_NAME } from '@momonga/protocol';
 import { defineTool, ToolExecutionError } from '../types.ts';
 import type { ReconcileContext, ToolContext } from '../types.ts';
 import { checkWithPatterns, validateUntrusted } from '@momonga/foundation';
@@ -7,8 +7,14 @@ import type { BackgroundJobs, LineFilter } from '../ports.ts';
 
 export const DEFAULT_OUTPUT_WAIT_MS = 30_000;
 export const MAX_OUTPUT_WAIT_MS = 600_000;
+export const DEFAULT_JOB_WATCH_TIMEOUT_MS = 15_000;
+export const MAX_JOB_WATCH_TIMEOUT_MS = 120_000;
+export const DEFAULT_JOB_WATCH_MAX_MATCHES = 20;
+export const MAX_JOB_WATCH_MAX_MATCHES = 200;
+const JOB_WATCH_POLL_INTERVAL_MS = 400;
 
 type BashOutputInput = { bash_id: string; filter?: string; block?: boolean; timeout?: number };
+type JobWatchInput = { bash_id: string; pattern?: string; timeout?: number; max_matches?: number; from_offset?: number };
 type KillBashInput = { shell_id: string };
 
 export const describeJobStatus = (job: JobView): string => {
@@ -102,6 +108,103 @@ export const bashOutputTool = defineTool<BashOutputInput>({
     const { job, output } = await jobs.read(ctx.runId, input.bash_id, { call: `${ctx.runId}/${ctx.callId}`, ...(keep === undefined ? {} : { keep }) });
     const header = `Job ${job.id}: ${describeJobStatus(job)}.`;
     return { status: 'completed', output: output === '' ? `${header}\nNo new output.` : `${header}\n${output}` };
+  },
+  reconcile: async () => ({ outcome: 'not_applied', output: '' }),
+});
+
+export const jobWatchTool = defineTool<JobWatchInput>({
+  name: JOB_WATCH_TOOL_NAME,
+  tier: 'optional',
+  companionOf: COMMAND_TOOL_NAME,
+  description: `Watches a background job started with Bash run_in_background without consuming BashOutput progress, waking immediately when a regular expression matches any line in its output window, when the job exits, or when timeout milliseconds pass (default ${DEFAULT_JOB_WATCH_TIMEOUT_MS}, maximum ${MAX_JOB_WATCH_TIMEOUT_MS}).`,
+  conciseDescription: 'Watches a background job and wakes on regex match, job exit, or timeout.',
+  conciseParameterDescriptions: {
+    bash_id: 'Job id from Bash',
+    pattern: 'Regex to wake on',
+    timeout: 'Max wait in milliseconds',
+    max_matches: 'Max matching lines returned',
+    from_offset: 'Byte offset to scan from',
+  },
+  kind: 'execute',
+  sideEffect: 'read_only',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      bash_id: { type: 'string', minLength: 1, description: 'The background job id returned by Bash' },
+      pattern: { type: 'string', minLength: 1, description: 'Optional regular expression to match against output lines and wake early' },
+      timeout: {
+        type: 'integer',
+        minimum: 100,
+        maximum: MAX_JOB_WATCH_TIMEOUT_MS,
+        description: `Maximum wait duration in milliseconds before returning timeout (default ${DEFAULT_JOB_WATCH_TIMEOUT_MS}, maximum ${MAX_JOB_WATCH_TIMEOUT_MS})`,
+      },
+      max_matches: {
+        type: 'integer',
+        minimum: 1,
+        maximum: MAX_JOB_WATCH_MAX_MATCHES,
+        description: `Maximum number of matching lines to include in the result (default ${DEFAULT_JOB_WATCH_MAX_MATCHES}, maximum ${MAX_JOB_WATCH_MAX_MATCHES})`,
+      },
+      from_offset: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Byte offset in the job output window to scan from (default 0)',
+      },
+    },
+    required: ['bash_id'],
+    additionalProperties: false,
+  },
+  timeoutMs: 15_000,
+  title: (input) => (input.pattern === undefined ? `Watch ${input.bash_id}` : `Watch ${input.bash_id} for /${input.pattern}/`),
+  subject: () => ({ kind: 'none', tool: JOB_WATCH_TOOL_NAME }),
+  prepare: async (input: JobWatchInput, ctx: ToolContext) => ({
+    waitUntil: ctx.clock.now() + (input.timeout ?? DEFAULT_JOB_WATCH_TIMEOUT_MS),
+  }),
+  execute: async (input, ctx, prepared) => {
+    const jobs = requireJobs(ctx);
+    const waitUntil = typeof prepared?.['waitUntil'] === 'number' ? prepared['waitUntil'] : ctx.clock.now() + (input.timeout ?? DEFAULT_JOB_WATCH_TIMEOUT_MS);
+    const fromOffset = input.from_offset ?? 0;
+    const maxMatches = input.max_matches ?? DEFAULT_JOB_WATCH_MAX_MATCHES;
+    const keep = input.pattern === undefined ? undefined : lineFilterOf(input.pattern, ctx);
+    const snapshot = jobs.peek !== undefined
+      ? await jobs.peek(ctx.runId, input.bash_id, fromOffset)
+      : await (async () => {
+          const read = await jobs.read(ctx.runId, input.bash_id, { call: `${ctx.runId}/${ctx.callId}/watch` });
+          const bytes = Buffer.byteLength(read.output, 'utf8');
+          return { job: read.job, text: read.output, nextOffset: fromOffset + bytes, totalBytes: fromOffset + bytes };
+        })();
+    const nonEmptyLines = snapshot.text === '' ? [] : snapshot.text.split('\n').filter((line) => line !== '');
+    const matchedLines = keep === undefined ? [] : (await keep(nonEmptyLines)).slice(0, maxMatches);
+    if (matchedLines.length > 0) {
+      return {
+        status: 'completed',
+        output: [
+          `Job ${snapshot.job.id}: matched ${matchedLines.length} line(s) (${describeJobStatus(snapshot.job)}; next_offset=${snapshot.nextOffset}).`,
+          ...matchedLines,
+        ].join('\n'),
+      };
+    }
+    if (snapshot.job.status !== 'running') {
+      const tail = nonEmptyLines.slice(-Math.min(10, maxMatches));
+      return {
+        status: 'completed',
+        output: [
+          `Job ${snapshot.job.id}: ${describeJobStatus(snapshot.job)} (next_offset=${snapshot.nextOffset}).`,
+          ...(tail.length === 0 ? ['No matching output before exit.'] : tail),
+        ].join('\n'),
+      };
+    }
+    const now = ctx.clock.now();
+    if (now < waitUntil) {
+      return {
+        status: 'pending',
+        awaits: { kind: 'job', jobId: snapshot.job.id },
+        wakeAt: Math.min(waitUntil, now + JOB_WATCH_POLL_INTERVAL_MS),
+      };
+    }
+    return {
+      status: 'completed',
+      output: `Job ${snapshot.job.id}: watch timed out (${describeJobStatus(snapshot.job)}; next_offset=${snapshot.nextOffset}).`,
+    };
   },
   reconcile: async () => ({ outcome: 'not_applied', output: '' }),
 });

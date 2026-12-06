@@ -95,6 +95,8 @@ import { answeredByOf } from './answered-by.ts';
 import { createSessionMessagingService } from './session-messaging.ts';
 import type { SessionMessagingService } from './session-messaging.ts';
 import { registerSessionMessagingRoutes } from './session-messaging-routes.ts';
+import { registerWorkflowRoutes } from './workflow-routes.ts';
+import type { WorkflowService } from './workflow-service.ts';
 import { runTermsOf } from './delegation.ts';
 import type { DelegationPort, RunTerms, RunTermsRequest } from './delegation.ts';
 
@@ -196,6 +198,7 @@ export type RunAppDeps = {
   redactor?: Redactor;
   inspectorState?: SessionInspectorState;
   sessionMessaging?: SessionMessagingService;
+  workflow?: WorkflowService;
   hooks: (session: Session) => Promise<HooksSettings>;
   shellFolderOf(sessionId: string): string;
   generation: number;
@@ -1319,6 +1322,14 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     closeSignal: deps.closeSignal,
   });
   registerInputRoutes(route, { store, mcp: deps.mcp, ...(deps.lsp === undefined ? {} : { lsp: deps.lsp }), maxBodyBytes: deps.maxBodyBytes, closeSignal: deps.closeSignal, refuseWhileRetiring });
+  if (deps.workflow !== undefined) {
+    registerWorkflowRoutes(route, {
+      workflow: deps.workflow,
+      maxBodyBytes: deps.maxBodyBytes,
+      closeSignal: deps.closeSignal,
+      refuseWhileRetiring,
+    });
+  }
 
   app.notFound(() => errorResponse(notFound('no such route')));
   app.onError((error, context) => {

@@ -524,8 +524,9 @@ export type ServiceOverrides = {
   evidenceRun?: (project: string) => EvidenceRun;
   issues?: IssuePort;
   delegation?: DelegationPort;
-  modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; start: string | null; roles?: { compaction?: string } }>;
+  modelListing?: (signal: AbortSignal) => Promise<{ views: ModelViews; start: string | null; roles?: { analysis?: string; compaction?: string } }>;
   gateway?: FakeGateway;
+  workflow?: runtime.WorkflowService;
 };
 
 export type IssuePort = Parameters<typeof runtime.createRunService>[0]['issues'];
@@ -712,6 +713,7 @@ export const serviceOptions = (
   ...(overrides.onRequestEnd === undefined ? {} : { onRequestEnd: overrides.onRequestEnd }),
   ...(overrides.delegation === undefined ? {} : { delegation: overrides.delegation }),
   ...(overrides.gateway === undefined ? {} : { gateway: overrides.gateway }),
+  ...(overrides.workflow === undefined ? {} : { workflow: overrides.workflow }),
   hooks: noHooks,
   clientReadyBoundMs: 5_000,
   generationIsLive: async () => true,

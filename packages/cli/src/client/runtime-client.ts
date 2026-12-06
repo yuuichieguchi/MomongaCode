@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, LspStatusView, SessionScreen, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -76,6 +76,13 @@ import {
   checkToolResultPage,
   checkTrust,
   checkTrustItems,
+  checkSessionUndo,
+  checkSessionFork,
+  checkWorktreeAction,
+  checkMcpQuotaStatus,
+  checkMcpReap,
+  checkAdvisorConsult,
+  checkJobWatch,
 } from './contract.ts';
 import type { CliClock } from '../ports.ts';
 import { UsageError } from '../usage-error.ts';
@@ -300,6 +307,14 @@ export type RuntimeClient = {
   skillsInspect(project: string, name?: string): Promise<SkillsInspectResponse>;
   runSkillSource(runId: string): Promise<RunSkillSourceResponse>;
   evolveSkill(runId: string, request: SkillEvolveRequest, signal?: AbortSignal): Promise<SkillEvolveResponse>;
+  undoSession(sessionId: string, request: SessionUndoRequest, signal?: AbortSignal): Promise<SessionUndoResponse>;
+  forkSession(sessionId: string, request: SessionForkRequest, signal?: AbortSignal): Promise<SessionForkResponse>;
+  listWorktrees(cwd: string, options?: { includePullRequests?: boolean; signal?: AbortSignal }): Promise<WorktreeActionResponse>;
+  mutateWorktree(cwd: string, request: WorktreeActionRequest, signal?: AbortSignal): Promise<WorktreeActionResponse>;
+  mcpQuotaStatus(signal?: AbortSignal): Promise<McpQuotaStatusResponse>;
+  reapMcpServers(request: McpReapRequest, signal?: AbortSignal): Promise<McpReapResponse>;
+  consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal?: AbortSignal): Promise<AdvisorConsultResponse>;
+  watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal?: AbortSignal): Promise<JobWatchResponse>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1382,6 +1397,50 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     skillsInspect,
     runSkillSource,
     evolveSkill,
+    undoSession: async (sessionId, request, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/undo`;
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkSessionUndo(body, `POST ${path}`);
+    },
+    forkSession: async (sessionId, request, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/fork`;
+      const { body } = await send('POST', path, [200, 201], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkSessionFork(body, `POST ${path}`);
+    },
+    listWorktrees: async (cwd, listOptions) => {
+      const query = new URLSearchParams({
+        cwd,
+        ...(listOptions?.includePullRequests === false ? { pr: '0' } : {}),
+      });
+      const path = `/v1/worktrees?${query.toString()}`;
+      const { body } = await send('GET', path, [200], listOptions?.signal === undefined ? {} : { signal: listOptions.signal });
+      return checkWorktreeAction(body, `GET ${path}`);
+    },
+    mutateWorktree: async (cwd, request, signal) => {
+      const path = `/v1/worktrees?cwd=${encodeURIComponent(cwd)}`;
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkWorktreeAction(body, `POST ${path}`);
+    },
+    mcpQuotaStatus: async (signal) => {
+      const path = '/v1/mcp/status';
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return checkMcpQuotaStatus(body, `GET ${path}`);
+    },
+    reapMcpServers: async (request, signal) => {
+      const path = '/v1/mcp/reap';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkMcpReap(body, `POST ${path}`);
+    },
+    consultAdvisor: async (sessionId, request, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/advisor`;
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkAdvisorConsult(body, `POST ${path}`);
+    },
+    watchJob: async (sessionId, jobId, request, signal) => {
+      const path = `/v1/sessions/${pathSegment(sessionId)}/jobs/${pathSegment(jobId)}/watch`;
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkJobWatch(body, `POST ${path}`);
+    },
     guidelines,
     adoptGuideline,
     rollbackGuideline,

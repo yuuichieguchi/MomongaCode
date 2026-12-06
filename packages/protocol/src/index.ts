@@ -503,11 +503,33 @@ export { CLIENT_ID_HEADER, CLIENT_KINDS, CLIENT_SOURCES, CLIENT_STARTED_AT_PATTE
 export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest, MoveClientRequest, SessionEndReason } from './run-api.ts';
 export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
 export type { ClientAttachedFrame, DaemonCurrentFrame, StreamFailedFrame } from './run-api.ts';
-export { INBOX_WITHDRAW_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MODEL_KINDS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
+export { INBOX_WITHDRAW_OUTCOMES, JOB_WATCH_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MCP_REAP_REASONS, MODEL_KINDS, UNDO_FILE_ACTIONS, UNDO_SCOPES, WORKTREE_ACTIONS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
 export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CarriedScreen, SessionScreen, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
 export type {
+  AdvisorConsultRequest,
+  AdvisorConsultResponse,
   JobView,
   JobsResponse,
+  JobWatchOutcome,
+  JobWatchRequest,
+  JobWatchResponse,
+  McpQuotaStatusResponse,
+  McpReapReason,
+  McpReapRequest,
+  McpReapResponse,
+  McpServerQuotaView,
+  SessionForkRequest,
+  SessionForkResponse,
+  SessionUndoRequest,
+  SessionUndoResponse,
+  UndoFileAction,
+  UndoRevertedFile,
+  UndoScope,
+  WorktreeAction,
+  WorktreeActionRequest,
+  WorktreeActionResponse,
+  WorktreeEntryView,
+  WorktreePullRequestView,
   AdoptGuidelineRequest,
   ContextChargeResponse,
   ContextChargeView,
@@ -1007,6 +1029,7 @@ export type { JsonSchema } from './schema-helpers.ts';
 export { closed, nonEmptyString, nonNegativeInteger } from './schema-helpers.ts';
 export {
   ACTIVATE_SKILL_TOOL_NAME,
+  ADVISOR_CONSULT_TOOL_NAME,
   AGENT_TOOL_NAME,
   ASK_USER_QUESTION_TOOL_NAME,
   BASH_OUTPUT_TOOL_NAME,
@@ -1023,10 +1046,12 @@ export {
   GREP_TOOL_NAME,
   HISTORY_READ_TOOL_NAME,
   HISTORY_SEARCH_TOOL_NAME,
+  JOB_WATCH_TOOL_NAME,
   KILL_BASH_TOOL_NAME,
   LIST_SESSIONS_TOOL_NAME,
   LOAD_TOOLS_TOOL_NAME,
   LSP_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
   MEMORY_SAVE_TOOL_NAME,
   MEMORY_SEARCH_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
@@ -1039,6 +1064,7 @@ export {
   RULE_PROPOSE_TOOL_NAME,
   SANDBOX_CHECK_TOOL_NAME,
   SEND_MESSAGE_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   SKILL_INSPECT_TOOL_NAME,
   TOOL_NAMES,
@@ -1047,6 +1073,7 @@ export {
   UPDATE_PLAN_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
+  WORKTREE_MANAGE_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from './tool-names.ts';
 export {

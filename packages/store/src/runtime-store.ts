@@ -1947,7 +1947,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     createChildRun: async (input) => {
       const askedParent = sql.selectRun.get({ id: input.parentRunId });
       if (askedParent === undefined) return { kind: 'parent_not_active', status: 'missing' };
-      const origin = await originOf(requireSession(decodeRun(askedParent, decodeContext).sessionId).cwd);
+      const origin = await originOf(input.cwd ?? requireSession(decodeRun(askedParent, decodeContext).sessionId).cwd);
       return transaction<CreateChildRunResult>(() => {
         const existing = sql.childByCall.get({ parentRunId: input.parentRunId, parentCallId: input.parentCallId });
         if (existing !== undefined) {
@@ -1967,7 +1967,7 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
           id: sessionId,
           name: null,
           inboundPolicy: null,
-          cwd: parentSession.cwd,
+          cwd: input.cwd ?? parentSession.cwd,
           env: canonicalJson(parentSession.env),
           permissionMode: parentSession.permissionMode,
           model: input.model,

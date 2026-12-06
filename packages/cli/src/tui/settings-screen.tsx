@@ -146,6 +146,8 @@ export const SETTING_ROWS: Readonly<Record<string, SettingPresentation>> = {
   'mcp.toolIdleTimeoutStdioMs': { label: 'Tool idle timeout of command servers (ms)', section: 'MCP' },
   'mcp.toolTotalTimeoutMs': { label: 'Tool total timeout (ms)', section: 'MCP' },
   'mcp.connectTimeoutMs': { label: 'Connect timeout (ms)', section: 'MCP' },
+  'mcp.maxMemoryMb': { label: 'Resident memory bound per command server (MB, 0 turns off)', section: 'MCP' },
+  'mcp.idleReapMs': { label: 'Idle disconnect time of MCP servers (ms, 0 turns off)', section: 'MCP' },
   'models.dialects': { label: 'Schema dialects', section: 'Models' },
   'models.effort': { label: EVERY_MODEL_EFFORT_LABEL, section: 'Models', standing: STANDARD_REASONING_EFFORT },
   env: { label: 'Environment variables', section: 'Environment variables' },

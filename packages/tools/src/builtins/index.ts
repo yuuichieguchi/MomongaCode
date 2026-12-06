@@ -3,7 +3,7 @@ import { bashToolFor } from './bash.ts';
 import type { BuiltinToolOffer } from './bash.ts';
 import { editTool } from './edit.ts';
 import { globTool } from './glob.ts';
-import { bashOutputTool, killBashTool } from './jobs.ts';
+import { bashOutputTool, jobWatchTool, killBashTool } from './jobs.ts';
 import { grepTool } from './grep.ts';
 import { readTool } from './read.ts';
 import { readOutputTool } from './read-output.ts';
@@ -38,6 +38,7 @@ export const createBuiltinTools = (offer: BuiltinToolOffer): AnyTool[] => [
   bashToolFor(offer),
   ...(offer.powershell === undefined ? [] : [powerShellToolFor(offer)]),
   bashOutputTool,
+  jobWatchTool,
   killBashTool,
   readOutputTool,
   updatePlanTool,

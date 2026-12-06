@@ -107,6 +107,8 @@ export type BackgroundJobAdopt = {
 
 export type BackgroundJobRead = { job: JobView; output: string };
 
+export type BackgroundJobPeek = { job: JobView; text: string; nextOffset: number; totalBytes: number };
+
 export type BackgroundJobKill = { view: JobView; kill: 'stopped' | 'requested' };
 
 export class RetiringYield extends Error {
@@ -124,6 +126,7 @@ export type BackgroundJobs = {
   byCall(callKey: string): JobView | undefined;
   status(runId: string, jobId: string): JobView;
   read(runId: string, jobId: string, options: { call: string; keep?: LineFilter }): Promise<BackgroundJobRead>;
+  peek?(runId: string, jobId: string, fromOffset: number): Promise<BackgroundJobPeek>;
   kill(runId: string, jobId: string): Promise<BackgroundJobKill>;
 };
 

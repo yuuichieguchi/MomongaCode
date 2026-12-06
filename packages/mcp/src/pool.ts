@@ -38,6 +38,7 @@ export type McpPool = {
   sources: McpToolSource[];
   close(graceMs?: number): Promise<void>;
   diagnostics(): McpServerDiagnostics[];
+  reapServer?(server: string, graceMs?: number): Promise<boolean>;
 };
 
 export type McpAuthorizingPool = McpPool & {
@@ -103,6 +104,10 @@ export const createMcpPool = (options: McpPoolOptions): McpAuthorizingPool => {
       await Promise.all(connections.map((connection) => connection.close(graceMs)));
     },
     diagnostics: () => connections.map((connection) => connection.diagnostics()),
+    reapServer: async (server, graceMs) => {
+      const connection = connections.find((candidate) => candidate.name === server);
+      return connection?.reapIdleSession === undefined ? false : connection.reapIdleSession(graceMs);
+    },
     authorize: (server, signal) => connectionNamed(server).then((connection) => connection.authorize(signal)),
     authState: (server, signal) => connectionNamed(server).then((connection) => connection.authState(signal)),
   };

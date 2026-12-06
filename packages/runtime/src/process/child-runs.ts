@@ -6,9 +6,15 @@ import type { Run, RuntimeStore } from '@momonga/store';
 import type { GatewayListing, ListedGatewayModel } from '../gateway-client.ts';
 import { parentPinsOf } from '../worker/pins.ts';
 
+export type SubagentWorktreeHooks = {
+  provision(parentCwd: string, slug: string, signal: AbortSignal): Promise<{ path: string; branch: string; initialHead: string }>;
+  cleanupIfClean(parentCwd: string, worktreePath: string, initialHead: string, signal: AbortSignal): Promise<boolean>;
+};
+
 export type ChildRunsOptions = {
-  store: Pick<RuntimeStore, 'createChildRun' | 'getRun' | 'listChildRuns' | 'finalTextOf' | 'readRunEventsOfTypes' | 'journalFacts'>;
+  store: Pick<RuntimeStore, 'createChildRun' | 'getRun' | 'listChildRuns' | 'finalTextOf' | 'readRunEventsOfTypes' | 'journalFacts'> & Partial<Pick<RuntimeStore, 'getSession'>>;
   listing(): Promise<Pick<GatewayListing, 'models' | 'views'>>;
+  worktrees?: SubagentWorktreeHooks;
 };
 
 type TerminalStatus = Extract<ChildRunOutcome, { state: 'finished' }>['status'];
@@ -59,9 +65,30 @@ const requestedEffortOf = (agentName: string, requested: ReasoningEffort, model:
   throw new ChildRunError(`Subagent ${agentName} cannot run at effort ${requested}: its model ${shown} accepts ${accepted.join(', ')}; call Agent again with one of them`);
 };
 
-export const createChildRuns = ({ store, listing }: ChildRunsOptions): ChildRuns => {
+const readWorktreePin = (pins: Readonly<Record<string, unknown>>): { path: string; branch: string; parentCwd: string; initialHead: string } | undefined => {
+  const wt = pins['worktree'];
+  if (typeof wt !== 'object' || wt === null) return undefined;
+  const rec = wt as Record<string, unknown>;
+  if (typeof rec['path'] !== 'string' || typeof rec['branch'] !== 'string') return undefined;
+  return {
+    path: rec['path'],
+    branch: rec['branch'],
+    parentCwd: typeof rec['parentCwd'] === 'string' ? rec['parentCwd'] : '',
+    initialHead: typeof rec['initialHead'] === 'string' ? rec['initialHead'] : '',
+  };
+};
+
+export const createChildRuns = ({ store, listing, worktrees }: ChildRunsOptions): ChildRuns => {
   const outcomeOf = async (run: Run): Promise<ChildRunOutcome> => {
-    if (!isTerminalStatus(run.status)) return { state: 'running', runId: run.id, sessionId: run.sessionId };
+    const wtPin = readWorktreePin(run.pins);
+    const wtMeta = wtPin === undefined ? {} : { worktreePath: wtPin.path, worktreeBranch: wtPin.branch };
+    if (!isTerminalStatus(run.status)) return { state: 'running', runId: run.id, sessionId: run.sessionId, ...wtMeta };
+    let cleanedUp = false;
+    if (wtPin !== undefined && worktrees !== undefined && wtPin.parentCwd !== '' && wtPin.initialHead !== '') {
+      cleanedUp = await worktrees
+        .cleanupIfClean(wtPin.parentCwd, wtPin.path, wtPin.initialHead, new AbortController().signal)
+        .catch(() => false);
+    }
     return {
       state: 'finished',
       runId: run.id,
@@ -71,6 +98,7 @@ export const createChildRuns = ({ store, listing }: ChildRunsOptions): ChildRuns
       ...(run.error === undefined ? {} : { error: run.error }),
       text: await store.finalTextOf(run.id),
       report: (await store.journalFacts.report({ runId: run.id })).report,
+      ...(cleanedUp ? {} : wtMeta),
     };
   };
 
@@ -80,7 +108,7 @@ export const createChildRuns = ({ store, listing }: ChildRunsOptions): ChildRuns
       if (run === undefined) throw new Error(`unknown child run ${runId}`);
       return outcomeOf(run);
     },
-    spawn: async ({ parentRunId, parentCallId, agent, prompt, effort: requested }) => {
+    spawn: async ({ parentRunId, parentCallId, agent, prompt, effort: requested, isolation }) => {
       const known = store.listChildRuns(parentRunId).find((child) => child.parentCallId === parentCallId);
       if (known !== undefined) return outcomeOf(known);
       const parentPins = parentPinsOf(store, parentRunId);
@@ -95,11 +123,34 @@ export const createChildRuns = ({ store, listing }: ChildRunsOptions): ChildRuns
       const delegated = parentPins.delegation;
       const inherited = model === parentPins.model ? parentPins.effort : undefined;
       const effort = requested === undefined ? (agent.effort ?? inherited) : requestedEffortOf(agent.name, requested, model, await listedNow());
+      let provisioned: { path: string; branch: string; initialHead: string; parentCwd: string } | undefined;
+      if (isolation === 'worktree') {
+        if (worktrees === undefined) {
+          throw new ChildRunError('Isolated git worktrees are not configured in this runtime.');
+        }
+        const parentRun = store.getRun(parentRunId);
+        const parentSession = parentRun === undefined ? undefined : store.getSession?.(parentRun.sessionId);
+        if (parentSession === undefined) {
+          throw new ChildRunError(`Parent session for run ${parentRunId} does not exist.`);
+        }
+        const slug = `${agent.name}-${parentCallId.slice(-8)}`;
+        try {
+          const createdWt = await worktrees.provision(parentSession.cwd, slug, new AbortController().signal);
+          provisioned = { ...createdWt, parentCwd: parentSession.cwd };
+        } catch (error) {
+          throw new ChildRunError(error instanceof Error ? error.message : String(error));
+        }
+      }
       const created = await store.createChildRun({
         parentRunId,
         parentCallId,
         input: prompt,
-        pins: { agent: pinOf(agent), ...(delegated === undefined ? {} : { mandate: { scope: delegated.scope, ...(delegated.hold === undefined ? {} : { hold: delegated.hold }) } }) },
+        ...(provisioned === undefined ? {} : { cwd: provisioned.path }),
+        pins: {
+          agent: pinOf(agent),
+          ...(delegated === undefined ? {} : { mandate: { scope: delegated.scope, ...(delegated.hold === undefined ? {} : { hold: delegated.hold }) } }),
+          ...(provisioned === undefined ? {} : { worktree: provisioned }),
+        },
         model,
         ...(effort === undefined ? {} : { effort }),
       });

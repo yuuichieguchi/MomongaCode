@@ -18,6 +18,8 @@ export const KILL_BASH_TOOL_NAME = 'KillBash';
 
 export const READ_OUTPUT_TOOL_NAME = 'ReadOutput';
 
+export const JOB_WATCH_TOOL_NAME = 'JobWatch';
+
 export const UPDATE_PLAN_TOOL_NAME = 'UpdatePlan';
 
 export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion';
@@ -34,7 +36,7 @@ export const EXIT_PLAN_MODE_TOOL_NAME = 'ExitPlanMode';
 
 export const OPERATION_RULE_TOOLS = ['GitBranch', 'GitStage', 'GitCommit', 'GitFetch', 'GitUpdate', 'GitPush', 'PullRequestStatus', 'PullRequestComments', 'PullRequestCreate', 'PullRequestMerge', 'PullRequestComment', 'IssueRead', 'IssueComment'] as const;
 
-export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, UPDATE_PLAN_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME, LSP_TOOL_NAME, ENTER_PLAN_MODE_TOOL_NAME, EXIT_PLAN_MODE_TOOL_NAME] as const;
+export const BUILTIN_TOOL_NAMES = [...PATH_TOOL_NAMES, COMMAND_TOOL_NAME, BASH_OUTPUT_TOOL_NAME, KILL_BASH_TOOL_NAME, READ_OUTPUT_TOOL_NAME, JOB_WATCH_TOOL_NAME, UPDATE_PLAN_TOOL_NAME, ASK_USER_QUESTION_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME, LSP_TOOL_NAME, ENTER_PLAN_MODE_TOOL_NAME, EXIT_PLAN_MODE_TOOL_NAME] as const;
 
 export const POWERSHELL_TOOL_NAME = 'PowerShell';
 
@@ -80,6 +82,14 @@ export const COST_INSPECT_TOOL_NAME = 'CostInspect';
 
 export const MEMORY_VERIFY_TOOL_NAME = 'MemoryVerify';
 
+export const SESSION_FORK_TOOL_NAME = 'SessionFork';
+
+export const WORKTREE_MANAGE_TOOL_NAME = 'WorktreeManage';
+
+export const MCP_INSPECT_TOOL_NAME = 'McpInspect';
+
+export const ADVISOR_CONSULT_TOOL_NAME = 'AdvisorConsult';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -105,4 +115,8 @@ export const TOOL_NAMES: readonly string[] = [
   TRACE_INSPECT_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
+  WORKTREE_MANAGE_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
+  ADVISOR_CONSULT_TOOL_NAME,
 ];

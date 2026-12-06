@@ -4,9 +4,9 @@ import { defineTool, ToolExecutionError } from '@momonga/tools';
 import type { AnyTool } from '@momonga/tools';
 import { AGENT_TOOL_NAME, SPAWN_TOOL_TIMEOUT_MS } from './constants.ts';
 import { ChildRunError } from './types.ts';
-import type { AgentDefinition, ChildRunOutcome, ChildRunSpawner } from './types.ts';
+import type { AgentDefinition, AgentIsolation, ChildRunOutcome, ChildRunSpawner } from './types.ts';
 
-type AgentInput = { description: string; prompt: string; subagent_type: string; effort?: ReasoningEffort };
+type AgentInput = { description: string; prompt: string; subagent_type: string; effort?: ReasoningEffort; isolation?: AgentIsolation };
 
 const oneLine = (value: string): string => value.replace(/\s+/g, ' ');
 
@@ -27,11 +27,17 @@ const withReport = (text: string, report: RunReport | undefined): string => {
   return lines === '' ? text : `${text}\n${lines}`;
 };
 
+const withWorktreeNote = (text: string, outcome: Extract<ChildRunOutcome, { state: 'finished' }>): string => {
+  if (outcome.worktreePath === undefined) return text;
+  const branch = outcome.worktreeBranch === undefined ? '' : ` (branch ${outcome.worktreeBranch})`;
+  return `${text}\nWorktree: ${outcome.worktreePath}${branch}`;
+};
+
 export const childResultOf = (agent: string, outcome: Extract<ChildRunOutcome, { state: 'finished' }>): { status: 'completed' | 'failed'; output: string } => {
   const lastMessage = outcome.text === '' ? '' : `\nIts last message:\n${outcome.text}`;
   switch (outcome.status) {
     case 'COMPLETED':
-      return { status: 'completed', output: withReport(outcome.text === '' ? `Subagent ${agent} finished without a final message.` : outcome.text, outcome.report) };
+      return { status: 'completed', output: withWorktreeNote(withReport(outcome.text === '' ? `Subagent ${agent} finished without a final message.` : outcome.text, outcome.report), outcome) };
     case 'STOPPED':
       return { status: 'failed', output: `${withReport(`Subagent ${agent} stopped before it finished (${outcome.stopReason ?? 'no reason recorded'}).`, outcome.report)}${lastMessage}` };
     case 'FAILED':
@@ -69,7 +75,7 @@ const agentToolOffering = (agents: readonly AgentDefinition[], callable: readonl
       ...agents.map((agent) => `- ${agent.name}: ${oneLine(agent.description)}`),
     ].join('\n'),
     conciseDescription: `Delegates a task to a subagent that works in its own context and returns its final message. Put everything it needs in prompt. Subagents: ${agents.map((agent) => agent.name).join(', ')}`,
-    conciseParameterDescriptions: { description: 'Short task summary', prompt: 'Task for the subagent', subagent_type: 'Subagent to use', effort: 'Reasoning effort of the subagent' },
+    conciseParameterDescriptions: { description: 'Short task summary', prompt: 'Task for the subagent', subagent_type: 'Subagent to use', effort: 'Reasoning effort of the subagent', isolation: 'Workspace isolation: shared or worktree' },
     kind: 'other',
     sideEffect: 'read_only',
     inputSchema: {
@@ -82,6 +88,11 @@ const agentToolOffering = (agents: readonly AgentDefinition[], callable: readonl
           type: 'string',
           enum: [...REASONING_EFFORTS],
           description: 'The reasoning effort the subagent runs at; omit it to use the effort of the subagent definition, else of this run when the subagent runs on the same model, else the effort its model starts with',
+        },
+        isolation: {
+          type: 'string',
+          enum: ['shared', 'worktree'],
+          description: 'Workspace isolation mode for the subagent: shared runs in the current folder, while worktree creates an isolated git worktree under .momonga/worktrees after human approval',
         },
       },
       required: ['description', 'prompt', 'subagent_type'],
@@ -100,7 +111,14 @@ const agentToolOffering = (agents: readonly AgentDefinition[], callable: readonl
       if (agent === undefined) throw new ToolExecutionError(`Unknown subagent "${input.subagent_type}"`);
       let outcome: ChildRunOutcome;
       try {
-        outcome = await runs.spawn({ parentRunId: ctx.runId, parentCallId: ctx.callId, agent, prompt: input.prompt, ...(input.effort === undefined ? {} : { effort: input.effort }) });
+        outcome = await runs.spawn({
+          parentRunId: ctx.runId,
+          parentCallId: ctx.callId,
+          agent,
+          prompt: input.prompt,
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(input.isolation === undefined ? {} : { isolation: input.isolation }),
+        });
       } catch (error) {
         if (error instanceof ChildRunError) throw new ToolExecutionError(error.message);
         throw error;

@@ -31,8 +31,10 @@ export type AgentPin = {
   mandate?: Mandate;
 };
 
+export type AgentIsolation = 'shared' | 'worktree';
+
 export type ChildRunOutcome =
-  | { state: 'running'; runId: string; sessionId: string }
+  | { state: 'running'; runId: string; sessionId: string; worktreePath?: string; worktreeBranch?: string }
   | {
       state: 'finished';
       runId: string;
@@ -42,9 +44,11 @@ export type ChildRunOutcome =
       error?: { code: string; message: string };
       text: string;
       report?: RunReport;
+      worktreePath?: string;
+      worktreeBranch?: string;
     };
 
-export type ChildRunRequest = { parentRunId: string; parentCallId: string; agent: AgentDefinition; prompt: string; effort?: ReasoningEffort };
+export type ChildRunRequest = { parentRunId: string; parentCallId: string; agent: AgentDefinition; prompt: string; effort?: ReasoningEffort; isolation?: AgentIsolation };
 
 export type ChildRunSpawner = { spawn(request: ChildRunRequest): Promise<ChildRunOutcome> };
 

@@ -1,0 +1,120 @@
+import type {
+  AdvisorConsultRequest,
+  JobWatchRequest,
+  McpReapRequest,
+  SessionForkRequest,
+  SessionUndoRequest,
+  WorktreeActionRequest,
+} from '@momonga/protocol';
+import type { Handler, RouteRegistrar } from './app.ts';
+import { invalidRequest } from './errors.ts';
+import { canonicalProject } from './project-query.ts';
+import { JSON_MEDIA_TYPES, readJson, validateBody } from './request.ts';
+import type { WorkflowService } from './workflow-service.ts';
+
+export type WorkflowRoutesDeps = {
+  readonly workflow: WorkflowService;
+  readonly maxBodyBytes: number;
+  readonly closeSignal: AbortSignal;
+  readonly refuseWhileRetiring: () => void;
+};
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRoutesDeps): void => {
+  const { workflow, maxBodyBytes, closeSignal, refuseWhileRetiring } = deps;
+
+  const undoSession: Handler = async (context) => {
+    refuseWhileRetiring();
+    const sessionId = context.req.param('id') ?? '';
+    const body = validateBody<SessionUndoRequest>(
+      'SessionUndoRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.undoSession(sessionId, body, signal));
+  };
+
+  const forkSession: Handler = async (context) => {
+    refuseWhileRetiring();
+    const sessionId = context.req.param('id') ?? '';
+    const body = validateBody<SessionForkRequest>(
+      'SessionForkRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.forkSession(sessionId, body, signal), body.dryRun === true ? 200 : 201);
+  };
+
+  const listWorktrees: Handler = async (context) => {
+    const rawCwd = context.req.query('cwd');
+    if (rawCwd === undefined || rawCwd.trim() === '') {
+      throw invalidRequest('cwd query parameter is required', 'cwd');
+    }
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(rawCwd, 'cwd', signal);
+    const includePullRequests = context.req.query('pr') !== '0';
+    return json(await workflow.manageWorktree(cwd, { action: 'list', includePullRequests }, signal));
+  };
+
+  const mutateWorktree: Handler = async (context) => {
+    refuseWhileRetiring();
+    const rawCwd = context.req.query('cwd');
+    if (rawCwd === undefined || rawCwd.trim() === '') {
+      throw invalidRequest('cwd query parameter is required', 'cwd');
+    }
+    const body = validateBody<WorktreeActionRequest>(
+      'WorktreeActionRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(rawCwd, 'cwd', signal);
+    return json(await workflow.manageWorktree(cwd, body, signal));
+  };
+
+  const mcpQuotaStatus: Handler = async (context) => {
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.mcpQuotaStatus(signal));
+  };
+
+  const mcpReap: Handler = async (context) => {
+    refuseWhileRetiring();
+    const body = validateBody<McpReapRequest>(
+      'McpReapRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.reapMcpServers(body, signal));
+  };
+
+  const consultAdvisor: Handler = async (context) => {
+    refuseWhileRetiring();
+    const sessionId = context.req.param('id') ?? '';
+    const body = validateBody<AdvisorConsultRequest>(
+      'AdvisorConsultRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.consultAdvisor(sessionId, body, signal));
+  };
+
+  const watchJob: Handler = async (context) => {
+    const sessionId = context.req.param('id') ?? '';
+    const jobId = context.req.param('jobId') ?? '';
+    const body = validateBody<JobWatchRequest>(
+      'JobWatchRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    return json(await workflow.watchJob(sessionId, jobId, body, signal));
+  };
+
+  route('/v1/sessions/:id/undo', { POST: undoSession }, { person: ['POST'] });
+  route('/v1/sessions/:id/fork', { POST: forkSession }, { person: ['POST'] });
+  route('/v1/worktrees', { GET: listWorktrees, POST: mutateWorktree }, { person: ['POST'] });
+  route('/v1/mcp/status', { GET: mcpQuotaStatus });
+  route('/v1/mcp/reap', { POST: mcpReap }, { person: ['POST'] });
+  route('/v1/sessions/:id/advisor', { POST: consultAdvisor });
+  route('/v1/sessions/:id/jobs/:jobId/watch', { POST: watchJob });
+};

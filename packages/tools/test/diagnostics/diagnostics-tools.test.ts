@@ -3,15 +3,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ADVISOR_CONSULT_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
+  MCP_INSPECT_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
   POLICY_VERIFY_TOOL_NAME,
   SANDBOX_CHECK_TOOL_NAME,
+  SESSION_FORK_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   SKILL_INSPECT_TOOL_NAME,
   TRACE_ATTEST_TOOL_NAME,
   TRACE_INSPECT_TOOL_NAME,
+  WORKTREE_MANAGE_TOOL_NAME,
 } from '@momonga/protocol';
 import {
   ToolExecutionError,
@@ -43,6 +47,10 @@ const makePort = (): DiagnosticsToolPort => ({
   traceInspect: vi.fn(async (input) => ({ ok: true, output: `trace:${input.runId ?? 'latest'}` })),
   costInspect: vi.fn(async (input) => ({ ok: true, output: `cost:${input.runId ?? 'session'}` })),
   memoryVerify: vi.fn(async () => ({ ok: true, output: 'memory:valid' })),
+  sessionFork: vi.fn(async (input) => ({ ok: true, output: `fork:${String(input.dryRun ?? false)}` })),
+  worktreeManage: vi.fn(async (input) => ({ ok: true, output: `worktree:${input.action}` })),
+  mcpInspect: vi.fn(async (input) => ({ ok: true, output: `mcp:${input.action ?? 'status'}` })),
+  advisorConsult: vi.fn(async (input) => ({ ok: true, output: `advisor:${input.question}` })),
 });
 
 const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContext =>
@@ -54,7 +62,7 @@ const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContex
   }) as unknown as ToolContext;
 
 describe('createDiagnosticsTools', () => {
-  it('registers all 8 MomongaCode native diagnostic and verification tools with expected sideEffect classifications', () => {
+  it('registers all 12 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
     const port = makePort();
     const tools = createDiagnosticsTools({ port });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -68,7 +76,15 @@ describe('createDiagnosticsTools', () => {
       TRACE_INSPECT_TOOL_NAME,
       COST_INSPECT_TOOL_NAME,
       MEMORY_VERIFY_TOOL_NAME,
+      SESSION_FORK_TOOL_NAME,
+      WORKTREE_MANAGE_TOOL_NAME,
+      MCP_INSPECT_TOOL_NAME,
+      ADVISOR_CONSULT_TOOL_NAME,
     ]);
+    expect(byName.get(SESSION_FORK_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(WORKTREE_MANAGE_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(MCP_INSPECT_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(ADVISOR_CONSULT_TOOL_NAME)?.sideEffect).toBe('read_only');
 
     expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.subjectKind).toBe('path');

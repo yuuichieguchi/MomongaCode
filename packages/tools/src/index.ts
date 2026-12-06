@@ -44,6 +44,7 @@ export type {
   JobOutputReader,
   BackgroundJobAdopt,
   BackgroundJobKill,
+  BackgroundJobPeek,
   BackgroundJobRead,
   BackgroundJobStart,
   BackgroundJobs,
@@ -356,17 +357,21 @@ export type {
 } from './computer-use/index.ts';
 export { createDiagnosticsTools } from './diagnostics/index.ts';
 export type {
+  AdvisorConsultInput,
   CostInspectInput,
   DiagnosticsToolPort,
   DiagnosticsToolResult,
   DiagnosticsToolsOptions,
+  McpInspectInput,
   MemoryVerifyInput,
   PolicyVerifyInput,
   SandboxCheckInput,
+  SessionForkInput,
   SkillEvolveInput,
   SkillInspectInput,
   TraceAttestInput,
   TraceInspectInput,
+  WorktreeManageInput,
 } from './diagnostics/index.ts';
 export {
   COMPUTER_USE_APP_BINARY_NAME,

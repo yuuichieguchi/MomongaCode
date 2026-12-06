@@ -32,3 +32,7 @@ export const DEFAULT_NETWORK_ENVIRONMENT = true;
 export const DEFAULT_CAPTURE_MESSAGE_CONTENT = false;
 
 export const DEFAULT_COMPUTER_USE_ENABLED = false;
+
+export const DEFAULT_MCP_MAX_MEMORY_MB = 2048;
+
+export const DEFAULT_MCP_IDLE_REAP_MS = 1_800_000;

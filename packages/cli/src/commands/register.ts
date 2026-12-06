@@ -3,8 +3,8 @@ import { InvalidArgumentError, Option } from 'commander';
 import { DEFAULT_DATASET_SEED, GATE_NAMES, MAX_DATASET_SEED } from '@momonga/eval';
 import { GROUP_KEYS, RUN_GROUP_KEYS } from '@momonga/reliability';
 import type { GroupKey, RunGroupKey } from '@momonga/reliability';
-import { GOVERNING_KINDS, INBOX_DELIVERIES, MEMORY_KINDS, MEMORY_SCOPES, PEER_MESSAGE_STATES, PERMISSION_MODES, REVIEW_LABELS, REVIEW_SAMPLE_SIZE, SESSION_INBOUND_POLICIES } from '@momonga/protocol';
-import type { GoverningEnforcement, GoverningKind, InboxDelivery, MemoryKind, MemoryScope, PeerMessageState, PermissionMode } from '@momonga/protocol';
+import { GOVERNING_KINDS, INBOX_DELIVERIES, MCP_REAP_REASONS, MEMORY_KINDS, MEMORY_SCOPES, PEER_MESSAGE_STATES, PERMISSION_MODES, REVIEW_LABELS, REVIEW_SAMPLE_SIZE, SESSION_INBOUND_POLICIES, UNDO_SCOPES } from '@momonga/protocol';
+import type { GoverningEnforcement, GoverningKind, InboxDelivery, MemoryKind, MemoryScope, PeerMessageState, PermissionMode, UndoScope } from '@momonga/protocol';
 import { pathsOf } from '../paths.ts';
 import { POLICY_FILE_FORMATS } from '../ports.ts';
 import type { PolicyFileFormat } from '../ports.ts';
@@ -17,11 +17,12 @@ import { elicit } from './elicit.ts';
 import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPortsOf } from './auto-mode.ts';
 import { compareContext, evaluate, evaluateContext } from './evaluate.ts';
 import { evaluateYield } from './yield.ts';
-import { mcpList, mcpLogin } from './mcp.ts';
+import { mcpList, mcpLogin, mcpQuotaStatus, mcpReap } from './mcp.ts';
 import { lspRestart, lspStatus, lspStop } from './lsp.ts';
 import { memoryAccept, memoryAdd, memoryDelete, memoryHistory, memoryList, memoryPromote, memoryReject, memoryRestore, memoryReview, memoryShow, memoryVerify } from './memory.ts';
 import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
-import { listJobs } from './jobs.ts';
+import { listJobs, watchJob } from './jobs.ts';
+import { advisorConsultCommand, forkSessionCommand, parseUndoScope, undoSessionCommand, worktreeCommand } from './workflow.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
@@ -73,7 +74,7 @@ const registerElicit: CommandGroup = (program, deps) => {
 };
 
 const registerMcp: CommandGroup = (program, deps) => {
-  const mcp = program.command('mcp').description('inspect and authorize the MCP servers of this folder');
+  const mcp = program.command('mcp').description('inspect, authorize and reap the MCP servers of this folder');
   mcp
     .command('list')
     .description('list the MCP servers with their transport and authorization state')
@@ -87,6 +88,21 @@ const registerMcp: CommandGroup = (program, deps) => {
     .option('--no-browser', 'print the authorization URL without opening the browser')
     .action(async (server: string, options: { browser: boolean }) => {
       deps.complete(await mcpLogin(deps.ports, await pathsOf(deps.ports), server, { openBrowser: options.browser, interrupt: deps.interrupt }));
+    });
+  mcp
+    .command('status')
+    .description('show live MCP server memory and idle timers against configured bounds')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await mcpQuotaStatus(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  mcp
+    .command('reap [server]')
+    .description('disconnect idle or over-budget MCP server connections')
+    .addOption(new Option('--reason <reason>', 'reap filter').choices(MCP_REAP_REASONS))
+    .option('--json', 'print the result as JSON')
+    .action(async (server: string | undefined, options: { reason?: string; json?: true }) => {
+      deps.complete(await mcpReap(deps.ports, await pathsOf(deps.ports), server, options.reason, options.json === true));
     });
 };
 
@@ -808,12 +824,34 @@ const registerRunTree: CommandGroup = (program, deps) => {
     .action(async (runId: string | undefined, options: { json?: true }) => {
       deps.complete(await showStatus(deps.ports, await pathsOf(deps.ports), runId, options.json === true));
     });
-  program
+  const jobs = program
     .command('jobs [session-id]')
+    .enablePositionalOptions()
     .description('list the background jobs of a session, including those of its subagents; the session of the latest run of this directory when no id is given')
     .option('--json', 'print the jobs as JSON')
     .action(async (sessionId: string | undefined, options: { json?: true }) => {
       deps.complete(await listJobs(deps.ports, await pathsOf(deps.ports), sessionId, options.json === true));
+    });
+  jobs
+    .command('watch <job-id>')
+    .description('wait on a background job until an output line matches a pattern or the job ends')
+    .option('--session <id>', 'session id owning the background job')
+    .option('--pattern <regex>', 'regular expression to match against non-empty output lines')
+    .option('--timeout <seconds>', 'maximum wait duration in seconds (1 to 120)', positiveIntegerArgument)
+    .option('--from-offset <bytes>', 'byte offset in job output to inspect from', seedArgument)
+    .option('--max-matches <n>', 'maximum matched lines to return', positiveIntegerArgument)
+    .option('--json', 'print the watch result as JSON')
+    .action(async (jobId: string, options: { session?: string; pattern?: string; timeout?: number; fromOffset?: number; maxMatches?: number; json?: true }) => {
+      deps.complete(
+        await watchJob(deps.ports, await pathsOf(deps.ports), jobId, {
+          ...(options.session === undefined ? {} : { sessionId: options.session }),
+          ...(options.pattern === undefined ? {} : { pattern: options.pattern }),
+          ...(options.timeout === undefined ? {} : { timeoutSeconds: options.timeout }),
+          ...(options.fromOffset === undefined ? {} : { fromOffset: options.fromOffset }),
+          ...(options.maxMatches === undefined ? {} : { maxMatches: options.maxMatches }),
+          json: options.json === true,
+        }),
+      );
     });
 };
 
@@ -987,7 +1025,135 @@ const registerComputerUse: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const nonNegativeIntegerArgument = (text: string): number => {
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 0) throw new InvalidArgumentError('expected an integer of 0 or more');
+  return value;
+};
+
+const registerWorkflow: CommandGroup = (program, deps) => {
+  program
+    .command('undo [turns]')
+    .description('rewind the most recent run turns in a session and selectively restore workspace edits while preserving the PoEM ledger')
+    .option('--session <id>', 'session id to rewind; defaults to the latest session of this folder')
+    .addOption(new Option('--scope <scope>', 'whether to rewind workspace files, session messages, or both').choices(UNDO_SCOPES))
+    .option('--dry-run', 'preview affected runs and workspace files without writing')
+    .option('--json', 'print the result as JSON')
+    .action(async (turnsRaw: string | undefined, options: { session?: string; scope?: UndoScope; dryRun?: true; json?: true }) => {
+      const turns = turnsRaw === undefined ? undefined : positiveIntegerArgument(turnsRaw);
+      const parsedScope = parseUndoScope(options.scope);
+      deps.complete(
+        await undoSessionCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(turns === undefined ? {} : { turns }),
+          ...(options.session === undefined ? {} : { sessionId: options.session }),
+          ...(parsedScope === undefined ? {} : { scope: parsedScope }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+
+  program
+    .command('fork [session-id]')
+    .description('branch a session from an earlier turn with an optional condensed summary of dropped exploratory turns')
+    .option('--from-run <run-id>', 'branch immediately after this run id')
+    .option('--keep-turns <n>', 'number of earliest completed turns to keep', nonNegativeIntegerArgument)
+    .option('--no-summary', 'omit the condensed branch summary of dropped turns')
+    .option('--name <label>', 'label for the newly branched session')
+    .option('--dry-run', 'preview the branch split and summary without creating a session')
+    .option('--json', 'print the result as JSON')
+    .action(async (sessionId: string | undefined, options: { fromRun?: string; keepTurns?: number; summary: boolean; name?: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await forkSessionCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(sessionId === undefined ? {} : { sessionId }),
+          ...(options.fromRun === undefined ? {} : { fromRunId: options.fromRun }),
+          ...(options.keepTurns === undefined ? {} : { keepTurns: options.keepTurns }),
+          summarizeDropped: options.summary,
+          ...(options.name === undefined ? {} : { name: options.name }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+
+  const worktree = program
+    .command('worktree')
+    .enablePositionalOptions()
+    .description('list, create, remove or prune git worktrees with session and pull request status')
+    .option('--no-pr', 'skip open forge pull request lookup')
+    .option('--json', 'print the worktrees as JSON')
+    .action(async (options: { pr: boolean; json?: true }) => {
+      deps.complete(await worktreeCommand(deps.ports, await pathsOf(deps.ports), 'list', { includePullRequests: options.pr, json: options.json === true }));
+    });
+  worktree
+    .command('list')
+    .description('list git worktrees with dirty state, active sessions and open pull requests')
+    .option('--no-pr', 'skip open forge pull request lookup')
+    .option('--json', 'print the worktrees as JSON')
+    .action(async (options: { pr: boolean; json?: true }) => {
+      deps.complete(await worktreeCommand(deps.ports, await pathsOf(deps.ports), 'list', { includePullRequests: options.pr, json: options.json === true }));
+    });
+  worktree
+    .command('create <name>')
+    .description('create a managed git worktree under .momonga/worktrees')
+    .option('--base <ref>', 'base git ref to branch from (default: HEAD)')
+    .option('--no-pr', 'skip open forge pull request lookup')
+    .option('--json', 'print the result as JSON')
+    .action(async (name: string, options: { base?: string; pr: boolean; json?: true }) => {
+      deps.complete(
+        await worktreeCommand(deps.ports, await pathsOf(deps.ports), 'create', {
+          name,
+          ...(options.base === undefined ? {} : { baseRef: options.base }),
+          includePullRequests: options.pr,
+          json: options.json === true,
+        }),
+      );
+    });
+  worktree
+    .command('remove <path>')
+    .description('remove a git worktree by path, slug or branch')
+    .option('--force', 'force removal even when uncommitted changes exist')
+    .option('--no-pr', 'skip open forge pull request lookup')
+    .option('--json', 'print the result as JSON')
+    .action(async (wtPath: string, options: { force?: true; pr: boolean; json?: true }) => {
+      deps.complete(
+        await worktreeCommand(deps.ports, await pathsOf(deps.ports), 'remove', {
+          path: wtPath,
+          force: options.force === true,
+          includePullRequests: options.pr,
+          json: options.json === true,
+        }),
+      );
+    });
+  worktree
+    .command('prune')
+    .description('prune stale git worktree metadata')
+    .option('--no-pr', 'skip open forge pull request lookup')
+    .option('--json', 'print the result as JSON')
+    .action(async (options: { pr: boolean; json?: true }) => {
+      deps.complete(await worktreeCommand(deps.ports, await pathsOf(deps.ports), 'prune', { includePullRequests: options.pr, json: options.json === true }));
+    });
+
+  program
+    .command('advisor <question...>')
+    .description('consult the configured analysis advisor model for architectural or debugging guidance without handing over tool execution')
+    .option('--session <id>', 'session id for workspace and budget grounding')
+    .option('--context <text>', 'supporting notes or constraints to include')
+    .option('--file <path>', 'relative workspace file to attach; repeat for up to 5 files', collect, [])
+    .option('--json', 'print the consultation result as JSON')
+    .action(async (question: string[], options: { session?: string; context?: string; file: string[]; json?: true }) => {
+      deps.complete(
+        await advisorConsultCommand(deps.ports, await pathsOf(deps.ports), question.join(' '), {
+          ...(options.session === undefined ? {} : { sessionId: options.session }),
+          ...(options.context === undefined ? {} : { context: options.context }),
+          focusFiles: options.file,
+          json: options.json === true,
+        }),
+      );
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

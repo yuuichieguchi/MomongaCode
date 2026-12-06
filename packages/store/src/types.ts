@@ -1188,6 +1188,7 @@ export type ChildRunInput = {
   pins: Record<string, unknown>;
   model: string;
   effort?: ReasoningEffort;
+  cwd?: string;
 };
 
 export type CreateChildRunResult =

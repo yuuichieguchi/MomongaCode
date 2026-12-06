@@ -105,7 +105,8 @@ export type {
   SessionInspectorReadState,
   SessionInspectorState,
 } from './service/index.ts';
-export { createSessionInspectorState, registerInspectorRoutes } from './service/index.ts';
+export { createSessionInspectorState, registerInspectorRoutes, createWorkflowService, registerWorkflowRoutes, parseGitWorktreePorcelain, parsePsPgidRss } from './service/index.ts';
+export type { ActiveMcpPoolEntry, WorkflowForgeLookup, WorkflowJobPeeker, WorkflowRoutesDeps, WorkflowService, WorkflowServiceOptions } from './service/index.ts';
 export { ownCapabilitiesOf, windowOf } from './model-capabilities.ts';
 export { GATEWAY_UNAVAILABLE_CODE, GatewayRequestError, MODEL_NOT_FOUND_CODE, ModelUnlistedError, createGatewayClient, gatewayListingOf, gatewayModelIn, isGatewayNeverReached, isGenerationRetiredRefusal, isModelNotFound } from './gateway-client.ts';
 export type { GatewayChainMember, GatewayClient, GatewayClientOptions, GatewayListing, GatewayModel, GatewayRequestErrorFields, ListedChainMember, ListedGatewayModel } from './gateway-client.ts';

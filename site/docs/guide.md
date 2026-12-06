@@ -477,6 +477,15 @@ Completion conditions are fixed when a run starts and come from the union of thr
 
 > **Breaking change for folders using `verification.commands`:** Previously, `verification.commands` only told memory which commands counted as verification. They are now enforced completion conditions: after the model stops, MomongaCode runs them on the final workspace state, ends the run as `STOPPED` (`conditions_unmet`) with a non-zero exit code on `momonga -p` if any command fails, and allows a run to propose memories or repository facts only when it declared at least one condition and all of them passed (a passing command the model ran itself no longer counts).
 
+### Session rewind, branching, worktrees, advisor, MCP bounds, and background job watching
+
+- **Selective rewind (`/undo`):** Run `/undo [turns]` (`--scope both|files|messages`, `--dry-run`, or `momonga undo`) to rewind recent turns and selectively reverse recorded workspace file hunks while skipping any file edited after the run completed and preserving the append-only PoEM execution ledger. Rewinding is strictly person-only so a model cannot erase its own audit trail.
+- **Session branching (`/fork` and `SessionFork`):** Run `/fork` (`--from-run <run-id>`, `--keep-turns <n>`, `--no-summary`, `--stay`, `--dry-run`, or `momonga fork`) to branch from an earlier turn into a new session carrying a condensed branch summary of dropped exploratory turns. Previewing with `SessionFork` (`dryRun: true`) is auto-allowed; creating a branched session requires human approval.
+- **Parallel isolated worktrees (`/worktree`, `/delegate --worktree`, `WorktreeManage`, and `Agent` `isolation: "worktree"`):** Inspect, create, remove, or prune git worktrees under `.momonga/worktrees/` with `/worktree` (or `momonga worktree`), rolling up dirty state, live sessions, and open forge pull requests. Delegate mandated work into a fresh worktree with `/delegate --worktree <mandate> <prompt>`, or let `Agent` spawn isolated subagents (`isolation: "worktree"`, gated by human approval).
+- **MCP memory and idle bounds (`/mcp status`, `/mcp reap`, and `McpInspect`):** Configure `mcp.maxMemoryMb` and `mcp.idleReapMs` in user settings (or `/config`), inspect live process resident memory and idle timers with `/mcp status` (`momonga mcp status` or `McpInspect`), and reap idle or over-budget MCP connections with `/mcp reap` (`momonga mcp reap`, gated by human approval when invoked via `McpInspect`).
+- **Advisor consultation (`/advisor` and `AdvisorConsult`):** Consult `models.roles.analysis` without handing over tool execution via `/advisor [--file <path>] <question>` (`momonga advisor` or the read-only `AdvisorConsult` tool), bounded within the run budget and workspace read rules.
+- **Event-driven background job watching (`/jobs watch` and `JobWatch`):** Wait on a running background job until an output line matches a regex or the job exits via `/jobs watch <job-id>` (`momonga jobs watch` or the built-in `JobWatch` tool) without advancing the `BashOutput` read offset.
+
 ## 6. Configuration
 
 ### Settings files

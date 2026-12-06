@@ -1554,6 +1554,136 @@ export type JobView = {
 };
 
 export type JobsResponse = { jobs: JobView[] };
+
+export const UNDO_SCOPES = ['messages', 'files', 'both'] as const;
+export type UndoScope = (typeof UNDO_SCOPES)[number];
+export const UNDO_FILE_ACTIONS = ['restored', 'removed', 'skipped'] as const;
+export type UndoFileAction = (typeof UNDO_FILE_ACTIONS)[number];
+export type UndoRevertedFile = { path: string; action: UndoFileAction; reason?: string };
+export type SessionUndoRequest = { turns?: number; scope?: UndoScope; dryRun?: boolean };
+export type SessionUndoResponse = {
+  dryRun: boolean;
+  scope: UndoScope;
+  turns: number;
+  targetRunIds: string[];
+  preservedRunsCount: number;
+  revertedFiles: UndoRevertedFile[];
+  newSessionId: string | null;
+  summary: string;
+};
+
+export type SessionForkRequest = {
+  fromRunId?: string;
+  keepTurns?: number;
+  summarizeDropped?: boolean;
+  name?: string;
+  dryRun?: boolean;
+};
+export type SessionForkResponse = {
+  dryRun: boolean;
+  sourceSessionId: string;
+  forkedSessionId: string | null;
+  keptRunsCount: number;
+  droppedRunsCount: number;
+  branchSummary: string | null;
+  summary: string;
+};
+
+export const WORKTREE_ACTIONS = ['list', 'create', 'remove', 'prune'] as const;
+export type WorktreeAction = (typeof WORKTREE_ACTIONS)[number];
+export type WorktreePullRequestView = { number: number; state: string; title: string; url: string; checks?: string };
+export type WorktreeEntryView = {
+  path: string;
+  branch: string | null;
+  head: string;
+  bare: boolean;
+  detached: boolean;
+  dirty: boolean;
+  managed: boolean;
+  activeSessionIds: string[];
+  pr?: WorktreePullRequestView | null;
+};
+export type WorktreeActionRequest = {
+  action: WorktreeAction;
+  name?: string;
+  baseRef?: string;
+  path?: string;
+  force?: boolean;
+  includePullRequests?: boolean;
+};
+export type WorktreeActionResponse = {
+  action: WorktreeAction;
+  root: string;
+  createdPath?: string;
+  removedPath?: string;
+  prunedCount?: number;
+  worktrees: WorktreeEntryView[];
+  summary: string;
+};
+
+export type McpServerQuotaView = {
+  name: string;
+  poolSessionKey: string;
+  transport: 'stdio' | 'http';
+  connected: boolean;
+  pid: number | null;
+  rssMb: number | null;
+  maxMemoryMb: number;
+  overMemoryBound: boolean;
+  idleMs: number | null;
+  idleReapMs: number;
+  idleEligible: boolean;
+  lastActivityAt: number | null;
+};
+export type McpQuotaStatusResponse = {
+  maxMemoryMb: number;
+  idleReapMs: number;
+  totalRssMb: number;
+  servers: McpServerQuotaView[];
+};
+export const MCP_REAP_REASONS = ['manual', 'idle', 'memory', 'all'] as const;
+export type McpReapReason = (typeof MCP_REAP_REASONS)[number];
+export type McpReapRequest = { server?: string; reason?: McpReapReason };
+export type McpReapResponse = {
+  reaped: { name: string; poolSessionKey: string; reason: string; rssMb: number | null }[];
+  remainingConnected: number;
+  summary: string;
+};
+
+export type AdvisorConsultRequest = {
+  question: string;
+  context?: string;
+  runId?: string;
+  focusFiles?: string[];
+};
+export type AdvisorConsultResponse = {
+  model: string;
+  advice: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+};
+
+export const JOB_WATCH_OUTCOMES = ['matched', 'exited', 'timeout'] as const;
+export type JobWatchOutcome = (typeof JOB_WATCH_OUTCOMES)[number];
+export type JobWatchRequest = {
+  pattern?: string;
+  timeoutMs?: number;
+  maxMatches?: number;
+  fromOffset?: number;
+};
+export type JobWatchResponse = {
+  jobId: string;
+  outcome: JobWatchOutcome;
+  status: (typeof JOB_STATUSES)[number];
+  exitCode?: number;
+  signal?: string;
+  matches: string[];
+  nextOffset: number;
+  totalBytes: number;
+  summary: string;
+};
 export type CostFallbackView = { answeredBy: string; calls: number; failed: SpanFallbackCause[] };
 
 export type RoleCostView = {
@@ -2598,6 +2728,198 @@ export const RUN_API_SCHEMAS = {
         refused: { type: 'array', items: string, maxItems: REPORT_PAGE_ROWS },
       },
       ['rows', 'refused'],
+    ),
+  ),
+  SessionUndoRequest: root(
+    closed({ turns: boundedInteger(1, 100), scope: enumOf(UNDO_SCOPES), dryRun: boolean }, []),
+  ),
+  SessionUndoResponse: root(
+    closed(
+      {
+        dryRun: boolean,
+        scope: enumOf(UNDO_SCOPES),
+        turns: boundedInteger(1, 100),
+        targetRunIds: { type: 'array', items: string },
+        preservedRunsCount: nonNegativeInteger,
+        revertedFiles: {
+          type: 'array',
+          items: closed({ path: string, action: enumOf(UNDO_FILE_ACTIONS), reason: string }, ['path', 'action']),
+        },
+        newSessionId: nullable(string),
+        summary: string,
+      },
+      ['dryRun', 'scope', 'turns', 'targetRunIds', 'preservedRunsCount', 'revertedFiles', 'newSessionId', 'summary'],
+    ),
+  ),
+  SessionForkRequest: root(
+    closed(
+      {
+        fromRunId: { type: 'string', minLength: 1 },
+        keepTurns: nonNegativeInteger,
+        summarizeDropped: boolean,
+        name: { type: 'string', minLength: 1, maxLength: SESSION_NAME_MAX_CHARS },
+        dryRun: boolean,
+      },
+      [],
+    ),
+  ),
+  SessionForkResponse: root(
+    closed(
+      {
+        dryRun: boolean,
+        sourceSessionId: string,
+        forkedSessionId: nullable(string),
+        keptRunsCount: nonNegativeInteger,
+        droppedRunsCount: nonNegativeInteger,
+        branchSummary: nullable(string),
+        summary: string,
+      },
+      ['dryRun', 'sourceSessionId', 'forkedSessionId', 'keptRunsCount', 'droppedRunsCount', 'branchSummary', 'summary'],
+    ),
+  ),
+  WorktreeActionRequest: root(
+    closed(
+      {
+        action: enumOf(WORKTREE_ACTIONS),
+        name: { type: 'string', minLength: 1 },
+        baseRef: { type: 'string', minLength: 1 },
+        path: { type: 'string', minLength: 1 },
+        force: boolean,
+        includePullRequests: boolean,
+      },
+      ['action'],
+    ),
+  ),
+  WorktreeActionResponse: root(
+    closed(
+      {
+        action: enumOf(WORKTREE_ACTIONS),
+        root: string,
+        createdPath: string,
+        removedPath: string,
+        prunedCount: nonNegativeInteger,
+        worktrees: {
+          type: 'array',
+          items: closed(
+            {
+              path: string,
+              branch: nullable(string),
+              head: string,
+              bare: boolean,
+              detached: boolean,
+              dirty: boolean,
+              managed: boolean,
+              activeSessionIds: { type: 'array', items: string },
+              pr: nullable(
+                closed({ number: nonNegativeInteger, state: string, title: string, url: string, checks: string }, ['number', 'state', 'title', 'url']),
+              ),
+            },
+            ['path', 'branch', 'head', 'bare', 'detached', 'dirty', 'managed', 'activeSessionIds'],
+          ),
+        },
+        summary: string,
+      },
+      ['action', 'root', 'worktrees', 'summary'],
+    ),
+  ),
+  McpQuotaStatusResponse: root(
+    closed(
+      {
+        maxMemoryMb: nonNegativeInteger,
+        idleReapMs: nonNegativeInteger,
+        totalRssMb: { type: 'number', minimum: 0 },
+        servers: {
+          type: 'array',
+          items: closed(
+            {
+              name: string,
+              poolSessionKey: string,
+              transport: enumOf(['stdio', 'http']),
+              connected: boolean,
+              pid: nullable(integer),
+              rssMb: nullable({ type: 'number', minimum: 0 }),
+              maxMemoryMb: nonNegativeInteger,
+              overMemoryBound: boolean,
+              idleMs: nullable(nonNegativeInteger),
+              idleReapMs: nonNegativeInteger,
+              idleEligible: boolean,
+              lastActivityAt: nullable(integer),
+            },
+            ['name', 'poolSessionKey', 'transport', 'connected', 'pid', 'rssMb', 'maxMemoryMb', 'overMemoryBound', 'idleMs', 'idleReapMs', 'idleEligible', 'lastActivityAt'],
+          ),
+        },
+      },
+      ['maxMemoryMb', 'idleReapMs', 'totalRssMb', 'servers'],
+    ),
+  ),
+  McpReapRequest: root(
+    closed({ server: { type: 'string', minLength: 1 }, reason: enumOf(MCP_REAP_REASONS) }, []),
+  ),
+  McpReapResponse: root(
+    closed(
+      {
+        reaped: {
+          type: 'array',
+          items: closed(
+            { name: string, poolSessionKey: string, reason: string, rssMb: nullable({ type: 'number', minimum: 0 }) },
+            ['name', 'poolSessionKey', 'reason', 'rssMb'],
+          ),
+        },
+        remainingConnected: nonNegativeInteger,
+        summary: string,
+      },
+      ['reaped', 'remainingConnected', 'summary'],
+    ),
+  ),
+  AdvisorConsultRequest: root(
+    closed(
+      {
+        question: PROMPT_TEXT,
+        context: { type: 'string', maxLength: PROMPT_TEXT_MAX_CHARS },
+        runId: { type: 'string', minLength: 1 },
+        focusFiles: { type: 'array', items: { type: 'string', minLength: 1 } },
+      },
+      ['question'],
+    ),
+  ),
+  AdvisorConsultResponse: root(
+    closed(
+      {
+        model: string,
+        advice: string,
+        inputTokens: nonNegativeInteger,
+        outputTokens: nonNegativeInteger,
+        totalTokens: nonNegativeInteger,
+        costUsd: nullable({ type: 'number', minimum: 0 }),
+      },
+      ['model', 'advice', 'inputTokens', 'outputTokens', 'totalTokens', 'costUsd'],
+    ),
+  ),
+  JobWatchRequest: root(
+    closed(
+      {
+        pattern: { type: 'string', minLength: 1 },
+        timeoutMs: boundedInteger(100, 120_000),
+        maxMatches: boundedInteger(1, 200),
+        fromOffset: nonNegativeInteger,
+      },
+      [],
+    ),
+  ),
+  JobWatchResponse: root(
+    closed(
+      {
+        jobId: string,
+        outcome: enumOf(JOB_WATCH_OUTCOMES),
+        status: storedEnumOf(JOB_STATUSES),
+        exitCode: integer,
+        signal: string,
+        matches: { type: 'array', items: string },
+        nextOffset: nonNegativeInteger,
+        totalBytes: nonNegativeInteger,
+        summary: string,
+      },
+      ['jobId', 'outcome', 'status', 'matches', 'nextOffset', 'totalBytes', 'summary'],
     ),
   ),
   ...INSPECTOR_REQUEST_SCHEMAS,

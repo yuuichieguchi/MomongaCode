@@ -4,8 +4,14 @@
   "burnDown": "A use nobody has read against the table yet: it is either in the other meaning or it is to be replaced by the word of the table, by the package of the area that owns the file. A count only shrinks.",
   "uses": {
     "otherMeaning": {
+      "README.md": {
+        "job": 1
+      },
       "packages/cli/src/commands/jobs.ts": {
         "job": 1
+      },
+      "packages/cli/src/commands/register.ts": {
+        "job": 3
       },
       "packages/cli/src/commands/report.ts": {
         "limit": 1
@@ -15,6 +21,9 @@
       },
       "packages/cli/src/plan/sign-in.ts": {
         "gateway": 1
+      },
+      "packages/cli/src/tui/commands/shell-commands.ts": {
+        "job": 1
       },
       "packages/cli/src/tui/settings/entries.ts": {
         "project": 1
@@ -31,7 +40,7 @@
         "endpoint": 1,
         "evaluation": 1,
         "gateway": 7,
-        "job": 5,
+        "job": 7,
         "limit": 3,
         "project": 17,
         "task": 1
@@ -121,9 +130,6 @@
       "packages/cli/src/tui/commands/compact.ts": {
         "compact": 1,
         "conversation": 1
-      },
-      "packages/cli/src/tui/commands/delegate.ts": {
-        "task": 2
       },
       "packages/cli/src/tui/commands/init.ts": {
         "project": 1

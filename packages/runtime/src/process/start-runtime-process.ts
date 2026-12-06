@@ -80,6 +80,8 @@ import { DEFAULT_SESSION_INBOUND_POLICY, FACTS_SWEEP_BATCH_RUNS, FIDELITY_FOLD_V
 import type { DaemonCurrentFrame } from '@momonga/protocol';
 import { createSessionMessagingService } from '../service/session-messaging.ts';
 import { createSessionMessagingPort } from './session-messaging-port.ts';
+import { createWorkflowService } from '../service/workflow-service.ts';
+import type { WorkflowService } from '../service/workflow-service.ts';
 import { createDiagnosticsPort } from './diagnostics-port.ts';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
 import { startMemorySweeper } from '../service/memory-sweeper.ts';
@@ -768,6 +770,10 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       const memories = createMemoryPort({ platform, store, settings: composition.settings, evidenceRun: evidenceRunFor, clock });
       const history = createHistoryPort({ store, settings: composition.settings, clock, home: canonicalHome, redactor, enforcement: () => sandboxes.current().ruleEnforcement });
       const governance = createGovernancePort({ store, settings: composition.settings });
+      let workflowRef: WorkflowService | undefined;
+      const setWorkflowRef = (wf: WorkflowService): void => {
+        workflowRef = wf;
+      };
       const agents = createAgentsPort({
         home: canonicalHome,
         fileSystem: createNodeSkillFileSystem(),
@@ -782,9 +788,19 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
               throw error;
             }
           },
+          worktrees: {
+            provision: (parentCwd, slug, wtSignal) => {
+              if (workflowRef === undefined) throw new Error('workflow service is not ready');
+              return workflowRef.provisionSubagentWorktree(parentCwd, slug, wtSignal);
+            },
+            cleanupIfClean: (parentCwd, wtPath, initialHead, wtSignal) => {
+              if (workflowRef === undefined) return Promise.resolve(false);
+              return workflowRef.cleanupSubagentWorktreeIfClean(parentCwd, wtPath, initialHead, wtSignal);
+            },
+          },
         }),
       });
-      return { composition, runtime, tracker, skills, memories, history, governance, agents, evidenceRunFor };
+      return { composition, runtime, tracker, skills, memories, history, governance, agents, evidenceRunFor, setWorkflowRef };
     });
     const {
       composition: settingsComposition,
@@ -964,6 +980,35 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         runlessTimingsOf: () => runlessTimingsOf(store),
         fetchPage: (runIds, cursor, limit) => gatewayClient.billedCalls(runIds, cursor, limit, includeRunless, costSignal),
       });
+    const workflowService = createWorkflowService({
+      store,
+      clock,
+      timers,
+      files: fileSystem,
+      random: systemRandom,
+      lock: kernelLock,
+      notifier,
+      env: minimalChildEnv(process.env),
+      defaults: RUNTIME_DEFAULTS,
+      gateway: gatewayClient,
+      modelListing: (requestSignal) => gatewayClient.listing({ signal: requestSignal }),
+      modelReasoningNotices: (noticeSignal) => settingsComposition.settings.modelReasoningNotices(noticeSignal),
+      mcpPools: () => toolRuntime.mcpPools.entries(),
+      mcpLimits: () => {
+        const snap = settingsComposition.takeUserSnapshot();
+        return {
+          maxMemoryMb: snap.settings.mcp.maxMemoryMb ?? 2048,
+          idleReapMs: snap.settings.mcp.idleReapMs ?? 1_800_000,
+          closeGraceMs: stopValuesOfSettings(snap.settings).mcpCloseGraceMs,
+        };
+      },
+      forgeLookup: {
+        forges: () => settingsComposition.takeUserSnapshot().settings.forges ?? [],
+        forgeAccess: () => toolRuntime.forgeOf(settingsComposition.takeUserSnapshot()),
+      },
+      jobPeeker: toolRuntime.jobs,
+    });
+    ports.setWorkflowRef(workflowService);
     const diagnosticsPort = createDiagnosticsPort({
       store,
       home: canonicalHome,
@@ -989,6 +1034,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       runCost: runCostFn,
       runCostBreakdown: runCostBreakdownFn,
       verifyPolicyFile: createStandalonePolicyFileVerifier({ solver: options.ruleSolver, paths, locks: options.locks }),
+      workflow: workflowService,
     });
     const runService = await step('service', () =>
       createRunService({
@@ -999,6 +1045,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         redactor,
         inspectorState,
         sessionMessaging,
+        workflow: workflowService,
         gateway: gatewayClient,
         home: canonicalHome,
         lock: kernelLock,
@@ -1423,6 +1470,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         startPeriodic({ intervalMs: SESSION_STATE_SWEEP_MS, run: () => {
             toolRuntime.sessionStates.evictIdle(clock.now());
             void toolRuntime.lspManager.evictIdle(clock.now()).catch(reportUnlessStopped);
+            void workflowService.reapMcpServers({ reason: 'all' }, sweepStop.signal, { backgroundSweep: true }).catch(reportUnlessStopped);
           }, timers, report: reportUnlessStopped }),
         startPeriodic({ intervalMs: STORE_IDENTITY_CHECK_MS, run: () => store.checkIdentity(), timers, report: reportUnlessStopped }),
         startPeriodic({

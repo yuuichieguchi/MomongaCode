@@ -66,6 +66,7 @@ export type McpServerDiagnostics = {
   lastError: string | null;
   stderrTail: string;
   exit: StdioTransportExit | null;
+  lastActivityAt?: number | null;
   route?: 'direct' | 'proxy' | 'bypass';
   proxyHost?: string;
 };
@@ -106,6 +107,7 @@ export interface McpServerConnection {
   cancelOutcome(taskId: string): Promise<boolean> | undefined;
   redact(text: string): string;
   diagnostics(): McpServerDiagnostics;
+  reapIdleSession?(graceMs?: number): Promise<boolean>;
   close(graceMs?: number): Promise<void>;
 }
 
@@ -276,6 +278,7 @@ class ManagedConnection implements McpServerConnection {
   private lastProtocolEra: ProtocolEra | undefined;
   private lastServerInfo: Implementation | undefined;
   private lastInstructions: string | undefined;
+  private lastActivityAt: number | null = null;
   private consecutiveFailures = 0;
   private closing: Promise<void> | undefined;
   private pendingTransport: ConnectionTransport | undefined;
@@ -336,6 +339,7 @@ class ManagedConnection implements McpServerConnection {
       lastError: this.lastError === null ? null : this.redact(this.lastError),
       stderrTail: transport === undefined ? '' : this.redact(transport.diagnostics().stderrTail),
       exit: transport === undefined ? null : transport.diagnostics().exit,
+      lastActivityAt: this.lastActivityAt,
       ...this.lastRoute,
     };
   }
@@ -423,7 +427,9 @@ class ManagedConnection implements McpServerConnection {
     return this.withinRequestLimit(
       parent,
       async (session, signal) => {
+        this.lastActivityAt = this.options.clock.now();
         const { tools } = await session.client.listTools(undefined, { signal, timeout: SDK_TIMER_CEILING_MS });
+        this.lastActivityAt = this.options.clock.now();
         session.tools = new Map(tools.map((tool) => [tool.name, tool]));
         return tools;
       },
@@ -433,7 +439,12 @@ class ManagedConnection implements McpServerConnection {
   }
 
   async callTool(input: McpCallToolInput): Promise<CallToolResult> {
-    return runInStoreScope(this.storeScopeUnder(input.signal), () => this.callToolInItsScope(input));
+    this.lastActivityAt = this.options.clock.now();
+    try {
+      return await runInStoreScope(this.storeScopeUnder(input.signal), () => this.callToolInItsScope(input));
+    } finally {
+      this.lastActivityAt = this.options.clock.now();
+    }
   }
 
   private callToolInItsScope(input: McpCallToolInput): Promise<CallToolResult> {
@@ -468,6 +479,23 @@ class ManagedConnection implements McpServerConnection {
 
   cancelOutcome(taskId: string): Promise<boolean> | undefined {
     return this.cancels.get(taskId);
+  }
+
+  async reapIdleSession(graceMs: number = closeGraceOf(this.options.closeGraceMs)): Promise<boolean> {
+    if (this.closing !== undefined) return false;
+    const session = this.session;
+    if (session === undefined) return false;
+    this.session = undefined;
+    this.inputs.closeAll();
+    this.state = 'idle';
+    try {
+      if (session.transport.sessionId !== undefined) await this.endSession(session.transport, graceMs).catch(() => undefined);
+    } finally {
+      await session.transport.close(graceMs);
+      await session.client.close();
+      await session.guarded?.close();
+    }
+    return true;
   }
 
   close(graceMs: number = closeGraceOf(this.options.closeGraceMs)): Promise<void> {
@@ -950,6 +978,7 @@ class ManagedConnection implements McpServerConnection {
     this.lastError = null;
     const session: Session = { client, transport, guarded, tools: new Map(), lost: false, authorization: helper.authorization };
     this.session = session;
+    this.lastActivityAt = this.options.clock.now();
     this.lastProtocolVersion = client.getNegotiatedProtocolVersion();
     this.lastProtocolEra = client.getProtocolEra();
     this.lastServerInfo = client.getServerVersion();

@@ -1,7 +1,7 @@
 import { EXIT_INTERRUPTED } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
-import { escapeTerminalLine } from '@momonga/protocol';
-import type { McpAuthorizationView, McpServerView } from '@momonga/protocol';
+import { MCP_REAP_REASONS, escapeTerminalLine } from '@momonga/protocol';
+import type { McpAuthorizationView, McpQuotaStatusResponse, McpReapReason, McpServerView } from '@momonga/protocol';
 import { browserNotOpenedLine, cancelledLine } from '../plan/texts.ts';
 import { AUTHORIZATION_POLL_INTERVAL_MS } from '../constants.ts';
 import { headersHelperLoginText, mcpLoginCommand } from '../mcp/messages.ts';
@@ -140,6 +140,56 @@ export const mcpLogin = async (ports: CliPorts, paths: MomongaPaths, server: str
     }
     settled(finished);
     ports.stdout.write(`${escapedLines([`MCP server ${server} is authorized`])}\n`);
+    return 0;
+  } finally {
+    await close();
+  }
+};
+
+export const formatMcpQuotaStatus = (status: McpQuotaStatusResponse): string => {
+  const head = `MCP bounds: maxMemoryMb=${status.maxMemoryMb} MB  idleReapMs=${status.idleReapMs} ms  totalRss=${status.totalRssMb} MB`;
+  if (status.servers.length === 0) return `${head}\nno live MCP pool connections`;
+  const rows = status.servers.map((srv) => {
+    const mem = srv.rssMb === null ? 'n/a' : `${srv.rssMb} MB${srv.overMemoryBound ? ' [OVER]' : ''}`;
+    const idle = srv.idleMs === null ? 'n/a' : `${Math.round(srv.idleMs / 1000)}s${srv.idleEligible ? ' [IDLE]' : ''}`;
+    return `  ${escapeTerminalLine(srv.name)}  ${srv.transport}  ${srv.connected ? 'connected' : 'idle'}  pid=${srv.pid ?? '-'}  rss=${mem}  idle=${idle}`;
+  });
+  return [head, ...rows].join('\n');
+};
+
+export const mcpQuotaStatus = async (ports: CliPorts, paths: MomongaPaths, json: boolean): Promise<number> => {
+  const { client, close } = await folderRuntime(ports, paths, ports.interrupt);
+  try {
+    const status = await client.mcpQuotaStatus(ports.interrupt);
+    ports.stdout.write(`${json ? JSON.stringify(status) : formatMcpQuotaStatus(status)}\n`);
+    return 0;
+  } finally {
+    await close();
+  }
+};
+
+export const mcpReap = async (
+  ports: CliPorts,
+  paths: MomongaPaths,
+  server: string | undefined,
+  reasonRaw: string | undefined,
+  json: boolean,
+): Promise<number> => {
+  const reason: McpReapReason | undefined =
+    reasonRaw === undefined ? undefined : MCP_REAP_REASONS.find((candidate) => candidate === reasonRaw);
+  if (reasonRaw !== undefined && reason === undefined) {
+    throw new Error(`--reason must be one of ${MCP_REAP_REASONS.join(', ')}`);
+  }
+  const { client, close } = await folderRuntime(ports, paths, ports.interrupt);
+  try {
+    const reaped = await client.reapMcpServers(
+      {
+        ...(server === undefined ? {} : { server }),
+        ...(reason === undefined ? {} : { reason }),
+      },
+      ports.interrupt,
+    );
+    ports.stdout.write(`${json ? JSON.stringify(reaped) : escapeTerminalLine(reaped.summary)}\n`);
     return 0;
   } finally {
     await close();

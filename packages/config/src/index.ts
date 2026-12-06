@@ -54,7 +54,7 @@ export { writeTuiSetting } from './tui-settings.ts';
 export { writeMemoryAutoReview } from './memory-auto-review.ts';
 export { defaultOutputSettings, mergeOutputSettings, writeOutputStyleSetting } from './output-settings.ts';
 export type { OutputSettings, ResolvedOutputSettings } from './output-settings.ts';
-export { DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, SANDBOX_LAUNCHERS, SANDBOX_LAUNCHERS_LOOKED_FOR, SANDBOX_MECHANISM_OF_OS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
+export { DEFAULT_COMPUTER_USE_ENABLED, DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB, DEFAULT_RETENTION_DAYS, FIVE_MINUTES_MS, SANDBOX_LAUNCHERS, SANDBOX_LAUNCHERS_LOOKED_FOR, SANDBOX_MECHANISM_OF_OS, defaultSandboxSetting, defaultTuiSettings } from './setting-defaults.ts';
 export { defaultComputerUseSettings } from './settings.ts';
 export type { ComputerUseSettings, ResolvedComputerUseSettings } from './settings.ts';
 export type { MechanismSandbox, SandboxLauncher } from './setting-defaults.ts';
