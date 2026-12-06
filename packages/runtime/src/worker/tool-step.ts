@@ -6,6 +6,9 @@ import {
   COMPUTER_OBSERVE_TOOL_NAME,
   COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
   COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
+  COMPUTER_VERIFY_TOOL_NAME,
+  SKILL_EVOLVE_TOOL_NAME,
+  TRACE_ATTEST_TOOL_NAME,
   diffFieldsOf,
   isUserQuestionServer,
   termsOf,
@@ -189,17 +192,23 @@ const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome,
   const rows = await rowsOfWait(ctx, { kind: 'permission', humanOnly, toolName: call.name, toolInput: toolInputOf(call), permissionMode: session.permissionMode });
   let customOptions: PermissionOption[] | undefined;
   const computerUse = options.tools.computerUse;
-  if ((call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME) && held === undefined) {
+  const isComputerUseCall =
+    call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME || call.name === COMPUTER_VERIFY_TOOL_NAME;
+  if (isComputerUseCall && held === undefined) {
     const raw = toolInputOf(call);
     const parsed = isRecord(raw) ? raw : {};
-    const appName = typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== ''
-      ? parsed['appName'].trim()
-      : typeof parsed['windowId'] === 'number'
-        ? `window ${parsed['windowId']}`
-        : 'desktop';
+    const appName = call.name === COMPUTER_VERIFY_TOOL_NAME
+      ? 'GUI E2E spec'
+      : typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== ''
+        ? parsed['appName'].trim()
+        : typeof parsed['windowId'] === 'number'
+          ? `window ${parsed['windowId']}`
+          : 'desktop';
     const assessment = call.name === COMPUTER_OBSERVE_TOOL_NAME
       ? classifyObserveRisk(parsed as ComputerUseObserveInput)
-      : classifyComputerActionRisk(parsed as ComputerUseActInput, appName);
+      : call.name === COMPUTER_VERIFY_TOOL_NAME
+        ? { risk: 'standard' as const, reasons: [] }
+        : classifyComputerActionRisk(parsed as ComputerUseActInput, appName);
     const risk = assessment.risk === 'read' ? 'standard' : assessment.risk;
     customOptions = approvalOptionsForComputerUse(appName, risk);
     if (computerUse !== undefined) {
@@ -208,7 +217,9 @@ const requestApproval = async (ctx: ClaimContext, outcome: NeedsApprovalOutcome,
       const windowId = typeof parsed['windowId'] === 'number' ? parsed['windowId'] : 0;
       const summary = call.name === COMPUTER_OBSERVE_TOOL_NAME
         ? `Observe ${appName}`
-        : `${typeof parsed['action'] === 'string' ? parsed['action'] : 'act'} (${appName})`;
+        : call.name === COMPUTER_VERIFY_TOOL_NAME
+          ? `Verify GUI spec (${typeof parsed['specPath'] === 'string' ? parsed['specPath'] : 'spec'})`
+          : `${typeof parsed['action'] === 'string' ? parsed['action'] : 'act'} (${appName})`;
       void computerUse
         .previewAction(
           rootSessionId,
@@ -331,7 +342,8 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
   const rejected: RunEventPayload[] = [];
   for (const [callId, call] of runnable) {
     const resolution = call.resolution;
-    const isComputerUse = call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME;
+    const isComputerUse =
+      call.name === COMPUTER_OBSERVE_TOOL_NAME || call.name === COMPUTER_ACT_TOOL_NAME || call.name === COMPUTER_VERIFY_TOOL_NAME;
     if (isComputerUse && resolution !== undefined) {
       void options.tools.computerUse?.clearPreview(run.id, ctx.control.signal).catch(() => undefined);
     }
@@ -355,7 +367,9 @@ export const settleCalls = async (ctx: ClaimContext): Promise<Flow> => {
     if (isComputerUse && resolution?.optionId === COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID) {
       const raw = toolInputOf(call);
       const parsed = isRecord(raw) ? raw : {};
-      const appName = typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== '' ? parsed['appName'].trim() : undefined;
+      const appName = call.name === COMPUTER_VERIFY_TOOL_NAME
+        ? 'GUI E2E spec'
+        : typeof parsed['appName'] === 'string' && parsed['appName'].trim() !== '' ? parsed['appName'].trim() : undefined;
       if (appName !== undefined) {
         options.tools.computerUse?.approveAppForSession(options.store.rootSessionId(session.id), appName);
       }
@@ -498,7 +512,25 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
   const runtimeGuard = async (guardInput: Parameters<typeof vigilGuard>[0]): Promise<RuntimeGuardVerdict> => {
     const base = await vigilGuard(guardInput);
     if (base.kind !== 'allow') return base;
-    if (guardInput.tool.name !== COMPUTER_OBSERVE_TOOL_NAME && guardInput.tool.name !== COMPUTER_ACT_TOOL_NAME) {
+    if (guardInput.tool.name === TRACE_ATTEST_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'attest';
+      const writesFile = action === 'attest' && typeof raw['out'] === 'string' && raw['out'].trim() !== '';
+      if (!writesFile) return { kind: 'allow', overrideModeAsk: true };
+      return base;
+    }
+    if (guardInput.tool.name === SKILL_EVOLVE_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      if (raw['dryRun'] === true) return { kind: 'allow', overrideModeAsk: true };
+      const skillName = typeof raw['name'] === 'string' ? raw['name'] : 'skill';
+      const scopeLabel = raw['user'] === true ? 'user (~/.momonga/skills)' : 'folder (.momonga/skills)';
+      return { kind: 'ask', humanOnly: true, reason: `Saving Z3-verified skill "${skillName}" to ${scopeLabel} requires human approval` };
+    }
+    if (
+      guardInput.tool.name !== COMPUTER_OBSERVE_TOOL_NAME &&
+      guardInput.tool.name !== COMPUTER_ACT_TOOL_NAME &&
+      guardInput.tool.name !== COMPUTER_VERIFY_TOOL_NAME
+    ) {
       return base;
     }
     if (!interactive) {
@@ -508,6 +540,13 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       return { kind: 'deny', source: 'setting', reason: 'Computer Use is disabled. Enable it with /computer-use on.' };
     }
     const raw = isRecord(guardInput.input) ? guardInput.input : {};
+    if (guardInput.tool.name === COMPUTER_VERIFY_TOOL_NAME) {
+      const specPath = typeof raw['specPath'] === 'string' ? raw['specPath'] : 'spec';
+      if (computerUse.isAppApproved(rootSessionId, 'GUI E2E spec')) {
+        return { kind: 'allow', overrideModeAsk: true };
+      }
+      return { kind: 'ask', humanOnly: true, reason: `Running GUI E2E verification spec (${specPath}) requires permission` };
+    }
     const appName =
       typeof raw['appName'] === 'string' && raw['appName'].trim() !== ''
         ? raw['appName'].trim()

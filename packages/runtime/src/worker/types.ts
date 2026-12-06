@@ -36,6 +36,7 @@ export type WorkerOptions = {
   history: HistoryPort;
   governance: GovernancePort;
   sessionMessaging?: SessionMessagingPort;
+  diagnostics?: DiagnosticsPort;
   agents?: AgentsPort;
   agentSessions?: AgentSessions;
   tools: ToolRuntimePort;

@@ -312,6 +312,7 @@ export {
   createComputerObserveTool,
   createComputerUseController,
   createComputerUseTools,
+  createComputerVerifyTool,
   createJsonRpcComputerUseDriver,
   createUnsupportedComputerUseDriver,
   formatAxTree,
@@ -345,6 +346,7 @@ export type {
   ComputerUseTransportExit,
   ComputerUseTransportSession,
   ComputerUseWindowInfo,
+  ComputerVerifyInput,
   GuiE2eSpec,
   GuiE2eStep,
   GuiElementMatcher,
@@ -352,6 +354,20 @@ export type {
   ParseGuiE2eSpecResult,
   RunGuiE2eOptions,
 } from './computer-use/index.ts';
+export { createDiagnosticsTools } from './diagnostics/index.ts';
+export type {
+  CostInspectInput,
+  DiagnosticsToolPort,
+  DiagnosticsToolResult,
+  DiagnosticsToolsOptions,
+  MemoryVerifyInput,
+  PolicyVerifyInput,
+  SandboxCheckInput,
+  SkillEvolveInput,
+  SkillInspectInput,
+  TraceAttestInput,
+  TraceInspectInput,
+} from './diagnostics/index.ts';
 export {
   COMPUTER_USE_APP_BINARY_NAME,
   COMPUTER_USE_APP_BUNDLE_ID,
