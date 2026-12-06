@@ -816,6 +816,16 @@ tr:target td {
   color: var(--page-text);
 }
 
+.article h4 {
+  margin: 1.85rem 0 0.65rem;
+  padding-left: 0.7rem;
+  border-left: 2.5px solid var(--banner-membrane);
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--page-text);
+}
+
 .article [data-source] > ul {
   padding-left: 0;
   list-style: none;
