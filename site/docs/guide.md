@@ -31,7 +31,7 @@ MomongaCode is built around formal verification and verifiable runtime guarantee
 
 ### Formal Verification & Verifiable Isolation
 
-MomongaCode embeds a Z3 SMT solver, checks core state machines against 44 TLA+ specifications, verifies HMAC-chained execution ledgers (`/trace verify` or `momonga trace verify`), signs Ed25519 Proof-Carrying PR attestations (`/trace attest` and offline `/trace verify-attestation`), checks memory authority seals (`/memory verify` or `momonga memory verify`), distills clean runs into Z3-verified least-privilege skills (`/skills evolve` or `momonga skill evolve`), and tests its own Seatbelt, bubblewrap, and Windows MXC boundaries live on the host. Every permission rule is verified against secret reachability and deny precedence with counterexamples replayed against the real decision function, while `/policy verify` checks VIGIL skill/trace contracts and SkillGuard taint-to-sink confinement (`/policy verify --file` or `momonga policy verify --file` checks standalone `settings.json` or `opencode.json` files offline and `/sandbox check` or `momonga sandbox check` exercises live isolation boundaries without a model or daemon). See [Formal verification](verification.md) for proved properties and TLA+ details.
+MomongaCode embeds a Z3 SMT solver, checks core state machines against 44 TLA+ specifications, verifies HMAC-chained execution ledgers (`/trace verify`), signs Ed25519 Proof-Carrying PR attestations (`/trace attest` and offline `/trace verify-attestation`), checks memory authority seals (`/memory verify`), distills clean runs into Z3-verified least-privilege skills (`/skills evolve`), and tests its own Seatbelt, bubblewrap, and Windows MXC boundaries live on the host (`/sandbox check`). Every one of these capabilities is also exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can simply ask for them in plain language during any session without memorizing slash commands. Every permission rule is verified against secret reachability and deny precedence with counterexamples replayed against the real decision function, while `/policy verify` checks VIGIL skill/trace contracts and SkillGuard taint-to-sink confinement (`/policy verify --file` checks standalone `settings.json` or `opencode.json` files offline and `/sandbox check` exercises live isolation boundaries without a model or daemon). See [Formal verification](verification.md) for proved properties and TLA+ details.
 
 ### Adaptive Agent Memory & Context Orchestration
 
@@ -193,7 +193,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
 - **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
 - **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
-- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `WebFetch`, `WebSearch`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. See [the reference](reference.md) for the full list.
+- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `WebFetch`, `WebSearch`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, 3-OS desktop Computer Use (`ComputerObserve`, `ComputerAct`, `ComputerVerify`), verification and diagnostics tools (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. Because these verification and diagnostics capabilities are built-in tools, you can ask for them directly in natural language inside any session. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 
 ### Safety, permissions & verification
@@ -376,12 +376,30 @@ The `momonga` subcommands work from the shell without the terminal UI, for scrip
 
 ### Verification and reports
 
+You do not need to memorize slash commands to use MomongaCode's verification and diagnostics features—just ask in plain language during an interactive session and the model will invoke the matching built-in tool under the same safety boundaries:
+
+| Ask in natural language | Built-in tool | Slash command | Approval boundary |
+| --- | --- | --- | --- |
+| *"Verify this folder's permission rules (or `.claude/settings.json`) with Z3"* | `PolicyVerify` | `/policy verify` | Read-only (auto-allowed) |
+| *"Check our OS sandbox and egress-proxy boundaries"* | `SandboxCheck` | `/sandbox check` | Read-only (auto-allowed) |
+| *"Create a signed Proof-Carrying PR attestation (or verify `att.json`)"* | `TraceAttest` | `/trace attest`, `/trace verify-attestation`, `/trace pubkey` | Read-only auto-allowed; writing `--out` asks in `manual` mode |
+| *"Turn our last run into a Z3-verified skill (preview first)"* | `SkillEvolve` | `/skills evolve` | `dryRun` preview auto-allowed; saving `SKILL.md` always requires human approval |
+| *"Verify the desktop app against `.momonga/gui-e2e.json`"* | `ComputerVerify` | `/computer-use verify` | Interactive + `/computer-use on` + human approval (blocked in `plan` mode) |
+| *"Inspect our skills and VIGIL / SkillGuard contracts"* | `SkillInspect` | `/skills inspect` | Read-only (auto-allowed) |
+| *"Check the latest run's trace spans and execution ledger"* | `TraceInspect` | `/trace`, `/trace verify` | Read-only (auto-allowed) |
+| *"Show token spend, USD cost, and prompt-cache hit rate"* | `CostInspect` | `/cost --breakdown` | Read-only (auto-allowed) |
+| *"Verify memory authority chains and HMAC seals"* | `MemoryVerify` | `/memory verify` | Read-only (auto-allowed) |
+
+Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
+
+**Slash and shell commands:**
+
 | Command | What it does |
 | --- | --- |
 | `/reliability`, `momonga reliability` | Summarize run outcomes over a period (completed, recovered, repeated work, human interventions, budget hits, time, and cost) grouped by model, mode, agent, origin, or period (`--json`, `--out <file>`). |
 | `/skills inspect`, `momonga skill inspect` | Inspect discovered skills, declarative `policy:` contracts, `security.vigil` / `security.skillGuard` settings, and monotonic narrowing notes of the current folder (`[name]`, `--json`). |
 | `/skills evolve`, `momonga skill evolve` | Distill a completed, untainted run with a clean execution ledger into a least-privilege `SKILL.md` after proving its VIGIL and SkillGuard contracts with Z3 (`<name> [run-id]`, `--dry-run`, `--user`, `--json`). |
-| `/trace attest`, `momonga trace attest` | Sign an Ed25519 Proof-Carrying PR attestation binding git HEAD, diff SHA-256, execution ledger, and post-mutation verified checks (`--out <file>`, `--markdown`, `--json`); verify offline with `momonga trace verify-attestation <file> --check-git`. |
+| `/trace attest`, `momonga trace attest` | Sign an Ed25519 Proof-Carrying PR attestation binding git HEAD, diff SHA-256, execution ledger, and post-mutation verified checks (`--out <file>`, `--markdown`, `--json`); verify offline with `/trace verify-attestation <file> --check-git`. |
 | `/computer-use verify`, `momonga computer-use verify` | Run a declarative 3-OS GUI E2E verification spec against a live desktop app (`<spec-path>`, `--enable`, `--json`), recording accessibility assertions and screenshot SHA-256 digests. |
 | `/sandbox check`, `momonga sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host (`--json`). |
 | `momonga eval bench <folder>` | Execute every bench case in `<folder>` against one model in fresh repo copies and score each with its oracle. Compare reports with `momonga eval compare <baseline> <candidate> --gate reliability`. |
