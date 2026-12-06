@@ -1,4 +1,4 @@
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import type { Command, Option } from 'commander';
 import { SETTINGS_SCHEMA, SETTING_DEFAULTS_BY, SETTING_UNIT_OF, USER_LAYER_ONLY_MODES, USER_LAYER_ONLY_PARTS, USER_LAYER_ONLY_SETTINGS, PROJECT_ENV_NAMES } from '@momonga/config';
@@ -12,12 +12,13 @@ import { buildProgram } from '../packages/cli/src/program.ts';
 import type { CliPorts } from '../packages/cli/src/ports.ts';
 import { INTERNAL_COMMANDS } from '../packages/cli/src/daemon/launcher.ts';
 import { KEYS, contextsOfRow } from '../packages/cli/src/tui/keys/table.ts';
+import { loadSync } from './support/tsx-hooks.ts';
 
 let tsxRegistered = false;
 
 const ensureTsxHook = (): void => {
   if (tsxRegistered || '__vitest_worker__' in globalThis) return;
-  register('./support/tsx-hooks.ts', import.meta.url);
+  registerHooks({ load: loadSync });
   tsxRegistered = true;
 };
 
