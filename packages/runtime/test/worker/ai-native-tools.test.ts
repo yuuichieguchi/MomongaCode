@@ -164,13 +164,13 @@ describe('AI-native MomongaCode tools worker integration', () => {
     const env = await makeEnv({ mode: 'acceptEdits' });
     env.settings.toolsValue = { ...env.settings.toolsValue, deferral: false, conciseDescriptions: false };
     await writeFile(path.join(env.project, 'AGENTS.md'), '# Mandate\n', 'utf8');
-    env.settings.extraRules.push({ effect: 'deny', rule: 'Edit(blocked/**)' });
+    env.settings.extraRules.push({ effect: 'deny', rule: 'Edit(blocked/**)' }, { effect: 'deny', rule: 'Read(secret-dir/**)' });
 
     const diag = createStubDiagnosticsPort();
     const tuiClient = attachClient(env, env.session.id, { kind: 'tui' });
     const worker = env.worker('worker-protected', {
       diagnostics: diag.port,
-      toolList: () => [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER)],
+      toolList: () => [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER), ...createComputerUseTools()],
       tools: {
         policyFor: async (target, policyOptions) => {
           const roots = [target.cwd, EXTRA_ROOT];
@@ -207,6 +207,23 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(deniedCompleted?.status).toBe('failed');
     expect(deniedCompleted?.denial?.source).toBe('rule');
     expect(diag.calls).not.toContain('TraceAttest:attest:blocked/att.json');
+
+    // 1b. Read(secret-dir/**) deny rule blocks PolicyVerify(file) and ComputerVerify(specPath)
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'c_denied_pv', name: POLICY_VERIFY_TOOL_NAME, args: { file: 'secret-dir/settings.json' } },
+        { callId: 'c_denied_cv', name: COMPUTER_VERIFY_TOOL_NAME, args: { specPath: 'secret-dir/gui.json' } },
+      ]),
+      textStep('Read-denied paths blocked.'),
+    );
+    const readDeniedRun = await startRun(env, 'Try read-denied policy and spec', { clientId: tuiClient.record.clientId });
+    expect(await env.runOnce(worker)).toBe('yielded');
+    expect(env.run(readDeniedRun.id).status).toBe('COMPLETED');
+    const readDeniedEvents = env.ofType(readDeniedRun.id, 'tool.completed');
+    expect(readDeniedEvents).toHaveLength(2);
+    expect(readDeniedEvents[0]?.denial?.source).toBe('rule');
+    expect(readDeniedEvents[1]?.denial?.source).toBe('rule');
+    expect(diag.calls).not.toContain('PolicyVerify:secret-dir/settings.json');
 
     // 2. Writing to protected AGENTS.md asks a person even in bypassPermissions mode
     const bypassSession = env.store.createSession({

@@ -6,6 +6,7 @@ import {
   formatComputerUseStatus,
   formatComputerUseVerify,
 } from '../../commands/computer-use.ts';
+import { commandWords } from '../command-words.ts';
 import type { SlashCommand, SlashContext, SlashSubcommand } from '../slash.ts';
 import { noSubcommandRows } from './shell-commands.ts';
 
@@ -43,18 +44,30 @@ export const computerUseCommand: SlashCommand = {
   needsSession: true,
   subcommands: COMPUTER_USE_SUBCOMMANDS,
   run: async (args, context) => {
-    const tokens = args.split(/\s+/).filter((word) => word !== '');
-    const [sub, ...rest] = tokens;
+    const parsed = commandWords(args);
+    if (parsed.kind === 'refused') {
+      context.info(`/computer-use was not run: ${parsed.reason}`);
+      return;
+    }
+    const [sub, ...rest] = parsed.words;
     const port = requirePort(context);
     if (port === undefined) return;
 
     if (sub === undefined || sub === 'status') {
+      if (rest.length > 0) {
+        context.info('usage: /computer-use status');
+        return;
+      }
       const status = await context.background('checking computer-use status', (signal) => port.status(signal));
       context.info(formatComputerUseStatus(status));
       return;
     }
 
     if (sub === 'doctor') {
+      if (rest.some((arg) => arg !== '--request')) {
+        context.info('usage: /computer-use doctor [--request]');
+        return;
+      }
       const prompt = rest.includes('--request');
       const doctor = await context.background('running computer-use diagnostics', (signal) => port.doctor(signal, prompt ? { prompt: true } : undefined));
       context.info(formatComputerUseDoctor(doctor));
@@ -62,6 +75,10 @@ export const computerUseCommand: SlashCommand = {
     }
 
     if (sub === 'on' || sub === 'off') {
+      if (rest.some((arg) => arg !== '--save')) {
+        context.info(`usage: /computer-use ${sub} [--save]`);
+        return;
+      }
       const enabled = sub === 'on';
       const save = rest.includes('--save');
       const result = await context.background(`${enabled ? 'enabling' : 'disabling'} computer-use`, (signal) => port.toggle(enabled, signal));
@@ -91,42 +108,60 @@ export const computerUseCommand: SlashCommand = {
     }
 
     if (sub === 'viewer') {
-      const arg = rest[0];
-      const action: ComputerUseViewerCommand =
-        arg === 'open' || arg === 'close' ? arg : arg === undefined ? 'toggle' : (context.info(noSubcommandRows('computer-use', COMPUTER_USE_SUBCOMMANDS, COMPUTER_USE_USAGE, `viewer ${arg}`)), 'toggle');
-      if (arg !== undefined && arg !== 'open' && arg !== 'close') return;
+      const [arg, extra] = rest;
+      if (extra !== undefined || (arg !== undefined && arg !== 'open' && arg !== 'close')) {
+        context.info('usage: /computer-use viewer [open|close]');
+        return;
+      }
+      const action: ComputerUseViewerCommand = arg ?? 'toggle';
       const result = await context.background('updating computer-use viewer', (signal) => port.viewer(action, signal));
       context.info(result.ok ? `Computer Use viewer window is now ${result.status.viewerOpen ? 'open' : 'closed'}.` : (result.message ?? 'Could not update viewer window.'));
       return;
     }
 
     if (sub === 'sessions') {
+      if (rest.length > 0) {
+        context.info('usage: /computer-use sessions');
+        return;
+      }
       const status = await context.background('listing computer-use sessions', (signal) => port.status(signal));
       context.info(formatComputerUseSessions(status.sessions));
       return;
     }
 
     if (sub === 'takeover') {
+      if (rest.length > 1) {
+        context.info('usage: /computer-use takeover [id]');
+        return;
+      }
       const result = await context.background('taking control of desktop session', (signal) => port.takeover(rest[0], signal));
       context.info(result.message ?? (result.ok ? 'Took control of the desktop session.' : 'No active desktop session to take over.'));
       return;
     }
 
     if (sub === 'resume') {
+      if (rest.length > 1) {
+        context.info('usage: /computer-use resume [id]');
+        return;
+      }
       const result = await context.background('resuming desktop session', (signal) => port.resume(rest[0], signal));
       context.info(result.message ?? (result.ok ? 'Resumed the desktop session.' : 'No paused desktop session to resume.'));
       return;
     }
 
     if (sub === 'stop') {
+      if (rest.length > 0) {
+        context.info('usage: /computer-use stop');
+        return;
+      }
       const result = await context.background('stopping all computer-use operations', (signal) => port.stop(signal));
       context.info(result.message ?? 'Stopped all Computer Use operations.');
       return;
     }
 
     if (sub === 'verify') {
-      const specPath = rest.join(' ').trim();
-      if (specPath === '') {
+      const [specPath, extra] = rest;
+      if (specPath === undefined || specPath.trim() === '' || extra !== undefined) {
         context.info('usage: /computer-use verify <spec-path>');
         return;
       }

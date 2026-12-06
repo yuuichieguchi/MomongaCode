@@ -330,6 +330,7 @@ The commands you will use most:
 | `/permissions` | Show and change the start mode, the allow, ask and deny rules, the additional folders and the trust of this folder. |
 | `/trust` | Show and change the trust of this folder, or review items waiting for approval. |
 | `/secret set <name>` | Store a secret in the OS secret store without writing it to settings files. |
+| `/update [--check]` | Replace MomongaCode with the latest verified release, or check whether one exists. |
 | `/policy verify` | Check deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement. |
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
@@ -430,7 +431,7 @@ You do not need to memorize slash commands to use MomongaCode's verification and
 | --- | --- | --- | --- |
 | *"Verify this folder's permission rules (or `.claude/settings.json`) with Z3"* | `PolicyVerify` | `/policy verify` | Read-only (auto-allowed) |
 | *"Check our OS sandbox and egress-proxy boundaries"* | `SandboxCheck` | `/sandbox check` | Read-only (auto-allowed) |
-| *"Create a signed Proof-Carrying PR attestation (or verify `att.json`)"* | `TraceAttest` | `/trace attest`, `/trace verify-attestation`, `/trace pubkey` | Read-only auto-allowed; writing `--out` asks in `manual` mode |
+| *"Create a signed Proof-Carrying PR attestation (or verify `att.json`)"* | `TraceAttest` | `/trace attest`, `/trace verify-attestation`, `/trace pubkey` | Read-only auto-allowed; writing `out` asks in `manual` mode (protected paths always ask) |
 | *"Turn our last run into a Z3-verified skill (preview first)"* | `SkillEvolve` | `/skills evolve` | `dryRun` preview auto-allowed; saving `SKILL.md` always requires human approval |
 | *"Verify the desktop app against `.momonga/gui-e2e.json`"* | `ComputerVerify` | `/computer-use verify` | Interactive + `/computer-use on` + human approval (blocked in `plan` mode) |
 | *"Inspect our skills and VIGIL / SkillGuard contracts"* | `SkillInspect` | `/skills inspect` | Read-only (auto-allowed) |
@@ -702,7 +703,7 @@ With no hooks file, no MCP file and none of the new keys or events in any settin
 **Credentials.** Keys are always referenced, never stored directly in `settings.json`:
 
 - `apiKeyEnv` — name of an environment variable holding the key.
-- `apiKeySecret` — name of an entry in the OS secret store created with `momonga secret set <name>`.
+- `apiKeySecret` — name of an entry in the OS secret store created with `/secret set <name>` or `momonga secret set <name>`.
 - `anthropic` and `gemini` connections require exactly one of the two; `chat-completions`, `open-responses`, and `system-one` accept at most one; `ollama`, `managed`, and `local-guard` take none.
 
 Example configuration:

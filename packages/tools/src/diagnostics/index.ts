@@ -259,7 +259,17 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
     title: (input) => (input.file === undefined ? 'PolicyVerify folder' : `PolicyVerify ${input.file}`),
-    subject: () => ({ kind: 'none', tool: POLICY_VERIFY_TOOL_NAME }),
+    locations: (input, ctx) =>
+      typeof input.file === 'string' && input.file.trim() !== '' ? [{ path: path.resolve(ctx.cwd, input.file.trim()) }] : [],
+    subject: (input, ctx) =>
+      typeof input.file === 'string' && input.file.trim() !== ''
+        ? {
+            kind: 'path',
+            tool: POLICY_VERIFY_TOOL_NAME,
+            paths: [path.resolve(ctx.cwd, input.file.trim())],
+            access: 'read',
+          }
+        : { kind: 'none', tool: POLICY_VERIFY_TOOL_NAME },
     execute: async (input, ctx) => {
       const res = await port.policyVerify(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };

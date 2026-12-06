@@ -86,12 +86,23 @@ describe('createDiagnosticsTools', () => {
     const tools = createDiagnosticsTools({ port });
     const traceAttest = tools.find((tool) => tool.name === TRACE_ATTEST_TOOL_NAME)!;
     const skillEvolve = tools.find((tool) => tool.name === SKILL_EVOLVE_TOOL_NAME)!;
+    const policyVerify = tools.find((tool) => tool.name === POLICY_VERIFY_TOOL_NAME)!;
     const subjectCtx = { cwd: '/work', workingDirectory: '/work', home: '/home/u', roots: ['/work'] } as unknown as SubjectContext;
 
     expect(traceAttest.subject({ action: 'pubkey' }, subjectCtx)).toEqual({
       kind: 'path',
       tool: TRACE_ATTEST_TOOL_NAME,
       paths: [],
+      access: 'read',
+    });
+    expect(policyVerify.subject({}, subjectCtx)).toEqual({
+      kind: 'none',
+      tool: POLICY_VERIFY_TOOL_NAME,
+    });
+    expect(policyVerify.subject({ file: '.claude/settings.json' }, subjectCtx)).toEqual({
+      kind: 'path',
+      tool: POLICY_VERIFY_TOOL_NAME,
+      paths: ['/work/.claude/settings.json'],
       access: 'read',
     });
     expect(traceAttest.subject({ action: 'attest', out: '.git/config' }, subjectCtx)).toEqual({

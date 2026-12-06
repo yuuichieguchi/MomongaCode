@@ -1,5 +1,8 @@
-const FONT_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const FONT_SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+const escapeXml = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 const svg = (width: number, height: number, body: string): string =>
   `<figure class="diagram-frame" aria-hidden="true"><svg class="diagram" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" focusable="false">${body}</svg></figure>`;
@@ -19,7 +22,7 @@ const label = (x: number, y: number, text: string, options: { size?: number; wei
   const fill = options.fill ?? 'var(--page-text)';
   const font = options.mono === true ? FONT_MONO : FONT_SANS;
   const anchor = options.anchor ?? 'middle';
-  return `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central" font-family="${font}" font-size="${size}" font-weight="${weight}" fill="${fill}">${text}</text>`;
+  return `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central" font-family="${escapeXml(font)}" font-size="${size}" font-weight="${weight}" fill="${escapeXml(fill)}">${escapeXml(text)}</text>`;
 };
 
 const arrowDefs = (prefix: string): string =>

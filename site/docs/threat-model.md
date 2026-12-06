@@ -112,7 +112,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/markers/:name/ignore`
 - `POST /v1/guidelines`, `POST /v1/guidelines/:version/rollback`
 - `POST /v1/memories`, `PATCH /v1/memories/:id`, `DELETE /v1/memories/:id`, `POST /v1/memories/:id/accept`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/restore`, `POST /v1/memories/:id/promote`, `POST /v1/memory-judgements/shown`
-- `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`
+- `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`, `POST /v1/runs/:id/evolve-skill`
 - `POST /v1/lsp/restart`, `POST /v1/lsp/stop`
 - `GET /v1/computer-use/doctor`, `GET /v1/sessions/:id/computer-use`, `POST /v1/sessions/:id/computer-use/toggle`, `POST /v1/sessions/:id/computer-use/viewer`, `POST /v1/sessions/:id/computer-use/takeover`, `POST /v1/sessions/:id/computer-use/resume`, `POST /v1/sessions/:id/computer-use/stop`, `POST /v1/sessions/:id/computer-use/verify`
 - `PUT /v1/trust`, `DELETE /v1/trust`
@@ -131,8 +131,8 @@ The read-only skill routes (`GET /v1/skills/inspect` and `GET /v1/runs/:id/skill
 
 Nine verification and diagnostics capabilities are exposed as built-in AI tools so users can invoke them in natural language without granting the model administrative authority:
 
-- **Read-only tools (`PolicyVerify`, `SandboxCheck`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`)** perform no workspace or settings mutations, reject paths outside the workspace, and run without prompting.
-- **Gated write tools (`TraceAttest`, `SkillEvolve`, `ComputerVerify`)** enforce strict runtime guards: `TraceAttest` is auto-allowed for `verify`, `pubkey`, and in-memory `attest`, but writing an `out` file inside the workspace asks for human approval in `manual` mode; `SkillEvolve` auto-allows `dryRun: true` previews, but saving `SKILL.md` always requires `humanOnly` approval (even in `auto` or `bypassPermissions` mode) and refuses overwrites; `ComputerVerify` enforces the same interactive-session, `/computer-use on`, `plan`-mode denial, and Take Control boundaries as `ComputerAct`.
+- **Read-only tools (`PolicyVerify`, `SandboxCheck`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`)** perform no workspace or settings mutations, reject paths outside the workspace, respect `Read(...)` deny/ask rules when reading a standalone `file`, and otherwise run without prompting.
+- **Gated write tools (`TraceAttest`, `SkillEvolve`, `ComputerVerify`)** enforce strict runtime guards and file rules: `TraceAttest` is auto-allowed for `pubkey`, in-memory `attest`, and allowed workspace `verify` reads, while writing an `out` file respects `Edit(...)` rules, asks in `manual` mode, and always requires `humanOnly` approval on protected paths; `SkillEvolve` auto-allows `dryRun: true` previews, but saving `SKILL.md` always requires `humanOnly` approval (even in `auto` or `bypassPermissions` mode) and refuses overwrites; `ComputerVerify` respects `Read(...)` rules on `specPath` and enforces the same interactive-session, `/computer-use on`, `plan`-mode denial, and Take Control boundaries as `ComputerAct`.
 - **Human-only boundary preserved:** Trust, permission rules, settings, login, hooks, MCP mutations, memory review acceptance, held peer-message approval, and permission-mode escalation are never exposed as AI tools.
 
 ## Other processes of the same account

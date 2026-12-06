@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { nodeFileSystem, parseOutsideJson } from '@momonga/foundation';
 import {
   COMPUTER_ACT_TOOL_NAME,
@@ -268,7 +269,7 @@ export const createComputerVerifyTool = (host?: ComputerUseToolHost) =>
     tier: 'optional',
     kind: 'other',
     sideEffect: 'write',
-    subjectKind: 'none',
+    subjectKind: 'path',
     description:
       'Runs a declarative 3-OS GUI E2E verification spec JSON file (inside the workspace) against a live desktop application via Computer Use (macOS Accessibility, Windows UIA, Linux X11/Wayland + AT-SPI2). Returns step-by-step pass/fail results, visible accessibility-tree diagnostics on failure, and a SHA-256 screenshot digest on pass. Requires an interactive session with Computer Use enabled.',
     conciseDescription:
@@ -290,7 +291,19 @@ export const createComputerVerifyTool = (host?: ComputerUseToolHost) =>
     },
     timeoutMs: MAX_RUN_TIMEOUT_MS,
     title: (input) => `ComputerVerify ${input.specPath}`,
-    subject: () => ({ kind: 'none', tool: COMPUTER_VERIFY_TOOL_NAME }),
+    locations: (input, ctx) =>
+      typeof input.specPath === 'string' && input.specPath.trim() !== ''
+        ? [{ path: path.resolve(ctx.cwd, input.specPath.trim()) }]
+        : [],
+    subject: (input, ctx) => ({
+      kind: 'path',
+      tool: COMPUTER_VERIFY_TOOL_NAME,
+      paths:
+        typeof input.specPath === 'string' && input.specPath.trim() !== ''
+          ? [path.resolve(ctx.cwd, input.specPath.trim())]
+          : [],
+      access: 'read',
+    }),
     precondition: async (input) => {
       if (input.specPath.trim() === '') throw new ToolInputError('specPath must be a non-empty relative path.');
     },

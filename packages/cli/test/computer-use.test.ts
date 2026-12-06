@@ -210,6 +210,18 @@ describe('/computer-use slash command', () => {
     expect(port.verify).toHaveBeenCalledWith('.momonga/gui-e2e.json', expect.any(AbortSignal));
     expect(messages.at(-1)).toContain('PASSED');
 
+    await computerUseCommand.run('verify "specs/my gui.json"', context);
+    expect(port.verify).toHaveBeenCalledWith('specs/my gui.json', expect.any(AbortSignal));
+
+    await computerUseCommand.run('verify "unclosed', context);
+    expect(messages.at(-1)).toContain('/computer-use was not run:');
+
+    await computerUseCommand.run('on --unknown', context);
+    expect(messages.at(-1)).toBe('usage: /computer-use on [--save]');
+
+    await computerUseCommand.run('doctor --unknown', context);
+    expect(messages.at(-1)).toBe('usage: /computer-use doctor [--request]');
+
     await computerUseCommand.run('verify', context);
     expect(messages.at(-1)).toContain('usage: /computer-use verify <spec-path>');
 
