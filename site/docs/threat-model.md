@@ -125,7 +125,15 @@ Read-only integrity routes (`GET /v1/memories/verify`, `GET /v1/runs/:id/ledger/
 
 ## Skill inspection and evolution routes
 
-The read-only skill routes (`GET /v1/skills/inspect` and `GET /v1/runs/:id/skill-source`) report active `security.vigil` and `security.skillGuard` settings, folder `tracePolicies`, parsed `SKILL.md` `policy:` frontmatter, parse errors (`policyError`), monotonic narrowing notes, and run provenance/tool summaries without altering state or activating skills. Skill evolution (`momonga skill evolve` / `/skills evolve`) refuses tainted runs, unclean ledgers, sensitive paths, and workspace escapes, and proves the synthesized `policy:` with Z3 before writing `SKILL.md`.
+The read-only skill routes (`GET /v1/skills/inspect` and `GET /v1/runs/:id/skill-source`) report active `security.vigil` and `security.skillGuard` settings, folder `tracePolicies`, parsed `SKILL.md` `policy:` frontmatter, parse errors (`policyError`), monotonic narrowing notes, and run provenance/tool summaries without altering state or activating skills. Skill evolution (`/skills evolve`, `SkillEvolve`, or `momonga skill evolve`) refuses tainted runs, unclean ledgers, sensitive paths, and workspace escapes, and proves the synthesized `policy:` with Z3 before writing `SKILL.md`.
+
+## Built-in verification and diagnostics tools
+
+Nine verification and diagnostics capabilities are exposed as built-in AI tools so users can invoke them in natural language without granting the model administrative authority:
+
+- **Read-only tools (`PolicyVerify`, `SandboxCheck`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`)** perform no workspace or settings mutations, reject paths outside the workspace, and run without prompting.
+- **Gated write tools (`TraceAttest`, `SkillEvolve`, `ComputerVerify`)** enforce strict runtime guards: `TraceAttest` is auto-allowed for `verify`, `pubkey`, and in-memory `attest`, but writing an `out` file inside the workspace asks for human approval in `manual` mode; `SkillEvolve` auto-allows `dryRun: true` previews, but saving `SKILL.md` always requires `humanOnly` approval (even in `auto` or `bypassPermissions` mode) and refuses overwrites; `ComputerVerify` enforces the same interactive-session, `/computer-use on`, `plan`-mode denial, and Take Control boundaries as `ComputerAct`.
+- **Human-only boundary preserved:** Trust, permission rules, settings, login, hooks, MCP mutations, memory review acceptance, held peer-message approval, and permission-mode escalation are never exposed as AI tools.
 
 ## Other processes of the same account
 
