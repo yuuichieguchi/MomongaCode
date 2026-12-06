@@ -88,15 +88,15 @@ describe('createDiagnosticsTools', () => {
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     const ctx = stubContext(process.cwd());
 
-    expect(await byName.get(POLICY_VERIFY_TOOL_NAME)!.execute({ file: '.claude/settings.json' }, ctx)).toEqual({
+    expect(await byName.get(POLICY_VERIFY_TOOL_NAME)!.execute({ file: '.claude/settings.json' }, ctx, undefined)).toEqual({
       status: 'completed',
       output: 'policy:.claude/settings.json',
     });
-    expect(await byName.get(SANDBOX_CHECK_TOOL_NAME)!.execute({}, ctx)).toEqual({
+    expect(await byName.get(SANDBOX_CHECK_TOOL_NAME)!.execute({}, ctx, undefined)).toEqual({
       status: 'completed',
       output: 'sandbox:ok',
     });
-    expect(await byName.get(MEMORY_VERIFY_TOOL_NAME)!.execute({}, ctx)).toEqual({
+    expect(await byName.get(MEMORY_VERIFY_TOOL_NAME)!.execute({}, ctx, undefined)).toEqual({
       status: 'failed',
       output: 'status: tampered',
     });
@@ -146,16 +146,18 @@ describe('createComputerVerifyTool', () => {
       expect(tool.name).toBe(COMPUTER_VERIFY_TOOL_NAME);
 
       await expect(
-        tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: false, computerUse: host })),
+        tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: false, computerUse: host }), undefined),
       ).rejects.toThrow(ToolExecutionError);
 
       await expect(
-        tool.execute({ specPath: '../escape.json' }, stubContext(tmpDir, { interactive: true, computerUse: host })),
+        tool.execute({ specPath: '../escape.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined),
       ).rejects.toThrow(ToolExecutionError);
 
-      const result = await tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }));
+      const result = await tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined);
       expect(result.status).toBe('completed');
-      expect(result.output).toContain('PASSED');
+      if (result.status !== 'pending') {
+        expect(result.output).toContain('PASSED');
+      }
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

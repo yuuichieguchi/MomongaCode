@@ -31,6 +31,7 @@ import type {
   RunSkillSourceResponse,
   RunSkillSourceStep,
   RunTraceView,
+  SkillPolicySpec,
   TraceAttestationEvidence,
 } from '@momonga/protocol';
 import { formatSandboxCheckReport, runSandboxCheck } from '@momonga/sandbox';
@@ -544,7 +545,11 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
         const [skillSet, securityConfig, rules] = await Promise.all([
           options.skills.load(session, signal),
           options.settings.security?.(session, signal) ??
-            Promise.resolve({ security: defaultSecuritySettings(), skillPolicies: {}, tracePolicies: [] }),
+            Promise.resolve({
+              security: defaultSecuritySettings(),
+              skillPolicies: {} as Readonly<Record<string, SkillPolicySpec>>,
+              tracePolicies: [],
+            }),
           options.settings.rules(session, signal),
         ]);
         const denyRules = rules.filter((rule) => rule.effect === 'deny');

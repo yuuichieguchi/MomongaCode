@@ -515,8 +515,12 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
     if (guardInput.tool.name === TRACE_ATTEST_TOOL_NAME) {
       const raw = isRecord(guardInput.input) ? guardInput.input : {};
       const action = typeof raw['action'] === 'string' ? raw['action'] : 'attest';
-      const writesFile = action === 'attest' && typeof raw['out'] === 'string' && raw['out'].trim() !== '';
+      const outPath = typeof raw['out'] === 'string' ? raw['out'].trim() : '';
+      const writesFile = action === 'attest' && outPath !== '';
       if (!writesFile) return { kind: 'allow', overrideModeAsk: true };
+      if (session.permissionMode === 'manual') {
+        return { kind: 'ask', reason: `Writing signed execution attestation to ${outPath} requires permission` };
+      }
       return base;
     }
     if (guardInput.tool.name === SKILL_EVOLVE_TOOL_NAME) {
