@@ -33,7 +33,16 @@ MomongaCode is built around formal verification and verifiable runtime guarantee
 
 MomongaCode backs its permission rules, execution ledgers, skills, and OS sandboxes with Z3 proofs, TLA+ models, and cryptographic seals.
 
-It embeds a Z3 SMT solver, checks core state machines against 44 TLA+ specifications, verifies HMAC-chained execution ledgers (`/trace verify`), signs Ed25519 Proof-Carrying PR attestations (`/trace attest` and offline `/trace verify-attestation`), checks memory authority seals (`/memory verify`), distills clean runs into Z3-verified least-privilege skills (`/skills evolve`), and tests its own Seatbelt, bubblewrap, and Windows MXC boundaries live on the host. Every one of these capabilities is also exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can simply ask for them in plain language during any session without memorizing slash commands. Every permission rule is verified against secret reachability and deny precedence with counterexamples replayed against the real decision function, while `/policy verify` checks VIGIL skill/trace contracts and SkillGuard taint-to-sink confinement (`/policy verify --file` checks standalone `settings.json` or `opencode.json` files offline and `/sandbox check` exercises live isolation boundaries without a model or daemon). See [Formal verification](verification.md) for proved properties and TLA+ details.
+| Layer | What is verified | Slash command & AI tool |
+| --- | --- | --- |
+| **Z3 policy & skill proofs** | Deny precedence, secret reachability (with counterexamples replayed against the real decision function), VIGIL skill/trace contracts, and SkillGuard taint-to-sink confinement; `--file` checks standalone `settings.json` or `opencode.json` files offline | `/policy verify` · `PolicyVerify` |
+| **TLA+ state machines** | Core runtime, approval, handover, and verification state machines model-checked against 44 TLA+ specifications | [Formal verification](verification.md) |
+| **Ledgers & PR attestations** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR attestations verified offline | `/trace verify`, `/trace attest` · `TraceInspect`, `TraceAttest` |
+| **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
+| **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
+| **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
+
+> **Ask in plain language:** Every verification and diagnostics capability is exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Formal verification](verification.md) for proved properties and TLA+ details.
 
 ### Adaptive Agent Memory & Context Orchestration
 

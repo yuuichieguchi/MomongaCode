@@ -279,3 +279,51 @@ export const memoryAutoReviewDiagram = (): string => {
     ].join(''),
   );
 };
+
+export const formalVerificationDiagram = (): string => {
+  const p = 'fv';
+  return svg(
+    860,
+    212,
+    [
+      arrowDefs(p),
+      // Top-left: Z3 & TLA+
+      box(20, 18, 250, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(145, 42, 'Z3 SMT & 44 TLA+ Specs', { size: 13, weight: 700 }),
+      label(145, 63, 'Policy rules · VIGIL · SkillGuard', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(145, 81, 'Deny precedence & secret reachability', { size: 10.5, weight: 500, fill: 'var(--notice)' }),
+
+      // Bottom-left: Crypto & Attestations
+      box(20, 116, 250, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-fur)'),
+      label(145, 140, 'Cryptographic Ledgers', { size: 13, weight: 700 }),
+      label(145, 161, 'HMAC-chained PoEM & memory seals', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(145, 179, 'Ed25519 Proof-Carrying PRs', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Middle-top: Skill evolution
+      box(306, 18, 236, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--success)'),
+      label(424, 42, 'Least-Privilege Skills', { size: 13, weight: 700 }),
+      label(424, 63, 'Clean runs → Z3-verified SKILL.md', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(424, 81, '/skills evolve · SkillEvolve', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Middle-bottom: Live OS Sandbox
+      box(306, 116, 236, 78, 'var(--line-strong)', 'var(--page-background)', 'var(--warning)'),
+      label(424, 140, 'Live OS Isolation Checks', { size: 13, weight: 700 }),
+      label(424, 161, 'Seatbelt · bubblewrap · Win MXC', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(424, 179, '/sandbox check · SandboxCheck', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      // Arrows into right column
+      pathArrow(p, 'M 270 57 L 302 57', 'var(--banner-membrane)', false, true),
+      pathArrow(p, 'M 270 155 L 302 155', 'var(--notice)', false, false),
+      pathArrow(p, 'M 542 57 L 572 57 L 572 90 L 598 90', 'var(--banner-membrane)', false, true),
+      pathArrow(p, 'M 542 155 L 572 155 L 572 122 L 598 122', 'var(--notice)', false, false),
+
+      // Right: Invocation surface
+      box(602, 34, 238, 144, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(721, 64, 'Ask in Plain Language', { size: 13.5, weight: 700, fill: 'var(--success)' }),
+      label(721, 88, '9 built-in AI verification tools', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(721, 110, 'Same runtime safety boundaries', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(721, 136, 'or /policy · /sandbox · /trace', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+      label(721, 156, '/memory verify · /skills evolve', { size: 10.5, weight: 500, fill: 'var(--notice)', mono: true }),
+    ].join(''),
+  );
+};
