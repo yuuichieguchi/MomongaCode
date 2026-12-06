@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   COST_INSPECT_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
@@ -10,7 +11,7 @@ import {
   TRACE_INSPECT_TOOL_NAME,
   isValidSkillName,
 } from '@momonga/protocol';
-import type { PermissionMode } from '@momonga/protocol';
+import type { PermissionMode, ToolFile } from '@momonga/protocol';
 import { ToolInputError, defineTool } from '../types.ts';
 import type { AnyTool } from '../types.ts';
 
@@ -63,6 +64,8 @@ export type MemoryVerifyInput = Record<string, never>;
 export type DiagnosticsToolResult = {
   readonly ok: boolean;
   readonly output: string;
+  readonly files?: ToolFile[];
+  readonly mutated?: true;
 };
 
 export type DiagnosticsToolPort = {
@@ -80,24 +83,29 @@ export type DiagnosticsToolsOptions = {
   readonly port: DiagnosticsToolPort;
 };
 
+const isWithin = (base: string, target: string): boolean => {
+  const rel = path.relative(path.resolve(base), path.resolve(target));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
 export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTool[] => [
   defineTool<TraceAttestInput>({
     name: TRACE_ATTEST_TOOL_NAME,
     tier: 'optional',
     kind: 'other',
     sideEffect: 'write',
-    subjectKind: 'none',
+    subjectKind: 'path',
     description:
       'Signs or verifies Ed25519 Proof-Carrying PR execution attestations binding git HEAD, diff SHA-256, HMAC execution ledger, and verified post-mutation checks. Use action "attest" (default) to sign a run and optionally write to "out" or render PR Markdown; use "verify" to verify an attestation JSON file offline; use "pubkey" to print the host signing public key.',
     conciseDescription: 'Signs or verifies Ed25519 Proof-Carrying PR execution attestations and prints the signing public key.',
     conciseParameterDescriptions: {
-      action: 'attest (default), verify, or pubkey',
-      runId: 'Run ID to attest (defaults to latest run)',
-      filePath: 'Attestation JSON file path to verify',
-      out: 'Relative workspace file path to write the signed attestation JSON',
-      markdown: 'Return PR-ready Markdown certificate when attesting',
-      checkGit: 'Also verify git HEAD and diff SHA-256 against current workspace',
-      publicKeyPath: 'Optional trusted Ed25519 public key PEM file path',
+      action: 'attest, verify, or pubkey',
+      runId: 'Run ID to attest',
+      filePath: 'Attestation JSON file path',
+      out: 'Relative output file path',
+      markdown: 'Output PR Markdown certificate',
+      checkGit: 'Check git HEAD and diff SHA-256',
+      publicKeyPath: 'Trusted Ed25519 public key PEM path',
     },
     inputSchema: {
       type: 'object',
@@ -119,7 +127,47 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
       if (action === 'pubkey') return 'TraceAttest pubkey';
       return `TraceAttest ${input.runId ?? 'latest'}${input.out ? ` -> ${input.out}` : ''}`;
     },
-    subject: () => ({ kind: 'none', tool: TRACE_ATTEST_TOOL_NAME }),
+    locations: (input, ctx) => {
+      const action = input.action ?? 'attest';
+      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+        return [{ path: path.resolve(ctx.cwd, input.out.trim()) }];
+      }
+      if (action === 'verify' && typeof input.filePath === 'string' && input.filePath.trim() !== '') {
+        return [{ path: path.resolve(ctx.cwd, input.filePath.trim()) }];
+      }
+      return [];
+    },
+    subject: (input, ctx) => {
+      const action = input.action ?? 'attest';
+      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+        return {
+          kind: 'path',
+          tool: TRACE_ATTEST_TOOL_NAME,
+          paths: [path.resolve(ctx.cwd, input.out.trim())],
+          access: 'write',
+        };
+      }
+      if (action === 'verify') {
+        const readPaths: string[] = [];
+        if (typeof input.filePath === 'string' && input.filePath.trim() !== '') {
+          readPaths.push(path.resolve(ctx.cwd, input.filePath.trim()));
+        }
+        if (typeof input.publicKeyPath === 'string' && input.publicKeyPath.trim() !== '') {
+          const resolvedKey = path.resolve(ctx.cwd, input.publicKeyPath.trim());
+          const hostAttestationDir = path.join(ctx.home, '.momonga', 'attestation');
+          if (!isWithin(hostAttestationDir, resolvedKey)) {
+            readPaths.push(resolvedKey);
+          }
+        }
+        return {
+          kind: 'path',
+          tool: TRACE_ATTEST_TOOL_NAME,
+          paths: readPaths,
+          access: 'read',
+        };
+      }
+      return { kind: 'path', tool: TRACE_ATTEST_TOOL_NAME, paths: [], access: 'read' };
+    },
     precondition: async (input) => {
       if ((input.action ?? 'attest') === 'verify' && (!input.filePath || input.filePath.trim() === '')) {
         throw new ToolInputError('TraceAttest with action "verify" requires filePath.');
@@ -127,7 +175,12 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     },
     execute: async (input, ctx) => {
       const res = await port.traceAttest(input, ctx.signal);
-      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.files === undefined ? {} : { files: res.files }),
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
     },
   }),
 
@@ -169,7 +222,12 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     },
     execute: async (input, ctx) => {
       const res = await port.skillEvolve(input, ctx.signal);
-      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.files === undefined ? {} : { files: res.files }),
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
     },
   }),
 
@@ -182,11 +240,11 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
       'Formally verifies permission rules, secret reachability, VIGIL skill/trace contracts, and SkillGuard confinement using the built-in Z3 SMT solver. Pass "file" to verify a standalone MomongaCode settings.json, Claude Code .claude/settings.json, or OpenCode opencode.json file offline.',
     conciseDescription: 'Formally verifies folder permission rules or an external settings file with the built-in Z3 SMT solver.',
     conciseParameterDescriptions: {
-      file: 'Optional relative path to a standalone settings file to verify offline',
-      format: 'auto, settings-json, or opencode-json (used with file)',
-      mode: 'Optional permission mode override',
-      secrets: 'Additional secret paths to check reachability against',
-      mandate: 'Optional named user mandate to verify',
+      file: 'Relative path to standalone settings file',
+      format: 'auto, settings-json, or opencode-json',
+      mode: 'Permission mode override',
+      secrets: 'Extra secret paths',
+      mandate: 'Mandate name',
     },
     inputSchema: {
       type: 'object',
@@ -239,7 +297,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
       'Inspects discovered skills, declarative SKILL.md policy contracts, active security.vigil and security.skillGuard settings, trace policies, and monotonic narrowing notes for the current folder.',
     conciseDescription: 'Inspects discovered skills, VIGIL/SkillGuard policy contracts, and narrowing notes for this folder.',
     conciseParameterDescriptions: {
-      name: 'Optional specific skill name to inspect',
+      name: 'Skill name filter',
     },
     inputSchema: {
       type: 'object',

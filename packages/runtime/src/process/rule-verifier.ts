@@ -6,6 +6,7 @@ import type { PolicyHostFilesystem } from '@momonga/policy';
 import { createPolicyFilesystem, resolveBashPath } from '@momonga/tools';
 import type { ShellHost } from '@momonga/tools';
 import { RULE_VERIFY_LOAD_ALLOWANCE_MS } from '@momonga/protocol';
+import type { PermissionMode } from '@momonga/protocol';
 import type { RuleVerification, RuleVerifierPort } from '../ports.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { RULE_VERIFIER_THREAD_CODE } from './rule-verifier-thread-code.generated.ts';
@@ -129,6 +130,66 @@ export type ProductRuleVerifierDeps = {
   clock: Clock;
   budgetMs: number;
 };
+
+export type StandalonePolicyFileRequest = {
+  readonly file: string;
+  readonly format: 'auto' | 'settings-json' | 'opencode-json';
+  readonly home: string;
+  readonly cwd: string;
+  readonly platform: NodeJS.Platform;
+  readonly modeOverride?: PermissionMode;
+  readonly secrets?: readonly string[];
+};
+
+export type StandalonePolicyFileVerifier = (
+  request: StandalonePolicyFileRequest,
+  signal: AbortSignal,
+) => Promise<{ readonly ok: boolean; readonly output: string }>;
+
+const verifyPolicyFileWithHost =
+  (host: RuleSolverHost): StandalonePolicyFileVerifier =>
+  async (request, signal) => {
+    const verifier = await host.loadVerifier();
+    try {
+      const recipe = await host.recipe(verifier);
+      const solver =
+        recipe.kind === 'bundled'
+          ? { entry: recipe.entry, ...(recipe.wasmBinary === undefined ? {} : { wasmBinary: recipe.wasmBinary }) }
+          : { entry: recipe.entry };
+      const result = await verifier.verifyPolicyFiles({
+        files: [request.file],
+        format: request.format,
+        home: request.home,
+        cwd: request.cwd,
+        platform: request.platform,
+        signal,
+        solver,
+        ...(request.modeOverride === undefined ? {} : { modeOverride: request.modeOverride }),
+        ...(request.secrets === undefined || request.secrets.length === 0 ? {} : { secrets: request.secrets }),
+      });
+      return { ok: result.exitCode === 0, output: result.text };
+    } catch (error) {
+      if (error instanceof verifier.PolicyFileError) {
+        return { ok: false, output: error.message };
+      }
+      throw error;
+    }
+  };
+
+export const defaultStandalonePolicyFileVerifier: StandalonePolicyFileVerifier = verifyPolicyFileWithHost(
+  installedRuleSolver(import.meta.url),
+);
+
+export const createStandalonePolicyFileVerifier = ({
+  solver,
+  paths,
+  locks,
+}: {
+  readonly solver: RuleSolverSource | undefined;
+  readonly paths: Pick<MomongaPaths, 'executables'>;
+  readonly locks: LayoutLocks;
+}): StandalonePolicyFileVerifier =>
+  solver === undefined ? defaultStandalonePolicyFileVerifier : verifyPolicyFileWithHost(solver(paths, locks));
 
 export const productRuleVerifier = ({ solver, paths, locks, timers, shellHost, env, clock, budgetMs }: ProductRuleVerifierDeps): RuleVerifierPort =>
   createRuleVerifier({

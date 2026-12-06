@@ -1,6 +1,9 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { computeFileRules } from '@momonga/policy';
+import { HOST_SANDBOX_KIND, protectedSetWith, testProbes } from '@momonga/testkit';
+import { nodeFileSystem, resolveLayoutLocks, ruleEnforcementOf, systemClock, systemRandom } from '@momonga/foundation';
 import {
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
@@ -17,9 +20,10 @@ import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
 import { createBuiltinTools, createComputerUseTools, createDiagnosticsTools } from '@momonga/tools';
 import type { ComputerUseDriver, DiagnosticsToolPort } from '@momonga/tools';
 import { createComputerUseManager } from '../../src/process/computer-use-manager.ts';
+import { createDiagnosticsPort } from '../../src/process/diagnostics-port.ts';
 import type { DiagnosticsPort } from '../../src/ports.ts';
 import { attachClient, startRun } from './client-hooks-fixtures.ts';
-import { makeEnv } from './harness.ts';
+import { EXTRA_ROOT, diskSkillsPort, makeEnv } from './harness.ts';
 import { callsStep, textStep } from './scripts.ts';
 
 const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] } => {
@@ -27,7 +31,13 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
   const toolPort: DiagnosticsToolPort = {
     traceAttest: async (input) => {
       calls.push(`TraceAttest:${input.action ?? 'attest'}:${input.out ?? ''}`);
-      return { ok: true, output: `attested ${input.action ?? 'attest'}` };
+      return {
+        ok: true,
+        output: `attested ${input.action ?? 'attest'}`,
+        ...(input.out === undefined
+          ? {}
+          : { files: [{ path: path.resolve('/tmp', input.out), access: 'write' as const }], mutated: true as const }),
+      };
     },
     skillEvolve: async (input) => {
       calls.push(`SkillEvolve:${input.name}:dryRun=${String(input.dryRun === true)}`);
@@ -106,7 +116,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
       'SkillEvolve:verify-pr:dryRun=true',
     ]);
 
-    // 2. TraceAttest with out writes a file -> asks for approval in manual mode
+    // 2. TraceAttest with out writes a file -> asks for approval in manual mode with valid suggestedRule
     env.gateway.script.push(
       callsStep([{ callId: 'c_att_out', name: TRACE_ATTEST_TOOL_NAME, args: { action: 'attest', out: 'att.json' } }]),
       textStep('Signed and wrote att.json.'),
@@ -116,6 +126,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(env.run(outRun.id).status).toBe('WAITING_HUMAN');
     const outPending = await env.store.pendingApprovalViews(outRun.id);
     expect(outPending).toHaveLength(1);
+    expect(outPending[0]?.suggestedRule).toBe(TRACE_ATTEST_TOOL_NAME);
     await env.store.resolveApproval(outPending[0]!.id, 'allow_once', 'tui');
     expect(await env.runOnce(worker)).toBe('yielded');
     expect(env.run(outRun.id).status).toBe('COMPLETED');
@@ -147,6 +158,210 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(await env.runOnce(worker)).toBe('yielded');
     expect(env.run(evolveRun.id).status).toBe('COMPLETED');
     expect(diag.calls).toContain('SkillEvolve:verify-pr:dryRun=false');
+  });
+
+  it('enforces protected-path human approval and Edit(...) deny rules on TraceAttest(out) in acceptEdits and bypassPermissions', async () => {
+    const env = await makeEnv({ mode: 'acceptEdits' });
+    env.settings.toolsValue = { ...env.settings.toolsValue, deferral: false, conciseDescriptions: false };
+    await writeFile(path.join(env.project, 'AGENTS.md'), '# Mandate\n', 'utf8');
+    env.settings.extraRules.push({ effect: 'deny', rule: 'Edit(blocked/**)' });
+
+    const diag = createStubDiagnosticsPort();
+    const tuiClient = attachClient(env, env.session.id, { kind: 'tui' });
+    const worker = env.worker('worker-protected', {
+      diagnostics: diag.port,
+      toolList: () => [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER)],
+      tools: {
+        policyFor: async (target, policyOptions) => {
+          const roots = [target.cwd, EXTRA_ROOT];
+          const fileRules = await computeFileRules(policyOptions.rules, roots, env.sessionTmpDir, ruleEnforcementOf(HOST_SANDBOX_KIND), testProbes());
+          const protectedSet = protectedSetWith(roots, [path.join(env.project, 'AGENTS.md')]);
+          return {
+            roots,
+            sandboxPolicy: {
+              writableRoots: [env.project],
+              writeDenied: [],
+              protectedSet,
+              writeDeniedLiterals: [],
+              fileRules,
+              readDenied: [],
+              readAllowed: [env.sessionTmpDir],
+              network: 'deny',
+            },
+            tmpDir: env.sessionTmpDir,
+            env: policyOptions.env,
+          };
+        },
+      },
+    });
+
+    // 1. Edit(blocked/**) deny rule blocks TraceAttest writing to blocked/att.json even in acceptEdits
+    env.gateway.script.push(
+      callsStep([{ callId: 'c_denied_out', name: TRACE_ATTEST_TOOL_NAME, args: { action: 'attest', out: 'blocked/att.json' } }]),
+      textStep('Blocked as expected.'),
+    );
+    const deniedRun = await startRun(env, 'Try blocked path', { clientId: tuiClient.record.clientId });
+    expect(await env.runOnce(worker)).toBe('yielded');
+    expect(env.run(deniedRun.id).status).toBe('COMPLETED');
+    const deniedCompleted = env.ofType(deniedRun.id, 'tool.completed')[0];
+    expect(deniedCompleted?.status).toBe('failed');
+    expect(deniedCompleted?.denial?.source).toBe('rule');
+    expect(diag.calls).not.toContain('TraceAttest:attest:blocked/att.json');
+
+    // 2. Writing to protected AGENTS.md asks a person even in bypassPermissions mode
+    const bypassSession = env.store.createSession({
+      cwd: env.project,
+      env: {},
+      permissionMode: 'bypassPermissions',
+      bypassAllowed: true,
+      model: env.session.model,
+    });
+    const bypassClient = attachClient(env, bypassSession.id, { kind: 'tui' });
+    env.gateway.script.push(
+      callsStep([{ callId: 'c_prot_out', name: TRACE_ATTEST_TOOL_NAME, args: { action: 'attest', out: 'AGENTS.md' } }]),
+      textStep('Handled protected path.'),
+    );
+    const protRun = await startRun(env, 'Try protected overwrite', {
+      sessionId: bypassSession.id,
+      clientId: bypassClient.record.clientId,
+    });
+    expect(await env.runOnce(worker)).toBe('yielded');
+    expect(env.run(protRun.id).status).toBe('WAITING_HUMAN');
+    const protPending = await env.store.pendingApprovalViews(protRun.id);
+    expect(protPending).toHaveLength(1);
+    expect(protPending[0]?.reason).toContain('protected path');
+    expect(diag.calls).not.toContain('TraceAttest:attest:AGENTS.md');
+  });
+
+  it('isolates cross-folder runs and uses off-thread policyVerification in createDiagnosticsPort', async () => {
+    const env = await makeEnv({ mode: 'manual' });
+    env.settings.toolsValue = { ...env.settings.toolsValue, deferral: false, conciseDescriptions: false };
+    const otherFolder = path.join(env.home, 'other-repo');
+    await mkdir(otherFolder, { recursive: true });
+    const otherSession = env.store.createSession({
+      cwd: otherFolder,
+      env: {},
+      permissionMode: 'manual',
+      model: env.session.model,
+    });
+
+    const lockDir = path.join(env.home, 'diag-locks');
+    await mkdir(lockDir, { recursive: true });
+    const policySpy = vi.fn(async () => ({
+      fingerprint: 'fp',
+      stored: false,
+      exitCode: 1,
+      text: 'refuted',
+      findings: {
+        results: [
+          {
+            id: 'vigil-contracts',
+            verdict: { status: 'refuted', findings: [{ message: 'candidate skill violates trace policy' }] },
+          },
+        ],
+      },
+    }));
+    const port = createDiagnosticsPort({
+      store: env.store,
+      home: env.home,
+      platform: process.platform,
+      clock: systemClock,
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock: resolveLayoutLocks({ callLocks: lockDir, lockProof: lockDir }).mechanism,
+      helperSelf: { execPath: process.execPath },
+      tmpdir: env.home,
+      sandboxKind: async () => 'seatbelt',
+      skills: diskSkillsPort(env.home),
+      settings: env.settings,
+      policyVerification: policySpy,
+      runTrace: async () => undefined,
+      runCost: async () => ({ report: {} as never, text: '$0.00' }),
+      runCostBreakdown: async () => ({ breakdown: {} as never, text: '$0.00' }),
+    });
+
+    // Finish a clean run in env.project so SkillEvolve can distill it across sessions
+    env.gateway.script.push(
+      callsStep([{ callId: 'c_read', name: 'Read', args: { file_path: 'README.md' } }]),
+      textStep('Read README.'),
+    );
+    await writeFile(path.join(env.project, 'README.md'), 'hello\n', 'utf8');
+    await env.store.trust.setAsked(env.project, 'trusted', new AbortController().signal);
+    const tuiClient = attachClient(env, env.session.id, { kind: 'tui' });
+    const worker = env.worker('worker-clean', {
+      toolList: () => [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER)],
+    });
+    const cleanRun = await startRun(env, 'Read README cleanly', { clientId: tuiClient.record.clientId });
+    expect(await env.runOnce(worker)).toBe('yielded');
+    expect(env.run(cleanRun.id).status).toBe('COMPLETED');
+
+    const otherCreated = await env.store.createRunAndEnqueue(otherSession.id, {
+      input: 'Secret prompt from other repo',
+      timeoutMs: 30_000,
+      limits: {},
+      pins: {},
+    });
+    expect(otherCreated.kind).toBe('created');
+    if (otherCreated.kind !== 'created') throw new Error('expected created run');
+    const otherRunId = otherCreated.run.id;
+
+    // Open a brand-new session in the SAME folder to test cross-session defaultRunIdFor + cross-folder isolation
+    const secondSession = env.store.createSession({
+      cwd: env.project,
+      env: {},
+      permissionMode: 'manual',
+      model: env.session.model,
+    });
+    const loaded = await port.load(secondSession, 'in-flight-run', new AbortController().signal);
+    const byName = new Map(loaded.tools.map((t) => [t.name, t]));
+    const ctx = { signal: new AbortController().signal, session: { cwd: env.project } } as never;
+
+    // Cross-folder runId is rejected across TraceAttest, SkillEvolve, TraceInspect, and CostInspect
+    for (const toolName of [TRACE_ATTEST_TOOL_NAME, TRACE_INSPECT_TOOL_NAME, COST_INSPECT_TOOL_NAME] as const) {
+      const res = await byName.get(toolName)!.execute({ runId: otherRunId }, ctx, undefined);
+      expect(res.status).toBe('failed');
+      if (res.status !== 'pending') expect(res.output).toContain('belongs to a different folder');
+    }
+    const crossEvolve = await byName
+      .get(SKILL_EVOLVE_TOOL_NAME)!
+      .execute({ name: 'cross-leak', runId: otherRunId, dryRun: true }, ctx, undefined);
+    expect(crossEvolve.status).toBe('failed');
+    if (crossEvolve.status !== 'pending') expect(crossEvolve.output).toContain('belongs to a different folder');
+
+    // Same-folder cross-session defaultRunIdFor finds cleanRun and delegates Z3 check to policyVerification
+    const evolveRes = await byName.get(SKILL_EVOLVE_TOOL_NAME)!.execute({ name: 'readme-check', dryRun: true }, ctx, undefined);
+    expect(policySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cwd: env.project,
+        candidateSkill: expect.objectContaining({ name: 'readme-check' }),
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(evolveRes.status).toBe('failed');
+    if (evolveRes.status !== 'pending') {
+      expect(evolveRes.output).toContain('candidate skill violates trace policy');
+    }
+
+    // Standalone PolicyVerify(file) runs through rule-verifier host and handles PolicyFileError cleanly
+    await mkdir(path.join(env.project, '.momonga'), { recursive: true });
+    await writeFile(
+      path.join(env.project, '.momonga', 'candidate.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'], deny: ['Read(~/.ssh/**)'] } }),
+      'utf8',
+    );
+    const validPolicyRes = await byName
+      .get(POLICY_VERIFY_TOOL_NAME)!
+      .execute({ file: '.momonga/candidate.json', format: 'settings-json' }, ctx, undefined);
+    expect(validPolicyRes.status).toBe('completed');
+    if (validPolicyRes.status !== 'pending') {
+      expect(validPolicyRes.output).toContain('No rule is refuted');
+    }
+
+    await writeFile(path.join(env.project, '.momonga', 'broken.json'), '{not-json', 'utf8');
+    const brokenPolicyRes = await byName
+      .get(POLICY_VERIFY_TOOL_NAME)!
+      .execute({ file: '.momonga/broken.json', format: 'settings-json' }, ctx, undefined);
+    expect(brokenPolicyRes.status).toBe('failed');
   });
 
   it('enforces interactive, Computer Use enabled, and human approval boundaries on ComputerVerify', async () => {

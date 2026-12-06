@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { defaultSandboxSetting, parseRule, RuleParseError } from '@momonga/config';
 import type { PermissionRule, RuleEffect } from '@momonga/config';
-import { hostPaths, momongaLayout, nodeFileSystem, parseOutsideJson, protectedSetFor, ruleEnforcementOf, systemTiming, systemWaitTiming, unixSocketPolicyOf } from '@momonga/foundation';
+import { canonicalHomeOf, hostPaths, momongaLayout, nodeFileSystem, parseOutsideJson, protectedSetFor, ruleEnforcementOf, systemTiming, systemWaitTiming, unixSocketPolicyOf } from '@momonga/foundation';
 import type { Clock, MomongaPaths, Timing } from '@momonga/foundation';
 import { askedBy, createHostFilesystem, nodeGlobPorts, resolveBashPath } from '@momonga/policy';
 import type { PolicyHostFilesystem } from '@momonga/policy';
@@ -346,16 +346,25 @@ const isExecutable = async (candidate: string): Promise<boolean> => {
 
 export const verifyPolicyFiles = async (options: VerifyPolicyFilesOptions): Promise<VerifyPolicyFilesResult> => {
   const pathsApi = hostPaths(options.signal);
-  const folder = await pathsApi.canonicalDirectory(options.cwd);
+  const [folder, home] = await Promise.all([
+    pathsApi.canonicalDirectory(options.cwd),
+    canonicalHomeOf(options.home, pathsApi),
+  ]);
   if (!folder.ok) throw new PolicyFileError(`the folder ${options.cwd} ${folder.reason}`);
   const cwd = folder.path;
-  const resolvedInputFiles = options.files.map((file) => path.resolve(options.cwd, file));
-  const loaded = await loadExternalPolicyFiles({ ...options, files: resolvedInputFiles, cwd });
+  const resolvedInputFiles = await Promise.all(
+    options.files.map(async (file) => {
+      const abs = path.resolve(options.cwd, file);
+      const parent = await pathsApi.canonicalDirectory(path.dirname(abs));
+      return parent.ok ? path.join(parent.path, path.basename(abs)) : abs;
+    }),
+  );
+  const loaded = await loadExternalPolicyFiles({ ...options, home, files: resolvedInputFiles, cwd });
 
   const platform = options.platform;
   const sandboxKind = defaultSandboxSetting(platform);
   const fsPort = options.fs ?? createHostFilesystem(platform, () => resolveBashPath(platform, { isExecutable, env: process.env }), process.env, nodeGlobPorts());
-  const layout = options.paths ?? momongaLayout(options.home, platform, process.env);
+  const layout = options.paths ?? momongaLayout(home, platform, process.env);
   const roots = [cwd];
   const protectedSet = await protectedSetFor(roots, askedBy(fsPort, options.signal));
   const secretLocations = secretLocationsOf(layout, options.secrets ?? []);
@@ -372,7 +381,7 @@ export const verifyPolicyFiles = async (options: VerifyPolicyFilesOptions): Prom
       rules: loaded.rules,
       roots,
       mode: loaded.mode,
-      home: options.home,
+      home,
       cwd,
       protectedSet,
       fs: fsPort,

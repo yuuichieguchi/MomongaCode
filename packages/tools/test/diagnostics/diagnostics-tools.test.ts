@@ -20,11 +20,23 @@ import {
   createDiagnosticsTools,
   validateToolInput,
 } from '@momonga/tools';
-import type { ComputerUseToolHost, DiagnosticsToolPort, ToolContext } from '@momonga/tools';
+import type { ComputerUseToolHost, DiagnosticsToolPort, SubjectContext, ToolContext } from '@momonga/tools';
 
 const makePort = (): DiagnosticsToolPort => ({
-  traceAttest: vi.fn(async (input) => ({ ok: true, output: `attest:${input.action ?? 'attest'}` })),
-  skillEvolve: vi.fn(async (input) => ({ ok: true, output: `evolve:${input.name}:${String(input.dryRun ?? false)}` })),
+  traceAttest: vi.fn(async (input) => ({
+    ok: true,
+    output: `attest:${input.action ?? 'attest'}`,
+    ...(input.out === undefined
+      ? {}
+      : { files: [{ path: path.resolve('/work', input.out), access: 'write' as const }], mutated: true as const }),
+  })),
+  skillEvolve: vi.fn(async (input) => ({
+    ok: true,
+    output: `evolve:${input.name}:${String(input.dryRun ?? false)}`,
+    ...(input.dryRun === true || input.user === true
+      ? {}
+      : { files: [{ path: `/work/.momonga/skills/${input.name}/SKILL.md`, access: 'write' as const }], mutated: true as const }),
+  })),
   policyVerify: vi.fn(async (input) => ({ ok: true, output: `policy:${input.file ?? 'folder'}` })),
   sandboxCheck: vi.fn(async () => ({ ok: true, output: 'sandbox:ok' })),
   skillInspect: vi.fn(async (input) => ({ ok: true, output: `skills:${input.name ?? 'all'}` })),
@@ -59,6 +71,7 @@ describe('createDiagnosticsTools', () => {
     ]);
 
     expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.sideEffect).toBe('write');
+    expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.subjectKind).toBe('path');
     expect(byName.get(SKILL_EVOLVE_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(POLICY_VERIFY_TOOL_NAME)?.sideEffect).toBe('read_only');
     expect(byName.get(SANDBOX_CHECK_TOOL_NAME)?.sideEffect).toBe('read_only');
@@ -66,6 +79,47 @@ describe('createDiagnosticsTools', () => {
     expect(byName.get(TRACE_INSPECT_TOOL_NAME)?.sideEffect).toBe('read_only');
     expect(byName.get(COST_INSPECT_TOOL_NAME)?.sideEffect).toBe('read_only');
     expect(byName.get(MEMORY_VERIFY_TOOL_NAME)?.sideEffect).toBe('read_only');
+  });
+
+  it('computes dynamic path subjects and locations for TraceAttest and forwards files/mutated metadata', async () => {
+    const port = makePort();
+    const tools = createDiagnosticsTools({ port });
+    const traceAttest = tools.find((tool) => tool.name === TRACE_ATTEST_TOOL_NAME)!;
+    const skillEvolve = tools.find((tool) => tool.name === SKILL_EVOLVE_TOOL_NAME)!;
+    const subjectCtx = { cwd: '/work', workingDirectory: '/work', home: '/home/u', roots: ['/work'] } as unknown as SubjectContext;
+
+    expect(traceAttest.subject({ action: 'pubkey' }, subjectCtx)).toEqual({
+      kind: 'path',
+      tool: TRACE_ATTEST_TOOL_NAME,
+      paths: [],
+      access: 'read',
+    });
+    expect(traceAttest.subject({ action: 'attest', out: '.git/config' }, subjectCtx)).toEqual({
+      kind: 'path',
+      tool: TRACE_ATTEST_TOOL_NAME,
+      paths: ['/work/.git/config'],
+      access: 'write',
+    });
+    expect(traceAttest.subject({ action: 'verify', filePath: 'att.json', publicKeyPath: '/home/u/.momonga/attestation/ed25519.pub' }, subjectCtx)).toEqual({
+      kind: 'path',
+      tool: TRACE_ATTEST_TOOL_NAME,
+      paths: ['/work/att.json'],
+      access: 'read',
+    });
+
+    const ctx = stubContext('/work');
+    expect(await traceAttest.execute({ action: 'attest', out: 'att.json' }, ctx, undefined)).toEqual({
+      status: 'completed',
+      output: 'attest:attest',
+      files: [{ path: '/work/att.json', access: 'write' }],
+      mutated: true,
+    });
+    expect(await skillEvolve.execute({ name: 'verify-pr' }, ctx, undefined)).toEqual({
+      status: 'completed',
+      output: 'evolve:verify-pr:false',
+      files: [{ path: '/work/.momonga/skills/verify-pr/SKILL.md', access: 'write' }],
+      mutated: true,
+    });
   });
 
   it('enforces preconditions on TraceAttest verify and SkillEvolve name', async () => {

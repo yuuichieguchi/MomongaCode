@@ -31,6 +31,10 @@ const spies = vi.hoisted(() => ({
   policyVerify: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   sandboxCheck: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
   probeModel: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  trustFolder: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  projectCheckShow: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  projectCheckSet: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
+  runUpdate: vi.fn(async (...args: never[]) => (args.length >= 0 ? 0 : 1)),
 }));
 
 vi.mock('../src/commands/cost.ts', async (original) => ({ ...(await original<object>()), showCost: spies.showCost }));
@@ -45,6 +49,13 @@ vi.mock('../src/commands/context.ts', async (original) => ({ ...(await original<
 vi.mock('../src/commands/policy.ts', async (original) => ({ ...(await original<object>()), policyVerify: spies.policyVerify }));
 vi.mock('../src/commands/sandbox.ts', async (original) => ({ ...(await original<object>()), sandboxCheck: spies.sandboxCheck }));
 vi.mock('../src/commands/gateway.ts', async (original) => ({ ...(await original<object>()), probeModel: spies.probeModel }));
+vi.mock('../src/commands/trust.ts', async (original) => ({ ...(await original<object>()), trustFolder: spies.trustFolder }));
+vi.mock('../src/commands/project-check.ts', async (original) => ({
+  ...(await original<object>()),
+  projectCheckShow: spies.projectCheckShow,
+  projectCheckSet: spies.projectCheckSet,
+}));
+vi.mock('../src/commands/update.ts', async (original) => ({ ...(await original<object>()), runUpdate: spies.runUpdate }));
 
 vi.mock('../src/paths.ts', () => ({ pathsOf: async () => ({}) }));
 
@@ -68,6 +79,7 @@ const slashContext = () => {
   const infos: string[] = [];
   const backgrounds: { label: string; done: Promise<unknown> }[] = [];
   const controller = new AbortController();
+  const backend = fakeBackend();
   const context = {
     mode: 'manual',
     model: 'm',
@@ -77,7 +89,7 @@ const slashContext = () => {
     refreshConnection: async () => undefined,
     bypassAllowed: false,
     commands: DEFAULT_SLASH_COMMANDS,
-    backend: fakeBackend(),
+    backend,
     info: (text: string) => void infos.push(text),
     background: <T,>(label: string, work: (signal: AbortSignal) => Promise<T>) => {
       const done = work(controller.signal);
@@ -90,7 +102,7 @@ const slashContext = () => {
     negotiation: 'unknown',
     display: { a11y: () => ({ screenReader: false, reducedMotion: false }) },
   } as unknown as SlashContext;
-  return { context, infos, backgrounds, controller };
+  return { context, backend, infos, backgrounds, controller };
 };
 
 const run = async (line: string, context: SlashContext) => {
@@ -127,10 +139,14 @@ const CASES: readonly Case[] = [
   { line: '/sandbox check', spy: 'sandboxCheck', args: [false], background: true, from: 1 },
   { line: '/sandbox check --json', spy: 'sandboxCheck', args: [true], background: true, from: 1 },
   { line: '/gateway probe fm --samples 2', spy: 'probeModel', args: ['fm', expect.objectContaining({ samples: 2 })], background: true },
+  { line: '/trust --set trusted', spy: 'trustFolder', args: [expect.objectContaining({ set: 'trusted', clear: false })], background: true },
+  { line: '/project-check show', spy: 'projectCheckShow', args: [], background: true },
+  { line: '/project-check set "npm test"', spy: 'projectCheckSet', args: ['npm test'], background: true },
+  { line: '/update --check', spy: 'runUpdate', args: [expect.objectContaining({ checkOnly: true })], background: true },
 ];
 
 describe('the shell commands that have a slash form', () => {
-  it.each([...new Set(['cost', 'status', 'jobs', 'trace', 'mcp', 'memory', 'rule', 'context', 'policy', 'sandbox', 'gateway'])])('/%s is a default slash command with a description and a usage', (name) => {
+  it.each([...new Set(['cost', 'status', 'jobs', 'trace', 'mcp', 'memory', 'rule', 'context', 'policy', 'sandbox', 'gateway', 'trust', 'secret', 'project-check', 'update'])])('/%s is a default slash command with a description and a usage', (name) => {
     const command = DEFAULT_SLASH_COMMANDS.find((entry) => entry.name === name);
     expect(command?.description).toBeTruthy();
     expect(createSlashRegistry(DEFAULT_SLASH_COMMANDS).find(name)).toBeDefined();
@@ -140,6 +156,7 @@ describe('the shell commands that have a slash form', () => {
     const { context, infos } = slashContext();
     await run('/help', context);
     for (const command of SHELL_SLASH_COMMANDS) expect(infos.join('\n')).toContain(`/${command.name}`);
+    expect(infos.join('\n')).toContain('/secret');
   });
 
   it.each(CASES)('$line calls the function the shell command calls, with the waiting row', async ({ line, spy, args, background, from }) => {
@@ -301,6 +318,42 @@ describe('the shell commands that have a slash form', () => {
     await run('/gateway probe fm', context);
     await Promise.all(backgrounds.map((entry) => entry.done));
     expect(seen).toBe(controller.signal);
+  });
+});
+
+describe('/trust and /secret interactive slash commands', () => {
+  it('/trust with no arguments opens the folder-trust picker and updates trust', async () => {
+    const backend = fakeBackend({ trust: { path: '/work/project', decision: 'untrusted' } });
+    const { context, infos } = slashContext();
+    const choose = vi.fn().mockResolvedValueOnce({ index: 0 });
+    await run('/trust', { ...context, backend, overlays: { choose } } as unknown as SlashContext);
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(backend.calls).toContain('trust:trusted');
+    expect(infos.at(-1)).toContain('Folder trust: trusted');
+  });
+
+  it('/secret lists subcommands with no args, validates names, and stores confirmed secrets via hidden promptText', async () => {
+    const { context, backend, infos } = slashContext();
+    await run('/secret', context);
+    expect(infos.join('\n')).toContain('/secret has these subcommands:');
+    infos.length = 0;
+
+    await run('/secret set ../bad', context);
+    expect(infos.at(-1)).toContain('does not match');
+    infos.length = 0;
+
+    const promptMismatch = vi.fn().mockResolvedValueOnce('alpha').mockResolvedValueOnce('beta');
+    await run('/secret set my_api_key', { ...context, overlays: { promptText: promptMismatch } } as unknown as SlashContext);
+    expect(infos.at(-1)).toContain('the two entries differ');
+    expect(backend.secrets.has('my_api_key')).toBe(false);
+    infos.length = 0;
+
+    const promptMatch = vi.fn().mockResolvedValueOnce('s3cr3t').mockResolvedValueOnce('s3cr3t');
+    await run('/secret set my_api_key', { ...context, overlays: { promptText: promptMatch } } as unknown as SlashContext);
+    expect(promptMatch).toHaveBeenNthCalledWith(1, expect.objectContaining({ hidden: true }));
+    expect(promptMatch).toHaveBeenNthCalledWith(2, expect.objectContaining({ hidden: true }));
+    expect(backend.secrets.get('my_api_key')).toBe('s3cr3t');
+    expect(infos.at(-1)).toBe('stored secret my_api_key');
   });
 });
 

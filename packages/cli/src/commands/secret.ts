@@ -22,9 +22,15 @@ export class SecretVerificationError extends Error {
 
 const NAME_SHAPE = new RegExp(SECRET_NAME_PATTERN);
 
+export const secretNameProblem = (name: string): string | undefined => {
+  if (!NAME_SHAPE.test(name)) return `secret name ${JSON.stringify(name)} does not match ${SECRET_NAME_PATTERN}`;
+  if (name.startsWith(CREDENTIAL_KEY_PREFIX)) return `secret names starting with ${CREDENTIAL_KEY_PREFIX} are reserved for the key of the encrypted credential store`;
+  return undefined;
+};
+
 const checkSecretName = (name: string): void => {
-  if (!NAME_SHAPE.test(name)) throw new SecretInputError(`secret name ${JSON.stringify(name)} does not match ${SECRET_NAME_PATTERN}`);
-  if (name.startsWith(CREDENTIAL_KEY_PREFIX)) throw new SecretInputError(`secret names starting with ${CREDENTIAL_KEY_PREFIX} are reserved for the key of the encrypted credential store`);
+  const problem = secretNameProblem(name);
+  if (problem !== undefined) throw new SecretInputError(problem);
 };
 
 export const storeSecretValue = async (ports: Pick<CliPorts, 'secretStore'>, name: string, value: string, interrupt: AbortSignal): Promise<void> => {

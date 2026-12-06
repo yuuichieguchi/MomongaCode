@@ -92,6 +92,18 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
     ],
   },
   { name: 'gateway', usage: 'probe <model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model and record the result for the gateway', subcommands: [{ name: 'probe', usage: '<model> [--samples <count>] [--step-timeout <seconds>] [--yes]', description: 'measure a model of a managed server, an OpenAI-compatible server or an Ollama server and record what it supports' }] },
+  { name: 'trust', usage: '[folder] [--set <decision>] [--clear]', description: 'show whether a folder is trusted, with the settings of it waiting for approval, or decide it', standalone: true },
+  {
+    name: 'project-check',
+    usage: 'show | set <command> | clear',
+    description: 'show, set or clear the check command of this folder',
+    subcommands: [
+      { name: 'show', description: 'print the check of this folder' },
+      { name: 'set', usage: '<command>', description: 'make this command the check of this folder' },
+      { name: 'clear', description: 'remove the check of this folder' },
+    ],
+  },
+  { name: 'update', usage: '[--check]', description: 'replace this executable with the latest release after verifying its checksum and signature' },
 ];
 
 const subcommandRows = (name: string, subcommands: readonly SlashSubcommand[]): string[] => {
@@ -164,7 +176,7 @@ const commandOf = (entry: ShellSlash): SlashCommand => ({
   run: (args, context) => runShellCommand(entry.name, args, context),
 });
 
-export const SCREEN_COMMAND_NAMES: readonly string[] = ['mcp', 'context'];
+export const SCREEN_COMMAND_NAMES: readonly string[] = ['mcp', 'context', 'trust'];
 
 export const shellSlashCommands: readonly SlashCommand[] = SHELL_SLASH_COMMANDS.filter((entry) => !SCREEN_COMMAND_NAMES.includes(entry.name)).map(commandOf);
 

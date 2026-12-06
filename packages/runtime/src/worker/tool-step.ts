@@ -516,10 +516,8 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       const raw = isRecord(guardInput.input) ? guardInput.input : {};
       const action = typeof raw['action'] === 'string' ? raw['action'] : 'attest';
       const outPath = typeof raw['out'] === 'string' ? raw['out'].trim() : '';
-      const writesFile = action === 'attest' && outPath !== '';
-      if (!writesFile) return { kind: 'allow', overrideModeAsk: true };
-      if (session.permissionMode === 'manual') {
-        return { kind: 'ask', humanOnly: true, reason: `Writing signed execution attestation to ${outPath} requires permission` };
+      if (action === 'pubkey' || (action === 'attest' && outPath === '')) {
+        return { kind: 'allow', overrideModeAsk: true };
       }
       return base;
     }

@@ -26,6 +26,8 @@ export const ruleCoversToolName = (rule: PermissionRule, toolName: string): bool
 export const ruleCoversSubject = (rule: PermissionRule, subject: PermissionSubject, calledTool?: string): boolean => {
   if (ruleCoversToolName(rule, subjectToolName(subject))) return true;
   if (rule.specifier === undefined && rule.tool === calledTool) return true;
+  if (subject.kind === 'path' && subject.access === 'write' && EDIT_FAMILY.has(rule.tool) && rule.effect !== 'allow') return true;
+  if (subject.kind === 'path' && subject.access === 'read' && rule.tool === 'Read' && rule.effect !== 'allow') return true;
   return subject.kind === 'path' && subject.access === 'write' && rule.tool === 'Read' && rule.specifier !== undefined && rule.effect !== 'allow';
 };
 

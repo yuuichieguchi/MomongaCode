@@ -230,7 +230,7 @@ To run one prompt without the terminal UI, for example from a script:
 momonga -p "explain what this repository does"
 ```
 
-The first time you open an interactive session in a folder, MomongaCode asks whether you trust it. Until a folder is trusted, project-level settings—and anything they could execute—are ignored. Non-interactive commands (`momonga -p`, `momonga attach`, and editors over `momonga acp`) still run without project settings and print a one-line notice referencing `momonga trust <folder>`. To trust the current folder from the shell, run `momonga trust --set trusted`.
+The first time you open an interactive session in a folder, MomongaCode asks whether you trust it. Until a folder is trusted, project-level settings—and anything they could execute—are ignored. Non-interactive commands (`momonga -p`, `momonga attach`, and editors over `momonga acp`) still run without project settings and print a one-line notice referencing `momonga trust <folder>`. To check or decide folder trust in a session, run `/trust` (or `momonga trust --set trusted` from the shell).
 
 ## 4. Features
 
@@ -328,6 +328,8 @@ The commands you will use most:
 | --- | --- |
 | `/config` | Open the settings screen. |
 | `/permissions` | Show and change the start mode, the allow, ask and deny rules, the additional folders and the trust of this folder. |
+| `/trust` | Show and change the trust of this folder, or review items waiting for approval. |
+| `/secret set <name>` | Store a secret in the OS secret store without writing it to settings files. |
 | `/policy verify` | Check deny precedence, secret reachability, rule consistency, VIGIL skill contracts, and SkillGuard confinement. |
 | `/sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host. |
 | `/mcp` | Show the MCP servers with their status and the file each comes from, add or remove one, or authorize one. |
@@ -408,7 +410,7 @@ The `momonga` subcommands work from the shell without the terminal UI, for scrip
 
 ### Updating MomongaCode
 
-- **Manual updates.** Run `momonga update` to download and replace the executable after verifying its checksum and signature, or `momonga update --check` to see if a newer release is available without installing.
+- **Manual updates.** Run `/update` in a session (or `momonga update` from the shell) to download and replace the executable after verifying its checksum and signature, or `/update --check` (`momonga update --check`) to see if a newer release is available without installing.
 - **Zero-interruption daemon handover.** Updates never abort active work. If a daemon is running, the update starts a new-version daemon alongside it to handle new requests immediately. The previous daemon stops accepting new work, finishes in-flight steps and background jobs, and exits cleanly (`momonga daemon status` shows it as retiring). Interactive sessions automatically hand over into the new version at a quiet point (preserving the session and any unsent input, updating the banner version, and showing the update notice), or prompt you to reopen if a move is not possible. If the new daemon fails to start, the new version stays installed, the old daemon keeps running, and the message prints what to run.
 - **Stopping work explicitly.** `momonga daemon stop` is the only command that interrupts running work; it stops every running daemon and prints the count of active steps and background jobs it is stopping.
 - **Automatic background checks.** Release builds check for updates in a detached background process on launch (never for source builds). When a newer release is found, it verifies the signed checksum list, the executable's SHA-256, and (where pinned) the Apple Developer ID signature, then runs `--version` on the new binary before swapping it in. If any check fails, nothing is changed. Running interactive sessions hand over into the new version automatically at a quiet point and display the update notice; non-interactive commands and failures print a one-line notice. Disable automatic checks with `"autoUpdates": false` in your user settings (ignored in project settings).
@@ -436,7 +438,7 @@ You do not need to memorize slash commands to use MomongaCode's verification and
 | *"Show token spend, USD cost, and prompt-cache hit rate"* | `CostInspect` | `/cost --breakdown` | Read-only (auto-allowed) |
 | *"Verify memory authority chains and HMAC seals"* | `MemoryVerify` | `/memory verify` | Read-only (auto-allowed) |
 
-Authority-changing actions (`/permissions`, `momonga trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
+Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
 
 **Slash and shell commands:**
 
@@ -470,7 +472,7 @@ Completion conditions are fixed when a run starts and come from the union of thr
 **Inspecting reports and folder checks:**
 - The interactive session, `--print`, and ACP show each check as it runs and name any unmet conditions when the run ends.
 - Use `momonga report [run-id]` (or `/report` interactively) to view every condition's status and exit code, what was not run and why, modified files, residual risk facts, and matching commands the model ran on its own (informational).
-- When you start an interactive session in a trusted folder that defines a test command (a `test` script in `package.json`, or a `test` rule in a `Makefile` or `justfile`), MomongaCode proposes it once as the folder's standing check and saves your choice under `projectChecks` in user settings. View or update it anytime with `/init`, `/config`, or `momonga project-check show`, `set <command>`, and `clear`.
+- When you start an interactive session in a trusted folder that defines a test command (a `test` script in `package.json`, or a `test` rule in a `Makefile` or `justfile`), MomongaCode proposes it once as the folder's standing check and saves your choice under `projectChecks` in user settings. View or update it anytime with `/init`, `/config`, `/project-check`, or `momonga project-check show`, `set <command>`, and `clear`.
 
 > **Breaking change for folders using `verification.commands`:** Previously, `verification.commands` only told memory which commands counted as verification. They are now enforced completion conditions: after the model stops, MomongaCode runs them on the final workspace state, ends the run as `STOPPED` (`conditions_unmet`) with a non-zero exit code on `momonga -p` if any command fails, and allows a run to propose memories or repository facts only when it declared at least one condition and all of them passed (a passing command the model ran itself no longer counts).
 
@@ -772,7 +774,7 @@ Example configuration:
 **Secrets, approval UI, and `"sandbox": "none"`:**
 - Secret paths (`~/.ssh`, `~/.aws`, `~/.netrc`, MomongaCode's home directory, and the OS key store) remain denied to reads and writes in every mode, including `bypassPermissions`. See [the threat model](threat-model.md) for the complete list.
 - Approval prompts display the full command (or all MCP/operation arguments) safely escaped against terminal redraw sequences, with the model's own explanation clearly labeled as the model's claim. Any change to arguments or description triggers a fresh prompt. In `/config`, removing a rule or extra folder asks for confirmation and shows which settings file owns it.
-- Adding or changing a hook group, mandate file, `.mcp.json` server, or custom agent inside a trusted folder stays inactive until you approve it (`momonga trust` lists pending items).
+- Adding or changing a hook group, mandate file, `.mcp.json` server, or custom agent inside a trusted folder stays inactive until you approve it (`/trust` or `momonga trust` lists pending items).
 - With `"sandbox": "none"`, OS filesystem and network bounds are inactive, so `Bash` allow rules no longer skip approval: `Bash` prompts you before every command in every mode—hooks and the `auto` classifier never approve it. On Windows, `PowerShell` then prompts before every command too.
 
 #### Windows: sandbox and PowerShell

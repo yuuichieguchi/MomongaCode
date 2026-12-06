@@ -5,7 +5,7 @@ import { buildContext, createFsInstructionReader, createTokenMeter } from '@momo
 import { BUILTIN_DIALECTS, BUILTIN_DIALECT_IDS } from '@momonga/protocol';
 import type { Capabilities } from '@momonga/protocol';
 import { TEST_BUILTIN_TOOL_OFFER, TEST_FENCE, inlinedSubsetRefusalOf, strictClosedRefusalOf, SOURCE_SCAN_TEST_TIMEOUT_MS } from '@momonga/testkit';
-import { createBuiltinTools, createGovernanceTools, createHistoryTools, createMemoryTools, createToolRegistry } from '@momonga/tools';
+import { createBuiltinTools, createComputerUseTools, createDiagnosticsTools, createGovernanceTools, createHistoryTools, createMemoryTools, createSessionMessagingTools, createToolRegistry } from '@momonga/tools';
 import type { AnyTool } from '@momonga/tools';
 import { createAgentTool } from '../packages/agents/src/tool.ts';
 import { SchemaRenderError } from '../packages/gateway/src/dialect/render.ts';
@@ -673,6 +673,9 @@ const registryTools = (): AnyTool[] => [
   ...createMemoryTools({ port: unusedPort(), trusted: true }),
   ...createHistoryTools({ port: unusedPort(), trusted: true, project: '/project' }),
   ...createGovernanceTools({ port: unusedPort(), trusted: true }),
+  ...createComputerUseTools(),
+  ...createDiagnosticsTools({ port: unusedPort() }),
+  ...createSessionMessagingTools({ port: unusedPort() }),
   createAgentTool([], unusedPort()),
 ];
 

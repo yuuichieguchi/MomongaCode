@@ -25,16 +25,18 @@ import { renameCommand } from './rename.ts';
 import { reportCommand } from './report.ts';
 import { resumeCommand } from './resume.ts';
 import { ruleCommand } from './rule.ts';
+import { secretCommand } from './secret.ts';
 import { sessionsCommand } from './sessions.ts';
 import { shellSlashCommands } from './shell-commands.ts';
 import { skillsCommand } from './skills.ts';
 import { themeCommand } from './theme.ts';
+import { trustCommand } from './trust.ts';
 import { effortCommand } from './effort.ts';
 import { polishCommand } from './polish.ts';
 import { styleCommand } from './style.ts';
 import { terminalCommand } from './terminal.ts';
 import { tuiCommand } from './tui.ts';
 
-export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, computerUseCommand, planCommand, delegateCommand, resumeCommand, renameCommand, sessionsCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, terminalCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
+export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, computerUseCommand, planCommand, delegateCommand, resumeCommand, renameCommand, sessionsCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, terminalCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, trustCommand, secretCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
 
 export const sessionSlashCommands = (base: readonly SlashCommand[], flows: PlanFlows): readonly SlashCommand[] => [...base, modelPickerCommand(flows), ...planSlashCommands(flows)];

@@ -1,15 +1,13 @@
 import type { PermissionRule } from '@momonga/config';
-import { defineProductSchema, isRecord, productErrorsText, sha256Hex } from '@momonga/foundation';
+import { defineProductSchema, productErrorsText, sha256Hex } from '@momonga/foundation';
 import type { ProductValidator } from '@momonga/foundation';
-import { MAX_TRACE_CONTENT_PAGE, REPORT_PAGE_ROWS, REPORT_SCHEMAS, RUN_API_SCHEMAS, SKILL_EVOLVE_PROPERTY_STATUSES } from '@momonga/protocol';
+import { MAX_TRACE_CONTENT_PAGE, REPORT_PAGE_ROWS, REPORT_SCHEMAS, RUN_API_SCHEMAS } from '@momonga/protocol';
 import type {
   ReportCostPage,
   ReportCostRequest,
   ReportRecomputePage,
   ReportRecomputeRequest,
   RunCostView,
-  RunSkillSourceResponse,
-  RunSkillSourceStep,
   SkillEvolvePropertyStatus,
   SkillEvolveRequest,
   SkillEvolveResponse,
@@ -24,10 +22,12 @@ import type { PolicyVerification } from '../process/folder-verification.ts';
 import { invalidRequest, notFound } from './errors.ts';
 import { canonicalProject } from './project-query.ts';
 import { JSON_MEDIA_TYPES, integerQueryOf, pageLimitOf, readJson } from './request.ts';
+import { buildRunSkillSource, deniedToolsForSteps, extractVigilAndSkillGuardVerdict } from './skill-source.ts';
 import type { Handler, RouteRegistrar } from './app.ts';
 
 export type ReportRouteDeps = {
-  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> & Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession' | 'readRunEventsOfTypes'>>;
+  store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> &
+    Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession' | 'readRunEventsOfTypes' | 'rootSessionId'>>;
   sandboxBackend?: string;
   sandboxKind?: (signal: AbortSignal) => Promise<string>;
   permissionRules?: (session: Session, signal: AbortSignal) => Promise<readonly PermissionRule[]>;
@@ -53,63 +53,6 @@ const validateReportRecompute: ProductValidator<ReportRecomputeRequest> = define
 const validateSkillEvolve: ProductValidator<SkillEvolveRequest> = defineProductSchema('run-api/SkillEvolveRequest', RUN_API_SCHEMAS.SkillEvolveRequest);
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-
-const isEvolvePropertyStatus = (value: unknown): value is SkillEvolvePropertyStatus['status'] =>
-  typeof value === 'string' && (SKILL_EVOLVE_PROPERTY_STATUSES as readonly string[]).includes(value);
-
-const extractVigilAndSkillGuardVerdict = (
-  rawFindings: Record<string, unknown>,
-): { ok: boolean; z3: SkillEvolvePropertyStatus[]; findings: string[] } => {
-  const z3: SkillEvolvePropertyStatus[] = [];
-  const findings: string[] = [];
-  const results = rawFindings['results'];
-  if (!Array.isArray(results)) {
-    return { ok: true, z3, findings };
-  }
-  for (const item of results) {
-    if (!isRecord(item)) continue;
-    const id = item['id'];
-    if (id !== 'vigil-contracts' && id !== 'skill-guard-reach') continue;
-    const verdict = item['verdict'];
-    if (!isRecord(verdict)) continue;
-    const status = verdict['status'];
-    if (!isEvolvePropertyStatus(status)) continue;
-    z3.push({ id, status });
-    if (status === 'refuted' && Array.isArray(verdict['findings'])) {
-      for (const f of verdict['findings']) {
-        if (isRecord(f) && typeof f['message'] === 'string') {
-          findings.push(`${id}: ${f['message']}`);
-        }
-      }
-    } else if (status === 'unknown') {
-      const reason = typeof verdict['reason'] === 'string' ? verdict['reason'] : 'unknown';
-      findings.push(`${id}: solver returned unknown (${reason})`);
-    }
-  }
-  return { ok: findings.length === 0, z3, findings };
-};
-
-const deniedToolsForSteps = (rules: readonly PermissionRule[], steps: readonly RunSkillSourceStep[]): string[] => {
-  const denied = new Set<string>();
-  const mcpServerPrefixes: string[] = [];
-  for (const rule of rules) {
-    if (rule.effect !== 'deny') continue;
-    if (rule.specifier !== undefined && rule.specifier !== '*' && rule.specifier !== '**') continue;
-    denied.add(rule.tool);
-    if (rule.tool === 'Edit') denied.add('Write');
-    if (rule.tool.startsWith('mcp__') && !rule.tool.slice('mcp__'.length).includes('__')) {
-      mcpServerPrefixes.push(`${rule.tool}__`);
-    }
-  }
-  if (mcpServerPrefixes.length > 0) {
-    for (const step of steps) {
-      if (mcpServerPrefixes.some((prefix) => step.tool.startsWith(prefix))) {
-        denied.add(step.tool);
-      }
-    }
-  }
-  return [...denied];
-};
 
 export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDeps): void => {
   const facts: Handler = (context) => json(deps.store.runFacts.page(context.req.query('cursor') ?? '', limitOf(context.req.query('limit'))));
@@ -205,72 +148,11 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     return json(evidence, 200);
   };
 
-  const buildRunSkillSource = async (id: string): Promise<RunSkillSourceResponse> => {
-    const run = deps.store.getRun(id);
-    if (run === undefined) throw notFound(`run ${id} does not exist`);
-    const events = deps.store.readRunEventsOfTypes?.(id, ['user.message', 'tool.call', 'tool.completed']) ?? [];
-    let userPrompt = '';
-    const callsById = new Map<string, { name: string; title: string; kind: string; seq: number }>();
-    const steps: RunSkillSourceStep[] = [];
-    const taintReasons = new Set<string>();
-    if (run.origin === 'untrusted') taintReasons.add('untrusted_folder');
-    for (const event of events) {
-      if (event.type === 'user.message') {
-        if (userPrompt === '') userPrompt = event.text;
-        if (event.peerSender?.tainted === true) taintReasons.add('peer_message');
-      } else if (event.type === 'tool.call') {
-        callsById.set(event.callId, { name: event.name, title: event.title, kind: event.kind, seq: event.seq });
-        if (event.name.startsWith('mcp__')) taintReasons.add('mcp');
-      } else if (event.type === 'tool.completed') {
-        const call = callsById.get(event.callId);
-        if (call === undefined) continue;
-        const readPaths: string[] = [];
-        const writePaths: string[] = [];
-        for (const file of event.files ?? []) {
-          if (file.access === 'read') readPaths.push(file.path);
-          else writePaths.push(file.path);
-        }
-        const usesNetwork = call.name === 'WebFetch' || call.name === 'WebSearch' || call.kind === 'fetch';
-        if (usesNetwork) taintReasons.add('network_command');
-        steps.push({
-          seq: call.seq,
-          tool: call.name,
-          summary: call.title,
-          status: event.status,
-          readPaths,
-          writePaths,
-          usesNetwork,
-        });
-      }
-    }
-    let ledgerStatus: RunSkillSourceResponse['ledgerStatus'] = 'unsealed';
-    let ledgerFindingsCount = 0;
-    let verifiedChecks: RunSkillSourceResponse['verifiedChecks'] = [];
-    if (deps.store.executionLedger !== undefined) {
-      const checked = await deps.store.executionLedger.verifiedChecksAfterLastMutation(id);
-      ledgerStatus = checked.status;
-      ledgerFindingsCount = checked.findings.length;
-      verifiedChecks = checked.checks.map((c) => ({
-        command: c.command,
-        ...(c.exitCode === undefined ? {} : { exitCode: c.exitCode }),
-        outcome: c.outcome,
-      }));
-    }
-    return {
-      runId: id,
-      userPrompt,
-      ledgerStatus,
-      ledgerFindingsCount,
-      tainted: taintReasons.size > 0,
-      taintReasons: [...taintReasons].sort(),
-      steps,
-      verifiedChecks,
-    };
-  };
-
   const runSkillSource: Handler = async (context) => {
     const id = context.req.param('id') ?? '';
-    return json(await buildRunSkillSource(id), 200);
+    const source = await buildRunSkillSource(deps.store, id, context.req.raw.signal);
+    if (source === undefined) throw notFound(`run ${id} does not exist`);
+    return json(source, 200);
   };
 
   const evolveSkill: Handler = async (context) => {
@@ -278,7 +160,8 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     const signal = context.req.raw.signal;
     const request = bodyOf(validateSkillEvolve, await readJson(context.req.raw, JSON_MEDIA_TYPES, deps.maxBodyBytes));
     const project = await canonicalProject(request.project, 'project', signal);
-    const source = await buildRunSkillSource(id);
+    const source = await buildRunSkillSource(deps.store, id, signal);
+    if (source === undefined) throw notFound(`run ${id} does not exist`);
     const rules = (await deps.permissionRules?.({ cwd: project } as Session, signal)) ?? [];
     const deniedTools = deniedToolsForSteps(rules, source.steps);
 

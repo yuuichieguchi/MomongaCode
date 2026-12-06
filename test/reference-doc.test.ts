@@ -113,10 +113,6 @@ describe('the generated reference', () => {
       'elicit',
       'eval',
       'models',
-      'project-check',
-      'secret',
-      'trust',
-      'update',
     ]);
     const topLevel = [...new Set([...names.commands].map((command) => command.split(' ')[0] ?? '').filter((name) => name !== ''))].sort();
     const missingSlash = topLevel.filter((name) => !names.slashCommands.has(name) && !cliOnlyOrAliased.has(name));

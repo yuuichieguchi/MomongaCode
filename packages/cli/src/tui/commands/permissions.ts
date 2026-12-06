@@ -128,7 +128,7 @@ const editStartMode = async (context: SlashContext, snapshot: SettingsSnapshot):
   return edited?.value;
 };
 
-const trustShown = (trust: TrustView): string => `${trust.decision ?? NOT_DECIDED}${trust.inheritedFrom === undefined ? '' : `  from ${trust.inheritedFrom}`}`;
+export const trustShown = (trust: TrustView): string => `${trust.decision ?? NOT_DECIDED}${trust.inheritedFrom === undefined ? '' : `  from ${trust.inheritedFrom}`}`;
 
 const editTrust = async (context: SlashContext, trust: TrustView): Promise<string | undefined> => {
   const edited = await chooseThen(

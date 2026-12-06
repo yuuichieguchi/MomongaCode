@@ -1,4 +1,4 @@
-import { COMMAND_PREFIX_SUFFIX, NETWORK_RULE_SUBJECT, hasBalancedParentheses } from '@momonga/config';
+import { COMMAND_PREFIX_SUFFIX, NETWORK_RULE_SUBJECT, hasBalancedParentheses, isPathTool } from '@momonga/config';
 import { formatHostEntry, normalizedHosts } from '@momonga/foundation';
 import type { PathProbes } from '@momonga/foundation';
 import { analyzeSource } from './command-dialect.ts';
@@ -24,7 +24,8 @@ const suggestForPath = async (tool: PolicyTool, subject: Extract<PermissionSubje
   if (subject.paths.length !== 1 || target === undefined) return undefined;
   const resolution = await canonicalise(absoluteFrom(target, cwd));
   if (!resolution.ok || UNMATCHABLE_PATH_CHARACTERS.test(resolution.path)) return undefined;
-  return `${tool.name}(/${resolution.path})`;
+  const ruleTool = isPathTool(tool.name) ? tool.name : isPathTool(subject.tool) ? subject.tool : undefined;
+  return ruleTool === undefined ? tool.name : `${ruleTool}(/${resolution.path})`;
 };
 
 const suggestWebNetworkRule = (subject: Extract<PermissionSubject, { kind: 'web' }>): string | undefined => {

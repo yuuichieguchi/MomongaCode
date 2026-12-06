@@ -60,7 +60,7 @@ import { createNodeSkillFileSystem, createSkillLoader } from '@momonga/skills';
 import { unaskedCommandsFor } from '@momonga/policy';
 import { DERIVED_CATCH_UP_PAGES, FIDELITY_PRUNE_BATCH_ROWS, isFatalStoreError, migrateRuntimeDatabase, openRuntimeStore } from '@momonga/store';
 import type { RuntimeStore } from '@momonga/store';
-import { productRuleVerifier } from './rule-verifier.ts';
+import { createStandalonePolicyFileVerifier, productRuleVerifier } from './rule-verifier.ts';
 import { folderPolicyVerification, mandateRunVerification } from './folder-verification.ts';
 import type { MandateRunSources } from './folder-verification.ts';
 import { supervisedGatewayStanding } from './supervised-gateway.ts';
@@ -974,13 +974,21 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       lock: kernelLock,
       helperSelf,
       tmpdir: tmpdir(),
+      env: minimalChildEnv(process.env),
       sandboxKind: sandboxKindFn,
+      sandboxConfig: () => {
+        const snap = settingsComposition.takeUserSnapshot();
+        return { configuredSandbox: snap.settings.sandbox, sandboxWritten: snap.settings.sandboxWritten };
+      },
+      ...(options.socketGuard === undefined ? {} : { socketGuard: options.socketGuard(paths, options.locks) }),
+      ...(mxcExecutor === undefined ? {} : { mxcExecutable: () => mxcExecutor(paths, options.locks) }),
       skills: skillsPort,
       settings: settingsComposition.settings,
       policyVerification: policyVerificationFn,
       runTrace: runTraceFn,
       runCost: runCostFn,
       runCostBreakdown: runCostBreakdownFn,
+      verifyPolicyFile: createStandalonePolicyFileVerifier({ solver: options.ruleSolver, paths, locks: options.locks }),
     });
     const runService = await step('service', () =>
       createRunService({
