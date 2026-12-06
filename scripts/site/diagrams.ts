@@ -6,8 +6,11 @@ const svg = (width: number, height: number, body: string): string =>
 
 const box = (x: number, y: number, w: number, h: number, stroke = 'var(--line-strong)', fill = 'var(--page-background)', accent?: string): string =>
   [
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.25"/>`,
-    accent === undefined ? '' : `<rect x="${x}" y="${y}" width="4" height="${h}" rx="2" fill="${accent}"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}"/>`,
+    accent === undefined
+      ? ''
+      : `<path d="M ${x + 4} ${y + 2} A 10 10 0 0 0 ${x} ${y + 10} L ${x} ${y + h - 10} A 10 10 0 0 0 ${x + 4} ${y + h - 2} Z" fill="${accent}"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="${stroke}" stroke-width="1.25"/>`,
   ].join('');
 
 const label = (x: number, y: number, text: string, options: { size?: number; weight?: number; fill?: string; mono?: boolean; anchor?: 'start' | 'middle' | 'end' } = {}): string => {
