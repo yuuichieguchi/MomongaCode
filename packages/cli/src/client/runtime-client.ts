@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -84,6 +84,7 @@ import {
   checkMcpReap,
   checkAdvisorConsult,
   checkJobWatch,
+  checkCodeGraph,
 } from './contract.ts';
 import type { CliClock } from '../ports.ts';
 import { UsageError } from '../usage-error.ts';
@@ -317,6 +318,7 @@ export type RuntimeClient = {
   reapMcpServers(request: McpReapRequest, signal?: AbortSignal): Promise<McpReapResponse>;
   consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal?: AbortSignal): Promise<AdvisorConsultResponse>;
   watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal?: AbortSignal): Promise<JobWatchResponse>;
+  codeGraph(request: CodeGraphRequest, signal?: AbortSignal): Promise<CodeGraphResponse>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1456,6 +1458,11 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = `/v1/sessions/${pathSegment(sessionId)}/jobs/${pathSegment(jobId)}/watch`;
       const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
       return checkJobWatch(body, `POST ${path}`);
+    },
+    codeGraph: async (request, signal) => {
+      const path = '/v1/code-graph';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkCodeGraph(body, `POST ${path}`);
     },
     guidelines,
     adoptGuideline,

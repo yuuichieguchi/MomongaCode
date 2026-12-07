@@ -408,6 +408,7 @@ export const fakeRuntime = (): FakeRuntime => {
     reapMcpServers: unexpected('reapMcpServers'),
     consultAdvisor: unexpected('consultAdvisor'),
     watchJob: unexpected('watchJob'),
+    codeGraph: unexpected('codeGraph'),
     editMemory: unexpected('editMemory'),
     inspector: unexpected('inspector'),
     inspectorExcludeContextItem: unexpected('inspectorExcludeContextItem'),

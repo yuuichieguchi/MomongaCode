@@ -71,9 +71,10 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
   },
   {
     name: 'context',
-    usage: 'improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
-    description: 'improve how the context is compacted, and inspect, adopt and roll back the compaction guideline',
+    usage: 'graph [--focus <path>] [--since-head] [--max-files <n>] [--skeleton] [--lsp] [--json] | improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
+    description: 'build the hierarchical code graph of this folder, improve how the context is compacted, and inspect, adopt and roll back the compaction guideline',
     subcommands: [
+      { name: 'graph', usage: '[--focus <path>] [--since-head] [--max-files <n>] [--skeleton] [--lsp] [--json]', description: 'build a hierarchical symbol and import code graph with L0 skeleton token savings and git HEAD delta' },
       { name: 'improve', usage: '[--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes]', description: 'improve how the context is compacted, from the failures a bench shows' },
       {
         name: 'guideline',

@@ -6,6 +6,7 @@ import { HOST_SANDBOX_KIND, protectedSetWith, testProbes } from '@momonga/testki
 import { nodeFileSystem, resolveLayoutLocks, ruleEnforcementOf, systemClock, systemRandom } from '@momonga/foundation';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
@@ -86,6 +87,10 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
     advisorConsult: async (input) => {
       calls.push(`AdvisorConsult:${input.question}`);
       return { ok: true, output: 'advisor answer' };
+    },
+    codeGraph: async (input) => {
+      calls.push(`CodeGraph:sinceHead=${String(input.sinceHead === true)}`);
+      return { ok: true, output: 'graph summary' };
     },
   };
   return {
@@ -186,6 +191,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
         { callId: 'c_wt_list', name: WORKTREE_MANAGE_TOOL_NAME, args: { action: 'list' } },
         { callId: 'c_mcp_stat', name: MCP_INSPECT_TOOL_NAME, args: { action: 'status' } },
         { callId: 'c_adv', name: ADVISOR_CONSULT_TOOL_NAME, args: { question: 'Check deadlock invariant' } },
+        { callId: 'c_cg', name: CODE_GRAPH_TOOL_NAME, args: { sinceHead: true } },
       ]),
       textStep('Read-only workflow tools completed.'),
     );
@@ -196,6 +202,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(diag.calls).toContain('WorktreeManage:list');
     expect(diag.calls).toContain('McpInspect:status');
     expect(diag.calls).toContain('AdvisorConsult:Check deadlock invariant');
+    expect(diag.calls).toContain('CodeGraph:sinceHead=true');
 
     for (const [callId, toolName, args] of [
       ['c_fork_real', SESSION_FORK_TOOL_NAME, { keepTurns: 1 }],

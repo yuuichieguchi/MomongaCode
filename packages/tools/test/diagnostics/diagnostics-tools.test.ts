@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { withTempDir } from '@momonga/testkit';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
@@ -51,6 +52,7 @@ const makePort = (): DiagnosticsToolPort => ({
   worktreeManage: vi.fn(async (input) => ({ ok: true, output: `worktree:${input.action}` })),
   mcpInspect: vi.fn(async (input) => ({ ok: true, output: `mcp:${input.action ?? 'status'}` })),
   advisorConsult: vi.fn(async (input) => ({ ok: true, output: `advisor:${input.question}` })),
+  codeGraph: vi.fn(async (input) => ({ ok: true, output: `graph:${String(input.sinceHead ?? false)}` })),
 });
 
 const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContext =>
@@ -62,7 +64,7 @@ const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContex
   }) as unknown as ToolContext;
 
 describe('createDiagnosticsTools', () => {
-  it('registers all 12 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
+  it('registers all 13 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
     const port = makePort();
     const tools = createDiagnosticsTools({ port });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -80,11 +82,13 @@ describe('createDiagnosticsTools', () => {
       WORKTREE_MANAGE_TOOL_NAME,
       MCP_INSPECT_TOOL_NAME,
       ADVISOR_CONSULT_TOOL_NAME,
+      CODE_GRAPH_TOOL_NAME,
     ]);
     expect(byName.get(SESSION_FORK_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(WORKTREE_MANAGE_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(MCP_INSPECT_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(ADVISOR_CONSULT_TOOL_NAME)?.sideEffect).toBe('read_only');
+    expect(byName.get(CODE_GRAPH_TOOL_NAME)?.sideEffect).toBe('read_only');
 
     expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(TRACE_ATTEST_TOOL_NAME)?.subjectKind).toBe('path');

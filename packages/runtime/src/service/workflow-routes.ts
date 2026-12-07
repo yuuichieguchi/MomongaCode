@@ -1,5 +1,6 @@
 import type {
   AdvisorConsultRequest,
+  CodeGraphRequest,
   JobWatchRequest,
   McpReapRequest,
   SessionForkRequest,
@@ -110,6 +111,17 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
     return json(await workflow.watchJob(sessionId, jobId, body, signal));
   };
 
+  const buildCodeGraph: Handler = async (context) => {
+    refuseWhileRetiring();
+    const body = validateBody<CodeGraphRequest>(
+      'CodeGraphRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.buildCodeGraph({ ...body, cwd }, signal));
+  };
+
   route('/v1/sessions/:id/undo', { POST: undoSession }, { person: ['POST'] });
   route('/v1/sessions/:id/fork', { POST: forkSession }, { person: ['POST'] });
   route('/v1/worktrees', { GET: listWorktrees, POST: mutateWorktree }, { person: ['POST'] });
@@ -117,4 +129,5 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
   route('/v1/mcp/reap', { POST: mcpReap }, { person: ['POST'] });
   route('/v1/sessions/:id/advisor', { POST: consultAdvisor });
   route('/v1/sessions/:id/jobs/:jobId/watch', { POST: watchJob });
+  route('/v1/code-graph', { POST: buildCodeGraph });
 };

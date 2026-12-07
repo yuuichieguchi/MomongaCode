@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
   MCP_REAP_REASONS,
@@ -96,6 +97,14 @@ export type AdvisorConsultInput = {
   focusFiles?: string[];
 };
 
+export type CodeGraphInput = {
+  focusPaths?: string[];
+  sinceHead?: boolean;
+  maxFiles?: number;
+  includeSkeleton?: boolean;
+  useLsp?: boolean;
+};
+
 export type DiagnosticsToolResult = {
   readonly ok: boolean;
   readonly output: string;
@@ -116,6 +125,7 @@ export type DiagnosticsToolPort = {
   worktreeManage(input: WorktreeManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   mcpInspect(input: McpInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   advisorConsult(input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  codeGraph(input: CodeGraphInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
 };
 
 export type DiagnosticsToolsOptions = {
@@ -627,6 +637,74 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
         : { kind: 'none', tool: ADVISOR_CONSULT_TOOL_NAME },
     execute: async (input, ctx) => {
       const res = await port.advisorConsult(input, ctx.signal);
+      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+    },
+  }),
+
+  defineTool<CodeGraphInput>({
+    name: CODE_GRAPH_TOOL_NAME,
+    tier: 'optional',
+    deferByDefault: true,
+    kind: 'read',
+    sideEffect: 'read_only',
+    description:
+      'Builds a deterministic hierarchical code graph and L0 structural symbol/import skeleton for the current folder, computing per-symbol signature and body SHA-256 hashes, cross-module dependency edges, token reduction ratio vs raw files, and symbol-level delta invalidation against git HEAD.',
+    conciseDescription: 'Builds a hierarchical symbol/import code graph, L0 structural skeleton, and git HEAD symbol delta.',
+    conciseParameterDescriptions: {
+      focusPaths: 'Relative files or subfolders to focus',
+      sinceHead: 'Compute symbol delta vs git HEAD',
+      maxFiles: 'Max source files to scan',
+      includeSkeleton: 'Include L0 structural skeleton',
+      useLsp: 'Enrich symbols via active LSP',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        focusPaths: {
+          type: 'array',
+          maxItems: 50,
+          items: { type: 'string', minLength: 1 },
+          description: 'Optional relative files or subfolders to scope the structural code graph (up to 50 paths)',
+        },
+        sinceHead: {
+          type: 'boolean',
+          description: 'When true, compute symbol-level signature/body mutations and transitive reverse-importer impact against git HEAD',
+        },
+        maxFiles: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2000,
+          description: 'Maximum number of source files to index in this pass (default: 200)',
+        },
+        includeSkeleton: {
+          type: 'boolean',
+          description: 'Whether to include the prompt-cacheable L0 structural skeleton text in the tool output (default: true)',
+        },
+        useLsp: {
+          type: 'boolean',
+          description: 'When true, enrich extracted symbols with active language server documentSymbol ranges where available',
+        },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) =>
+      `CodeGraph${input.sinceHead ? ' --since-head' : ''}${input.focusPaths && input.focusPaths.length > 0 ? ` (${input.focusPaths.join(', ')})` : ''}`,
+    locations: (input, ctx) =>
+      Array.isArray(input.focusPaths)
+        ? input.focusPaths.filter((entry) => entry.trim() !== '').map((entry) => ({ path: path.resolve(ctx.cwd, entry.trim()) }))
+        : [],
+    subject: (input, ctx) =>
+      Array.isArray(input.focusPaths) && input.focusPaths.some((entry) => entry.trim() !== '')
+        ? {
+            kind: 'path',
+            tool: CODE_GRAPH_TOOL_NAME,
+            paths: input.focusPaths.filter((entry) => entry.trim() !== '').map((entry) => path.resolve(ctx.cwd, entry.trim())),
+            access: 'read',
+          }
+        : { kind: 'none', tool: CODE_GRAPH_TOOL_NAME },
+    execute: async (input, ctx) => {
+      const res = await port.codeGraph(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };
     },
   }),

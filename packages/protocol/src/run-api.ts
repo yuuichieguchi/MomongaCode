@@ -1684,6 +1684,92 @@ export type JobWatchResponse = {
   totalBytes: number;
   summary: string;
 };
+
+export const CODE_GRAPH_SYMBOL_KINDS = ['function', 'class', 'interface', 'type', 'enum', 'struct', 'trait', 'const', 'method', 'module'] as const;
+export type CodeGraphSymbolKind = (typeof CODE_GRAPH_SYMBOL_KINDS)[number];
+export const CODE_GRAPH_SYMBOL_SOURCES = ['structural', 'lsp'] as const;
+export type CodeGraphSymbolSource = (typeof CODE_GRAPH_SYMBOL_SOURCES)[number];
+export const CODE_GRAPH_SYMBOL_CHANGES = ['added', 'removed', 'signature_changed', 'body_changed'] as const;
+export type CodeGraphSymbolChange = (typeof CODE_GRAPH_SYMBOL_CHANGES)[number];
+
+export type CodeGraphSymbolView = {
+  id: string;
+  name: string;
+  kind: CodeGraphSymbolKind;
+  exported: boolean;
+  signature: string;
+  startLine: number;
+  endLine: number;
+  signatureSha256: string;
+  bodySha256: string;
+  source: CodeGraphSymbolSource;
+};
+
+export type CodeGraphEdgeView = {
+  from: string;
+  to: string;
+  specifier: string;
+  resolved: boolean;
+  symbols: string[];
+};
+
+export type CodeGraphModuleView = {
+  path: string;
+  language: string;
+  sha256: string;
+  rawBytes: number;
+  skeletonBytes: number;
+  imports: string[];
+  importers: string[];
+  symbols: CodeGraphSymbolView[];
+};
+
+export type CodeGraphMutatedSymbolView = {
+  modulePath: string;
+  symbolName: string;
+  kind: CodeGraphSymbolKind;
+  exported: boolean;
+  change: CodeGraphSymbolChange;
+};
+
+export type CodeGraphDeltaView = {
+  baselineLabel: string;
+  addedModules: string[];
+  removedModules: string[];
+  modifiedModules: string[];
+  unchangedModulesCount: number;
+  mutatedSymbols: CodeGraphMutatedSymbolView[];
+  impactedModules: string[];
+  cachedSymbolsReusedCount: number;
+};
+
+export type CodeGraphRequest = {
+  cwd: string;
+  focusPaths?: string[];
+  sinceHead?: boolean;
+  maxFiles?: number;
+  includeSkeleton?: boolean;
+  useLsp?: boolean;
+};
+
+export type CodeGraphResponse = {
+  root: string;
+  graphDigest: string;
+  scannedFilesCount: number;
+  totalSymbolsCount: number;
+  exportedSymbolsCount: number;
+  edgesCount: number;
+  rawBytes: number;
+  skeletonBytes: number;
+  estimatedRawTokens: number;
+  estimatedSkeletonTokens: number;
+  tokenReductionRatio: number;
+  modules: CodeGraphModuleView[];
+  edges: CodeGraphEdgeView[];
+  delta: CodeGraphDeltaView | null;
+  skeleton: string | null;
+  summary: string;
+};
 export type CostFallbackView = { answeredBy: string; calls: number; failed: SpanFallbackCause[] };
 
 export type RoleCostView = {
@@ -2942,6 +3028,112 @@ export const RUN_API_SCHEMAS = {
         summary: string,
       },
       ['jobId', 'outcome', 'status', 'matches', 'nextOffset', 'totalBytes', 'summary'],
+    ),
+  ),
+  CodeGraphRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+        focusPaths: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1 } },
+        sinceHead: boolean,
+        maxFiles: boundedInteger(1, 2000),
+        includeSkeleton: boolean,
+        useLsp: boolean,
+      },
+      ['cwd'],
+    ),
+  ),
+  CodeGraphResponse: root(
+    closed(
+      {
+        root: string,
+        graphDigest: string,
+        scannedFilesCount: nonNegativeInteger,
+        totalSymbolsCount: nonNegativeInteger,
+        exportedSymbolsCount: nonNegativeInteger,
+        edgesCount: nonNegativeInteger,
+        rawBytes: nonNegativeInteger,
+        skeletonBytes: nonNegativeInteger,
+        estimatedRawTokens: nonNegativeInteger,
+        estimatedSkeletonTokens: nonNegativeInteger,
+        tokenReductionRatio: { type: 'number', minimum: 0, maximum: 1 },
+        modules: {
+          type: 'array',
+          items: closed(
+            {
+              path: string,
+              language: string,
+              sha256: string,
+              rawBytes: nonNegativeInteger,
+              skeletonBytes: nonNegativeInteger,
+              imports: { type: 'array', items: string },
+              importers: { type: 'array', items: string },
+              symbols: {
+                type: 'array',
+                items: closed(
+                  {
+                    id: string,
+                    name: string,
+                    kind: enumOf(CODE_GRAPH_SYMBOL_KINDS),
+                    exported: boolean,
+                    signature: string,
+                    startLine: { type: 'integer', minimum: 1 },
+                    endLine: { type: 'integer', minimum: 1 },
+                    signatureSha256: string,
+                    bodySha256: string,
+                    source: enumOf(CODE_GRAPH_SYMBOL_SOURCES),
+                  },
+                  ['id', 'name', 'kind', 'exported', 'signature', 'startLine', 'endLine', 'signatureSha256', 'bodySha256', 'source'],
+                ),
+              },
+            },
+            ['path', 'language', 'sha256', 'rawBytes', 'skeletonBytes', 'imports', 'importers', 'symbols'],
+          ),
+        },
+        edges: {
+          type: 'array',
+          items: closed(
+            {
+              from: string,
+              to: string,
+              specifier: string,
+              resolved: boolean,
+              symbols: { type: 'array', items: string },
+            },
+            ['from', 'to', 'specifier', 'resolved', 'symbols'],
+          ),
+        },
+        delta: nullable(
+          closed(
+            {
+              baselineLabel: string,
+              addedModules: { type: 'array', items: string },
+              removedModules: { type: 'array', items: string },
+              modifiedModules: { type: 'array', items: string },
+              unchangedModulesCount: nonNegativeInteger,
+              mutatedSymbols: {
+                type: 'array',
+                items: closed(
+                  {
+                    modulePath: string,
+                    symbolName: string,
+                    kind: enumOf(CODE_GRAPH_SYMBOL_KINDS),
+                    exported: boolean,
+                    change: enumOf(CODE_GRAPH_SYMBOL_CHANGES),
+                  },
+                  ['modulePath', 'symbolName', 'kind', 'exported', 'change'],
+                ),
+              },
+              impactedModules: { type: 'array', items: string },
+              cachedSymbolsReusedCount: nonNegativeInteger,
+            },
+            ['baselineLabel', 'addedModules', 'removedModules', 'modifiedModules', 'unchangedModulesCount', 'mutatedSymbols', 'impactedModules', 'cachedSymbolsReusedCount'],
+          ),
+        ),
+        skeleton: nullable(string),
+        summary: string,
+      },
+      ['root', 'graphDigest', 'scannedFilesCount', 'totalSymbolsCount', 'exportedSymbolsCount', 'edgesCount', 'rawBytes', 'skeletonBytes', 'estimatedRawTokens', 'estimatedSkeletonTokens', 'tokenReductionRatio', 'modules', 'edges', 'delta', 'skeleton', 'summary'],
     ),
   ),
   ...INSPECTOR_REQUEST_SCHEMAS,

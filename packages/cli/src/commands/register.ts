@@ -11,7 +11,7 @@ import type { PolicyFileFormat } from '../ports.ts';
 import type { ProgramDeps } from '../program-deps.ts';
 import { UsageError } from '../usage-error.ts';
 import { runAuthLogin, runAuthLogout, runAuthResetHost, runAuthResume, runAuthStatus, runModelsCatalog } from './auth-wiring.ts';
-import { contextImprove, guidelineAdopt, guidelineList, guidelineRollback } from './context.ts';
+import { contextGraph, contextImprove, guidelineAdopt, guidelineList, guidelineRollback } from './context.ts';
 import { showCost } from './cost.ts';
 import { elicit } from './elicit.ts';
 import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPortsOf } from './auto-mode.ts';
@@ -564,8 +564,36 @@ const positiveIntegerArgument = (text: string): number => {
   return value;
 };
 
+const maxFilesArgument = (text: string): number => {
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 1 || value > 2000) throw new InvalidArgumentError('expected an integer from 1 to 2000');
+  return value;
+};
+
 const registerContext: CommandGroup = (program, deps) => {
-  const context = program.command('context').description('improve how the context is compacted, from the failures a benchmark shows');
+  const context = program.command('context').description('build the hierarchical code graph of this folder, or improve how the context is compacted, from the failures a benchmark shows');
+  context
+    .command('graph')
+    .description('build a hierarchical symbol and import code graph for this folder, with L0 skeleton token savings and symbol delta against git HEAD')
+    .option('--focus <path>', 'relative file or subfolder to scope the graph; repeat for several', collect, [])
+    .option('--since-head', 'compute symbol signature and body delta and reverse-importer impact against git HEAD')
+    .option('--max-files <n>', 'most source files indexed in one pass (1 to 2000)', maxFilesArgument)
+    .option('--skeleton', 'print the L0 structural skeleton text')
+    .option('--lsp', 'enrich extracted symbols from running language servers')
+    .option('--json', 'print the code graph as JSON')
+    .action(async (options: { focus: string[]; sinceHead?: true; maxFiles?: number; skeleton?: true; lsp?: true; json?: true }) => {
+      deps.complete(
+        await contextGraph(deps.ports, await pathsOf(deps.ports), {
+          ...(options.focus.length === 0 ? {} : { focusPaths: options.focus }),
+          sinceHead: options.sinceHead === true,
+          ...(options.maxFiles === undefined ? {} : { maxFiles: options.maxFiles }),
+          includeSkeleton: options.skeleton === true,
+          useLsp: options.lsp === true,
+          json: options.json === true,
+          interrupt: deps.interrupt,
+        }),
+      );
+    });
   context
     .command('improve')
     .description(

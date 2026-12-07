@@ -525,4 +525,57 @@ describe('workflow service & HTTP routes', () => {
       matches: ['All 42 tests passed.'],
     });
   });
+
+  it('builds a hierarchical code graph over HTTP with git HEAD symbol delta and blocks focus traversal', async () => {
+    const h = createInMemoryWorkflowHarness();
+    await initGitRepo(h.layout.projectReal, h.layout.home);
+    const exec = createHostExec(gitEnvOf(h.layout.home));
+    const signal = new AbortController().signal;
+
+    fs.writeFileSync(
+      path.join(h.layout.projectReal, 'app.ts'),
+      'export function baseCalc(n: number): number {\n  return n + 1;\n}\nexport const keep = true;\n',
+    );
+    fs.writeFileSync(
+      path.join(h.layout.projectReal, 'consumer.ts'),
+      "import { baseCalc } from './app.ts';\nexport function runConsumer(v: number): number {\n  return baseCalc(v) * 2;\n}\n",
+    );
+    await exec('git', ['-C', h.layout.projectReal, 'add', 'app.ts', 'consumer.ts'], { signal });
+    await exec('git', ['-C', h.layout.projectReal, 'commit', '-m', 'add consumer'], { signal });
+
+    fs.writeFileSync(
+      path.join(h.layout.projectReal, 'app.ts'),
+      'export function baseCalc(n: number, scale: number): number {\n  return (n + 1) * scale;\n}\nexport const keep = true;\n',
+    );
+
+    const graphRoute = `/${['v1', 'code-graph'].join('/')}`;
+    const traversal = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, focusPaths: [['..', 'outside'].join('/')] },
+    });
+    expect({ status: traversal.status, code: traversal.json?.error?.code }).toEqual({ status: 400, code: 'invalid_request' });
+
+    const res = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, sinceHead: true, includeSkeleton: true },
+    });
+    expect(res.status).toBe(200);
+    expectSchema('CodeGraphResponse', res.json);
+    expect(res.json.scannedFilesCount).toBe(2);
+    expect(res.json.edgesCount).toBe(1);
+    expect(res.json.skeleton).toContain('## consumer.ts');
+    expect(res.json.delta).toMatchObject({
+      modifiedModules: ['app.ts'],
+      unchangedModulesCount: 1,
+      impactedModules: ['app.ts', 'consumer.ts'],
+      cachedSymbolsReusedCount: 2,
+    });
+    expect(res.json.delta.mutatedSymbols).toContainEqual({
+      modulePath: 'app.ts',
+      symbolName: 'baseCalc',
+      kind: 'function',
+      exported: true,
+      change: 'signature_changed',
+    });
+  });
 });

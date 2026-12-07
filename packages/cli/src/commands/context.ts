@@ -21,7 +21,7 @@ import type { BenchmarkResult, ContextDataset, GuidelineCompletion, GuidelineCom
 import { EXIT_USAGE, codeDigestOfRunningProcess, currentSocketResolver, resolveLayoutLocks } from '@momonga/foundation';
 import type { MomongaPaths, KernelLockMechanism } from '@momonga/foundation';
 import { ESTIMATED_CHARACTERS_PER_TOKEN, LOWEST_REASONING_EFFORT, answersRequest, canDoJob, displayMapOf, isConversationCapabilities, isNotListedCapabilities, jsonReplyOf, messageOf, modelJobRefusal, modelRequestRefusal, notListedMessage, summaryTokenCapFor } from '@momonga/protocol';
-import type { ChainCapabilities, CreateResponseBody, GuidelineView, GuidelinesResponse, ResponseResource, StreamEvent } from '@momonga/protocol';
+import type { ChainCapabilities, CodeGraphResponse, CreateResponseBody, GuidelineView, GuidelinesResponse, ResponseResource, StreamEvent } from '@momonga/protocol';
 import type { RuntimeClient } from '../client/runtime-client.ts';
 import { createGatewayClient as createCliGatewayClient } from '../client/gateway-client.ts';
 import { CONTEXT_BOOTSTRAP_SEED } from '../constants.ts';
@@ -365,6 +365,81 @@ export const guidelineRollback = async (ports: CliPorts, paths: MomongaPaths, ve
   try {
     const row = await client.rollbackGuideline(version);
     ports.stdout.write(`rolled back to the text of version ${version} as version ${row.version}\n`);
+    return 0;
+  } finally {
+    await client.close();
+  }
+};
+
+export type ContextGraphCommandOptions = {
+  readonly focusPaths?: readonly string[];
+  readonly sinceHead?: boolean;
+  readonly maxFiles?: number;
+  readonly includeSkeleton?: boolean;
+  readonly useLsp?: boolean;
+  readonly json?: boolean;
+  readonly interrupt?: AbortSignal;
+};
+
+export const formatCodeGraphResponse = (res: CodeGraphResponse, showSkeleton: boolean): string => {
+  const pct = Math.round(res.tokenReductionRatio * 1000) / 10;
+  const lines: string[] = [
+    `code graph: ${res.root}`,
+    `  digest: ${res.graphDigest}`,
+    `  modules: ${res.scannedFilesCount}, symbols: ${res.totalSymbolsCount} (${res.exportedSymbolsCount} exported), edges: ${res.edgesCount}`,
+    `  tokens: ${res.estimatedSkeletonTokens} skeleton vs ${res.estimatedRawTokens} raw (${pct}% reduction, ${res.skeletonBytes} B / ${res.rawBytes} B)`,
+  ];
+  if (res.delta !== null) {
+    lines.push(
+      `  delta vs ${res.delta.baselineLabel}: +${res.delta.addedModules.length} added, ~${res.delta.modifiedModules.length} modified, -${res.delta.removedModules.length} removed, ${res.delta.unchangedModulesCount} unchanged (${res.delta.cachedSymbolsReusedCount} symbol hashes reused)`,
+    );
+    for (const mut of res.delta.mutatedSymbols.slice(0, 30)) {
+      lines.push(`    [${mut.change}] ${mut.modulePath}#${mut.symbolName} (${mut.exported ? 'export ' : ''}${mut.kind})`);
+    }
+    if (res.delta.mutatedSymbols.length > 30) {
+      lines.push(`    ... (${res.delta.mutatedSymbols.length - 30} more symbol mutations)`);
+    }
+    if (res.delta.impactedModules.length > 0) {
+      lines.push(`  impacted modules (${res.delta.impactedModules.length}): ${res.delta.impactedModules.join(', ')}`);
+    }
+  }
+  if (showSkeleton && res.skeleton !== null && res.skeleton !== '') {
+    lines.push('', res.skeleton);
+  } else if (!showSkeleton && res.modules.length > 0) {
+    for (const mod of res.modules.slice(0, 25)) {
+      const pubCount = mod.symbols.filter((s) => s.exported).length;
+      const impNote = mod.imports.length > 0 ? ` -> ${mod.imports.length} import(s)` : '';
+      const revNote = mod.importers.length > 0 ? ` <- ${mod.importers.length} importer(s)` : '';
+      lines.push(`  - ${mod.path} [${mod.language}] ${mod.symbols.length} symbol(s) (${pubCount} exported)${impNote}${revNote}`);
+    }
+    if (res.modules.length > 25) {
+      lines.push(`  ... (${res.modules.length - 25} more modules; pass --skeleton for full L0 skeleton)`);
+    }
+  }
+  return lines.join('\n');
+};
+
+export const contextGraph = async (
+  ports: CliPorts,
+  paths: MomongaPaths,
+  options: ContextGraphCommandOptions,
+): Promise<number> => {
+  await ensureCurrentDaemon(ports, paths);
+  const client = connectRuntime(ports, paths);
+  try {
+    const showSkeleton = options.includeSkeleton === true;
+    const res = await client.codeGraph(
+      {
+        cwd: ports.cwd,
+        ...(options.focusPaths === undefined || options.focusPaths.length === 0 ? {} : { focusPaths: [...options.focusPaths] }),
+        ...(options.sinceHead === true ? { sinceHead: true } : {}),
+        ...(options.maxFiles === undefined ? {} : { maxFiles: options.maxFiles }),
+        includeSkeleton: showSkeleton || options.json === true,
+        ...(options.useLsp === true ? { useLsp: true } : {}),
+      },
+      options.interrupt,
+    );
+    ports.stdout.write(options.json === true ? `${JSON.stringify(res, null, 2)}\n` : `${formatCodeGraphResponse(res, showSkeleton)}\n`);
     return 0;
   } finally {
     await client.close();

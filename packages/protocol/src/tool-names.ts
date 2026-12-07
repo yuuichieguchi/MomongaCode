@@ -90,6 +90,8 @@ export const MCP_INSPECT_TOOL_NAME = 'McpInspect';
 
 export const ADVISOR_CONSULT_TOOL_NAME = 'AdvisorConsult';
 
+export const CODE_GRAPH_TOOL_NAME = 'CodeGraph';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -119,4 +121,5 @@ export const TOOL_NAMES: readonly string[] = [
   WORKTREE_MANAGE_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
 ];

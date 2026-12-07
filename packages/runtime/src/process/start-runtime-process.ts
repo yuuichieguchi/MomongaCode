@@ -1007,6 +1007,22 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         forgeAccess: () => toolRuntime.forgeOf(settingsComposition.takeUserSnapshot()),
       },
       jobPeeker: toolRuntime.jobs,
+      lspSymbolsOf: async (cwd, filePath, text, querySignal) => {
+        const host = toolRuntime.lspManager.forWorkspace({
+          cwd,
+          env: minimalChildEnv(process.env),
+          isTrusted: () => settingsComposition.trustOracle.isTrusted(cwd, querySignal),
+        });
+        const answered = await host.query({ operation: 'documentSymbol', filePath, text }, querySignal);
+        if (answered.operation !== 'documentSymbol') return [];
+        return answered.symbols.map((sym) => ({
+          name: sym.name,
+          ...(sym.detail === undefined ? {} : { detail: sym.detail }),
+          kind: sym.kind,
+          startLine: sym.range.start.line + 1,
+          endLine: sym.range.end.line + 1,
+        }));
+      },
     });
     ports.setWorkflowRef(workflowService);
     const diagnosticsPort = createDiagnosticsPort({

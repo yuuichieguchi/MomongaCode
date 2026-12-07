@@ -554,6 +554,7 @@ export const dryRun = async ({ plan, steps, perturbation, fillers }: DryRunInput
             worktreeManage: unsupported,
             mcpInspect: unsupported,
             advisorConsult: unsupported,
+            codeGraph: unsupported,
           };
           return { tools: createDiagnosticsTools({ port }) };
         },

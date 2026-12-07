@@ -1,6 +1,15 @@
 import path from 'node:path';
 import { DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB } from '@momonga/config';
 import {
+  DEFAULT_CODE_GRAPH_MAX_FILES,
+  MAX_CODE_GRAPH_FILE_BYTES,
+  buildHierarchicalCodeGraph,
+  detectCodeGraphLanguage,
+  diffCodeGraphs,
+  normalizeGraphPath,
+} from '@momonga/context';
+import type { CodeGraphSourceFile, ExternalLspSymbol } from '@momonga/context';
+import {
   DEFAULT_STOP_VALUES,
   MINIMAL_CHILD_PATH,
   createHostExec,
@@ -32,6 +41,8 @@ import type {
   AdvisorConsultRequest,
   AdvisorConsultResponse,
   CallTiming,
+  CodeGraphRequest,
+  CodeGraphResponse,
   CreateResponseBody,
   DiffHunk,
   InputItem,
@@ -115,6 +126,7 @@ export type WorkflowServiceOptions = {
   readonly forgeLookup?: WorkflowForgeLookup;
   readonly jobPeeker?: WorkflowJobPeeker;
   readonly execCommand?: ReturnType<typeof createHostExec>;
+  readonly lspSymbolsOf?: (cwd: string, filePath: string, text: string, signal: AbortSignal) => Promise<readonly ExternalLspSymbol[]>;
 };
 
 export type WorkflowService = {
@@ -127,6 +139,7 @@ export type WorkflowService = {
   reapMcpServers(request: McpReapRequest, signal: AbortSignal, options?: { backgroundSweep?: boolean }): Promise<McpReapResponse>;
   consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal: AbortSignal): Promise<AdvisorConsultResponse>;
   watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal: AbortSignal): Promise<JobWatchResponse>;
+  buildCodeGraph(request: CodeGraphRequest, signal: AbortSignal): Promise<CodeGraphResponse>;
 };
 
 const ADVISOR_SYSTEM_PROMPT = [
@@ -140,6 +153,27 @@ const ADVISOR_MAX_FILE_CHARS = 12_000;
 const BRANCH_SUMMARY_MAX_CHARS = 2400;
 const JOB_WATCH_POLL_MS = 200;
 const WORKTREE_PR_LOOKUP_BOUND_MS = 5000;
+const CODE_GRAPH_MAX_FILES_CAP = 2000;
+const CODE_GRAPH_LSP_ENRICH_CAP = 25;
+const CODE_GRAPH_WALK_MAX_DEPTH = 12;
+const CODE_GRAPH_SKIPPED_DIRS: ReadonlySet<string> = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'target',
+  '.momonga',
+  '.worktrees',
+  'vendor',
+  '.next',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+]);
+
+const utf8LengthWithinBound = (text: string): boolean => Buffer.byteLength(text, 'utf8') <= MAX_CODE_GRAPH_FILE_BYTES;
 
 const isPathWithin = (root: string, candidate: string): boolean => {
   const rel = path.relative(path.resolve(root), path.resolve(candidate));
@@ -1236,6 +1270,216 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     };
   };
 
+  const walkWorkspaceSourceFiles = async (
+    rootDir: string,
+    maxFiles: number,
+    signal: AbortSignal,
+  ): Promise<string[]> => {
+    const collected: string[] = [];
+    const visit = async (absDir: string, relPrefix: string, depth: number): Promise<void> => {
+      signal.throwIfAborted();
+      if (depth > CODE_GRAPH_WALK_MAX_DEPTH || collected.length >= maxFiles * 4) return;
+      const entries = await files.readdir(absDir).catch(() => [] as string[]);
+      const sorted = [...entries].sort();
+      for (const name of sorted) {
+        if (collected.length >= maxFiles * 4) return;
+        if (CODE_GRAPH_SKIPPED_DIRS.has(name)) continue;
+        const absChild = path.join(absDir, name);
+        const relChild = relPrefix === '' ? name : `${relPrefix}/${name}`;
+        const info = await files.stat(absChild).catch(() => undefined);
+        if (info === undefined) continue;
+        if (info.isDirectory()) {
+          await visit(absChild, relChild, depth + 1);
+        } else if (info.isFile() && info.size <= MAX_CODE_GRAPH_FILE_BYTES && detectCodeGraphLanguage(relChild) !== undefined) {
+          collected.push(normalizeGraphPath(relChild));
+        }
+      }
+    };
+    await visit(rootDir, '', 0);
+    return collected;
+  };
+
+  const discoverWorkspaceSourcePaths = async (
+    cwd: string,
+    maxFiles: number,
+    signal: AbortSignal,
+  ): Promise<string[]> => {
+    const gitLs = await execHost('git', ['-C', cwd, 'ls-files', '-co', '--exclude-standard'], { signal }).catch(() => undefined);
+    if (gitLs !== undefined && gitLs.exitCode === 0) {
+      return gitLs.stdout
+        .split('\n')
+        .map((line) => normalizeGraphPath(line))
+        .filter(
+          (rel) =>
+            rel !== '' &&
+            !rel.split('/').some((seg) => CODE_GRAPH_SKIPPED_DIRS.has(seg)) &&
+            detectCodeGraphLanguage(rel) !== undefined,
+        )
+        .sort();
+    }
+    return walkWorkspaceSourceFiles(cwd, maxFiles, signal);
+  };
+
+  const matchesFocusFilter = (relPath: string, normalizedFocus: readonly string[]): boolean => {
+    if (normalizedFocus.length === 0) return true;
+    return normalizedFocus.some((focus) => relPath === focus || relPath.startsWith(`${focus}/`));
+  };
+
+  const buildCodeGraph: WorkflowService['buildCodeGraph'] = async (request, signal) => {
+    const cwd = path.resolve(request.cwd);
+    const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
+    const normalizedFocus: string[] = [];
+    for (const rawFocus of request.focusPaths ?? []) {
+      const trimmed = rawFocus.trim();
+      if (trimmed === '') continue;
+      const absFocus = path.resolve(cwd, trimmed);
+      if (!isPathWithin(cwd, absFocus)) {
+        throw invalidRequest(`Focus path ${trimmed} resolves outside the folder (${cwd}).`, 'focusPaths');
+      }
+      const relFocus = normalizeGraphPath(path.relative(cwd, absFocus));
+      if (relFocus !== '' && relFocus !== '.') {
+        normalizedFocus.push(relFocus);
+      }
+    }
+
+    const allCandidates = await discoverWorkspaceSourcePaths(cwd, maxFiles, signal);
+    const filteredCandidates = allCandidates.filter((rel) => matchesFocusFilter(rel, normalizedFocus)).slice(0, maxFiles);
+
+    const sourceFiles: CodeGraphSourceFile[] = [];
+    let lspEnrichedCount = 0;
+    for (const rel of filteredCandidates) {
+      signal.throwIfAborted();
+      const absPath = path.join(cwd, rel);
+      const stat = await files.stat(absPath).catch(() => undefined);
+      if (stat === undefined || !stat.isFile() || stat.size > MAX_CODE_GRAPH_FILE_BYTES) continue;
+      const content = await files.readTextFile(absPath).catch(() => undefined);
+      if (content === undefined || content.includes('\u0000')) continue;
+      let lspSymbols: readonly ExternalLspSymbol[] | undefined;
+      if (request.useLsp === true && options.lspSymbolsOf !== undefined && lspEnrichedCount < CODE_GRAPH_LSP_ENRICH_CAP) {
+        lspEnrichedCount += 1;
+        lspSymbols = await options.lspSymbolsOf(cwd, absPath, content, signal).catch(() => undefined);
+      }
+      sourceFiles.push({
+        path: rel,
+        content,
+        ...(lspSymbols === undefined || lspSymbols.length === 0 ? {} : { lspSymbols }),
+      });
+    }
+
+    const currentGraph = buildHierarchicalCodeGraph(sourceFiles);
+    let delta: CodeGraphResponse['delta'] = null;
+
+    if (request.sinceHead === true) {
+      const [headShaRes, prefixRes] = await Promise.all([
+        execHost('git', ['-C', cwd, 'rev-parse', '--short=12', 'HEAD'], { signal }).catch(() => undefined),
+        execHost('git', ['-C', cwd, 'rev-parse', '--show-prefix'], { signal }).catch(() => undefined),
+      ]);
+      if (headShaRes !== undefined && headShaRes.exitCode === 0 && headShaRes.stdout.trim() !== '') {
+        const baselineLabel = `HEAD (${headShaRes.stdout.trim()})`;
+        const repoPrefix = prefixRes?.exitCode === 0 ? normalizeGraphPath(prefixRes.stdout) : '';
+        const cleanPrefix = repoPrefix === '.' || repoPrefix === '' ? '' : repoPrefix.replace(/\/+$/, '');
+        const [diffStatusRes, untrackedRes] = await Promise.all([
+          execHost('git', ['-C', cwd, 'diff', '--name-status', 'HEAD', '--', '.'], { signal }).catch(() => undefined),
+          execHost('git', ['-C', cwd, 'ls-files', '--others', '--exclude-standard'], { signal }).catch(() => undefined),
+        ]);
+
+        const untrackedSet = new Set<string>(
+          (untrackedRes?.exitCode === 0 ? untrackedRes.stdout.split('\n') : [])
+            .map((line) => normalizeGraphPath(line))
+            .filter((line) => line !== ''),
+        );
+
+        const toCwdRelative = (repoRel: string): string | undefined => {
+          const norm = normalizeGraphPath(repoRel);
+          if (cleanPrefix === '') return norm;
+          if (norm.startsWith(`${cleanPrefix}/`)) return norm.slice(cleanPrefix.length + 1);
+          return undefined;
+        };
+
+        const changedFromHead = new Map<string, 'A' | 'M' | 'D'>();
+        if (diffStatusRes !== undefined && diffStatusRes.exitCode === 0) {
+          for (const rawLine of diffStatusRes.stdout.split('\n')) {
+            const trimmed = rawLine.trim();
+            if (trimmed === '') continue;
+            const parts = trimmed.split(/\t+/);
+            const statusToken = parts[0] ?? '';
+            if (statusToken.startsWith('R') && parts[1] !== undefined && parts[2] !== undefined) {
+              const oldRel = toCwdRelative(parts[1]);
+              const newRel = toCwdRelative(parts[2]);
+              if (oldRel !== undefined) changedFromHead.set(oldRel, 'D');
+              if (newRel !== undefined) changedFromHead.set(newRel, 'A');
+            } else if (parts[1] !== undefined) {
+              const rel = toCwdRelative(parts[1]);
+              if (rel === undefined) continue;
+              if (statusToken.startsWith('A')) changedFromHead.set(rel, 'A');
+              else if (statusToken.startsWith('D')) changedFromHead.set(rel, 'D');
+              else changedFromHead.set(rel, 'M');
+            }
+          }
+        }
+        for (const untracked of untrackedSet) {
+          changedFromHead.set(untracked, 'A');
+        }
+
+        const baseFiles: CodeGraphSourceFile[] = [];
+        for (const file of sourceFiles) {
+          const status = changedFromHead.get(file.path);
+          if (status === undefined) {
+            baseFiles.push({ path: file.path, content: file.content });
+            continue;
+          }
+          if (status === 'A') {
+            continue;
+          }
+          const gitObjectPath = cleanPrefix === '' ? file.path : `${cleanPrefix}/${file.path}`;
+          const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
+          if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+            baseFiles.push({ path: file.path, content: headFile.stdout });
+          }
+        }
+
+        for (const [changedPath, status] of changedFromHead) {
+          if (status !== 'D') continue;
+          if (detectCodeGraphLanguage(changedPath) === undefined || !matchesFocusFilter(changedPath, normalizedFocus)) continue;
+          const gitObjectPath = cleanPrefix === '' ? changedPath : `${cleanPrefix}/${changedPath}`;
+          const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
+          if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+            baseFiles.push({ path: changedPath, content: headFile.stdout });
+          }
+        }
+
+        const baseGraph = buildHierarchicalCodeGraph(baseFiles);
+        delta = diffCodeGraphs(baseGraph, currentGraph, baselineLabel);
+      }
+    }
+
+    const pct = Math.round(currentGraph.tokenReductionRatio * 1000) / 10;
+    const deltaClause =
+      delta === null
+        ? ''
+        : `; delta vs ${delta.baselineLabel}: ${delta.mutatedSymbols.length} symbol mutation(s), ${delta.impactedModules.length} impacted module(s), ${delta.cachedSymbolsReusedCount} symbol hash(es) reused`;
+    const summary = `Indexed ${currentGraph.scannedFilesCount} module(s), ${currentGraph.totalSymbolsCount} symbol(s) (${currentGraph.exportedSymbolsCount} exported), ${currentGraph.edgesCount} dependency edge(s); skeleton ${currentGraph.estimatedSkeletonTokens} vs ${currentGraph.estimatedRawTokens} raw tokens (${pct}% reduction)${deltaClause}.`;
+
+    return {
+      root: cwd,
+      graphDigest: currentGraph.graphDigest,
+      scannedFilesCount: currentGraph.scannedFilesCount,
+      totalSymbolsCount: currentGraph.totalSymbolsCount,
+      exportedSymbolsCount: currentGraph.exportedSymbolsCount,
+      edgesCount: currentGraph.edgesCount,
+      rawBytes: currentGraph.rawBytes,
+      skeletonBytes: currentGraph.skeletonBytes,
+      estimatedRawTokens: currentGraph.estimatedRawTokens,
+      estimatedSkeletonTokens: currentGraph.estimatedSkeletonTokens,
+      tokenReductionRatio: currentGraph.tokenReductionRatio,
+      modules: currentGraph.modules,
+      edges: currentGraph.edges,
+      delta,
+      skeleton: request.includeSkeleton === false ? null : currentGraph.skeleton,
+      summary,
+    };
+  };
+
   return {
     undoSession,
     forkSession,
@@ -1246,6 +1490,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     reapMcpServers,
     consultAdvisor,
     watchJob,
+    buildCodeGraph,
   };
 };
 

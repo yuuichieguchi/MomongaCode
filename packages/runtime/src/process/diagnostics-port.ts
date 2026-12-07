@@ -38,6 +38,7 @@ import type { RuntimeStore, Session } from '@momonga/store';
 import { createDiagnosticsTools } from '@momonga/tools';
 import type {
   AdvisorConsultInput,
+  CodeGraphInput,
   CostInspectInput,
   DiagnosticsToolPort,
   DiagnosticsToolResult,
@@ -756,6 +757,46 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               ok: true,
               output: `[Advisor: ${res.model} (${res.totalTokens} tok${costLabel})]\n${res.advice}`,
             };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        codeGraph: async (input: CodeGraphInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'Hierarchical code graph analysis is not available in this runtime.' };
+          }
+          try {
+            const res = await options.workflow.buildCodeGraph(
+              {
+                cwd: session.cwd,
+                ...(input.focusPaths === undefined ? {} : { focusPaths: input.focusPaths }),
+                ...(input.sinceHead === undefined ? {} : { sinceHead: input.sinceHead }),
+                ...(input.maxFiles === undefined ? {} : { maxFiles: input.maxFiles }),
+                includeSkeleton: input.includeSkeleton !== false,
+                ...(input.useLsp === undefined ? {} : { useLsp: input.useLsp }),
+              },
+              signal,
+            );
+            const lines: string[] = [
+              res.summary,
+              `graphDigest: ${res.graphDigest}`,
+            ];
+            if (res.delta !== null) {
+              lines.push(
+                `delta (${res.delta.baselineLabel}): +${res.delta.addedModules.length} added, ~${res.delta.modifiedModules.length} modified, -${res.delta.removedModules.length} removed, ${res.delta.unchangedModulesCount} unchanged`,
+              );
+              for (const mut of res.delta.mutatedSymbols.slice(0, 40)) {
+                lines.push(`  - [${mut.change}] ${mut.modulePath}#${mut.symbolName} (${mut.exported ? 'export ' : ''}${mut.kind})`);
+              }
+              if (res.delta.impactedModules.length > 0) {
+                lines.push(`  impacted modules: ${res.delta.impactedModules.join(', ')}`);
+              }
+            }
+            if (res.skeleton !== null && res.skeleton !== '') {
+              lines.push('', res.skeleton);
+            }
+            return { ok: true, output: lines.join('\n') };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };
           }
