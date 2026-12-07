@@ -217,7 +217,7 @@
   {
     "label": "Computer use",
     "section": "Tools",
-    "description": "Enables ComputerObserve and ComputerAct tools on macOS, managed with /computer-use."
+    "description": "Enables ComputerObserve and ComputerAct on macOS, Windows and Linux (/computer-use)."
   },
   {
     "label": "Reflection",
@@ -293,6 +293,16 @@
     "label": "Connect timeout (ms)",
     "section": "MCP",
     "description": "Waits this long for an MCP server to connect before giving up."
+  },
+  {
+    "label": "Resident memory bound per command server (MB, 0 turns off)",
+    "section": "MCP",
+    "description": "Reaps an idle command MCP server whose process group exceeds this memory bound; 0 turns off."
+  },
+  {
+    "label": "Idle disconnect time of MCP servers (ms, 0 turns off)",
+    "section": "MCP",
+    "description": "Disconnects an MCP server with no tool activity for this long; 0 turns off."
   },
   {
     "label": "Hooks  /hooks",

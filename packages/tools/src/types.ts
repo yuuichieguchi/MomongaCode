@@ -228,6 +228,7 @@ export type ToolBody<Input> = {
   companionOf?: string;
   outputSchema?: Record<string, unknown>;
   server?: string;
+  deferByDefault?: boolean;
   alwaysLoad?: boolean;
   validatorIdentity?: string;
   timeoutMs: number | ((input: Input, limits: ToolLimits) => number);

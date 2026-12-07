@@ -59,6 +59,6 @@ export const deferredPinFor = async (input: {
 
 export const claimDeferredOf = (pinned: readonly string[] | undefined, toolSet: Pick<ToolSet, 'tools' | 'get'>): readonly string[] | undefined => {
   if (pinned === undefined) return undefined;
-  const mcpDeferred = toolSet.tools.filter((tool) => tool.server !== undefined && tool.alwaysLoad !== true).map((tool) => tool.name);
-  return [...new Set([...pinned.filter((name) => toolSet.get(name)?.alwaysLoad !== true), ...mcpDeferred])].sort();
+  const defaultDeferred = toolSet.tools.filter((tool) => (tool.server !== undefined || tool.deferByDefault === true) && tool.alwaysLoad !== true).map((tool) => tool.name);
+  return [...new Set([...pinned.filter((name) => toolSet.get(name)?.alwaysLoad !== true), ...defaultDeferred])].sort();
 };

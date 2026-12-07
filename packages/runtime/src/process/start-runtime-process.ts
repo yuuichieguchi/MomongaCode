@@ -1,6 +1,6 @@
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
-import { loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings, agentPlanProfilesOf } from '@momonga/config';
+import { DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB, loadProjectMandate, readUserStartupStallMsBounded, createPinnedDerivation, createStopValuesReader, createUserSettingsCache, derivedInputsOf, diskKeptRecords, keptSettingsDirectory, stopValuesOfSettings, resolveRetentionSettings, resolveTelemetrySettings, agentPlanProfilesOf } from '@momonga/config';
 import type { PlanProfiles, ResolvedSettings, StopValuesReader } from '@momonga/config';
 import { RUN_STATUSES, TERMINAL_STATUSES, planTargetRefsOf } from '@momonga/protocol';
 import type { PlanTargetRef } from '@momonga/protocol';
@@ -944,7 +944,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       userInput,
       platform,
     });
-    const sandboxKindFn = async (healthSignal: AbortSignal): Promise<SandboxKind> => {
+    const readSandboxKind = async (healthSignal: AbortSignal): Promise<SandboxKind> => {
       const lease = await sandboxes.acquire(healthSignal);
       const { kind } = lease.value.sandbox;
       lease.release();
@@ -997,8 +997,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       mcpLimits: () => {
         const snap = settingsComposition.takeUserSnapshot();
         return {
-          maxMemoryMb: snap.settings.mcp.maxMemoryMb ?? 2048,
-          idleReapMs: snap.settings.mcp.idleReapMs ?? 1_800_000,
+          maxMemoryMb: snap.settings.mcp.maxMemoryMb ?? DEFAULT_MCP_MAX_MEMORY_MB,
+          idleReapMs: snap.settings.mcp.idleReapMs ?? DEFAULT_MCP_IDLE_REAP_MS,
           closeGraceMs: stopValuesOfSettings(snap.settings).mcpCloseGraceMs,
         };
       },
@@ -1020,7 +1020,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       helperSelf,
       tmpdir: tmpdir(),
       env: minimalChildEnv(process.env),
-      sandboxKind: sandboxKindFn,
+      sandboxKind: readSandboxKind,
       sandboxConfig: () => {
         const snap = settingsComposition.takeUserSnapshot();
         return { configuredSandbox: snap.settings.sandbox, sandboxWritten: snap.settings.sandboxWritten };
@@ -1057,7 +1057,12 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           days: resolveRetentionSettings(settingsComposition.takeUserSnapshot().settings.retention).days,
           lastSweep: lastRetentionSweep,
         }),
-        sandboxKind: sandboxKindFn,
+        sandboxKind: async (healthSignal) => {
+          const lease = await sandboxes.acquire(healthSignal);
+          const { kind } = lease.value.sandbox;
+          lease.release();
+          return kind;
+        },
         protectedRootAreas: protectedRootAreasOf(paths),
         notifier,
         issues: createIssueSource({ userSnapshot: (requestSignal) => settingsComposition.userSnapshot(requestSignal), forgeOf: toolRuntime.forgeOf }),

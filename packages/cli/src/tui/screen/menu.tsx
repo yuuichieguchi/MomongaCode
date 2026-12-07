@@ -72,7 +72,28 @@ export const noCommandsMatch = (text: string): string => `No commands match "${t
 
 const labelOf = (command: SlashCommand): string => `/${command.name}${command.usage === undefined ? '' : ` ${command.usage}`}  ${command.description}`;
 
-const requiresArg = (usage: string | undefined): boolean => usage !== undefined && usage.trimStart().startsWith('<');
+const stripLeadingOptionalSegments = (usage: string): string => {
+  let rest = usage.trimStart();
+  while (rest.startsWith('[')) {
+    let depth = 0;
+    let end = -1;
+    for (let index = 0; index < rest.length; index += 1) {
+      if (rest[index] === '[') depth += 1;
+      else if (rest[index] === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          end = index;
+          break;
+        }
+      }
+    }
+    if (end < 0) break;
+    rest = rest.slice(end + 1).trimStart();
+  }
+  return rest;
+};
+
+const requiresArg = (usage: string | undefined): boolean => usage !== undefined && stripLeadingOptionalSegments(usage).startsWith('<');
 
 const completedOf = (command: SlashCommand): string => {
   const subs = command.subcommands;

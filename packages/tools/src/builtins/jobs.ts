@@ -153,7 +153,7 @@ export const jobWatchTool = defineTool<JobWatchInput>({
     required: ['bash_id'],
     additionalProperties: false,
   },
-  timeoutMs: 15_000,
+  timeoutMs: DEFAULT_JOB_WATCH_TIMEOUT_MS,
   title: (input) => (input.pattern === undefined ? `Watch ${input.bash_id}` : `Watch ${input.bash_id} for /${input.pattern}/`),
   subject: () => ({ kind: 'none', tool: JOB_WATCH_TOOL_NAME }),
   prepare: async (input: JobWatchInput, ctx: ToolContext) => ({

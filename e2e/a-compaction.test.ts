@@ -37,18 +37,19 @@ import { startStack } from './support/stack.ts';
 import type { E2eStack } from './support/stack.ts';
 import { chatCompletions, reportedTokensOfRequest } from './support/upstream.ts';
 import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
-import { createBuiltinTools } from '@momonga/tools';
+import { createBuiltinTools, createDiagnosticsTools } from '@momonga/tools';
 import { TEST_BUILTIN_TOOL_OFFER, firstGeneration } from '@momonga/testkit';
 
 const PLANNED_CASE_TIMEOUT_MS = 4 * E2E_TEST_TIMEOUT_MS;
 const ALL_BUILTIN_NAMES = createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool) => tool.name);
+const DIAGNOSTICS_NAMES = createDiagnosticsTools({ port: {} as never }).map((tool) => tool.name);
 const MEMORY_DENY = ['MemorySave', 'MemorySearch'] as const;
 const HISTORY_DENY = ['HistorySearch', 'HistoryRead'] as const;
 const SESSIONS_DENY = ['ListSessions', 'SendMessage'] as const;
 const FULL_DENY = [] as const;
-const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY] as const;
+const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY, ...DIAGNOSTICS_NAMES] as const;
 const denyExcept = (keep: readonly string[]): readonly string[] => [
-  ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'KillBash'),
+  ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'JobWatch' && name !== 'KillBash'),
   ...NON_BUILTIN_DENY,
 ];
 const LEAN_DENY = denyExcept(['Read', 'Write', 'Glob', 'Grep', 'ReadOutput', 'UpdatePlan']);

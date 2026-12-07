@@ -131,6 +131,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<TraceAttestInput>({
     name: TRACE_ATTEST_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'other',
     sideEffect: 'write',
     subjectKind: 'path',
@@ -226,6 +227,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<SkillEvolveInput>({
     name: SKILL_EVOLVE_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'other',
     sideEffect: 'write',
     subjectKind: 'none',
@@ -273,6 +275,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<PolicyVerifyInput>({
     name: POLICY_VERIFY_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -318,6 +321,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<SandboxCheckInput>({
     name: SANDBOX_CHECK_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -340,6 +344,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<SkillInspectInput>({
     name: SKILL_INSPECT_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -367,6 +372,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<TraceInspectInput>({
     name: TRACE_INSPECT_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -396,6 +402,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<CostInspectInput>({
     name: COST_INSPECT_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -425,6 +432,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<MemoryVerifyInput>({
     name: MEMORY_VERIFY_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:
@@ -447,6 +455,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<SessionForkInput>({
     name: SESSION_FORK_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'other',
     sideEffect: 'write',
     subjectKind: 'none',
@@ -487,6 +496,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<WorktreeManageInput>({
     name: WORKTREE_MANAGE_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'other',
     sideEffect: 'write',
     subjectKind: 'none',
@@ -542,6 +552,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<McpInspectInput>({
     name: MCP_INSPECT_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'other',
     sideEffect: 'write',
     subjectKind: 'none',
@@ -578,6 +589,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
   defineTool<AdvisorConsultInput>({
     name: ADVISOR_CONSULT_TOOL_NAME,
     tier: 'optional',
+    deferByDefault: true,
     kind: 'read',
     sideEffect: 'read_only',
     description:

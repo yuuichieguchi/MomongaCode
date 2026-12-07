@@ -8,7 +8,7 @@ import type { PermissionRule } from '@momonga/policy';
 import { makeLayout, ruleFor } from '../helpers.ts';
 import { makeBuiltins } from './fixtures.ts';
 
-const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP', 'EnterPlanMode', 'ExitPlanMode'];
+const NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'JobWatch', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP', 'EnterPlanMode', 'ExitPlanMode'];
 
 type Definition = ToolDefinition<Record<string, unknown>>;
 
@@ -63,6 +63,7 @@ describe('createBuiltinTools', () => {
       ['Glob', 'search', 'read_only', 60_000],
       ['Grep', 'search', 'read_only', 60_000],
       ['BashOutput', 'execute', 'read_only', 10_000],
+      ['JobWatch', 'execute', 'read_only', 15_000],
       ['KillBash', 'execute', 'write', 30_000],
       ['ReadOutput', 'read', 'read_only', 10_000],
       ['UpdatePlan', 'think', 'read_only', 5_000],
@@ -91,7 +92,7 @@ describe('createBuiltinTools', () => {
   });
 
   describe('offering the job tools', () => {
-    const JOB_TOOLS = ['BashOutput', 'KillBash'];
+    const JOB_TOOLS = ['BashOutput', 'JobWatch', 'KillBash'];
     const snapshot = async () => {
       const registry = createToolRegistry();
       for (const tool of createBuiltinTools(TEST_BUILTIN_TOOL_OFFER)) registry.register(tool);
@@ -101,7 +102,7 @@ describe('createBuiltinTools', () => {
       (await snapshot()).forModel({ mode, rules }).map((tool) => tool.name);
 
     it('declares the tool they serve', async () => {
-      expect((await snapshot()).companions).toEqual(new Map([['BashOutput', 'Bash'], ['Edit', 'Read'], ['KillBash', 'Bash'], ['Write', 'Read']]));
+      expect((await snapshot()).companions).toEqual(new Map([['BashOutput', 'Bash'], ['Edit', 'Read'], ['JobWatch', 'Bash'], ['KillBash', 'Bash'], ['Write', 'Read']]));
     });
 
     it('are offered with Bash', async () => {
@@ -136,6 +137,7 @@ describe('createBuiltinTools', () => {
       Grep: ['-A', '-B', '-C', '-i', '-n', 'glob', 'head_limit', 'multiline', 'offset', 'output_mode', 'path', 'pattern', 'type'],
       Bash: ['command', 'description', 'network', 'run_in_background', 'timeout'],
       BashOutput: ['bash_id', 'block', 'filter', 'timeout'],
+      JobWatch: ['bash_id', 'from_offset', 'max_matches', 'pattern', 'timeout'],
       KillBash: ['shell_id'],
       ReadOutput: ['handle', 'limit', 'offset'],
       UpdatePlan: ['entries'],

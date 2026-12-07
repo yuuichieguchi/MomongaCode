@@ -26,7 +26,7 @@ export type {
   WaitingOutcome,
 } from './executor.ts';
 export type { AutoClassifier, AutoClassifierRequest, ChildLaunch, ChildPorts, ChildSpawnOptions, LineFilter, PortChild, ToolTimers } from './ports.ts';
-export { createLineFilter } from './builtins/jobs.ts';
+export { DEFAULT_JOB_WATCH_TIMEOUT_MS, createLineFilter } from './builtins/jobs.ts';
 export { createToolHooks, runSessionStart, runStop, runUserPromptSubmit, hasStopHooks, resolvePreToolUse } from './hooks/events.ts';
 export type { PostToolHookResult, PreToolHookVerdict, PromptHookResult, SessionStartHookResult, StopHookResult, ToolHookCall, ToolHooks } from './hooks/events.ts';
 export type { HookCommandEnding, HookDeferral, HookEventFacts, HookExecutionInput, HookExecutionResult, HookReply, HookRunContext, HookStdinBase } from './hooks/run.ts';

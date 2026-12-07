@@ -117,6 +117,8 @@ export const TODAYS_ORDER: readonly string[] = [
   'Tool idle timeout of command servers (ms)',
   'Tool total timeout (ms)',
   'Connect timeout (ms)',
+  'Resident memory bound per command server (MB, 0 turns off)',
+  'Idle disconnect time of MCP servers (ms, 0 turns off)',
   'Hooks  /hooks',
   'Models',
   'Reasoning effort of a model with none saved',

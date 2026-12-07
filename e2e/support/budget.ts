@@ -12,8 +12,8 @@ import type { GatewayPort } from '@momonga/runtime';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { FakeRoute, FakeScriptedReply } from '@momonga/testkit';
 import { TEST_BUILTIN_TOOL_OFFER, usageOf, TEST_CHILD_UNPROTECTED, standInEnv } from '@momonga/testkit';
-import { createBuiltinTools, createSessionMessagingTools, harnessOutputToolsOf } from '@momonga/tools';
-import type { SessionMessagingToolPort } from '@momonga/tools';
+import { createBuiltinTools, createDiagnosticsTools, createSessionMessagingTools, harnessOutputToolsOf } from '@momonga/tools';
+import type { DiagnosticsToolPort, SessionMessagingToolPort } from '@momonga/tools';
 import { budgetFor, capacityFor, inputCeilingFor, itemCapFor } from '../../packages/context/src/budget.ts';
 import { errorBoundFor } from '../../packages/gateway/src/core/estimate.ts';
 import { diskAgentCatalog, makeEnv, unavailableEvidenceRun } from '../../packages/runtime/test/worker/harness.ts';
@@ -534,6 +534,28 @@ export const dryRun = async ({ plan, steps, perturbation, fillers }: DryRunInput
             },
           };
           return { tools: createSessionMessagingTools({ port, self: { id: currentSession.id, name: currentSession.name } }) };
+        },
+      },
+      diagnostics: {
+        load: async () => {
+          const unsupported = async () => {
+            throw new Error('dry run does not invoke diagnostics tools');
+          };
+          const port: DiagnosticsToolPort = {
+            traceAttest: unsupported,
+            skillEvolve: unsupported,
+            policyVerify: unsupported,
+            sandboxCheck: unsupported,
+            skillInspect: unsupported,
+            traceInspect: unsupported,
+            costInspect: unsupported,
+            memoryVerify: unsupported,
+            sessionFork: unsupported,
+            worktreeManage: unsupported,
+            mcpInspect: unsupported,
+            advisorConsult: unsupported,
+          };
+          return { tools: createDiagnosticsTools({ port }) };
         },
       },
       tools: { sandboxes: fixedSandboxBindings(createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform })) },

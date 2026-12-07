@@ -65,7 +65,8 @@ const requestedEffortOf = (agentName: string, requested: ReasoningEffort, model:
   throw new ChildRunError(`Subagent ${agentName} cannot run at effort ${requested}: its model ${shown} accepts ${accepted.join(', ')}; call Agent again with one of them`);
 };
 
-const readWorktreePin = (pins: Readonly<Record<string, unknown>>): { path: string; branch: string; parentCwd: string; initialHead: string } | undefined => {
+const readWorktreePin = (pins: Readonly<Record<string, unknown>> | undefined): { path: string; branch: string; parentCwd: string; initialHead: string } | undefined => {
+  if (pins === undefined) return undefined;
   const wt = pins['worktree'];
   if (typeof wt !== 'object' || wt === null) return undefined;
   const rec = wt as Record<string, unknown>;

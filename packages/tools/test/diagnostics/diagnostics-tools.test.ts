@@ -1,7 +1,7 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { withTempDir } from '@momonga/testkit';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
@@ -185,10 +185,9 @@ describe('createDiagnosticsTools', () => {
 });
 
 describe('createComputerVerifyTool', () => {
-  it('blocks non-interactive execution and workspace path traversal, and runs valid specs', async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'momonga-cv-'));
-    try {
-      const specPath = path.join(tmpDir, 'gui-e2e.json');
+  it('blocks non-interactive execution and workspace path traversal, and runs valid specs', async (context) => {
+    const tmpDir = withTempDir(context, { prefix: 'momonga-cv-' });
+    const specPath = path.join(tmpDir, 'gui-e2e.json');
       await writeFile(
         specPath,
         JSON.stringify({
@@ -234,13 +233,10 @@ describe('createComputerVerifyTool', () => {
         tool.execute({ specPath: '../escape.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined),
       ).rejects.toThrow(ToolExecutionError);
 
-      const result = await tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined);
-      expect(result.status).toBe('completed');
-      if (result.status !== 'pending') {
-        expect(result.output).toContain('PASSED');
-      }
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
+    const result = await tool.execute({ specPath: 'gui-e2e.json' }, stubContext(tmpDir, { interactive: true, computerUse: host }), undefined);
+    expect(result.status).toBe('completed');
+    if (result.status !== 'pending') {
+      expect(result.output).toContain('PASSED');
     }
   });
 });

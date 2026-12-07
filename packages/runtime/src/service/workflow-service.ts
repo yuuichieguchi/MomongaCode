@@ -1,9 +1,12 @@
 import path from 'node:path';
+import { DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB } from '@momonga/config';
 import {
+  DEFAULT_STOP_VALUES,
   MINIMAL_CHILD_PATH,
   createHostExec,
   isRecord,
   sha256Hex,
+  waitUntil,
   writeFileAtomically,
 } from '@momonga/foundation';
 import type {
@@ -11,6 +14,7 @@ import type {
   FileSystem,
   KernelLockMechanism,
   Random,
+  Timing,
 } from '@momonga/foundation';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
@@ -22,9 +26,7 @@ import {
   nanoOfCost,
   outputReserveFor,
   resolveStoredModelRef,
-  resolveTypedModelRef,
   storedModelRef,
-  typedModelText,
 } from '@momonga/protocol';
 import type {
   AdvisorConsultRequest,
@@ -55,13 +57,14 @@ import type {
 } from '@momonga/protocol';
 import { knownValue } from '@momonga/store';
 import type { Run, RunCharge, RuntimeStore, Session } from '@momonga/store';
-import { createLineFilter } from '@momonga/tools';
+import { DEFAULT_JOB_WATCH_TIMEOUT_MS, createLineFilter } from '@momonga/tools';
 import type { ForgeAccess } from '@momonga/tools';
 import type { McpPool } from '@momonga/mcp';
 import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import { openSessionsModelUse } from '../model-warnings.ts';
 import type { ModelNotices } from '../model-warnings.ts';
 import { streamAdmittedKeyless, withAdmission } from '../worker/admitted-request.ts';
+import { outputBoundOf } from '../worker/output-bound.ts';
 import type { BudgetAccount } from '../worker/admitted-request.ts';
 import { readCompactPin } from '../worker/compact-pin.ts';
 import { EXACT_MODEL } from '../worker/exact-model.ts';
@@ -136,6 +139,7 @@ const ADVISOR_MAX_OUTPUT_TOKENS = 2048;
 const ADVISOR_MAX_FILE_CHARS = 12_000;
 const BRANCH_SUMMARY_MAX_CHARS = 2400;
 const JOB_WATCH_POLL_MS = 200;
+const WORKTREE_PR_LOOKUP_BOUND_MS = 5000;
 
 const isPathWithin = (root: string, candidate: string): boolean => {
   const rel = path.relative(path.resolve(root), path.resolve(candidate));
@@ -586,7 +590,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
           operation: 'listPullRequests',
           args: { head: branch },
           signal,
-          boundMs: 5000,
+          boundMs: WORKTREE_PR_LOOKUP_BOUND_MS,
         });
         const first = answer.items[0];
         if (first !== undefined && isRecord(first)) {
@@ -787,7 +791,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   };
 
   const mcpQuotaStatus: WorkflowService['mcpQuotaStatus'] = async (signal) => {
-    const limits = options.mcpLimits?.() ?? { maxMemoryMb: 2048, idleReapMs: 1_800_000, closeGraceMs: 2000 };
+    const limits = options.mcpLimits?.() ?? { maxMemoryMb: DEFAULT_MCP_MAX_MEMORY_MB, idleReapMs: DEFAULT_MCP_IDLE_REAP_MS, closeGraceMs: DEFAULT_STOP_VALUES.mcpCloseGraceMs };
     const pools = options.mcpPools?.() ?? [];
     const rssByPgid = await readPsRssTable(signal);
     const now = clock.now();
@@ -835,7 +839,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   };
 
   const reapMcpServers: WorkflowService['reapMcpServers'] = async (request, signal, reapOptions) => {
-    const limits = options.mcpLimits?.() ?? { maxMemoryMb: 2048, idleReapMs: 1_800_000, closeGraceMs: 2000 };
+    const limits = options.mcpLimits?.() ?? { maxMemoryMb: DEFAULT_MCP_MAX_MEMORY_MB, idleReapMs: DEFAULT_MCP_IDLE_REAP_MS, closeGraceMs: DEFAULT_STOP_VALUES.mcpCloseGraceMs };
     const pools = options.mcpPools?.() ?? [];
     const rssByPgid = await readPsRssTable(signal);
     const now = clock.now();
@@ -901,12 +905,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     const listing = await options.modelListing(signal);
     const analysisRole = listing.roles?.analysis;
     if (analysisRole !== undefined) {
-      const resolved =
-        resolveStoredModelRef(storedModelRef(analysisRole), listing.views) ??
-        (() => {
-          const typed = resolveTypedModelRef(typedModelText(analysisRole), listing.views);
-          return typed.kind === 'found' ? typed.model : undefined;
-        })();
+      const resolved = resolveStoredModelRef(storedModelRef(analysisRole), listing.views);
       if (resolved !== undefined && canDoJob(resolved, 'session')) {
         return resolved.canon;
       }
@@ -1026,7 +1025,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
           model,
           instructions: ADVISOR_SYSTEM_PROMPT,
           input: inputItems,
-          max_output_tokens: admitted.maxOutputTokens,
+          ...outputBoundOf(capabilities, admitted.maxOutputTokens),
           stream: true,
           momonga: { ...EXACT_MODEL },
         };
@@ -1137,78 +1136,104 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     if (jobRow === undefined || jobRow.sessionId !== session.id) {
       throw notFound(`job ${jobId} does not exist in session ${session.id}`);
     }
-    if (options.jobPeeker === undefined) {
+    const jobPeeker = options.jobPeeker;
+    if (jobPeeker === undefined) {
       throw new ApiError({ status: 409, type: 'conflict', code: 'jobs_unavailable', message: 'Background job watching is not available in this runtime.' });
     }
-    const timeoutMs = request.timeoutMs ?? 15_000;
+    const timeout = request.timeoutMs ?? DEFAULT_JOB_WATCH_TIMEOUT_MS;
     const maxMatches = request.maxMatches ?? 20;
     const fromOffset = request.fromOffset ?? 0;
     const keep = request.pattern === undefined ? undefined : createLineFilter(request.pattern, { signal });
-    const deadline = clock.now() + timeoutMs;
-
-    for (;;) {
-      signal.throwIfAborted();
-      const snapshot = await options.jobPeeker.peekSession(session.id, jobId, fromOffset);
-      const nonEmptyLines = snapshot.text === '' ? [] : snapshot.text.split('\n').filter((line) => line !== '');
-      const matches = keep === undefined ? [] : [...(await keep(nonEmptyLines))].slice(0, maxMatches);
-      if (matches.length > 0) {
-        const outcome: JobWatchOutcome = JOB_WATCH_OUTCOMES[0];
-        return {
-          jobId: snapshot.job.id,
-          outcome,
-          status: snapshot.job.status,
-          ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
-          ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
-          matches,
-          nextOffset: snapshot.nextOffset,
-          totalBytes: snapshot.totalBytes,
-          summary: `Job ${snapshot.job.id} matched ${matches.length} line(s).`,
+    const deadline = clock.now() + timeout;
+    type WatchHandle = { timer: unknown; unwatch: () => void };
+    const watchTiming: Timing = {
+      now: () => clock.now(),
+      monotonicMs: () => clock.now(),
+      setTimeout: (callback, delay) => {
+        let done = false;
+        let handle: WatchHandle | undefined;
+        const fire = (): void => {
+          if (done) return;
+          done = true;
+          if (handle !== undefined) {
+            timers.clearTimeout(handle.timer);
+            handle.unwatch();
+          }
+          callback();
         };
-      }
-      if (snapshot.job.status !== 'running') {
-        const tail = nonEmptyLines.slice(-Math.min(10, maxMatches));
-        return {
-          jobId: snapshot.job.id,
-          outcome: 'exited',
-          status: snapshot.job.status,
-          ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
-          ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
-          matches: tail,
-          nextOffset: snapshot.nextOffset,
-          totalBytes: snapshot.totalBytes,
-          summary: `Job ${snapshot.job.id} ended (${snapshot.job.status}${snapshot.job.exitCode !== undefined ? `, exit ${snapshot.job.exitCode}` : ''}).`,
-        };
-      }
-      const remaining = deadline - clock.now();
-      if (remaining <= 0) {
-        return {
-          jobId: snapshot.job.id,
-          outcome: 'timeout',
-          status: snapshot.job.status,
-          matches: [],
-          nextOffset: snapshot.nextOffset,
-          totalBytes: snapshot.totalBytes,
-          summary: `Job ${snapshot.job.id} is still running after ${timeoutMs} ms without matching output.`,
-        };
-      }
-      await new Promise<void>((resolve, reject) => {
-        const waitMs = Math.min(JOB_WATCH_POLL_MS, remaining);
-        let settled = false;
-        const finish = (err?: unknown): void => {
-          if (settled) return;
-          settled = true;
+        const timer = timers.setTimeout(fire, delay);
+        const unwatch = notifier.watchSession(session.id, fire);
+        handle = { timer, unwatch };
+        if (done) {
           timers.clearTimeout(timer);
           unwatch();
-          signal.removeEventListener('abort', onAbort);
-          if (err !== undefined) reject(err);
-          else resolve();
-        };
-        const onAbort = (): void => finish(signal.reason);
-        const timer = timers.setTimeout(() => finish(), waitMs);
-        const unwatch = notifier.watchSession(session.id, () => finish());
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
+        }
+        return handle;
+      },
+      clearTimeout: (raw) => {
+        const handle = raw as WatchHandle | undefined;
+        if (handle !== undefined) {
+          timers.clearTimeout(handle.timer);
+          handle.unwatch();
+        }
+      },
+    };
+    let lastSnapshot: Awaited<ReturnType<WorkflowJobPeeker['peekSession']>> | undefined;
+    const waited = await waitUntil(
+      watchTiming,
+      async (): Promise<JobWatchResponse | undefined> => {
+        signal.throwIfAborted();
+        const snapshot = await jobPeeker.peekSession(session.id, jobId, fromOffset);
+        lastSnapshot = snapshot;
+        const nonEmptyLines = snapshot.text === '' ? [] : snapshot.text.split('\n').filter((line) => line !== '');
+        const matches = keep === undefined ? [] : [...(await keep(nonEmptyLines))].slice(0, maxMatches);
+        if (matches.length > 0) {
+          const outcome: JobWatchOutcome = JOB_WATCH_OUTCOMES[0];
+          return {
+            jobId: snapshot.job.id,
+            outcome,
+            status: snapshot.job.status,
+            ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
+            ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
+            matches,
+            nextOffset: snapshot.nextOffset,
+            totalBytes: snapshot.totalBytes,
+            summary: `Job ${snapshot.job.id} matched ${matches.length} line(s).`,
+          };
+        }
+        if (snapshot.job.status !== 'running') {
+          const tail = nonEmptyLines.slice(-Math.min(10, maxMatches));
+          return {
+            jobId: snapshot.job.id,
+            outcome: 'exited',
+            status: snapshot.job.status,
+            ...(snapshot.job.exitCode === undefined ? {} : { exitCode: snapshot.job.exitCode }),
+            ...(snapshot.job.signal === undefined ? {} : { signal: snapshot.job.signal }),
+            matches: tail,
+            nextOffset: snapshot.nextOffset,
+            totalBytes: snapshot.totalBytes,
+            summary: `Job ${snapshot.job.id} ended (${snapshot.job.status}${snapshot.job.exitCode !== undefined ? `, exit ${snapshot.job.exitCode}` : ''}).`,
+          };
+        }
+        return undefined;
+      },
+      { intervalMs: JOB_WATCH_POLL_MS, deadline, signal },
+    );
+    if (waited.kind === 'found') return waited.value;
+    if (waited.kind === 'aborted') {
+      signal.throwIfAborted();
+      throw new Error('JobWatch aborted');
     }
+    const snapshot = lastSnapshot!;
+    return {
+      jobId: snapshot.job.id,
+      outcome: 'timeout',
+      status: snapshot.job.status,
+      matches: [],
+      nextOffset: snapshot.nextOffset,
+      totalBytes: snapshot.totalBytes,
+      summary: `Job ${snapshot.job.id} is still running after ${timeout} ms without matching output.`,
+    };
   };
 
   return {

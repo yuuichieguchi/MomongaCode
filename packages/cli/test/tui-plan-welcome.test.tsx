@@ -138,7 +138,7 @@ describe('the unconnected phase', () => {
   });
 
   it('runs /help without a session', async () => {
-    const { app } = await startPlan({ models: [], accounts: [account({ state: 'needs_sign_in', active: false, pinnedBy: [] })] }, {}, { columns: 100, rows: 200 });
+    const { app } = await startPlan({ models: [], accounts: [account({ state: 'needs_sign_in', active: false, pinnedBy: [] })] }, {}, { columns: 100, rows: 260 });
     await untilFrame(app, UNCONNECTED_FOOTER);
     await submitLine(app, '/help');
     const frame = await untilFrame(app, 'Commands\n');

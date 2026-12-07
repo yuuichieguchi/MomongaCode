@@ -79,8 +79,8 @@ describe('createMcpPool diagnostics and close', () => {
   it('reports idle before the first listing and connected details after it', async () => {
     const harness = makePool([entry('modern', modernConfig(makeRecordFile())), entry('legacy', legacyConfig())]);
     expect(harness.pool.diagnostics()).toEqual([
-      { server: 'modern', state: 'idle', pgid: undefined, protocolVersion: undefined, lastError: null, stderrTail: '', exit: null },
-      { server: 'legacy', state: 'idle', pgid: undefined, protocolVersion: undefined, lastError: null, stderrTail: '', exit: null },
+      { server: 'modern', state: 'idle', pgid: undefined, protocolVersion: undefined, lastError: null, stderrTail: '', exit: null, lastActivityAt: null },
+      { server: 'legacy', state: 'idle', pgid: undefined, protocolVersion: undefined, lastError: null, stderrTail: '', exit: null, lastActivityAt: null },
     ]);
     await harness.snapshot();
     const [modern, legacy] = harness.pool.diagnostics();

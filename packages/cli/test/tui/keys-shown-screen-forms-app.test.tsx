@@ -187,7 +187,10 @@ describe('esc on a later field of a multi-field form cancels the whole entry: ba
         expect(driver.frameNow()).not.toContain('half');
         expect(driver.frameNow()).not.toContain('acme');
         expect(driver.frameNow()).not.toContain('files-server');
-        for (let leave = 0; leave < 6 && !driver.frameNow().includes('◇ manual'); leave += 1) await driver.step(KEYS.escape, () => true);
+        for (let leave = 0; leave < 8 && !driver.frameNow().includes('◇ manual'); leave += 1) {
+          const before = driver.frameNow();
+          await driver.step(KEYS.escape, (frame) => frame !== before || frame.includes('◇ manual'));
+        }
         await driver.pause(300);
         expect(inputLineOf(driver.frameNow()).trimEnd()).toBe('Ask anything');
         expect(untouched(driver)).toBe(true);
