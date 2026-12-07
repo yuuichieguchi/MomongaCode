@@ -269,15 +269,16 @@ describe('the shell commands that have a slash form', () => {
     expect(shown).not.toContain('Usage:');
   });
 
-  it('/context with no subcommand shows improve and guideline with their descriptions', async () => {
+  it('/context with no subcommand shows graph, improve and guideline with their descriptions', async () => {
     const { context, infos } = slashContext();
     await run('/context', context);
     expect(infos.join('\n')).toBe(
       [
         '/context has these subcommands:',
+        '  /context graph      build a hierarchical symbol and import code graph with L0 skeleton token savings and git HEAD delta',
         '  /context improve    improve how the context is compacted, from the failures a bench shows',
         '  /context guideline  inspect, adopt and roll back the compaction guideline',
-        'usage: /context improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
+        'usage: /context graph [--focus <path>] [--since-head] [--max-files <n>] [--skeleton] [--lsp] [--json] | improve [--candidates <n>] [--dataset <file>] [--model <model>] [--token-cap <n>] [--outcome <file>] [--yes] | guideline adopt <file> | guideline list | guideline rollback <version>',
       ].join('\n'),
     );
   });

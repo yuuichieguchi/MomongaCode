@@ -28,9 +28,10 @@ describe('the /config command', () => {
 describe('slashMenuEntries after a space', () => {
   it('offers first-level subcommands after a trailing space and filters by prefix', () => {
     const all = slashMenuEntries('/context ', DEFAULT_SLASH_COMMANDS);
-    expect(all?.map((entry) => entry.key)).toEqual(['/context improve', '/context guideline']);
-    expect(all?.[0]).toMatchObject({ completeText: '/context improve ', runText: '/context improve', continueOnEnter: false });
-    expect(all?.[1]).toMatchObject({ completeText: '/context guideline ', runText: '/context guideline', continueOnEnter: true });
+    expect(all?.map((entry) => entry.key)).toEqual(['/context graph', '/context improve', '/context guideline']);
+    expect(all?.[0]).toMatchObject({ completeText: '/context graph ', runText: '/context graph', continueOnEnter: false });
+    expect(all?.[1]).toMatchObject({ completeText: '/context improve ', runText: '/context improve', continueOnEnter: false });
+    expect(all?.[2]).toMatchObject({ completeText: '/context guideline ', runText: '/context guideline', continueOnEnter: true });
 
     const filtered = slashMenuEntries('/context gui', DEFAULT_SLASH_COMMANDS);
     expect(filtered?.map((entry) => entry.key)).toEqual(['/context guideline']);
@@ -69,6 +70,7 @@ describe('slashMenuEntries after a space', () => {
   });
 
   it('closes the menu once past leaf subcommands, for flags, for unknown subcommands, or for commands without subcommands', () => {
+    expect(slashMenuEntries('/context graph ', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
     expect(slashMenuEntries('/context improve ', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
     expect(slashMenuEntries('/context improve --dataset foo', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
     expect(slashMenuEntries('/context guideline list ', DEFAULT_SLASH_COMMANDS)).toBeUndefined();
@@ -160,8 +162,13 @@ describe('staged slash subcommand completion in the terminal UI', () => {
       },
     );
     await app.type('/context', (lines) => lines.some((line) => line.includes('› /context ')), 'top-level /context menu is shown');
-    await app.type(KEYS.tab, (lines) => lines.some((line) => line.includes('/context improve')) && lines.some((line) => line.includes('/context guideline')), 'Tab opens first-level subcommands');
-    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /context guideline')), 'down arrow selects guideline');
+    await app.type(
+      KEYS.tab,
+      (lines) => lines.some((line) => line.includes('› /context graph')) && lines.some((line) => line.includes('/context improve')) && lines.some((line) => line.includes('/context guideline')),
+      'Tab opens first-level subcommands',
+    );
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /context improve')), 'first down arrow selects improve');
+    await app.type(KEYS.down, (lines) => lines.some((line) => line.includes('› /context guideline')), 'second down arrow selects guideline');
     await app.type(
       KEYS.enter,
       (lines) => lines.some((line) => line.includes('/context guideline adopt')) && lines.some((line) => line.includes('/context guideline list')),
