@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { defaultSandboxSetting, defaultSecuritySettings, mergeSkillPolicySpec } from '@momonga/config';
+import { SUPPORTED_CODE_GRAPH_LANGUAGES, detectCodeGraphLanguage } from '@momonga/context';
 import {
   ATTESTATION_SCHEMA_VERSION,
   MINIMAL_CHILD_PATH,
@@ -352,7 +353,14 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
                 return { ok: false, output: `Cannot read public key ${input.publicKeyPath}: ${error instanceof Error ? error.message : String(error)}` };
               }
             }
-            const expectedGit = input.checkGit === true ? await collectGitSnapshot(execGit, session.cwd, signal) : undefined;
+            let expectedGit: AttestationGitSnapshot | undefined;
+            if (input.checkGit === true) {
+              const insideGit = await execGit('git', ['-C', session.cwd, 'rev-parse', '--is-inside-work-tree'], { signal }).catch(() => undefined);
+              if (insideGit === undefined || insideGit.exitCode !== 0 || insideGit.stdout.trim() !== 'true') {
+                return { ok: false, output: `Cannot verify checkGit in ${session.cwd}: folder is not inside a git worktree.` };
+              }
+              expectedGit = await collectGitSnapshot(execGit, session.cwd, signal);
+            }
 
             if (action === 'verify-pr') {
               if (!isProofCarryingPrBundle(parsed)) {
@@ -928,6 +936,22 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               return { ok: false, output: resolvedTarget.reason };
             }
             targetImporterModule = path.relative(session.cwd, resolvedTarget.absolutePath).split(path.sep).join('/');
+            const targetStat = await options.files.stat(resolvedTarget.absolutePath).catch(() => undefined);
+            if (targetStat === undefined) {
+              return { ok: false, output: `Module "${targetImporterModule}" does not exist in ${session.cwd}.` };
+            }
+            if (!targetStat.isFile()) {
+              return {
+                ok: false,
+                output: `Path "${targetImporterModule}" is a directory; pass a source file path to importersOf (or use focusPaths for directories).`,
+              };
+            }
+            if (detectCodeGraphLanguage(targetImporterModule) === undefined) {
+              return {
+                ok: false,
+                output: `File "${targetImporterModule}" has an unsupported extension (supported languages: ${SUPPORTED_CODE_GRAPH_LANGUAGES.join(', ')}).`,
+              };
+            }
           }
           try {
             const wantSkeleton =

@@ -3,6 +3,7 @@ import { DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB } from '@momonga/co
 import {
   DEFAULT_CODE_GRAPH_MAX_FILES,
   MAX_CODE_GRAPH_FILE_BYTES,
+  SUPPORTED_CODE_GRAPH_LANGUAGES,
   buildHierarchicalCodeGraph,
   detectCodeGraphLanguage,
   diffCodeGraphs,
@@ -963,22 +964,50 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const consultAdvisor: WorkflowService['consultAdvisor'] = async (sessionId, request, signal) => {
     const session = store.getSession(sessionId);
     if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
+    if (request.question.trim() === '') {
+      throw invalidRequest('Advisor question must not be empty.', 'question');
+    }
+    const requestedFocusFiles = request.focusFiles ?? [];
+    if (requestedFocusFiles.length > 5) {
+      throw invalidRequest('At most 5 focusFiles may be attached to an advisor consultation.', 'focusFiles');
+    }
 
     const rawFiles: { path: string; content: string }[] = [];
     const fileBlocks: string[] = [];
-    for (const relFile of (request.focusFiles ?? []).slice(0, 5)) {
+    for (const relFile of requestedFocusFiles) {
       const trimmed = relFile.trim();
-      if (trimmed === '') continue;
+      if (trimmed === '') {
+        throw invalidRequest('Focus file path must not be empty.', 'focusFiles');
+      }
       const absPath = path.resolve(session.cwd, trimmed);
       if (!isPathWithin(session.cwd, absPath)) {
-        throw invalidRequest(`Focus file ${trimmed} resolves outside the workspace (${session.cwd}).`, 'focusFiles');
+        throw invalidRequest(`Focus file "${trimmed}" resolves outside the workspace (${session.cwd}).`, 'focusFiles');
       }
-      const content = await files.readTextFile(absPath).catch(() => undefined);
-      if (content !== undefined) {
-        const clipped = content.slice(0, ADVISOR_MAX_FILE_CHARS);
-        rawFiles.push({ path: trimmed, content: clipped });
-        fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${clipped}\n\`\`\``);
+      const fileStat = await files.stat(absPath).catch(() => undefined);
+      if (fileStat === undefined) {
+        throw invalidRequest(`Focus file "${trimmed}" does not exist in ${session.cwd}.`, 'focusFiles');
       }
+      if (!fileStat.isFile()) {
+        throw invalidRequest(`Focus file "${trimmed}" is not a regular file.`, 'focusFiles');
+      }
+      let content: string;
+      try {
+        content = await files.readTextFile(absPath);
+      } catch (error) {
+        throw invalidRequest(
+          `Cannot read focus file "${trimmed}": ${error instanceof Error ? error.message : String(error)}`,
+          'focusFiles',
+        );
+      }
+      if (content.includes('\u0000')) {
+        throw invalidRequest(
+          `Focus file "${trimmed}" appears to be a binary file and cannot be attached as text.`,
+          'focusFiles',
+        );
+      }
+      const clipped = content.slice(0, ADVISOR_MAX_FILE_CHARS);
+      rawFiles.push({ path: trimmed, content: clipped });
+      fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${clipped}\n\`\`\``);
     }
 
     const dryRun = request.dryRun === true;
@@ -1353,19 +1382,20 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     };
   };
 
-  const walkWorkspaceSourceFiles = async (
+  const walkWorkspaceFiles = async (
     rootDir: string,
     maxFiles: number,
     signal: AbortSignal,
-  ): Promise<string[]> => {
-    const collected: string[] = [];
+  ): Promise<{ sourcePaths: string[]; nonSourcePaths: string[] }> => {
+    const sourcePaths: string[] = [];
+    const nonSourcePaths: string[] = [];
     const visit = async (absDir: string, relPrefix: string, depth: number): Promise<void> => {
       signal.throwIfAborted();
-      if (depth > CODE_GRAPH_WALK_FOLDER_LEVELS || collected.length >= maxFiles * 4) return;
+      if (depth > CODE_GRAPH_WALK_FOLDER_LEVELS || sourcePaths.length >= maxFiles * 4) return;
       const entries = await files.readdir(absDir).catch(() => [] as string[]);
       const sorted = [...entries].sort();
       for (const name of sorted) {
-        if (collected.length >= maxFiles * 4) return;
+        if (sourcePaths.length >= maxFiles * 4) return;
         if (CODE_GRAPH_SKIPPED_DIRS.has(name)) continue;
         const absChild = path.join(absDir, name);
         const relChild = relPrefix === '' ? name : `${relPrefix}/${name}`;
@@ -1373,34 +1403,49 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         if (info === undefined) continue;
         if (info.isDirectory()) {
           await visit(absChild, relChild, depth + 1);
-        } else if (info.isFile() && info.size <= MAX_CODE_GRAPH_FILE_BYTES && detectCodeGraphLanguage(relChild) !== undefined) {
-          collected.push(normalizeGraphPath(relChild));
+        } else if (info.isFile() && info.size <= MAX_CODE_GRAPH_FILE_BYTES) {
+          const norm = normalizeGraphPath(relChild);
+          if (detectCodeGraphLanguage(norm) !== undefined) {
+            sourcePaths.push(norm);
+          } else if (nonSourcePaths.length < maxFiles * 4) {
+            nonSourcePaths.push(norm);
+          }
         }
       }
     };
     await visit(rootDir, '', 0);
-    return collected;
+    return { sourcePaths, nonSourcePaths };
   };
 
-  const discoverWorkspaceSourcePaths = async (
+  const discoverWorkspaceFiles = async (
     cwd: string,
     maxFiles: number,
     signal: AbortSignal,
-  ): Promise<string[]> => {
+  ): Promise<{ sourcePaths: string[]; nonSourcePaths: string[] }> => {
     const gitLs = await execHost('git', ['-C', cwd, 'ls-files', '-co', '--exclude-standard'], { signal }).catch(() => undefined);
     if (gitLs !== undefined && gitLs.exitCode === 0) {
-      return gitLs.stdout
-        .split('\n')
-        .map((line) => normalizeGraphPath(line))
-        .filter(
-          (rel) =>
-            rel !== '' &&
-            !rel.split('/').some((seg) => CODE_GRAPH_SKIPPED_DIRS.has(seg)) &&
-            detectCodeGraphLanguage(rel) !== undefined,
-        )
-        .sort();
+      const sourcePaths: string[] = [];
+      const nonSourcePaths: string[] = [];
+      for (const line of gitLs.stdout.split('\n')) {
+        const rel = normalizeGraphPath(line);
+        if (rel === '' || rel.split('/').some((seg) => CODE_GRAPH_SKIPPED_DIRS.has(seg))) continue;
+        if (detectCodeGraphLanguage(rel) !== undefined) {
+          sourcePaths.push(rel);
+        } else {
+          nonSourcePaths.push(rel);
+        }
+      }
+      if (sourcePaths.length > 0) {
+        return { sourcePaths: sourcePaths.sort(), nonSourcePaths: nonSourcePaths.sort() };
+      }
+      const walked = await walkWorkspaceFiles(cwd, maxFiles, signal);
+      if (walked.sourcePaths.length > 0) return walked;
+      return {
+        sourcePaths: [],
+        nonSourcePaths: [...new Set([...nonSourcePaths, ...walked.nonSourcePaths])].sort(),
+      };
     }
-    return walkWorkspaceSourceFiles(cwd, maxFiles, signal);
+    return walkWorkspaceFiles(cwd, maxFiles, signal);
   };
 
   const matchesFocusFilter = (relPath: string, normalizedFocus: readonly string[]): boolean => {
@@ -1408,25 +1453,89 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return normalizedFocus.some((focus) => relPath === focus || relPath.startsWith(`${focus}/`));
   };
 
+  const collectExtensions = (relPaths: readonly string[]): string[] => {
+    const exts = new Set<string>();
+    for (const rel of relPaths) {
+      const ext = path.posix.extname(rel).toLowerCase();
+      if (ext !== '') exts.add(ext);
+    }
+    return [...exts].sort();
+  };
+
   const buildCodeGraph: WorkflowService['buildCodeGraph'] = async (request, signal) => {
     const cwd = path.resolve(request.cwd);
+    const cwdStat = await files.stat(cwd).catch(() => undefined);
+    if (cwdStat === undefined) {
+      throw invalidRequest(`Folder "${cwd}" does not exist.`, 'cwd');
+    }
+    if (!cwdStat.isDirectory()) {
+      throw invalidRequest(`Path "${cwd}" is not a directory.`, 'cwd');
+    }
+
+    let headBaseline: { baselineLabel: string; cleanPrefix: string } | undefined;
+    if (request.sinceHead === true) {
+      const [headShaRes, prefixRes] = await Promise.all([
+        execHost('git', ['-C', cwd, 'rev-parse', '--short=12', 'HEAD'], { signal }).catch(() => undefined),
+        execHost('git', ['-C', cwd, 'rev-parse', '--show-prefix'], { signal }).catch(() => undefined),
+      ]);
+      if (headShaRes === undefined || headShaRes.exitCode !== 0 || headShaRes.stdout.trim() === '') {
+        throw invalidRequest(
+          `Cannot compute --since-head delta in ${cwd}: folder is not inside a git repository with a HEAD commit.`,
+          'sinceHead',
+        );
+      }
+      const repoPrefix = prefixRes?.exitCode === 0 ? normalizeGraphPath(prefixRes.stdout) : '';
+      const cleanPrefix = repoPrefix === '.' || repoPrefix === '' ? '' : repoPrefix.replace(/\/+$/, '');
+      headBaseline = {
+        baselineLabel: `HEAD (${headShaRes.stdout.trim()})`,
+        cleanPrefix,
+      };
+    }
+
     const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
     const normalizedFocus: string[] = [];
+    let hasDeletedFocusInHead = false;
     for (const rawFocus of request.focusPaths ?? []) {
       const trimmed = rawFocus.trim();
-      if (trimmed === '') continue;
+      if (trimmed === '') {
+        throw invalidRequest('Focus path must not be empty.', 'focusPaths');
+      }
       const absFocus = path.resolve(cwd, trimmed);
       if (!isPathWithin(cwd, absFocus)) {
-        throw invalidRequest(`Focus path ${trimmed} resolves outside the folder (${cwd}).`, 'focusPaths');
+        throw invalidRequest(`Focus path "${trimmed}" resolves outside the folder (${cwd}).`, 'focusPaths');
       }
       const relFocus = normalizeGraphPath(path.relative(cwd, absFocus));
+      const focusStat = await files.stat(absFocus).catch(() => undefined);
+      if (focusStat === undefined) {
+        let existsInHead = false;
+        if (headBaseline !== undefined && relFocus !== '' && relFocus !== '.' && detectCodeGraphLanguage(relFocus) !== undefined) {
+          const gitObjPath = headBaseline.cleanPrefix === '' ? relFocus : `${headBaseline.cleanPrefix}/${relFocus}`;
+          const headCheck = await execHost('git', ['-C', cwd, 'cat-file', '-e', `HEAD:${gitObjPath}`], { signal }).catch(() => undefined);
+          existsInHead = headCheck !== undefined && headCheck.exitCode === 0;
+        }
+        if (!existsInHead) {
+          throw invalidRequest(`Focus path "${trimmed}" does not exist in ${cwd}.`, 'focusPaths');
+        }
+        hasDeletedFocusInHead = true;
+      } else if (focusStat.isFile()) {
+        const checkPath = relFocus === '' || relFocus === '.' ? trimmed : relFocus;
+        if (detectCodeGraphLanguage(checkPath) === undefined) {
+          const ext = path.extname(trimmed) || '(no extension)';
+          throw invalidRequest(
+            `Focus file "${trimmed}" has unsupported extension "${ext}" (supported languages: ${SUPPORTED_CODE_GRAPH_LANGUAGES.join(', ')}).`,
+            'focusPaths',
+          );
+        }
+      }
       if (relFocus !== '' && relFocus !== '.') {
         normalizedFocus.push(relFocus);
       }
     }
 
-    const allCandidates = await discoverWorkspaceSourcePaths(cwd, maxFiles, signal);
-    const filteredCandidates = allCandidates.filter((rel) => matchesFocusFilter(rel, normalizedFocus)).slice(0, maxFiles);
+    const discovered = await discoverWorkspaceFiles(cwd, maxFiles, signal);
+    const filteredCandidates = discovered.sourcePaths
+      .filter((rel) => matchesFocusFilter(rel, normalizedFocus))
+      .slice(0, maxFiles);
 
     const sourceFiles: CodeGraphSourceFile[] = [];
     let lspEnrichedCount = 0;
@@ -1449,91 +1558,94 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       });
     }
 
+    if (normalizedFocus.length > 0 && sourceFiles.length === 0 && !hasDeletedFocusInHead) {
+      const focusNonSource = discovered.nonSourcePaths.filter((rel) => matchesFocusFilter(rel, normalizedFocus));
+      const focusExts = collectExtensions(focusNonSource);
+      const extDetail =
+        focusExts.length > 0 ? ` (found only unsupported extension(s): ${focusExts.slice(0, 8).join(', ')})` : '';
+      throw invalidRequest(
+        `Focus path(s) ${normalizedFocus.map((p) => JSON.stringify(p)).join(', ')} contain no supported source files in ${cwd}${extDetail}. Supported languages: ${SUPPORTED_CODE_GRAPH_LANGUAGES.join(', ')}.`,
+        'focusPaths',
+      );
+    }
+
     const currentGraph = buildHierarchicalCodeGraph(sourceFiles);
     let delta: CodeGraphResponse['delta'] = null;
 
-    if (request.sinceHead === true) {
-      const [headShaRes, prefixRes] = await Promise.all([
-        execHost('git', ['-C', cwd, 'rev-parse', '--short=12', 'HEAD'], { signal }).catch(() => undefined),
-        execHost('git', ['-C', cwd, 'rev-parse', '--show-prefix'], { signal }).catch(() => undefined),
+    if (headBaseline !== undefined) {
+      const { baselineLabel, cleanPrefix } = headBaseline;
+      const [diffStatusRes, untrackedRes] = await Promise.all([
+        execHost('git', ['-C', cwd, 'diff', '--name-status', 'HEAD', '--', '.'], { signal }).catch(() => undefined),
+        execHost('git', ['-C', cwd, 'ls-files', '--others', '--exclude-standard'], { signal }).catch(() => undefined),
       ]);
-      if (headShaRes !== undefined && headShaRes.exitCode === 0 && headShaRes.stdout.trim() !== '') {
-        const baselineLabel = `HEAD (${headShaRes.stdout.trim()})`;
-        const repoPrefix = prefixRes?.exitCode === 0 ? normalizeGraphPath(prefixRes.stdout) : '';
-        const cleanPrefix = repoPrefix === '.' || repoPrefix === '' ? '' : repoPrefix.replace(/\/+$/, '');
-        const [diffStatusRes, untrackedRes] = await Promise.all([
-          execHost('git', ['-C', cwd, 'diff', '--name-status', 'HEAD', '--', '.'], { signal }).catch(() => undefined),
-          execHost('git', ['-C', cwd, 'ls-files', '--others', '--exclude-standard'], { signal }).catch(() => undefined),
-        ]);
 
-        const untrackedSet = new Set<string>(
-          (untrackedRes?.exitCode === 0 ? untrackedRes.stdout.split('\n') : [])
-            .map((line) => normalizeGraphPath(line))
-            .filter((line) => line !== ''),
-        );
+      const untrackedSet = new Set<string>(
+        (untrackedRes?.exitCode === 0 ? untrackedRes.stdout.split('\n') : [])
+          .map((line) => normalizeGraphPath(line))
+          .filter((line) => line !== ''),
+      );
 
-        const toCwdRelative = (repoRel: string): string | undefined => {
-          const norm = normalizeGraphPath(repoRel);
-          if (cleanPrefix === '') return norm;
-          if (norm.startsWith(`${cleanPrefix}/`)) return norm.slice(cleanPrefix.length + 1);
-          return undefined;
-        };
+      const toCwdRelative = (repoRel: string): string | undefined => {
+        const norm = normalizeGraphPath(repoRel);
+        if (cleanPrefix === '') return norm;
+        if (norm.startsWith(`${cleanPrefix}/`)) return norm.slice(cleanPrefix.length + 1);
+        return undefined;
+      };
 
-        const changedFromHead = new Map<string, 'A' | 'M' | 'D'>();
-        if (diffStatusRes !== undefined && diffStatusRes.exitCode === 0) {
-          for (const rawLine of diffStatusRes.stdout.split('\n')) {
-            const trimmed = rawLine.trim();
-            if (trimmed === '') continue;
-            const parts = trimmed.split(/\t+/);
-            const statusToken = parts[0] ?? '';
-            if (statusToken.startsWith('R') && parts[1] !== undefined && parts[2] !== undefined) {
-              const oldRel = toCwdRelative(parts[1]);
-              const newRel = toCwdRelative(parts[2]);
-              if (oldRel !== undefined) changedFromHead.set(oldRel, 'D');
-              if (newRel !== undefined) changedFromHead.set(newRel, 'A');
-            } else if (parts[1] !== undefined) {
-              const rel = toCwdRelative(parts[1]);
-              if (rel === undefined) continue;
-              if (statusToken.startsWith('A')) changedFromHead.set(rel, 'A');
-              else if (statusToken.startsWith('D')) changedFromHead.set(rel, 'D');
-              else changedFromHead.set(rel, 'M');
-            }
+      const changedFromHead = new Map<string, 'A' | 'M' | 'D'>();
+      if (diffStatusRes !== undefined && diffStatusRes.exitCode === 0) {
+        for (const rawLine of diffStatusRes.stdout.split('\n')) {
+          const trimmed = rawLine.trim();
+          if (trimmed === '') continue;
+          const parts = trimmed.split(/\t+/);
+          const statusToken = parts[0] ?? '';
+          if (statusToken.startsWith('R') && parts[1] !== undefined && parts[2] !== undefined) {
+            const oldRel = toCwdRelative(parts[1]);
+            const newRel = toCwdRelative(parts[2]);
+            if (oldRel !== undefined) changedFromHead.set(oldRel, 'D');
+            if (newRel !== undefined) changedFromHead.set(newRel, 'A');
+          } else if (parts[1] !== undefined) {
+            const rel = toCwdRelative(parts[1]);
+            if (rel === undefined) continue;
+            if (statusToken.startsWith('A')) changedFromHead.set(rel, 'A');
+            else if (statusToken.startsWith('D')) changedFromHead.set(rel, 'D');
+            else changedFromHead.set(rel, 'M');
           }
         }
-        for (const untracked of untrackedSet) {
-          changedFromHead.set(untracked, 'A');
-        }
-
-        const baseFiles: CodeGraphSourceFile[] = [];
-        for (const file of sourceFiles) {
-          const status = changedFromHead.get(file.path);
-          if (status === undefined) {
-            baseFiles.push({ path: file.path, content: file.content });
-            continue;
-          }
-          if (status === 'A') {
-            continue;
-          }
-          const gitObjectPath = cleanPrefix === '' ? file.path : `${cleanPrefix}/${file.path}`;
-          const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
-          if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
-            baseFiles.push({ path: file.path, content: headFile.stdout });
-          }
-        }
-
-        for (const [changedPath, status] of changedFromHead) {
-          if (status !== 'D') continue;
-          if (detectCodeGraphLanguage(changedPath) === undefined || !matchesFocusFilter(changedPath, normalizedFocus)) continue;
-          const gitObjectPath = cleanPrefix === '' ? changedPath : `${cleanPrefix}/${changedPath}`;
-          const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
-          if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
-            baseFiles.push({ path: changedPath, content: headFile.stdout });
-          }
-        }
-
-        const baseGraph = buildHierarchicalCodeGraph(baseFiles);
-        delta = diffCodeGraphs(baseGraph, currentGraph, baselineLabel);
       }
+      for (const untracked of untrackedSet) {
+        changedFromHead.set(untracked, 'A');
+      }
+
+      const baseFiles: CodeGraphSourceFile[] = [];
+      for (const file of sourceFiles) {
+        const status = changedFromHead.get(file.path);
+        if (status === undefined) {
+          baseFiles.push({ path: file.path, content: file.content });
+          continue;
+        }
+        if (status === 'A') {
+          continue;
+        }
+        const gitObjectPath = cleanPrefix === '' ? file.path : `${cleanPrefix}/${file.path}`;
+        const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
+        if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+          baseFiles.push({ path: file.path, content: headFile.stdout });
+        }
+      }
+
+      for (const [changedPath, status] of changedFromHead) {
+        if (status !== 'D') continue;
+        if (detectCodeGraphLanguage(changedPath) === undefined || !matchesFocusFilter(changedPath, normalizedFocus)) continue;
+        const gitObjectPath = cleanPrefix === '' ? changedPath : `${cleanPrefix}/${changedPath}`;
+        const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjectPath}`], { signal }).catch(() => undefined);
+        if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+          baseFiles.push({ path: changedPath, content: headFile.stdout });
+        }
+      }
+
+      const baseGraph = buildHierarchicalCodeGraph(baseFiles);
+      delta = diffCodeGraphs(baseGraph, currentGraph, baselineLabel);
     }
 
     const pct = Math.round(currentGraph.tokenReductionRatio * 1000) / 10;
@@ -1541,7 +1653,15 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       delta === null
         ? ''
         : `; delta vs ${delta.baselineLabel}: ${delta.mutatedSymbols.length} symbol mutation(s), ${delta.impactedModules.length} impacted module(s), ${delta.cachedSymbolsReusedCount} symbol hash(es) reused`;
-    const summary = `Indexed ${currentGraph.scannedFilesCount} module(s), ${currentGraph.totalSymbolsCount} symbol(s) (${currentGraph.exportedSymbolsCount} exported), ${currentGraph.edgesCount} dependency edge(s); skeleton ${currentGraph.estimatedSkeletonTokens} vs ${currentGraph.estimatedRawTokens} raw tokens (${pct}% reduction)${deltaClause}.`;
+    let summary: string;
+    if (currentGraph.scannedFilesCount === 0 && (delta === null || delta.removedModules.length === 0)) {
+      const workspaceExts = collectExtensions(discovered.nonSourcePaths);
+      const extClause =
+        workspaceExts.length > 0 ? ` (found only unsupported extension(s): ${workspaceExts.slice(0, 8).join(', ')})` : '';
+      summary = `No supported source files were found in ${cwd}${extClause}. Supported languages: ${SUPPORTED_CODE_GRAPH_LANGUAGES.join(', ')}.`;
+    } else {
+      summary = `Indexed ${currentGraph.scannedFilesCount} module(s), ${currentGraph.totalSymbolsCount} symbol(s) (${currentGraph.exportedSymbolsCount} exported), ${currentGraph.edgesCount} dependency edge(s); skeleton ${currentGraph.estimatedSkeletonTokens} vs ${currentGraph.estimatedRawTokens} raw tokens (${pct}% reduction)${deltaClause}.`;
+    }
 
     return {
       root: cwd,

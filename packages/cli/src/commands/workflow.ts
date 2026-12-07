@@ -180,7 +180,7 @@ export const worktreeCommand = (
     return 0;
   });
 
-export const advisorConsultCommand = (
+export const advisorConsultCommand = async (
   ports: CliPorts,
   paths: MomongaPaths,
   question: string,
@@ -192,10 +192,12 @@ export const advisorConsultCommand = (
     dryRun?: boolean;
     json: boolean;
   },
-): Promise<number> =>
-  withRuntime(ports, paths, async (client) => {
-    const trimmed = question.trim();
-    if (trimmed === '') throw new UsageError('pass a question for the advisor model');
+): Promise<number> => {
+  const trimmed = question.trim();
+  if (trimmed === '') throw new UsageError('pass a question for the advisor model');
+  if (options.focusFiles.length > 5) throw new UsageError('at most 5 --file arguments may be attached');
+  if (options.focusFiles.some((file) => file.trim() === '')) throw new UsageError('--file path must not be empty');
+  return withRuntime(ports, paths, async (client) => {
     const sessionId = await resolveSessionForFolder(client, ports.cwd, options.sessionId);
     const res = await client.consultAdvisor(
       sessionId,
@@ -211,3 +213,4 @@ export const advisorConsultCommand = (
     ports.stdout.write(`${options.json ? JSON.stringify(res) : formatAdvisorResponse(res)}\n`);
     return 0;
   });
+};

@@ -37,6 +37,7 @@ import type { CliPorts } from '../ports.ts';
 import { formatTraceLedgerVerification } from '../memory/format.ts';
 import { connectRuntime } from '../run/open-session.ts';
 import { escapedLines } from '../terminal-writer.ts';
+import { UsageError } from '../usage-error.ts';
 import { latestRunIdOf } from './targets.ts';
 
 const appendSpanLines = (byParent: ReadonlyMap<string, readonly RunTraceSpan[]>, parent: string, depth: number, out: string[]): void => {
@@ -220,6 +221,34 @@ export type VerifyPrProofOptions = {
   readonly json: boolean;
 };
 
+const describeFileError = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT') return 'file does not exist';
+  if (code === 'EISDIR') return 'path is a folder';
+  if (code === 'EACCES' || code === 'EPERM') return 'permission denied';
+  return error instanceof Error ? error.message : String(error);
+};
+
+const readRequiredTextFile = async (ports: CliPorts, resolvedPath: string, displayPath: string, label: string): Promise<string> => {
+  try {
+    return await ports.files.readTextFile(resolvedPath);
+  } catch (error) {
+    throw new UsageError(`cannot read ${label} "${displayPath}": ${describeFileError(error)}`);
+  }
+};
+
+const writeBundleOutputFile = async (ports: CliPorts, rawOut: string, content: string): Promise<void> => {
+  const trimmed = rawOut.trim();
+  if (trimmed === '') throw new UsageError('--out path must not be empty');
+  const destination = path.resolve(ports.cwd, trimmed);
+  try {
+    await ports.files.mkdir(path.dirname(destination));
+    await ports.files.writeTextAtomically(destination, content, 0o644);
+  } catch (error) {
+    throw new UsageError(`cannot write output file "${rawOut}": ${describeFileError(error)}`);
+  }
+};
+
 const runGit = async (ports: CliPorts, args: readonly string[]): Promise<string | undefined> => {
   try {
     const result = await ports.exec('git', ['-C', ports.cwd, ...args], { signal: ports.interrupt });
@@ -227,6 +256,14 @@ const runGit = async (ports: CliPorts, args: readonly string[]): Promise<string 
   } catch {
     return undefined;
   }
+};
+
+const requireGitSnapshotForCheck = async (ports: CliPorts): Promise<AttestationGitSnapshot> => {
+  const inside = await runGit(ports, ['rev-parse', '--is-inside-work-tree']);
+  if (inside?.trim() !== 'true') {
+    throw new UsageError(`cannot verify --check-git in ${ports.cwd}: folder is not inside a git worktree`);
+  }
+  return collectGitSnapshot(ports);
 };
 
 const collectGitSnapshot = async (ports: CliPorts): Promise<AttestationGitSnapshot> => {
@@ -341,9 +378,7 @@ export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: s
     };
     const attestation: ProofCarryingAttestation = signAttestation(payload, keyPair);
     if (options.out !== undefined) {
-      const destination = path.resolve(ports.cwd, options.out);
-      await ports.files.mkdir(path.dirname(destination));
-      await ports.files.writeTextAtomically(destination, `${JSON.stringify(attestation, null, 2)}\n`, 0o644);
+      await writeBundleOutputFile(ports, options.out, `${JSON.stringify(attestation, null, 2)}\n`);
     }
     if (options.json) {
       ports.stdout.write(`${JSON.stringify(attestation)}\n`);
@@ -410,9 +445,7 @@ export const attestPrTrace = async (ports: CliPorts, paths: MomongaPaths, runId:
     };
     const bundle: ProofCarryingPrBundle = signPrProofBundle(payload, keyPair);
     if (options.out !== undefined) {
-      const destination = path.resolve(ports.cwd, options.out);
-      await ports.files.mkdir(path.dirname(destination));
-      await ports.files.writeTextAtomically(destination, `${JSON.stringify(bundle, null, 2)}\n`, 0o644);
+      await writeBundleOutputFile(ports, options.out, `${JSON.stringify(bundle, null, 2)}\n`);
     }
     if (options.json) {
       ports.stdout.write(`${JSON.stringify(bundle)}\n`);
@@ -439,8 +472,23 @@ export const attestPrTrace = async (ports: CliPorts, paths: MomongaPaths, runId:
 
 export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, options: VerifyAttestationOptions): Promise<number> => {
   const resolved = path.resolve(ports.cwd, filePath);
-  const raw = await ports.files.readTextFile(resolved);
-  const parsed: unknown = parseOutsideJson(raw);
+  const raw = await readRequiredTextFile(ports, resolved, filePath, 'attestation file');
+  let parsed: unknown;
+  try {
+    parsed = parseOutsideJson(raw);
+  } catch (error) {
+    const failed: AttestationVerificationResult = {
+      ok: false,
+      signatureValid: false,
+      ledgerValid: false,
+      keyId: 'unknown',
+      keyTrusted: false,
+      gitMatched: null,
+      findings: [`Invalid JSON in ${filePath}: ${error instanceof Error ? error.message : String(error)}`],
+    };
+    ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatAttestationVerification(failed, filePath)}\n`);
+    return 1;
+  }
   if (!isProofCarryingAttestation(parsed)) {
     const failed: AttestationVerificationResult = {
       ok: false,
@@ -454,8 +502,11 @@ export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, 
     ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatAttestationVerification(failed, filePath)}\n`);
     return 1;
   }
-  const trustedPublicKeyPem = options.publicKey === undefined ? undefined : await ports.files.readTextFile(path.resolve(ports.cwd, options.publicKey));
-  const expectedGit = options.checkGit ? await collectGitSnapshot(ports) : undefined;
+  const trustedPublicKeyPem =
+    options.publicKey === undefined
+      ? undefined
+      : await readRequiredTextFile(ports, path.resolve(ports.cwd, options.publicKey), options.publicKey, 'public key');
+  const expectedGit = options.checkGit ? await requireGitSnapshotForCheck(ports) : undefined;
   const result = verifyAttestation(parsed, {
     ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
     ...(expectedGit === undefined ? {} : { expectedGit }),
@@ -466,8 +517,26 @@ export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, 
 
 export const verifyPrTraceBundle = async (ports: CliPorts, filePath: string, options: VerifyPrProofOptions): Promise<number> => {
   const resolved = path.resolve(ports.cwd, filePath);
-  const raw = await ports.files.readTextFile(resolved);
-  const parsed: unknown = parseOutsideJson(raw);
+  const raw = await readRequiredTextFile(ports, resolved, filePath, 'PR proof bundle');
+  let parsed: unknown;
+  try {
+    parsed = parseOutsideJson(raw);
+  } catch (error) {
+    const failed: PrProofVerificationResult = {
+      ok: false,
+      signatureValid: false,
+      ledgerValid: false,
+      checksPassed: false,
+      z3Proved: false,
+      untainted: false,
+      keyId: 'unknown',
+      keyTrusted: false,
+      gitMatched: null,
+      findings: [`Invalid JSON in ${filePath}: ${error instanceof Error ? error.message : String(error)}`],
+    };
+    ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatPrProofVerification(failed, filePath)}\n`);
+    return 1;
+  }
   if (!isProofCarryingPrBundle(parsed)) {
     const failed: PrProofVerificationResult = {
       ok: false,
@@ -484,8 +553,11 @@ export const verifyPrTraceBundle = async (ports: CliPorts, filePath: string, opt
     ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatPrProofVerification(failed, filePath)}\n`);
     return 1;
   }
-  const trustedPublicKeyPem = options.publicKey === undefined ? undefined : await ports.files.readTextFile(path.resolve(ports.cwd, options.publicKey));
-  const expectedGit = options.checkGit ? await collectGitSnapshot(ports) : undefined;
+  const trustedPublicKeyPem =
+    options.publicKey === undefined
+      ? undefined
+      : await readRequiredTextFile(ports, path.resolve(ports.cwd, options.publicKey), options.publicKey, 'public key');
+  const expectedGit = options.checkGit ? await requireGitSnapshotForCheck(ports) : undefined;
   const result = verifyPrProofBundle(parsed, {
     ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
     ...(expectedGit === undefined ? {} : { expectedGit }),

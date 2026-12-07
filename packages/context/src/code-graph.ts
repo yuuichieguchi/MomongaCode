@@ -31,14 +31,26 @@ const RATIO_PRECISION = 10_000;
 export type SupportedGraphLanguage =
   | 'typescript'
   | 'javascript'
+  | 'vue'
+  | 'svelte'
+  | 'astro'
   | 'python'
+  | 'ruby'
+  | 'php'
   | 'rust'
   | 'go'
   | 'c'
   | 'cpp'
+  | 'csharp'
   | 'java'
   | 'kotlin'
-  | 'swift';
+  | 'swift'
+  | 'dart'
+  | 'scala'
+  | 'elixir'
+  | 'zig'
+  | 'lua'
+  | 'shell';
 
 /** External LSP symbol record compatible with LSP DocumentSymbol / SymbolInformation wire coordinates. */
 export type ExternalLspSymbol = {
@@ -80,8 +92,13 @@ const EXTENSION_LANGUAGE_MAP: Readonly<Record<string, SupportedGraphLanguage>> =
   '.jsx': 'javascript',
   '.mjs': 'javascript',
   '.cjs': 'javascript',
+  '.vue': 'vue',
+  '.svelte': 'svelte',
+  '.astro': 'astro',
   '.py': 'python',
   '.pyi': 'python',
+  '.rb': 'ruby',
+  '.php': 'php',
   '.rs': 'rust',
   '.go': 'go',
   '.c': 'c',
@@ -91,11 +108,30 @@ const EXTENSION_LANGUAGE_MAP: Readonly<Record<string, SupportedGraphLanguage>> =
   '.cxx': 'cpp',
   '.hpp': 'cpp',
   '.hh': 'cpp',
+  '.cs': 'csharp',
   '.java': 'java',
   '.kt': 'kotlin',
   '.kts': 'kotlin',
   '.swift': 'swift',
+  '.dart': 'dart',
+  '.scala': 'scala',
+  '.sc': 'scala',
+  '.ex': 'elixir',
+  '.exs': 'elixir',
+  '.zig': 'zig',
+  '.lua': 'lua',
+  '.sh': 'shell',
+  '.bash': 'shell',
+  '.zsh': 'shell',
 };
+
+/** Deterministic list of all supported structural code-graph languages. */
+export const SUPPORTED_CODE_GRAPH_LANGUAGES: readonly SupportedGraphLanguage[] = [
+  ...new Set(Object.values(EXTENSION_LANGUAGE_MAP)),
+];
+
+/** Deterministic list of all file extensions indexed by the structural code graph. */
+export const SUPPORTED_CODE_GRAPH_EXTENSIONS: readonly string[] = Object.keys(EXTENSION_LANGUAGE_MAP);
 
 const TS_JS_RESOLUTION_EXTENSIONS: readonly string[] = [
   '.ts',
@@ -106,6 +142,9 @@ const TS_JS_RESOLUTION_EXTENSIONS: readonly string[] = [
   '.jsx',
   '.mjs',
   '.cjs',
+  '.vue',
+  '.svelte',
+  '.astro',
 ];
 
 const CONTROL_FLOW_NAMES: ReadonlySet<string> = new Set([
@@ -763,12 +802,445 @@ type RawImportCandidate = {
   readonly symbols: string[];
 };
 
+const extractSfcScriptLines = (lines: readonly string[], language: 'vue' | 'svelte' | 'astro'): string[] => {
+  const out = new Array<string>(lines.length).fill('');
+  if (language === 'astro') {
+    let fenceCount = 0;
+    let inFrontmatter = false;
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const trimmed = (lines[idx] ?? '').trim();
+      if (trimmed === '---' && fenceCount < 2) {
+        fenceCount += 1;
+        inFrontmatter = fenceCount === 1;
+        continue;
+      }
+      if (inFrontmatter) {
+        out[idx] = lines[idx] ?? '';
+      }
+    }
+  }
+  let inScript = false;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const raw = lines[idx] ?? '';
+    if (!inScript) {
+      const openMatch = /<script\b[^>]*>/i.exec(raw);
+      if (openMatch !== null) {
+        const afterOpen = raw.slice(openMatch.index + openMatch[0].length);
+        const closeIdx = afterOpen.search(/<\/script\s*>/i);
+        if (closeIdx !== -1) {
+          out[idx] = afterOpen.slice(0, closeIdx);
+        } else {
+          inScript = true;
+          out[idx] = afterOpen;
+        }
+      }
+    } else {
+      const closeIdx = raw.search(/<\/script\s*>/i);
+      if (closeIdx !== -1) {
+        out[idx] = raw.slice(0, closeIdx);
+        inScript = false;
+      } else {
+        out[idx] = raw;
+      }
+    }
+  }
+  return out;
+};
+
+const scanEndKeywordBlock = (
+  lines: readonly string[],
+  startLine: number,
+  openerRe: RegExp,
+  closerRe: RegExp,
+): number => {
+  const maxLine = Math.min(lines.length, startLine + MAX_SYMBOL_SPAN_SCAN_LINES);
+  let depth = 0;
+  for (let lineNo = startLine; lineNo <= maxLine; lineNo += 1) {
+    const trimmed = (lines[lineNo - 1] ?? '').replace(/#.*$/, '').replace(/--.*$/, '').trim();
+    if (trimmed === '') continue;
+    if (openerRe.test(trimmed)) depth += 1;
+    if (closerRe.test(trimmed)) {
+      depth -= 1;
+      if (depth <= 0) return lineNo;
+    }
+  }
+  return startLine;
+};
+
+const extractRubySymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  const opener = /^(?:module|class|def|if|unless|case|while|until|for|begin)\b|\bdo\b(?:\s*\|[^|]*\|)?\s*$/;
+  const closer = /^end\b/;
+  let visibility: 'public' | 'protected' | 'private' = 'public';
+  let activeContainer: string | undefined;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const trimmed = (lines[idx] ?? '').trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    if (trimmed === 'private' || trimmed === 'protected' || trimmed === 'public') {
+      visibility = trimmed;
+      continue;
+    }
+    const modMatch = /^module\s+([A-Z][\w:]*)/.exec(trimmed);
+    if (modMatch?.[1] !== undefined) {
+      activeContainer = modMatch[1];
+      visibility = 'public';
+      found.push({
+        name: modMatch[1],
+        kind: 'module',
+        exported: true,
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+      continue;
+    }
+    const classMatch = /^class\s+([A-Z][\w:]*)/.exec(trimmed);
+    if (classMatch?.[1] !== undefined) {
+      activeContainer = classMatch[1];
+      visibility = 'public';
+      found.push({
+        name: classMatch[1],
+        kind: 'class',
+        exported: true,
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+      continue;
+    }
+    const defMatch = /^(?:(private_class_method)\s+)?def\s+(?:(self)\.)?([A-Za-z_][\w?!]*)/.exec(trimmed);
+    if (defMatch?.[3] !== undefined) {
+      const rawName = defMatch[3];
+      const isClassMethod = defMatch[2] === 'self';
+      const name = activeContainer !== undefined ? `${activeContainer}.${rawName}` : rawName;
+      const exported = defMatch[1] === undefined && (isClassMethod || visibility === 'public');
+      found.push({
+        name,
+        kind: activeContainer !== undefined ? 'method' : 'function',
+        exported,
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+      continue;
+    }
+    const constMatch = /^([A-Z][A-Z0-9_]{1,})\s*=/.exec(trimmed);
+    if (constMatch?.[1] !== undefined) {
+      found.push({
+        name: activeContainer !== undefined ? `${activeContainer}.${constMatch[1]}` : constMatch[1],
+        kind: 'const',
+        exported: visibility === 'public',
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: lineNo,
+        source: 'structural',
+      });
+    }
+  }
+  return found;
+};
+
+const extractPhpSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  let braceDepth = 0;
+  let currentClass: string | undefined;
+  let classDepth = 0;
+  const inBlockComment = { value: false };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const raw = lines[idx] ?? '';
+    const trimmed = raw.trim();
+    if (!inBlockComment.value && trimmed !== '' && !trimmed.startsWith('//') && !trimmed.startsWith('#')) {
+      const typeMatch = /^(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_]\w*)/.exec(trimmed);
+      if (typeMatch?.[1] !== undefined && typeMatch[2] !== undefined) {
+        const kw = typeMatch[1];
+        const kind: CodeGraphSymbolKind =
+          kw === 'interface' ? 'interface' : kw === 'trait' ? 'trait' : kw === 'enum' ? 'enum' : 'class';
+        currentClass = typeMatch[2];
+        classDepth = braceDepth + 1;
+        found.push({
+          name: typeMatch[2],
+          kind,
+          exported: true,
+          signature: collectMultiLineHeader(lines, lineNo, 'php'),
+          startLine: lineNo,
+          endLine: scanBraceBlockEndLine(lines, lineNo),
+          source: 'structural',
+        });
+      } else {
+        const fnMatch = /^(?:(public|protected|private|static|abstract|final)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(/.exec(trimmed);
+        if (fnMatch?.[2] !== undefined) {
+          const isPrivate = /\b(?:private|protected)\b/.test(trimmed);
+          const name = currentClass !== undefined && braceDepth >= classDepth ? `${currentClass}.${fnMatch[2]}` : fnMatch[2];
+          found.push({
+            name,
+            kind: currentClass !== undefined && braceDepth >= classDepth ? 'method' : 'function',
+            exported: !isPrivate,
+            signature: collectMultiLineHeader(lines, lineNo, 'php'),
+            startLine: lineNo,
+            endLine: scanBraceBlockEndLine(lines, lineNo),
+            source: 'structural',
+          });
+        }
+      }
+    }
+    const step = countBraceDelta(raw, inBlockComment);
+    braceDepth = Math.max(0, braceDepth + step.delta);
+    if (currentClass !== undefined && braceDepth < classDepth) {
+      currentClass = undefined;
+    }
+  }
+  return found;
+};
+
+const extractDartSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  let braceDepth = 0;
+  let activeClass: string | undefined;
+  const inBlockComment = { value: false };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const raw = lines[idx] ?? '';
+    const trimmed = raw.trim();
+    if (!inBlockComment.value && braceDepth <= 1 && trimmed !== '' && !trimmed.startsWith('//')) {
+      const typeMatch = /^(?:(?:abstract|base|final|interface|sealed|mixin)\s+)*(class|mixin|enum|extension|typedef)\s+([A-Za-z_]\w*)/.exec(trimmed);
+      if (typeMatch?.[1] !== undefined && typeMatch[2] !== undefined) {
+        const kw = typeMatch[1];
+        const name = typeMatch[2];
+        const kind: CodeGraphSymbolKind =
+          kw === 'enum' ? 'enum' : kw === 'typedef' ? 'type' : kw === 'mixin' ? 'trait' : 'class';
+        if (braceDepth === 0 && kw !== 'typedef') activeClass = name;
+        found.push({
+          name,
+          kind,
+          exported: !name.startsWith('_'),
+          signature: collectMultiLineHeader(lines, lineNo, 'dart'),
+          startLine: lineNo,
+          endLine: scanBraceBlockEndLine(lines, lineNo),
+          source: 'structural',
+        });
+      } else {
+        const fnMatch = /^(?:(?:static|external|Future<[^>]+>|Stream<[^>]+>|[A-Za-z_][\w<>?]*)\s+)+(?:get\s+|set\s+)?([A-Za-z_]\w*)\s*(?:<[^>]+>)?\s*\(/.exec(trimmed);
+        const fnName = fnMatch?.[1];
+        if (fnName !== undefined && !CONTROL_FLOW_NAMES.has(fnName)) {
+          const qualified = braceDepth === 1 && activeClass !== undefined ? `${activeClass}.${fnName}` : fnName;
+          const exported = !fnName.startsWith('_') && (activeClass === undefined || !activeClass.startsWith('_'));
+          found.push({
+            name: qualified,
+            kind: braceDepth === 0 ? 'function' : 'method',
+            exported,
+            signature: collectMultiLineHeader(lines, lineNo, 'dart'),
+            startLine: lineNo,
+            endLine: scanBraceBlockEndLine(lines, lineNo),
+            source: 'structural',
+          });
+        }
+      }
+    }
+    const step = countBraceDelta(raw, inBlockComment);
+    braceDepth = Math.max(0, braceDepth + step.delta);
+    if (braceDepth === 0) activeClass = undefined;
+  }
+  return found;
+};
+
+const extractElixirSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  const opener = /\bdo\s*$/;
+  const closer = /^end\b/;
+  let currentModule: string | undefined;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const trimmed = (lines[idx] ?? '').trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const modMatch = /^defmodule\s+([A-Z][\w.]*)/.exec(trimmed);
+    if (modMatch?.[1] !== undefined) {
+      currentModule = modMatch[1];
+      found.push({
+        name: modMatch[1],
+        kind: 'module',
+        exported: true,
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+      continue;
+    }
+    const fnMatch = /^(def|defp|defmacro|defmacrop)\s+([a-z_][\w?!]*)/.exec(trimmed);
+    if (fnMatch?.[1] !== undefined && fnMatch[2] !== undefined) {
+      const kw = fnMatch[1];
+      const rawName = fnMatch[2];
+      found.push({
+        name: currentModule !== undefined ? `${currentModule}.${rawName}` : rawName,
+        kind: 'function',
+        exported: kw === 'def' || kw === 'defmacro',
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: trimmed.includes(', do:') ? lineNo : scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+    }
+  }
+  return found;
+};
+
+const extractScalaSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  let braceDepth = 0;
+  const inBlockComment = { value: false };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const raw = lines[idx] ?? '';
+    const trimmed = raw.trim();
+    if (!inBlockComment.value && braceDepth <= 1 && trimmed !== '' && !trimmed.startsWith('//')) {
+      const isPrivate = /\b(?:private|protected)\b/.test(trimmed);
+      const typeMatch = /^(?:(?:private|protected|sealed|final|abstract|case|implicit|open)\s+)*(class|object|trait|enum)\s+([A-Za-z_]\w*)/.exec(trimmed);
+      if (typeMatch?.[1] !== undefined && typeMatch[2] !== undefined) {
+        const kw = typeMatch[1];
+        const kind: CodeGraphSymbolKind = kw === 'trait' ? 'trait' : kw === 'enum' ? 'enum' : kw === 'object' ? 'module' : 'class';
+        found.push({
+          name: typeMatch[2],
+          kind,
+          exported: !isPrivate,
+          signature: collectMultiLineHeader(lines, lineNo, 'scala'),
+          startLine: lineNo,
+          endLine: scanBraceBlockEndLine(lines, lineNo),
+          source: 'structural',
+        });
+      } else {
+        const defMatch = /^(?:(?:private|protected|override|final|implicit|inline)\s+)*def\s+([A-Za-z_]\w*)/.exec(trimmed);
+        if (defMatch?.[1] !== undefined) {
+          found.push({
+            name: defMatch[1],
+            kind: braceDepth === 0 ? 'function' : 'method',
+            exported: !isPrivate,
+            signature: collectMultiLineHeader(lines, lineNo, 'scala'),
+            startLine: lineNo,
+            endLine: scanBraceBlockEndLine(lines, lineNo),
+            source: 'structural',
+          });
+        }
+      }
+    }
+    const step = countBraceDelta(raw, inBlockComment);
+    braceDepth = Math.max(0, braceDepth + step.delta);
+  }
+  return found;
+};
+
+const extractZigSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  let braceDepth = 0;
+  const inBlockComment = { value: false };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const raw = lines[idx] ?? '';
+    const trimmed = raw.trim();
+    if (!inBlockComment.value && braceDepth <= 1 && trimmed !== '' && !trimmed.startsWith('//')) {
+      const fnMatch = /^(pub\s+)?(?:export\s+|inline\s+)*fn\s+([A-Za-z_]\w*)\s*\(/.exec(trimmed);
+      if (fnMatch?.[2] !== undefined) {
+        found.push({
+          name: fnMatch[2],
+          kind: 'function',
+          exported: fnMatch[1] !== undefined,
+          signature: collectMultiLineHeader(lines, lineNo, 'zig'),
+          startLine: lineNo,
+          endLine: scanBraceBlockEndLine(lines, lineNo),
+          source: 'structural',
+        });
+      } else {
+        const declMatch = /^(pub\s+)?const\s+([A-Za-z_]\w*)\s*=\s*(?:(?:packed|extern)\s+)?(struct|enum|union)\b/.exec(trimmed);
+        if (declMatch?.[2] !== undefined && declMatch[3] !== undefined) {
+          const kind: CodeGraphSymbolKind = declMatch[3] === 'enum' ? 'enum' : 'struct';
+          found.push({
+            name: declMatch[2],
+            kind,
+            exported: declMatch[1] !== undefined,
+            signature: collectMultiLineHeader(lines, lineNo, 'zig'),
+            startLine: lineNo,
+            endLine: scanBraceBlockEndLine(lines, lineNo),
+            source: 'structural',
+          });
+        }
+      }
+    }
+    const step = countBraceDelta(raw, inBlockComment);
+    braceDepth = Math.max(0, braceDepth + step.delta);
+  }
+  return found;
+};
+
+const extractLuaSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  const opener = /\b(?:function|if|for|while|do)\b/;
+  const closer = /^end\b/;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const trimmed = (lines[idx] ?? '').trim();
+    if (trimmed === '' || trimmed.startsWith('--')) continue;
+    const fnMatch = /^(local\s+)?function\s+([A-Za-z_][\w.:]*)\s*\(/.exec(trimmed);
+    if (fnMatch?.[2] !== undefined) {
+      found.push({
+        name: fnMatch[2],
+        kind: fnMatch[2].includes(':') || fnMatch[2].includes('.') ? 'method' : 'function',
+        exported: fnMatch[1] === undefined,
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanEndKeywordBlock(lines, lineNo, opener, closer),
+        source: 'structural',
+      });
+    }
+  }
+  return found;
+};
+
+const extractShellSymbols = (lines: readonly string[]): RawSymbolCandidate[] => {
+  const found: RawSymbolCandidate[] = [];
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineNo = idx + 1;
+    const trimmed = (lines[idx] ?? '').trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const fnMatch = /^(?:function\s+([A-Za-z_][\w-]*)(?:\s*\(\s*\))?|([A-Za-z_][\w-]*)\s*\(\s*\))\s*\{?/.exec(trimmed);
+    const name = fnMatch?.[1] ?? fnMatch?.[2];
+    if (name !== undefined && !CONTROL_FLOW_NAMES.has(name)) {
+      found.push({
+        name,
+        kind: 'function',
+        exported: !name.startsWith('_'),
+        signature: normalizeSignatureText(trimmed),
+        startLine: lineNo,
+        endLine: scanBraceBlockEndLine(lines, lineNo),
+        source: 'structural',
+      });
+    }
+  }
+  return found;
+};
+
 const stripCodeCommentsForImports = (content: string, language: SupportedGraphLanguage): string => {
   if (language === 'python') {
     return content
       .replace(/"""[\s\S]*?"""/g, '')
       .replace(/'''[\s\S]*?'''/g, '')
       .replace(/#.*$/gm, '');
+  }
+  if (language === 'ruby' || language === 'elixir' || language === 'shell') {
+    return content.replace(/#.*$/gm, '');
+  }
+  if (language === 'lua') {
+    return content.replace(/--\[\[[\s\S]*?\]\]/g, '').replace(/--.*$/gm, '');
   }
   return content
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -794,7 +1266,11 @@ const parseJsNamedClause = (clause: string): string[] => {
 };
 
 const extractRawImports = (content: string, language: SupportedGraphLanguage): RawImportCandidate[] => {
-  const cleaned = stripCodeCommentsForImports(content, language);
+  const effectiveContent =
+    language === 'vue' || language === 'svelte' || language === 'astro'
+      ? extractSfcScriptLines(content.split(/\r?\n/), language).join('\n')
+      : content;
+  const cleaned = stripCodeCommentsForImports(effectiveContent, language);
   const bySpecifier = new Map<string, Set<string>>();
   const record = (specifier: string, symbols: readonly string[]): void => {
     const trimmed = specifier.trim();
@@ -809,7 +1285,13 @@ const extractRawImports = (content: string, language: SupportedGraphLanguage): R
     }
   };
 
-  if (language === 'typescript' || language === 'javascript') {
+  if (
+    language === 'typescript' ||
+    language === 'javascript' ||
+    language === 'vue' ||
+    language === 'svelte' ||
+    language === 'astro'
+  ) {
     const importFromRe = /\b(?:import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g;
     for (let match = importFromRe.exec(cleaned); match !== null; match = importFromRe.exec(cleaned)) {
       record(match[2] ?? '', parseJsNamedClause(match[1] ?? ''));
@@ -842,6 +1324,27 @@ const extractRawImports = (content: string, language: SupportedGraphLanguage): R
           if (modName !== undefined && modName !== '') record(modName, []);
         }
       }
+    }
+  } else if (language === 'ruby') {
+    const reqRelRe = /\brequire_relative\s*(?:\(\s*)?['"]([^'"]+)['"]/g;
+    for (let match = reqRelRe.exec(cleaned); match !== null; match = reqRelRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(`rel:${match[1]}`, []);
+    }
+    const reqRe = /\brequire\s*(?:\(\s*)?['"]([^'"]+)['"]/g;
+    for (let match = reqRe.exec(cleaned); match !== null; match = reqRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
+  } else if (language === 'php') {
+    const usePhpRe = /^\s*use\s+([A-Za-z_][\w\\]*)(?:\s+as\s+[A-Za-z_]\w*)?\s*;/gm;
+    for (let match = usePhpRe.exec(cleaned); match !== null; match = usePhpRe.exec(cleaned)) {
+      if (match[1] !== undefined) {
+        const shortSym = match[1].split('\\').at(-1) ?? '';
+        record(match[1], shortSym !== '' ? [shortSym] : []);
+      }
+    }
+    const incPhpRe = /\b(?:require|require_once|include|include_once)\s*(?:\(\s*)?['"]([^'"]+)['"]/g;
+    for (let match = incPhpRe.exec(cleaned); match !== null; match = incPhpRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
     }
   } else if (language === 'rust') {
     const modRe = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/gm;
@@ -881,6 +1384,42 @@ const extractRawImports = (content: string, language: SupportedGraphLanguage): R
     for (let match = includeRe.exec(cleaned); match !== null; match = includeRe.exec(cleaned)) {
       record(match[1] ?? '', []);
     }
+  } else if (language === 'csharp') {
+    const usingRe = /^\s*using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/gm;
+    for (let match = usingRe.exec(cleaned); match !== null; match = usingRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
+  } else if (language === 'java' || language === 'kotlin' || language === 'scala') {
+    const jvmImpRe = /^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z_][\w.{}, \t*]*)/gm;
+    for (let match = jvmImpRe.exec(cleaned); match !== null; match = jvmImpRe.exec(cleaned)) {
+      const cleanedSpec = (match[1] ?? '').replace(/;.*$/, '').trim();
+      if (cleanedSpec !== '') record(cleanedSpec, []);
+    }
+  } else if (language === 'dart') {
+    const dartImpRe = /^\s*(?:import|export|part)\s+['"]([^'"]+)['"]/gm;
+    for (let match = dartImpRe.exec(cleaned); match !== null; match = dartImpRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
+  } else if (language === 'elixir') {
+    const exImpRe = /^\s*(?:alias|import|use|require)\s+([A-Z][\w.]*)/gm;
+    for (let match = exImpRe.exec(cleaned); match !== null; match = exImpRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], [match[1].split('.').at(-1) ?? match[1]]);
+    }
+  } else if (language === 'zig') {
+    const zigImpRe = /@import\s*\(\s*"([^"]+)"\s*\)/g;
+    for (let match = zigImpRe.exec(cleaned); match !== null; match = zigImpRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
+  } else if (language === 'lua') {
+    const luaReqRe = /\brequire\s*(?:\(\s*)?['"]([^'"]+)['"]/g;
+    for (let match = luaReqRe.exec(cleaned); match !== null; match = luaReqRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
+  } else if (language === 'shell') {
+    const shSrcRe = /^\s*(?:source|\.)\s+['"]?([^'"\s;#]+)['"]?/gm;
+    for (let match = shSrcRe.exec(cleaned); match !== null; match = shSrcRe.exec(cleaned)) {
+      if (match[1] !== undefined) record(match[1], []);
+    }
   }
 
   return [...bySpecifier.entries()]
@@ -897,7 +1436,13 @@ const resolveModuleSpecifier = (
 ): string | undefined => {
   const fromDir = path.posix.dirname(fromPath);
 
-  if (language === 'typescript' || language === 'javascript') {
+  if (
+    language === 'typescript' ||
+    language === 'javascript' ||
+    language === 'vue' ||
+    language === 'svelte' ||
+    language === 'astro'
+  ) {
     if (specifier.startsWith('.')) {
       const joined = normalizeGraphPath(path.posix.join(fromDir, specifier));
       if (knownFiles.has(joined)) return joined;
@@ -910,9 +1455,9 @@ const resolveModuleSpecifier = (
       }
       return undefined;
     }
-    if (specifier.startsWith('@/')) {
+    if (specifier.startsWith('@/') || specifier.startsWith('~/')) {
       const tail = specifier.slice(2);
-      for (const prefix of ['src', '']) {
+      for (const prefix of ['src', 'frontend', 'app', '']) {
         const base = normalizeGraphPath(prefix === '' ? tail : `${prefix}/${tail}`);
         if (knownFiles.has(base)) return base;
         for (const ext of TS_JS_RESOLUTION_EXTENSIONS) {
@@ -955,6 +1500,36 @@ const resolveModuleSpecifier = (
       if (knownFiles.has(`${candidate}.py`)) return `${candidate}.py`;
       if (knownFiles.has(`${candidate}/__init__.py`)) return `${candidate}/__init__.py`;
     }
+    return undefined;
+  }
+
+  if (language === 'ruby') {
+    if (specifier.startsWith('rel:')) {
+      const relTarget = normalizeGraphPath(path.posix.join(fromDir, specifier.slice(4)));
+      if (knownFiles.has(relTarget)) return relTarget;
+      if (knownFiles.has(`${relTarget}.rb`)) return `${relTarget}.rb`;
+      return undefined;
+    }
+    for (const prefix of ['lib/', 'app/', '']) {
+      const candidate = normalizeGraphPath(`${prefix}${specifier}`);
+      if (knownFiles.has(candidate)) return candidate;
+      if (knownFiles.has(`${candidate}.rb`)) return `${candidate}.rb`;
+    }
+    return undefined;
+  }
+
+  if (language === 'php') {
+    if (specifier.includes('\\')) {
+      const slashForm = specifier.replace(/\\/g, '/');
+      const tail = slashForm.includes('/') ? slashForm.slice(slashForm.indexOf('/') + 1) : slashForm;
+      for (const candidate of [`src/${tail}.php`, `app/${tail}.php`, `${slashForm}.php`]) {
+        const norm = normalizeGraphPath(candidate);
+        if (knownFiles.has(norm)) return norm;
+      }
+      return knownList.find((candidate) => candidate.endsWith(`/${slashForm.split('/').at(-1) ?? ''}.php`));
+    }
+    const relPhp = normalizeGraphPath(path.posix.join(fromDir, specifier));
+    if (knownFiles.has(relPhp)) return relPhp;
     return undefined;
   }
 
@@ -1008,6 +1583,57 @@ const resolveModuleSpecifier = (
     }
   }
 
+  if (language === 'dart') {
+    if (specifier.startsWith('dart:')) return undefined;
+    if (specifier.startsWith('package:')) {
+      const pkgRest = specifier.slice('package:'.length);
+      const slashIdx = pkgRest.indexOf('/');
+      if (slashIdx !== -1) {
+        const libCandidate = normalizeGraphPath(`lib/${pkgRest.slice(slashIdx + 1)}`);
+        if (knownFiles.has(libCandidate)) return libCandidate;
+      }
+      return undefined;
+    }
+    const relDart = normalizeGraphPath(path.posix.join(fromDir, specifier));
+    if (knownFiles.has(relDart)) return relDart;
+    return undefined;
+  }
+
+  if (language === 'elixir') {
+    const snakePath = specifier
+      .split('.')
+      .map((seg) => seg.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())
+      .join('/');
+    for (const prefix of ['lib/', '']) {
+      const candidate = normalizeGraphPath(`${prefix}${snakePath}.ex`);
+      if (knownFiles.has(candidate)) return candidate;
+    }
+    return undefined;
+  }
+
+  if (language === 'zig' || language === 'shell') {
+    const relCandidate = normalizeGraphPath(path.posix.join(fromDir, specifier));
+    if (knownFiles.has(relCandidate)) return relCandidate;
+    if (language === 'shell') {
+      const rootCandidate = normalizeGraphPath(specifier);
+      if (knownFiles.has(rootCandidate)) return rootCandidate;
+    }
+    return undefined;
+  }
+
+  if (language === 'lua') {
+    const slashSpec = specifier.replace(/\./g, '/');
+    for (const candidate of [
+      normalizeGraphPath(path.posix.join(fromDir, `${slashSpec}.lua`)),
+      normalizeGraphPath(`${slashSpec}.lua`),
+      normalizeGraphPath(`lua/${slashSpec}.lua`),
+      normalizeGraphPath(`src/${slashSpec}.lua`),
+    ]) {
+      if (knownFiles.has(candidate)) return candidate;
+    }
+    return undefined;
+  }
+
   return undefined;
 };
 
@@ -1040,14 +1666,35 @@ const extractSymbolsForLanguage = (lines: readonly string[], language: Supported
     case 'typescript':
     case 'javascript':
       return extractTsJsSymbols(lines);
+    case 'vue':
+    case 'svelte':
+    case 'astro':
+      return extractTsJsSymbols(extractSfcScriptLines(lines, language));
     case 'python':
       return extractPythonSymbols(lines);
+    case 'ruby':
+      return extractRubySymbols(lines);
+    case 'php':
+      return extractPhpSymbols(lines);
     case 'rust':
       return extractRustSymbols(lines);
     case 'go':
       return extractGoSymbols(lines);
+    case 'dart':
+      return extractDartSymbols(lines);
+    case 'scala':
+      return extractScalaSymbols(lines);
+    case 'elixir':
+      return extractElixirSymbols(lines);
+    case 'zig':
+      return extractZigSymbols(lines);
+    case 'lua':
+      return extractLuaSymbols(lines);
+    case 'shell':
+      return extractShellSymbols(lines);
     case 'c':
     case 'cpp':
+    case 'csharp':
     case 'java':
     case 'kotlin':
     case 'swift':
@@ -1127,10 +1774,15 @@ export const buildHierarchicalCodeGraph = (files: readonly CodeGraphSourceFile[]
         }
         rev.add(file.path);
       }
+      const displaySpecifier =
+        (file.language === 'ruby' && imp.specifier.startsWith('rel:')) ||
+        (file.language === 'rust' && imp.specifier.startsWith('mod:'))
+          ? imp.specifier.slice(4)
+          : imp.specifier;
       edges.push({
         from: file.path,
-        to: resolvedTarget ?? imp.specifier,
-        specifier: imp.specifier,
+        to: resolvedTarget ?? displaySpecifier,
+        specifier: displaySpecifier,
         resolved: resolvedTarget !== undefined,
         symbols: imp.symbols,
       });

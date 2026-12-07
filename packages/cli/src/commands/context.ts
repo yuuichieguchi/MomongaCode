@@ -34,6 +34,7 @@ import type { CliPorts, Sink } from '../ports.ts';
 import { connectRuntime } from '../run/open-session.ts';
 import { escapedLines } from '../terminal-writer.ts';
 import { shellModelsOf } from '../plain-http.ts';
+import { UsageError } from '../usage-error.ts';
 
 export class ContextImproveError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -389,6 +390,9 @@ export const formatCodeGraphResponse = (res: CodeGraphResponse, showSkeleton: bo
     `  modules: ${res.scannedFilesCount}, symbols: ${res.totalSymbolsCount} (${res.exportedSymbolsCount} exported), edges: ${res.edgesCount}`,
     `  tokens: ${res.estimatedSkeletonTokens} skeleton vs ${res.estimatedRawTokens} raw (${pct}% reduction, ${res.skeletonBytes} B / ${res.rawBytes} B)`,
   ];
+  if (res.scannedFilesCount === 0 && (res.delta === null || res.delta.removedModules.length === 0)) {
+    lines.push(`  note: ${res.summary}`);
+  }
   if (res.delta !== null) {
     lines.push(
       `  delta vs ${res.delta.baselineLabel}: +${res.delta.addedModules.length} added, ~${res.delta.modifiedModules.length} modified, -${res.delta.removedModules.length} removed, ${res.delta.unchangedModulesCount} unchanged (${res.delta.cachedSymbolsReusedCount} symbol hashes reused)`,
@@ -424,6 +428,9 @@ export const contextGraph = async (
   paths: MomongaPaths,
   options: ContextGraphCommandOptions,
 ): Promise<number> => {
+  if (options.focusPaths?.some((focus) => focus.trim() === '') === true) {
+    throw new UsageError('--focus path must not be empty');
+  }
   await ensureCurrentDaemon(ports, paths);
   const client = connectRuntime(ports, paths);
   try {

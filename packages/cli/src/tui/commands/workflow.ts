@@ -9,7 +9,7 @@ import { runShellCommand } from './shell-commands.ts';
 
 export const UNDO_USAGE = 'usage: /undo [turns] [--scope both|files|messages] [--dry-run]';
 export const FORK_USAGE = 'usage: /fork [--from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]';
-export const ADVISOR_USAGE = 'usage: /advisor [--sovereign] [--dry-run] [--file <path>] <question>';
+export const ADVISOR_USAGE = 'usage: /advisor [--sovereign] [--dry-run] [--context <text>] [--file <path>] <question>';
 
 export const undoCommand: SlashCommand = {
   name: 'undo',
@@ -203,7 +203,7 @@ export const worktreeSlashCommand: SlashCommand = {
 
 export const advisorSlashCommand: SlashCommand = {
   name: 'advisor',
-  usage: '[--sovereign] [--dry-run] [--file <path>] <question>',
+  usage: '[--sovereign] [--dry-run] [--context <text>] [--file <path>] <question>',
   description: 'consult the configured analysis advisor model, optionally with Z3-proved Sovereign Split-Execution',
   run: async (args, context) => {
     if (context.sessions.current() === undefined) {
@@ -221,26 +221,49 @@ export const advisorSlashCommand: SlashCommand = {
     }
     const focusFiles: string[] = [];
     const questionWords: string[] = [];
+    let extraContext: string | undefined;
     let sovereign = false;
     let dryRun = false;
+    let literalAfterDoubleDash = false;
     const words = parsed.words;
     for (let idx = 0; idx < words.length; idx += 1) {
       const word = words[idx]!;
+      if (literalAfterDoubleDash) {
+        questionWords.push(word);
+        continue;
+      }
+      if (word === '--') {
+        literalAfterDoubleDash = true;
+        continue;
+      }
       if (word === '--sovereign') {
         sovereign = true;
       } else if (word === '--dry-run') {
         dryRun = true;
-      } else if (word === '--file') {
-        const next = words[idx + 1];
-        idx += 1;
-        if (next === undefined || next.trim() === '') {
+      } else if (word === '--file' || word.startsWith('--file=')) {
+        const rawPath = word === '--file' ? words[++idx] : word.slice('--file='.length);
+        if (rawPath === undefined || rawPath.trim() === '') {
           context.info(ADVISOR_USAGE);
           return;
         }
-        focusFiles.push(next.trim());
+        focusFiles.push(rawPath.trim());
+      } else if (word === '--context' || word.startsWith('--context=')) {
+        const rawCtx = word === '--context' ? words[++idx] : word.slice('--context='.length);
+        if (rawCtx === undefined || rawCtx.trim() === '') {
+          context.info(ADVISOR_USAGE);
+          return;
+        }
+        extraContext = rawCtx.trim();
+      } else if (word.startsWith('--') || (questionWords.length === 0 && word.startsWith('-'))) {
+        context.info(`/advisor: unknown option "${word}"\n${ADVISOR_USAGE}`);
+        return;
       } else {
         questionWords.push(word);
       }
+    }
+    if (focusFiles.length > 5) {
+      context.info(`/advisor: at most 5 --file arguments may be attached\n${ADVISOR_USAGE}`);
+      return;
     }
     const question = questionWords.join(' ').trim();
     if (question === '') {
@@ -257,6 +280,7 @@ export const advisorSlashCommand: SlashCommand = {
         context.backend.consultAdvisor!(
           {
             question,
+            ...(extraContext === undefined ? {} : { context: extraContext }),
             ...(focusFiles.length === 0 ? {} : { focusFiles }),
             ...(sovereign ? { sovereign: true } : {}),
             ...(dryRun ? { dryRun: true } : {}),

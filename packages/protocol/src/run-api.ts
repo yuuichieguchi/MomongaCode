@@ -3029,7 +3029,7 @@ export const RUN_API_SCHEMAS = {
         question: PROMPT_TEXT,
         context: { type: 'string', maxLength: PROMPT_TEXT_MAX_CHARS },
         runId: { type: 'string', minLength: 1 },
-        focusFiles: { type: 'array', items: { type: 'string', minLength: 1 } },
+        focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 } },
         sovereign: boolean,
         dryRun: boolean,
       },
