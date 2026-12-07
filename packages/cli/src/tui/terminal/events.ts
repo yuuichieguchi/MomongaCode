@@ -22,6 +22,7 @@ export type ReportEvent =
   | { type: 'report'; kind: 'mode'; mode: number; value: number }
   | { type: 'report'; kind: 'device-attributes'; attributes: number[] }
   | { type: 'report'; kind: 'background-color'; color: string }
+  | { type: 'report'; kind: 'color-scheme'; scheme: 'dark' | 'light' }
   | { type: 'report'; kind: 'cursor-position'; row: number; col: number };
 
 export type FocusEvent = { type: 'focus'; direction: 'in' | 'out' };

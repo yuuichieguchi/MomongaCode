@@ -324,7 +324,7 @@ describe('runInteractive background update handover wiring', () => {
       started: {
         file: path.join(paths.run, 'handover', `${HANDOVER_SESSION_ID}.tui.json`),
         parsed: { kind: 'record', record },
-        terminal: { screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys'] },
+        terminal: { screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys'] },
       },
       mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
       removeRecord: () => undefined,
@@ -368,7 +368,7 @@ describe('runInteractive background update handover wiring', () => {
       started: {
         file: path.join(paths.run, 'handover', `${HANDOVER_SESSION_ID}.tui.json`),
         parsed: { kind: 'record', record },
-        terminal: { screen: 'scrollback', modes: ['bracketed-paste', 'kitty-keys'] },
+        terminal: { screen: 'scrollback', modes: ['bracketed-paste', 'color-scheme', 'kitty-keys'] },
       },
       mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
       removeRecord: () => undefined,

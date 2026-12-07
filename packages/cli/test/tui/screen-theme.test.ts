@@ -48,6 +48,7 @@ describe('the style token table', () => {
   it('keeps the attributes that carry meaning without colour', () => {
     expect(STYLE.dim.attrs).toEqual({ dim: true });
     expect(STYLE.bold.attrs).toEqual({ bold: true });
+    expect(STYLE.user.attrs).toEqual({ bold: true });
     expect(STYLE.link.attrs).toEqual({ underline: true });
     expect(STYLE.selection.attrs).toEqual({ inverse: true });
     expect(STYLE['choice.selected'].attrs).toEqual({ bold: true });
@@ -105,9 +106,9 @@ describe('the style of a token', () => {
   });
 
   it('names concrete values', () => {
-    expect(styleOfToken('user', on('dark', 3))).toEqual({ color: '#a0b3f3' });
-    expect(styleOfToken('user', on('light', 3))).toEqual({ color: '#3b50b2' });
-    expect(styleOfToken('user', on('unknown', 3))).toEqual({ color: 'blue' });
+    expect(styleOfToken('user', on('dark', 3))).toEqual({ color: '#a0b3f3', bold: true });
+    expect(styleOfToken('user', on('light', 3))).toEqual({ color: '#3b50b2', bold: true });
+    expect(styleOfToken('user', on('unknown', 3))).toEqual({ color: 'blue', bold: true });
     expect(styleOfToken('code.type', on('dark', 3))).toEqual({ color: '#56b6c2' });
     expect(styleOfToken('code.type', on('light', 3))).toEqual({ color: '#0b6b78' });
     expect(styleOfToken('code.type', on('unknown', 3))).toEqual({ color: 'cyan' });
@@ -224,9 +225,9 @@ describe('the five built-in sets', () => {
   });
 
   it('auto follows the background the terminal reports, and the terminal palette without a report', () => {
-    expect(styleOfToken('user', on('dark', 3), 'auto')).toEqual({ color: '#a0b3f3' });
-    expect(styleOfToken('user', on('light', 3), 'auto')).toEqual({ color: '#3b50b2' });
-    expect(styleOfToken('user', on('unknown', 3), 'auto')).toEqual({ color: 'blue' });
+    expect(styleOfToken('user', on('dark', 3), 'auto')).toEqual({ color: '#a0b3f3', bold: true });
+    expect(styleOfToken('user', on('light', 3), 'auto')).toEqual({ color: '#3b50b2', bold: true });
+    expect(styleOfToken('user', on('unknown', 3), 'auto')).toEqual({ color: 'blue', bold: true });
   });
 
   it.each([
@@ -236,8 +237,8 @@ describe('the five built-in sets', () => {
     ['light-colorblind', '#0072b2', 25],
   ] as const)('%s uses its own values whatever background the terminal reports', (id, truecolor, ansi256) => {
     for (const background of ['dark', 'light', 'unknown'] as const) {
-      expect(styleOfToken('user', on(background, 3), id)).toEqual({ color: truecolor });
-      expect(styleOfToken('user', on(background, 2), id)).toEqual({ color: `ansi256(${ansi256})` });
+      expect(styleOfToken('user', on(background, 3), id)).toEqual({ color: truecolor, bold: true });
+      expect(styleOfToken('user', on(background, 2), id)).toEqual({ color: `ansi256(${ansi256})`, bold: true });
     }
   });
 
@@ -273,10 +274,10 @@ describe('the five built-in sets', () => {
   it('the theme in force is the one the views paint with', () => {
     expect(currentTheme()).toBe('auto');
     applyTheme('light-colorblind');
-    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#0072b2' });
+    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#0072b2', bold: true });
     expect(borderOf('border', on('dark', 3))).toEqual({ borderColor: '#57606a' });
     applyTheme('auto');
-    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#a0b3f3' });
+    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#a0b3f3', bold: true });
   });
 });
 

@@ -51,7 +51,7 @@ describe('user entry colours', () => {
     expect(pieceColors(darkRows[1] as Row, DARK_FILLED)).toEqual([
       { text: ' '.repeat(50), style: {}, url: undefined },
       { text: '  ', style: { backgroundColor: '#333640' }, url: undefined },
-      { text: 'check ', style: { color: '#a0b3f3', backgroundColor: '#333640' }, url: undefined },
+      { text: 'check ', style: { color: '#a0b3f3', bold: true, backgroundColor: '#333640' }, url: undefined },
       { text: 'https://example.test', style: { color: '#56b6c2', underline: true, backgroundColor: '#333640' }, url: 'https://example.test' },
     ]);
     expect(pieceColors(darkRows[2] as Row, DARK_FILLED)).toEqual([
@@ -64,22 +64,22 @@ describe('user entry colours', () => {
     expect(pieceColors(plainDark[1] as Row, DARK_FILLED)).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
       { text: '  ', style: { backgroundColor: '#333640' }, url: undefined },
-      { text: 'hello', style: { color: '#a0b3f3', backgroundColor: '#333640' }, url: undefined },
+      { text: 'hello', style: { color: '#a0b3f3', bold: true, backgroundColor: '#333640' }, url: undefined },
     ]);
     expect(pieceColors(plainDark[1] as Row, LIGHT_FILLED)).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
       { text: '  ', style: { backgroundColor: '#ebeef7' }, url: undefined },
-      { text: 'hello', style: { color: '#3b50b2', backgroundColor: '#ebeef7' }, url: undefined },
+      { text: 'hello', style: { color: '#3b50b2', bold: true, backgroundColor: '#ebeef7' }, url: undefined },
     ]);
     expect(pieceColors(plainDark[1] as Row, DARK_FILLED, 'dark-colorblind')).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
       { text: '  ', style: { backgroundColor: '#27363e' }, url: undefined },
-      { text: 'hello', style: { color: '#56b4e9', backgroundColor: '#27363e' }, url: undefined },
+      { text: 'hello', style: { color: '#56b4e9', bold: true, backgroundColor: '#27363e' }, url: undefined },
     ]);
     expect(pieceColors(plainDark[1] as Row, LIGHT_FILLED, 'light-colorblind')).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
       { text: '  ', style: { backgroundColor: '#e6f1f7' }, url: undefined },
-      { text: 'hello', style: { color: '#0072b2', backgroundColor: '#e6f1f7' }, url: undefined },
+      { text: 'hello', style: { color: '#0072b2', bold: true, backgroundColor: '#e6f1f7' }, url: undefined },
     ]);
   });
 
@@ -93,18 +93,18 @@ describe('user entry colours', () => {
     expect(rows[4]?.spans).toEqual([[0, 9, 'dim']]);
     expect(rows[5]?.spans).toEqual([[0, 4, 'dim']]);
 
-    expect(pieceColors(rows[0] as Row, DARK_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#a0b3f3' }, url: undefined }]);
-    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#3b50b2' }, url: undefined }]);
-    expect(pieceColors(rows[0] as Row, UNKNOWN_OUTLINED)).toEqual([{ text: '> hello ', style: { color: 'blue' }, url: undefined }]);
-    expect(pieceColors(rows[0] as Row, DARK_OUTLINED, 'dark-colorblind')).toEqual([{ text: '> hello ', style: { color: '#56b4e9' }, url: undefined }]);
-    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED, 'light-colorblind')).toEqual([{ text: '> hello ', style: { color: '#0072b2' }, url: undefined }]);
-    expect(pieceColors(rows[0] as Row, NO_COLOUR)).toEqual([{ text: '> hello ', style: {}, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#a0b3f3', bold: true }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#3b50b2', bold: true }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, UNKNOWN_OUTLINED)).toEqual([{ text: '> hello ', style: { color: 'blue', bold: true }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED, 'dark-colorblind')).toEqual([{ text: '> hello ', style: { color: '#56b4e9', bold: true }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED, 'light-colorblind')).toEqual([{ text: '> hello ', style: { color: '#0072b2', bold: true }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, NO_COLOUR)).toEqual([{ text: '> hello ', style: { bold: true }, url: undefined }]);
 
     const linkRows = rowsOfEntry({ kind: 'user', text: 'see https://example.test now' }, 80, ROW_FACTS);
     expect(pieceColors(linkRows[0] as Row, DARK_OUTLINED)).toEqual([
-      { text: '> see ', style: { color: '#a0b3f3' }, url: undefined },
+      { text: '> see ', style: { color: '#a0b3f3', bold: true }, url: undefined },
       { text: 'https://example.test', style: { color: '#56b6c2', underline: true }, url: 'https://example.test' },
-      { text: ' now', style: { color: '#a0b3f3' }, url: undefined },
+      { text: ' now', style: { color: '#a0b3f3', bold: true }, url: undefined },
     ]);
 
     const srRows = rowsOfEntry({ kind: 'user', text: 'hello\nworld' }, 80, { ...ROW_FACTS, a11y: { ...NO_A11Y, screenReader: true } });
@@ -423,6 +423,7 @@ describe('conversation colours end-to-end in App', () => {
     expect(userLine).toContain(SURFACE_PAINT.user);
     const bubbleSegment = userLine.slice(userLine.indexOf(SURFACE_PAINT.user));
     expect(bubbleSegment).toContain('go');
+    expect(bubbleSegment).toContain('\u001b[1m');
     expect(bubbleSegment).toContain('\u001b[38;2;160;179;243m');
     // Completed tool mark green + verb fur
     expect(shown).toContain('\u001b[38;2;126;201;126m✓');

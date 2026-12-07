@@ -16,7 +16,7 @@ export type TokenStyle = { dark?: Paint; light?: Paint; ansi16?: string; attrs: 
 const NONE: Attrs = {};
 
 const CYAN: TokenStyle = { dark: { truecolor: '#56b6c2', ansi256: 73 }, light: { truecolor: '#0b6b78', ansi256: 24 }, ansi16: 'cyan', attrs: NONE };
-const USER: TokenStyle = { dark: { truecolor: '#a0b3f3', ansi256: 147 }, light: { truecolor: '#3b50b2', ansi256: 61 }, ansi16: 'blue', attrs: NONE };
+const USER: TokenStyle = { dark: { truecolor: '#a0b3f3', ansi256: 147 }, light: { truecolor: '#3b50b2', ansi256: 61 }, ansi16: 'blue', attrs: { bold: true } };
 const ACCENT: TokenStyle = { dark: { truecolor: '#7fb2c9', ansi256: 110 }, light: { truecolor: '#1d5f8a', ansi256: 24 }, ansi16: 'cyan', attrs: NONE };
 const ERROR: TokenStyle = { dark: { truecolor: '#f47067', ansi256: 203 }, light: { truecolor: '#b3261e', ansi256: 124 }, ansi16: 'red', attrs: NONE };
 const WARNING: TokenStyle = { dark: { truecolor: '#e0af68', ansi256: 179 }, light: { truecolor: '#7a4f00', ansi256: 94 }, ansi16: 'yellow', attrs: NONE };
@@ -68,7 +68,7 @@ const REDDISH_PURPLE: TokenStyle = { dark: { truecolor: '#cc79a7', ansi256: 175 
 
 const COLORBLIND_STYLE: StyleTable = {
   ...STYLE,
-  user: SKY_BLUE,
+  user: { ...SKY_BLUE, attrs: { bold: true } },
   accent: SKY_BLUE,
   error: ORANGE,
   warning: YELLOW,

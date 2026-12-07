@@ -86,6 +86,7 @@ describe('colour on the screen', () => {
   it('paints a token with its dark value on a background reported dark', async () => {
     const { app } = await startOn(DARK, { noColor: false, level: 3 });
     expect(noticeRowOf(app)).toContain('\u001b[38;2;224;175;104m');
+    expect(userRowOf(app)).toContain('\u001b[1m');
     expect(userRowOf(app)).toContain('\u001b[38;2;160;179;243m');
     expect(userRowOf(app)).toContain('\u001b[48;2;51;54;64m');
     app.unmount();
@@ -94,6 +95,7 @@ describe('colour on the screen', () => {
   it('paints a token with its light value on a background reported light', async () => {
     const { app } = await startOn(LIGHT, { noColor: false, level: 3 });
     expect(noticeRowOf(app)).toContain('\u001b[38;2;122;79;0m');
+    expect(userRowOf(app)).toContain('\u001b[1m');
     expect(userRowOf(app)).toContain('\u001b[38;2;59;80;178m');
     expect(userRowOf(app)).toContain('\u001b[48;2;235;238;247m');
     app.unmount();
