@@ -47,6 +47,12 @@ When a local session consults a hosted analysis model via `/advisor --sovereign`
 2. **Z3 QF_SLIA non-interference gate.** On a worker thread off the main event loop, Z3 proves over QF_SLIA string constraints that no confidential literal, secret, workspace path, or private identifier occurs as a substring or identifier token in the outbound payload, and proves structural non-vacuity (`length > 0`). If Z3 returns `refuted` or `unknown`, the consultation fails closed (`409 sovereign_proof_failed`) before contacting any model server.
 3. **Local symbol rehydration.** After the advisor replies using `SYM_xxx` and `MOD_xxx` placeholders, the local runtime rehydrates original symbol and module names locally and records a `sovereign_advisor_proved` receipt on the session for Proof-Carrying PR bundles.
 
+Ask in plain language during any session (or run `/advisor --sovereign` directly; add `dryRun: true` or `--dry-run` to inspect the Z3 receipt and declassified payload offline without calling a model):
+
+```text
+Consult the advisor model in sovereign mode on src/auth/token.ts to check for replay or boundary bugs—prove Z3 non-interference first so no literals, paths, or private identifiers leave this machine.
+```
+
 ## 2. Proof-Carrying PR bundles & universal offline CI gate
 
 Run `/trace attest-pr` in a session (or `momonga trace attest-pr` / `TraceAttest` with `action: "attest-pr"`) to sign a self-contained Ed25519 Proof-Carrying PR bundle (`momonga-pr-proof-v1`) that binds:
@@ -55,13 +61,18 @@ Run `/trace attest-pr` in a session (or `momonga trace attest-pr` / `TraceAttest
 - **Z3 policy proof receipt:** Solver version, rule fingerprint, overall verdict, and per-property verdicts across the 8 Z3 properties.
 - **Taint & Sovereign Split-Execution provenance:** Whether the run ingested untrusted input (`tainted` and `taintReasons`), total and network tool step counts, and `sovereign_advisor_proved` payload SHA-256 receipts.
 
-Any CI runner or reviewer can verify the bundle in under `100ms` completely offline—without starting a daemon, loading Z3 WASM, or configuring a model—using `momonga trace verify-pr`:
+Ask in plain language inside any session, or run `/trace attest-pr` and `/trace verify-pr` in the terminal UI (`momonga trace verify-pr` verifies the bundle in under `100ms` offline in any shell or CI pipeline without starting a daemon, loading Z3 WASM, or configuring a model):
+
+```text
+Create a signed Proof-Carrying PR bundle at pr-proof.json with a Markdown certificate, then verify pr-proof.json offline against git HEAD requiring passing checks, a proved Z3 policy verdict, and untainted provenance.
+```
 
 ```sh
-# Generate a signed Proof-Carrying PR bundle and Markdown certificate:
-momonga trace attest-pr --out pr-proof.json --markdown
+# Inside momonga:
+/trace attest-pr --out pr-proof.json --markdown
+/trace verify-pr pr-proof.json --check-git --require-checks --require-z3 --require-untainted
 
-# Verify offline in any shell or CI pipeline (no daemon, Z3 runtime, or model required):
+# Or from the shell and CI pipelines (no daemon, Z3 runtime, or model required):
 momonga trace verify-pr pr-proof.json \
   --public-key trusted-ed25519.pub \
   --check-git \
