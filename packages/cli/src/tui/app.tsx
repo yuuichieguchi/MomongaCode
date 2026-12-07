@@ -1745,7 +1745,6 @@ export function App(props: AppProps) {
     const decide = async (): Promise<void> => {
       await backend.decideTrust(decision);
       trustSettled(decision);
-      enterPhase({ kind: 'starting' });
       await connectAtLaunch();
     };
     decide().catch(fail);
@@ -1830,24 +1829,40 @@ export function App(props: AppProps) {
   };
 
   const connectAtLaunch = async (): Promise<void> => {
-    await prompts.flow(async () => {
+    const leaveTrustForOverlay = (): void => {
+      if (phaseRef.current === 'trust') enterPhase({ kind: 'starting' });
+    };
+    const launchOverlayPorts: Pick<typeof overlayPorts, 'choose' | 'promptText'> = {
+      choose: (request) => {
+        const choice = overlayPorts.choose(request);
+        leaveTrustForOverlay();
+        return choice;
+      },
+      promptText: (request) => {
+        const typed = overlayPorts.promptText(request);
+        leaveTrustForOverlay();
+        return typed;
+      },
+    };
+    const { entries, listed } = await prompts.flow(async () => {
       const pending = await backend.trustItems();
       for (const sentence of pending.refused) append({ kind: 'notice', level: 'warning', text: sentence });
-      const approved = await askTrustItems(pending.items, overlayPorts.choose);
+      const approved = await askTrustItems(pending.items, launchOverlayPorts.choose);
       if (approved.length > 0) await backend.approveProjectItems(approved);
       const proposal = await backend.checkProposal();
-      const check = proposal.ask ? await askProjectCheck(proposal.checks, overlayPorts) : undefined;
+      const check = proposal.ask ? await askProjectCheck(proposal.checks, launchOverlayPorts) : undefined;
       if (check !== undefined) await backend.answerCheck(check);
+      const [foundEntries, foundAccounts] = await Promise.all([backend.models(), backend.plan.accounts({ kind: 'none' })]);
+      rememberProfiles(foundAccounts);
+      if (foundEntries.length === 0) enterPhase(foundAccounts.accounts.length === 0 ? { kind: 'welcome' } : { kind: 'unconnected' });
+      return { entries: foundEntries, listed: foundAccounts };
     });
-    const [entries, listed] = await Promise.all([backend.models(), backend.plan.accounts({ kind: 'none' })]);
-    rememberProfiles(listed);
     if (entries.length > 0) {
       await openAtLaunch();
       runFlow(() => offerInvitation(listed));
       return;
     }
     if (listed.accounts.length === 0) {
-      enterPhase({ kind: 'welcome' });
       runFlow(async () => {
         try {
           await flows.welcome(listed.profiles);
@@ -1857,7 +1872,6 @@ export function App(props: AppProps) {
       });
       return;
     }
-    enterPhase({ kind: 'unconnected' });
     const usable = listed.accounts.find((account) => account.active && (account.state === 'active' || account.state === PLAN_DISABLED_STATE));
     if (usable !== undefined) runFlow(async () => {
       await flows.catalogPicker(profileOf(listed.profiles, usable.profile), usable.label);

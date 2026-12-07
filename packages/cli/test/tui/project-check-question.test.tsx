@@ -74,4 +74,110 @@ describe('the check a trusted folder declares is proposed at the start', () => {
     await untilFrame(app, '◇ manual');
     app.unmount();
   });
+
+  it('never flashes the home screen or input box between the folder trust prompt and follow-up launch overlays', async () => {
+    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const base = fakeBackend({
+      trust: { path: '/work/project', decision: null },
+      checkProposal: { ask: true, checks: [NPM_TEST] },
+    });
+    const backend = {
+      ...base,
+      decideTrust: async (...args: Parameters<typeof base.decideTrust>) => {
+        await delay();
+        return base.decideTrust(...args);
+      },
+      trustItems: async (...args: Parameters<typeof base.trustItems>) => {
+        await delay();
+        return base.trustItems(...args);
+      },
+      checkProposal: async () => {
+        await delay();
+        return base.checkProposal();
+      },
+    };
+    const app = renderObservable(
+      <App
+        backend={backend}
+        terminal={fakeScreenTerminal({ columns: 120, rows: 40 })}
+        initialMode={undefined}
+        now={Date.now}
+        timers={settleAtOnce(systemTiming)}
+        startup={{ version: '1.2.3', home: '/Users/ada' }}
+        onExit={() => undefined}
+      />,
+    );
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    const trustIndex = app.frames.findIndex((frame) => frame.includes('Do you trust the files in /work/project?'));
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, useCheckRow(NPM_TEST));
+    const checkIndex = app.frames.findIndex((frame, index) => index >= trustIndex && frame.includes(useCheckRow(NPM_TEST)));
+    const transitionFrames = app.frames.slice(trustIndex, checkIndex + 1);
+    expect(transitionFrames.length).toBeGreaterThanOrEqual(2);
+    for (const frame of transitionFrames) {
+      expect(frame).not.toContain('What shall we build');
+      expect(frame).not.toContain('Ask anything');
+      expect(frame).not.toContain('◇ manual');
+    }
+    app.stdin.write(KEYS.enter);
+    await base.called('check:{"commands":["npm test"]}');
+    await untilFrame(app, '◇ manual');
+    app.unmount();
+  });
+
+  it('never flashes the home screen or input box when transitioning from trust and check prompts into welcome', async () => {
+    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const base = fakeBackend({
+      models: [],
+      trust: { path: '/work/project', decision: null },
+      checkProposal: { ask: true, checks: [NPM_TEST] },
+    });
+    const backend = {
+      ...base,
+      decideTrust: async (...args: Parameters<typeof base.decideTrust>) => {
+        await delay();
+        return base.decideTrust(...args);
+      },
+      trustItems: async (...args: Parameters<typeof base.trustItems>) => {
+        await delay();
+        return base.trustItems(...args);
+      },
+      checkProposal: async () => {
+        await delay();
+        return base.checkProposal();
+      },
+      answerCheck: async (...args: Parameters<typeof base.answerCheck>) => {
+        await delay();
+        return base.answerCheck(...args);
+      },
+      models: async () => {
+        await delay();
+        return base.models();
+      },
+    };
+    const app = renderObservable(
+      <App
+        backend={backend}
+        terminal={fakeScreenTerminal({ columns: 120, rows: 40 })}
+        initialMode={undefined}
+        now={Date.now}
+        timers={settleAtOnce(systemTiming)}
+        startup={{ version: '1.2.3', home: '/Users/ada' }}
+        onExit={() => undefined}
+      />,
+    );
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    const trustIndex = app.frames.findIndex((frame) => frame.includes('Do you trust the files in /work/project?'));
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, useCheckRow(NPM_TEST));
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'Connect a model to start');
+    const welcomeIndex = app.frames.findIndex((frame, index) => index >= trustIndex && frame.includes('Connect a model to start'));
+    const transitionFrames = app.frames.slice(trustIndex, welcomeIndex + 1);
+    for (const frame of transitionFrames) {
+      expect(frame).not.toContain('What shall we build');
+      expect(frame).not.toContain('Ask anything');
+    }
+    app.unmount();
+  });
 });

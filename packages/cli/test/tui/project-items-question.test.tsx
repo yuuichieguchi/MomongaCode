@@ -114,4 +114,60 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     await untilFrame(app, '◇ manual');
     app.unmount();
   });
+
+  it('never flashes the home screen or input box between folder trust, item approval, and a follow-up check prompt', async () => {
+    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const npmCheck = { source: 'package.json', command: 'npm test' } as const;
+    const base = fakeBackend({
+      trust: { path: '/work/project', decision: null },
+      trustItems: { items: [{ kind: 'hook', event: 'PreToolUse', group: GROUP, digest: 'd1', source: '/work/.momonga/settings.json', change: { kind: 'new' } }], refused: [] },
+      checkProposal: { ask: true, checks: [npmCheck] },
+    });
+    const backend = {
+      ...base,
+      decideTrust: async (...args: Parameters<typeof base.decideTrust>) => {
+        await delay();
+        return base.decideTrust(...args);
+      },
+      trustItems: async (...args: Parameters<typeof base.trustItems>) => {
+        await delay();
+        return base.trustItems(...args);
+      },
+      approveProjectItems: async (...args: Parameters<typeof base.approveProjectItems>) => {
+        await delay();
+        return base.approveProjectItems(...args);
+      },
+      checkProposal: async () => {
+        await delay();
+        return base.checkProposal();
+      },
+    };
+    const app = renderObservable(
+      <App
+        backend={backend}
+        terminal={fakeScreenTerminal({ columns: 120, rows: 40 })}
+        initialMode={undefined}
+        now={Date.now}
+        timers={settleAtOnce(systemTiming)}
+        startup={{ version: '1.2.3', home: '/Users/ada' }}
+        onExit={() => undefined}
+      />,
+    );
+    await untilFrame(app, 'Do you trust the files in /work/project?');
+    const trustIndex = app.frames.findIndex((frame) => frame.includes('Do you trust the files in /work/project?'));
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, APPROVE_ROW);
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, 'This folder declares a check');
+    const checkIndex = app.frames.findIndex((frame, index) => index >= trustIndex && frame.includes('This folder declares a check'));
+    const transitionFrames = app.frames.slice(trustIndex, checkIndex + 1);
+    for (const frame of transitionFrames) {
+      expect(frame).not.toContain('What shall we build');
+      expect(frame).not.toContain('Ask anything');
+      expect(frame).not.toContain('◇ manual');
+    }
+    app.stdin.write(KEYS.enter);
+    await untilFrame(app, '◇ manual');
+    app.unmount();
+  });
 });
