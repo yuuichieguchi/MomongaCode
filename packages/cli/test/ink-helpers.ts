@@ -117,6 +117,27 @@ const until = (source: Source, instance: Instance, pattern: FramePattern): Promi
     check();
   });
 
+export type Gate = { readonly reached: Promise<void>; pass(): Promise<void>; release(): void };
+
+export const gate = (): Gate => {
+  let reach!: () => void;
+  let open!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve;
+  });
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return {
+    reached,
+    pass: () => {
+      reach();
+      return opened;
+    },
+    release: open,
+  };
+};
+
 export const untilFrame = (instance: Instance, pattern: FramePattern): Promise<string> => until(lastFrameOf, instance, pattern);
 
 export const untilOutput = (instance: Instance, pattern: FramePattern): Promise<string> => until(allOutputOf, instance, pattern);

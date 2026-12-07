@@ -295,7 +295,7 @@ describe('an agent run, the driver of one turn', () => {
     const script = scriptOf({
       initialize: [noImageInit],
       'session/new': [agyNewSessionReaction(AGENT_SESSION)],
-      'session/prompt': [{ steps: [{ kind: 'delay', ms: 40 }, agyTextChunk(AGENT_SESSION, 'agent_message_chunk', 'done')], answer: agyEndTurn(USAGE) }],
+      'session/prompt': [agySteerTurn({ sessionId: AGENT_SESSION, before: [], after: [agyTextChunk(AGENT_SESSION, 'agent_message_chunk', 'done')], usage: USAGE, boundMs: 20_000 })],
       'session/close': [{ answer: { result: {} } }],
     });
     const setup = await agentEnv(context, [script]);
@@ -304,10 +304,13 @@ describe('an agent run, the driver of one turn', () => {
     await whenPrompted(setup.agent);
     await setup.env.store.inbox.add(run.sessionId, { delivery: 'steer', text: '', images: [{ data: 'AA==', mediaType: 'image/png' }], run: { timeoutMs: 60_000, limits: {}, pins: {} } });
     setup.notifier.wakeAll();
-    await setup.env.timers.advanceAsync(40);
+    await pollUntil(() => setup.env.events(run.id).some((event) => event.type === 'notice'), { description: 'the unsupported image notice of the image-only steer', boundMs: 30_000 });
+    expect(receivedMethods(setup.agent)).toEqual([['initialize', 'session/new', 'session/prompt']]);
+    await setup.env.store.inbox.add(run.sessionId, { delivery: 'steer', text: 'finish', run: { timeoutMs: 60_000, limits: {}, pins: {} } });
+    setup.notifier.wakeAll();
     await setup.env.settled(running, 'image-only steer dropped cleanly');
     expect(setup.env.run(run.id).status).toBe('COMPLETED');
-    expect(receivedMethods(setup.agent)[0]).toEqual(['initialize', 'session/new', 'session/prompt', 'session/close']);
+    expect(receivedMethods(setup.agent)[0]).toEqual(['initialize', 'session/new', 'session/prompt', 'session/prompt', 'session/close']);
     expect(setup.env.events(run.id).filter((event) => event.type === 'notice')).toMatchObject([{ level: 'warning', message: imageInputUnsupportedText('fm') }]);
   });
 

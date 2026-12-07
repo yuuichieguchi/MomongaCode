@@ -23,7 +23,7 @@ import { processRunning } from './support/process.ts';
 import { createSupervisorClient, pidOf } from './support/supervisor-client.ts';
 import type { SupervisorClient } from './support/supervisor-client.ts';
 import type { SupervisorHealth } from '@momonga/protocol';
-import { E2E_KILLED_GONE_BOUND_MS, E2E_MARGIN_MS, E2E_RUN_COMPLETED_BOUND_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS, E2E_TEST_TIMEOUT_MS, e2eTestTimeoutMs, until } from './support/wait.ts';
+import { E2E_KILLED_GONE_BOUND_MS, E2E_MARGIN_MS, E2E_READY_DEADLINE_MS, E2E_RUN_COMPLETED_BOUND_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS, E2E_TEST_TIMEOUT_MS, e2eTestTimeoutMs, until } from './support/wait.ts';
 
 const TUI_SURFACE = 'surface-tui';
 const TUI_SECOND = 'second-tui';
@@ -99,7 +99,7 @@ const exitTui = async (pty: PtySession): Promise<void> => {
 const tagged = (records: readonly StubRecord[], tag: string): StubRecord[] => records.filter((record) => record.tag === tag);
 
 const firstStart = async (stub: InstalledStub): Promise<StubRecord> => {
-  const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionStart'), 'the hooks file of the stub to be read and its SessionStart hook to run when the terminal UI opens');
+  const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionStart'), 'the hooks file of the stub to be read and its SessionStart hook to run when the terminal UI opens', E2E_READY_DEADLINE_MS + STUB_HOOK_SETTLED_BOUND_MS);
   return tagged(records, 'SessionStart')[0] as StubRecord;
 };
 

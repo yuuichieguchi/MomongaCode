@@ -56,7 +56,7 @@ describe('MCP tools are deferred from the first run of a root run (10.4)', () =>
     const env = await deferralOnEnv();
     const { body } = await firstRequestOf(env, [mcpTool('tools-a', 'run'), mcpTool('tools-a', 'list')]);
 
-    expect(namesOf(body)).toEqual([LOADER, 'Echo']);
+    expect(namesOf(body)).toEqual(['Echo', LOADER]);
     expect(enumOf(body)).toEqual([LIST_TOOL, RUN_TOOL]);
     const lines = (loaderOf(body)?.description ?? '').split('\n');
     expect(lines).toContain(`${RUN_TOOL}: Runs run on tools-a.`);
@@ -68,7 +68,7 @@ describe('MCP tools are deferred from the first run of a root run (10.4)', () =>
     const env = await deferralOnEnv();
     const { body } = await firstRequestOf(env, [mcpTool('tools-a', 'run'), mcpTool('tools-b', 'fetch', { alwaysLoad: true })]);
 
-    expect(namesOf(body)).toEqual([LOADER, 'Echo', PINNED_TOOL]);
+    expect(namesOf(body)).toEqual(['Echo', LOADER, PINNED_TOOL]);
     expect(enumOf(body)).toEqual([RUN_TOOL]);
     expect(toolsOf(body).find((tool) => tool.name === PINNED_TOOL)?.description).toBe('Runs fetch on tools-b.\nSecond line with the long detail of fetch.');
   });

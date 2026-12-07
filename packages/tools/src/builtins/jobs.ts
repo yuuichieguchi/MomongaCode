@@ -115,7 +115,7 @@ export const bashOutputTool = defineTool<BashOutputInput>({
 export const jobWatchTool = defineTool<JobWatchInput>({
   name: JOB_WATCH_TOOL_NAME,
   tier: 'optional',
-  companionOf: COMMAND_TOOL_NAME,
+  deferByDefault: true,
   description: `Watches a background job started with Bash run_in_background without consuming BashOutput progress, waking immediately when a regular expression matches any line in its output window, when the job exits, or when timeout milliseconds pass (default ${DEFAULT_JOB_WATCH_TIMEOUT_MS}, maximum ${MAX_JOB_WATCH_TIMEOUT_MS}).`,
   conciseDescription: 'Watches a background job and wakes on regex match, job exit, or timeout.',
   conciseParameterDescriptions: {

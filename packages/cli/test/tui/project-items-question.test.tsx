@@ -4,7 +4,7 @@ import { App } from '../../src/tui/app.tsx';
 import { APPROVE_ROW, NOT_NOW_ROW, NOT_RECORDED_LINE } from '../../src/tui/project-items.ts';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackendOptions } from '../fake-backend.ts';
-import { KEYS, renderObservable, settleAtOnce, untilFrame } from '../ink-helpers.ts';
+import { KEYS, gate, renderObservable, settleAtOnce, untilFrame } from '../ink-helpers.ts';
 import { fakeScreenTerminal } from './screen-fakes.ts';
 
 const GROUP = { matcher: 'Bash', hooks: [{ type: 'command' as const, command: './scripts/check.sh --fix' }] };
@@ -116,7 +116,7 @@ describe('a hook group or mandate file of a trusted folder that is new or change
   });
 
   it('never flashes the home screen or input box between folder trust, item approval, and a follow-up check prompt', async () => {
-    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const held = { trust: gate(), items: gate(), approve: gate(), check: gate() };
     const npmCheck = { source: 'package.json', command: 'npm test' } as const;
     const base = fakeBackend({
       trust: { path: '/work/project', decision: null },
@@ -126,19 +126,19 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     const backend = {
       ...base,
       decideTrust: async (...args: Parameters<typeof base.decideTrust>) => {
-        await delay();
+        await held.trust.pass();
         return base.decideTrust(...args);
       },
       trustItems: async (...args: Parameters<typeof base.trustItems>) => {
-        await delay();
+        await held.items.pass();
         return base.trustItems(...args);
       },
       approveProjectItems: async (...args: Parameters<typeof base.approveProjectItems>) => {
-        await delay();
+        await held.approve.pass();
         return base.approveProjectItems(...args);
       },
       checkProposal: async () => {
-        await delay();
+        await held.check.pass();
         return base.checkProposal();
       },
     };
@@ -156,8 +156,18 @@ describe('a hook group or mandate file of a trusted folder that is new or change
     await untilFrame(app, 'Do you trust the files in /work/project?');
     const trustIndex = app.frames.findIndex((frame) => frame.includes('Do you trust the files in /work/project?'));
     app.stdin.write(KEYS.enter);
+    for (const step of [held.trust, held.items]) {
+      await step.reached;
+      step.release();
+    }
     await untilFrame(app, APPROVE_ROW);
     app.stdin.write(KEYS.enter);
+    for (const step of [held.approve, held.check]) {
+      await step.reached;
+      expect(app.lastFrame()).not.toContain('What shall we build');
+      expect(app.lastFrame()).not.toContain('Ask anything');
+      step.release();
+    }
     await untilFrame(app, 'This folder declares a check');
     const checkIndex = app.frames.findIndex((frame, index) => index >= trustIndex && frame.includes('This folder declares a check'));
     const transitionFrames = app.frames.slice(trustIndex, checkIndex + 1);

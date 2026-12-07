@@ -76,7 +76,9 @@ describe('the screen proofs of packages/verify/test/proofs describe the code of 
     for (let height = MIN_ROWS - 1; height <= MIN_ROWS + 4; height += 1) {
       for (const panel of [undefined, 0, 2, 50] as const) {
         for (let code = 0; code < SCROLLBACK_REQUEST_VALUES.length ** REQUEST_NAMES.length; code += 1) {
-          const requests = Object.fromEntries(REQUEST_NAMES.map((name, place) => [name, SCROLLBACK_REQUEST_VALUES[Math.floor(code / SCROLLBACK_REQUEST_VALUES.length ** place) % SCROLLBACK_REQUEST_VALUES.length] ?? 0])) as Record<(typeof REQUEST_NAMES)[number], number>;
+          const base = SCROLLBACK_REQUEST_VALUES.length;
+          const digit = (place: number): number => SCROLLBACK_REQUEST_VALUES[Math.floor(code / base ** place) % base] ?? 0;
+          const requests = { header: digit(0), waiting: digit(1), inputRows: digit(2), invitation: digit(3), menu: digit(4), subagents: digit(5), footerSecond: digit(6), suggestionHint: digit(7), lines: digit(8), chips: digit(9), spacer: digit(10) };
           const allocation = allocate(height, { ...requests, panel });
           const modelled = allocateWith(numberOps, height, requests, panel);
           if (ALLOCATION_REGIONS.some((region) => allocation[region] !== modelled[region])) differing.push(`allocate(${height}, ${JSON.stringify({ ...requests, panel })})`);

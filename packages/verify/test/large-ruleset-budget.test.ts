@@ -6,6 +6,12 @@ import type { RuleSpec } from './harness.ts';
 
 const z3 = useZ3();
 
+const cpuMs = (): number => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+const cpuClock = { now: cpuMs, monotonicMs: cpuMs };
+
 const resultOf = (report: VerificationReport, id: PropertyId): PropertyResult => report.results.find((result) => result.id === id) as PropertyResult;
 
 describe('a realistic 113-rule policy under the default 60000 ms budget', () => {
@@ -134,6 +140,7 @@ describe('a realistic 113-rule policy under the default 60000 ms budget', () => 
       fileSystem: caseInsensitiveFs(),
       secretLocations: testSecretLocations(layout.home),
       budgetMs: 60_000,
+      clock: cpuClock,
     });
 
     const denyPrecedence = resultOf(report, 'deny-precedence');

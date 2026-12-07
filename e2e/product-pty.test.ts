@@ -164,8 +164,8 @@ describe('MCP input in the terminal', () => {
       await pty.waitFor('Who are you?');
       await pty.waitForPrompt('name (name, string, required)');
       await pty.type('Ada');
-      await pty.key('enter', { until: '[ Submit ]' });
-      await pty.waitForPrompt('[ Submit ]');
+      await pty.key('enter', { until: '› 1. Submit' });
+      await pty.waitForPrompt('› 1. Submit');
       await pty.key('1', { until: 'form done' });
       await untilRunEnds(pty, 'bypassPermissions');
       expect(requestText(chatCompletions(fake)[2])).toContain('hello Ada');

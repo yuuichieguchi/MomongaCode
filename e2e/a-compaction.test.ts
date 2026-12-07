@@ -49,7 +49,7 @@ const SESSIONS_DENY = ['ListSessions', 'SendMessage'] as const;
 const FULL_DENY = [] as const;
 const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY, ...DIAGNOSTICS_NAMES] as const;
 const denyExcept = (keep: readonly string[]): readonly string[] => [
-  ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'JobWatch' && name !== 'KillBash'),
+  ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'KillBash'),
   ...NON_BUILTIN_DENY,
 ];
 const LEAN_DENY = denyExcept(['Read', 'Write', 'Glob', 'Grep', 'ReadOutput', 'UpdatePlan']);

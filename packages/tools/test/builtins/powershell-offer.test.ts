@@ -10,7 +10,7 @@ import { toolSetOf } from '../harness.ts';
 
 const TODAY_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'BashOutput', 'JobWatch', 'KillBash', 'ReadOutput', 'UpdatePlan', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'LSP', 'EnterPlanMode', 'ExitPlanMode'];
 const TODAY_TEXTS_SHA256 = '626963adb0f0cdea276130dc2d4fe86de392173a8cb032c37d4a8d8e96f8f83b';
-const TODAY_DIGEST = '7f3aa4ad22adf2afca3872dd429564ab64eb9cede89898b46c656c3a3344fb39';
+const TODAY_DIGEST = '7c7aca560f81e208f4abe3c6d0325874893ab03917c77546949d76833f09cc54';
 
 const textsHashOf = (tools: readonly AnyTool[]): string =>
   createHash('sha256').update(JSON.stringify(tools.map((tool) => [tool.name, tool.description, tool.conciseDescription ?? null, tool.inputSchema, tool.conciseParameterDescriptions ?? null]))).digest('hex');

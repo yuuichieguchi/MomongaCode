@@ -415,7 +415,8 @@ describe('connectTerminalHost: input longer than one frame', () => {
     const client = await greeted(host);
     const owner = ownerOf();
     const attachment = client.attach(ATTACH, owner);
-    const bytes = Uint8Array.from({ length: RELAY_MAX_FRAME_BYTES + 12 }, (_, index) => index % 251);
+    const bytes = new Uint8Array(RELAY_MAX_FRAME_BYTES + 12);
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = index % 251;
     attachment.input(bytes);
     const inputs = host.sent().flatMap((message, index) => (message.op === 'input' ? [host.sentBytes()[index]] : []));
     expect(inputs.map((carried) => carried?.length)).toEqual([RELAY_MAX_FRAME_BYTES, 12]);
@@ -426,7 +427,7 @@ describe('connectTerminalHost: input longer than one frame', () => {
       joined.set(carried, at);
       at += carried.length;
     }
-    expect(joined).toEqual(bytes);
+    expect(Buffer.compare(joined, bytes)).toBe(0);
     expect(host.socketClosed()).toBe(false);
     expect(owner.closes).toEqual([]);
   });

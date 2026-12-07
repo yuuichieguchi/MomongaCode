@@ -7,7 +7,7 @@ import type { PermissionRule, PolicyFilesystem, RuleEffect } from '@momonga/poli
 import type { PermissionMode } from '@momonga/protocol';
 import { createTempDir, fakePolicyFilesystem, hostFilesystemOf, NEVER_CANCELLED, REAL_PROCESS_TEST_TIMEOUT_MS, testSecretLocations } from '@momonga/testkit';
 import { openZ3, resolveInstalledZ3, verifyPermissions } from '../src/index.ts';
-import type { SecretLocation, VerificationReport, Z3Engine } from '../src/index.ts';
+import type { SecretLocation, VerificationReport, VerifyRequest, Z3Engine } from '../src/index.ts';
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TEST_TIMEOUT_MS });
 
@@ -61,6 +61,7 @@ export type VerifyOptions = {
   budgetMs?: number;
   roots?: readonly string[];
   exemptDirectory?: string;
+  clock?: VerifyRequest['clock'];
 };
 
 export const verifyScenario = async (api: Z3Engine['api'], layout: Layout, rules: readonly PermissionRule[], options: VerifyOptions = {}): Promise<VerificationReport> => {
@@ -78,5 +79,6 @@ export const verifyScenario = async (api: Z3Engine['api'], layout: Layout, rules
     exemptDirectory: options.exemptDirectory ?? null,
     enforcement: ruleEnforcementOf('none'),
     budgetMs: options.budgetMs ?? 120_000,
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
 };

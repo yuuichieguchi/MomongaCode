@@ -1,5 +1,7 @@
+import { canonicalJson } from '@momonga/foundation';
+import { MAX_TOOL_PARAMETERS_BYTES } from '@momonga/protocol';
 import { defineTool, ToolExecutionError } from '@momonga/tools';
-import type { AnyTool } from '@momonga/tools';
+import type { AnyTool, ToolSet } from '@momonga/tools';
 import { LOAD_TOOLS_TOOL_NAME } from './tool-offer.ts';
 import type { ToolLoading } from './tool-admission.ts';
 
@@ -7,10 +9,26 @@ type LoadToolsInput = { names: string[] };
 
 const LOAD_TOOLS_TIMEOUT_MS = 30_000;
 
-export const createLoadToolsTool = (loading: ToolLoading): AnyTool => {
+export type LoaderTier = 'common' | 'optional';
+
+const hasOversizedSchema = (tool: AnyTool): boolean => Buffer.byteLength(canonicalJson(tool.inputSchema)) > MAX_TOOL_PARAMETERS_BYTES;
+
+export const loaderTierFor = (deferred: readonly string[] | undefined, toolSet: Pick<ToolSet, 'tools' | 'get' | 'companions'>): LoaderTier => {
+  if (deferred === undefined) return 'optional';
+  const candidates = new Set([...deferred, ...toolSet.tools.filter(hasOversizedSchema).map((tool) => tool.name)]);
+  for (const name of candidates) {
+    if (name === LOAD_TOOLS_TOOL_NAME || toolSet.companions.has(name)) continue;
+    const tool = toolSet.get(name);
+    if (tool === undefined || tool.tier === 'essential') continue;
+    if ((tool.tier ?? 'common') === 'common') return 'common';
+  }
+  return 'optional';
+};
+
+export const createLoadToolsTool = (loading: ToolLoading, tier: LoaderTier = 'optional'): AnyTool => {
   return defineTool<LoadToolsInput>({
     name: LOAD_TOOLS_TOOL_NAME,
-    tier: 'essential',
+    tier,
     description: 'Loads the full definitions of deferred tools from the catalog.',
     kind: 'read',
     sideEffect: 'read_only',

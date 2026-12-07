@@ -97,7 +97,7 @@ describe('the tool usage window reads one offered-names record per run (person i
     const run = await env.enqueue('Use the tools', { history: 'fresh' });
     await env.runOnce(env.worker('main', { toolList: toolsOf(env, WORK_TOOLS) }));
     expect(env.ofType(run.id, 'run.started')[0]?.pins['token']).toMatchObject({ deferred: ['Counter', 'Write'] });
-    expect(namesSentTo(env, run.id)).toEqual([LOADER, 'Echo']);
+    expect(namesSentTo(env, run.id)).toEqual(['Echo', LOADER]);
     const { store, reads } = bodyWatchedStore(env.store);
 
     const window = await toolUsageWindowOf(store, env.project);

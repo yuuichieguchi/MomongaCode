@@ -44,7 +44,7 @@ import { driveAcpRun } from './agent-run.ts';
 import { createSkillAdmission } from './skill-admission.ts';
 import { createTerminals, releaseClaimLease } from './terminals.ts';
 import { extendToolSet, harnessOutputToolsOf, operationCatalogueFacts } from '@momonga/tools';
-import { createLoadToolsTool } from './load-tools-tool.ts';
+import { createLoadToolsTool, loaderTierFor } from './load-tools-tool.ts';
 import { createToolLoading } from './tool-admission.ts';
 import { offerFor, offeredRecordFor } from './tool-offer.ts';
 import type { ToolOffer } from './tool-offer.ts';
@@ -645,7 +645,7 @@ const driveClaim = async (
     ? (await Promise.all(fallbackMembers.map((member) => factsOf(member.model)))).map((facts) => facts.meter)
     : [];
   const loading = token.deferred === undefined ? undefined : createToolLoading(() => ctx);
-  const offeredSet = loading === undefined ? toolSet : extendToolSet(toolSet, createLoadToolsTool(loading));
+  const offeredSet = loading === undefined ? toolSet : extendToolSet(toolSet, createLoadToolsTool(loading, loaderTierFor(claimDeferred, toolSet)));
   const visibleNow = (): FunctionTool[] =>
     toolLess ? [] : offeredSet.forModel({ mode: session.permissionMode, rules: composeRules(), conciseDescriptions: token.conciseDescriptions });
   const claimVisible = token.cachePrefix ? visibleNow() : undefined;

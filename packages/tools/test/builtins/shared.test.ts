@@ -92,7 +92,7 @@ describe('createBuiltinTools', () => {
   });
 
   describe('offering the job tools', () => {
-    const JOB_TOOLS = ['BashOutput', 'JobWatch', 'KillBash'];
+    const JOB_TOOLS = ['BashOutput', 'KillBash', 'JobWatch'];
     const snapshot = async () => {
       const registry = createToolRegistry();
       for (const tool of createBuiltinTools(TEST_BUILTIN_TOOL_OFFER)) registry.register(tool);
@@ -102,7 +102,7 @@ describe('createBuiltinTools', () => {
       (await snapshot()).forModel({ mode, rules }).map((tool) => tool.name);
 
     it('declares the tool they serve', async () => {
-      expect((await snapshot()).companions).toEqual(new Map([['BashOutput', 'Bash'], ['Edit', 'Read'], ['JobWatch', 'Bash'], ['KillBash', 'Bash'], ['Write', 'Read']]));
+      expect((await snapshot()).companions).toEqual(new Map([['BashOutput', 'Bash'], ['Edit', 'Read'], ['KillBash', 'Bash'], ['Write', 'Read']]));
     });
 
     it('are offered with Bash', async () => {

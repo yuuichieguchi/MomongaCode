@@ -16,6 +16,7 @@ import {
   STUB_PERMISSION_STATUS_TAG,
   STUB_SECOND_DECLARED_NAME,
   STUB_WAKE_TAG,
+  STUB_HOOK_SETTLED_BOUND_MS,
   eventIdOf,
   installStub,
   permissionAnswer,
@@ -25,7 +26,7 @@ import {
 import type { InstallStubOptions, InstalledStub, StubRecord } from './support/integration-stub.ts';
 import { baseSettings, sandboxChoiceOf, startUpstream, writeSettingsFile } from './support/stack.ts';
 import { chatCompletions, hangReply, messagesOf, textReply, toolCallReply } from './support/upstream.ts';
-import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
+import { E2E_READY_DEADLINE_MS, E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
 
 const OUTER_SURFACE = 'surface-outer';
 const OUTER_SECOND = 'second-outer';
@@ -52,7 +53,7 @@ const withClient = async <T>(running: RunningCli, body: () => Promise<T>): Promi
 };
 
 const sessionStartOf = async (stub: InstalledStub): Promise<StubRecord> => {
-  const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionStart'), 'the hooks file of the stub to be read and its SessionStart hook to run at open');
+  const records = await untilStubRecords(stub, (all) => all.some((record) => record.tag === 'SessionStart'), 'the hooks file of the stub to be read and its SessionStart hook to run at open', E2E_READY_DEADLINE_MS + STUB_HOOK_SETTLED_BOUND_MS);
   return records.find((record) => record.tag === 'SessionStart') as StubRecord;
 };
 

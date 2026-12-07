@@ -8,8 +8,10 @@ import type { CreateResponseBody, FunctionTool, Ratio } from '@momonga/protocol'
 import { buildSystemPrompt, createChildRuns, createGovernancePort, createHistoryPort, createMemoryPort } from '@momonga/runtime';
 import { inputCeilingFor } from '../../../context/src/budget.ts';
 import { TEST_BUILTIN_TOOL_OFFER } from '@momonga/testkit';
-import { createBuiltinTools, createDiagnosticsTools, createOperationTools, createSessionMessagingTools, defineTool } from '@momonga/tools';
+import { createBuiltinTools, createDiagnosticsTools, createOperationTools, createSessionMessagingTools, createToolRegistry, defineTool } from '@momonga/tools';
 import type { AnyTool } from '@momonga/tools';
+import { loaderTierFor } from '../../src/worker/load-tools-tool.ts';
+import { claimDeferredOf } from '../../src/worker/token-pin.ts';
 import { inputTokensOf } from './fake-gateway.ts';
 import { capabilitiesFor, diskAgentCatalog, diskSkillsPort, makeEnv, unavailableEvidenceRun } from './harness.ts';
 import { callsStep, textStep } from './scripts.ts';
@@ -46,6 +48,41 @@ const stubMcpTool = (name: string): AnyTool =>
   });
 
 describe('default-deferred diagnostics preserve context window headroom across 4096..16384 windows', () => {
+  it('gives the loader the highest tier of what its catalog holds, never essential', async () => {
+    const registryOf = async (extra: readonly AnyTool[]) => {
+      const registry = createToolRegistry();
+      for (const tool of [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER), ...createDiagnosticsTools({ port: {} as never }), ...extra]) registry.register(tool);
+      return registry.snapshot();
+    };
+    const optionalOnly = await registryOf([]);
+    expect(claimDeferredOf([], optionalOnly)).toContain('JobWatch');
+    expect(loaderTierFor(claimDeferredOf([], optionalOnly), optionalOnly)).toBe('optional');
+    const withMcp = await registryOf([stubMcpTool('read_only')]);
+    expect(loaderTierFor(claimDeferredOf([], withMcp), withMcp)).toBe('common');
+    expect(loaderTierFor(undefined, withMcp)).toBe('optional');
+  });
+
+  it('keeps Read, Edit and Write offered at W=4096 while the loader and the diagnostics are left out', async () => {
+    const env = await makeEnv({ capabilities: capabilitiesFor(4096, { maxOutputTokens: 1024, tokenCounting: 'estimated' }) });
+    env.settings.contextValue = { ...defaultContextSettings(), observedCapacity: false };
+    env.settings.toolsValue = defaultToolsSettings();
+    env.gateway.script.push(textStep('Done.'));
+    const run = await env.enqueue('Read the notes');
+    const worker = env.worker('w-4096-full', {
+      systemPrompt: buildSystemPrompt,
+      toolList: () => fullProductToolList(false),
+      memories: createMemoryPort({ platform: process.platform, store: env.store, settings: env.settings, evidenceRun: unavailableEvidenceRun }),
+      history: createHistoryPort({ store: env.store, settings: env.settings, clock: systemClock, home: env.home, redactor: createRedactor({ credentials: [] }), enforcement: () => 'exact-paths' }),
+      agents: { ...diskAgentCatalog(env.home, () => false), runs: createChildRuns({ store: env.store, listing: unused as never }) },
+      sessionMessaging: { load: async (s) => ({ tools: createSessionMessagingTools({ port: { listActive: async () => [], send: unused }, self: { id: s.id, name: s.name } }) }) },
+      diagnostics: { load: async () => ({ tools: createDiagnosticsTools({ port: {} as never }) }) },
+    });
+    await env.runOnce(worker);
+    const body = env.ofType(run.id, 'model.requested')[0]?.body as { tools?: FunctionTool[] };
+    const offered = (body?.tools ?? []).map((tool) => tool.name);
+    for (const name of ['Glob', 'Grep', 'Read', 'Edit', 'Write']) expect(offered).toContain(name);
+    expect(offered).not.toContain('JobWatch');
+  });
   it('keeps GitCommit offered at W=8192 while deferring all 12 diagnostics tools into LoadTools', async () => {
     const env = await makeEnv({ capabilities: capabilitiesFor(8192, { maxOutputTokens: 1024, tokenCounting: 'estimated' }) });
     env.settings.contextValue = defaultContextSettings();
@@ -66,10 +103,10 @@ describe('default-deferred diagnostics preserve context window headroom across 4
     const body = env.ofType(run.id, 'model.requested')[0]?.body as { tools?: FunctionTool[] };
     const offered = (body?.tools ?? []).map((tool) => tool.name);
     expect(offered).toContain('GitCommit');
-    expect(offered).toContain('LoadTools');
     for (const diag of createDiagnosticsTools({ port: {} as never })) {
       expect(offered).not.toContain(diag.name);
     }
+    expect(offered).not.toContain('JobWatch');
   });
 
   it('emits zero tools_dropped notices and offers LoadTools at W=16384 with skills, operations, governance, and MCP tools', async () => {
@@ -146,7 +183,7 @@ describe('default-deferred diagnostics preserve context window headroom across 4
     const allBuiltins = createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool) => tool.name);
     const diagNames = createDiagnosticsTools({ port: {} as never }).map((tool) => tool.name);
     const deny = [
-      ...allBuiltins.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'JobWatch' && name !== 'KillBash'),
+      ...allBuiltins.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'KillBash'),
       'Agent', 'MemorySave', 'MemorySearch', 'HistorySearch', 'HistoryRead', 'ListSessions', 'SendMessage',
       ...diagNames,
     ];
