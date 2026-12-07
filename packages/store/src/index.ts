@@ -151,6 +151,8 @@ export type {
   Session,
   SessionPage,
   SessionPageRequest,
+  SessionSummaryActivity,
+  SessionSummaryRecord,
   ListedSession,
   SessionMcpServers,
   SetModelResult,

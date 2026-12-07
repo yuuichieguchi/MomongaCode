@@ -66,7 +66,7 @@ import {
   unknownSkill,
 } from './errors.ts';
 import { STREAM_HEADERS, eventStreamResponse } from './event-stream.ts';
-import type { EventSource, StreamNotice } from './event-stream.ts';
+import type { EventCoalesceMode, EventSource, StreamNotice } from './event-stream.ts';
 import type { RunNotifier } from './notifier.ts';
 import { JSON_MEDIA_TYPES, PATCH_MEDIA_TYPES, pageLimitOf, parseCursor, parseIdempotencyKey, readJson, validateBody } from './request.ts';
 import { compactInputOf, compactPinOf } from '../worker/compact-pin.ts';
@@ -564,6 +564,15 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     const requested = context.req.query('cwd');
     if (requested === undefined) return sessionPageOf(context, {});
     return sessionPageOf(context, { cwd: await canonicalProject(requested, 'cwd', context.req.raw.signal) });
+  };
+
+  const listSessionSummaries: Handler = async (context) => {
+    const requested = context.req.query('cwd');
+    const sessions =
+      requested === undefined
+        ? store.listSessionSummaries({})
+        : store.listSessionSummaries({ cwd: await canonicalProject(requested, 'cwd', context.req.raw.signal) });
+    return json({ sessions });
   };
 
   const getSession: Handler = async (context) => json({ session: await sessionViewOf(requireSession(context.req.param('id') ?? ''), context.req.raw.signal) });
@@ -1108,7 +1117,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
     }
   };
 
-  const streamOf = (context: Context, source: EventSource, cursor: number, watch: (wake: () => void) => () => void): Response =>
+  const streamOf = (context: Context, source: EventSource, cursor: number, watch: (wake: () => void) => () => void, coalesce?: EventCoalesceMode): Response =>
     context.req.method === 'HEAD'
       ? new Response(null, { status: 200, headers: STREAM_HEADERS })
       : eventStreamResponse({
@@ -1121,11 +1130,20 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
           finalFrame: deps.retireFrame,
           stopping: deps.stopping,
           onError: deps.onError,
+          ...(coalesce === undefined ? {} : { coalesce }),
         });
+
+  const coalesceOf = (context: Context): EventCoalesceMode | undefined => {
+    const value = context.req.query('coalesce');
+    if (value === undefined) return undefined;
+    if (value === 'deltas') return value;
+    throw invalidRequest('coalesce must be deltas', 'coalesce');
+  };
 
   const runEvents: Handler = (context) => {
     const run = requireRun(context.req.param('id') ?? '');
     const cursor = parseCursor(context.req.raw, run.lastSeq);
+    const coalesce = coalesceOf(context);
     const source: EventSource = {
       read: (after, limit) => {
         const current = requireRun(run.id);
@@ -1136,7 +1154,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
         return event.seq;
       },
     };
-    return streamOf(context, source, cursor, (wake) => notifier.watchRun(run.id, wake));
+    return streamOf(context, source, cursor, (wake) => notifier.watchRun(run.id, wake), coalesce);
   };
 
   const sessionEvents: Handler = (context) => {
@@ -1229,6 +1247,7 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   route('/v1/health', { GET: health });
   route('/v1/sessions', { GET: listSessions, POST: createSession }, { person: ['POST'] });
   registerSessionMessagingRoutes(route, { service: sessionMessaging, maxBodyBytes: deps.maxBodyBytes });
+  route('/v1/sessions/summaries', { GET: listSessionSummaries });
   route('/v1/sessions/:id', { GET: getSession, PATCH: patchSession }, { person: ['PATCH'] });
   route('/v1/sessions/:id/runs', { GET: listRuns, POST: createRun });
   route('/v1/sessions/:id/compact', { POST: compactSession });

@@ -255,6 +255,7 @@ export const fakeRuntime = (): FakeRuntime => {
       return runtime.session;
     },
     listSessions: unexpected('listSessions'),
+    sessionSummaries: unexpected('sessionSummaries'),
     listRuns: async (id) => {
       record(`listRuns ${id}`);
       return runtime.runs;

@@ -43,7 +43,7 @@ export type TypedSessionOptions = Pick<SessionOptions, 'permissionMode' | 'bypas
 
 const BYPASS_MODE: PermissionMode = 'bypassPermissions';
 
-const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, stored: SessionView, typed: TypedSessionOptions, screen: SessionScreen | undefined): Promise<SessionView> => {
+export const storedAsTyped = async (client: Pick<RuntimeClient, 'updateSession'>, stored: SessionView, typed: TypedSessionOptions, screen: SessionScreen | undefined): Promise<SessionView> => {
   const mode = typed.permissionMode ?? stored.permissionMode;
   if (mode === BYPASS_MODE && typed.bypassAllowed !== true) throw new UsageError(messageOf('storedBypassNeedsOptIn', 'cli', { id: stored.id }));
   if (mode === BYPASS_MODE && !stored.bypassAllowed) throw new UsageError(messageOf('bypassNotStarted', 'cli', { id: stored.id }));

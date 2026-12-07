@@ -2225,6 +2225,28 @@ export const RUN_API_SCHEMAS = {
       ['id', 'cwd', 'permissionMode', 'model', 'bypassAllowed', 'createdAt', 'envKeys', 'activeRunId', 'activeRunAt', 'latestRunId', 'latestRunAt', 'additionalDirectories', 'lastEventId'],
     ),
   ),
+  SessionSummariesResponse: root(
+    closed(
+      {
+        sessions: {
+          type: 'array',
+          items: closed(
+            {
+              id: string,
+              createdAt: integer,
+              runs: nonNegativeInteger,
+              firstPrompt: string,
+              activeRunId: string,
+              activity: enumOf(['running', 'waiting']),
+              activeRunLastSeq: nonNegativeInteger,
+            },
+            ['id', 'createdAt', 'runs', 'firstPrompt'],
+          ),
+        },
+      },
+      ['sessions'],
+    ),
+  ),
   ActiveSessionsResponse: root(
     closed(
       {
@@ -3106,6 +3128,20 @@ export const runApiSchemaName = (schema: JsonSchema): string => {
   if (entry === undefined) throw new Error('the schema is not one of RUN_API_SCHEMAS');
   return entry[0];
 };
+
+export type SessionSummaryActivity = 'running' | 'waiting';
+
+export type SessionSummaryView = {
+  id: string;
+  createdAt: number;
+  runs: number;
+  firstPrompt: string;
+  activeRunId?: string;
+  activity?: SessionSummaryActivity;
+  activeRunLastSeq?: number;
+};
+
+export type SessionSummariesResponse = { sessions: SessionSummaryView[] };
 
 export const PERSON_CAPABILITY_HEADER = 'momonga-person-capability';
 

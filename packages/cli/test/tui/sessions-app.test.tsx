@@ -385,3 +385,77 @@ describe('a reopened conversation appears in one frame (9.2)', () => {
     app.unmount();
   });
 });
+
+describe('parallel prefetch of completed runs during replay', () => {
+  it('preserves run order even when an earlier completed run finishes fetching after later runs', async () => {
+    const multi: FakeConversation = {
+      session: { id: '11111111aaaaaaaa', createdAt: NOW },
+      firstPrompt: 'first ask',
+      runs: [
+        { id: 'multi-1', frames: framesOf('multi-1', [{ type: 'user.message', text: 'first ask' }, { type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'first reply' }, ended]) },
+        { id: 'multi-2', frames: framesOf('multi-2', [{ type: 'user.message', text: 'second ask' }, { type: 'agent.message.delta', attempt: 0, itemId: 'm2', text: 'second reply' }, ended]) },
+        { id: 'multi-3', frames: framesOf('multi-3', [{ type: 'user.message', text: 'third ask' }, { type: 'agent.message.delta', attempt: 0, itemId: 'm3', text: 'third reply' }, ended]) },
+      ],
+    };
+    const { app, backend } = await start({ conversations: [multi] }, { now: () => NOW });
+    await untilFrame(app, '◇ manual');
+
+    const gateRun1 = Promise.withResolvers<void>();
+    const finished: string[] = [];
+    const originalFollow = backend.follow.bind(backend);
+    backend.follow = async (runId, handlers, signal) => {
+      if (runId === 'multi-1') await gateRun1.promise;
+      const run = await originalFollow(runId, handlers, signal);
+      finished.push(runId);
+      return run;
+    };
+
+    await enter(app, '/resume 11111111');
+    await pollUntil(() => finished.includes('multi-2') && finished.includes('multi-3'), { description: 'later runs prefetched first', boundMs: 5000 });
+    expect(finished).not.toContain('multi-1');
+    gateRun1.resolve();
+
+    const shown = await untilFrame(app, 'third reply');
+    expect(shown.indexOf('first reply')).toBeLessThan(shown.indexOf('second reply'));
+    expect(shown.indexOf('second reply')).toBeLessThan(shown.indexOf('third reply'));
+    app.unmount();
+  });
+
+  it('aborts in-flight prefetch when switching to another session mid-load', async () => {
+    const first: FakeConversation = {
+      session: { id: '22222222bbbbbbbb', createdAt: NOW - 1000 },
+      firstPrompt: 'slow session',
+      runs: [{ id: 'slow-1', frames: framesOf('slow-1', [{ type: 'user.message', text: 'slow session' }, { type: 'agent.message.delta', attempt: 0, itemId: 'ms1', text: 'slow reply' }, ended]) }],
+    };
+    const second: FakeConversation = {
+      session: { id: '33333333cccccccc', createdAt: NOW },
+      firstPrompt: 'fast session',
+      runs: [{ id: 'fast-1', frames: framesOf('fast-1', [{ type: 'user.message', text: 'fast session' }, { type: 'agent.message.delta', attempt: 0, itemId: 'mf1', text: 'fast reply' }, ended]) }],
+    };
+    const { app, backend } = await start({ conversations: [first, second] }, { now: () => NOW });
+    await untilFrame(app, '◇ manual');
+
+    let slowSignal: AbortSignal | undefined;
+    const slowStarted = Promise.withResolvers<void>();
+    const originalFollow = backend.follow.bind(backend);
+    backend.follow = async (runId, handlers, signal) => {
+      if (runId === 'slow-1') {
+        slowSignal = signal;
+        slowStarted.resolve();
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+        });
+      }
+      return originalFollow(runId, handlers, signal);
+    };
+
+    await enter(app, '/resume 22222222');
+    await slowStarted.promise;
+    await enter(app, '/resume 33333333');
+
+    const shown = await untilFrame(app, 'fast reply');
+    expect(slowSignal?.aborted).toBe(true);
+    expect(shown).not.toContain('slow reply');
+    app.unmount();
+  });
+});

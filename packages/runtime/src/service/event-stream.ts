@@ -5,6 +5,7 @@ import type { Unsubscribe } from './notifier.ts';
 import type { ServiceTimers } from './timers.ts';
 
 export const MAX_PAGE_EVENTS = 200;
+export const COALESCE_READ_EVENTS = 2000;
 export const MAX_PAGE_BYTES = 1024 * 1024;
 
 const STREAM_FAILED_CODE = 'stream_failed';
@@ -23,6 +24,62 @@ export type EventSource = {
 
 export type StreamNotice = { signal: AbortSignal; frame: Uint8Array };
 
+export type EventCoalesceMode = 'deltas';
+
+export type CoalescedEvent = {
+  readonly event: StoredEvent;
+  readonly cursor: number;
+};
+
+type DeltaEvent = Extract<RunEvent, { type: 'agent.message.delta' | 'agent.thought.delta' }>;
+
+const isDeltaEvent = (event: StoredEvent): event is DeltaEvent =>
+  !('opaque' in event) && (event.type === 'agent.message.delta' || event.type === 'agent.thought.delta');
+
+const canCoalesceDelta = (first: DeltaEvent, next: DeltaEvent, combinedBytes: number, nextBytes: number, maxText: number): boolean =>
+  first.type === next.type &&
+  first.runId === next.runId &&
+  first.itemId === next.itemId &&
+  first.step === next.step &&
+  first.attempt === next.attempt &&
+  combinedBytes + nextBytes <= maxText;
+
+/** Coalesce adjacent matching text/thought delta events while preserving the first event's timestamp/seq and the last event's stream cursor. */
+export const coalesceDeltaEvents = (
+  events: readonly StoredEvent[],
+  cursorOf: (event: StoredEvent) => number,
+  maxText: number = Math.floor(MAX_PAGE_BYTES / 4),
+): CoalescedEvent[] => {
+  const groups: CoalescedEvent[] = [];
+  let index = 0;
+  while (index < events.length) {
+    const first = events[index]!;
+    if (!isDeltaEvent(first)) {
+      groups.push({ event: first, cursor: cursorOf(first) });
+      index += 1;
+      continue;
+    }
+    const texts = [first.text];
+    let combinedBytes = Buffer.byteLength(first.text, 'utf8');
+    let last: StoredEvent = first;
+    let nextIndex = index + 1;
+    while (nextIndex < events.length) {
+      const next = events[nextIndex]!;
+      if (!isDeltaEvent(next)) break;
+      const nextBytes = Buffer.byteLength(next.text, 'utf8');
+      if (!canCoalesceDelta(first, next, combinedBytes, nextBytes, maxText)) break;
+      texts.push(next.text);
+      combinedBytes += nextBytes;
+      last = next;
+      nextIndex += 1;
+    }
+    const coalesced: StoredEvent = texts.length === 1 ? first : { ...first, text: texts.join('') };
+    groups.push({ event: coalesced, cursor: cursorOf(last) });
+    index = nextIndex;
+  }
+  return groups;
+};
+
 export type EventStreamOptions = {
   source: EventSource;
   cursor: number;
@@ -37,6 +94,7 @@ export type EventStreamOptions = {
   opening?: Uint8Array;
   onHolderEnded?: () => void;
   onClosed?: (ending: StreamEnding) => void;
+  coalesce?: EventCoalesceMode;
 };
 
 export type StreamEnding = { holderEnded: boolean };
@@ -132,16 +190,17 @@ export const eventStreamResponse = (options: EventStreamOptions): Response => {
   }
 
   const nextPage = (): Page => {
-    const { events, endsAt } = source.read(cursor, MAX_PAGE_EVENTS);
+    const readLimit = options.coalesce === 'deltas' ? COALESCE_READ_EVENTS : MAX_PAGE_EVENTS;
+    const { events, endsAt } = source.read(cursor, readLimit);
+    const items = options.coalesce === 'deltas' ? coalesceDeltaEvents(events, source.cursorOf) : events.map((event) => ({ event, cursor: source.cursorOf(event) }));
     const frames: Uint8Array[] = [];
     let bytes = 0;
-    for (const event of events) {
-      const id = source.cursorOf(event);
-      const frame = encoder.encode(encodeSse({ id: String(id), event: event.type, data: JSON.stringify(toPublicRunEvent(event)) }));
+    for (const item of items) {
+      const frame = encoder.encode(encodeSse({ id: String(item.cursor), event: item.event.type, data: JSON.stringify(toPublicRunEvent(item.event)) }));
       if (frames.length > 0 && bytes + frame.byteLength > MAX_PAGE_BYTES) break;
       frames.push(frame);
       bytes += frame.byteLength;
-      cursor = id;
+      cursor = item.cursor;
     }
     const complete = endsAt !== undefined && cursor >= endsAt;
     if (frames.length === 0) return { frames: undefined, complete };

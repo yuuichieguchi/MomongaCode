@@ -103,7 +103,7 @@ export class DaemonUnreachable extends Error {
 export type FollowEventsOptions<Result> = ReconnectPolicy & {
   after?: number;
   open: StreamOpener;
-  finished(): Promise<Result | undefined>;
+  finished(cursor: number): Promise<Result | undefined>;
   onEvent(frame: RunEventFrame): void | Promise<void>;
   onOpen?(): void;
   onDaemonStopping(): void;
@@ -130,7 +130,7 @@ export const followEvents = async <Result>(options: FollowEventsOptions<Result>)
         const pending = options.onEvent(frame);
         if (pending !== undefined) await pending;
       }
-      const result = await options.finished();
+      const result = await options.finished(cursor);
       if (result !== undefined) return result;
     } catch (error) {
       if (options.signal?.aborted !== true && error instanceof DaemonMoved) {
@@ -158,6 +158,8 @@ export type FollowOptions = {
   random: () => number;
   runId: string;
   seenThrough?: number;
+  coalesce?: 'deltas';
+  knownTerminalRun?: RunView;
   reconnectBoundMs: number;
   restoreConnection(signal: AbortSignal | undefined): Promise<void>;
   onSeenEvent?(frame: RunEventFrame): void;
@@ -193,7 +195,8 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
     if (existing !== undefined) return existing;
     let started = false;
     const opened = async (): Promise<RunView> => {
-      const { lastSeq, sessionId } = await client.getRun(childRunId);
+      const childRun = await client.getRun(childRunId);
+      const { lastSeq, sessionId } = childRun;
       const { model, effort } = await client.getSession(sessionId);
       started = true;
       options.onChildStarted?.(agent, childRunId, lastSeq, model, isReasoningEffort(effort) ? effort : undefined);
@@ -202,6 +205,8 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
         clock: options.clock,
         random: options.random,
         runId: childRunId,
+        ...(options.coalesce === undefined ? {} : { coalesce: options.coalesce }),
+        ...(isTerminalStatus(childRun.status) ? { knownTerminalRun: childRun } : {}),
         reconnectBoundMs: options.reconnectBoundMs,
         restoreConnection: options.restoreConnection,
         onEvent: (frame) => handler(frame, agent),
@@ -275,8 +280,12 @@ export const followRun = async (options: FollowOptions): Promise<RunView> => {
       clock: options.clock,
       random: options.random,
       reconnectBoundMs: options.reconnectBoundMs,
-      open: (streamOptions) => client.streamEvents(runId, streamOptions),
-      finished: async () => {
+      open: (streamOptions) =>
+        client.streamEvents(runId, options.coalesce === undefined ? streamOptions : { ...streamOptions, coalesce: options.coalesce }),
+      finished: async (cursor) => {
+        if (options.knownTerminalRun !== undefined && isTerminalStatus(options.knownTerminalRun.status) && cursor >= options.knownTerminalRun.lastSeq) {
+          return options.knownTerminalRun;
+        }
         const current = await client.getRun(runId);
         return isTerminalStatus(current.status) ? current : undefined;
       },
