@@ -197,7 +197,7 @@ describe('transcript peerSender formatting & TUI live notifications / idle auto-
 
     const directRows = rowsOfEntry({ kind: 'user', text: 'hello\nworld' }, 80, { keys: DEFAULT_KEY_TABLE, a11y: NO_A11Y });
     expect(directRows.map((row) => row.text)).toEqual(['> hello', '  world']);
-    expect(directRows.map((row) => row.spans.map(([, , token]) => token))).toEqual([['user'], ['user']]);
+    expect(directRows.map((row) => row.spans)).toEqual([[[0, 2, 'accent']], []]);
 
     const peerRows = rowsOfEntry({ kind: 'user', text: '[from alice · /work/a] line1\nline2', peer: true }, 80, {
       keys: DEFAULT_KEY_TABLE,

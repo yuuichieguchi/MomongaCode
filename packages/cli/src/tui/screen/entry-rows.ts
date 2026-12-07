@@ -232,6 +232,8 @@ const toolRows = (entry: ToolEntry, width: number, { keys, a11y, filled }: RowFa
 };
 
 const BUBBLE_PADDING = '  ';
+const USER_PREFIX = '> ';
+const USER_REST = '  ';
 
 const NO_ATTACHMENTS: readonly string[] = [];
 
@@ -240,16 +242,26 @@ const attachmentRowsOf = (attachments: readonly string[], width: number): Row[] 
 const bubbleRows = (text: string, attachments: readonly string[], width: number): Row[] => {
   const room = bubbleWrapWidth(width);
   const wrapAt = Math.max(1, room < 1 ? width - 2 * BUBBLE_PADDING.length : room);
-  const inner = [...wrapText(shown(text), wrapAt, { token: 'user' }), ...attachmentRowsOf(attachments, wrapAt)];
+  const inner = [...wrapText(shown(text), wrapAt), ...attachmentRowsOf(attachments, wrapAt)];
   const widest = Math.max(...inner.map((row) => displayWidth(row.text)));
   const fill: RowFill = { surface: 'surface.user', from: width - bubbleWidth(width, widest), to: width };
   return [edgeRow('top', fill), ...inner.map((row) => behindGutter(row, `${' '.repeat(fill.from)}${BUBBLE_PADDING}`, [], [fill])), edgeRow('bottom', fill)];
 };
 
+const plainUserRows = (text: string, width: number, screenReader: boolean): Row[] => {
+  const rows = wrapText(shown(text), width, { first: USER_PREFIX, rest: USER_REST });
+  if (screenReader) return rows;
+  return rows.map((row, index) => {
+    if (index !== 0 || row.text.length === 0) return row;
+    const prefixEnd = Math.min(row.text.length, USER_PREFIX.length);
+    return { ...row, spans: [[0, prefixEnd, 'accent'], ...row.spans] };
+  });
+};
+
 const userRows = (entry: Extract<Entry, { kind: 'user' }>, width: number, facts: RowFacts): Row[] => {
   const attachments = entry.attachments ?? NO_ATTACHMENTS;
   if (entry.peer !== true && facts.filled === true) return bubbleRows(entry.text, attachments, width);
-  const text = entry.peer === true ? wrapText(shown(entry.text), width, { first: '← ', rest: '  ', token: 'notice' }) : wrapText(shown(entry.text), width, { first: '> ', rest: '  ', token: 'user' });
+  const text = entry.peer === true ? wrapText(shown(entry.text), width, { first: '← ', rest: '  ', token: 'notice' }) : plainUserRows(entry.text, width, facts.a11y.screenReader);
   return [...text, ...attachmentRowsOf(attachments, width)];
 };
 

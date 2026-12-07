@@ -29,10 +29,10 @@ const isColourParameter = (parameter: number): boolean => (parameter >= 30 && pa
 const colourSequencesOf = (written: string): string[] =>
   [...written.matchAll(SGR)].map((match) => match[1] ?? '').filter((parameters) => parameters.split(';').some((parameter) => isColourParameter(Number(parameter))));
 
-const USER_PAINT = {
+const ACCENT_PAINT = {
   palette: '\u001b[36m',
-  dark: '\u001b[38;2;86;182;194m',
-  light: '\u001b[38;2;11;107;120m',
+  dark: '\u001b[38;2;127;178;201m',
+  light: '\u001b[38;2;29;95;138m',
   'dark-colorblind': '\u001b[38;2;86;180;233m',
   'light-colorblind': '\u001b[38;2;0;114;178m',
 } as const;
@@ -55,8 +55,8 @@ const sentRowsOf = (frame: string): string[] => stripVTControlCharacters(frame).
 
 const paints = (app: Instance, paint: string): Promise<string> => untilFrame(app, () => userRowOf(app).includes(paint));
 
-const startIn = async (home: string, colour: ColourHost = TRUECOLOR, backgroundColor: string | undefined = undefined) => {
-  const backend = fakeBackend();
+const startIn = async (home: string, colour: ColourHost = TRUECOLOR, backgroundColor: string | undefined = undefined, startupNotices: readonly string[] = []) => {
+  const backend = fakeBackend({ startupNotices });
   const terminal = fakeScreenTerminal({ columns: 100, rows: 30 });
   let seen: TerminalState | undefined;
   let shown: TerminalState | undefined;
@@ -68,7 +68,7 @@ const startIn = async (home: string, colour: ColourHost = TRUECOLOR, backgroundC
     }
     return shown as TerminalState;
   };
-  const app = renderObservable(<App backend={backend} terminal={{ ...terminal, state }} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} colour={colour} tuiSettings={await portOf(home)} onExit={() => undefined} />);
+  const app = renderObservable(<App backend={backend} terminal={{ ...terminal, state }} initialMode={undefined} now={Date.now} timers={settleAtOnce(systemTiming)} colour={colour} tuiSettings={await portOf(home)} {...(startupNotices.length === 0 ? {} : { startup: { version: '1.2.3', home: '/home/none' } })} onExit={() => undefined} />);
   await untilFrame(app, '◇ manual');
   app.stdin.write('hello there');
   await untilFrame(app, 'hello there');
@@ -102,16 +102,16 @@ describe('/theme', () => {
   it('previews the highlighted set on the screen and esc restores the one in force without storing anything', async () => {
     const home = freshHome();
     const { app } = await startIn(home);
-    await paints(app, USER_PAINT.palette);
+    await paints(app, ACCENT_PAINT.palette);
     await openThemes(app);
     app.stdin.write(KEYS.down);
-    await paints(app, USER_PAINT.dark);
+    await paints(app, ACCENT_PAINT.dark);
     app.stdin.write(KEYS.down);
-    await paints(app, USER_PAINT.light);
+    await paints(app, ACCENT_PAINT.light);
     app.stdin.write('5');
-    await paints(app, USER_PAINT['light-colorblind']);
+    await paints(app, ACCENT_PAINT['light-colorblind']);
     app.stdin.write(KEYS.escape);
-    await paints(app, USER_PAINT.palette);
+    await paints(app, ACCENT_PAINT.palette);
     expect(app.lastFrame()).not.toContain('light-colorblind');
     expect(fs.existsSync(settingsFileOf(home))).toBe(false);
     app.unmount();
@@ -124,10 +124,10 @@ describe('/theme', () => {
     const { app } = await startIn(home);
     await openThemes(app);
     app.stdin.write('4');
-    await paints(app, USER_PAINT['dark-colorblind']);
+    await paints(app, ACCENT_PAINT['dark-colorblind']);
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'theme: dark-colorblind');
-    await paints(app, USER_PAINT['dark-colorblind']);
+    await paints(app, ACCENT_PAINT['dark-colorblind']);
     expect(storedIn(home)).toEqual({ autoUpdates: false, tui: { notify: 'bell', theme: 'dark-colorblind' } });
     app.unmount();
   });
@@ -137,13 +137,15 @@ describe('/theme', () => {
     const first = await startIn(home);
     await openThemes(first.app);
     first.app.stdin.write('2');
-    await paints(first.app, USER_PAINT.dark);
+    await paints(first.app, ACCENT_PAINT.dark);
     first.app.stdin.write(KEYS.enter);
     await untilOutput(first.app, 'theme: dark');
     first.app.unmount();
     expect((await loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home, signal: new AbortController().signal })).settings.tui.theme).toBe('dark');
-    const second = await startIn(home, TRUECOLOR, LIGHT);
-    await paints(second.app, USER_PAINT.dark);
+    const second = await startIn(home, TRUECOLOR, LIGHT, ['theme check']);
+    await untilFrame(second.app, (frame) => frame.includes('\u001b[38;2;224;175;104m'));
+    expect(second.app.lastFrame()).not.toContain('\u001b[38;2;122;79;0m');
+    expect(userRowOf(second.app)).not.toMatch(/\u001b\[38;/);
     second.app.unmount();
   });
 
@@ -154,7 +156,7 @@ describe('/theme', () => {
     await untilFrame(app, '/theme light');
     app.stdin.write(KEYS.enter);
     await untilOutput(app, 'theme: light');
-    await paints(app, USER_PAINT.light);
+    await paints(app, ACCENT_PAINT.light);
     expect(storedIn(home)).toEqual({ tui: { theme: 'light' } });
     app.stdin.write('/theme solarized');
     await untilFrame(app, '/theme solarized');

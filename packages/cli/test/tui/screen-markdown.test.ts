@@ -292,7 +292,9 @@ describe('the other entries of the transcript', () => {
   it('echoes the user text behind "> " with its marks left as typed', () => {
     const rows = rowsOfEntry({ kind: 'user', text: '**hi** `there` friend' }, 12);
     expect(texts(rows)).toEqual(['> **hi** ', '  `there` ', '  friend']);
-    expect(rows[0]?.spans).toEqual([[0, 9, 'user']]);
+    expect(rows[0]?.spans).toEqual([[0, 2, 'accent']]);
+    expect(rows[1]?.spans).toEqual([]);
+    expect(rows[2]?.spans).toEqual([]);
   });
 
   it('shows the plan as one line per item with its box', () => {
