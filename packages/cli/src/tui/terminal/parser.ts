@@ -202,6 +202,9 @@ const privateReport = (parameters: string, intermediates: string, final: string)
   const [first, second] = numbers;
   if (final === 'u' && intermediates === '' && first !== undefined && numbers.length === 1) return [{ type: 'report', kind: 'kitty-keys', flags: first }];
   if (final === 'y' && intermediates === '$' && first !== undefined && second !== undefined && numbers.length === 2) return [{ type: 'report', kind: 'mode', mode: first, value: second }];
+  if (final === 'n' && intermediates === '' && first === 997 && (second === 1 || second === 2) && numbers.length === 2) {
+    return [{ type: 'report', kind: 'color-scheme', scheme: second === 1 ? 'dark' : 'light' }];
+  }
   if (final === 'c' && intermediates === '') return [{ type: 'report', kind: 'device-attributes', attributes: numbers }];
   return 'unknown';
 };

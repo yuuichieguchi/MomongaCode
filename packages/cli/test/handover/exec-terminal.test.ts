@@ -7,7 +7,7 @@ import { LEAVE_EVERY_MODE, enterSequenceOf, leaveSequenceOf } from '../../src/tu
 const SCRIPT_BINARY = '/usr/bin/script';
 const FIXTURE = path.join(import.meta.dirname, 'fixtures', 'exec-terminal.ts');
 const ESC = '\u001b';
-const ADOPTED = ['alt-screen', 'mouse', 'bracketed-paste', 'kitty-keys'] as const;
+const ADOPTED = ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'] as const;
 const PTY_TEST_TIMEOUT_MS = 60_000;
 
 const underPty = (args: readonly string[]): readonly string[] =>
@@ -39,7 +39,7 @@ describe.skipIf(!canRun)('the terminal across a real exec (V3 extended, red test
     const { status, output } = await runUnderPty([]);
     const parts = partsOf(output);
     expect(status).toBe(0);
-    expect(parts.before).toContain(enterSequenceOf(['alt-screen', 'bracketed-paste']));
+    expect(parts.before).toContain(enterSequenceOf(['alt-screen', 'bracketed-paste', 'color-scheme']));
     expect(parts.before).toContain(enterSequenceOf(['mouse']));
     expect(parts.beforeLine).toContain('icanon=off echo=off');
     expect(parts.between).toBe('');
@@ -54,8 +54,8 @@ describe.skipIf(!canRun)('the terminal across a real exec (V3 extended, red test
     expect(status).toBe(0);
     expect(parts.between.startsWith(LEAVE_EVERY_MODE)).toBe(true);
     expect(parts.between.split(LEAVE_EVERY_MODE).length - 1).toBe(1);
-    expect(parts.between.slice(LEAVE_EVERY_MODE.length).startsWith(enterSequenceOf(['alt-screen', 'bracketed-paste']))).toBe(true);
-    expect(parts.afterLine).toContain('lost enabled=alt-screen,bracketed-paste,kitty-keys');
+    expect(parts.between.slice(LEAVE_EVERY_MODE.length).startsWith(enterSequenceOf(['alt-screen', 'bracketed-paste', 'color-scheme']))).toBe(true);
+    expect(parts.afterLine).toContain('lost enabled=alt-screen,bracketed-paste,color-scheme,kitty-keys');
     expect(parts.after.startsWith(`${ESC}[?1049l`)).toBe(true);
   });
 });

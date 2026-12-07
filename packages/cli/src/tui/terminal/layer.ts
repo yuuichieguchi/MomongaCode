@@ -322,7 +322,10 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     for (const event of events) {
       absorb(event);
       if (repliesOwed === 0 && leavesWaiting.length > 0) leaveNow();
-      if (event.type === 'focus' && event.direction === 'in' && enabled.has('focus')) {
+      if (
+        (event.type === 'focus' && event.direction === 'in' && enabled.has('focus')) ||
+        (event.type === 'report' && event.kind === 'color-scheme' && enabled.has('color-scheme'))
+      ) {
         output.writeSync(`${BACKGROUND_QUERY}${DEVICE_ATTRIBUTES_QUERY}`);
         repliesOwed += 1;
       }
@@ -431,7 +434,7 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
       timers.clearTimeout(startTimer);
       startTimer = undefined;
     }
-    const first: TerminalModeName[] = screen === 'fullscreen' ? ['alt-screen', 'bracketed-paste'] : ['bracketed-paste'];
+    const first: TerminalModeName[] = screen === 'fullscreen' ? ['alt-screen', 'bracketed-paste', 'color-scheme'] : ['bracketed-paste', 'color-scheme'];
     output.writeSync(`${enterSequenceOf(first)}${QUERY_BATCH}`);
     repliesOwed += 1;
     for (const name of [...first, 'kitty-keys'] as const) enabled.add(name);

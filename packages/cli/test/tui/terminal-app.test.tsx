@@ -104,7 +104,7 @@ describe('the existing screen on top of the terminal layer', () => {
     await app.instance.waitUntilExit();
     app.layer.close();
     expect(app.outcomes).toEqual([{}]);
-    expect(app.control.at(-1)).toBe(`${ESC}[?2004l${ESC}[<u${ESC}[23;2t`);
+    expect(app.control.at(-1)).toBe(`${ESC}[?2004l${ESC}[?2031l${ESC}[<u${ESC}[23;2t`);
   });
 });
 

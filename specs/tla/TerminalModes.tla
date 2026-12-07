@@ -6,7 +6,7 @@ CONSTANTS AnswerSets, AltReplies, Screens, MaxFocus, Variant
 ASSUME Variant \in {"correct", "skipRestoreOnFail", "hintOnUnknown", "mouseAtStart", "waitForDa1", "replyAsKey", "leaveUnknown", "replyToOther"}
 ASSUME MaxFocus \in Nat
 
-Modes == {"alt-screen", "mouse", "bracketed-paste", "focus", "kitty-keys", "modify-other-keys", "title"}
+Modes == {"alt-screen", "mouse", "bracketed-paste", "focus", "color-scheme", "kitty-keys", "modify-other-keys", "title"}
 NegStates == <<"unknown", "plain", "modify-other-keys", "kitty", "proven">>
 QueryBatch == <<"kitty", "1049", "1006", "2004", "2026", "osc11", "da1">>
 Queries == {QueryBatch[i] : i \in 1..Len(QueryBatch)}
@@ -87,7 +87,7 @@ Answered(seq) == SelectSeq(seq, LAMBDA q : q \in answers)
 
 Start ==
     /\ phase = "before"
-    /\ LET first == (IF screen = "fullscreen" THEN {"alt-screen", "bracketed-paste"} ELSE {"bracketed-paste"})
+    /\ LET first == (IF screen = "fullscreen" THEN {"alt-screen", "bracketed-paste", "color-scheme"} ELSE {"bracketed-paste", "color-scheme"})
                     \cup {"kitty-keys"} \cup (IF Variant = "mouseAtStart" THEN {"mouse"} ELSE {})
        IN /\ term' = first
           /\ enabled' = first

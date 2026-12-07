@@ -11,6 +11,7 @@ export const TERMINAL_MODES = [
   { name: 'mouse', enter: `${ESC}[?1000;1002;1003;1006h`, leave: `${ESC}[?1000;1002;1003;1006l` },
   { name: 'bracketed-paste', enter: `${ESC}[?2004h`, leave: `${ESC}[?2004l` },
   { name: 'focus', enter: `${ESC}[?1004h`, leave: `${ESC}[?1004l` },
+  { name: 'color-scheme', enter: `${ESC}[?2031h`, leave: `${ESC}[?2031l` },
   { name: 'kitty-keys', enter: `${ESC}[>${KITTY_FLAGS}u`, leave: `${ESC}[<u` },
   { name: 'modify-other-keys', enter: `${ESC}[>4;2m`, leave: `${ESC}[>4m` },
   { name: 'title', enter: `${ESC}[22;2t`, leave: `${ESC}[23;2t` },

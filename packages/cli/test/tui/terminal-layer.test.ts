@@ -12,14 +12,14 @@ import { manualClock } from './screen-clock.ts';
 
 const ESC = '\u001b';
 const START_QUERIES = `${ESC}[?u${ESC}[>5u${ESC}[?1049$p${ESC}[?1006$p${ESC}[?2004$p${ESC}[?2026$p${ESC}]11;?${ESC}\\${ESC}[c`;
-const FULLSCREEN_START = `${ESC}[?1049h${ESC}[?2004h${START_QUERIES}`;
-const SCROLLBACK_START = `${ESC}[?2004h${START_QUERIES}`;
+const FULLSCREEN_START = `${ESC}[?1049h${ESC}[?2004h${ESC}[?2031h${START_QUERIES}`;
+const SCROLLBACK_START = `${ESC}[?2004h${ESC}[?2031h${START_QUERIES}`;
 const KITTY_REPLY = `${ESC}[?7u`;
 const DA1_REPLY = `${ESC}[?1;2c`;
 const MOUSE_REPLY = `${ESC}[?1006;2$y`;
 const ENTER_MOUSE = `${ESC}[?1000;1002;1003;1006h`;
 const ENTER_MODIFY_OTHER_KEYS = `${ESC}[>4;2m`;
-const LEAVE_ALL = `${ESC}[?1049l${ESC}[?1000;1002;1003;1006l${ESC}[?2004l${ESC}[?1004l${ESC}[<u${ESC}[>4m${ESC}[23;2t`;
+const LEAVE_ALL = `${ESC}[?1049l${ESC}[?1000;1002;1003;1006l${ESC}[?2004l${ESC}[?1004l${ESC}[?2031l${ESC}[<u${ESC}[>4m${ESC}[23;2t`;
 
 const plain = { ctrl: false, alt: false, shift: false, super: false, hyper: false, meta: false };
 
@@ -126,6 +126,7 @@ describe('the mode table', () => {
       { name: 'mouse', enter: `${ESC}[?1000;1002;1003;1006h`, leave: `${ESC}[?1000;1002;1003;1006l` },
       { name: 'bracketed-paste', enter: `${ESC}[?2004h`, leave: `${ESC}[?2004l` },
       { name: 'focus', enter: `${ESC}[?1004h`, leave: `${ESC}[?1004l` },
+      { name: 'color-scheme', enter: `${ESC}[?2031h`, leave: `${ESC}[?2031l` },
       { name: 'kitty-keys', enter: `${ESC}[>5u`, leave: `${ESC}[<u` },
       { name: 'modify-other-keys', enter: `${ESC}[>4;2m`, leave: `${ESC}[>4m` },
       { name: 'title', enter: `${ESC}[22;2t`, leave: `${ESC}[23;2t` },
@@ -140,14 +141,14 @@ describe('start', () => {
     const t = fakes();
     t.layer.start();
     expect(t.log).toEqual(['raw:true', `write:${FULLSCREEN_START}`]);
-    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', negotiation: 'unknown', enabled: ['alt-screen', 'bracketed-paste', 'kitty-keys'], synchronizedOutput: false, backgroundColor: undefined });
+    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', negotiation: 'unknown', enabled: ['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys'], synchronizedOutput: false, backgroundColor: undefined });
   });
 
   it('does not enter the alternate screen in scrollback', () => {
     const t = fakes({ screen: 'scrollback' });
     t.layer.start();
     expect(t.writes).toEqual([SCROLLBACK_START]);
-    expect(t.layer.state().enabled).toEqual(['bracketed-paste', 'kitty-keys']);
+    expect(t.layer.state().enabled).toEqual(['bracketed-paste', 'color-scheme', 'kitty-keys']);
   });
 
   it('delivers keys before any reply arrives', () => {
@@ -247,7 +248,7 @@ describe('mouse reporting', () => {
     expect(t.layer.state().enabled).not.toContain('mouse');
     t.feed(`${ESC}[?1006;${value}$y`);
     expect(t.writes).toEqual([FULLSCREEN_START, ENTER_MOUSE]);
-    expect(t.layer.state().enabled).toEqual(['alt-screen', 'mouse', 'bracketed-paste', 'kitty-keys']);
+    expect(t.layer.state().enabled).toEqual(['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys']);
   });
 
   it.each([0, 3, 4])('stays off when the 1006 reply says %i', (value) => {
@@ -280,7 +281,7 @@ describe('a terminal that cannot do fullscreen', () => {
     expect(t.layer.state().screen).toBe('fullscreen');
     t.feed(`${MOUSE_REPLY}${DA1_REPLY}`);
     expect(t.writes).toEqual([FULLSCREEN_START, ENTER_MOUSE, ENTER_MODIFY_OTHER_KEYS, `${ESC}[?1000;1002;1003;1006l${ESC}[?1049l`]);
-    expect(t.layer.state()).toMatchObject({ screen: 'scrollback', enabled: ['bracketed-paste', 'kitty-keys', 'modify-other-keys'] });
+    expect(t.layer.state()).toMatchObject({ screen: 'scrollback', enabled: ['bracketed-paste', 'color-scheme', 'kitty-keys', 'modify-other-keys'] });
     expect(t.requests).toEqual([{ type: 'notice', text: NO_FULLSCREEN_NOTICE }]);
     expect(NO_FULLSCREEN_NOTICE).toBe('This terminal does not support the full screen; using its own history.');
   });
@@ -320,7 +321,7 @@ describe('switching the screen mode', () => {
     t.writes.length = 0;
     t.layer.setScreen('fullscreen');
     expect(t.writes).toEqual([`${ESC}[?1049h${ESC}[?1000;1002;1003;1006h`]);
-    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', enabled: ['alt-screen', 'mouse', 'bracketed-paste', 'kitty-keys'] });
+    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', enabled: ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'] });
   });
 });
 
@@ -342,7 +343,7 @@ describe('the one restore path', () => {
     t.feed(`${KITTY_REPLY}${DA1_REPLY}`);
     t.writes.length = 0;
     t.layer.close();
-    expect(t.writes).toEqual([`${ESC}[?2004l${ESC}[<u`]);
+    expect(t.writes).toEqual([`${ESC}[?2004l${ESC}[?2031l${ESC}[<u`]);
   });
 
   it('does not leave a mode twice when it was entered twice', () => {
@@ -355,7 +356,7 @@ describe('the one restore path', () => {
     t.feed(`${KITTY_REPLY}${DA1_REPLY}`);
     t.writes.length = 0;
     t.layer.close();
-    expect(t.writes).toEqual([`${ESC}[?2004l${ESC}[<u`]);
+    expect(t.writes).toEqual([`${ESC}[?2004l${ESC}[?2031l${ESC}[<u`]);
   });
 
   it('runs on close and stops reading and listening', () => {
@@ -495,6 +496,30 @@ describe('no reply to a query is left for another reader of the terminal', () =>
     expect(t.kills).toEqual(['SIGSTOP']);
   });
 
+  it('asks for the device attributes after the background colour on DEC 2031 color-scheme reports without focus mode, updates backgroundColor, delivers no key, and drains before suspend', () => {
+    const t = fakes();
+    t.layer.start();
+    t.feed(`${ESC}]11;rgb:1e1e/1e1e/1e1e${ESC}\\${DA1_REPLY}`);
+    expect(t.layer.state().backgroundColor).toBe('rgb:1e1e/1e1e/1e1e');
+    t.writes.length = 0;
+
+    t.feed(`${ESC}[?997;2n`);
+    expect(t.writes).toEqual([`${BACKGROUND_QUERY}${DEVICE_ATTRIBUTES_QUERY}`]);
+    t.feed('\u001a');
+    expect(t.kills).toEqual([]);
+    t.feed(`${ESC}]11;rgb:ffff/ffff/ffff${ESC}\\${DA1_REPLY}`);
+    expect(t.kills).toEqual(['SIGSTOP']);
+    expect(t.layer.state().backgroundColor).toBe('rgb:ffff/ffff/ffff');
+
+    t.raise('SIGCONT');
+    t.writes.length = 0;
+    t.feed(`${ESC}[?997;1n`);
+    expect(t.writes).toEqual([`${BACKGROUND_QUERY}${DEVICE_ATTRIBUTES_QUERY}`]);
+    t.feed(`${ESC}]11;rgb:0000/0000/0000${ESC}\\${DA1_REPLY}`);
+    expect(t.layer.state().backgroundColor).toBe('rgb:0000/0000/0000');
+    expect(t.delivered.filter((event) => event.type === 'key')).toEqual([]);
+  });
+
   it('leaves at once when every query has its answer', () => {
     const t = fakes();
     t.layer.start();
@@ -532,7 +557,7 @@ describe('suspend', () => {
     expect(t.log).toEqual([`write:${LEAVE_ALL}`, 'raw:false', 'kill:SIGSTOP']);
     t.log.length = 0;
     t.raise('SIGCONT');
-    expect(t.log).toEqual(['raw:true', `write:${ESC}[?1049h${ESC}[?1000;1002;1003;1006h${ESC}[?2004h${ESC}[?1004h${ESC}[>5u${ESC}[>4;2m${ESC}[22;2t`]);
+    expect(t.log).toEqual(['raw:true', `write:${ESC}[?1049h${ESC}[?1000;1002;1003;1006h${ESC}[?2004h${ESC}[?1004h${ESC}[?2031h${ESC}[>5u${ESC}[>4;2m${ESC}[22;2t`]);
     expect(t.requests).toEqual([{ type: 'redraw' }]);
     expect(t.listening('SIGCONT')).toBe(false);
     t.feed('a');
@@ -803,7 +828,7 @@ describe('a paste larger than 1 MiB', () => {
 });
 
 describe('the handover', () => {
-  const VALUE = '{"v":1,"screen":"fullscreen","modes":["alt-screen","mouse","bracketed-paste","kitty-keys"]}';
+  const VALUE = '{"v":1,"screen":"fullscreen","modes":["alt-screen","mouse","bracketed-paste","color-scheme","kitty-keys"]}';
 
   it('writes the value of the exec from the modes in force and releases the terminal without writing', () => {
     const t = fakes();
@@ -821,7 +846,7 @@ describe('the handover', () => {
   });
 
   it('reads the value it wrote', () => {
-    expect(parseHandoverTerminal(VALUE)).toEqual({ screen: 'fullscreen', modes: ['alt-screen', 'mouse', 'bracketed-paste', 'kitty-keys'] });
+    expect(parseHandoverTerminal(VALUE)).toEqual({ screen: 'fullscreen', modes: ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'] });
   });
 
   it.each([
@@ -842,14 +867,14 @@ describe('the handover', () => {
     expect(startFromHandover(t.layer, env, 'kitty')).toBe('adopted');
     expect(env).toEqual({ OTHER: 'kept' });
     expect(t.log).toEqual(['raw:true']);
-    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', negotiation: 'kitty', enabled: ['alt-screen', 'mouse', 'bracketed-paste', 'kitty-keys'] });
+    expect(t.layer.state()).toMatchObject({ screen: 'fullscreen', negotiation: 'kitty', enabled: ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'] });
     t.feed('a');
     expect(t.delivered).toEqual([{ type: 'key', text: 'a', ...plain }]);
     t.layer.setScreen('scrollback');
     t.layer.setScreen('fullscreen');
     t.log.length = 0;
     t.layer.close();
-    expect(t.log).toEqual([`write:${ESC}[?1049l${ESC}[?1000;1002;1003;1006l${ESC}[?2004l${ESC}[<u`, 'raw:false']);
+    expect(t.log).toEqual([`write:${ESC}[?1049l${ESC}[?1000;1002;1003;1006l${ESC}[?2004l${ESC}[?2031l${ESC}[<u`, 'raw:false']);
   });
 
   it('keeps the adopted hint until a received Shift+Enter proves more', () => {
@@ -870,7 +895,7 @@ describe('the handover', () => {
     expect(startFromHandover(t.layer, env, 'kitty')).toBe('lost');
     expect(HANDOVER_TERMINAL_ENV in env).toBe(false);
     expect(t.writes).toEqual([LEAVE_ALL, FULLSCREEN_START]);
-    expect(t.layer.state()).toMatchObject({ negotiation: 'unknown', enabled: ['alt-screen', 'bracketed-paste', 'kitty-keys'] });
+    expect(t.layer.state()).toMatchObject({ negotiation: 'unknown', enabled: ['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys'] });
   });
 });
 

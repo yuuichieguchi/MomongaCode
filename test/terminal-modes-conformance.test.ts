@@ -171,7 +171,7 @@ describe('the terminal layer follows the actions of TerminalModes.tla (term deco
   it('Start, every ReplyToApp, SetTitle, EnableFocus, FocusIn, Switch both ways, then Finish: EnabledIsTerm after every step, MouseGuarded, RestoredOnExit, RestoreIdempotent', () => {
     const t = terminalOf('fullscreen');
     t.layer.start();
-    expect(t.term()).toEqual(['alt-screen', 'bracketed-paste', 'kitty-keys']);
+    expect(t.term()).toEqual(['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys']);
     expect(t.term()).not.toContain('mouse');
     everyReply(t, QUERIES);
     expect(t.term()).toContain('mouse');
@@ -196,7 +196,7 @@ describe('the terminal layer follows the actions of TerminalModes.tla (term deco
     const t = terminalOf('scrollback');
     t.layer.start();
     everyReply(t, QUERIES.filter((query) => query !== 'kitty'));
-    expect(t.term()).toEqual(['bracketed-paste', 'kitty-keys', 'modify-other-keys']);
+    expect(t.term()).toEqual(['bracketed-paste', 'color-scheme', 'kitty-keys', 'modify-other-keys']);
     expect(t.layer.state().negotiation).toBe('modify-other-keys');
     t.raise('SIGTERM');
     expect(t.kills).toEqual(['SIGTERM']);
@@ -285,14 +285,16 @@ describe('the terminal layer follows the actions of TerminalModes.tla (term deco
     expectRestored(t);
   });
 
-  it('ReplyNeverKey: no reply of the start batch or of a focus-in query reaches the app as a key, wherever it falls between keys', () => {
+  it('ReplyNeverKey: no reply of the start batch or of a focus-in / color-scheme query reaches the app as a key, wherever it falls between keys', () => {
     const t = terminalOf('fullscreen');
     t.layer.start();
     t.layer.enable('focus');
     for (const query of QUERIES) t.feed(`a${REPLY_TEXT[query] as string}b`);
     t.feed(`${ESC}[I`);
     t.feed(`c${REPLY_TEXT['osc11'] as string}d`);
+    t.feed(`${ESC}[?997;2n`);
+    t.feed(`e${REPLY_TEXT['osc11'] as string}${REPLY_TEXT['da1'] as string}f`);
     const keys = t.delivered.filter((event) => event.type === 'key');
-    expect(keys.map((event) => ('text' in event ? event.text : 'name' in event ? event.name : ''))).toEqual(['a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'c', 'd']);
+    expect(keys.map((event) => ('text' in event ? event.text : 'name' in event ? event.name : ''))).toEqual(['a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'a', 'b', 'c', 'd', 'e', 'f']);
   });
 });
