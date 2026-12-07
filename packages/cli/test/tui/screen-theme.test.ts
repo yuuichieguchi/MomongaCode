@@ -4,7 +4,7 @@ import type { Appearance, ColorLevel, Paint, StyleToken, TokenStyle } from '../.
 import * as tokens from '../../src/tui/screen/tokens.ts';
 
 const DESIGN_TOKENS = ['text', 'dim', 'user', 'accent', 'error', 'warning', 'success', 'diff.added', 'diff.removed', 'code', 'link', 'choice.selected', 'selection', 'border', 'art.fur', 'art.membrane', 'art.face', 'italic'];
-const NAMES_THE_VIEWS_ALREADY_USE = ['bold', 'notice', 'banner.fur', 'banner.membrane', 'banner.face', 'banner.border'];
+const NAMES_THE_VIEWS_ALREADY_USE = ['bold', 'notice', 'code.type', 'banner.fur', 'banner.membrane', 'banner.face', 'banner.border'];
 
 const table: Readonly<Record<string, TokenStyle>> = STYLE;
 const painted = STYLE_TOKEN_NAMES.filter((name) => table[name]?.dark !== undefined);
@@ -105,9 +105,15 @@ describe('the style of a token', () => {
   });
 
   it('names concrete values', () => {
-    expect(styleOfToken('user', on('dark', 3))).toEqual({ color: '#56b6c2' });
-    expect(styleOfToken('user', on('light', 3))).toEqual({ color: '#0b6b78' });
-    expect(styleOfToken('user', on('unknown', 3))).toEqual({ color: 'cyan' });
+    expect(styleOfToken('user', on('dark', 3))).toEqual({ color: '#a0b3f3' });
+    expect(styleOfToken('user', on('light', 3))).toEqual({ color: '#3b50b2' });
+    expect(styleOfToken('user', on('unknown', 3))).toEqual({ color: 'blue' });
+    expect(styleOfToken('code.type', on('dark', 3))).toEqual({ color: '#56b6c2' });
+    expect(styleOfToken('code.type', on('light', 3))).toEqual({ color: '#0b6b78' });
+    expect(styleOfToken('code.type', on('unknown', 3))).toEqual({ color: 'cyan' });
+    expect(styleOfToken('link', on('dark', 3))).toEqual({ color: '#56b6c2', underline: true });
+    expect(styleOfToken('link', on('light', 3))).toEqual({ color: '#0b6b78', underline: true });
+    expect(styleOfToken('link', on('unknown', 3))).toEqual({ color: 'cyan', underline: true });
     expect(styleOfToken('choice.selected', on('dark', 3, true))).toEqual({ bold: true });
     expect(styleOfToken('text', on('dark', 3))).toEqual({});
   });
@@ -218,14 +224,14 @@ describe('the five built-in sets', () => {
   });
 
   it('auto follows the background the terminal reports, and the terminal palette without a report', () => {
-    expect(styleOfToken('user', on('dark', 3), 'auto')).toEqual({ color: '#56b6c2' });
-    expect(styleOfToken('user', on('light', 3), 'auto')).toEqual({ color: '#0b6b78' });
-    expect(styleOfToken('user', on('unknown', 3), 'auto')).toEqual({ color: 'cyan' });
+    expect(styleOfToken('user', on('dark', 3), 'auto')).toEqual({ color: '#a0b3f3' });
+    expect(styleOfToken('user', on('light', 3), 'auto')).toEqual({ color: '#3b50b2' });
+    expect(styleOfToken('user', on('unknown', 3), 'auto')).toEqual({ color: 'blue' });
   });
 
   it.each([
-    ['dark', '#56b6c2', 73],
-    ['light', '#0b6b78', 24],
+    ['dark', '#a0b3f3', 147],
+    ['light', '#3b50b2', 61],
     ['dark-colorblind', '#56b4e9', 74],
     ['light-colorblind', '#0072b2', 25],
   ] as const)('%s uses its own values whatever background the terminal reports', (id, truecolor, ansi256) => {
@@ -255,7 +261,7 @@ describe('the five built-in sets', () => {
       const removed = hueOf((set['diff.removed'][side] as Paint).truecolor);
       expect(added > 190 && added < 230, `added on ${side}`).toBe(true);
       expect(removed > 20 && removed < 45, `removed on ${side}`).toBe(true);
-      for (const name of ['error', 'success', 'warning', 'diff.added', 'diff.removed', 'accent', 'user', 'code', 'link', 'choice.selected'] as const) {
+      for (const name of ['error', 'success', 'warning', 'diff.added', 'diff.removed', 'accent', 'user', 'code', 'code.type', 'link', 'choice.selected'] as const) {
         const { truecolor } = set[name][side] as Paint;
         expect(isGreenish(truecolor) || isReddish(truecolor), `${name} on ${side}`).toBe(false);
         expect(RED_OR_GREEN, name).not.toContain(set[name].ansi16);
@@ -270,7 +276,7 @@ describe('the five built-in sets', () => {
     expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#0072b2' });
     expect(borderOf('border', on('dark', 3))).toEqual({ borderColor: '#57606a' });
     applyTheme('auto');
-    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#56b6c2' });
+    expect(styleOf(['user'], on('dark', 3))).toEqual({ color: '#a0b3f3' });
   });
 });
 

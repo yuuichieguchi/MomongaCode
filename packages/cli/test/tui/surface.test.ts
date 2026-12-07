@@ -5,6 +5,7 @@ import {
   DIFF_FILL_SHARES,
   SELECTION_FILL_SHARE,
   SURFACE_SHARES,
+  USER_FILL_SHARES,
   blendOver,
   bubbleWidth,
   bubbleWrapWidth,
@@ -20,6 +21,7 @@ import {
   selectionFillColour,
   surfaceColour,
   surfacesOn,
+  userFillColour,
 } from '../../src/tui/screen/surface.ts';
 import type { Rgb, SurfaceName } from '../../src/tui/screen/surface.ts';
 import { backgroundOf } from '../../src/tui/screen/theme.ts';
@@ -51,9 +53,9 @@ describe('the constants of the surfaces', () => {
       'surface.card': { dark: 0.05, light: 0.04 },
       'surface.cardHi': { dark: 0.1, light: 0.09 },
       'surface.input': { dark: 0.07, light: 0.05 },
-      'surface.user': { dark: 0.09, light: 0.06 },
       'surface.chip': { dark: 0.04, light: 0.07 },
     });
+    expect(USER_FILL_SHARES).toEqual({ dark: 0.16, light: 0.1 });
     expect(DIFF_FILL_SHARES).toEqual({ dark: 0.14, light: 0.12 });
     expect(SELECTION_FILL_SHARE).toBe(0.3);
     expect(BUBBLE_WIDTH_SHARE).toBe(0.7);
@@ -110,8 +112,8 @@ describe('blendOver', () => {
 });
 
 describe('surfaceColour', () => {
-  const darkExpected: Record<SurfaceName, number> = { 'surface.input': 46, 'surface.user': 50, 'surface.chip': 39, 'surface.side': 39, 'surface.sideSel': 53, 'surface.card': 41, 'surface.cardHi': 53 };
-  const lightExpected: Record<SurfaceName, number> = { 'surface.input': 242, 'surface.user': 240, 'surface.chip': 237, 'surface.side': 242, 'surface.sideSel': 232, 'surface.card': 245, 'surface.cardHi': 232 };
+  const darkExpected: Record<SurfaceName, number> = { 'surface.input': 46, 'surface.chip': 39, 'surface.side': 39, 'surface.sideSel': 53, 'surface.card': 41, 'surface.cardHi': 53 };
+  const lightExpected: Record<SurfaceName, number> = { 'surface.input': 242, 'surface.chip': 237, 'surface.side': 242, 'surface.sideSel': 232, 'surface.card': 245, 'surface.cardHi': 232 };
 
   it('mixes white into #1e1e1e by the dark share of each surface', () => {
     for (const [surface, value] of Object.entries(darkExpected)) expect(surfaceColour(DARK_BG, surface as SurfaceName)).toEqual(grey(value));
@@ -127,7 +129,13 @@ describe('surfaceColour', () => {
   });
 });
 
-describe('diffFillColour and selectionFillColour', () => {
+describe('userFillColour, diffFillColour and selectionFillColour', () => {
+  it('mixes the user colour into a dark background by 16% and into a light one by 10%', () => {
+    expect(userFillColour(DARK_BG, { r: 0xa0, g: 0xb3, b: 0xf3 })).toEqual({ r: 51, g: 54, b: 64 });
+    expect(userFillColour(onSide({ r: 30, g: 30, b: 46 }), { r: 0xa0, g: 0xb3, b: 0xf3 })).toEqual({ r: 51, g: 54, b: 78 });
+    expect(userFillColour(LIGHT_BG, { r: 0x3b, g: 0x50, b: 0xb2 })).toEqual({ r: 235, g: 238, b: 247 });
+  });
+
   it('mixes the diff colour into a dark background by 14% and into a light one by 12%', () => {
     expect(diffFillColour(DARK_BG, { r: 0, g: 200, b: 0 })).toEqual({ r: 26, g: 54, b: 26 });
     expect(diffFillColour(LIGHT_BG, { r: 0, g: 128, b: 0 })).toEqual({ r: 224, g: 240, b: 224 });
@@ -202,6 +210,8 @@ describe('fillIndex256', () => {
       const background = grey(value);
       const backgroundIndex = nearestXterm256(background);
       for (const surface of Object.keys(SURFACE_SHARES) as SurfaceName[]) expect(fillIndex256(surfaceColour(onSide(background), surface), onSide(background))).not.toBe(backgroundIndex);
+      const userTint = isLightBackground(background) ? { r: 0x3b, g: 0x50, b: 0xb2 } : { r: 0xa0, g: 0xb3, b: 0xf3 };
+      expect(fillIndex256(userFillColour(onSide(background), userTint), onSide(background))).not.toBe(backgroundIndex);
       expect(fillIndex256(background, onSide(background))).not.toBe(backgroundIndex);
       expect(fillIndex256(background, onSide(background))).toBeGreaterThanOrEqual(16);
     }

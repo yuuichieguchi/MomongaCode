@@ -101,7 +101,7 @@ describe('a light background', () => {
     await untilFrame(started.app, 'hello there');
     started.app.stdin.write(KEYS.enter);
     await started.backend.called('openSession');
-    await untilFrame(started.app, (shown) => shown.includes(background(240, 240, 240)));
+    await untilFrame(started.app, (shown) => shown.includes(background(235, 238, 247)));
     started.app.unmount();
   });
 });

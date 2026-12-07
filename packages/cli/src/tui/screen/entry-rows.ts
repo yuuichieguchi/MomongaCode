@@ -14,7 +14,7 @@ import { bubbleWidth, bubbleWrapWidth } from './surface.ts';
 import { elapsedSecondsOf, runningToolMark, TOOL_TREE_FIRST, TOOL_TREE_REST, toolBlockRows } from './tool-view.ts';
 import type { RowFacts } from './tool-view.ts';
 import { behindGutter, displayWidth, edgeRow, inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
-import type { Row, RowFill, Span, WrapOptions } from './wrap.ts';
+import type { Link, Row, RowFill, Span, WrapOptions } from './wrap.ts';
 
 export const shown = inertText;
 
@@ -239,10 +239,27 @@ const NO_ATTACHMENTS: readonly string[] = [];
 
 const attachmentRowsOf = (attachments: readonly string[], width: number): Row[] => attachments.flatMap((line) => wrapText(shown(line), width, { token: 'dim' }));
 
+const nonLinkSpans = (length: number, links: readonly Link[] | undefined, token: StyleToken): Span[] => {
+  if (length === 0) return [];
+  if (links === undefined || links.length === 0) return [[0, length, token]];
+  const sorted = [...links].sort((first, second) => first[0] - second[0]);
+  const spans: Span[] = [];
+  let cursor = 0;
+  for (const [start, end] of sorted) {
+    const clampedStart = Math.max(cursor, Math.min(start, length));
+    if (clampedStart > cursor) spans.push([cursor, clampedStart, token]);
+    cursor = Math.max(cursor, Math.min(end, length));
+  }
+  if (cursor < length) spans.push([cursor, length, token]);
+  return spans;
+};
+
+const paintUserRows = (rows: readonly Row[]): Row[] => rows.map((row) => ({ ...row, spans: nonLinkSpans(row.text.length, row.links, 'user') }));
+
 const bubbleRows = (text: string, attachments: readonly string[], width: number): Row[] => {
   const room = bubbleWrapWidth(width);
   const wrapAt = Math.max(1, room < 1 ? width - 2 * BUBBLE_PADDING.length : room);
-  const inner = [...wrapText(shown(text), wrapAt), ...attachmentRowsOf(attachments, wrapAt)];
+  const inner = [...paintUserRows(wrapText(shown(text), wrapAt)), ...attachmentRowsOf(attachments, wrapAt)];
   const widest = Math.max(...inner.map((row) => displayWidth(row.text)));
   const fill: RowFill = { surface: 'surface.user', from: width - bubbleWidth(width, widest), to: width };
   return [edgeRow('top', fill), ...inner.map((row) => behindGutter(row, `${' '.repeat(fill.from)}${BUBBLE_PADDING}`, [], [fill])), edgeRow('bottom', fill)];
@@ -250,12 +267,7 @@ const bubbleRows = (text: string, attachments: readonly string[], width: number)
 
 const plainUserRows = (text: string, width: number, screenReader: boolean): Row[] => {
   const rows = wrapText(shown(text), width, { first: USER_PREFIX, rest: USER_REST });
-  if (screenReader) return rows;
-  return rows.map((row, index) => {
-    if (index !== 0 || row.text.length === 0) return row;
-    const prefixEnd = Math.min(row.text.length, USER_PREFIX.length);
-    return { ...row, spans: [[0, prefixEnd, 'accent'], ...row.spans] };
-  });
+  return screenReader ? rows : paintUserRows(rows);
 };
 
 const userRows = (entry: Extract<Entry, { kind: 'user' }>, width: number, facts: RowFacts): Row[] => {
