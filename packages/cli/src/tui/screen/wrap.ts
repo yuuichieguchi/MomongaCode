@@ -84,6 +84,20 @@ const pieceOf = (line: string, from: number, to: number, prefix: string, prefixC
   };
 };
 
+const HALFWIDTH_KATAKANA = /[\uff61-\uff9f]/;
+const NO_BREAK_AFTER = /^[([{\u2018\u201c\u3008\u300a\u300c\u300e\u3010\u3012\u3014\u3016\u3018\u301a\u301d\uff08\uff3b\uff5b\uff5f\uff62\uffe5]/u;
+const NO_BREAK_BEFORE =
+  /^[.,;:!?)\]}\u00b7\u2019\u201d\u2025\u2026\u203c\u2047-\u2049\u3001\u3002\u3005\u3009\u300b\u300d\u300f\u3011\u3015\u3017\u3019\u301b\u301c\u301e\u301f\u3033-\u3035\u303b\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u309b-\u309e\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6\u30fb-\u30fe\u31f0-\u31ff\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d\uff5e\uff60\uff61\uff63-\uff65\uff67-\uff70\uff9e\uff9f]/u;
+
+const isBreakableScript = (segment: string): boolean => WIDE.test(segment) || HALFWIDTH_KATAKANA.test(segment);
+
+const canBreakBetween = (prev: string, next: string): boolean => {
+  if (prev === ' ' || prev === '\u3000') return true;
+  if (next === ' ' || next === '\u3000') return false;
+  if (NO_BREAK_AFTER.test(prev) || NO_BREAK_BEFORE.test(next)) return false;
+  return isBreakableScript(prev) || isBreakableScript(next);
+};
+
 export const wrapLine = (line: string, width: number, options: WrapOptions = {}): Row[] => {
   const first = options.first ?? '';
   const rest = options.rest ?? '';
@@ -101,42 +115,45 @@ export const wrapLine = (line: string, width: number, options: WrapOptions = {})
     rows.push(pieceOf(line, rowStart, to, firstRow ? first : rest, firstRow ? firstWidth : restWidth, !firstRow, options.token, links));
     rowStart = to;
   };
+  const flushTail = (): void => {
+    const tail = wrapLine(line.slice(rowStart), width, { first: rest, rest, links: false, ...(options.token === undefined ? {} : { token: options.token }) });
+    for (const piece of tail) emit(rowStart + piece.text.length - rest.length);
+  };
+  const fit = (index: number, cells: number): boolean => {
+    if (used + cells > width && breakAt !== undefined && breakAt > rowStart) {
+      emit(breakAt);
+      used = restWidth + (used - usedAtBreak);
+      breakAt = undefined;
+      if (used > width && firstWidth < restWidth) {
+        flushTail();
+        return true;
+      }
+    }
+    if (used + cells > width && index > rowStart) {
+      emit(index);
+      used = restWidth;
+      breakAt = undefined;
+    }
+    used += cells;
+    return false;
+  };
   if (isPrintableAscii(line)) {
     for (let index = 0; index < line.length; index += 1) {
-      if (used + 1 > width && breakAt !== undefined && breakAt > rowStart) {
-        emit(breakAt);
-        used = restWidth + (used - usedAtBreak);
-        breakAt = undefined;
-      }
-      if (used + 1 > width && index > rowStart) {
-        emit(index);
-        used = restWidth;
-        breakAt = undefined;
-      }
-      used += 1;
+      if (fit(index, 1)) return rows;
       if (line.charCodeAt(index) === 0x20) {
         breakAt = index + 1;
         usedAtBreak = used;
       }
     }
   } else {
+    let prevSegment: string | undefined;
     for (const { segment, index } of graphemes.segment(line)) {
-      const cells = graphemeWidth(segment);
-      if (used + cells > width && breakAt !== undefined && breakAt > rowStart) {
-        emit(breakAt);
-        used = restWidth + (used - usedAtBreak);
-        breakAt = undefined;
-      }
-      if (used + cells > width && index > rowStart) {
-        emit(index);
-        used = restWidth;
-        breakAt = undefined;
-      }
-      used += cells;
-      if (segment === ' ') {
-        breakAt = index + segment.length;
+      if (prevSegment !== undefined && index > rowStart && canBreakBetween(prevSegment, segment)) {
+        breakAt = index;
         usedAtBreak = used;
       }
+      if (fit(index, graphemeWidth(segment))) return rows;
+      prevSegment = segment;
     }
   }
   emit(line.length);

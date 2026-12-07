@@ -56,6 +56,149 @@ describe('wrapping', () => {
     expect(linked.length).toBeGreaterThan(1);
     expect(new Set(linked.map((link) => link[2]))).toEqual(new Set(['https://example.test/a/long/path']));
   });
+
+  it('wraps mixed Japanese and ASCII space prose at CJK boundaries up to column width (screenshot repro)', () => {
+    const sentence = 'こんにちは！ MomongaCode のコードエージェントとして、あなたのレポジトリ内で開発支援をさせていただきます。';
+    const rows95 = wrapLine(sentence, 95);
+    expect(rows95.map((row) => row.text)).toEqual([
+      'こんにちは！ MomongaCode のコードエージェントとして、あなたのレポジトリ内で開発支援をさせていた',
+      'だきます。',
+    ]);
+    expect(rows95.every((row) => displayWidth(row.text) <= 95)).toBe(true);
+    expect(logicalText(rows95)).toBe(sentence);
+
+    const rows87 = wrapLine(sentence, 87);
+    expect(rows87.map((row) => row.text)).toEqual([
+      'こんにちは！ MomongaCode のコードエージェントとして、あなたのレポジトリ内で開発支援をさ',
+      'せていただきます。',
+    ]);
+    expect(logicalText(rows87)).toBe(sentence);
+  });
+
+  it('keeps line-start kinsoku punctuation with the preceding character (screenshot repro & CJK/ASCII punctuation)', () => {
+    const second = 'おっしゃる「羊」というのは、コーヒーの起源について誤ったイメージを持たれているのかもしれません。';
+    const rows = wrapLine(second, 95);
+    expect(rows.map((row) => row.text)).toEqual([
+      'おっしゃる「羊」というのは、コーヒーの起源について誤ったイメージを持たれているのかもしれませ',
+      'ん。',
+    ]);
+    expect(wrapLine('あいう、え', 7).map((row) => row.text)).toEqual(['あい', 'う、え']);
+    expect(wrapLine('あいう」え', 7).map((row) => row.text)).toEqual(['あい', 'う」え']);
+    expect(wrapLine('あいう）え', 7).map((row) => row.text)).toEqual(['あい', 'う）え']);
+    expect(wrapLine('あいうっえ', 7).map((row) => row.text)).toEqual(['あい', 'うっえ']);
+    expect(wrapLine('あいうーえ', 7).map((row) => row.text)).toEqual(['あい', 'うーえ']);
+    expect(wrapLine('あいう！え', 7).map((row) => row.text)).toEqual(['あい', 'う！え']);
+    expect(wrapLine('あいう？え', 7).map((row) => row.text)).toEqual(['あい', 'う？え']);
+    for (const mark of ['.', ',', ';', ':', '!', '?', ')', ']', '}']) {
+      expect(wrapLine(`あいう${mark}え`, 6).map((row) => row.text)).toEqual(['あい', `う${mark}え`]);
+    }
+  });
+
+  it('keeps line-end kinsoku opening brackets on the same row as the following text', () => {
+    expect(wrapLine('確認しました「重要な内容です」', 14).map((row) => row.text)).toEqual(['確認しました', '「重要な内容で', 'す」']);
+    expect(wrapLine('確認「テスト」', 6).map((row) => row.text)).toEqual(['確認', '「テス', 'ト」']);
+    expect(wrapLine('確認（テスト）', 6).map((row) => row.text)).toEqual(['確認', '（テス', 'ト）']);
+    expect(wrapLine('確認(abc)', 5).map((row) => row.text)).toEqual(['確認', '(abc)']);
+    expect(wrapLine('確認[abc]', 5).map((row) => row.text)).toEqual(['確認', '[abc]']);
+  });
+
+  it('wraps before a space-less ASCII word after CJK instead of splitting the word', () => {
+    expect(wrapLine('これはテストのMomongaCodeです', 20).map((row) => row.text)).toEqual(['これはテストの', 'MomongaCodeです']);
+  });
+
+  it('keeps a bracketed ASCII word intact inside CJK text', () => {
+    expect(wrapLine('これは（MomongaCode）のテストです', 14).map((row) => row.text)).toEqual(['これは', '（MomongaCode', '）のテストです']);
+    expect(wrapLine('これは（MomongaCode）のテストです', 20).map((row) => row.text)).toEqual(['これは', '（MomongaCode）のテ', 'ストです']);
+  });
+
+  it('does not start a continuation row with a space after CJK text', () => {
+    expect(wrapLine('漢漢 x', 4).map((row) => row.text)).toEqual(['漢', '漢 x']);
+  });
+
+  it('allows line breaks after a full-width ideographic space', () => {
+    expect(wrapLine('あいう　えお', 8).map((row) => row.text)).toEqual(['あいう　', 'えお']);
+    expect(wrapLine('abc　defghi', 8).map((row) => row.text)).toEqual(['abc　', 'defghi']);
+  });
+
+  it('wraps long URLs after Japanese text on the space boundary and preserves link spans without breaking on / or -', () => {
+    const line = '詳細 https://example.test/a-b/c-d/efg を確認';
+    const rows = wrapLine(line, 20);
+    expect(rows.map((row) => row.text)).toEqual(['詳細 ', 'https://example.test', '/a-b/c-d/efg を確認']);
+    const linked = rows.flatMap((row) => row.links ?? []);
+    expect(linked.length).toBeGreaterThan(1);
+    expect(new Set(linked.map((link) => link[2]))).toEqual(new Set(['https://example.test/a-b/c-d/efg']));
+    expect(logicalText(rows)).toBe(line);
+  });
+
+  it('preserves ASCII space wrapping rules in mixed strings', () => {
+    expect(wrapLine('a  b漢', 4).map((row) => row.text)).toEqual(['a  b', '漢']);
+    expect(wrapLine('abcd e漢', 5).map((row) => row.text)).toEqual(['abcd ', 'e漢']);
+  });
+
+  it('wraps emoji and ZWJ emoji clusters at grapheme boundaries without splitting them', () => {
+    const plain = 'foo 😀😃😄😁';
+    expect(wrapLine(plain, 8).map((row) => row.text)).toEqual(['foo 😀😃', '😄😁']);
+    const zwj = 'foo 👨‍👩‍👧‍👦👨‍👩‍👧‍👦';
+    expect(wrapLine(zwj, 6).map((row) => row.text)).toEqual(['foo 👨‍👩‍👧‍👦', '👨‍👩‍👧‍👦']);
+    expect(logicalText(wrapLine(zwj, 6))).toBe(zwj);
+  });
+
+  it('wraps Hangul mixed with spaced ASCII words at Hangul boundaries', () => {
+    const hangul = '안녕하세요 MomongaCode 테스트입니다';
+    const rows = wrapLine(hangul, 26);
+    expect(rows.map((row) => row.text)).toEqual(['안녕하세요 MomongaCode 테', '스트입니다']);
+    expect(logicalText(rows)).toBe(hangul);
+  });
+
+  it('falls back cleanly on long runs of kinsoku characters and narrow widths', () => {
+    const periods = '。'.repeat(10);
+    const periodRows = wrapLine(periods, 6);
+    expect(periodRows.every((row) => displayWidth(row.text) <= 6)).toBe(true);
+    expect(logicalText(periodRows)).toBe(periods);
+
+    const brackets = '「'.repeat(10);
+    const bracketRows = wrapLine(brackets, 6);
+    expect(bracketRows.every((row) => displayWidth(row.text) <= 6)).toBe(true);
+    expect(logicalText(bracketRows)).toBe(brackets);
+
+    expect(logicalText(wrapLine('あいう。', 2))).toBe('あいう。');
+    expect(logicalText(wrapLine('あいう。', 1))).toBe('あいう。');
+  });
+
+  it('keeps currency/postal prefixes attached and middle dot attached to preceding CJK characters', () => {
+    expect(wrapLine('合計￥1000です', 8).map((row) => row.text)).toEqual(['合計', '￥1000で', 'す']);
+    expect(wrapLine('宛先〒123です', 8).map((row) => row.text)).toEqual(['宛先', '〒123で', 'す']);
+    expect(wrapLine('漢漢·漢字', 5).map((row) => row.text)).toEqual(['漢漢·', '漢字']);
+  });
+
+  it('never exceeds width on continuation rows when rest prefix is wider than first prefix', () => {
+    const cjk = wrapLine('a「12345678」', 10, { first: '', rest: '  ' });
+    expect(cjk.map((row) => row.text)).toEqual(['a', '  「123456', '  78」']);
+    expect(cjk.every((row) => displayWidth(row.text) <= 10)).toBe(true);
+    expect(logicalText(cjk)).toBe('a「12345678」');
+
+    const ascii = wrapLine('a bcdefghij', 10, { first: '', rest: '    ' });
+    expect(ascii.map((row) => row.text)).toEqual(['a ', '    bcdefg', '    hij']);
+    expect(ascii.every((row) => displayWidth(row.text) <= 10)).toBe(true);
+    expect(logicalText(ascii)).toBe('a bcdefghij');
+  });
+
+  it('preserves width bounds and losslessness on mixed Japanese, ASCII, emoji, URL, and prefix text', () => {
+    const mixed = [
+      'あ', 'い', 'う', 'え', 'お', '漢', '字', 'カ', 'タ', 'ッ', 'ー', '、', '。', '！', '？', '「', '」', '（', '）',
+      'ｱ', 'ｲ', 'ﾊﾟ', '　', ' ', ' ', 'a', 'b', 'c', '-', '/', '.', '👍', '👨‍👩‍👧‍👦', 'https://a.test/x-y', '\n',
+    ];
+    const random = seeded(29);
+    for (let round = 0; round < 300; round += 1) {
+      const length = Math.floor(random() * 80);
+      const text = Array.from({ length }, () => mixed[Math.floor(random() * mixed.length)]).join('');
+      const width = 4 + Math.floor(random() * 40);
+      const options = round % 3 === 0 ? { first: '> ', rest: '  ' } : round % 3 === 1 ? { first: '', rest: '  ' } : {};
+      const rows = wrapText(text, width, options);
+      for (const row of rows) expect(displayWidth(row.text)).toBeLessThanOrEqual(width);
+      expect(logicalText(rows)).toBe(text);
+    }
+  });
 });
 
 describe('the row cache', () => {
