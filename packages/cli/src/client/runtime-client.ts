@@ -4,7 +4,7 @@ import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
 import { agentAccountsTargetOf, CLIENT_ATTACHED_EVENT, CLIENT_ID_HEADER, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, PERSON_CAPABILITY_HEADER, STREAM_FAILED_EVENT, SURFACE_HEADER, WORDS, messageOf } from '@momonga/protocol';
-import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunSkillSourceResponse, RunTraceView, SkillEvolveRequest, SkillEvolveResponse, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, StoreReviewRequest, TraceAttestationEvidence, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
+import type { AgentChecking, PlanAgentAccountsResponse, AttachClientRequest, SessionEndReason, AddMemoryRequest, AddRuleRequest, PolicyVerifyRequest, PolicyVerifyResponse, AdoptGuidelineRequest, AgentsResponse, ContextChargeView, CostBreakdownView, CostReportView, EditMemoryRequest, GuidelineView, GuidelinesResponse, RecordContextChargeRequest, GoverningFactView, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorMemorySearchRequest, InspectorSnapshot, JobView, ElicitationAnswerRecord, ImageAttachment, UserShellRecord, InboxAddResponse, InboxDelivery, InboxRowView, InboxWithdrawResponse, McpAuthorizationView, McpServerView, MemoryJudgementView, MemoryScope, MemoryState, MemoryVerificationReport, MemoryView, PermissionMode, PolicyGovernanceResponse, PublicRunEvent, PublicStreamEvent, ReflectionJobView, RunAnsweredByView, RunReflectionView, RuleAddResponse, RunHealth, ReportPage, ReportRecomputePage, RunSkillSourceResponse, RunTraceView, SkillEvolveRequest, SkillEvolveResponse, SkillsInspectResponse, SkillsResponse, PermissionReviewView, ReviewPage, RunCostView, SessionSummaryView, StoreReviewRequest, TraceAttestationEvidence, TraceContentPage, TraceLedgerVerificationReport, ToolResultPage, Mandate } from '@momonga/protocol';
 import {
   ContractViolation,
   checkActiveSessions,
@@ -67,6 +67,7 @@ import {
   checkRun,
   checkRunEvent,
   checkSession,
+  checkSessionSummaries,
   checkSkills,
   checkSuggestion,
   checkRunSkillSource,
@@ -149,7 +150,7 @@ export class DaemonMoved extends Error {
 
 export type RunEventFrame = { readonly id: number; readonly event: string | undefined; readonly data: PublicStreamEvent };
 
-export type EventsOptions = { after?: number; lastEventId?: number; signal?: AbortSignal; onOpen?: () => void; onDaemonStopping?: () => void };
+export type EventsOptions = { after?: number; lastEventId?: number; coalesce?: 'deltas'; signal?: AbortSignal; onOpen?: () => void; onDaemonStopping?: () => void };
 
 export type CreateSessionInput = {
   cwd: string;
@@ -209,6 +210,7 @@ export type RuntimeClient = {
   createSession(input: CreateSessionInput): Promise<CreatedSession>;
   getSession(id: string): Promise<SessionView>;
   listSessions(cwd?: string): Promise<SessionView[]>;
+  sessionSummaries(cwd?: string, signal?: AbortSignal): Promise<SessionSummaryView[]>;
   listRuns(sessionId: string): Promise<RunView[]>;
   skills(sessionId: string): Promise<SkillsResponse>;
   agents(sessionId: string): Promise<AgentsResponse>;
@@ -342,7 +344,13 @@ const JSON_HEADERS = { 'content-type': 'application/json' } as const;
 
 const CLIENTS_PATH = '/v1/clients';
 
-export const eventsQueryOf = (options: EventsOptions): string => (options.after === undefined ? '' : `?after=${options.after}`);
+export const eventsQueryOf = (options: EventsOptions): string => {
+  const params = new URLSearchParams();
+  if (options.after !== undefined) params.set('after', String(options.after));
+  if (options.coalesce !== undefined) params.set('coalesce', options.coalesce);
+  const query = params.toString();
+  return query === '' ? '' : `?${query}`;
+};
 
 export const eventsHeadersOf = (options: EventsOptions): Record<string, string> => ({
   accept: 'text/event-stream',
@@ -600,6 +608,13 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       cursor = next;
     } while (cursor !== null);
     return sessions;
+  };
+
+  const sessionSummaries = async (cwd?: string, signal?: AbortSignal): Promise<SessionSummaryView[]> => {
+    const query = cwd === undefined ? '' : `?${new URLSearchParams({ cwd }).toString()}`;
+    const path = `/v1/sessions/summaries${query}`;
+    const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+    return checkSessionSummaries(body, 'GET /v1/sessions/summaries').sessions;
   };
 
   const updateSession = async (sessionId: string, update: SessionUpdate): Promise<SessionView> => {
@@ -1244,6 +1259,7 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     peerMessages,
     resolvePeerMessage,
     listSessions,
+    sessionSummaries,
     listRuns,
     skills,
     agents,

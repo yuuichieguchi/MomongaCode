@@ -8,10 +8,12 @@ import { displayWidth } from '../../src/tui/screen/wrap.ts';
 import type { TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { runView } from '../fake-backend.ts';
 import type { FakeConversation } from '../fake-backend.ts';
-import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from '../ink-helpers.ts';
+import { KEYS, TUI_TEST_TIMEOUT_MS, settleAtOnce, untilFrame } from '../ink-helpers.ts';
 import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start, type } from '../tui-harness.tsx';
+import { manualClock } from './screen-clock.ts';
 import { freshPlace } from './settings-harness.tsx';
+import { turnTimers } from './turn-timers.ts';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -333,6 +335,153 @@ describe('AskUserQuestion in TUI app', () => {
     });
 
     backend.finishRun('run-1', runView({ id: 'run-1', sessionId: 'session-1', status: 'COMPLETED' }));
+    app.unmount();
+  });
+
+  it('never flashes resolved elicitation choices across replay pages when loading a past session from the sidebar', async () => {
+    const place = freshPlace();
+    const time = manualClock(10_000_000_000);
+    const clock = turnTimers(time);
+    const frames: RunEventFrame[] = [
+      eventFor('r-q', 'sess-q', 1, { type: 'user.message', text: 'ask me' }),
+      eventFor('r-q', 'sess-q', 2, { type: 'tool.call', callId: 'c-q', providerCallId: 'p-q', name: ASK_USER_QUESTION_TOOL_NAME, kind: 'other', title: 'Question: Storage', rawInput: {} }),
+      eventFor('r-q', 'sess-q', 3, { type: 'tool.elicitation.requested', inputId: 'in-past', callId: 'c-q', server: USER_QUESTION_SERVER, requests: [SINGLE_REQ] }),
+      ...Array.from({ length: 600 }, (_, i) => eventFor('r-q', 'sess-q', 4 + i, { type: 'usage.updated', inputTokens: 1, outputTokens: 1, totalTokens: 2 })),
+      eventFor('r-q', 'sess-q', 604, { type: 'tool.elicitation.resolved', inputId: 'in-past', action: 'accept', content: { q0: { action: 'accept', content: { answer: 'SQLite' } } } }),
+      eventFor('r-q', 'sess-q', 605, { type: 'tool.completed', callId: 'c-q', status: 'completed', output: 'SQLite' }),
+      eventFor('r-q', 'sess-q', 606, { type: 'agent.message.delta', attempt: 0, itemId: 'm-q', text: 'Using SQLite.' }),
+      eventFor('r-q', 'sess-q', 607, { type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+    ];
+    const past: FakeConversation = {
+      session: { id: 'sess-q', createdAt: 1000 },
+      firstPrompt: 'ask me',
+      runs: [{ id: 'r-q', frames }],
+    };
+    const { app, terminal } = await start(
+      { settingsPlace: { home: place.home, projectDir: place.project }, conversations: [past] },
+      { startup: STARTUP, tuiSettings: settingsOf('off'), now: time.now, timers: settleAtOnce(clock.timers) },
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'ask me');
+    while (clock.waiting() > 0) clock.turn();
+
+    const from = app.frames.length;
+    const hit = hitCoords(app, 'ask me', 2);
+    click(terminal, hit.row, hit.col);
+
+    await untilFrame(app, 'loading the conversation 0 of 607 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, 'loading the conversation 500 of 607 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, (rendered) => !rendered.includes('loading the conversation') && rendered.includes('Using SQLite.'));
+
+    const replayFrames = app.frames.slice(from).map(stripVTControlCharacters);
+    expect(replayFrames.some((rendered) => rendered.includes('Which storage backend?'))).toBe(false);
+    expect(replayFrames.some((rendered) => rendered.includes('Zero setup'))).toBe(false);
+    app.unmount();
+  });
+
+  it('never flashes resolved permission approval across replay pages when loading a past session from the sidebar', async () => {
+    const place = freshPlace();
+    const time = manualClock(10_000_000_000);
+    const clock = turnTimers(time);
+    const frames: RunEventFrame[] = [
+      eventFor('r-p', 'sess-p', 1, { type: 'user.message', text: 'run cmd' }),
+      eventFor('r-p', 'sess-p', 2, { type: 'tool.call', callId: 'c-p', providerCallId: 'p-p', name: 'Bash', kind: 'execute', title: 'Bash echo hi', rawInput: { command: 'echo hi' } }),
+      eventFor('r-p', 'sess-p', 3, {
+        type: 'tool.permission.requested',
+        approvalId: 'ap-past',
+        callId: 'c-p',
+        reason: 'Needs shell access',
+        options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
+      }),
+      ...Array.from({ length: 600 }, (_, i) => eventFor('r-p', 'sess-p', 4 + i, { type: 'usage.updated', inputTokens: 1, outputTokens: 1, totalTokens: 2 })),
+      eventFor('r-p', 'sess-p', 604, { type: 'tool.permission.resolved', approvalId: 'ap-past', outcome: { outcome: 'selected', optionId: 'allow' } }),
+      eventFor('r-p', 'sess-p', 605, { type: 'tool.completed', callId: 'c-p', status: 'completed', output: 'hi' }),
+      eventFor('r-p', 'sess-p', 606, { type: 'agent.message.delta', attempt: 0, itemId: 'm-p', text: 'Command finished.' }),
+      eventFor('r-p', 'sess-p', 607, { type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }),
+    ];
+    const past: FakeConversation = {
+      session: { id: 'sess-p', createdAt: 1000 },
+      firstPrompt: 'run cmd',
+      runs: [{ id: 'r-p', frames }],
+    };
+    const { app, terminal } = await start(
+      { settingsPlace: { home: place.home, projectDir: place.project }, conversations: [past] },
+      { startup: STARTUP, tuiSettings: settingsOf('off'), now: time.now, timers: settleAtOnce(clock.timers) },
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'run cmd');
+    while (clock.waiting() > 0) clock.turn();
+
+    const from = app.frames.length;
+    const hit = hitCoords(app, 'run cmd', 2);
+    click(terminal, hit.row, hit.col);
+
+    await untilFrame(app, 'loading the conversation 0 of 607 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, 'loading the conversation 500 of 607 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, (rendered) => !rendered.includes('loading the conversation') && rendered.includes('Command finished.'));
+
+    const replayFrames = app.frames.slice(from).map(stripVTControlCharacters);
+    expect(replayFrames.some((rendered) => rendered.includes('Permission requested:'))).toBe(false);
+    expect(replayFrames.some((rendered) => rendered.includes('Needs shell access'))).toBe(false);
+    app.unmount();
+  });
+
+  it('shows pending elicitation only after replay completes when loading a WAITING_HUMAN session', async () => {
+    const place = freshPlace();
+    const time = manualClock(10_000_000_000);
+    const clock = turnTimers(time);
+    const frames: RunEventFrame[] = [
+      eventFor('r-w', 'sess-w', 1, { type: 'user.message', text: 'wait for answer' }),
+      eventFor('r-w', 'sess-w', 2, { type: 'tool.call', callId: 'c-w', providerCallId: 'p-w', name: ASK_USER_QUESTION_TOOL_NAME, kind: 'other', title: 'Question: Storage', rawInput: {} }),
+      eventFor('r-w', 'sess-w', 3, { type: 'tool.elicitation.requested', inputId: 'in-wait', callId: 'c-w', server: USER_QUESTION_SERVER, requests: [SINGLE_REQ] }),
+      ...Array.from({ length: 600 }, (_, i) => eventFor('r-w', 'sess-w', 4 + i, { type: 'usage.updated', inputTokens: 1, outputTokens: 1, totalTokens: 2 })),
+    ];
+    const waiting: FakeConversation = {
+      session: { id: 'sess-w', createdAt: 1000 },
+      firstPrompt: 'wait for answer',
+      runs: [{ id: 'r-w', status: 'WAITING_HUMAN', frames }],
+    };
+    const { app, backend, terminal } = await start(
+      { settingsPlace: { home: place.home, projectDir: place.project }, conversations: [waiting] },
+      { startup: STARTUP, tuiSettings: settingsOf('off'), now: time.now, timers: settleAtOnce(clock.timers) },
+      { columns: 140, rows: 35 },
+    );
+    await untilFrame(app, 'wait for answer');
+    while (clock.waiting() > 0) clock.turn();
+
+    const from = app.frames.length;
+    const hit = hitCoords(app, 'wait for answer', 2);
+    click(terminal, hit.row, hit.col);
+
+    await untilFrame(app, 'loading the conversation 0 of 603 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, 'loading the conversation 500 of 603 events');
+    await vi.waitFor(() => expect(clock.waiting()).toBeGreaterThan(0));
+    clock.turn();
+    await untilFrame(app, (rendered) => !rendered.includes('loading the conversation') && rendered.includes('Which storage backend?'));
+
+    const duringLoad = app.frames
+      .slice(from)
+      .map(stripVTControlCharacters)
+      .filter((rendered) => rendered.includes('loading the conversation'));
+    expect(duringLoad.some((rendered) => rendered.includes('Which storage backend?'))).toBe(false);
+
+    app.stdin.write('1');
+    await backend.called('elicit:in-wait');
+    expect(backend.elicitationAnswers).toContainEqual({
+      inputId: 'in-wait',
+      responses: { q0: { action: 'accept', content: { answer: 'SQLite' } } },
+    });
+    backend.finishRun('r-w', runView({ id: 'r-w', sessionId: 'sess-w', status: 'COMPLETED' }));
     app.unmount();
   });
 });

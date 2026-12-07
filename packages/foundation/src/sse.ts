@@ -42,7 +42,8 @@ async function* boundedSseBytes(source: AsyncIterable<string | Uint8Array>, maxE
   let previousWasCarriageReturn = false;
   for await (const piece of source) {
     const chunk = typeof piece === 'string' ? encoder.encode(piece) : piece;
-    for (const byte of chunk) {
+    for (let index = 0; index < chunk.length; index += 1) {
+      const byte = chunk[index]!;
       const lineBreak = byte === CARRIAGE_RETURN || (byte === LINE_FEED && !previousWasCarriageReturn);
       previousWasCarriageReturn = byte === CARRIAGE_RETURN;
       if (byte === LINE_FEED && !lineBreak) continue;

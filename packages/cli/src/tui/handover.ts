@@ -34,7 +34,7 @@ const noteOf = (anchor: EventKey | null, entry: LocalNote): HandoverNote => ({ a
 export const entryOfNote = (note: HandoverNote): LocalNote => (note.kind === 'notice' ? { kind: 'notice', level: note.level, text: note.text } : { kind: note.kind, text: note.text });
 
 export type Origins = {
-  at(key: EventKey): void;
+  at(key: EventKey, appliedSeq?: number): void;
   applied(): Record<string, number>;
   keyOf(entryId: number): EntryKey | null;
   entryOf(key: EntryKey): number | undefined;
@@ -76,13 +76,13 @@ export const createOrigins = (store: Pick<TranscriptStore, 'subscribe' | 'epoch'
   });
 
   return {
-    at: (key) => {
+    at: (key, appliedSeq) => {
       if (store.epoch() !== epoch) forget();
       if (!sameEvent(current, key)) {
         current = { runId: key.runId, seq: key.seq };
         index = 0;
       }
-      applied.set(key.runId, Math.max(applied.get(key.runId) ?? 0, key.seq));
+      applied.set(key.runId, Math.max(applied.get(key.runId) ?? 0, key.seq, appliedSeq ?? key.seq));
     },
     applied: () => Object.fromEntries(applied),
     keyOf: (entryId) => keys.get(entryId) ?? null,

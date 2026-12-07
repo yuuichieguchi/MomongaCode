@@ -232,6 +232,11 @@ export const validateJsonBody = (status: number, body: unknown): void => {
   if ('skills' in body && 'warnings' in body) expectSchema('SkillsResponse', body);
   if ('agents' in body && 'warnings' in body) expectSchema('AgentsResponse', body);
   if ('sessions' in body && !('next' in body) && !('runs' in body) && !('total' in body)) {
+    const items = (body as { sessions?: unknown }).sessions;
+    if (Array.isArray(items) && items.length > 0 && typeof items[0] === 'object' && items[0] !== null && 'firstPrompt' in items[0]) {
+      expectSchema('SessionSummariesResponse', body);
+      return;
+    }
     expectSchema('ActiveSessionsResponse', body);
     return;
   }

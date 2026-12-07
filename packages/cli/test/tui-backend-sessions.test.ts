@@ -71,4 +71,17 @@ describe('the session methods of the real TUI backend, against a real runtime (t
     await expect(backend.continueSession()).rejects.toBeInstanceOf(SessionRefused);
     expect(second.id).not.toBe(first.id);
   });
+
+  it('reuses locateSession result in immediate resumeSession without repeating listSessions', async () => {
+    const { runtime, backend } = await booted();
+    const target = await backend.openSession(MODEL_ID, undefined);
+    const listSpy = vi.spyOn(runtime.service.store, 'listSessions');
+
+    const located = await backend.locateSession(target.id);
+    expect(located.folder).toBe('this');
+    const resumed = await backend.resumeSession(target.id, 'new');
+
+    expect(resumed.id).toBe(target.id);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -79,7 +79,7 @@ import { createMemoryStore } from './memories.ts';
 import { createReflectionStore } from './reflection.ts';
 import { referencePayload } from './inherit.ts';
 import type { InheritPlanReply } from './inherit-reference.ts';
-import { UNKNOWN_VALUE, corrupt, expectOneOf, expectRecord, isRecord, readerFor, refuseUnknown } from './rows.ts';
+import { UNKNOWN_VALUE, corrupt, expectOneOf, expectRecord, isRecord, readerFor, refuseUnknown, storedOneOf } from './rows.ts';
 import type { Row, Stored } from './rows.ts';
 import { sameRunRequest } from './run-request.ts';
 import { MIGRATIONS } from './schema.ts';
@@ -147,6 +147,7 @@ import type {
   RuntimeStoreOptions,
   ServiceMutationResult,
   Session,
+  SessionSummaryRecord,
   SetModelResult,
   SetEffortResult,
   SetOutputStyleResult,
@@ -357,6 +358,22 @@ const prepareStatements = (db: DatabaseSync) => ({
   selectListedSession: db.prepare(`SELECT ${LISTED_SESSION_COLUMNS} FROM sessions s WHERE s.id = :id`),
   sessionPage: sessionPageOf(db, 'sessions_by_created', ''),
   sessionPageByCwd: sessionPageOf(db, 'sessions_by_cwd_created', 'cwd = :cwd AND '),
+  summarySessions: db.prepare(
+    `SELECT s.id, s.created_at FROM sessions s INDEXED BY sessions_by_created
+     WHERE ${ROOT_SESSION}
+     ORDER BY s.created_at DESC, s.id DESC`,
+  ),
+  summarySessionsByCwd: db.prepare(
+    `SELECT s.id, s.created_at FROM sessions s INDEXED BY sessions_by_cwd_created
+     WHERE s.cwd = :cwd AND ${ROOT_SESSION}
+     ORDER BY s.created_at DESC, s.id DESC`,
+  ),
+  summaryRootRuns: db.prepare(
+    `SELECT id, status, last_seq FROM runs
+     WHERE session_id = :sessionId AND parent_run_id IS NULL
+     ORDER BY ordinal ASC`,
+  ),
+  firstRunEvent: db.prepare('SELECT * FROM events WHERE run_id = :runId ORDER BY seq ASC LIMIT 1'),
   childRuns: db.prepare('SELECT * FROM runs WHERE parent_run_id = :runId ORDER BY created_at, rowid'),
   childByCall: db.prepare('SELECT * FROM runs WHERE parent_run_id = :parentRunId AND parent_call_id = :parentCallId'),
   parentSessionOf: db.prepare(
@@ -1817,6 +1834,52 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
       const last = sessions.at(-1);
       return { sessions, next: rows.length > limit && last !== undefined ? sessionCursorOf(last) : null };
     },
+
+    listSessionSummaries: (filter = {}) =>
+      readTx(db, () => {
+        const sessionRows = filter.cwd === undefined ? sql.summarySessions.all() : sql.summarySessionsByCwd.all({ cwd: filter.cwd });
+        return sessionRows.map((sessionRow): SessionSummaryRecord => {
+          const sessionReader = readerFor('sessions', String(sessionRow['id']), sessionRow);
+          const sessionId = sessionReader.string('id');
+          const createdAt = sessionReader.number('created_at');
+          const runRows = sql.summaryRootRuns.all({ sessionId });
+          let active: { activeRunId: string; activity: 'running' | 'waiting'; activeRunLastSeq: number } | undefined;
+          let first: string | undefined;
+          let resolvedPrompt = false;
+          for (const runRow of runRows) {
+            const runId = String(runRow['id']);
+            const runReader = readerFor('runs', runId, runRow);
+            const status = storedOneOf(decodeContext, 'runs', runId, 'status', RUN_STATUSES, runReader.string('status'));
+            if (active === undefined && !isTerminal(status)) {
+              active = {
+                activeRunId: runId,
+                activity: status === 'WAITING_HUMAN' ? 'waiting' : 'running',
+                activeRunLastSeq: runReader.number('last_seq'),
+              };
+            }
+            if (!resolvedPrompt) {
+              const eventRow = sql.firstRunEvent.get({ runId });
+              let prompt = '';
+              if (eventRow !== undefined) {
+                const event = decodeKnownEvent(eventRow, decodeContext);
+                if (event !== undefined && event.type === 'user.message') prompt = event.text;
+              }
+              first ??= prompt;
+              if (!prompt.startsWith('/')) {
+                first = prompt;
+                resolvedPrompt = true;
+              }
+            }
+          }
+          return {
+            id: sessionId,
+            createdAt,
+            runs: runRows.length,
+            firstPrompt: first ?? '',
+            ...(active ?? {}),
+          };
+        });
+      }),
 
     setPermissionMode: (sessionId, mode: PermissionMode) =>
       transaction<SetPermissionModeResult>(() => {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { decodeSse, SSE_EVENT_MAX_BYTES } from '@momonga/foundation';
 import { afterMicrotasks, fixtureCompactionItem } from '@momonga/testkit';
+import { MAX_PAGE_BYTES, coalesceDeltaEvents } from '../../src/service/event-stream.ts';
 import { LEASE_MS, START_MS, expectError, openStore, startService, pollFor } from './helpers.ts';
 import type { ServiceEnv, StreamEvent } from './helpers.ts';
 
@@ -267,6 +269,106 @@ describe('run stream projection', () => {
     expect(compacted).toMatchObject({ summary: 'earlier work summarized', replacedThroughSeq: through });
     expect(compacted).not.toHaveProperty('item');
     expect(JSON.stringify(frames)).not.toContain(fixtureCompactionItem('cmp_1', 'earlier work summarized').encrypted_content);
+  });
+});
+
+describe('delta coalescing (?coalesce=deltas)', () => {
+  const readSseFrames = async (
+    env: ServiceEnv,
+    path: string,
+    headers: Record<string, string> = {},
+  ): Promise<Array<{ id: string | undefined; event: string | undefined; data: StreamEvent }>> => {
+    const response = await env.client.request({ method: 'GET', path, headers: { accept: 'text/event-stream', ...headers } });
+    expect(response.status).toBe(200);
+    const received: Array<{ id: string | undefined; event: string | undefined; data: StreamEvent }> = [];
+    for await (const frame of decodeSse(response.body, { maxEventBytes: SSE_EVENT_MAX_BYTES })) {
+      received.push({ id: frame.id, event: frame.event, data: JSON.parse(frame.data) as StreamEvent });
+    }
+    return received;
+  };
+
+  it('coalesces adjacent matching message and thought deltas, preserves first seq/createdAt, uses last seq as SSE id, and supports Last-Event-ID reconnect', async () => {
+    const env = await startService();
+    const session = await env.createSession();
+    const run = await env.createRun(session.id);
+    const claim = env.claimRun(run.id);
+    env.append(claim, [
+      { type: 'run.started', attempt: 1, now: START_MS, pins: {} },
+      { type: 'agent.thought.delta', step: 1, attempt: 1, itemId: 't1', text: 'plan ' },
+      { type: 'agent.thought.delta', step: 1, attempt: 1, itemId: 't1', text: 'step' },
+      { type: 'agent.message.delta', step: 1, attempt: 1, itemId: 'm1', text: 'Hello ' },
+      { type: 'agent.message.delta', step: 1, attempt: 1, itemId: 'm1', text: 'world' },
+      // Different itemId does not coalesce
+      { type: 'agent.message.delta', step: 1, attempt: 1, itemId: 'm2', text: 'Next' },
+      // Different attempt does not coalesce
+      { type: 'agent.message.delta', step: 1, attempt: 2, itemId: 'm2', text: 'Retry' },
+      // Non-delta separates deltas
+      { type: 'notice', level: 'info', message: 'mid' },
+      { type: 'agent.message.delta', step: 1, attempt: 2, itemId: 'm2', text: 'After' },
+    ]);
+    await env.store.transition(claim, ['RUNNING'], 'COMPLETED');
+
+    const plain = await (await env.stream(`/v1/runs/${run.id}/events`)).toEnd();
+    const firstThought = plain.find((e) => e.type === 'agent.thought.delta')!;
+    const secondThought = plain.filter((e) => e.type === 'agent.thought.delta')[1]!;
+    const m1First = plain.find((e) => e.type === 'agent.message.delta' && e['itemId'] === 'm1')!;
+    const m1Second = plain.filter((e) => e.type === 'agent.message.delta' && e['itemId'] === 'm1')[1]!;
+
+    const frames = await readSseFrames(env, `/v1/runs/${run.id}/events?coalesce=deltas`);
+    const thoughtFrames = frames.filter((f) => f.data.type === 'agent.thought.delta');
+    expect(thoughtFrames).toHaveLength(1);
+    expect(thoughtFrames[0]!.id).toBe(String(secondThought.seq));
+    expect(thoughtFrames[0]!.data.seq).toBe(firstThought.seq);
+    expect(thoughtFrames[0]!.data.createdAt).toBe(firstThought.createdAt);
+    expect(thoughtFrames[0]!.data['text']).toBe('plan step');
+
+    const m1Frames = frames.filter((f) => f.data.type === 'agent.message.delta' && f.data['itemId'] === 'm1');
+    expect(m1Frames).toHaveLength(1);
+    expect(m1Frames[0]!.id).toBe(String(m1Second.seq));
+    expect(m1Frames[0]!.data.seq).toBe(m1First.seq);
+    expect(m1Frames[0]!.data['text']).toBe('Hello world');
+
+    const m2Frames = frames.filter((f) => f.data.type === 'agent.message.delta' && f.data['itemId'] === 'm2');
+    expect(m2Frames).toHaveLength(3);
+    expect(m2Frames.map((f) => f.data['text'])).toEqual(['Next', 'Retry', 'After']);
+
+    // Reconnect using the coalesced SSE id (secondThought.seq) skips the coalesced thought without gap or duplicate
+    const resumed = await readSseFrames(env, `/v1/runs/${run.id}/events?coalesce=deltas`, { 'last-event-id': thoughtFrames[0]!.id! });
+    expect(resumed[0]!.data.seq).toBe(m1First.seq);
+    expect(resumed.some((f) => f.data.type === 'agent.thought.delta')).toBe(false);
+  });
+
+  it('rejects unsupported coalesce query values with 400 invalid_request', async () => {
+    const env = await startService();
+    const { run } = await runningRunWithNotices(env, 1);
+    const response = await env.client.request({ method: 'GET', path: `/v1/runs/${run.id}/events?coalesce=other` });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(await response.text())).toMatchObject({ error: { code: 'invalid_request' } });
+  });
+
+  it('splits coalesced delta groups when combined text would exceed MAX_PAGE_BYTES / 4', () => {
+    const maxText = Math.floor(MAX_PAGE_BYTES / 4);
+    const half = 'a'.repeat(Math.floor(maxText / 2) + 10);
+    const make = (seq: number, text: string) =>
+      ({
+        id: seq,
+        runId: 'run-1',
+        sessionId: 'sess-1',
+        seq,
+        step: 1,
+        leaseToken: 1,
+        attempt: 1,
+        createdAt: 1000 + seq,
+        type: 'agent.message.delta',
+        itemId: 'm1',
+        text,
+      }) as const;
+    const grouped = coalesceDeltaEvents([make(1, 'small '), make(2, half), make(3, half)], (e) => ('seq' in e && e.seq !== null ? e.seq : e.id));
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0]!.cursor).toBe(2);
+    expect((grouped[0]!.event as { text: string }).text).toBe(`small ${half}`);
+    expect(grouped[1]!.cursor).toBe(3);
+    expect((grouped[1]!.event as { text: string }).text).toBe(half);
   });
 });
 

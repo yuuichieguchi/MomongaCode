@@ -201,6 +201,40 @@ describe('followRun', () => {
 
     expect(attempts).toEqual([0, 1]);
   });
+
+  it('skips getRun when knownTerminalRun is terminal and the stream delivered up to its lastSeq, and forwards coalesce', async () => {
+    const seen: number[] = [];
+    const queries: Array<string | undefined> = [];
+    const client = {
+      streamEvents: async function* (_runId: string, streamOptions: { coalesce?: 'deltas'; onOpen?: () => void } = {}) {
+        queries.push(streamOptions.coalesce);
+        streamOptions.onOpen?.();
+        yield frame(1);
+        yield frame(3);
+      },
+      getRun: async () => {
+        throw new Error('getRun should not be called');
+      },
+    } as unknown as RuntimeClient;
+
+    const terminalRun = runView({ status: 'COMPLETED', lastSeq: 3 });
+    const run = await followRun(options(client, seen, { coalesce: 'deltas', knownTerminalRun: terminalRun }));
+
+    expect(run).toBe(terminalRun);
+    expect(seen).toEqual([1, 3]);
+    expect(queries).toEqual(['deltas']);
+  });
+
+  it('falls back to getRun when knownTerminalRun lastSeq has not yet been reached by the stream', async () => {
+    const seen: number[] = [];
+    const { client, opened } = clientOf([{ frames: [1] }, { frames: [2, 3] }], [runView({ status: 'RUNNING', lastSeq: 3 }), runView({ status: 'COMPLETED', lastSeq: 3 })]);
+
+    const run = await followRun(options(client, seen, { knownTerminalRun: runView({ status: 'COMPLETED', lastSeq: 3 }) }));
+
+    expect(run.status).toBe('COMPLETED');
+    expect(seen).toEqual([1, 2, 3]);
+    expect(opened).toEqual([undefined, 1]);
+  });
 });
 
 describe('followSession', () => {

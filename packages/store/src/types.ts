@@ -108,6 +108,18 @@ export type ListedSession = Session & { activeRunId: string | null; activeRunAt:
 
 export type SessionPage = { sessions: ListedSession[]; next: string | null };
 
+export type SessionSummaryActivity = 'running' | 'waiting';
+
+export type SessionSummaryRecord = {
+  id: string;
+  createdAt: number;
+  runs: number;
+  firstPrompt: string;
+  activeRunId?: string;
+  activity?: SessionSummaryActivity;
+  activeRunLastSeq?: number;
+};
+
 export type CreateSessionInput = {
   cwd: string;
   env: Record<string, string>;
@@ -716,6 +728,7 @@ export type RuntimeStore = {
   getSession(id: string): Session | undefined;
   getListedSession(id: string): ListedSession | undefined;
   listSessions(request: SessionPageRequest): SessionPage;
+  listSessionSummaries(filter?: { cwd?: string }): SessionSummaryRecord[];
   createRunAndEnqueue(sessionId: string, input: CreateRunInput): Promise<CreateRunResult>;
   createIssueRunAndEnqueue(sessionId: string, input: CreateRunInput, issue: string): Promise<CreateIssueRunResult>;
   findRunByIdempotencyKey(sessionId: string, key: string): { run: Run; requestDigest: string | null } | undefined;

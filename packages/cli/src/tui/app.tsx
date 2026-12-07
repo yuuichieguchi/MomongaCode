@@ -11,6 +11,7 @@ import { agentViewWithFact, answersRequest, canDoJob, modelJobRefusal, modelRequ
 import type { AgentAccountView, AgentProfileView, AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, DetectedLocalServer, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { ModelSwitch, RunErrorView, RunView, SessionView } from '../client/views.ts';
+import type { RunEventFrame } from '../client/runtime-client.ts';
 import { resetLineOf } from './reset-line.ts';
 import { describeAttachment, pastedImagePaths } from '../images.ts';
 import { describeFailure } from '../failure.ts';
@@ -18,11 +19,12 @@ import { handOverLineOf, modelChosen } from './transcript.ts';
 import { followMeasurement, modelUnreadText, readinessNoticeOf } from '../readiness.ts';
 import { isPrompt } from '../run/prompt-event.ts';
 import { isTerminalStatus } from '../run/follow.ts';
+import type { ChildEnd } from '../run/follow.ts';
 import { describeRunEnd, endReasonLines } from '../run/headless.ts';
 import { externalLoginCommandOf } from '../policy-messages.ts';
 import type { Reopen } from '../run/resolve-session.ts';
 import { profileOf, requestProfilesOf, usageLines } from '../plan/accounts.ts';
-import type { StartRunOptions, TuiBackend } from './backend.ts';
+import type { FollowHandlers, StartRunOptions, TuiBackend } from './backend.ts';
 import { createBackgroundTasks } from './background-tasks.ts';
 import type { BackgroundTasks } from './background-tasks.ts';
 import { autoNoticeDue } from './notices.ts';
@@ -291,7 +293,20 @@ const CLEAR_SCREEN = '\u001b[2J\u001b[H';
 
 const errorOf = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
 
-type Replay = { queue: ReplayQueue; before: number; notes: NoteReplay | undefined };
+const REPLAY_PREFETCH_CONCURRENCY = 6;
+
+type Replay = { queue: ReplayQueue; before: number; notes: NoteReplay | undefined; coalesce?: 'deltas' };
+
+type RecordedFollowItem =
+  | { readonly kind: 'event'; readonly frame: RunEventFrame }
+  | { readonly kind: 'childEvent'; readonly frame: RunEventFrame; readonly agent: string }
+  | { readonly kind: 'childStarted'; readonly agent: string; readonly childRunId: string; readonly backlog: number; readonly model: string; readonly effort: ReasoningEffort | undefined }
+  | { readonly kind: 'childEnded'; readonly agent: string; readonly childRunId: string; readonly end: ChildEnd }
+  | { readonly kind: 'daemonStopping' };
+
+type PrefetchedTerminalRun =
+  | { readonly ok: true; readonly run: RunView; readonly items: readonly RecordedFollowItem[] }
+  | { readonly ok: false; readonly error: unknown };
 
 type ScreenFacts = { overlay: boolean; holdsScreen(): boolean; position: Position; tasks: BackgroundTasks; terminal: ScreenTerminal; flush(): Promise<void>; terminalPane: Pick<TerminalPaneView, 'attached' | 'focused'> };
 
@@ -738,8 +753,8 @@ export function App(props: AppProps) {
   const waitingNotice = (): WaitingNotice | undefined => {
     if (phase.kind === 'trust') return { heading: trustHeading(phase.path), namesFolder: true };
     const { approval, elicitation } = transcript;
-    if (approval !== undefined) return { heading: approvalHeading(approval, approvalWording(approval, (callId) => toolOf(store, callId)).title), namesFolder: false };
-    if (elicitation !== undefined) return { heading: elicitationHeading(elicitation, toolOf(store, elicitation.callId)?.title ?? elicitation.callId), namesFolder: false };
+    if (approval !== undefined) return { heading: approvalHeading(approval, approvalWording(approval, (callId) => toolOf(visible, callId)).title), namesFolder: false };
+    if (elicitation !== undefined) return { heading: elicitationHeading(elicitation, toolOf(visible, elicitation.callId)?.title ?? elicitation.callId), namesFolder: false };
     return undefined;
   };
   const attention = useAttention({
@@ -1753,7 +1768,7 @@ export function App(props: AppProps) {
   const hostColumnsNow = (): number => hostWidth(screenHostOf(settings.shown(), inspector.shown), terminal.state(), sidebarOnRef.current && !a11yScreenReaderRef.current);
   const prompts = usePrompts({
     backend,
-    store,
+    store: visible,
     terminal: columnTerminal,
     keepTyped: (text) => replaceEditor(typedIntoDraft(editorRef.current, text)),
     columns: hostColumnsNow,
@@ -1953,7 +1968,7 @@ export function App(props: AppProps) {
 
   const handOverOf = (run: RunView): ModelSwitch | undefined => (run.parentRunId === null ? run.modelSwitch : undefined);
 
-  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined, signal?: AbortSignal): Promise<RunView> => {
+  const followHandlersOf = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined, signal?: AbortSignal): FollowHandlers => {
     const views = agentsRef.current;
     let firstSeq: number | undefined;
     let handOver = modelSwitch;
@@ -1969,84 +1984,112 @@ export function App(props: AppProps) {
         setReconnectingSince(undefined);
         step();
       });
-    return backend.follow(
-      runId,
-      {
-        onEvent: (frame) => {
-          if (signal?.aborted === true) return;
+    return {
+      onEvent: (frame) => {
+        if (signal?.aborted === true) return;
+        const event = frame.data;
+        if (replay === undefined || runId === runIdRef.current) runSeenSeqRef.current = Math.max(runSeenSeqRef.current, frame.id);
+        if (isOpaqueEvent(event)) {
+          deliver(() => setReconnectingSince(undefined), undefined);
+          return;
+        }
+        if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
+        else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
+        const seq = 'seq' in event ? event.seq : undefined;
+        firstSeq ??= seq;
+        const first = firstSeq;
+        const handing = handOver;
+        handOver = undefined;
+        const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
+        const arrived: Folding = {
+          phase: folding,
+          entries: (step) => {
+            if (key !== undefined) origins.at(key, frame.id);
+            if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
+            if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
+            inspectorRef.current?.ingestEvent(event);
+            folding(step);
+          },
+        };
+        deliver(
+          () => {
+            if (handing !== undefined) showHandOver(handing);
+            if (replay === undefined) {
+              foldLiveEvent(store, event, first, arrived);
+              if (isPrompt(event, first)) showPromptNotes();
+            } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
+            if (key !== undefined) replay?.notes?.after(key);
+          },
+          replay === undefined || seq === undefined ? undefined : replay.before + Math.max(seq, frame.id),
+        );
+      },
+      onChildEvent: (frame, agent) =>
+        deliver(() => {
           const event = frame.data;
-          if (replay === undefined || runId === runIdRef.current) runSeenSeqRef.current = Math.max(runSeenSeqRef.current, frame.id);
           if (isOpaqueEvent(event)) {
-            deliver(() => setReconnectingSince(undefined), undefined);
+            setReconnectingSince(undefined);
             return;
           }
           if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
           else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
-          const seq = 'seq' in event ? event.seq : undefined;
-          firstSeq ??= seq;
-          const first = firstSeq;
-          const handing = handOver;
-          handOver = undefined;
           const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-          const arrived: Folding = {
-            phase: folding,
-            entries: (step) => {
-              if (key !== undefined) origins.at(key);
-              if (event.type === 'model.responded' && event.target !== undefined) setServedTarget(event.target);
-              if (event.type === 'user.message' && event.source !== undefined) refreshInbox().catch(reportError);
-              inspectorRef.current?.ingestEvent(event);
-              folding(step);
-            },
-          };
-          deliver(
-            () => {
-              if (handing !== undefined) showHandOver(handing);
-              if (replay === undefined) {
-                foldLiveEvent(store, event, first, arrived);
-                if (isPrompt(event, first)) showPromptNotes();
-              } else foldReplayedEvent(store, event, first, (record) => showShellRecord(store, record, now()), arrived);
-              if (key !== undefined) replay?.notes?.after(key);
-            },
-            replay === undefined || seq === undefined ? undefined : replay.before + seq,
-          );
-        },
-        onChildEvent: (frame, agent) =>
-          deliver(() => {
-            const event = frame.data;
-            if (isOpaqueEvent(event)) {
-              setReconnectingSince(undefined);
-              return;
-            }
-            if (event.type === 'tool.permission.requested' || event.type === 'tool.unknown.requested') seenPromptIdsRef.current.add(event.approvalId);
-            else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
-            const key = 'seq' in event ? { runId: event.runId, seq: event.seq } : undefined;
-            if (key !== undefined) origins.at(key);
-            foldChildEvent(store, event, agent, folding);
-            views.event(event);
-            if (key !== undefined) replay?.notes?.after(key);
-          }),
-        onChildStarted: (agent, childRunId, backlog, model, effort) =>
-          deliver(() => {
-            views.started(agent, childRunId, backlog, model, effort);
-            subagentStarted(store, agent, childRunId, now());
-          }),
-        onChildEnded: (_agent, childRunId, end) =>
-          deliver(() => {
-            subagentEnded(store, childRunId);
-            views.ended(childRunId, end);
-            if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
-          }),
-        onReconnecting: () => {
-          if (signal?.aborted === true) return;
-          waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state));
-        },
-        onDaemonStopping: () => {
-          if (signal?.aborted === true) return;
-          append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
-        },
+          if (key !== undefined) origins.at(key, frame.id);
+          foldChildEvent(store, event, agent, folding);
+          views.event(event);
+          if (key !== undefined) replay?.notes?.after(key);
+        }),
+      onChildStarted: (agent, childRunId, backlog, model, effort) =>
+        deliver(() => {
+          views.started(agent, childRunId, backlog, model, effort);
+          subagentStarted(store, agent, childRunId, now());
+        }),
+      onChildEnded: (_agent, childRunId, end) =>
+        deliver(() => {
+          subagentEnded(store, childRunId);
+          views.ended(childRunId, end);
+          if (!agentListDrawn(store.state().subagents, agentsRef.current.shown()?.runId)) chooseRow(undefined);
+        }),
+      onReconnecting: () => {
+        if (signal?.aborted === true) return;
+        waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state));
       },
-      signal,
-    );
+      onDaemonStopping: () => {
+        if (signal?.aborted === true) return;
+        append({ kind: 'notice', level: 'info', text: DAEMON_STOPPING_TEXT });
+      },
+    };
+  };
+
+  const replayRecordedRun = (handlers: FollowHandlers, items: readonly RecordedFollowItem[]): void => {
+    for (const item of items) {
+      switch (item.kind) {
+        case 'event':
+          handlers.onEvent(item.frame);
+          break;
+        case 'childEvent':
+          handlers.onChildEvent(item.frame, item.agent);
+          break;
+        case 'childStarted':
+          handlers.onChildStarted(item.agent, item.childRunId, item.backlog, item.model, item.effort);
+          break;
+        case 'childEnded':
+          handlers.onChildEnded(item.agent, item.childRunId, item.end);
+          break;
+        case 'daemonStopping':
+          handlers.onDaemonStopping();
+          break;
+      }
+    }
+  };
+
+  const follow = (runId: string, replay: Replay | undefined, modelSwitch: ModelSwitch | undefined, signal?: AbortSignal, knownTerminalRun?: RunView): Promise<RunView> => {
+    const followOptions = replay === undefined
+      ? undefined
+      : {
+          ...(replay.coalesce === undefined ? {} : { coalesce: replay.coalesce }),
+          ...(knownTerminalRun === undefined ? {} : { knownTerminalRun }),
+        };
+    return backend.follow(runId, followHandlersOf(runId, replay, modelSwitch, signal), signal, followOptions);
   };
 
   const showRunEnd = (run: RunView): void => {
@@ -2108,13 +2151,77 @@ export function App(props: AppProps) {
     if (hasActiveRun) setBusyState(true);
     const skipEmptyAdoptionLoading = waits.state().adopting && runs.length === 0 && (restored?.notes.length ?? 0) === 0;
     if (!skipEmptyAdoptionLoading) setLoading({ done: 0, total, startedAt });
+    const coalesce = restored === undefined || restored.notes.length === 0 ? 'deltas' : undefined;
+    const prefetchAbort = new AbortController();
+    const onViewAbort = (): void => prefetchAbort.abort();
+    if (viewSignal.aborted) prefetchAbort.abort();
+    else viewSignal.addEventListener('abort', onViewAbort, { once: true });
+
+    const prefetchTerminalRun = async (run: RunView): Promise<PrefetchedTerminalRun> => {
+      const items: RecordedFollowItem[] = [];
+      try {
+        const ended = await backend.follow(
+          run.id,
+          {
+            onEvent: (frame) => items.push({ kind: 'event', frame }),
+            onChildEvent: (frame, agent) => items.push({ kind: 'childEvent', frame, agent }),
+            onChildStarted: (agent, childRunId, backlog, model, effort) =>
+              items.push({ kind: 'childStarted', agent, childRunId, backlog, model, effort }),
+            onChildEnded: (agent, childRunId, end) => items.push({ kind: 'childEnded', agent, childRunId, end }),
+            onReconnecting: () => {
+              if (!prefetchAbort.signal.aborted) waits.update((state) => (state.reconnectingSince === undefined ? { ...state, reconnectingSince: now() } : state));
+            },
+            onDaemonStopping: () => items.push({ kind: 'daemonStopping' }),
+          },
+          prefetchAbort.signal,
+          { ...(coalesce === undefined ? {} : { coalesce }), knownTerminalRun: run },
+        );
+        return { ok: true, run: ended, items };
+      } catch (error) {
+        return { ok: false, error };
+      }
+    };
+
+    const terminalRuns = runs.filter((run) => isTerminalStatus(run.status));
+    const prefetched = new Map<string, Promise<PrefetchedTerminalRun>>();
+    if (terminalRuns.length > 0) {
+      const resolvers = new Map<string, PromiseWithResolvers<PrefetchedTerminalRun>>();
+      for (const run of terminalRuns) {
+        const deferred = Promise.withResolvers<PrefetchedTerminalRun>();
+        resolvers.set(run.id, deferred);
+        prefetched.set(run.id, deferred.promise);
+      }
+      let nextIndex = 0;
+      const runWorker = async (): Promise<void> => {
+        for (;;) {
+          const run = terminalRuns[nextIndex];
+          nextIndex += 1;
+          if (run === undefined) return;
+          const deferred = resolvers.get(run.id)!;
+          if (prefetchAbort.signal.aborted) {
+            deferred.resolve({ ok: false, error: prefetchAbort.signal.reason });
+            continue;
+          }
+          deferred.resolve(await prefetchTerminalRun(run));
+        }
+      };
+      const workerCount = Math.min(REPLAY_PREFETCH_CONCURRENCY, terminalRuns.length);
+      for (let i = 0; i < workerCount; i += 1) void runWorker();
+    }
+
     try {
       await enter(session);
     } catch (error) {
+      prefetchAbort.abort();
+      viewSignal.removeEventListener('abort', onViewAbort);
       if (viewSeq === sessionViewSeq.current) endReading();
       throw error;
     }
-    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+    if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) {
+      prefetchAbort.abort();
+      viewSignal.removeEventListener('abort', onViewAbort);
+      return;
+    }
     const notes = restored === undefined ? undefined : createNoteReplay(restored.notes, restoreNote);
     let caught = false;
     const caughtUp = (): void => {
@@ -2150,8 +2257,12 @@ export function App(props: AppProps) {
         if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
         if (run.parentRunId === null) seenRootRuns.current.add(run.id);
         if (isTerminalStatus(run.status)) {
-          const ended = await follow(run.id, { queue, before, notes }, handOverOf(run), viewSignal);
+          const replayConfig: Replay = { queue, before, notes, ...(coalesce === undefined ? {} : { coalesce }) };
+          const outcome = await prefetched.get(run.id)!;
           if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
+          if (!outcome.ok) throw outcome.error;
+          replayRecordedRun(followHandlersOf(run.id, replayConfig, handOverOf(run), viewSignal), outcome.items);
+          const ended = outcome.run;
           queue.push(() => {
             waits.around(() => runLeft(store));
             showRunEnd(ended);
@@ -2162,7 +2273,7 @@ export function App(props: AppProps) {
           store.update({ runId: run.id, ...(run.status === 'QUEUED' ? { runStatus: 'QUEUED', phase: { kind: 'queued', text: WAITING_FOR_MODEL, startedAt: now() } } : {}) });
           opSeq.current += 1;
           runSeq.current = opSeq.current;
-          const ended = await watchRun(run.id, { queue, before, notes }, undefined, handOverOf(run), viewSeq, viewSignal);
+          const ended = await watchRun(run.id, { queue, before, notes, ...(coalesce === undefined ? {} : { coalesce }) }, undefined, handOverOf(run), viewSeq, viewSignal);
           if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
           const last = await watchQueuedRuns(ended, viewSeq, viewSignal);
           if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
@@ -2182,6 +2293,8 @@ export function App(props: AppProps) {
       attention.runEnded({ kind: 'error', reason: describeFailure(error) });
       if (!exiting()) reportError(error);
     } finally {
+      prefetchAbort.abort();
+      viewSignal.removeEventListener('abort', onViewAbort);
       if (viewSeq !== sessionViewSeq.current) return;
       endReading();
       if (externalWakePending.current && !externalWakeRunning.current && !exiting()) void wakeIdleFromInbox();
@@ -2294,8 +2407,7 @@ export function App(props: AppProps) {
     if (read.kind === 'cancelled' || switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;
     await readConversation(read.value, async (session) => {
       clearScreen();
-      await showSession(session, false);
-      await attachClient('resume');
+      await Promise.all([showSession(session, false), attachClient('resume')]);
       refreshInbox().catch(reportError);
     });
     if (switchSeq !== sessionSwitchSeq.current || viewSeq !== sessionViewSeq.current || exiting()) return;

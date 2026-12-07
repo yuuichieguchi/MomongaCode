@@ -502,4 +502,32 @@ describe('session run pointers and run listing', () => {
     expectError(await env.http('GET', `/v1/sessions/${session.id}/runs?status=NOPE`), 400, 'invalid_request');
     expectError(await env.http('GET', '/v1/sessions/ses_missing/runs'), 404, 'not_found');
   });
+
+  it('returns session summaries filtered by cwd and validated against SessionSummariesResponse', async () => {
+    const env = await startService();
+    const other = path.join(env.layout.root, 'other-summaries');
+    fs.mkdirSync(other);
+    const s1 = await env.createSession();
+    const r1 = await env.createRun(s1.id, { input: '/compact' });
+    const c1 = env.claimRun(r1.id);
+    await env.store.transition(c1, ['RUNNING'], 'COMPLETED');
+    const r2 = await env.createRun(s1.id, { input: 'summarize me' });
+
+    await env.createSession({ cwd: other });
+
+    const response = await env.http('GET', `/v1/sessions/summaries?cwd=${encodeURIComponent(env.layout.project)}`);
+    expect(response.status).toBe(200);
+    expectSchema('SessionSummariesResponse', response.json);
+    expect(response.json.sessions).toEqual([
+      {
+        id: s1.id,
+        createdAt: s1.createdAt,
+        runs: 2,
+        firstPrompt: 'summarize me',
+        activeRunId: r2.id,
+        activity: 'running',
+        activeRunLastSeq: 1,
+      },
+    ]);
+  });
 });

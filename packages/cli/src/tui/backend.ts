@@ -26,7 +26,7 @@ import { withIdentityReadFetch } from '../network.ts';
 import { loopbackSignInListener } from '../plan/sign-in.ts';
 import type { SandboxKind, SignInListener, SignInWaitTimers, StartSignInListener } from '../plan/sign-in.ts';
 import { dismissNotice, readDismissedNotices } from './dismissed-notices.ts';
-import { listedSessions, ownRunsOf } from './session-list.ts';
+import { ownRunsOf } from './session-list.ts';
 import type { SessionActivity, SessionSummary } from './session-list.ts';
 import type { DismissedNotices } from './dismissed-notices.ts';
 import type { MemoryFilter, RunEventFrame, RuntimeClient, UserShellEnd, UserShellIo } from '../client/runtime-client.ts';
@@ -39,7 +39,7 @@ import type { ClientRecord } from '../client/client-record.ts';
 import { newerListenerOf } from '../handover/stream.ts';
 import { folderExistsOnDisk } from '../node-ports.ts';
 import { embeddedMxcExecutorSource } from '../sandbox-executables/host.ts';
-import { locateSession } from '../run/resolve-session.ts';
+import { locateSession, newestFirst } from '../run/resolve-session.ts';
 import type { LocatedSession } from '../run/resolve-session.ts';
 import { sessionSocketResolver } from '../daemon/generations.ts';
 import type { CliPorts } from '../ports.ts';
@@ -53,7 +53,7 @@ import { cachedProgramSearch, copyThroughRoutes, readClipboardThroughRoutes } fr
 import type { ClipboardContent, CopyOutcome } from './screen/clipboard.ts';
 import { readImageAttachment } from '../images.ts';
 import { pendingProjectServerOf } from './project-items.ts';
-import { connectSessionRuntime, continuedWithTerminalAsTyped, environmentSnapshot, reopenedAsTyped, runBoundsOf } from '../run/open-session.ts';
+import { connectSessionRuntime, continuedWithTerminalAsTyped, environmentSnapshot, reopenedAsTyped, runBoundsOf, storedAsTyped } from '../run/open-session.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { fileLinkRootsOf, openFileLink, resolveFileLinks } from './screen/file-links.ts';
 import type { FileLinkPlace, FileLinkPorts, FileLinks } from './screen/file-links.ts';
@@ -71,6 +71,11 @@ export type FollowHandlers = {
 };
 
 export type { SessionActivity, SessionSummary };
+
+export type FollowRunOptions = {
+  coalesce?: 'deltas';
+  knownTerminalRun?: RunView;
+};
 
 export type StartRunOptions = { skill?: string; images?: readonly ImageAttachment[]; attachMentions?: boolean; mandate?: Mandate; synthetic?: 'command_prompt' };
 
@@ -166,7 +171,7 @@ export type TuiBackend = {
   setSessionInbound?(inbound: SessionInboundPolicy | null): Promise<SessionView>;
   startRun(text: string, options?: StartRunOptions): Promise<RunView>;
   compact(instructions?: string): Promise<RunView>;
-  follow(runId: string, handlers: FollowHandlers, signal?: AbortSignal): Promise<RunView>;
+  follow(runId: string, handlers: FollowHandlers, signal?: AbortSignal, options?: FollowRunOptions): Promise<RunView>;
   cancel(runId: string): Promise<void>;
   suggest(runId: string, signal: AbortSignal): Promise<string | null>;
   readonly inbox: BusyInbox;
@@ -280,13 +285,21 @@ export const createTuiBackend = (
 
   let clientRecord: Promise<ClientRecord> | undefined;
   let recordNow: ClientRecord | undefined;
+  let readyBoundPromise: Promise<number> | undefined;
+  const readyBoundMs = (): Promise<number> => {
+    readyBoundPromise ??= daemonReadyBoundMs(ports, onNotice).catch((error) => {
+      readyBoundPromise = undefined;
+      throw error;
+    });
+    return readyBoundPromise;
+  };
   const ownRecord = (): Promise<ClientRecord> => {
     clientRecord ??= (async () => {
       recordNow = await ownClientRecord(ports, paths.home, {
         client: runtime(),
         kind: 'tui',
         follows: true,
-        reconnectBoundMs: await daemonReadyBoundMs(ports, onNotice),
+        reconnectBoundMs: await readyBoundMs(),
         restoreConnection: restoreDaemon(ports, paths, onNewer),
         signal: closing.signal,
       });
@@ -318,6 +331,7 @@ export const createTuiBackend = (
   const terminalPane = createTerminalPanePort(runtime, ports, paths.home);
 
   let sessionSwitchSeq = 0;
+  let lastLocated: { wanted: string; located: LocatedSession } | undefined;
 
   const adopt = (view: SessionView): SessionView => {
     session = view;
@@ -420,6 +434,7 @@ export const createTuiBackend = (
     },
     openSession: async (model, permissionMode, effort) => {
       const seq = ++sessionSwitchSeq;
+      lastLocated = undefined;
       const chosen = model ?? options.model;
       const chosenEffort = effort ?? options.effort;
       const chosenMode = permissionMode ?? options.permissionMode;
@@ -438,14 +453,30 @@ export const createTuiBackend = (
     },
     resumeSession: async (id, screen) => {
       const seq = ++sessionSwitchSeq;
+      const cached = lastLocated;
+      lastLocated = undefined;
+      if (cached !== undefined && cached.wanted === id && cached.located.folder === 'this') {
+        return adoptIfCurrent(seq, await storedAsTyped(runtime(), cached.located.session, options, screen));
+      }
       return adoptIfCurrent(seq, await reopenedAsTyped(runtime(), ports.cwd, ports.platform, { kind: 'id', id }, options, screen));
     },
-    locateSession: (id) => locateSession(runtime(), ports.cwd, id, folderExistsOnDisk),
+    locateSession: async (id) => {
+      const located = await locateSession(runtime(), ports.cwd, id, folderExistsOnDisk);
+      lastLocated = { wanted: id, located };
+      return located;
+    },
     continueSession: async (screen) => {
       const seq = ++sessionSwitchSeq;
+      lastLocated = undefined;
       return adoptIfCurrent(seq, await continuedWithTerminalAsTyped(runtime(), ports.cwd, await terminalPane.live(closing.signal), options, screen));
     },
-    sessions: async () => listedSessions(runtime(), ports.cwd, closing.signal, await terminalPane.live(closing.signal)),
+    sessions: async () => {
+      const [summaries, live] = await Promise.all([
+        runtime().sessionSummaries(ports.cwd, closing.signal),
+        terminalPane.live(closing.signal),
+      ]);
+      return newestFirst(summaries.filter((summary) => summary.runs > 0 || live.has(summary.id)));
+    },
     session: async () => adopt(await runtime().getSession(current().id)),
     runs: () => conversationRuns(current().id),
     toolResult: (runId, callId, offset) => runtime().toolResult(runId, callId, offset),
@@ -478,13 +509,15 @@ export const createTuiBackend = (
     setSessionInbound: async (inbound) => adopt(await runtime().setSessionInbound(current().id, inbound)),
     startRun: async (text, runOptions = {}) => (await runtime().createRun(current().id, text, { history: 'inherit', ...runBoundsOf(options), ...runOptions })).run,
     compact: (instructions) => runtime().compact(current().id, instructions),
-    follow: async (runId, handlers, signal) =>
+    follow: async (runId, handlers, signal, followOptions) =>
       followRun({
         client: runtime(),
         clock: ports.clock,
         random: ports.random,
         runId,
-        reconnectBoundMs: await daemonReadyBoundMs(ports, onNotice),
+        ...(followOptions?.coalesce === undefined ? {} : { coalesce: followOptions.coalesce }),
+        ...(followOptions?.knownTerminalRun === undefined ? {} : { knownTerminalRun: followOptions.knownTerminalRun }),
+        reconnectBoundMs: await readyBoundMs(),
         restoreConnection: restoreDaemon(ports, paths, onNewer),
         onEvent: handlers.onEvent,
         onChildEvent: handlers.onChildEvent,
@@ -517,7 +550,7 @@ export const createTuiBackend = (
           random: ports.random,
           sessionId,
           after,
-          reconnectBoundMs: await daemonReadyBoundMs(ports, onNotice),
+          reconnectBoundMs: await readyBoundMs(),
           restoreConnection: restoreDaemon(ports, paths, onNewer),
           onOpen: handlers.opened,
           onEvent: (frame) => {
