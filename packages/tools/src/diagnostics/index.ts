@@ -99,10 +99,13 @@ export type AdvisorConsultInput = {
   context?: string;
   focusFiles?: string[];
   sovereign?: boolean;
+  dryRun?: boolean;
 };
 
 export type CodeGraphInput = {
   focusPaths?: string[];
+  importersOf?: string;
+  includeEdges?: boolean;
   sinceHead?: boolean;
   maxFiles?: number;
   includeSkeleton?: boolean;
@@ -139,6 +142,20 @@ export type DiagnosticsToolsOptions = {
 const isWithin = (base: string, target: string): boolean => {
   const rel = path.relative(path.resolve(base), path.resolve(target));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+const codeGraphReadPaths = (input: CodeGraphInput, cwd: string): string[] => {
+  const raw: string[] = [];
+  if (Array.isArray(input.focusPaths)) {
+    for (const entry of input.focusPaths) {
+      if (entry.trim() !== '') raw.push(path.resolve(cwd, entry.trim()));
+    }
+  }
+  if (typeof input.importersOf === 'string' && input.importersOf.trim() !== '') {
+    const resolved = path.resolve(cwd, input.importersOf.trim());
+    if (!raw.includes(resolved)) raw.push(resolved);
+  }
+  return raw;
 };
 
 export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTool[] => [
@@ -637,13 +654,14 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     kind: 'read',
     sideEffect: 'read_only',
     description:
-      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget. Set sovereign: true to enable Z3-proved Sovereign Split-Execution, which strips comments/literals, alpha-renames private identifiers, proves non-interference with Z3 before egress, and rehydrates identifiers locally.',
+      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget. Set sovereign: true to enable Z3-proved Sovereign Split-Execution, which strips comments/literals, alpha-renames private identifiers, proves non-interference with Z3 before egress, and rehydrates identifiers locally. Set dryRun: true to run the Z3 non-interference proof and preview the declassified outbound payload offline without calling a model or spending tokens.',
     conciseDescription: 'Consults the advisor model (models.roles.analysis), with optional Z3-proved Sovereign Split-Execution.',
     conciseParameterDescriptions: {
       question: 'Question for the advisor',
       context: 'Optional supporting context',
       focusFiles: 'Relative files to attach',
       sovereign: 'Z3-proved Sovereign Split-Execution',
+      dryRun: 'Prove Z3 non-interference and preview offline',
     },
     inputSchema: {
       type: 'object',
@@ -652,12 +670,14 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
         context: { type: 'string', minLength: 1, description: 'Optional code snippets, constraints, or hypotheses to include in the consultation' },
         focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'Optional relative workspace file paths to read and attach as grounded context (up to 5 files)' },
         sovereign: { type: 'boolean', description: 'When true, declassify identifiers/literals, prove non-interference with Z3 before sending, and rehydrate symbols locally' },
+        dryRun: { type: 'boolean', description: 'When true, run Sovereign Z3 non-interference proof and return the declassified outbound payload offline without calling a model or spending budget' },
       },
       required: ['question'],
       additionalProperties: false,
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
-    title: (input) => `AdvisorConsult${input.sovereign ? ' (sovereign)' : ''}: ${input.question.slice(0, 48)}`,
+    title: (input) =>
+      `AdvisorConsult${input.sovereign || input.dryRun ? ' (sovereign)' : ''}${input.dryRun ? ' [dry-run]' : ''}: ${input.question.slice(0, 48)}`,
     locations: (input, ctx) =>
       Array.isArray(input.focusFiles)
         ? input.focusFiles.filter((file) => file.trim() !== '').map((file) => ({ path: path.resolve(ctx.cwd, file.trim()) }))
@@ -684,10 +704,12 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     kind: 'read',
     sideEffect: 'read_only',
     description:
-      'Builds a deterministic hierarchical code graph and L0 structural symbol/import skeleton for the current folder, computing per-symbol signature and body SHA-256 hashes, cross-module dependency edges, token reduction ratio vs raw files, and symbol-level delta invalidation against git HEAD.',
-    conciseDescription: 'Builds a hierarchical symbol/import code graph, L0 structural skeleton, and git HEAD symbol delta.',
+      'Builds a deterministic hierarchical code graph and L0 structural symbol/import skeleton for the current folder, computing per-symbol signature and body SHA-256 hashes, cross-module dependency edges, token reduction ratio vs raw files, pre-edit reverse-importer blast radius (importersOf), and symbol-level delta invalidation against git HEAD.',
+    conciseDescription: 'Builds a hierarchical symbol/import code graph, reverse-importer blast radius, and git HEAD symbol delta.',
     conciseParameterDescriptions: {
       focusPaths: 'Relative files or subfolders to focus',
+      importersOf: 'Relative module path for reverse-importer blast radius',
+      includeEdges: 'Include cross-module dependency edges',
       sinceHead: 'Compute symbol delta vs git HEAD',
       maxFiles: 'Max source files to scan',
       includeSkeleton: 'Include L0 structural skeleton',
@@ -701,6 +723,15 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
           maxItems: 50,
           items: { type: 'string', minLength: 1 },
           description: 'Optional relative files or subfolders to scope the structural code graph (up to 50 paths)',
+        },
+        importersOf: {
+          type: 'string',
+          minLength: 1,
+          description: 'Optional relative module path to inspect exported symbol signatures plus direct and transitive reverse-importers (blast radius) before editing',
+        },
+        includeEdges: {
+          type: 'boolean',
+          description: 'When true, include cross-module import dependency edges and imported symbol bindings in the output',
         },
         sinceHead: {
           type: 'boolean',
@@ -725,20 +756,19 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
     title: (input) =>
-      `CodeGraph${input.sinceHead ? ' --since-head' : ''}${input.focusPaths && input.focusPaths.length > 0 ? ` (${input.focusPaths.join(', ')})` : ''}`,
-    locations: (input, ctx) =>
-      Array.isArray(input.focusPaths)
-        ? input.focusPaths.filter((entry) => entry.trim() !== '').map((entry) => ({ path: path.resolve(ctx.cwd, entry.trim()) }))
-        : [],
-    subject: (input, ctx) =>
-      Array.isArray(input.focusPaths) && input.focusPaths.some((entry) => entry.trim() !== '')
+      `CodeGraph${input.importersOf ? ` importersOf=${input.importersOf}` : ''}${input.sinceHead ? ' --since-head' : ''}${input.focusPaths && input.focusPaths.length > 0 ? ` (${input.focusPaths.join(', ')})` : ''}`,
+    locations: (input, ctx) => codeGraphReadPaths(input, ctx.cwd).map((resolved) => ({ path: resolved })),
+    subject: (input, ctx) => {
+      const paths = codeGraphReadPaths(input, ctx.cwd);
+      return paths.length > 0
         ? {
             kind: 'path',
             tool: CODE_GRAPH_TOOL_NAME,
-            paths: input.focusPaths.filter((entry) => entry.trim() !== '').map((entry) => path.resolve(ctx.cwd, entry.trim())),
+            paths,
             access: 'read',
           }
-        : { kind: 'none', tool: CODE_GRAPH_TOOL_NAME },
+        : { kind: 'none', tool: CODE_GRAPH_TOOL_NAME };
+    },
     execute: async (input, ctx) => {
       const res = await port.codeGraph(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };

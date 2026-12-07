@@ -963,21 +963,6 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const consultAdvisor: WorkflowService['consultAdvisor'] = async (sessionId, request, signal) => {
     const session = store.getSession(sessionId);
     if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
-    if (options.gateway === undefined) {
-      throw serviceUnavailable('gateway_unavailable', 'Model gateway is not available for advisor consultation.');
-    }
-    const gateway = options.gateway;
-    const model = await resolveAdvisorModel(session, signal);
-    const listed = await gateway.model(model, { signal });
-    const member = listed.chain[0];
-    if (member === undefined) {
-      throw invalidRequest(`Advisor model ${model} has no active chain member.`, 'question');
-    }
-    const capabilities = ownCapabilitiesOf(member.capabilities, model);
-    const maxOutputTokens = Math.min(
-      ADVISOR_MAX_OUTPUT_TOKENS,
-      Math.max(256, Math.min(capabilities.maxOutputTokens, outputReserveFor(capabilities))),
-    );
 
     const rawFiles: { path: string; content: string }[] = [];
     const fileBlocks: string[] = [];
@@ -996,12 +981,8 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       }
     }
 
-    const runs = store.listRuns(store.rootSessionId(session.id));
-    const anchorRun =
-      (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
-      runs.at(-1);
-
-    const sovereignMode = request.sovereign === true;
+    const dryRun = request.dryRun === true;
+    const sovereignMode = request.sovereign === true || (dryRun && request.sovereign !== false);
     let instructions = ADVISOR_SYSTEM_PROMPT;
     let outboundText: string;
     let sovereignReceipt: SovereignProofReceipt | undefined;
@@ -1048,6 +1029,40 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       }
       outboundText = promptParts.join('\n\n');
     }
+
+    if (dryRun) {
+      return {
+        model: sovereignMode ? 'z3-sovereign-dry-run' : 'advisor-dry-run',
+        advice: outboundText,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        costUsd: null,
+        dryRun: true,
+        ...(sovereignMode && sovereignReceipt !== undefined ? { sovereign: true, sovereignReceipt } : {}),
+      };
+    }
+
+    if (options.gateway === undefined) {
+      throw serviceUnavailable('gateway_unavailable', 'Model gateway is not available for advisor consultation.');
+    }
+    const gateway = options.gateway;
+    const model = await resolveAdvisorModel(session, signal);
+    const listed = await gateway.model(model, { signal });
+    const member = listed.chain[0];
+    if (member === undefined) {
+      throw invalidRequest(`Advisor model ${model} has no active chain member.`, 'question');
+    }
+    const capabilities = ownCapabilitiesOf(member.capabilities, model);
+    const maxOutputTokens = Math.min(
+      ADVISOR_MAX_OUTPUT_TOKENS,
+      Math.max(256, Math.min(capabilities.maxOutputTokens, outputReserveFor(capabilities))),
+    );
+
+    const runs = store.listRuns(store.rootSessionId(session.id));
+    const anchorRun =
+      (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
+      runs.at(-1);
 
     const inputItems: InputItem[] = [
       {

@@ -1169,14 +1169,16 @@ const registerWorkflow: CommandGroup = (program, deps) => {
     .option('--context <text>', 'supporting notes or constraints to include')
     .option('--file <path>', 'relative workspace file to attach; repeat for up to 5 files', collect, [])
     .option('--sovereign', 'declassify literals and symbols, prove non-interference with Z3 before sending, and rehydrate symbols locally')
+    .option('--dry-run', 'run Sovereign Z3 non-interference proof and preview the declassified outbound payload offline without calling a model')
     .option('--json', 'print the consultation result as JSON')
-    .action(async (question: string[], options: { session?: string; context?: string; file: string[]; sovereign?: true; json?: true }) => {
+    .action(async (question: string[], options: { session?: string; context?: string; file: string[]; sovereign?: true; dryRun?: true; json?: true }) => {
       deps.complete(
         await advisorConsultCommand(deps.ports, await pathsOf(deps.ports), question.join(' '), {
           ...(options.session === undefined ? {} : { sessionId: options.session }),
           ...(options.context === undefined ? {} : { context: options.context }),
           focusFiles: options.file,
           sovereign: options.sovereign === true,
+          dryRun: options.dryRun === true,
           json: options.json === true,
         }),
       );

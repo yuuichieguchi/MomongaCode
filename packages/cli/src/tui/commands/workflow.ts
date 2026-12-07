@@ -9,7 +9,7 @@ import { runShellCommand } from './shell-commands.ts';
 
 export const UNDO_USAGE = 'usage: /undo [turns] [--scope both|files|messages] [--dry-run]';
 export const FORK_USAGE = 'usage: /fork [--from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]';
-export const ADVISOR_USAGE = 'usage: /advisor [--sovereign] [--file <path>] <question>';
+export const ADVISOR_USAGE = 'usage: /advisor [--sovereign] [--dry-run] [--file <path>] <question>';
 
 export const undoCommand: SlashCommand = {
   name: 'undo',
@@ -203,7 +203,7 @@ export const worktreeSlashCommand: SlashCommand = {
 
 export const advisorSlashCommand: SlashCommand = {
   name: 'advisor',
-  usage: '[--sovereign] [--file <path>] <question>',
+  usage: '[--sovereign] [--dry-run] [--file <path>] <question>',
   description: 'consult the configured analysis advisor model, optionally with Z3-proved Sovereign Split-Execution',
   run: async (args, context) => {
     if (context.sessions.current() === undefined) {
@@ -222,11 +222,14 @@ export const advisorSlashCommand: SlashCommand = {
     const focusFiles: string[] = [];
     const questionWords: string[] = [];
     let sovereign = false;
+    let dryRun = false;
     const words = parsed.words;
     for (let idx = 0; idx < words.length; idx += 1) {
       const word = words[idx]!;
       if (word === '--sovereign') {
         sovereign = true;
+      } else if (word === '--dry-run') {
+        dryRun = true;
       } else if (word === '--file') {
         const next = words[idx + 1];
         idx += 1;
@@ -245,17 +248,21 @@ export const advisorSlashCommand: SlashCommand = {
       return;
     }
     try {
-      const res = await context.wait(
-        sovereign ? 'proving Z3 non-interference and consulting advisor model' : 'consulting advisor model',
-        (signal) =>
-          context.backend.consultAdvisor!(
-            {
-              question,
-              ...(focusFiles.length === 0 ? {} : { focusFiles }),
-              ...(sovereign ? { sovereign: true } : {}),
-            },
-            signal,
-          ),
+      const waitLabel = dryRun
+        ? 'proving Z3 non-interference offline (dry-run)'
+        : sovereign
+          ? 'proving Z3 non-interference and consulting advisor model'
+          : 'consulting advisor model';
+      const res = await context.wait(waitLabel, (signal) =>
+        context.backend.consultAdvisor!(
+          {
+            question,
+            ...(focusFiles.length === 0 ? {} : { focusFiles }),
+            ...(sovereign ? { sovereign: true } : {}),
+            ...(dryRun ? { dryRun: true } : {}),
+          },
+          signal,
+        ),
       );
       context.info(formatAdvisorResponse(res));
     } catch (error) {

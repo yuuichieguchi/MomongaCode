@@ -682,5 +682,35 @@ describe('workflow service & HTTP routes', () => {
       code: 'sovereign_proof_failed',
     });
     expect(failGateway.streams).toHaveLength(0);
+
+    const hOffline = createInMemoryWorkflowHarness();
+    fs.writeFileSync(
+      path.join(hOffline.layout.projectReal, 'offline-secret.ts'),
+      'const OFFLINE_KEY = "sk-offline-secret-7788";\nexport function verifyOfflineOrder(amount: number): number {\n  return amount + OFFLINE_KEY.length;\n}\n',
+    );
+    const offlineSession = hOffline.createSession();
+    const dryHttp = await hOffline.http('POST', `/v1/sessions/${offlineSession.id}/advisor`, {
+      person: false,
+      body: {
+        question: 'Audit verifyOfflineOrder overflow bounds in offline-secret.ts',
+        focusFiles: ['offline-secret.ts'],
+        dryRun: true,
+      },
+    });
+    expect(dryHttp.status).toBe(200);
+    expectSchema('AdvisorConsultResponse', dryHttp.json);
+    expect(dryHttp.json).toMatchObject({
+      model: 'z3-sovereign-dry-run',
+      dryRun: true,
+      sovereign: true,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      costUsd: null,
+      sovereignReceipt: { status: 'proved', anonymizedModulesCount: 1 },
+    });
+    expect(dryHttp.json.advice).not.toContain('sk-offline-secret-7788');
+    expect(dryHttp.json.advice).not.toContain('verifyOfflineOrder');
+    expect(dryHttp.json.advice).toContain('MOD_001');
   });
 });

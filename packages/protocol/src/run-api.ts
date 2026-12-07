@@ -1691,6 +1691,7 @@ export type AdvisorConsultRequest = {
   runId?: string;
   focusFiles?: string[];
   sovereign?: boolean;
+  dryRun?: boolean;
 };
 export type AdvisorConsultResponse = {
   model: string;
@@ -1700,6 +1701,7 @@ export type AdvisorConsultResponse = {
   totalTokens: number;
   costUsd: number | null;
   sovereign?: boolean;
+  dryRun?: boolean;
   sovereignReceipt?: SovereignProofReceipt;
 };
 
@@ -3029,6 +3031,7 @@ export const RUN_API_SCHEMAS = {
         runId: { type: 'string', minLength: 1 },
         focusFiles: { type: 'array', items: { type: 'string', minLength: 1 } },
         sovereign: boolean,
+        dryRun: boolean,
       },
       ['question'],
     ),
@@ -3043,6 +3046,7 @@ export const RUN_API_SCHEMAS = {
         totalTokens: nonNegativeInteger,
         costUsd: nullable({ type: 'number', minimum: 0 }),
         sovereign: boolean,
+        dryRun: boolean,
         sovereignReceipt: closed(
           {
             status: enumOf(SOVEREIGN_PROOF_STATUSES),

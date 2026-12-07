@@ -897,18 +897,20 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
                 ...(input.context === undefined ? {} : { context: input.context }),
                 ...(input.focusFiles === undefined ? {} : { focusFiles: input.focusFiles }),
                 ...(input.sovereign === true ? { sovereign: true } : {}),
+                ...(input.dryRun === true ? { dryRun: true } : {}),
                 runId: currentRunId,
               },
               signal,
             );
             const costLabel = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
+            const modeLabel = res.dryRun === true ? 'Advisor (dry-run)' : 'Advisor';
             const sovereignLine =
               res.sovereign === true && res.sovereignReceipt !== undefined
                 ? `\n[Sovereign Z3 ${res.sovereignReceipt.status}: ${res.sovereignReceipt.checkedConfidentialCount} confidential term(s) checked, ${res.sovereignReceipt.alphaRenamedSymbolsCount} symbol(s) alpha-renamed, ${res.sovereignReceipt.redactedLiteralsCount} literal(s) redacted, sha256=${res.sovereignReceipt.payloadSha256.slice(0, 16)}]`
                 : '';
             return {
               ok: true,
-              output: `[Advisor: ${res.model} (${res.totalTokens} tok${costLabel})]${sovereignLine}\n${res.advice}`,
+              output: `[${modeLabel}: ${res.model} (${res.totalTokens} tok${costLabel})]${sovereignLine}\n${res.advice}`,
             };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };
@@ -919,14 +921,24 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
           if (options.workflow === undefined) {
             return { ok: false, output: 'Hierarchical code graph analysis is not available in this runtime.' };
           }
+          let targetImporterModule: string | undefined;
+          if (input.importersOf !== undefined) {
+            const resolvedTarget = resolveInsideWorkspace(session.cwd, input.importersOf);
+            if (!resolvedTarget.ok) {
+              return { ok: false, output: resolvedTarget.reason };
+            }
+            targetImporterModule = path.relative(session.cwd, resolvedTarget.absolutePath).split(path.sep).join('/');
+          }
           try {
+            const wantSkeleton =
+              targetImporterModule !== undefined ? input.includeSkeleton === true : input.includeSkeleton !== false;
             const res = await options.workflow.buildCodeGraph(
               {
                 cwd: session.cwd,
                 ...(input.focusPaths === undefined ? {} : { focusPaths: input.focusPaths }),
                 ...(input.sinceHead === undefined ? {} : { sinceHead: input.sinceHead }),
                 ...(input.maxFiles === undefined ? {} : { maxFiles: input.maxFiles }),
-                includeSkeleton: input.includeSkeleton !== false,
+                includeSkeleton: wantSkeleton,
                 ...(input.useLsp === undefined ? {} : { useLsp: input.useLsp }),
               },
               signal,
@@ -935,6 +947,88 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               res.summary,
               `graphDigest: ${res.graphDigest}`,
             ];
+
+            if (targetImporterModule !== undefined) {
+              const targetMod = res.modules.find((mod) => mod.path === targetImporterModule);
+              if (targetMod === undefined) {
+                return {
+                  ok: false,
+                  output: `Module "${targetImporterModule}" was not found in the indexed code graph (${res.scannedFilesCount} module(s) scanned).`,
+                };
+              }
+              const reverseAdj = new Map<string, Set<string>>();
+              const directSymbolMap = new Map<string, Set<string>>();
+              for (const edge of res.edges) {
+                if (!edge.resolved) continue;
+                let rev = reverseAdj.get(edge.to);
+                if (rev === undefined) {
+                  rev = new Set<string>();
+                  reverseAdj.set(edge.to, rev);
+                }
+                rev.add(edge.from);
+                if (edge.to === targetImporterModule && edge.from !== targetImporterModule) {
+                  let syms = directSymbolMap.get(edge.from);
+                  if (syms === undefined) {
+                    syms = new Set<string>();
+                    directSymbolMap.set(edge.from, syms);
+                  }
+                  for (const sym of edge.symbols) syms.add(sym);
+                }
+              }
+              const directImporters = [...directSymbolMap.keys()].sort();
+              const visited = new Set<string>([targetImporterModule]);
+              const queue: string[] = [...directImporters];
+              for (const direct of directImporters) visited.add(direct);
+              while (queue.length > 0) {
+                const curr = queue.shift()!;
+                const callers = reverseAdj.get(curr);
+                if (callers === undefined) continue;
+                for (const caller of callers) {
+                  if (!visited.has(caller)) {
+                    visited.add(caller);
+                    queue.push(caller);
+                  }
+                }
+              }
+              visited.delete(targetImporterModule);
+              const transitiveImporters = [...visited].sort();
+              const indirectImporters = transitiveImporters.filter((modPath) => !directSymbolMap.has(modPath));
+              const exportedSymbols = targetMod.symbols.filter((sym) => sym.exported);
+
+              lines.push(
+                `blast radius (${targetImporterModule}): ${directImporters.length} direct importer(s), ${transitiveImporters.length} total reverse-importer(s)`,
+              );
+              lines.push(`  exported symbols (${exportedSymbols.length}):`);
+              for (const sym of exportedSymbols.slice(0, 40)) {
+                lines.push(`    - ${sym.signature} [L${sym.startLine}-L${sym.endLine}]`);
+              }
+              if (directImporters.length === 0) {
+                lines.push('  direct importers: none');
+              } else {
+                lines.push(`  direct importers (${directImporters.length}):`);
+                for (const importer of directImporters) {
+                  const importedSyms = [...(directSymbolMap.get(importer) ?? [])].sort();
+                  const symClause = importedSyms.length > 0 ? ` (imports: ${importedSyms.join(', ')})` : '';
+                  lines.push(`    - ${importer}${symClause}`);
+                }
+              }
+              if (indirectImporters.length > 0) {
+                lines.push(`  indirect reverse-importers (${indirectImporters.length}): ${indirectImporters.join(', ')}`);
+              }
+            }
+
+            if (input.includeEdges === true) {
+              lines.push(`edges (${res.edges.length}):`);
+              for (const edge of res.edges.slice(0, 120)) {
+                const targetLabel = edge.resolved ? edge.to : `${edge.specifier} [external]`;
+                const symLabel = edge.symbols.length > 0 ? ` {${edge.symbols.join(', ')}}` : '';
+                lines.push(`  - ${edge.from} -> ${targetLabel}${symLabel}`);
+              }
+              if (res.edges.length > 120) {
+                lines.push(`  ... (${res.edges.length - 120} more edges)`);
+              }
+            }
+
             if (res.delta !== null) {
               lines.push(
                 `delta (${res.delta.baselineLabel}): +${res.delta.addedModules.length} added, ~${res.delta.modifiedModules.length} modified, -${res.delta.removedModules.length} removed, ${res.delta.unchangedModulesCount} unchanged`,
