@@ -59,6 +59,7 @@ import type {
   SessionForkResponse,
   SessionUndoRequest,
   SessionUndoResponse,
+  SovereignProofReceipt,
   UndoRevertedFile,
   Usage,
   WorktreeActionRequest,
@@ -82,6 +83,8 @@ import { EXACT_MODEL } from '../worker/exact-model.ts';
 import { readRunLimits } from '../worker/limits.ts';
 import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model-stream.ts';
 import type { ModelResult } from '../worker/model-stream.ts';
+import { defaultSovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
+import type { SovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
 import type { RunServiceDefaults } from './app.ts';
 import { ApiError, conflict, invalidRequest, notFound, serviceUnavailable } from './errors.ts';
 import type { RunNotifier } from './notifier.ts';
@@ -127,6 +130,7 @@ export type WorkflowServiceOptions = {
   readonly jobPeeker?: WorkflowJobPeeker;
   readonly execCommand?: ReturnType<typeof createHostExec>;
   readonly lspSymbolsOf?: (cwd: string, filePath: string, text: string, signal: AbortSignal) => Promise<readonly ExternalLspSymbol[]>;
+  readonly sovereignVerifier?: SovereignDeclassifyVerifier;
 };
 
 export type WorkflowService = {
@@ -147,6 +151,14 @@ const ADVISOR_SYSTEM_PROMPT = [
   'Provide concise, high-signal, actionable technical guidance to the executor agent or developer.',
   'Focus on root causes, edge cases, invariants, and concrete next steps without filler.',
 ].join(' ');
+
+const ADVISOR_SOVEREIGN_SYSTEM_PROMPT = [
+  ADVISOR_SYSTEM_PROMPT,
+  'The input has been declassified via Z3-proved Sovereign Split-Execution: identifiers are alpha-renamed to SYM_001..SYM_NNN, module paths are anonymized to MOD_001..MOD_NNN, and literals are replaced with placeholders.',
+  'Reference SYM_xxx and MOD_xxx directly in your guidance so the local runtime can rehydrate them.',
+].join(' ');
+
+const ENV_SECRET_KEY_PATTERN = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|COOKIE|BEARER|PAT)(?:_|$)/i;
 
 const ADVISOR_MAX_OUTPUT_TOKENS = 2048;
 const ADVISOR_MAX_FILE_CHARS = 12_000;
@@ -364,6 +376,7 @@ export const parsePsPgidRss = (stdout: string): Map<number, { pid: number; rssKb
 export const createWorkflowService = (options: WorkflowServiceOptions): WorkflowService => {
   const { store, clock, timers, files, random, lock, notifier } = options;
   const execHost = options.execCommand ?? createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
+  let fallbackSovereignVerifier: SovereignDeclassifyVerifier | undefined;
 
   const requireRootSession = (sessionId: string): Session => {
     const session = store.getSession(sessionId);
@@ -966,6 +979,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       Math.max(256, Math.min(capabilities.maxOutputTokens, outputReserveFor(capabilities))),
     );
 
+    const rawFiles: { path: string; content: string }[] = [];
     const fileBlocks: string[] = [];
     for (const relFile of (request.focusFiles ?? []).slice(0, 5)) {
       const trimmed = relFile.trim();
@@ -976,7 +990,9 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       }
       const content = await files.readTextFile(absPath).catch(() => undefined);
       if (content !== undefined) {
-        fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${content.slice(0, ADVISOR_MAX_FILE_CHARS)}\n\`\`\``);
+        const clipped = content.slice(0, ADVISOR_MAX_FILE_CHARS);
+        rawFiles.push({ path: trimmed, content: clipped });
+        fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${clipped}\n\`\`\``);
       }
     }
 
@@ -985,23 +1001,64 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
       runs.at(-1);
 
-    const promptParts: string[] = [`## Question\n${request.question.trim()}`];
-    if (request.context !== undefined && request.context.trim() !== '') {
-      promptParts.push(`## Provided Context\n${request.context.trim()}`);
+    const sovereignMode = request.sovereign === true;
+    let instructions = ADVISOR_SYSTEM_PROMPT;
+    let outboundText: string;
+    let sovereignReceipt: SovereignProofReceipt | undefined;
+    let rehydrateAdvice: ((advice: string) => string) | undefined;
+
+    if (sovereignMode) {
+      const verifier = options.sovereignVerifier ?? (fallbackSovereignVerifier ??= defaultSovereignDeclassifyVerifier(timers));
+      const envSecrets = Object.entries(session.env)
+        .filter(([key, val]) => ENV_SECRET_KEY_PATTERN.test(key) && typeof val === 'string' && val.trim().length >= 4)
+        .map(([, val]) => val.trim());
+      const verified = await verifier(
+        {
+          question: request.question.trim(),
+          ...(request.context !== undefined && request.context.trim() !== '' ? { context: request.context.trim() } : {}),
+          files: rawFiles,
+          workspaceRoot: session.cwd,
+          ...(envSecrets.length === 0 ? {} : { envSecrets }),
+        },
+        signal,
+      );
+      if (verified.receipt.status !== 'proved') {
+        const witnessNote =
+          verified.receipt.leakedWitness === undefined
+            ? ''
+            : ` (witness length=${verified.receipt.leakedWitness.length})`;
+        throw new ApiError({
+          status: 409,
+          type: 'conflict',
+          code: 'sovereign_proof_failed',
+          message: `Sovereign Split-Execution refused outbound consultation: Z3 non-interference proof returned ${verified.receipt.status}${witnessNote}.`,
+        });
+      }
+      instructions = ADVISOR_SOVEREIGN_SYSTEM_PROMPT;
+      outboundText = verified.outboundPayload;
+      sovereignReceipt = verified.receipt;
+      rehydrateAdvice = verified.rehydrate;
+    } else {
+      const promptParts: string[] = [`## Question\n${request.question.trim()}`];
+      if (request.context !== undefined && request.context.trim() !== '') {
+        promptParts.push(`## Provided Context\n${request.context.trim()}`);
+      }
+      if (fileBlocks.length > 0) {
+        promptParts.push(`## Workspace Files\n${fileBlocks.join('\n\n')}`);
+      }
+      outboundText = promptParts.join('\n\n');
     }
-    if (fileBlocks.length > 0) {
-      promptParts.push(`## Workspace Files\n${fileBlocks.join('\n\n')}`);
-    }
+
     const inputItems: InputItem[] = [
       {
         type: 'message',
         role: 'user',
-        content: [{ type: 'input_text', text: promptParts.join('\n\n') }],
+        content: [{ type: 'input_text', text: outboundText }],
       },
     ];
 
     const counted = await gateway.countTokens(
-      { model, input: inputItems, instructions: ADVISOR_SYSTEM_PROMPT, momonga: { ...EXACT_MODEL } },
+      { model, input: inputItems, instructions, momonga: { ...EXACT_MODEL } },
       { signal },
     );
 
@@ -1057,7 +1114,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         const startedAt = timers.monotonicMs();
         const body: CreateResponseBody = {
           model,
-          instructions: ADVISOR_SYSTEM_PROMPT,
+          instructions,
           input: inputItems,
           ...outputBoundOf(capabilities, admitted.maxOutputTokens),
           stream: true,
@@ -1152,15 +1209,26 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     if (terminal === undefined || terminal.kind === 'failed') {
       throw new ApiError({ status: 502, type: 'server_error', code: 'advisor_failed', message: `Advisor model ${model} did not return a completed response.` });
     }
-    const advice = assistantTextOf(terminal.response.output).trim();
+    const rawAdvice = assistantTextOf(terminal.response.output).trim();
+    const advice = rehydrateAdvice !== undefined && rawAdvice !== '' ? rehydrateAdvice(rawAdvice) : rawAdvice;
     const displayModel =
       options.modelListing !== undefined
         ? (displayMapOf((await options.modelListing(signal)).views).get(model) ?? model)
         : model;
+    if (sovereignMode && sovereignReceipt !== undefined && typeof store.recordAgentSessionEvent === 'function') {
+      store.recordAgentSessionEvent(store.rootSessionId(session.id), {
+        type: 'notice',
+        level: 'info',
+        code: 'sovereign_advisor_proved',
+        key: sovereignReceipt.payloadSha256,
+        message: `Sovereign Split-Execution Z3 proved (${sovereignReceipt.checkedConfidentialCount} confidential term(s), ${sovereignReceipt.alphaRenamedSymbolsCount} alpha-renamed symbol(s), payload sha256 ${sovereignReceipt.payloadSha256.slice(0, 16)}).`,
+      });
+    }
     return {
       model: displayModel,
       advice: advice === '' ? '(Advisor returned an empty response.)' : advice,
       ...recordedUsage,
+      ...(sovereignMode && sovereignReceipt !== undefined ? { sovereign: true, sovereignReceipt } : {}),
     };
   };
 

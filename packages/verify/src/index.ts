@@ -17,3 +17,16 @@ export { POLICY_FILE_FORMATS, PolicyFileError, loadExternalPolicyFiles, stripJso
 export type { LoadExternalPolicyOptions, LoadedExternalPolicy, PolicyFileFormat, ResolvedPolicyFileFormat, VerifyPolicyFilesOptions, VerifyPolicyFilesResult } from './external-policy.ts';
 export { verifyVigilAndSkillGuard } from './vigil-verify.ts';
 export type { SkillVerificationEntry, VigilVerifyInput } from './vigil-verify.ts';
+export {
+  declassifyForSovereignSplitExecution,
+  proveSovereignSplitExecution,
+  rehydrateSovereignAdvice,
+  verifySovereignDeclassificationWithZ3,
+} from './declassify-verify.ts';
+export type {
+  SovereignDeclassifiedBundle,
+  SovereignDeclassifyInput,
+  SovereignFileAttachment,
+  SovereignProveResult,
+  VerifySovereignInput,
+} from './declassify-verify.ts';

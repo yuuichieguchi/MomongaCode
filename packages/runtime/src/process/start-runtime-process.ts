@@ -60,7 +60,7 @@ import { createNodeSkillFileSystem, createSkillLoader } from '@momonga/skills';
 import { unaskedCommandsFor } from '@momonga/policy';
 import { DERIVED_CATCH_UP_PAGES, FIDELITY_PRUNE_BATCH_ROWS, isFatalStoreError, migrateRuntimeDatabase, openRuntimeStore } from '@momonga/store';
 import type { RuntimeStore } from '@momonga/store';
-import { createStandalonePolicyFileVerifier, productRuleVerifier } from './rule-verifier.ts';
+import { createSovereignDeclassifyVerifier, createStandalonePolicyFileVerifier, productRuleVerifier } from './rule-verifier.ts';
 import { folderPolicyVerification, mandateRunVerification } from './folder-verification.ts';
 import type { MandateRunSources } from './folder-verification.ts';
 import { supervisedGatewayStanding } from './supervised-gateway.ts';
@@ -1023,6 +1023,13 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           endLine: sym.range.end.line + 1,
         }));
       },
+      sovereignVerifier: createSovereignDeclassifyVerifier({
+        solver: options.ruleSolver,
+        paths,
+        locks: options.locks,
+        timers,
+        budgetMs: RULE_VERIFY_BUDGET_MS,
+      }),
     });
     ports.setWorkflowRef(workflowService);
     const diagnosticsPort = createDiagnosticsPort({

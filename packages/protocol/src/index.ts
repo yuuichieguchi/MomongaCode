@@ -503,11 +503,13 @@ export { CLIENT_ID_HEADER, CLIENT_KINDS, CLIENT_SOURCES, CLIENT_STARTED_AT_PATTE
 export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest, MoveClientRequest, SessionEndReason } from './run-api.ts';
 export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
 export type { ClientAttachedFrame, DaemonCurrentFrame, SessionSummariesResponse, SessionSummaryActivity, SessionSummaryView, StreamFailedFrame } from './run-api.ts';
-export { CODE_GRAPH_SYMBOL_CHANGES, CODE_GRAPH_SYMBOL_KINDS, CODE_GRAPH_SYMBOL_SOURCES, INBOX_WITHDRAW_OUTCOMES, JOB_WATCH_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MCP_REAP_REASONS, MODEL_KINDS, UNDO_FILE_ACTIONS, UNDO_SCOPES, WORKTREE_ACTIONS, attachmentSummaryOf, modelKindOf } from './run-api.ts';
+export { CODE_GRAPH_SYMBOL_CHANGES, CODE_GRAPH_SYMBOL_KINDS, CODE_GRAPH_SYMBOL_SOURCES, INBOX_WITHDRAW_OUTCOMES, JOB_WATCH_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MCP_REAP_REASONS, MODEL_KINDS, SOVEREIGN_PROOF_STATUSES, UNDO_FILE_ACTIONS, UNDO_SCOPES, WORKTREE_ACTIONS, attachmentSummaryOf, isSovereignProofReceipt, modelKindOf } from './run-api.ts';
 export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CarriedScreen, SessionScreen, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
 export type {
   AdvisorConsultRequest,
   AdvisorConsultResponse,
+  SovereignProofReceipt,
+  SovereignProofStatus,
   CodeGraphDeltaView,
   CodeGraphEdgeView,
   CodeGraphModuleView,

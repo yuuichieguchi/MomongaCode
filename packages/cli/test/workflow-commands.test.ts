@@ -72,8 +72,22 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
       outputTokens: 20,
       totalTokens: 120,
       costUsd: 0.0025,
+      sovereign: true,
+      sovereignReceipt: {
+        status: 'proved',
+        solver: 'z3 4.13',
+        payloadSha256: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+        checkedConfidentialCount: 14,
+        redactedLiteralsCount: 5,
+        alphaRenamedSymbolsCount: 9,
+        anonymizedModulesCount: 2,
+        rawBytes: 2000,
+        declassifiedBytes: 900,
+        tokenReductionRatio: 0.55,
+      },
     });
     expect(advText).toContain('[Advisor: claude-opus-advisor (120 tokens, $0.0025)]');
+    expect(advText).toContain('[Sovereign Z3 proved: 14 confidential term(s) checked, 9 symbol(s) alpha-renamed');
 
     const mcpText = formatMcpQuotaStatus({
       maxMemoryMb: 2048,
@@ -223,9 +237,9 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
     await registry.find('worktree')!.run('', ctx);
     expect(ctx.backend.manageWorktree).toHaveBeenCalledWith({ action: 'list', includePullRequests: true }, expect.any(AbortSignal));
 
-    await registry.find('advisor')!.run('--file src/index.ts Why is lock contention high?', ctx);
+    await registry.find('advisor')!.run('--sovereign --file src/index.ts Why is lock contention high?', ctx);
     expect(ctx.backend.consultAdvisor).toHaveBeenCalledWith(
-      { question: 'Why is lock contention high?', focusFiles: ['src/index.ts'] },
+      { question: 'Why is lock contention high?', focusFiles: ['src/index.ts'], sovereign: true },
       expect.any(AbortSignal),
     );
     expect(infos.some((line) => line.includes('Answer to: Why is lock contention high?'))).toBe(true);

@@ -1650,11 +1650,47 @@ export type McpReapResponse = {
   summary: string;
 };
 
+export const SOVEREIGN_PROOF_STATUSES = ['proved', 'refuted', 'unknown'] as const;
+export type SovereignProofStatus = (typeof SOVEREIGN_PROOF_STATUSES)[number];
+export type SovereignProofReceipt = {
+  status: SovereignProofStatus;
+  solver: string;
+  payloadSha256: string;
+  checkedConfidentialCount: number;
+  redactedLiteralsCount: number;
+  alphaRenamedSymbolsCount: number;
+  anonymizedModulesCount: number;
+  rawBytes: number;
+  declassifiedBytes: number;
+  tokenReductionRatio: number;
+  leakedWitness?: string;
+};
+
+export const isSovereignProofReceipt = (value: unknown): value is SovereignProofReceipt => {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate['status'] === 'string' &&
+    (SOVEREIGN_PROOF_STATUSES as readonly string[]).includes(candidate['status']) &&
+    typeof candidate['solver'] === 'string' &&
+    typeof candidate['payloadSha256'] === 'string' &&
+    typeof candidate['checkedConfidentialCount'] === 'number' &&
+    typeof candidate['redactedLiteralsCount'] === 'number' &&
+    typeof candidate['alphaRenamedSymbolsCount'] === 'number' &&
+    typeof candidate['anonymizedModulesCount'] === 'number' &&
+    typeof candidate['rawBytes'] === 'number' &&
+    typeof candidate['declassifiedBytes'] === 'number' &&
+    typeof candidate['tokenReductionRatio'] === 'number' &&
+    (candidate['leakedWitness'] === undefined || typeof candidate['leakedWitness'] === 'string')
+  );
+};
+
 export type AdvisorConsultRequest = {
   question: string;
   context?: string;
   runId?: string;
   focusFiles?: string[];
+  sovereign?: boolean;
 };
 export type AdvisorConsultResponse = {
   model: string;
@@ -1663,6 +1699,8 @@ export type AdvisorConsultResponse = {
   outputTokens: number;
   totalTokens: number;
   costUsd: number | null;
+  sovereign?: boolean;
+  sovereignReceipt?: SovereignProofReceipt;
 };
 
 export const JOB_WATCH_OUTCOMES = ['matched', 'exited', 'timeout'] as const;
@@ -2986,6 +3024,7 @@ export const RUN_API_SCHEMAS = {
         context: { type: 'string', maxLength: PROMPT_TEXT_MAX_CHARS },
         runId: { type: 'string', minLength: 1 },
         focusFiles: { type: 'array', items: { type: 'string', minLength: 1 } },
+        sovereign: boolean,
       },
       ['question'],
     ),
@@ -2999,6 +3038,34 @@ export const RUN_API_SCHEMAS = {
         outputTokens: nonNegativeInteger,
         totalTokens: nonNegativeInteger,
         costUsd: nullable({ type: 'number', minimum: 0 }),
+        sovereign: boolean,
+        sovereignReceipt: closed(
+          {
+            status: enumOf(SOVEREIGN_PROOF_STATUSES),
+            solver: string,
+            payloadSha256: string,
+            checkedConfidentialCount: nonNegativeInteger,
+            redactedLiteralsCount: nonNegativeInteger,
+            alphaRenamedSymbolsCount: nonNegativeInteger,
+            anonymizedModulesCount: nonNegativeInteger,
+            rawBytes: nonNegativeInteger,
+            declassifiedBytes: nonNegativeInteger,
+            tokenReductionRatio: { type: 'number', minimum: 0, maximum: 1 },
+            leakedWitness: string,
+          },
+          [
+            'status',
+            'solver',
+            'payloadSha256',
+            'checkedConfidentialCount',
+            'redactedLiteralsCount',
+            'alphaRenamedSymbolsCount',
+            'anonymizedModulesCount',
+            'rawBytes',
+            'declassifiedBytes',
+            'tokenReductionRatio',
+          ],
+        ),
       },
       ['model', 'advice', 'inputTokens', 'outputTokens', 'totalTokens', 'costUsd'],
     ),

@@ -578,4 +578,109 @@ describe('workflow service & HTTP routes', () => {
       change: 'signature_changed',
     });
   });
+
+  it('proves Z3 non-interference in sovereign advisor consultations, rehydrates advice locally, and fails closed on refutation', async () => {
+    const gateway = createFakeGateway(capabilitiesFor(100_000));
+    gateway.listed.push(MODEL_ID, OTHER_MODEL_ID);
+    gateway.roles = { analysis: OTHER_MODEL_ID };
+
+    const h = createInMemoryWorkflowHarness(() => ({
+      gateway: gateway as unknown as NonNullable<WorkflowServiceOptions['gateway']>,
+      modelListing: async () => ({
+        views: fakeViewsOf([MODEL_ID, OTHER_MODEL_ID]),
+        roles: { analysis: OTHER_MODEL_ID },
+      }),
+    }));
+
+    fs.writeFileSync(
+      path.join(h.layout.projectReal, 'proprietary-margin.ts'),
+      [
+        '// Top secret key sk-live-99887766554433221100',
+        'const PROPRIETARY_REBATE_FLOOR = 4250;',
+        'export function computeEnterpriseRebate(invoiceCents: number): number {',
+        '  return invoiceCents * PROPRIETARY_REBATE_FLOOR;',
+        '}',
+      ].join('\n'),
+    );
+
+    const session = h.store.createSession({
+      cwd: h.layout.projectReal,
+      env: { LANG: 'C', INTERNAL_API_SECRET: 'super-secret-env-value-777' },
+      permissionMode: 'manual',
+      model: MODEL_ID,
+      bypassAllowed: false,
+      additionalDirectories: [],
+      mcpServers: {},
+    });
+
+    gateway.script.push(
+      textStep('In MOD_001, SYM_002 multiplies SYM_003 by SYM_001 without overflow clamping.', {
+        usage: usageOf(90, 22),
+      }),
+    );
+
+    const advisorRoute = `/${['v1', 'sessions', session.id, 'advisor'].join('/')}`;
+    const res = await h.http('POST', advisorRoute, {
+      person: false,
+      body: {
+        question: 'Why does computeEnterpriseRebate overflow on invoiceCents in proprietary-margin.ts?',
+        context: 'Running with INTERNAL_API_SECRET super-secret-env-value-777',
+        focusFiles: ['proprietary-margin.ts'],
+        sovereign: true,
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expectSchema('AdvisorConsultResponse', res.json);
+    expect(res.json.sovereign).toBe(true);
+    expect(res.json.sovereignReceipt).toMatchObject({
+      status: 'proved',
+      anonymizedModulesCount: 1,
+    });
+    expect(res.json.advice).toContain('proprietary-margin.ts');
+    expect(res.json.advice).toContain('computeEnterpriseRebate');
+    expect(res.json.advice).toContain('invoiceCents');
+    expect(res.json.advice).toContain('PROPRIETARY_REBATE_FLOOR');
+
+    const sentText = JSON.stringify(gateway.streams.at(-1)?.body.input ?? []);
+    expect(sentText).not.toContain('computeEnterpriseRebate');
+    expect(sentText).not.toContain('PROPRIETARY_REBATE_FLOOR');
+    expect(sentText).not.toContain('sk-live-99887766554433221100');
+    expect(sentText).not.toContain('super-secret-env-value-777');
+    expect(sentText).not.toContain('4250');
+    expect(sentText).toContain('MOD_001');
+
+    const failGateway = createFakeGateway(capabilitiesFor(100_000));
+    failGateway.listed.push(MODEL_ID);
+    const hRefuted = createInMemoryWorkflowHarness(() => ({
+      gateway: failGateway as unknown as NonNullable<WorkflowServiceOptions['gateway']>,
+      sovereignVerifier: async () => ({
+        outboundPayload: 'leaked',
+        receipt: {
+          status: 'refuted',
+          solver: 'z3-test',
+          payloadSha256: 'a'.repeat(64),
+          checkedConfidentialCount: 3,
+          redactedLiteralsCount: 1,
+          alphaRenamedSymbolsCount: 2,
+          anonymizedModulesCount: 1,
+          rawBytes: 100,
+          declassifiedBytes: 80,
+          tokenReductionRatio: 0.2,
+          leakedWitness: 'sk-live-secret',
+        },
+        rehydrate: (s) => s,
+      }),
+    }));
+    const refutedSession = hRefuted.createSession();
+    const refused = await hRefuted.http('POST', `/v1/sessions/${refutedSession.id}/advisor`, {
+      person: false,
+      body: { question: 'Analyze leak', sovereign: true },
+    });
+    expect({ status: refused.status, code: refused.json?.error?.code }).toEqual({
+      status: 409,
+      code: 'sovereign_proof_failed',
+    });
+    expect(failGateway.streams).toHaveLength(0);
+  });
 });

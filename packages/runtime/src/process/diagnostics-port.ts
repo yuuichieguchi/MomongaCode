@@ -748,14 +748,19 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
                 question: input.question,
                 ...(input.context === undefined ? {} : { context: input.context }),
                 ...(input.focusFiles === undefined ? {} : { focusFiles: input.focusFiles }),
+                ...(input.sovereign === true ? { sovereign: true } : {}),
                 runId: currentRunId,
               },
               signal,
             );
             const costLabel = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
+            const sovereignLine =
+              res.sovereign === true && res.sovereignReceipt !== undefined
+                ? `\n[Sovereign Z3 ${res.sovereignReceipt.status}: ${res.sovereignReceipt.checkedConfidentialCount} confidential term(s) checked, ${res.sovereignReceipt.alphaRenamedSymbolsCount} symbol(s) alpha-renamed, ${res.sovereignReceipt.redactedLiteralsCount} literal(s) redacted, sha256=${res.sovereignReceipt.payloadSha256.slice(0, 16)}]`
+                : '';
             return {
               ok: true,
-              output: `[Advisor: ${res.model} (${res.totalTokens} tok${costLabel})]\n${res.advice}`,
+              output: `[Advisor: ${res.model} (${res.totalTokens} tok${costLabel})]${sovereignLine}\n${res.advice}`,
             };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };

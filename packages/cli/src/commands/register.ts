@@ -1168,13 +1168,15 @@ const registerWorkflow: CommandGroup = (program, deps) => {
     .option('--session <id>', 'session id for workspace and budget grounding')
     .option('--context <text>', 'supporting notes or constraints to include')
     .option('--file <path>', 'relative workspace file to attach; repeat for up to 5 files', collect, [])
+    .option('--sovereign', 'declassify literals and symbols, prove non-interference with Z3 before sending, and rehydrate symbols locally')
     .option('--json', 'print the consultation result as JSON')
-    .action(async (question: string[], options: { session?: string; context?: string; file: string[]; json?: true }) => {
+    .action(async (question: string[], options: { session?: string; context?: string; file: string[]; sovereign?: true; json?: true }) => {
       deps.complete(
         await advisorConsultCommand(deps.ports, await pathsOf(deps.ports), question.join(' '), {
           ...(options.session === undefined ? {} : { sessionId: options.session }),
           ...(options.context === undefined ? {} : { context: options.context }),
           focusFiles: options.file,
+          sovereign: options.sovereign === true,
           json: options.json === true,
         }),
       );
