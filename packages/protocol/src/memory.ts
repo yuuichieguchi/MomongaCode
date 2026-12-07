@@ -269,6 +269,11 @@ export type TraceAttestationCheck = {
   screenshotSha256?: string;
 };
 
+export type TraceAttestationSovereignConsultation = {
+  payloadSha256: string;
+  detail: string;
+};
+
 export type TraceAttestationEvidence = {
   runId: string;
   ledger: {
@@ -285,4 +290,5 @@ export type TraceAttestationEvidence = {
     permissionMode: string;
     policyDigest: string;
   };
+  sovereignConsultations?: TraceAttestationSovereignConsultation[];
 };

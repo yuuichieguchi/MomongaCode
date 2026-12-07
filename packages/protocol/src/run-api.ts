@@ -2751,6 +2751,10 @@ export const RUN_API_SCHEMAS = {
           },
           ['sandbox', 'sandboxNetwork', 'permissionMode', 'policyDigest'],
         ),
+        sovereignConsultations: {
+          type: 'array',
+          items: closed({ payloadSha256: string, detail: string }, ['payloadSha256', 'detail']),
+        },
       },
       ['runId', 'ledger', 'verifiedChecks', 'boundary'],
     ),

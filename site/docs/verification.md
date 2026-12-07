@@ -1,6 +1,6 @@
 # Formal verification
 
-MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, skill contracts, and taint reachability, 44 TLA+ specifications checked with TLC, and live operating-system sandbox checks.
+MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, skill contracts, taint reachability, and Sovereign Split-Execution non-interference, 44 TLA+ specifications checked with TLC, Ed25519 Proof-Carrying PR bundles verified offline, and live operating-system sandbox checks.
 
 ## 1. Z3 permission verification
 
@@ -39,7 +39,38 @@ momonga policy verify --file .claude/settings.json
 
 Every counterexample Z3 finds is replayed immediately against the real TypeScript decision function (`decide`), reporting a model mismatch if the solver model and implementation ever disagree.
 
-## 2. TLA+ model checking
+### Z3-proved Sovereign Split-Execution
+
+When a local session consults a hosted analysis model via `/advisor --sovereign` (`momonga advisor --sovereign` or `AdvisorConsult` with `sovereign: true`), MomongaCode enforces deterministic non-interference before any outbound model call:
+
+1. **Structural declassification.** Comments, string and template literals, high-entropy tokens, URLs, and credential-shaped environment values are redacted, workspace paths are anonymized to `MOD_001..MOD_NNN`, and private identifiers are alpha-renamed to `SYM_001..SYM_NNN` while preserving structural type and control-flow tokens.
+2. **Z3 QF_SLIA non-interference gate.** On a worker thread off the main event loop, Z3 proves over QF_SLIA string constraints that no confidential literal, secret, workspace path, or private identifier occurs as a substring or identifier token in the outbound payload, and proves structural non-vacuity (`length > 0`). If Z3 returns `refuted` or `unknown`, the consultation fails closed (`409 sovereign_proof_failed`) before contacting any model server.
+3. **Local symbol rehydration.** After the advisor replies using `SYM_xxx` and `MOD_xxx` placeholders, the local runtime rehydrates original symbol and module names locally and records a `sovereign_advisor_proved` receipt on the session for Proof-Carrying PR bundles.
+
+## 2. Proof-Carrying PR bundles & universal offline CI gate
+
+Run `/trace attest-pr` in a session (or `momonga trace attest-pr` / `TraceAttest` with `action: "attest-pr"`) to sign a self-contained Ed25519 Proof-Carrying PR bundle (`momonga-pr-proof-v1`) that binds:
+
+- **Workspace & execution ledger:** `git` HEAD commit, branch, `diffSha256`, changed files, PoEM HMAC-chained execution ledger status, post-mutation verified checks (including GUI E2E screenshot SHA-256 digests), and OS sandbox/network boundary settings.
+- **Z3 policy proof receipt:** Solver version, rule fingerprint, overall verdict, and per-property verdicts across the 8 Z3 properties.
+- **Taint & Sovereign Split-Execution provenance:** Whether the run ingested untrusted input (`tainted` and `taintReasons`), total and network tool step counts, and `sovereign_advisor_proved` payload SHA-256 receipts.
+
+Any CI runner or reviewer can verify the bundle in under `100ms` completely offline—without starting a daemon, loading Z3 WASM, or configuring a model—using `momonga trace verify-pr`:
+
+```sh
+# Generate a signed Proof-Carrying PR bundle and Markdown certificate:
+momonga trace attest-pr --out pr-proof.json --markdown
+
+# Verify offline in any shell or CI pipeline (no daemon, Z3 runtime, or model required):
+momonga trace verify-pr pr-proof.json \
+  --public-key trusted-ed25519.pub \
+  --check-git \
+  --require-checks \
+  --require-z3 \
+  --require-untainted
+```
+
+## 3. TLA+ model checking
 
 Core daemon, model routing, supervisor, memory, and sandbox protocols are specified in TLA+ under `specs/tla/` and model-checked with TLC in the test suite (`44` TLA+ modules, `579` configurations—`196` `check` rows and `383` `evidence` rows—covering `284,320,150` distinct states).
 
@@ -57,7 +88,7 @@ Core daemon, model routing, supervisor, memory, and sandbox protocols are specif
 - **Mandate secret-reach refutation (`shipped-dataset-mandates`).** Z3 refuted all six shipped `eval` dataset mandates with `secret-reach` because bare `Read`, `Glob`, and `Grep` allow rules opened secret locations (`~/.ssh`, keychains, and MomongaCode's home folder), tightening them to workspace-scoped rules (`Read(./**)`).
 - **Terminal reply drain across exit paths (`TerminalModes`).** TLA+ modelling across start, replies, suspend, external editor, handover, and exit paths ensured terminal replies are drained on every exit transition.
 
-## 3. Live OS sandbox check
+## 4. Live OS sandbox check
 
 Run `/sandbox check` in an interactive `momonga` session (or `momonga sandbox check` / `momonga sandbox check --json` from the shell) to verify the operating-system sandbox and egress proxy on the current machine inside an isolated temporary workspace (never touching real credentials or `~/.momonga`):
 

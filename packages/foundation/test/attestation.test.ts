@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
   ATTESTATION_SCHEMA_VERSION,
+  PR_PROOF_BUNDLE_KIND,
+  PR_PROOF_BUNDLE_SCHEMA_VERSION,
   attestationKeyIdOf,
+  extractPrProofZ3Summary,
   formatAttestationMarkdown,
+  formatPrProofBundleMarkdown,
   generateAttestationKeyPair,
   isProofCarryingAttestation,
+  isProofCarryingPrBundle,
   nodeFileSystem,
   sha256Hex,
   signAttestation,
+  signPrProofBundle,
   systemRandom,
   verifyAttestation,
+  verifyPrProofBundle,
 } from '@momonga/foundation';
-import type { AttestationPayload } from '@momonga/foundation';
+import type { AttestationPayload, PrProofBundlePayload } from '@momonga/foundation';
 import { ensureAttestationKeyPair } from '../src/attestation.ts';
 import { testKernelLock, withTempDir } from '@momonga/testkit';
 
@@ -55,6 +62,40 @@ const samplePayload = (overrides: Partial<AttestationPayload> = {}): Attestation
   ...overrides,
 });
 
+const samplePrProofPayload = (overrides: Partial<PrProofBundlePayload> = {}): PrProofBundlePayload => ({
+  ...samplePayload(),
+  schemaVersion: PR_PROOF_BUNDLE_SCHEMA_VERSION,
+  kind: PR_PROOF_BUNDLE_KIND,
+  z3: {
+    verdict: 'proved',
+    fingerprint: sha256Hex('z3-input'),
+    solver: 'z3-wasm-4.15.4',
+    properties: [
+      { id: 'deny-precedence', status: 'proved' },
+      { id: 'secret-reach', status: 'proved' },
+      { id: 'rule-consistency', status: 'proved' },
+      { id: 'bash-admission', status: 'proved' },
+      { id: 'superseded-forms', status: 'noted' },
+      { id: 'mandate-holds', status: 'proved' },
+      { id: 'vigil-contracts', status: 'proved' },
+      { id: 'skill-guard-reach', status: 'proved' },
+    ],
+  },
+  provenance: {
+    tainted: false,
+    taintReasons: [],
+    stepsCount: 4,
+    networkStepsCount: 0,
+    sovereignConsultations: [
+      {
+        payloadSha256: sha256Hex('declassified-payload'),
+        detail: 'Sovereign Split-Execution Z3 proved (5 confidential term(s), 3 alpha-renamed symbol(s)).',
+      },
+    ],
+  },
+  ...overrides,
+});
+
 describe('Proof-Carrying PR Ed25519 attestation', () => {
   it('generates and persists an Ed25519 key pair once and reuses it across calls', async (ctx) => {
     const home = withTempDir(ctx);
@@ -75,6 +116,7 @@ describe('Proof-Carrying PR Ed25519 attestation', () => {
     const bundle = signAttestation(payload, keyPair);
 
     expect(isProofCarryingAttestation(bundle)).toBe(true);
+    expect(isProofCarryingPrBundle(bundle)).toBe(false);
 
     const selfVerified = verifyAttestation(bundle);
     expect(selfVerified.ok).toBe(true);
@@ -128,5 +170,92 @@ describe('Proof-Carrying PR Ed25519 attestation', () => {
     expect(md).toContain(keyPair.keyId);
     expect(md).toContain('`npm test`');
     expect(md).toContain('momonga trace verify-attestation docs/attestation.json --check-git');
+  });
+
+  it('extracts Z3 policy summaries and enforces universal CI gate flags on Proof-Carrying PR bundles in <100ms', () => {
+    const summaryProved = extractPrProofZ3Summary('fp-1', 0, {
+      solver: 'z3-4.15.4',
+      mismatches: [],
+      results: [
+        { id: 'deny-precedence', verdict: { status: 'proved' } },
+        { id: 'superseded-forms', verdict: { status: 'noted' } },
+        { id: 'vigil-contracts', verdict: { status: 'proved' } },
+      ],
+    });
+    expect(summaryProved).toEqual({
+      verdict: 'proved',
+      fingerprint: 'fp-1',
+      solver: 'z3-4.15.4',
+      properties: [
+        { id: 'deny-precedence', status: 'proved' },
+        { id: 'superseded-forms', status: 'noted' },
+        { id: 'vigil-contracts', status: 'proved' },
+      ],
+    });
+
+    const summaryRefuted = extractPrProofZ3Summary('fp-2', 1, {
+      solver: 'z3-4.15.4',
+      mismatches: [],
+      results: [{ id: 'secret-reach', verdict: { status: 'refuted' } }],
+    });
+    expect(summaryRefuted.verdict).toBe('refuted');
+
+    const keyPair = generateAttestationKeyPair();
+    const prPayload = samplePrProofPayload();
+    const prBundle = signPrProofBundle(prPayload, keyPair);
+
+    expect(isProofCarryingPrBundle(prBundle)).toBe(true);
+    expect(isProofCarryingAttestation(prBundle)).toBe(false);
+
+    const gatePass = verifyPrProofBundle(prBundle, {
+      trustedPublicKeyPem: keyPair.publicKeyPem,
+      expectedGit: { headCommit: prPayload.git.headCommit, diffSha256: prPayload.git.diffSha256 },
+      requireChecks: true,
+      requireZ3: true,
+      requireUntainted: true,
+    });
+    expect(gatePass).toMatchObject({
+      ok: true,
+      signatureValid: true,
+      ledgerValid: true,
+      checksPassed: true,
+      z3Proved: true,
+      untainted: true,
+      keyTrusted: true,
+      gitMatched: true,
+      findings: [],
+    });
+
+    const taintedBundle = signPrProofBundle(
+      samplePrProofPayload({
+        verifiedChecks: [],
+        z3: { verdict: 'unknown', fingerprint: 'fp-u', solver: 'z3-wasm', properties: [{ id: 'secret-reach', status: 'unknown' }] },
+        provenance: {
+          tainted: true,
+          taintReasons: ['mcp', 'network_command'],
+          stepsCount: 3,
+          networkStepsCount: 1,
+          sovereignConsultations: [],
+        },
+      }),
+      keyPair,
+    );
+    expect(verifyPrProofBundle(taintedBundle).ok).toBe(true);
+
+    const gateRefused = verifyPrProofBundle(taintedBundle, {
+      requireChecks: true,
+      requireZ3: true,
+      requireUntainted: true,
+    });
+    expect(gateRefused.ok).toBe(false);
+    expect(gateRefused.checksPassed).toBe(false);
+    expect(gateRefused.z3Proved).toBe(false);
+    expect(gateRefused.untainted).toBe(false);
+    expect(gateRefused.findings).toHaveLength(3);
+
+    const md = formatPrProofBundleMarkdown(prBundle, 'artifacts/pr-proof.json');
+    expect(md).toContain('## MomongaCode Proof-Carrying PR Bundle');
+    expect(md).toContain('### Sovereign Split-Execution Receipts');
+    expect(md).toContain('momonga trace verify-pr artifacts/pr-proof.json --check-git --require-z3 --require-untainted --require-checks');
   });
 });

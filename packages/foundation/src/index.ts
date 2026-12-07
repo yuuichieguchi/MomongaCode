@@ -500,18 +500,28 @@ export type { UnixSocketPolicy } from './unix-socket-policy.ts';
 export { signalsOf } from './platform/signals.ts';
 export {
   ATTESTATION_SCHEMA_VERSION,
+  PR_PROOF_BUNDLE_KIND,
+  PR_PROOF_BUNDLE_SCHEMA_VERSION,
   attestationKeyIdOf,
   ensureAttestationKeyPair,
+  extractPrProofZ3Summary,
   formatAttestationMarkdown,
+  formatPrProofBundleMarkdown,
   generateAttestationKeyPair,
   isProofCarryingAttestation,
+  isProofCarryingPrBundle,
   signAttestation,
+  signPrProofBundle,
   verifyAttestation,
+  verifyPrProofBundle,
 } from './attestation.ts';
 export type {
   AttestationGitSnapshot,
   AttestationKeyPair,
   AttestationPayload,
   AttestationVerificationResult,
+  PrProofBundlePayload,
+  PrProofVerificationResult,
   ProofCarryingAttestation,
+  ProofCarryingPrBundle,
 } from './attestation.ts';

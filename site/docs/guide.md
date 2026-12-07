@@ -37,7 +37,8 @@ MomongaCode backs its permission rules, execution ledgers, skills, and OS sandbo
 | --- | --- | --- |
 | **Z3 policy & skill proofs** | Deny precedence, secret reachability (with counterexamples replayed against the real decision function), VIGIL skill/trace contracts, and SkillGuard taint-to-sink confinement; `--file` checks standalone `settings.json` or `opencode.json` files offline | `/policy verify` · `PolicyVerify` |
 | **TLA+ state machines** | Core runtime, approval, handover, and verification state machines model-checked against 44 TLA+ specifications | [Formal verification](verification.md) |
-| **Ledgers & PR attestations** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR attestations verified offline | `/trace verify`, `/trace attest` · `TraceInspect`, `TraceAttest` |
+| **Sovereign Split-Execution** | Declassifies comments, literals, paths, and private identifiers and proves Z3 QF_SLIA non-interference before consulting a hosted advisor model | `/advisor --sovereign` · `AdvisorConsult` |
+| **Ledgers & Proof-Carrying PR bundles** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR bundles (binding ledger, Z3 policy proof, taint, and sovereign receipts) verified offline in `<100ms` | `/trace verify`, `/trace attest-pr`, `/trace verify-pr` · `TraceInspect`, `TraceAttest` |
 | **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
 | **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
 | **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
@@ -99,6 +100,7 @@ Every token-saving mechanism is on by default; each has a setting only so you ca
 
 | Mechanism | Default | Turn off / configure | What it does |
 | --- | --- | --- | --- |
+| **Hierarchical code graph** | On demand | `/context graph`, `CodeGraph` | Extracts multi-language L0 symbol/import skeletons (with optional LSP enrichment), per-symbol SHA-256 signature/body hashes, and transitive reverse-importer deltas against `git HEAD` (`--since-head`). |
 | **Prompt cache** | On | `context.cachePrefix: false` | Keeps the leading request prefix stable across turns so provider prompt caches hit reliably, and reports a notice if fewer leading items are preserved than expected. |
 | **Tool deferral** | On | `tools.deferral: false` | After 20 runs in a folder, replaces tools never called in the last 20 runs with a one-line catalog and `LoadTools`; full schemas are sent only when loaded. |
 | **Concise tool descriptions** | On | `tools.conciseDescriptions: false` | Sends concise tool descriptions to reduce fixed per-turn token overhead. |
@@ -347,7 +349,7 @@ The commands you will use most:
 | `/inspect [tab]` | Open the real-time Agent Inspector (`overview`, `context`, `memory`, `usage`, `execution`) to analyze context, memories, cache diffs, cost and execution. |
 | `/report [run-id]` | Show the verification report of a run: what passed, failed or was not run. |
 | `/cost [--breakdown]` | Show the model cost of a run, a session or this folder. |
-| `/trace [run-id]` | Show the model and tool spans of a run; `/trace verify [run-id]` checks its PoEM execution ledger, `/trace attest [run-id]` signs an Ed25519 Proof-Carrying PR attestation, `/trace verify-attestation <file>` verifies it offline, and `/trace pubkey` prints the signing public key. |
+| `/trace [run-id]` | Show the model and tool spans of a run; `/trace verify [run-id]` checks its PoEM execution ledger, `/trace attest [run-id]` and `/trace attest-pr [run-id]` sign Ed25519 execution attestations and Proof-Carrying PR bundles, `/trace verify-attestation <file>` and `/trace verify-pr <file>` verify them offline, and `/trace pubkey` prints the signing public key. |
 | `/delegate <mandate> <request>` | Hand a request over under a mandate of your settings. |
 
 [Slash commands](reference.md#slash-commands) in the reference lists every command with its arguments and subcommands. To view or edit model settings, open `/model` and choose `Model settings…`, or open `Models` inside `/config`.
@@ -431,7 +433,9 @@ You do not need to memorize slash commands to use MomongaCode's verification and
 | --- | --- | --- | --- |
 | *"Verify this folder's permission rules (or `.claude/settings.json`) with Z3"* | `PolicyVerify` | `/policy verify` | Read-only (auto-allowed) |
 | *"Check our OS sandbox and egress-proxy boundaries"* | `SandboxCheck` | `/sandbox check` | Read-only (auto-allowed) |
-| *"Create a signed Proof-Carrying PR attestation (or verify `att.json`)"* | `TraceAttest` | `/trace attest`, `/trace verify-attestation`, `/trace pubkey` | Read-only auto-allowed; writing `out` asks in `manual` mode (protected paths always ask) |
+| *"Map this folder's symbol graph and changed contracts since HEAD"* | `CodeGraph` | `/context graph` | Read-only (auto-allowed) |
+| *"Consult the advisor model under Z3-proved Sovereign Split-Execution"* | `AdvisorConsult` | `/advisor --sovereign` | Read-only (auto-allowed; fails closed if Z3 non-interference is not proved) |
+| *"Create a signed Proof-Carrying PR bundle (or verify `pr-proof.json`)"* | `TraceAttest` | `/trace attest-pr`, `/trace verify-pr`, `/trace attest`, `/trace verify-attestation`, `/trace pubkey` | Read-only auto-allowed; writing `out` asks in `manual` mode (protected paths always ask) |
 | *"Turn our last run into a Z3-verified skill (preview first)"* | `SkillEvolve` | `/skills evolve` | `dryRun` preview auto-allowed; saving `SKILL.md` always requires human approval |
 | *"Verify the desktop app against `.momonga/gui-e2e.json`"* | `ComputerVerify` | `/computer-use verify` | Interactive + `/computer-use on` + human approval (blocked in `plan` mode) |
 | *"Inspect our skills and VIGIL / SkillGuard contracts"* | `SkillInspect` | `/skills inspect` | Read-only (auto-allowed) |
@@ -448,7 +452,7 @@ Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hoo
 | `/reliability`, `momonga reliability` | Summarize run outcomes over a period (completed, recovered, repeated work, human interventions, budget hits, time, and cost) grouped by model, mode, agent, origin, or period (`--json`, `--out <file>`). |
 | `/skills inspect`, `momonga skill inspect` | Inspect discovered skills, declarative `policy:` contracts, `security.vigil` / `security.skillGuard` settings, and monotonic narrowing notes of the current folder (`[name]`, `--json`). |
 | `/skills evolve`, `momonga skill evolve` | Distill a completed, untainted run with a clean execution ledger into a least-privilege `SKILL.md` after proving its VIGIL and SkillGuard contracts with Z3 (`<name> [run-id]`, `--dry-run`, `--user`, `--json`). |
-| `/trace attest`, `momonga trace attest` | Sign an Ed25519 Proof-Carrying PR attestation binding git HEAD, diff SHA-256, execution ledger, and post-mutation verified checks (`--out <file>`, `--markdown`, `--json`); verify offline with `/trace verify-attestation <file> --check-git`. |
+| `/trace attest-pr`, `momonga trace attest-pr` | Sign an Ed25519 Proof-Carrying PR bundle binding git HEAD, diff SHA-256, PoEM execution ledger, post-mutation verified checks, Z3 8-property policy verdict, taint provenance, and Sovereign Split-Execution receipts (`--out <file>`, `--markdown`, `--json`); verify offline in `<100ms` with `momonga trace verify-pr <file> --check-git --require-checks --require-z3 --require-untainted` (or `/trace attest` and `/trace verify-attestation` for ledger-only attestations). |
 | `/computer-use verify`, `momonga computer-use verify` | Run a declarative 3-OS GUI E2E verification spec against a live desktop app (`<spec-path>`, `--enable`, `--json`), recording accessibility assertions and screenshot SHA-256 digests. |
 | `/sandbox check`, `momonga sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host (`--json`). |
 | `momonga eval bench <folder>` | Execute every bench case in `<folder>` against one model in fresh repo copies and score each with its oracle. Compare reports with `momonga eval compare <baseline> <candidate> --gate reliability`. |
@@ -483,7 +487,8 @@ Completion conditions are fixed when a run starts and come from the union of thr
 - **Session branching (`/fork` and `SessionFork`):** Run `/fork` (`--from-run <run-id>`, `--keep-turns <n>`, `--no-summary`, `--stay`, `--dry-run`, or `momonga fork`) to branch from an earlier turn into a new session carrying a condensed branch summary of dropped exploratory turns. Previewing with `SessionFork` (`dryRun: true`) is auto-allowed; creating a branched session requires human approval.
 - **Parallel isolated worktrees (`/worktree`, `/delegate --worktree`, `WorktreeManage`, and `Agent` `isolation: "worktree"`):** Inspect, create, remove, or prune git worktrees under `.momonga/worktrees/` with `/worktree` (or `momonga worktree`), rolling up dirty state, live sessions, and open forge pull requests. Delegate mandated work into a fresh worktree with `/delegate --worktree <mandate> <prompt>`, or let `Agent` spawn isolated subagents (`isolation: "worktree"`, gated by human approval).
 - **MCP memory and idle bounds (`/mcp status`, `/mcp reap`, and `McpInspect`):** Configure `mcp.maxMemoryMb` and `mcp.idleReapMs` in user settings (or `/config`), inspect live process resident memory and idle timers with `/mcp status` (`momonga mcp status` or `McpInspect`), and reap idle or over-budget MCP connections with `/mcp reap` (`momonga mcp reap`, gated by human approval when invoked via `McpInspect`).
-- **Advisor consultation (`/advisor` and `AdvisorConsult`):** Consult `models.roles.analysis` without handing over tool execution via `/advisor [--file <path>] <question>` (`momonga advisor` or the read-only `AdvisorConsult` tool), bounded within the run budget and workspace read rules.
+- **Hierarchical code graph (`/context graph` and `CodeGraph`):** Build a deterministic L0 symbol and import skeleton with per-symbol signature/body SHA-256 hashes, optional active LSP enrichment (`--lsp`), and symbol-level delta invalidation against `git HEAD` (`--since-head`) via `/context graph` (`momonga context graph` or `CodeGraph`).
+- **Advisor consultation & Sovereign Split-Execution (`/advisor` and `AdvisorConsult`):** Consult `models.roles.analysis` without handing over tool execution via `/advisor [--sovereign] [--file <path>] <question>` (`momonga advisor` or the read-only `AdvisorConsult` tool). With `--sovereign` (`sovereign: true`), comments and literals are redacted, private symbols are alpha-renamed, Z3 proves QF_SLIA non-interference before outbound transmission, and advice is rehydrated locally.
 - **Event-driven background job watching (`/jobs watch` and `JobWatch`):** Wait on a running background job until an output line matches a regex or the job exits via `/jobs watch <job-id>` (`momonga jobs watch` or the built-in `JobWatch` tool) without advancing the `BashOutput` read offset.
 
 ## 6. Configuration

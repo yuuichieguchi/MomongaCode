@@ -27,7 +27,12 @@ import type { Handler, RouteRegistrar } from './app.ts';
 
 export type ReportRouteDeps = {
   store: Pick<RuntimeStore, 'runFacts' | 'permissionReviews' | 'getRun'> &
-    Partial<Pick<RuntimeStore, 'executionLedger' | 'getSession' | 'readRunEventsOfTypes' | 'rootSessionId'>>;
+    Partial<
+      Pick<
+        RuntimeStore,
+        'executionLedger' | 'getSession' | 'readRunEventsOfTypes' | 'readSessionEvents' | 'rootSessionId'
+      >
+    >;
   sandboxBackend?: string;
   sandboxKind?: (signal: AbortSignal) => Promise<string>;
   permissionRules?: (session: Session, signal: AbortSignal) => Promise<readonly PermissionRule[]>;
@@ -37,6 +42,29 @@ export type ReportRouteDeps = {
   reportCost: (runIds: readonly string[], signal: AbortSignal) => Promise<RunCostView[]>;
   runTraceContent: (runId: string, after: number, limit: number, signal: AbortSignal) => Promise<TraceContentPage>;
   recomputeFacts: (runIds: readonly string[], signal: AbortSignal) => Promise<ReportRecomputePage>;
+};
+
+const collectSovereignConsultations = (
+  store: ReportRouteDeps['store'],
+  sessionId: string,
+): { payloadSha256: string; detail: string }[] => {
+  if (typeof store.readSessionEvents !== 'function') return [];
+  const rootId = typeof store.rootSessionId === 'function' ? store.rootSessionId(sessionId) : sessionId;
+  const seen = new Set<string>();
+  const collected: { payloadSha256: string; detail: string }[] = [];
+  for (const event of store.readSessionEvents(rootId, 0, 2000)) {
+    if (
+      event.type === 'notice' &&
+      event.code === 'sovereign_advisor_proved' &&
+      typeof event.key === 'string' &&
+      event.key !== '' &&
+      !seen.has(event.key)
+    ) {
+      seen.add(event.key);
+      collected.push({ payloadSha256: event.key, detail: event.message });
+    }
+  }
+  return collected;
 };
 
 const limitOf = (raw: string | undefined): number => pageLimitOf(raw, REPORT_PAGE_ROWS);
@@ -113,12 +141,14 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     const sandboxNetwork = session?.sandboxNetwork ?? 'ask';
     const sandbox = deps.sandboxKind === undefined ? (deps.sandboxBackend ?? 'unknown') : await deps.sandboxKind(context.req.raw.signal);
     const policyDigest = sha256Hex(`${sandbox}:${sandboxNetwork}:${permissionMode}:${session?.cwd ?? ''}`);
+    const sovereignConsultations = collectSovereignConsultations(deps.store, run.sessionId);
     if (deps.store.executionLedger === undefined) {
       const empty: TraceAttestationEvidence = {
         runId: id,
         ledger: { status: 'unsealed', entries: 0, lastMutationSeq: 0, tailMac: null, findingsCount: 0 },
         verifiedChecks: [],
         boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+        sovereignConsultations,
       };
       return json(empty, 200);
     }
@@ -144,6 +174,7 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
         ledgerMac: c.ledgerMac,
       })),
       boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+      sovereignConsultations,
     };
     return json(evidence, 200);
   };

@@ -3,14 +3,21 @@ import { defaultSandboxSetting, defaultSecuritySettings, mergeSkillPolicySpec } 
 import {
   ATTESTATION_SCHEMA_VERSION,
   MINIMAL_CHILD_PATH,
+  PR_PROOF_BUNDLE_KIND,
+  PR_PROOF_BUNDLE_SCHEMA_VERSION,
   createHostExec,
   ensureAttestationKeyPair,
+  extractPrProofZ3Summary,
   formatAttestationMarkdown,
+  formatPrProofBundleMarkdown,
   isProofCarryingAttestation,
+  isProofCarryingPrBundle,
   parseOutsideJson,
   sha256Hex,
   signAttestation,
+  signPrProofBundle,
   verifyAttestation,
+  verifyPrProofBundle,
   writeFileAtomically,
 } from '@momonga/foundation';
 import type {
@@ -21,7 +28,10 @@ import type {
   FileSystem,
   HelperSelf,
   KernelLockMechanism,
+  PrProofBundlePayload,
+  PrProofVerificationResult,
   ProofCarryingAttestation,
+  ProofCarryingPrBundle,
   Random,
 } from '@momonga/foundation';
 import type {
@@ -171,6 +181,48 @@ const formatAttestationVerification = (result: AttestationVerificationResult, fi
   return lines.join('\n');
 };
 
+const formatPrProofVerification = (result: PrProofVerificationResult, filePath: string): string => {
+  const lines = [
+    `pr-proof ${filePath}: ${result.ok ? 'VALID' : 'INVALID'}`,
+    `  key: ${result.keyId} (${result.keyTrusted ? 'trusted' : 'self-contained'})`,
+    `  signature: ${result.signatureValid ? 'valid' : 'invalid'}`,
+    `  ledger: ${result.ledgerValid ? 'valid' : 'invalid'}`,
+    `  checks: ${result.checksPassed ? 'passed' : 'none-or-failed'}`,
+    `  z3 policy: ${result.z3Proved ? 'proved' : 'not-proved'}`,
+    `  provenance: ${result.untainted ? 'untainted' : 'tainted'}`,
+  ];
+  if (result.gitMatched !== null) {
+    lines.push(`  git workspace: ${result.gitMatched ? 'matched' : 'mismatch'}`);
+  }
+  for (const finding of result.findings) {
+    lines.push(`  finding: ${finding}`);
+  }
+  return lines.join('\n');
+};
+
+const collectSovereignConsultationsFromStore = (
+  store: RuntimeStore,
+  sessionId: string,
+): { payloadSha256: string; detail: string }[] => {
+  if (typeof store.readSessionEvents !== 'function') return [];
+  const rootId = typeof store.rootSessionId === 'function' ? store.rootSessionId(sessionId) : sessionId;
+  const seen = new Set<string>();
+  const list: { payloadSha256: string; detail: string }[] = [];
+  for (const event of store.readSessionEvents(rootId, 0, 2000)) {
+    if (
+      event.type === 'notice' &&
+      event.code === 'sovereign_advisor_proved' &&
+      typeof event.key === 'string' &&
+      event.key !== '' &&
+      !seen.has(event.key)
+    ) {
+      seen.add(event.key);
+      list.push({ payloadSha256: event.key, detail: event.message });
+    }
+  }
+  return list;
+};
+
 const defaultRunIdFor = (store: RuntimeStore, session: Session, currentRunId: string, preferPreviousCompleted: boolean): string => {
   if (!preferPreviousCompleted) return currentRunId;
   const completedInSession = store
@@ -198,12 +250,14 @@ const buildAttestationEvidence = async (
   const permissionMode = session?.permissionMode ?? 'default';
   const sandboxNetwork = session?.sandboxNetwork ?? 'ask';
   const policyDigest = sha256Hex(`${sandbox}:${sandboxNetwork}:${permissionMode}:${session?.cwd ?? ''}`);
+  const sovereignConsultations = collectSovereignConsultationsFromStore(store, run.sessionId);
   if (store.executionLedger === undefined) {
     return {
       runId,
       ledger: { status: 'unsealed', entries: 0, lastMutationSeq: 0, tailMac: null, findingsCount: 0 },
       verifiedChecks: [],
       boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+      sovereignConsultations,
     };
   }
   const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId);
@@ -228,6 +282,7 @@ const buildAttestationEvidence = async (
       ledgerMac: c.ledgerMac,
     })),
     boundary: { sandbox, sandboxNetwork, permissionMode, policyDigest },
+    sovereignConsultations,
   };
 };
 
@@ -268,7 +323,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             };
           }
 
-          if (action === 'verify') {
+          if (action === 'verify' || action === 'verify-pr') {
             const rawPath = input.filePath ?? '';
             const resolved = resolveInsideWorkspace(session.cwd, rawPath);
             if (!resolved.ok) return { ok: false, output: resolved.reason };
@@ -284,6 +339,52 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             } catch (error) {
               return { ok: false, output: `Invalid JSON in ${rawPath}: ${error instanceof Error ? error.message : String(error)}` };
             }
+            let trustedPublicKeyPem: string | undefined;
+            if (input.publicKeyPath !== undefined) {
+              const keyCandidate = path.resolve(session.cwd, input.publicKeyPath);
+              const attestationDir = path.join(momongaRoot, 'attestation');
+              if (!isPathWithin(session.cwd, keyCandidate) && !isPathWithin(attestationDir, keyCandidate)) {
+                return { ok: false, output: `Public key path ${input.publicKeyPath} must be inside the workspace or ${attestationDir}.` };
+              }
+              try {
+                trustedPublicKeyPem = await options.files.readTextFile(keyCandidate);
+              } catch (error) {
+                return { ok: false, output: `Cannot read public key ${input.publicKeyPath}: ${error instanceof Error ? error.message : String(error)}` };
+              }
+            }
+            const expectedGit = input.checkGit === true ? await collectGitSnapshot(execGit, session.cwd, signal) : undefined;
+
+            if (action === 'verify-pr') {
+              if (!isProofCarryingPrBundle(parsed)) {
+                return {
+                  ok: false,
+                  output: formatPrProofVerification(
+                    {
+                      ok: false,
+                      signatureValid: false,
+                      ledgerValid: false,
+                      checksPassed: false,
+                      z3Proved: false,
+                      untainted: false,
+                      keyId: 'unknown',
+                      keyTrusted: false,
+                      gitMatched: null,
+                      findings: ['File is not a valid MomongaCode Proof-Carrying PR bundle JSON document.'],
+                    },
+                    rawPath,
+                  ),
+                };
+              }
+              const prResult = verifyPrProofBundle(parsed, {
+                ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
+                ...(expectedGit === undefined ? {} : { expectedGit }),
+                ...(input.requireChecks === true ? { requireChecks: true } : {}),
+                ...(input.requireZ3 === true ? { requireZ3: true } : {}),
+                ...(input.requireUntainted === true ? { requireUntainted: true } : {}),
+              });
+              return { ok: prResult.ok, output: formatPrProofVerification(prResult, rawPath) };
+            }
+
             if (!isProofCarryingAttestation(parsed)) {
               return {
                 ok: false,
@@ -301,20 +402,6 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
                 ),
               };
             }
-            let trustedPublicKeyPem: string | undefined;
-            if (input.publicKeyPath !== undefined) {
-              const keyCandidate = path.resolve(session.cwd, input.publicKeyPath);
-              const attestationDir = path.join(momongaRoot, 'attestation');
-              if (!isPathWithin(session.cwd, keyCandidate) && !isPathWithin(attestationDir, keyCandidate)) {
-                return { ok: false, output: `Public key path ${input.publicKeyPath} must be inside the workspace or ${attestationDir}.` };
-              }
-              try {
-                trustedPublicKeyPem = await options.files.readTextFile(keyCandidate);
-              } catch (error) {
-                return { ok: false, output: `Cannot read public key ${input.publicKeyPath}: ${error instanceof Error ? error.message : String(error)}` };
-              }
-            }
-            const expectedGit = input.checkGit === true ? await collectGitSnapshot(execGit, session.cwd, signal) : undefined;
             const result = verifyAttestation(parsed, {
               ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
               ...(expectedGit === undefined ? {} : { expectedGit }),
@@ -343,23 +430,84 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
           if (evidence === undefined) {
             return { ok: false, output: `Run ${targetRunId} does not exist.` };
           }
+          const verifiedChecks = evidence.verifiedChecks.map((check) => ({
+            conditionId: check.conditionId,
+            command: check.command,
+            exitCode: check.exitCode,
+            outcome: check.outcome,
+            ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
+            eventSeq: check.eventSeq,
+            mutationSeq: check.mutationSeq,
+            ledgerSeq: check.ledgerSeq,
+            ledgerMac: check.ledgerMac,
+          }));
+
+          if (action === 'attest-pr') {
+            const [skillSource, policyRes] = await Promise.all([
+              buildRunSkillSource(options.store, targetRunId, signal),
+              options.policyVerification({ cwd: session.cwd, secrets: [] }, signal),
+            ]);
+            const z3 = extractPrProofZ3Summary(policyRes.fingerprint, policyRes.exitCode, policyRes.findings);
+            const steps = skillSource?.steps ?? [];
+            const prPayload: PrProofBundlePayload = {
+              schemaVersion: PR_PROOF_BUNDLE_SCHEMA_VERSION,
+              kind: PR_PROOF_BUNDLE_KIND,
+              issuedAt: new Date(options.clock.now()).toISOString(),
+              runId: evidence.runId,
+              git,
+              ledger: evidence.ledger,
+              verifiedChecks,
+              boundary: evidence.boundary,
+              z3,
+              provenance: {
+                tainted: skillSource?.tainted ?? false,
+                taintReasons: skillSource?.taintReasons ?? [],
+                stepsCount: steps.length,
+                networkStepsCount: steps.filter((step) => step.usesNetwork).length,
+                sovereignConsultations: evidence.sovereignConsultations ?? [],
+              },
+            };
+            const prBundle: ProofCarryingPrBundle = signPrProofBundle(prPayload, keyPair);
+            let writtenPath: string | undefined;
+            if (input.out !== undefined) {
+              const resolvedOut = resolveInsideWorkspace(session.cwd, input.out);
+              if (!resolvedOut.ok) return { ok: false, output: resolvedOut.reason };
+              await options.files.mkdir(path.dirname(resolvedOut.absolutePath));
+              await writeFileAtomically(
+                options.files,
+                options.random,
+                resolvedOut.absolutePath,
+                `${JSON.stringify(prBundle, null, 2)}\n`,
+                { mode: 0o644, lock: options.lock },
+              );
+              writtenPath = resolvedOut.absolutePath;
+            }
+            const mutationFields =
+              writtenPath === undefined
+                ? {}
+                : { files: [{ path: writtenPath, access: 'write' as const }], mutated: true as const };
+            if (input.markdown === true) {
+              return { ok: true, output: formatPrProofBundleMarkdown(prBundle, input.out), ...mutationFields };
+            }
+            const lines = [
+              `Proof-Carrying PR bundle signed for run ${prPayload.runId}`,
+              `  key: ${prBundle.signature.keyId} (ed25519)`,
+              `  ledger: ${prPayload.ledger.status} (${prPayload.ledger.entries} entries, ${prPayload.verifiedChecks.length} verified check(s) after last mutation)`,
+              `  z3 policy: ${prPayload.z3.verdict} (${prPayload.z3.properties.length} property check(s), ${prPayload.z3.solver})`,
+              `  provenance: ${prPayload.provenance.tainted ? `tainted (${prPayload.provenance.taintReasons.join(', ')})` : 'untainted'}, ${prPayload.provenance.sovereignConsultations.length} sovereign receipt(s)`,
+              `  git: ${prPayload.git.headCommit ?? 'none'} (diff sha256: ${prPayload.git.diffSha256.slice(0, 16)}...)`,
+              ...(input.out === undefined ? [] : [`  wrote: ${input.out}`]),
+            ];
+            return { ok: true, output: lines.join('\n'), ...mutationFields };
+          }
+
           const payload: AttestationPayload = {
             schemaVersion: ATTESTATION_SCHEMA_VERSION,
             issuedAt: new Date(options.clock.now()).toISOString(),
             runId: evidence.runId,
             git,
             ledger: evidence.ledger,
-            verifiedChecks: evidence.verifiedChecks.map((check) => ({
-              conditionId: check.conditionId,
-              command: check.command,
-              exitCode: check.exitCode,
-              outcome: check.outcome,
-              ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
-              eventSeq: check.eventSeq,
-              mutationSeq: check.mutationSeq,
-              ledgerSeq: check.ledgerSeq,
-              ledgerMac: check.ledgerMac,
-            })),
+            verifiedChecks,
             boundary: evidence.boundary,
           };
           const attestation: ProofCarryingAttestation = signAttestation(payload, keyPair);

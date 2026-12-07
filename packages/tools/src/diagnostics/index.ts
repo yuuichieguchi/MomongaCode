@@ -25,13 +25,16 @@ import type { AnyTool } from '../types.ts';
 const DIAGNOSTICS_TOOL_TIMEOUT_MS = 60_000;
 
 export type TraceAttestInput = {
-  action?: 'attest' | 'verify' | 'pubkey';
+  action?: 'attest' | 'verify' | 'attest-pr' | 'verify-pr' | 'pubkey';
   runId?: string;
   filePath?: string;
   out?: string;
   markdown?: boolean;
   checkGit?: boolean;
   publicKeyPath?: string;
+  requireChecks?: boolean;
+  requireZ3?: boolean;
+  requireUntainted?: boolean;
 };
 
 export type SkillEvolveInput = {
@@ -147,50 +150,79 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     sideEffect: 'write',
     subjectKind: 'path',
     description:
-      'Signs or verifies Ed25519 Proof-Carrying PR execution attestations binding git HEAD, diff SHA-256, HMAC execution ledger, and verified post-mutation checks. Use action "attest" (default) to sign a run and optionally write to "out" or render PR Markdown; use "verify" to verify an attestation JSON file offline; use "pubkey" to print the host signing public key.',
-    conciseDescription: 'Signs or verifies Ed25519 Proof-Carrying PR execution attestations and prints the signing public key.',
+      'Signs or verifies Ed25519 execution attestations and full Proof-Carrying PR bundles binding git HEAD, diff SHA-256, PoEM HMAC execution ledger, verified post-mutation checks, Z3 8-property policy proofs, taint provenance, and Sovereign Split-Execution receipts. Use "attest" or "attest-pr" to sign a run; use "verify" or "verify-pr" to verify offline; use "pubkey" to print the signing public key.',
+    conciseDescription:
+      'Signs or verifies Ed25519 execution attestations and Proof-Carrying PR bundles, or prints the signing public key.',
     conciseParameterDescriptions: {
-      action: 'attest, verify, or pubkey',
+      action: 'attest, verify, attest-pr, verify-pr, or pubkey',
       runId: 'Run ID to attest',
-      filePath: 'Attestation JSON file path',
+      filePath: 'Attestation or PR proof JSON path',
       out: 'Relative output file path',
       markdown: 'Output PR Markdown certificate',
       checkGit: 'Check git HEAD and diff SHA-256',
       publicKeyPath: 'Trusted Ed25519 public key PEM path',
+      requireChecks: 'Require passing verified checks',
+      requireZ3: 'Require Z3 policy verdict proved',
+      requireUntainted: 'Require untainted run provenance',
     },
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['attest', 'verify', 'pubkey'], description: 'Operation to perform (default: attest)' },
+        action: {
+          type: 'string',
+          enum: ['attest', 'verify', 'attest-pr', 'verify-pr', 'pubkey'],
+          description: 'Operation to perform: attest, verify, attest-pr, verify-pr, or pubkey (default: attest)',
+        },
         runId: { type: 'string', minLength: 1, description: 'Run ID to attest (defaults to latest run in this folder)' },
-        filePath: { type: 'string', minLength: 1, description: 'Relative path to an attestation JSON file (required when action is verify)' },
-        out: { type: 'string', minLength: 1, description: 'Optional relative workspace path where the signed attestation JSON is written' },
+        filePath: {
+          type: 'string',
+          minLength: 1,
+          description: 'Relative path to an attestation or PR proof JSON file (required for verify and verify-pr)',
+        },
+        out: {
+          type: 'string',
+          minLength: 1,
+          description: 'Optional relative workspace path where the signed attestation or PR proof JSON is written',
+        },
         markdown: { type: 'boolean', description: 'When true, output a PR-ready Markdown certificate' },
         checkGit: { type: 'boolean', description: 'When verifying, also check that git HEAD and diff SHA-256 match the workspace' },
         publicKeyPath: { type: 'string', minLength: 1, description: 'Optional path to a trusted Ed25519 public key PEM file' },
+        requireChecks: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require at least one passing verified check after the last mutation',
+        },
+        requireZ3: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require Z3 policy verification verdict to be proved',
+        },
+        requireUntainted: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require the attested run to be untainted',
+        },
       },
       additionalProperties: false,
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
     title: (input) => {
       const action = input.action ?? 'attest';
-      if (action === 'verify') return `TraceAttest verify ${input.filePath ?? ''}`.trim();
+      if (action === 'verify' || action === 'verify-pr') return `TraceAttest ${action} ${input.filePath ?? ''}`.trim();
       if (action === 'pubkey') return 'TraceAttest pubkey';
-      return `TraceAttest ${input.runId ?? 'latest'}${input.out ? ` -> ${input.out}` : ''}`;
+      const prefix = action === 'attest-pr' ? 'TraceAttest attest-pr' : 'TraceAttest';
+      return `${prefix} ${input.runId ?? 'latest'}${input.out ? ` -> ${input.out}` : ''}`;
     },
     locations: (input, ctx) => {
       const action = input.action ?? 'attest';
-      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+      if ((action === 'attest' || action === 'attest-pr') && typeof input.out === 'string' && input.out.trim() !== '') {
         return [{ path: path.resolve(ctx.cwd, input.out.trim()) }];
       }
-      if (action === 'verify' && typeof input.filePath === 'string' && input.filePath.trim() !== '') {
+      if ((action === 'verify' || action === 'verify-pr') && typeof input.filePath === 'string' && input.filePath.trim() !== '') {
         return [{ path: path.resolve(ctx.cwd, input.filePath.trim()) }];
       }
       return [];
     },
     subject: (input, ctx) => {
       const action = input.action ?? 'attest';
-      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+      if ((action === 'attest' || action === 'attest-pr') && typeof input.out === 'string' && input.out.trim() !== '') {
         return {
           kind: 'path',
           tool: TRACE_ATTEST_TOOL_NAME,
@@ -198,7 +230,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
           access: 'write',
         };
       }
-      if (action === 'verify') {
+      if (action === 'verify' || action === 'verify-pr') {
         const readPaths: string[] = [];
         if (typeof input.filePath === 'string' && input.filePath.trim() !== '') {
           readPaths.push(path.resolve(ctx.cwd, input.filePath.trim()));
@@ -220,8 +252,9 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
       return { kind: 'path', tool: TRACE_ATTEST_TOOL_NAME, paths: [], access: 'read' };
     },
     precondition: async (input) => {
-      if ((input.action ?? 'attest') === 'verify' && (!input.filePath || input.filePath.trim() === '')) {
-        throw new ToolInputError('TraceAttest with action "verify" requires filePath.');
+      const action = input.action ?? 'attest';
+      if ((action === 'verify' || action === 'verify-pr') && (!input.filePath || input.filePath.trim() === '')) {
+        throw new ToolInputError(`TraceAttest with action "${action}" requires filePath.`);
       }
     },
     execute: async (input, ctx) => {

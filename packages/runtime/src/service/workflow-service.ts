@@ -167,7 +167,7 @@ const JOB_WATCH_POLL_MS = 200;
 const WORKTREE_PR_LOOKUP_BOUND_MS = 5000;
 const CODE_GRAPH_MAX_FILES_CAP = 2000;
 const CODE_GRAPH_LSP_ENRICH_CAP = 25;
-const CODE_GRAPH_WALK_MAX_DEPTH = 12;
+const CODE_GRAPH_WALK_FOLDER_LEVELS = 12;
 const CODE_GRAPH_SKIPPED_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
@@ -1346,7 +1346,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     const collected: string[] = [];
     const visit = async (absDir: string, relPrefix: string, depth: number): Promise<void> => {
       signal.throwIfAborted();
-      if (depth > CODE_GRAPH_WALK_MAX_DEPTH || collected.length >= maxFiles * 4) return;
+      if (depth > CODE_GRAPH_WALK_FOLDER_LEVELS || collected.length >= maxFiles * 4) return;
       const entries = await files.readdir(absDir).catch(() => [] as string[]);
       const sorted = [...entries].sort();
       for (const name of sorted) {

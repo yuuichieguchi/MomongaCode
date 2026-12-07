@@ -37,13 +37,15 @@ export const SHELL_SLASH_COMMANDS: readonly ShellSlash[] = [
   },
   {
     name: 'trace',
-    usage: '[run-id] [--json] | verify [run-id] [--json] | attest [run-id] [--out <file>] [--markdown] [--json] | verify-attestation <file> [--public-key <file>] [--check-git] [--json] | pubkey [--json]',
-    description: 'show the model and tool spans of a run, verify its execution ledger, or sign/verify a Proof-Carrying PR attestation',
+    usage: '[run-id] [--json] | verify [run-id] [--json] | attest [run-id] [--out <file>] [--markdown] [--json] | verify-attestation <file> [--public-key <file>] [--check-git] [--json] | attest-pr [run-id] [--out <file>] [--markdown] [--json] | verify-pr <file> [--public-key <file>] [--check-git] [--require-checks] [--require-z3] [--require-untainted] [--json] | pubkey [--json]',
+    description: 'show the model and tool spans of a run, verify its execution ledger, or sign/verify a Proof-Carrying PR bundle',
     standalone: true,
     subcommands: [
       { name: 'verify', usage: '[run-id] [--json]', description: 'verify the PoEM execution ledger of a run' },
       { name: 'attest', usage: '[run-id] [--out <file>] [--markdown] [--json]', description: 'generate an Ed25519-signed execution attestation bundle for a run' },
       { name: 'verify-attestation', usage: '<file> [--public-key <file>] [--check-git] [--json]', description: 'verify a Proof-Carrying PR attestation offline' },
+      { name: 'attest-pr', usage: '[run-id] [--out <file>] [--markdown] [--json]', description: 'generate an Ed25519-signed Proof-Carrying PR bundle binding ledger, Z3 policy proof, taint, and sovereign receipts' },
+      { name: 'verify-pr', usage: '<file> [--public-key <file>] [--check-git] [--require-checks] [--require-z3] [--require-untainted] [--json]', description: 'verify a Proof-Carrying PR bundle offline as a universal CI gate' },
       { name: 'pubkey', usage: '[--json]', description: 'show the local Ed25519 public key used to sign attestations' },
     ],
   },

@@ -684,6 +684,7 @@ export type {
   TaintSource,
   TraceAttestationCheck,
   TraceAttestationEvidence,
+  TraceAttestationSovereignConsultation,
   TraceLedgerVerificationFinding,
   TraceLedgerVerificationReport,
   ValidityChange,
