@@ -43,7 +43,7 @@ MomongaCode backs its permission rules, execution ledgers, skills, and OS sandbo
 | **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
 | **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
 
-> **Ask in plain language:** Every verification and diagnostics capability is exposed as a built-in AI tool (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Formal verification](verification.md) for proved properties and TLA+ details.
+> **Ask in plain language:** Every verification, context-graph, and diagnostics capability is exposed as a built-in AI tool (`CodeGraph`, `AdvisorConsult`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy-paste examples and [Formal verification](verification.md) for proved properties and TLA+ details.
 
 ### Adaptive Agent Memory & Context Orchestration
 
@@ -107,6 +107,36 @@ Every token-saving mechanism is on by default; each has a setting only so you ca
 | **Output formatters** | On | `context.outputFormatters` | Built-in formatters (`log`, `json`, `grep`, `identicalOutput`) trim noisy tool output before it enters context. List a subset to narrow, or `[]` to disable all. |
 | **Loop guidance** | On | `context.loopGuidance: false` | Detects repeated identical tool calls and warns the model—showing the repeated call and prior failing commands—before halting the run. |
 | **Observed capacity** | On | `context.observedCapacity: false` | Tracks effective context capacity from real responses. |
+
+#### Natural-language prompts for token-saving orientation
+
+Instead of letting a model read dozens of raw source files to orient itself, ask in plain language inside any interactive session—MomongaCode invokes the read-only `CodeGraph` tool across 22 supported languages (typically 80–90% fewer tokens than raw file reads) and reads full file bodies only where edits are needed:
+
+- **Subfolder architecture & exported contracts (before exploring or refactoring):**
+
+  ```text
+  Map the modules, exported symbols, and import graph under src/auth with CodeGraph before reading full files, then explain where token refresh is handled.
+  ```
+
+- **Pre-edit reverse-importer blast radius (before changing a public signature):**
+
+  ```text
+  Before changing the signature of verifyToken in src/auth/token.ts, check every direct and transitive importer with CodeGraph and list the affected call sites.
+  ```
+
+- **Symbol-level delta since `git HEAD` (before committing or opening a pull request):**
+
+  ```text
+  Use CodeGraph to compare symbol signature and body hashes against git HEAD and check whether any changed export breaks downstream importers.
+  ```
+
+- **Make token-first orientation automatic with a standing rule:** Add one line to `AGENTS.md` (or run `/rule`) so the model reaches for `CodeGraph` automatically on multi-file work without naming the tool in every prompt:
+
+  ```text
+  Before broad multi-file exploration or changing exported signatures, call CodeGraph on the relevant subfolder to inspect L0 symbol skeletons and reverse-importer blast radius before reading full files.
+  ```
+
+See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy-paste prompts across every verification and workflow tool.
 
 **Cost visibility & evaluation:**
 
@@ -427,7 +457,7 @@ The `momonga` subcommands work from the shell without the terminal UI, for scrip
 
 ### Verification and reports
 
-You do not need to memorize slash commands to use MomongaCode's verification and diagnostics features—just ask in plain language during an interactive session and the model will invoke the matching built-in tool under the same safety boundaries:
+You do not need to memorize slash commands to use MomongaCode's verification and diagnostics features—just ask in plain language during an interactive session and the model will invoke the matching built-in tool under the same safety boundaries (see [Natural-language prompt recipes](#natural-language-prompt-recipes) below for copy-paste workflows):
 
 | Ask in natural language | Built-in tool | Slash command | Approval boundary |
 | --- | --- | --- | --- |
@@ -490,6 +520,110 @@ Completion conditions are fixed when a run starts and come from the union of thr
 - **Hierarchical code graph (`/context graph` and `CodeGraph`):** Build a deterministic L0 symbol and import skeleton with per-symbol signature/body SHA-256 hashes, optional active LSP enrichment (`--lsp`), pre-edit reverse-importer blast-radius queries (`importersOf`) and dependency edges (`includeEdges`), and symbol-level delta invalidation against `git HEAD` (`--since-head`) via `/context graph` (`momonga context graph` or `CodeGraph`).
 - **Advisor consultation & Sovereign Split-Execution (`/advisor` and `AdvisorConsult`):** Consult `models.roles.analysis` without handing over tool execution via `/advisor [--sovereign] [--dry-run] [--file <path>] <question>` (`momonga advisor` or the read-only `AdvisorConsult` tool). With `--sovereign` (`sovereign: true`), comments and literals are redacted, private symbols are alpha-renamed, Z3 proves QF_SLIA non-interference before outbound transmission, and advice is rehydrated locally (`--dry-run` or `dryRun: true` proves Z3 non-interference and previews the declassified payload offline without calling a model).
 - **Event-driven background job watching (`/jobs watch` and `JobWatch`):** Wait on a running background job until an output line matches a regex or the job exits via `/jobs watch <job-id>` (`momonga jobs watch` or the built-in `JobWatch` tool) without advancing the `BashOutput` read offset.
+
+### Natural-language prompt recipes
+
+Every prompt below works directly in the interactive session (`momonga`) without slash commands—copy any prompt, replace the file or subfolder path with your own, and let MomongaCode run the matching built-in tool under its normal permission rules.
+
+#### 1. Save tokens on codebase orientation and pre-edit blast radius (`CodeGraph`)
+
+Read-only and auto-allowed across 22 languages (TypeScript, JavaScript, Python, Rust, Go, Java, Kotlin, C/C++, C#, Swift, Ruby, PHP, Scala, Dart, Elixir, Lua, Zig, R, Julia, Shell, and SQL):
+
+- **Orient on an unfamiliar subfolder before reading full files:**
+
+  ```text
+  Give me an overview of the architecture under packages/runtime without reading every file—use CodeGraph first to map modules, exported symbols, and import edges, then read only the entry points you need.
+  ```
+
+- **Check reverse-importer blast radius before changing an exported function or type:**
+
+  ```text
+  I want to change the parameters of buildCodeGraph in packages/context/src/code-graph.ts. Check its direct and transitive importers and dependency edges with CodeGraph first, then list every caller we need to update.
+  ```
+
+- **Audit changed symbol signatures against `git HEAD` before opening a pull request:**
+
+  ```text
+  Compare our current symbol graph against git HEAD and list any exported functions or types whose signatures changed, along with their callers.
+  ```
+
+#### 2. Get a confidential second opinion under Z3-proved Sovereign Split-Execution (`AdvisorConsult`)
+
+Read-only and auto-allowed; fails closed (`409 sovereign_proof_failed`) before any outbound request if Z3 cannot prove QF_SLIA non-interference:
+
+- **Ask the configured analysis model to review proprietary logic without leaking literals, comments, paths, or private identifiers:**
+
+  ```text
+  Consult the advisor model in sovereign mode on src/billing/settlement.ts to check for race conditions, rounding bugs, or unhandled edge cases without sending any literals, comments, paths, or private symbol names outside this machine.
+  ```
+
+- **Preview the Z3 non-interference proof receipt and declassified payload completely offline (`dryRun: true`, zero model calls):**
+
+  ```text
+  Run a dry-run sovereign advisor check on src/auth/session.ts so I can inspect the Z3 non-interference proof receipt and the exact declassified payload offline before calling any model.
+  ```
+
+#### 3. Sign and verify Proof-Carrying PR bundles (`TraceAttest`)
+
+Writing an output bundle asks for approval in `manual` mode; offline verification is read-only and auto-allowed:
+
+- **Create an Ed25519-signed bundle and Markdown certificate for a pull request description:**
+
+  ```text
+  Create a signed Proof-Carrying PR bundle at pr-proof.json for our latest verified run and print the Markdown certificate so I can paste it into the pull request description.
+  ```
+
+- **Verify a Proof-Carrying PR bundle offline in under 100ms:**
+
+  ```text
+  Verify pr-proof.json offline against our current git diff and confirm that verified checks passed, the Z3 policy proof holds, and the run is untainted.
+  ```
+
+#### 4. Audit permissions, external settings files, OS sandboxes, and memory seals (`PolicyVerify`, `SandboxCheck`, `SkillInspect`, `MemoryVerify`)
+
+All four tools are read-only and auto-allowed:
+
+- **Verify active folder permissions or audit a standalone `.claude/settings.json` / `opencode.json` file with Z3:**
+
+  ```text
+  Verify this folder's permission rules and active skill contracts with Z3, and also check .claude/settings.json offline for any allow rule that could reach secret paths or bypass a deny rule.
+  ```
+
+- **Run a live OS sandbox self-test and check memory HMAC authority chains:**
+
+  ```text
+  Run a live OS sandbox and egress-proxy boundary check on this machine and verify our stored memory authority chains and HMAC seals.
+  ```
+
+#### 5. Evolve verified skills, branch sessions, inspect worktrees & MCP memory, and audit spend (`SkillEvolve`, `SessionFork`, `WorktreeManage`, `McpInspect`, `JobWatch`, `CostInspect`)
+
+Read-only previews (`dryRun: true`) and status inspections run automatically; writing `SKILL.md`, creating branched sessions or worktrees, and reaping MCP servers always ask for human approval:
+
+- **Preview a Z3-verified least-privilege `SKILL.md` distilled from your latest clean run:**
+
+  ```text
+  Preview evolving our last clean run into a Z3-verified least-privilege skill named release-check before writing any SKILL.md file.
+  ```
+
+- **Preview branching the current session after exploratory turns:**
+
+  ```text
+  Do a dry-run session fork keeping the first 4 turns so I can preview the condensed branch summary before creating a new session.
+  ```
+
+- **Check git worktrees, MCP server resident memory, background output, and session token spend:**
+
+  ```text
+  List our git worktrees with dirty status and open pull requests, and check the resident memory and idle timers of all connected MCP servers.
+  ```
+
+  ```text
+  Watch background process bg-1 with JobWatch until its output matches "Listening on" or it exits, without consuming the BashOutput stream.
+  ```
+
+  ```text
+  Show a token and USD cost breakdown for this session—including prompt-cache hit rate—and verify the latest run's execution ledger.
+  ```
 
 ## 6. Configuration
 
