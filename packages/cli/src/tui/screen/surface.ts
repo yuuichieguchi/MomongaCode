@@ -5,7 +5,7 @@ export type Rgb = { r: number; g: number; b: number };
 
 export type Side = 'dark' | 'light';
 
-export type SurfaceName = 'surface.input' | 'surface.user' | 'surface.chip' | 'surface.side' | 'surface.sideSel' | 'surface.card' | 'surface.cardHi';
+export type SurfaceName = 'surface.input' | 'surface.chip' | 'surface.side' | 'surface.sideSel' | 'surface.card' | 'surface.cardHi';
 
 export const SURFACE_SHARES: Readonly<Record<SurfaceName, Readonly<Record<Side, number>>>> = {
   'surface.side': { dark: 0.04, light: 0.05 },
@@ -13,10 +13,10 @@ export const SURFACE_SHARES: Readonly<Record<SurfaceName, Readonly<Record<Side, 
   'surface.card': { dark: 0.05, light: 0.04 },
   'surface.cardHi': { dark: 0.1, light: 0.09 },
   'surface.input': { dark: 0.07, light: 0.05 },
-  'surface.user': { dark: 0.09, light: 0.06 },
   'surface.chip': { dark: 0.04, light: 0.07 },
 };
 
+export const USER_FILL_SHARES: Readonly<Record<Side, number>> = { dark: 0.16, light: 0.1 };
 export const DIFF_FILL_SHARES: Readonly<Record<Side, number>> = { dark: 0.14, light: 0.12 };
 export const SELECTION_FILL_SHARE = 0.3;
 const BUBBLE_WIDTH_NUMERATOR = 7;
@@ -103,6 +103,8 @@ const blendChannel = (top: number, base: number, share: number): number => Math.
 export const blendOver = (top: Rgb, base: Rgb, share: number): Rgb => ({ r: blendChannel(top.r, base.r, share), g: blendChannel(top.g, base.g, share), b: blendChannel(top.b, base.b, share) });
 
 export const surfaceColour = ({ rgb, side }: ReportedBackground, surface: SurfaceName): Rgb => blendOver(side === 'light' ? BLACK : WHITE, rgb, SURFACE_SHARES[surface][side]);
+
+export const userFillColour = ({ rgb, side }: ReportedBackground, user: Rgb): Rgb => blendOver(user, rgb, USER_FILL_SHARES[side]);
 
 export const diffFillColour = ({ rgb, side }: ReportedBackground, diff: Rgb): Rgb => blendOver(diff, rgb, DIFF_FILL_SHARES[side]);
 

@@ -44,69 +44,67 @@ const pieceColors = (row: Row, appearance: Appearance, theme: 'auto' | 'dark' | 
 };
 
 describe('user entry colours', () => {
-  it('leaves bubble text in the terminal default foreground on dark and light surfaces while keeping link cyan and attachments dim', () => {
+  it('paints bubble text with the user token on user-tinted dark and light surfaces while keeping link cyan and attachments dim', () => {
     const entry: Entry = { kind: 'user', text: 'check https://example.test', attachments: ['attached src/a.ts'] };
     const darkRows = rowsOfEntry(entry, 80, { ...ROW_FACTS, filled: true });
-    expect(darkRows[1]?.spans).toEqual([]);
+    expect(darkRows[1]?.spans).toEqual([[52, 58, 'user']]);
     expect(pieceColors(darkRows[1] as Row, DARK_FILLED)).toEqual([
       { text: ' '.repeat(50), style: {}, url: undefined },
-      { text: '  check ', style: { backgroundColor: '#323232' }, url: undefined },
-      { text: 'https://example.test', style: { color: '#56b6c2', underline: true, backgroundColor: '#323232' }, url: 'https://example.test' },
+      { text: '  ', style: { backgroundColor: '#333640' }, url: undefined },
+      { text: 'check ', style: { color: '#a0b3f3', backgroundColor: '#333640' }, url: undefined },
+      { text: 'https://example.test', style: { color: '#56b6c2', underline: true, backgroundColor: '#333640' }, url: 'https://example.test' },
     ]);
     expect(pieceColors(darkRows[2] as Row, DARK_FILLED)).toEqual([
       { text: ' '.repeat(50), style: {}, url: undefined },
-      { text: '  ', style: { backgroundColor: '#323232' }, url: undefined },
-      { text: 'attached src/a.ts', style: { dimColor: true, backgroundColor: '#323232' }, url: undefined },
+      { text: '  ', style: { backgroundColor: '#333640' }, url: undefined },
+      { text: 'attached src/a.ts', style: { dimColor: true, backgroundColor: '#333640' }, url: undefined },
     ]);
 
     const plainDark = rowsOfEntry({ kind: 'user', text: 'hello' }, 80, { ...ROW_FACTS, filled: true });
     expect(pieceColors(plainDark[1] as Row, DARK_FILLED)).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
-      { text: '  hello', style: { backgroundColor: '#323232' }, url: undefined },
+      { text: '  ', style: { backgroundColor: '#333640' }, url: undefined },
+      { text: 'hello', style: { color: '#a0b3f3', backgroundColor: '#333640' }, url: undefined },
     ]);
     expect(pieceColors(plainDark[1] as Row, LIGHT_FILLED)).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
-      { text: '  hello', style: { backgroundColor: '#f0f0f0' }, url: undefined },
+      { text: '  ', style: { backgroundColor: '#ebeef7' }, url: undefined },
+      { text: 'hello', style: { color: '#3b50b2', backgroundColor: '#ebeef7' }, url: undefined },
     ]);
     expect(pieceColors(plainDark[1] as Row, DARK_FILLED, 'dark-colorblind')).toEqual([
       { text: ' '.repeat(71), style: {}, url: undefined },
-      { text: '  hello', style: { backgroundColor: '#323232' }, url: undefined },
+      { text: '  ', style: { backgroundColor: '#27363e' }, url: undefined },
+      { text: 'hello', style: { color: '#56b4e9', backgroundColor: '#27363e' }, url: undefined },
+    ]);
+    expect(pieceColors(plainDark[1] as Row, LIGHT_FILLED, 'light-colorblind')).toEqual([
+      { text: ' '.repeat(71), style: {}, url: undefined },
+      { text: '  ', style: { backgroundColor: '#e6f1f7' }, url: undefined },
+      { text: 'hello', style: { color: '#0072b2', backgroundColor: '#e6f1f7' }, url: undefined },
     ]);
   });
 
-  it('colours only the "> " prefix with accent when unfilled and leaves body, wrapped lines, and screen-reader rows uncoloured', () => {
+  it('colours the "> " prefix, body, and wrapped lines with user when unfilled, keeps links cyan, and leaves screen-reader rows uncoloured', () => {
     const rows = rowsOfEntry({ kind: 'user', text: 'hello world\nsecond line', attachments: ['attached a.ts'] }, 10, ROW_FACTS);
     expect(rows.map((row) => row.text)).toEqual(['> hello ', '  world', '  second ', '  line', 'attached ', 'a.ts']);
-    expect(rows[0]?.spans).toEqual([[0, 2, 'accent']]);
-    expect(rows[1]?.spans).toEqual([]);
-    expect(rows[2]?.spans).toEqual([]);
-    expect(rows[3]?.spans).toEqual([]);
+    expect(rows[0]?.spans).toEqual([[0, 8, 'user']]);
+    expect(rows[1]?.spans).toEqual([[0, 7, 'user']]);
+    expect(rows[2]?.spans).toEqual([[0, 9, 'user']]);
+    expect(rows[3]?.spans).toEqual([[0, 6, 'user']]);
     expect(rows[4]?.spans).toEqual([[0, 9, 'dim']]);
     expect(rows[5]?.spans).toEqual([[0, 4, 'dim']]);
 
-    expect(pieceColors(rows[0] as Row, DARK_OUTLINED)).toEqual([
-      { text: '> ', style: { color: '#7fb2c9' }, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
-    ]);
-    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED)).toEqual([
-      { text: '> ', style: { color: '#1d5f8a' }, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
-    ]);
-    expect(pieceColors(rows[0] as Row, UNKNOWN_OUTLINED)).toEqual([
-      { text: '> ', style: { color: 'cyan' }, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
-    ]);
-    expect(pieceColors(rows[0] as Row, DARK_OUTLINED, 'dark-colorblind')).toEqual([
-      { text: '> ', style: { color: '#56b4e9' }, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
-    ]);
-    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED, 'light-colorblind')).toEqual([
-      { text: '> ', style: { color: '#0072b2' }, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
-    ]);
-    expect(pieceColors(rows[0] as Row, NO_COLOUR)).toEqual([
-      { text: '> ', style: {}, url: undefined },
-      { text: 'hello ', style: {}, url: undefined },
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#a0b3f3' }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED)).toEqual([{ text: '> hello ', style: { color: '#3b50b2' }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, UNKNOWN_OUTLINED)).toEqual([{ text: '> hello ', style: { color: 'blue' }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED, 'dark-colorblind')).toEqual([{ text: '> hello ', style: { color: '#56b4e9' }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED, 'light-colorblind')).toEqual([{ text: '> hello ', style: { color: '#0072b2' }, url: undefined }]);
+    expect(pieceColors(rows[0] as Row, NO_COLOUR)).toEqual([{ text: '> hello ', style: {}, url: undefined }]);
+
+    const linkRows = rowsOfEntry({ kind: 'user', text: 'see https://example.test now' }, 80, ROW_FACTS);
+    expect(pieceColors(linkRows[0] as Row, DARK_OUTLINED)).toEqual([
+      { text: '> see ', style: { color: '#a0b3f3' }, url: undefined },
+      { text: 'https://example.test', style: { color: '#56b6c2', underline: true }, url: 'https://example.test' },
+      { text: ' now', style: { color: '#a0b3f3' }, url: undefined },
     ]);
 
     const srRows = rowsOfEntry({ kind: 'user', text: 'hello\nworld' }, 80, { ...ROW_FACTS, a11y: { ...NO_A11Y, screenReader: true } });
@@ -420,12 +418,12 @@ describe('conversation colours end-to-end in App', () => {
     started.backend.finish(runView());
 
     const shown = await untilFrame(started.app, (f) => plainLinesOf(f).some((line) => line.includes('https://example.test/d')));
-    // User bubble uses surface.user background with terminal default foreground colour
+    // User bubble uses user-tinted surface.user background with user foreground colour
     const userLine = shown.split('\n').find((line) => (plainLinesOf(line)[0] ?? '').slice(30).trim() === 'go') ?? '';
     expect(userLine).toContain(SURFACE_PAINT.user);
     const bubbleSegment = userLine.slice(userLine.indexOf(SURFACE_PAINT.user));
     expect(bubbleSegment).toContain('go');
-    expect(bubbleSegment).not.toMatch(/\u001b\[38;/);
+    expect(bubbleSegment).toContain('\u001b[38;2;160;179;243m');
     // Completed tool mark green + verb fur
     expect(shown).toContain('\u001b[38;2;126;201;126m✓');
     expect(shown).toContain('\u001b[38;2;185;133;95mRead');
@@ -436,6 +434,8 @@ describe('conversation colours end-to-end in App', () => {
     // Switch to light background
     started.report(LIGHT_REPLY);
     const light = await untilFrame(started.app, (f) => f.includes('\u001b[38;2;26;107;47m✓'));
+    expect(light).toContain('\u001b[38;2;59;80;178m');
+    expect(light).toContain('\u001b[48;2;235;238;247m');
     expect(light).toContain('\u001b[38;2;138;90;56mRead');
     expect(light).toContain('\u001b[38;2;29;95;138mSummary');
     started.app.unmount();

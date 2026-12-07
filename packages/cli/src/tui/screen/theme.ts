@@ -2,7 +2,7 @@ import { NO_COLOR_ENV } from '@momonga/foundation';
 import { TUI_THEMES } from '@momonga/config';
 import type { TuiTheme } from '@momonga/config';
 import type { CellColour } from '@momonga/terminal';
-import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, paletteColourOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn } from './surface.ts';
+import { channelsOfReply, diffFillColour, fillIndex256, lumaOf, paletteColourOf, reportedBackground, selectionFillColour, sideOfReply, surfaceColour, surfacesOn, userFillColour } from './surface.ts';
 import type { ReportedBackground, Rgb, Side, SurfaceName } from './surface.ts';
 
 export type TextStyle = { color?: string; backgroundColor?: string; bold?: boolean; dimColor?: boolean; italic?: boolean; inverse?: boolean; underline?: boolean; strikethrough?: boolean };
@@ -15,7 +15,8 @@ export type TokenStyle = { dark?: Paint; light?: Paint; ansi16?: string; attrs: 
 
 const NONE: Attrs = {};
 
-const USER: TokenStyle = { dark: { truecolor: '#56b6c2', ansi256: 73 }, light: { truecolor: '#0b6b78', ansi256: 24 }, ansi16: 'cyan', attrs: NONE };
+const CYAN: TokenStyle = { dark: { truecolor: '#56b6c2', ansi256: 73 }, light: { truecolor: '#0b6b78', ansi256: 24 }, ansi16: 'cyan', attrs: NONE };
+const USER: TokenStyle = { dark: { truecolor: '#a0b3f3', ansi256: 147 }, light: { truecolor: '#3b50b2', ansi256: 61 }, ansi16: 'blue', attrs: NONE };
 const ACCENT: TokenStyle = { dark: { truecolor: '#7fb2c9', ansi256: 110 }, light: { truecolor: '#1d5f8a', ansi256: 24 }, ansi16: 'cyan', attrs: NONE };
 const ERROR: TokenStyle = { dark: { truecolor: '#f47067', ansi256: 203 }, light: { truecolor: '#b3261e', ansi256: 124 }, ansi16: 'red', attrs: NONE };
 const WARNING: TokenStyle = { dark: { truecolor: '#e0af68', ansi256: 179 }, light: { truecolor: '#7a4f00', ansi256: 94 }, ansi16: 'yellow', attrs: NONE };
@@ -39,7 +40,8 @@ export const STYLE = {
   'diff.added': SUCCESS,
   'diff.removed': ERROR,
   code: { dark: { truecolor: '#d2a8ff', ansi256: 183 }, light: { truecolor: '#6f42c1', ansi256: 55 }, ansi16: 'magenta', attrs: NONE },
-  link: { ...USER, attrs: { underline: true } },
+  'code.type': CYAN,
+  link: { ...CYAN, attrs: { underline: true } },
   'choice.selected': { ...ACCENT, attrs: { bold: true } },
   selection: { attrs: { inverse: true } },
   border: MUTED,
@@ -74,6 +76,7 @@ const COLORBLIND_STYLE: StyleTable = {
   'diff.added': SKY_BLUE,
   'diff.removed': ORANGE,
   code: REDDISH_PURPLE,
+  'code.type': SKY_BLUE,
   link: { ...SKY_BLUE, attrs: { underline: true } },
   'choice.selected': { ...SKY_BLUE, attrs: { bold: true } },
 };
@@ -172,7 +175,7 @@ export const applyTheme = (next: ThemeId): void => {
 
 export const currentTheme = (): ThemeId => shownTheme;
 
-export type FillName = SurfaceName | 'fill.added' | 'fill.removed';
+export type FillName = SurfaceName | 'surface.user' | 'fill.added' | 'fill.removed';
 
 const HEX_COLOUR = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
 
@@ -191,8 +194,11 @@ const sideColourOf = (token: StyleToken, surface: ReportedBackground, theme: The
 
 const DIFF_TOKENS = { 'fill.added': 'diff.added', 'fill.removed': 'diff.removed' } as const;
 
-const fillColourOf = (fill: FillName, surface: ReportedBackground, theme: ThemeId): Rgb =>
-  fill === 'fill.added' || fill === 'fill.removed' ? diffFillColour(surface, sideColourOf(DIFF_TOKENS[fill], surface, theme)) : surfaceColour(surface, fill);
+const fillColourOf = (fill: FillName, surface: ReportedBackground, theme: ThemeId): Rgb => {
+  if (fill === 'surface.user') return userFillColour(surface, sideColourOf('user', surface, theme));
+  if (fill === 'fill.added' || fill === 'fill.removed') return diffFillColour(surface, sideColourOf(DIFF_TOKENS[fill], surface, theme));
+  return surfaceColour(surface, fill);
+};
 
 const hexOf = ({ r, g, b }: Rgb): string => `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
 

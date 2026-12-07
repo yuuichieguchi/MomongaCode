@@ -86,20 +86,23 @@ describe('colour on the screen', () => {
   it('paints a token with its dark value on a background reported dark', async () => {
     const { app } = await startOn(DARK, { noColor: false, level: 3 });
     expect(noticeRowOf(app)).toContain('\u001b[38;2;224;175;104m');
-    expect(userRowOf(app)).not.toMatch(/\u001b\[38;/);
+    expect(userRowOf(app)).toContain('\u001b[38;2;160;179;243m');
+    expect(userRowOf(app)).toContain('\u001b[48;2;51;54;64m');
     app.unmount();
   });
 
   it('paints a token with its light value on a background reported light', async () => {
     const { app } = await startOn(LIGHT, { noColor: false, level: 3 });
     expect(noticeRowOf(app)).toContain('\u001b[38;2;122;79;0m');
-    expect(userRowOf(app)).not.toMatch(/\u001b\[38;/);
+    expect(userRowOf(app)).toContain('\u001b[38;2;59;80;178m');
+    expect(userRowOf(app)).toContain('\u001b[48;2;235;238;247m');
     app.unmount();
   });
 
   it('uses the 256-colour value when the host reports that level', async () => {
     const { app } = await startOn(DARK, { noColor: false, level: 2 });
     expect(noticeRowOf(app)).toContain('\u001b[38;5;179m');
+    expect(userRowOf(app)).toContain('\u001b[38;5;147m');
     app.unmount();
   });
 
@@ -107,7 +110,7 @@ describe('colour on the screen', () => {
     for (const colour of [{ noColor: false, level: 3 } as const, undefined]) {
       const { app } = await startOn(undefined, colour);
       expect(noticeRowOf(app)).toContain('\u001b[33m');
-      expect(userRowOf(app)).toContain('\u001b[36m');
+      expect(userRowOf(app)).toContain('\u001b[34m');
       expect(everythingWritten(app)).not.toMatch(/\u001b\[38;/);
       app.unmount();
     }
@@ -118,6 +121,8 @@ describe('colour on the screen', () => {
     report(LIGHT);
     await untilFrame(app, (frame) => frame.includes('\u001b[38;2;122;79;0m'));
     expect(noticeRowOf(app)).not.toContain('\u001b[38;2;224;175;104m');
+    expect(userRowOf(app)).toContain('\u001b[38;2;59;80;178m');
+    expect(userRowOf(app)).toContain('\u001b[48;2;235;238;247m');
     app.unmount();
   });
 });

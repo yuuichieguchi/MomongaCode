@@ -38,6 +38,15 @@ describe('syntax colour in a fenced code block', () => {
     expect(tokensAt(first, 'name')).toEqual(['code']);
   });
 
+  it('colours types, builtins and classes with code.type (cyan) rather than user', () => {
+    const rows = markdownRows('```ts\nclass Box { item: Array<number> = []; }\n```', 80);
+    const [, line] = rows;
+    expect(tokensAt(line, 'Box')).toEqual(['code.type']);
+    expect(tokensAt(line, 'Array')).toEqual(['code.type']);
+    expect(styleOf(['code.type'], { noColor: false, level: 3, background: 'dark' })).toEqual({ color: '#56b6c2' });
+    expect(styleOf(['code.type'], { noColor: false, level: 3, background: 'light' })).toEqual({ color: '#0b6b78' });
+  });
+
   it('covers every column of a highlighted line after the indent with a token, and none of the indent', () => {
     const rows = markdownRows('```python\ndef greet(who):\n    return f"hi {who}"  # say it\n```', 24);
     for (const row of rows.slice(1)) {
