@@ -21,7 +21,7 @@ describe('an edit that was found already applied after an interruption', () => {
     const completed = rowsOf([EDIT, { type: 'tool.completed', callId: 'c1', status: 'completed', output: 'Updated', createdAt: 9000, ...DIFF }]);
     const settled = rowsOf([EDIT, reconciled('already_applied', DIFF)]);
     expect(settled).toEqual(completed);
-    expect(settled.slice(1)).toEqual(['• Edited src/a.ts (+1 -1)', '   9  line9', '  10 -line10', '  10 +changed10']);
+    expect(settled.slice(1)).toEqual(['  ⎿ • Edited src/a.ts (+1 -1)', '     9  line9', '    10 -line10', '    10 +changed10']);
   });
 
   it('shows no diff for an edit whose effect is not known', () => {

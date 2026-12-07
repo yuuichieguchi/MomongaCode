@@ -22,7 +22,6 @@ export const background = (red: number, green: number, blue: number): string => 
 export const SURFACE_PAINT = {
   input: background(46, 46, 46),
   user: background(50, 50, 50),
-  tool: background(37, 37, 37),
   chip: background(39, 39, 39),
   accentDark: background(127, 178, 201),
 } as const;

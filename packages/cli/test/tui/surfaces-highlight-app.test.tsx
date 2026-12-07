@@ -25,7 +25,6 @@ const hover = (column: number, row: number): string => at(35, column, row, 'M');
 const wheelUp = `${ESC}[<64;1;1M`;
 
 const SELECTION_ON_DARK = background(59, 74, 81);
-const SELECTION_ON_TOOL = background(64, 79, 86);
 const SELECTION_ON_LIGHT = background(187, 207, 220);
 
 const rowOf = (lines: readonly string[], text: string): number => lines.findIndex((line) => line.includes(text));
@@ -88,18 +87,20 @@ describe('the selection token on a filled screen', () => {
     app.close();
   });
 
-  it('highlights the hovered expand row of a tool over the tool fill, never inverse', async () => {
+  it('highlights the hovered expand row of a tool over the terminal background and opens the viewer on click', async () => {
     const app = await started(80, DARK_REPLY);
     await running(app);
     app.backend.emit(frame({ type: 'tool.call', callId: 'c1', providerCallId: 'p-c1', name: 'Bash', kind: 'execute', title: 'Bash seq', rawInput: {} }));
     app.backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: Array.from({ length: 30 }, (_, index) => `out ${index}`).join('\n') }));
     const lines = await shownWith(app, 'ctrl+o to expand');
     const row = rowOf(lines, 'ctrl+o to expand');
+    const col = (lines[row]?.indexOf('lines') ?? 0) + 1;
     const mark = app.bytes().length;
-    await app.type(hover((lines[row]?.indexOf('lines') ?? 0) + 1, row), () => true, 'the pointer is on the expand row');
+    await app.type(hover(col, row), () => true, 'the pointer is on the expand row');
     const written = await writtenSince(app, mark);
-    expect(written).toContain(SELECTION_ON_TOOL);
+    expect(written).toContain(SELECTION_ON_DARK);
     expect(written).not.toContain(INVERSE);
+    await app.type(click(col, row), (shown) => shown.some((line) => line.includes('esc to return')), 'clicking the expand row opens the viewer');
     app.close();
   });
 

@@ -11,7 +11,7 @@ import type { StyleToken } from './tokens.ts';
 import { openThoughtRows, thoughtRows } from './thought.ts';
 import type { ThoughtEntry, ThoughtWrap } from './thought.ts';
 import { bubbleWidth, bubbleWrapWidth } from './surface.ts';
-import { elapsedSecondsOf, onToolSurface, runningToolMark, toolBlockRows, toolSurfaceWidth } from './tool-view.ts';
+import { elapsedSecondsOf, runningToolMark, TOOL_TREE_FIRST, TOOL_TREE_REST, toolBlockRows } from './tool-view.ts';
 import type { RowFacts } from './tool-view.ts';
 import { behindGutter, displayWidth, edgeRow, inertText, withoutTabs, wrapLine, wrapText } from './wrap.ts';
 import type { Row, RowFill, Span, WrapOptions } from './wrap.ts';
@@ -212,18 +212,23 @@ const toolHeaderRows = (entry: ToolEntry, width: number, a11y: RowFacts['a11y'])
   return wrapTextWithSpans(fullText, width, spans, { files: entry.fileLinks ?? NO_FILE_LINKS });
 };
 
-const plainToolRows = (entry: ToolEntry, width: number, { keys, a11y }: RowFacts): Row[] => {
+const toolDenialRows = (denial: NonNullable<ToolEntry['denial']>, width: number, screenReader: boolean): Row[] => {
+  const reason = withoutTabs(escapeTerminalLine(describeDenial(denial)));
+  if (screenReader) return wrapText(reason, width, { token: 'error' });
+  return wrapTextWithSpans(reason, width, [[0, reason.length, 'error']], { first: TOOL_TREE_FIRST, rest: TOOL_TREE_REST }).map((row, index) => {
+    if (index !== 0 || row.text.length === 0) return row;
+    const prefixEnd = Math.min(row.text.length, TOOL_TREE_FIRST.length);
+    return { ...row, spans: [[0, prefixEnd, 'dim'], ...row.spans] };
+  });
+};
+
+const toolRows = (entry: ToolEntry, width: number, { keys, a11y, filled }: RowFacts): Row[] => {
   if (a11y.screenReader && !ENDED.includes(entry.status)) return [];
   return [
     ...toolHeaderRows(entry, width, a11y),
-    ...(entry.status === 'failed' && entry.denial !== undefined ? wrapText(withoutTabs(escapeTerminalLine(describeDenial(entry.denial))), width, { token: 'error' }) : []),
-    ...toolBlockRows(entry, width, keys),
+    ...(entry.status === 'failed' && entry.denial !== undefined ? toolDenialRows(entry.denial, width, a11y.screenReader) : []),
+    ...toolBlockRows(entry, width, keys, { screenReader: a11y.screenReader, filled: filled === true }),
   ];
-};
-
-const toolRows = (entry: ToolEntry, width: number, facts: RowFacts): Row[] => {
-  if (facts.filled === true) return onToolSurface(plainToolRows(entry, toolSurfaceWidth(width), facts), width, TOOL_STATUS_TOKENS[entry.status]);
-  return plainToolRows(entry, width, facts);
 };
 
 const BUBBLE_PADDING = '  ';

@@ -46,23 +46,26 @@ describe('selection and copy over filled surfaces', () => {
   });
 
   it('starts a selection anchored on an edge row at the first text row', () => {
-    const { store, source } = sourceOfRows([[edge(85, 100, 'surface.user'), filled(BUBBLE_GUTTER, 'hello', 85, 100, 'surface.user'), edge(85, 100, 'surface.user')], [filled('▎ ', 'Read file.ts', 0, 100, 'surface.tool')]]);
+    const { store, source } = sourceOfRows([
+      [edge(85, 100, 'surface.user'), filled(BUBBLE_GUTTER, 'hello', 85, 100, 'surface.user'), edge(85, 100, 'surface.user')],
+      [{ text: 'Read file.ts', spans: [], wrapped: false, prefixCols: 0 }],
+    ]);
     const selection: Selection = { anchor: { entryId: store.at(0).id, rowIndex: 2, col: 90 }, head: { entryId: store.at(1).id, rowIndex: 0, col: 999 } };
     expect(extractSelection(source, selection, CAP).text).toBe('Read file.ts');
   });
 
-  it('joins the soft-wrapped rows of a bubble and leaves the tool gutter out', () => {
+  it('joins the soft-wrapped rows of a bubble and leaves the tool tree prefix out', () => {
     const { store, source } = sourceOfRows([
       [edge(80, 100, 'surface.user'), filled(BUBBLE_GUTTER, 'alpha beta ', 80, 100, 'surface.user'), filled(BUBBLE_GUTTER, 'gamma', 80, 100, 'surface.user', true), edge(80, 100, 'surface.user')],
-      [filled('▎ ', '✓ Bash ls', 0, 100, 'surface.tool'), filled('▎ ', '  a.txt', 0, 100, 'surface.tool')],
+      [{ text: '✓ Bash ls', spans: [], wrapped: false, prefixCols: 0 }, { text: '  ⎿ a.txt', spans: [], wrapped: false, prefixCols: 4 }, { text: '    b.txt', spans: [], wrapped: false, prefixCols: 4 }],
     ]);
-    expect(extractSelection(source, all(store, 1), CAP).text).toBe('alpha beta gamma\n✓ Bash ls\n  a.txt');
+    expect(extractSelection(source, all(store, 1), CAP).text).toBe('alpha beta gamma\n✓ Bash ls\na.txt\nb.txt');
   });
 
-  it('copies a diff row drawn with two runs, the gutter on the tool surface and the rest on its diff fill, without the gutter', () => {
-    const diffRow: Row = { text: '▎   10 +changed10', spans: [], wrapped: false, prefixCols: 2, fills: [{ surface: 'surface.tool', from: 0, to: 2 }, { surface: 'fill.added', from: 2, to: 100 }] };
-    const { store, source } = sourceOfRows([[filled('▎ ', '• Edited src/a.ts (+1 -1)', 0, 100, 'surface.tool'), diffRow]]);
-    expect(extractSelection(source, all(store, 0), CAP).text).toBe('• Edited src/a.ts (+1 -1)\n  10 +changed10');
-    expect(diffRow.fills?.map((run) => run.surface)).toEqual(['surface.tool', 'fill.added']);
+  it('copies a diff row drawn with only its diff fill starting after the tree prefix, without the tree prefix', () => {
+    const diffRow: Row = { text: '    10 +changed10', spans: [[4, 17, 'diff.added']], wrapped: false, prefixCols: 4, fills: [{ surface: 'fill.added', from: 4, to: 100 }] };
+    const { store, source } = sourceOfRows([[{ text: '  ⎿ • Edited src/a.ts (+1 -1)', spans: [[0, 4, 'dim']], wrapped: false, prefixCols: 4 }, diffRow]]);
+    expect(extractSelection(source, all(store, 0), CAP).text).toBe('• Edited src/a.ts (+1 -1)\n10 +changed10');
+    expect(diffRow.fills).toEqual([{ surface: 'fill.added', from: 4, to: 100 }]);
   });
 });

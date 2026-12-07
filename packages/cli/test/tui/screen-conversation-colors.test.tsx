@@ -50,15 +50,40 @@ describe('tool row colours', () => {
     ['running', '⠸', 'accent'],
     ['requested', '·', 'dim'],
     ['unknown', '?', 'dim'],
-  ] as const)('colours %s mark and filled bar with %s', (status, mark, token) => {
+  ] as const)('colours %s mark with %s in both filled and outlined modes without a left bar', (status, mark, token) => {
     const entry: Entry = { ...base, status };
-    const outlined = rowsOfEntry(entry, 40, { ...ROW_FACTS, filled: false });
-    expect(outlined[0]?.text.startsWith(mark)).toBe(true);
-    expect(outlined[0]?.spans[0]).toEqual([0, mark.length, token]);
+    for (const filled of [false, true]) {
+      const rows = rowsOfEntry(entry, 40, { ...ROW_FACTS, filled });
+      expect(rows[0]?.text.startsWith(mark)).toBe(true);
+      expect(rows[0]?.spans[0]).toEqual([0, mark.length, token]);
+      expect(rows[0]?.fills).toBeUndefined();
+    }
+  });
 
-    const filled = rowsOfEntry(entry, 40, { ...ROW_FACTS, filled: true });
-    expect(filled[0]?.spans[0]).toEqual([0, 1, token]);
-    expect(filled[0]?.spans[1]).toEqual([2, 2 + mark.length, token]);
+  it('dims the tree prefix on tail, diff header, and denial rows while keeping filled and NO_COLOR tree structure identical', () => {
+    const tailEntry: Entry = { ...base, status: 'completed', tail: { hidden: 0, lines: ['first', 'second'] } };
+    for (const filled of [false, true]) {
+      const rows = rowsOfEntry(tailEntry, 40, { ...ROW_FACTS, filled });
+      expect(rows.map((row) => row.text)).toEqual(['✓ Read src/a.ts', '  ⎿ first', '    second']);
+      expect(rows.every((row) => row.fills === undefined)).toBe(true);
+      expect(rows[1]?.spans).toEqual([[0, 9, 'dim']]);
+    }
+    const noColorPieces = pieceColors(rowsOfEntry(tailEntry, 40, { ...ROW_FACTS, filled: false })[1] as Row, NO_COLOUR);
+    expect(noColorPieces.every((piece) => piece.style.color === undefined && piece.style.backgroundColor === undefined)).toBe(true);
+
+    const diffEntry: Entry = { ...base, name: 'Edit', status: 'completed', title: 'Edit src/a.ts', diff: { path: 'src/a.ts', hunks: [{ oldStart: 1, newStart: 1, lines: ['+a'] }], added: 1, removed: 0 } };
+    const diffHeaderPieces = pieceColors(rowsOfEntry(diffEntry, 60, { ...ROW_FACTS, filled: true })[1] as Row, DARK_FILLED);
+    expect(diffHeaderPieces).toEqual([
+      { text: '  ⎿ ', style: { dimColor: true }, url: undefined },
+      { text: '• Edited src/a.ts (+1 -0)', style: {}, url: undefined },
+    ]);
+
+    const deniedEntry: Entry = { ...base, status: 'failed', denial: { source: 'rule', reason: 'Read denied' } };
+    const deniedPieces = pieceColors(rowsOfEntry(deniedEntry, 60, { ...ROW_FACTS, filled: true })[1] as Row, DARK_FILLED);
+    expect(deniedPieces).toEqual([
+      { text: '  ⎿ ', style: { dimColor: true }, url: undefined },
+      { text: 'denied by a permission rule: Read denied', style: { color: '#f47067' }, url: undefined },
+    ]);
   });
 
   it('separates verb, argument, and running seconds across all three title forms', () => {

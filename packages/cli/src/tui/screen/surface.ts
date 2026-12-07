@@ -5,7 +5,7 @@ export type Rgb = { r: number; g: number; b: number };
 
 export type Side = 'dark' | 'light';
 
-export type SurfaceName = 'surface.input' | 'surface.user' | 'surface.tool' | 'surface.chip' | 'surface.side' | 'surface.sideSel' | 'surface.card' | 'surface.cardHi';
+export type SurfaceName = 'surface.input' | 'surface.user' | 'surface.chip' | 'surface.side' | 'surface.sideSel' | 'surface.card' | 'surface.cardHi';
 
 export const SURFACE_SHARES: Readonly<Record<SurfaceName, Readonly<Record<Side, number>>>> = {
   'surface.side': { dark: 0.04, light: 0.05 },
@@ -14,7 +14,6 @@ export const SURFACE_SHARES: Readonly<Record<SurfaceName, Readonly<Record<Side, 
   'surface.cardHi': { dark: 0.1, light: 0.09 },
   'surface.input': { dark: 0.07, light: 0.05 },
   'surface.user': { dark: 0.09, light: 0.06 },
-  'surface.tool': { dark: 0.03, light: 0.04 },
   'surface.chip': { dark: 0.04, light: 0.07 },
 };
 

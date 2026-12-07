@@ -134,7 +134,7 @@ describe('screen-reader mode with a background reply', () => {
     await untilOutput(started.app, '> hello there');
     const written = started.app.frames.join('\n');
     expect(written).not.toContain(ANY_BACKGROUND);
-    expect(written).not.toMatch(/[▗▖▝▘▎]/);
+    expect(written).not.toMatch(/[▗▖▝▘▎⎿]/);
     started.app.unmount();
   });
 });

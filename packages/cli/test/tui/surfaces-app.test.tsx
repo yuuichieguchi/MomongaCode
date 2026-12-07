@@ -150,7 +150,7 @@ describe('the filled screen', () => {
     started.app.unmount();
   });
 
-  it('draws a tool entry with the accent bar and its fill, and the diff rows with their own fills', async () => {
+  it('draws a tool entry without a tool fill or left bar, and keeps the diff added/removed row fills', async () => {
     const started = startSurfaces({ reply: DARK_REPLY });
     await ready(started.app);
     await sent(started, 'go');
@@ -159,9 +159,9 @@ describe('the filled screen', () => {
     const shown = await untilFrame(started.app, '+changed10');
     const lines = columnOf(plainLinesOf(shown).join('\n'), 100);
     const tool = indexOfLine(lines, '✓ Edit src/a.ts');
-    expect(lines[tool]?.startsWith('▎ ✓ Edit src/a.ts')).toBe(true);
-    expect(lines[tool + 1]?.startsWith('▎ • Edited src/a.ts (+1 -1)')).toBe(true);
-    expect(shown).toContain(SURFACE_PAINT.tool);
+    expect(lines[tool]?.startsWith('✓ Edit src/a.ts')).toBe(true);
+    expect(lines[tool + 1]?.startsWith('  ⎿ • Edited src/a.ts (+1 -1)')).toBe(true);
+    expect(shown).not.toContain(background(37, 37, 37));
     expect(shown).toContain(background(43, 54, 43));
     expect(shown).toContain(background(60, 41, 40));
     started.app.unmount();

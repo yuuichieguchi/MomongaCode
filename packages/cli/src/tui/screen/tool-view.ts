@@ -27,8 +27,8 @@ import type { FillName } from './theme.ts';
 import { styleOf } from './tokens.ts';
 import type { StyleToken } from './tokens.ts';
 import type { ViewWindow } from './viewport.ts';
-import { behindGutter, cutToWidth, displayWidth, inertText, wrapLine } from './wrap.ts';
-import type { Row, RowFill } from './wrap.ts';
+import { cutToWidth, displayWidth, inertText, wrapLine } from './wrap.ts';
+import type { Row } from './wrap.ts';
 
 export const VIEWER_UNIT_BYTES = MARKDOWN_UNIT_BYTES;
 export const TOOL_TICK_MS = 1000;
@@ -55,33 +55,62 @@ const linkedRow = (row: Row, files: FileLinks): Row => {
   return links.length === 0 ? row : { ...row, links };
 };
 
-const dimLine = (text: string): ViewLine => ({ prefix: BLOCK_INDENT, text, token: 'dim' });
+export const TOOL_TREE_FIRST = '  ⎿ ';
+export const TOOL_TREE_REST = '    ';
 
-const tailRows = (tail: OutputTail, width: number, keys: KeyTable): Row[] => [...(tail.hidden > 0 ? [dimLine(expandRowText(tail.hidden, keys))] : []), ...tail.lines.map(dimLine)].map((line) => cutRow(line, width));
+const dimLine = (text: string, prefix: string = BLOCK_INDENT): ViewLine => ({ prefix, text, token: 'dim' });
 
-const diffRows = (diff: NonNullable<ToolEntry['diff']>, width: number, keys: KeyTable): Row[] => {
-  const header = cutRow({ prefix: '', text: diffHeader(diff) }, width);
+const tailRows = (tail: OutputTail, width: number, keys: KeyTable, screenReader: boolean): Row[] => {
+  const lines = [...(tail.hidden > 0 ? [expandRowText(tail.hidden, keys)] : []), ...tail.lines];
+  if (screenReader) return lines.map((text) => cutRow(dimLine(text), width));
+  return lines.map((text, index) => cutRow(dimLine(text, index === 0 ? TOOL_TREE_FIRST : TOOL_TREE_REST), width));
+};
+
+const DIFF_FILLS: Readonly<Partial<Record<StyleToken, FillName>>> = { 'diff.added': 'fill.added', 'diff.removed': 'fill.removed' };
+
+const treeDiffLineRow = (line: ViewLine, width: number, filled: boolean): Row => {
+  const prefix = `${TOOL_TREE_REST}${line.prefix.slice(BLOCK_INDENT.length)}`;
+  const cut = cutRow({ ...line, prefix }, width);
+  if (line.token !== 'diff.added' && line.token !== 'diff.removed') return cut;
+  const fill = filled && width > TOOL_TREE_REST.length ? DIFF_FILLS[line.token] : undefined;
+  return {
+    ...cut,
+    spans: cut.text.length > TOOL_TREE_REST.length ? [[TOOL_TREE_REST.length, cut.text.length, line.token]] : [],
+    ...(fill === undefined ? {} : { fills: [{ surface: fill, from: TOOL_TREE_REST.length, to: width }] }),
+  };
+};
+
+const diffRows = (diff: NonNullable<ToolEntry['diff']>, width: number, keys: KeyTable, screenReader: boolean, filled: boolean): Row[] => {
+  const headerPrefix = screenReader ? '' : TOOL_TREE_FIRST;
+  const headerCut = cutRow({ prefix: headerPrefix, text: diffHeader(diff) }, width);
+  const header: Row =
+    screenReader || headerCut.text.length === 0
+      ? headerCut
+      : { ...headerCut, spans: [[0, Math.min(headerCut.text.length, TOOL_TREE_FIRST.length), 'dim']] };
   if (diff.hunks === undefined) return [header];
   const rows = [header];
   const lines = diffLines(diff.hunks);
   for (let drawn = 0; drawn < DIFF_PREVIEW_ROWS; drawn += 1) {
     const next = lines.next();
     if (next.done === true) break;
-    rows.push(cutRow(next.value, width));
+    rows.push(screenReader ? cutRow(next.value, width) : treeDiffLineRow(next.value, width, filled));
   }
+  const indent = screenReader ? BLOCK_INDENT : TOOL_TREE_REST;
   const hidden = diffRowCount(diff.hunks) - DIFF_PREVIEW_ROWS;
-  if (hidden > 0) rows.push(cutRow(dimLine(expandRowText(hidden, keys)), width));
-  if (diff.omitted !== undefined) rows.push(cutRow(dimLine(omittedText(diff.omitted)), width));
+  if (hidden > 0) rows.push(cutRow(dimLine(expandRowText(hidden, keys), indent), width));
+  if (diff.omitted !== undefined) rows.push(cutRow(dimLine(omittedText(diff.omitted), indent), width));
   return rows;
 };
 
-export const toolBlockRows = (entry: ToolEntry, width: number, keys: KeyTable): Row[] => {
+export const toolBlockRows = (entry: ToolEntry, width: number, keys: KeyTable, options: { screenReader?: boolean; filled?: boolean } = {}): Row[] => {
   if (entry.denial !== undefined) return [];
+  const screenReader = options.screenReader === true;
+  const filled = options.filled === true;
   if (entry.diff !== undefined) {
-    const [header, ...rest] = diffRows(entry.diff, width, keys);
+    const [header, ...rest] = diffRows(entry.diff, width, keys, screenReader, filled);
     return header === undefined ? rest : [linkedRow(header, entry.fileLinks ?? NO_FILE_LINKS), ...rest];
   }
-  return entry.tail === undefined ? [] : tailRows(entry.tail, width, keys);
+  return entry.tail === undefined ? [] : tailRows(entry.tail, width, keys, screenReader);
 };
 
 export const elapsedSecondsOf = (entry: ToolEntry): number => Math.max(0, Math.floor((entry.shownAt - (entry.startedAt ?? entry.calledAt)) / 1000));
@@ -96,30 +125,11 @@ export const runningToolText = (entry: ToolEntry, a11y: A11y): string => `${runn
 
 export const hasOutput = (entry: ToolEntry): boolean => entry.denial === undefined && (entry.diff !== undefined || entry.tail !== undefined);
 
-const TOOL_GUTTER = '▎ ';
-
-const gutterColumnsOf = (row: Row): number => (row.fills?.[0]?.surface === 'surface.tool' ? TOOL_GUTTER.length : 0);
-
 export const isExpandRow = (row: Row): boolean => {
-  const gutter = gutterColumnsOf(row);
-  return row.prefixCols === gutter + BLOCK_INDENT.length && /^ {2}… \+\d+ lines/.test(row.text.slice(gutter));
+  const hasTreePrefix = row.prefixCols === TOOL_TREE_FIRST.length && (row.text.startsWith(TOOL_TREE_FIRST) || row.text.startsWith(TOOL_TREE_REST));
+  const hasPlainPrefix = row.prefixCols === BLOCK_INDENT.length && row.text.startsWith(BLOCK_INDENT);
+  return (hasTreePrefix || hasPlainPrefix) && /^… \+\d+ lines/.test(row.text.slice(row.prefixCols));
 };
-
-const DIFF_FILLS: Readonly<Partial<Record<StyleToken, FillName>>> = { 'diff.added': 'fill.added', 'diff.removed': 'fill.removed' };
-
-const diffFillOf = (row: Row): FillName | undefined => {
-  const [span] = row.spans;
-  return span === undefined || span[0] !== 0 || span[1] !== row.text.length ? undefined : DIFF_FILLS[span[2]];
-};
-
-export const onToolSurface = (rows: readonly Row[], width: number, barToken: StyleToken = 'accent'): Row[] =>
-  rows.map((row) => {
-    const diff = diffFillOf(row);
-    const fills: RowFill[] = diff === undefined ? [{ surface: 'surface.tool', from: 0, to: width }] : [{ surface: 'surface.tool', from: 0, to: TOOL_GUTTER.length }, { surface: diff, from: TOOL_GUTTER.length, to: width }];
-    return behindGutter(row, TOOL_GUTTER, [[0, 1, barToken]], fills);
-  });
-
-export const toolSurfaceWidth = (width: number): number => Math.max(1, width - TOOL_GUTTER.length);
 
 export function* outputViewLines(output: string): Generator<ViewLine> {
   const end = output.endsWith('\n') ? output.length - 1 : output.length;

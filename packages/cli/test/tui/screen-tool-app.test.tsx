@@ -27,8 +27,8 @@ describe('tool output on the screen', () => {
     backend.emit(bash('c1', 'Bash seq'));
     backend.emit(done('c1', numbered(30)));
     const shown = linesOf(await untilFrame(app, 'out 29'));
-    const collapsed = shown.findIndex((line) => line.startsWith('  … +25 lines'));
-    expect(shown.slice(collapsed, collapsed + 6)).toEqual(['  … +25 lines (ctrl+o to expand)', '  out 25', '  out 26', '  out 27', '  out 28', '  out 29']);
+    const collapsed = shown.findIndex((line) => line.startsWith('  ⎿ … +25 lines'));
+    expect(shown.slice(collapsed, collapsed + 6)).toEqual(['  ⎿ … +25 lines (ctrl+o to expand)', '    out 25', '    out 26', '    out 27', '    out 28', '    out 29']);
     app.stdin.write(CTRL_O);
     const viewer = linesOf(await untilFrame(app, 'esc to return'));
     const height = viewer.indexOf('up/down to scroll · esc to return');
@@ -99,7 +99,7 @@ describe('tool output on the screen', () => {
     await untilFrame(app, '⠸ Bash sleep · 3s');
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: 'woke', createdAt: 4000 }));
     const ended = await untilFrame(app, '✓ Bash sleep');
-    expect(ended).toContain('  woke');
+    expect(ended).toContain('  ⎿ woke');
     app.unmount();
   });
 
@@ -109,7 +109,7 @@ describe('tool output on the screen', () => {
     backend.emit(frame({ type: 'tool.completed', callId: 'c1', status: 'completed', output: 'The file a.ts has been updated.', hunks: [{ oldStart: 1, newStart: 1, lines: [' a', '-b', '+B', ' c'] }], added: 1, removed: 1 }));
     const lines = linesOf(await untilFrame(app, '• Edited a.ts (+1 -1)'));
     const at = lines.indexOf('✓ Edit a.ts');
-    expect(lines.slice(at, at + 6)).toEqual(['✓ Edit a.ts', '• Edited a.ts (+1 -1)', '  1  a', '  2 -b', '  2 +B', '  3  c']);
+    expect(lines.slice(at, at + 6)).toEqual(['✓ Edit a.ts', '  ⎿ • Edited a.ts (+1 -1)', '    1  a', '    2 -b', '    2 +B', '    3  c']);
     app.unmount();
   });
 });
