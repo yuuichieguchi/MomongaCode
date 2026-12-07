@@ -165,6 +165,11 @@ import type { Position } from './screen/viewport.ts';
 
 export type TuiOutcome = { error?: Error; reopen?: string; relaunchResuming?: string; screen?: CarriedScreen; terminalLive?: true };
 
+export type InitialSessions = {
+  current(): readonly SessionSummary[] | undefined;
+  promise: Promise<readonly SessionSummary[] | undefined>;
+};
+
 export type AppProps = {
   backend: TuiBackend;
   terminal: ScreenTerminal;
@@ -175,6 +180,7 @@ export type AppProps = {
   initialSkill?: string;
   reopen?: Reopen;
   screen?: CarriedScreen;
+  initialSessions?: InitialSessions;
   startup?: StartupConfig;
   slash?: SlashRegistry;
   tasks?: BackgroundTasks;
@@ -514,7 +520,8 @@ export function App(props: AppProps) {
   };
   const [homeFocusCard, setHomeFocusCard] = useState<number | undefined>(undefined);
   const homeFocusRef = useRef<number | undefined>(undefined);
-  const [sidebarSessions, setSidebarSessions] = useState<readonly SessionSummary[]>([]);
+  const [sidebarSessions, setSidebarSessions] = useState<readonly SessionSummary[]>(() => props.initialSessions?.current() ?? []);
+  const sidebarSessionsRef = useRef<readonly SessionSummary[]>(sidebarSessions);
   const sessionsReadSeq = useRef(0);
   const renderedScreen = useRef<string | undefined>(undefined);
   const drawnScreen = useRef<string | undefined>(undefined);
@@ -1143,15 +1150,22 @@ export function App(props: AppProps) {
     if (text !== undefined && announce) append({ kind: 'notice', level: 'warning', text });
   };
 
+  const applySidebarSessions = (listed: readonly SessionSummary[], seq: number): void => {
+    sidebarSessionsRef.current = listed;
+    setSidebarSessions(listed);
+    if (openedSession.current !== undefined) {
+      backgroundSessions.syncFromList(listed, openedSession.current.id);
+      revealOpenSession(listed, seq);
+    }
+  };
+
   const refreshSidebarSessions = (): void => {
     sessionsReadSeq.current += 1;
     const seq = sessionsReadSeq.current;
     void backend.sessions().then(
       (listed) => {
         if (seq !== sessionsReadSeq.current || unmounted.current) return;
-        setSidebarSessions(listed);
-        backgroundSessions.syncFromList(listed, openedSession.current?.id);
-        revealOpenSession(listed, seq);
+        applySidebarSessions(listed, seq);
       },
       () => undefined,
     );
@@ -1164,6 +1178,7 @@ export function App(props: AppProps) {
     pane.sessionShown(session.id, paneFocused);
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
+    backgroundSessions.syncFromList(sidebarSessionsRef.current, session.id);
     refreshSidebarSessions();
     sidebarRevealRef.current = { afterSeq: sessionsReadSeq.current };
     setFollowedSession((before) => (before?.id === session.id ? before : { id: session.id, after: session.lastEventId, cwd: session.cwd }));
@@ -1893,9 +1908,28 @@ export function App(props: AppProps) {
     });
   };
 
+  const syncInitialSessions = useEffectEvent((): void => {
+    const initial = props.initialSessions;
+    if (initial === undefined) return;
+    const ready = initial.current();
+    if (ready !== undefined) {
+      if (sessionsReadSeq.current === 0 && sidebarSessionsRef.current !== ready) applySidebarSessions(ready, 0);
+      return;
+    }
+    void initial.promise.then((listed) => {
+      if (listed === undefined || sessionsReadSeq.current !== 0 || unmounted.current) return;
+      applySidebarSessions(listed, 0);
+    });
+  });
+
+  useEffect(() => {
+    syncInitialSessions();
+  }, [props.initialSessions]);
+
   const boot = useEffectEvent(async (): Promise<void> => {
     try {
       const trust = await backend.boot();
+      if (props.initialSessions === undefined) refreshSidebarSessions();
       if (trust.decision === null) {
         enterPhase({ kind: 'trust', path: trust.path });
         return;
@@ -3372,6 +3406,7 @@ export function App(props: AppProps) {
       return;
     }
     if (target.kind === 'session') {
+      if (phaseRef.current !== 'ready' && phaseRef.current !== 'unconnected') return;
       if (target.id !== openedSession.current?.id) void resumeSession(target.id).catch(reportError);
       return;
     }

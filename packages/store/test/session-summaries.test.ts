@@ -1,6 +1,9 @@
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { createFakeClock } from '@momonga/testkit';
 import { parkWaitingHuman } from './approval-fixture.ts';
-import { enqueue, harness, mustClaim, mustRun } from './helpers.ts';
+import { START_MS, enqueue, harness, makeStoreDir, mustClaim, mustRun, openStoreAt, rawDb, registerCleanup } from './helpers.ts';
 
 describe('listSessionSummaries', () => {
   it('excludes child sessions, filters by cwd, skips slash-command prompts unless all are commands, and reports active run state', async () => {
@@ -64,5 +67,64 @@ describe('listSessionSummaries', () => {
       activeRunLastSeq: mustRun(h.store, s4r1.id).lastSeq,
     });
     expect(s1r1.id).not.toBe(s1r2.id);
+  });
+
+  it('handles single-run slash prompts and multi-run sessions whose first event is not user.message', async () => {
+    const h = harness();
+
+    const slashOnly = h.store.createSession({ cwd: '/work/c', env: {}, permissionMode: 'manual', model: 'fm' });
+    const slashRun = await enqueue(h.store, slashOnly.id, '/review');
+    h.clock.advance(100);
+
+    const nonUserFirst = h.store.createSession({ cwd: '/work/c', env: {}, permissionMode: 'manual', model: 'fm' });
+    const r1 = await enqueue(h.store, nonUserFirst.id, 'first run');
+    const c1 = mustClaim(h.store, 'w1');
+    await h.store.transition(c1, ['RUNNING'], 'COMPLETED');
+    const r2 = await enqueue(h.store, nonUserFirst.id, 'second run');
+    const c2 = mustClaim(h.store, 'w1');
+    await h.store.transition(c2, ['RUNNING'], 'COMPLETED');
+    const c3 = mustClaim(h.store, 'w1');
+    await h.store.transition(c3, ['RUNNING'], 'COMPLETED');
+
+    const db = rawDb(h.dbPath);
+    db.exec('DROP TRIGGER events_reject_update');
+    db.prepare("UPDATE events SET type = 'session.notice' WHERE run_id = ? AND seq = 1").run(r1.id);
+
+    const summaries = h.store.listSessionSummaries({ cwd: '/work/c' });
+    expect(summaries).toEqual([
+      { id: nonUserFirst.id, createdAt: nonUserFirst.createdAt, runs: 2, firstPrompt: '' },
+      { id: slashOnly.id, createdAt: slashOnly.createdAt, runs: 1, firstPrompt: '/review' },
+    ]);
+    expect(slashRun.id).not.toBe(r2.id);
+  });
+
+  it('queries session summaries with and without cwd without scanning runs or events', async () => {
+    const captured: string[] = [];
+    const originalPrepare = DatabaseSync.prototype.prepare;
+    DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string, ...rest: unknown[]) {
+      captured.push(text);
+      return (originalPrepare as (...args: unknown[]) => ReturnType<DatabaseSync['prepare']>).call(this, text, ...rest);
+    } as DatabaseSync['prepare'];
+    registerCleanup(() => {
+      DatabaseSync.prototype.prepare = originalPrepare;
+    });
+
+    const dbPath = path.join(makeStoreDir(), 'runtime.db');
+    const store = openStoreAt(dbPath, createFakeClock(START_MS));
+    const s1 = store.createSession({ cwd: '/work/a', env: {}, permissionMode: 'manual', model: 'fm' });
+    await enqueue(store, s1.id, 'task one');
+    DatabaseSync.prototype.prepare = originalPrepare;
+
+    const summaryQueries = captured.filter((text) => text.includes('WITH root_sessions AS'));
+    expect(summaryQueries).toHaveLength(2);
+
+    const db = rawDb(dbPath);
+    for (const text of summaryQueries) {
+      const plan = db
+        .prepare(`EXPLAIN QUERY PLAN ${text}`)
+        .all()
+        .map((row) => String(row['detail']));
+      expect(plan.some((detail) => /\bSCAN (runs|events)\b/.test(detail))).toBe(false);
+    }
   });
 });
