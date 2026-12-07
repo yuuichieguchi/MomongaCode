@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  advisorConsultCommand,
   formatAdvisorResponse,
   formatForkResponse,
   formatUndoResponse,
@@ -8,7 +9,7 @@ import {
 } from '../src/commands/workflow.ts';
 import { formatMcpQuotaStatus } from '../src/commands/mcp.ts';
 import { formatJobWatch } from '../src/commands/jobs.ts';
-import { formatCodeGraphResponse } from '../src/commands/context.ts';
+import { contextGraph, formatCodeGraphResponse } from '../src/commands/context.ts';
 import { createSlashRegistry } from '../src/tui/slash.ts';
 import { DEFAULT_SLASH_COMMANDS } from '../src/tui/commands/index.ts';
 import { contextOf } from './tui/slash-context.ts';
@@ -252,5 +253,91 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
     expect(startedRuns).toHaveLength(1);
     expect(startedRuns[0]?.text).toContain('/repo/.momonga/worktrees/iso-fix');
     expect(startedRuns[0]?.options).toEqual({ mandate: { profile: 'autonomous' } });
+  });
+
+  it('surfaces 0-module guidance notes in formatCodeGraphResponse and rejects unknown or excess /advisor flags cleanly', async () => {
+    const emptyGraphText = formatCodeGraphResponse(
+      {
+        root: '/repo/docs-only',
+        graphDigest: 'e3b0c44298fc1c14',
+        scannedFilesCount: 0,
+        totalSymbolsCount: 0,
+        exportedSymbolsCount: 0,
+        edgesCount: 0,
+        rawBytes: 0,
+        skeletonBytes: 0,
+        estimatedRawTokens: 0,
+        estimatedSkeletonTokens: 0,
+        tokenReductionRatio: 0,
+        modules: [],
+        edges: [],
+        delta: null,
+        skeleton: null,
+        summary: 'No supported source files were found in /repo/docs-only (found only unsupported extension(s): .md). Supported languages: typescript, javascript, python.',
+      },
+      false,
+    );
+    expect(emptyGraphText).toContain('note: No supported source files were found in /repo/docs-only');
+    expect(emptyGraphText).toContain('Supported languages:');
+
+    const registry = createSlashRegistry(DEFAULT_SLASH_COMMANDS);
+    const infos: string[] = [];
+    const { context: base } = contextOf({
+      info: (text) => void infos.push(text),
+    });
+    const consultAdvisor = vi.fn(async (req) => ({
+      model: 'advisor-pro',
+      advice: `OK:${req.question}`,
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      costUsd: null,
+    }));
+    const ctx = {
+      ...base,
+      sessions: { ...base.sessions, current: () => 'sess_1' },
+      backend: { ...base.backend, consultAdvisor },
+    };
+
+    await registry.find('advisor')!.run('--soverign Why is this failing?', ctx);
+    expect(consultAdvisor).not.toHaveBeenCalled();
+    expect(infos.at(-1)).toContain('unknown option "--soverign"');
+
+    await registry.find('advisor')!.run(
+      '--file a.ts --file b.ts --file c.ts --file d.ts --file e.ts --file f.ts Check all six',
+      ctx,
+    );
+    expect(consultAdvisor).not.toHaveBeenCalled();
+    expect(infos.at(-1)).toContain('at most 5 --file arguments');
+
+    await registry.find('advisor')!.run(
+      '--dry-run --file=src/a.ts --context="strict SLA" -- --unknown-flag-is-question',
+      ctx,
+    );
+    expect(consultAdvisor).toHaveBeenCalledWith(
+      {
+        question: '--unknown-flag-is-question',
+        context: 'strict SLA',
+        focusFiles: ['src/a.ts'],
+        dryRun: true,
+      },
+      expect.any(AbortSignal),
+    );
+
+    await expect(
+      advisorConsultCommand({} as never, {} as never, '   ', { focusFiles: [], json: false }),
+    ).rejects.toThrow(/pass a question for the advisor model/);
+    await expect(
+      advisorConsultCommand({} as never, {} as never, 'check', {
+        focusFiles: ['a', 'b', 'c', 'd', 'e', 'f'],
+        json: false,
+      }),
+    ).rejects.toThrow(/at most 5 --file arguments/);
+    await expect(
+      advisorConsultCommand({} as never, {} as never, 'check', { focusFiles: ['  '], json: false }),
+    ).rejects.toThrow(/--file path must not be empty/);
+    await expect(
+      contextGraph({} as never, {} as never, { focusPaths: ['  '] }),
+    ).rejects.toThrow(/--focus path must not be empty/);
   });
 });

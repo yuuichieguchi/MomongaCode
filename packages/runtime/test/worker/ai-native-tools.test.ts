@@ -644,7 +644,39 @@ describe('AI-native MomongaCode tools worker integration', () => {
       .execute({ importersOf: 'src/does-not-exist.ts' }, ctx, undefined);
     expect(missingModRes.status).toBe('failed');
     if (missingModRes.status !== 'pending') {
-      expect(missingModRes.output).toContain('was not found in the indexed code graph');
+      expect(missingModRes.output).toContain('does not exist in');
+    }
+
+    const dirModRes = await byName
+      .get(CODE_GRAPH_TOOL_NAME)!
+      .execute({ importersOf: 'src' }, ctx, undefined);
+    expect(dirModRes.status).toBe('failed');
+    if (dirModRes.status !== 'pending') {
+      expect(dirModRes.output).toContain('is a directory');
+    }
+
+    await writeFile(path.join(env.project, 'NOTES.md'), '# notes\n', 'utf8');
+    const unsupportedModRes = await byName
+      .get(CODE_GRAPH_TOOL_NAME)!
+      .execute({ importersOf: 'NOTES.md' }, ctx, undefined);
+    expect(unsupportedModRes.status).toBe('failed');
+    if (unsupportedModRes.status !== 'pending') {
+      expect(unsupportedModRes.output).toContain('has an unsupported extension');
+      expect(unsupportedModRes.output).toContain('supported languages:');
+    }
+
+    const missingAdvisorToolRes = await byName.get(ADVISOR_CONSULT_TOOL_NAME)!.execute(
+      {
+        question: 'Audit missing focus file',
+        focusFiles: ['src/missing-focus.ts'],
+        dryRun: true,
+      },
+      ctx,
+      undefined,
+    );
+    expect(missingAdvisorToolRes.status).toBe('failed');
+    if (missingAdvisorToolRes.status !== 'pending') {
+      expect(missingAdvisorToolRes.output).toContain('does not exist');
     }
 
     const dryAdvisorRes = await byName.get(ADVISOR_CONSULT_TOOL_NAME)!.execute(

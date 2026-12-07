@@ -138,25 +138,21 @@ const isRuleVerifyJob = (value: unknown): value is RuleVerifyJob =>
 
 const isRuleVerifyAbort = (value: unknown): value is RuleVerifyAbort => typeof value === 'object' && value !== null && 'abort' in value && typeof value.abort === 'string';
 
-if (!isMainThread && parentPort !== null && isSovereignVerifyJob(workerData)) {
+const isWorkerJob = (value: unknown): value is RuleVerifyJob | SovereignVerifyJob =>
+  isSovereignVerifyJob(value) || isRuleVerifyJob(value);
+
+if (!isMainThread && parentPort !== null && isWorkerJob(workerData)) {
   const port = parentPort;
+  const job = workerData;
   const asker = new AbortController();
   port.on('message', (message: unknown) => {
     if (isRuleVerifyAbort(message)) asker.abort(new Error(message.abort));
   });
-  const post = (reply: SovereignVerifyReply): void => port.postMessage(reply);
-  void runSovereignVerifyJob(workerData, { signal: asker.signal, timing: systemWaitTiming, onEntered: () => port.postMessage({ entered: true }) }).then(
-    (verification) => post({ ok: true, ...verification }),
-    (error: unknown) => post({ ok: false, reason: error instanceof Error ? error.message : String(error) }),
-  );
-} else if (!isMainThread && parentPort !== null && isRuleVerifyJob(workerData)) {
-  const port = parentPort;
-  const asker = new AbortController();
-  port.on('message', (message: unknown) => {
-    if (isRuleVerifyAbort(message)) asker.abort(new Error(message.abort));
-  });
-  const post = (reply: RuleVerifyReply): void => port.postMessage(reply);
-  void runRuleVerifyJob(workerData, { signal: asker.signal, clock: systemTiming, timing: systemWaitTiming, onEntered: () => port.postMessage({ entered: true }) }).then(
+  const post = (reply: RuleVerifyReply | SovereignVerifyReply): void => port.postMessage(reply);
+  const work = isSovereignVerifyJob(job)
+    ? runSovereignVerifyJob(job, { signal: asker.signal, timing: systemWaitTiming, onEntered: () => port.postMessage({ entered: true }) })
+    : runRuleVerifyJob(job, { signal: asker.signal, clock: systemTiming, timing: systemWaitTiming, onEntered: () => port.postMessage({ entered: true }) });
+  void work.then(
     (verification) => post({ ok: true, ...verification }),
     (error: unknown) => post({ ok: false, reason: error instanceof Error ? error.message : String(error) }),
   );

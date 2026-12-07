@@ -713,4 +713,155 @@ describe('workflow service & HTTP routes', () => {
     expect(dryHttp.json.advice).not.toContain('verifyOfflineOrder');
     expect(dryHttp.json.advice).toContain('MOD_001');
   });
+
+  it('rejects nonexistent, directory, unsupported, binary, excess, and non-git inputs on code-graph and advisor with explicit 400 errors', async () => {
+    const h = createInMemoryWorkflowHarness();
+    const graphRoute = `/${['v1', 'code-graph'].join('/')}`;
+
+    fs.writeFileSync(path.join(h.layout.projectReal, 'README.md'), '# Docs only\n');
+    fs.mkdirSync(path.join(h.layout.projectReal, 'docs-only'), { recursive: true });
+    fs.writeFileSync(path.join(h.layout.projectReal, 'docs-only', 'notes.md'), 'notes\n');
+    fs.writeFileSync(path.join(h.layout.projectReal, 'docs-only', 'table.csv'), 'a,b\n1,2\n');
+    fs.writeFileSync(path.join(h.layout.projectReal, 'blob.bin'), Buffer.from([0x89, 0x50, 0x00, 0x0d]));
+
+    const unfocusedDocsOnly = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal },
+    });
+    expect(unfocusedDocsOnly.status).toBe(200);
+    expectSchema('CodeGraphResponse', unfocusedDocsOnly.json);
+    expect(unfocusedDocsOnly.json.scannedFilesCount).toBe(0);
+    expect(unfocusedDocsOnly.json.summary).toContain('No supported source files were found');
+    expect(unfocusedDocsOnly.json.summary).toContain('.csv');
+    expect(unfocusedDocsOnly.json.summary).toContain('.md');
+    expect(unfocusedDocsOnly.json.summary).toContain('Supported languages:');
+
+    const nonGitSinceHead = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, sinceHead: true },
+    });
+    expect({ status: nonGitSinceHead.status, code: nonGitSinceHead.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(nonGitSinceHead.json.error.message).toContain('not inside a git repository with a HEAD commit');
+
+    const missingCwd = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: path.join(h.layout.projectReal, 'no-such-workspace') },
+    });
+    expect({ status: missingCwd.status, code: missingCwd.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(missingCwd.json.error.message).toContain('does not exist');
+
+    const missingFocus = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, focusPaths: ['packages/verify'] },
+    });
+    expect({ status: missingFocus.status, code: missingFocus.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(missingFocus.json.error.message).toContain('Focus path "packages/verify" does not exist');
+
+    const unsupportedFocusFile = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, focusPaths: ['README.md'] },
+    });
+    expect({ status: unsupportedFocusFile.status, code: unsupportedFocusFile.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(unsupportedFocusFile.json.error.message).toContain('has unsupported extension ".md"');
+    expect(unsupportedFocusFile.json.error.message).toContain('supported languages:');
+
+    const emptyFocusedDir = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, focusPaths: ['docs-only'] },
+    });
+    expect({ status: emptyFocusedDir.status, code: emptyFocusedDir.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(emptyFocusedDir.json.error.message).toContain('contain no supported source files');
+    expect(emptyFocusedDir.json.error.message).toContain('.csv');
+    expect(emptyFocusedDir.json.error.message).toContain('.md');
+
+    const session = h.createSession();
+    const advisorRoute = `/v1/sessions/${session.id}/advisor`;
+
+    const missingAdvisorFile = await h.http('POST', advisorRoute, {
+      person: false,
+      body: {
+        question: 'Check edge cases',
+        focusFiles: ['packages/verify/src/declassify-verify.ts'],
+        dryRun: true,
+      },
+    });
+    expect({ status: missingAdvisorFile.status, code: missingAdvisorFile.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(missingAdvisorFile.json.error.message).toContain('Focus file "packages/verify/src/declassify-verify.ts" does not exist');
+
+    const dirAdvisorFile = await h.http('POST', advisorRoute, {
+      person: false,
+      body: {
+        question: 'Check folder',
+        focusFiles: ['docs-only'],
+        dryRun: true,
+      },
+    });
+    expect({ status: dirAdvisorFile.status, code: dirAdvisorFile.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(dirAdvisorFile.json.error.message).toContain('is not a regular file');
+
+    const binaryAdvisorFile = await h.http('POST', advisorRoute, {
+      person: false,
+      body: {
+        question: 'Check binary',
+        focusFiles: ['blob.bin'],
+        dryRun: true,
+      },
+    });
+    expect({ status: binaryAdvisorFile.status, code: binaryAdvisorFile.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+    expect(binaryAdvisorFile.json.error.message).toContain('binary file');
+
+    const excessAdvisorFiles = await h.http('POST', advisorRoute, {
+      person: false,
+      body: {
+        question: 'Too many files',
+        focusFiles: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'],
+        dryRun: true,
+      },
+    });
+    expect({ status: excessAdvisorFiles.status, code: excessAdvisorFiles.json?.error?.code }).toEqual({
+      status: 400,
+      code: 'invalid_request',
+    });
+
+    await initGitRepo(h.layout.projectReal, h.layout.home);
+    const exec = createHostExec(gitEnvOf(h.layout.home));
+    const signal = new AbortController().signal;
+    const removedPath = path.join(h.layout.projectReal, 'removed.ts');
+    fs.writeFileSync(removedPath, 'export function legacyFn(): number { return 1; }\n');
+    await exec('git', ['-C', h.layout.projectReal, 'add', 'removed.ts'], { signal });
+    await exec('git', ['-C', h.layout.projectReal, 'commit', '-m', 'add removed.ts'], { signal });
+    fs.unlinkSync(removedPath);
+
+    const deletedSinceHead = await h.http('POST', graphRoute, {
+      person: false,
+      body: { cwd: h.layout.projectReal, focusPaths: ['removed.ts'], sinceHead: true },
+    });
+    expect(deletedSinceHead.status).toBe(200);
+    expectSchema('CodeGraphResponse', deletedSinceHead.json);
+    expect(deletedSinceHead.json.delta.removedModules).toEqual(['removed.ts']);
+  });
 });

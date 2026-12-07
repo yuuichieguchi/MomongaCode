@@ -210,5 +210,58 @@ describe('trace attestation commands', () => {
     expect(failCode).toBe(1);
     expect(failRun.stdout.join('')).toContain('INVALID');
     expect(failRun.stdout.join('')).toContain('require');
+
+    await expect(
+      verifyPrTraceBundle(fakePorts(path.join(dir, 'home'), dir).ports, 'missing-bundle.json', {
+        checkGit: false,
+        requireChecks: false,
+        requireZ3: false,
+        requireUntainted: false,
+        json: false,
+      }),
+    ).rejects.toThrow(/cannot read PR proof bundle "missing-bundle.json": file does not exist/);
+
+    await expect(
+      verifyTraceAttestation(fakePorts(path.join(dir, 'home'), dir).ports, dir, {
+        checkGit: false,
+        json: false,
+      }),
+    ).rejects.toThrow(/path is a folder/);
+
+    const malformedPath = path.join(dir, 'malformed.json');
+    fs.writeFileSync(malformedPath, '{not-valid-json');
+    const malformedRun = fakePorts(path.join(dir, 'home'), dir);
+    const malformedCode = await verifyPrTraceBundle(malformedRun.ports, malformedPath, {
+      checkGit: false,
+      requireChecks: false,
+      requireZ3: false,
+      requireUntainted: false,
+      json: true,
+    });
+    expect(malformedCode).toBe(1);
+    const malformedJson = JSON.parse(malformedRun.stdout.join('')) as { ok: boolean; findings: string[] };
+    expect(malformedJson.ok).toBe(false);
+    expect(malformedJson.findings[0]).toContain('Invalid JSON');
+
+    await expect(
+      verifyPrTraceBundle(fakePorts(path.join(dir, 'home'), dir).ports, cleanPath, {
+        publicKey: 'missing.pub',
+        checkGit: false,
+        requireChecks: false,
+        requireZ3: false,
+        requireUntainted: false,
+        json: false,
+      }),
+    ).rejects.toThrow(/cannot read public key "missing.pub": file does not exist/);
+
+    await expect(
+      verifyPrTraceBundle(fakePorts(path.join(dir, 'home'), dir).ports, cleanPath, {
+        checkGit: true,
+        requireChecks: false,
+        requireZ3: false,
+        requireUntainted: false,
+        json: false,
+      }),
+    ).rejects.toThrow(/folder is not inside a git worktree/);
   });
 });

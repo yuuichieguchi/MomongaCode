@@ -70,6 +70,8 @@ export type { AttachHost, AttachLimits, AttachTarget, AttachedMentions } from '.
 export {
   DEFAULT_CODE_GRAPH_MAX_FILES,
   MAX_CODE_GRAPH_FILE_BYTES,
+  SUPPORTED_CODE_GRAPH_EXTENSIONS,
+  SUPPORTED_CODE_GRAPH_LANGUAGES,
   buildHierarchicalCodeGraph,
   detectCodeGraphLanguage,
   diffCodeGraphs,
