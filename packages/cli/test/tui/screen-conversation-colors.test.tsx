@@ -14,7 +14,7 @@ import { runView } from '../fake-backend.ts';
 import { KEYS, TUI_TEST_TIMEOUT_MS, untilFrame } from '../ink-helpers.ts';
 import { frame } from '../tui-harness.tsx';
 import { columnOf, ROW_FACTS } from './screen-fakes.ts';
-import { DARK_REPLY, LIGHT_REPLY, plainLinesOf, startSurfaces, TRUECOLOR } from './surface-harness.tsx';
+import { DARK_REPLY, LIGHT_REPLY, SURFACE_PAINT, plainLinesOf, startSurfaces, TRUECOLOR } from './surface-harness.tsx';
 
 vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
@@ -31,7 +31,10 @@ afterEach(() => {
 });
 
 const DARK_FILLED: Appearance = surfacedAppearanceOf(TRUECOLOR, DARK_REPLY, false);
+const LIGHT_FILLED: Appearance = surfacedAppearanceOf(TRUECOLOR, LIGHT_REPLY, false);
 const DARK_OUTLINED: Appearance = { noColor: false, level: 3, background: 'dark' };
+const LIGHT_OUTLINED: Appearance = { noColor: false, level: 3, background: 'light' };
+const UNKNOWN_OUTLINED: Appearance = { noColor: false, level: 1, background: 'unknown' };
 const NO_COLOUR: Appearance = { noColor: true, level: 3, background: 'dark' };
 
 const pieceColors = (row: Row, appearance: Appearance, theme: 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind' = 'auto') => {
@@ -39,6 +42,85 @@ const pieceColors = (row: Row, appearance: Appearance, theme: 'auto' | 'dark' | 
   applyTheme(theme);
   return piecesOf(row, undefined).map((piece) => ({ text: piece.text, style: piece.style, url: piece.url }));
 };
+
+describe('user entry colours', () => {
+  it('leaves bubble text in the terminal default foreground on dark and light surfaces while keeping link cyan and attachments dim', () => {
+    const entry: Entry = { kind: 'user', text: 'check https://example.test', attachments: ['attached src/a.ts'] };
+    const darkRows = rowsOfEntry(entry, 80, { ...ROW_FACTS, filled: true });
+    expect(darkRows[1]?.spans).toEqual([]);
+    expect(pieceColors(darkRows[1] as Row, DARK_FILLED)).toEqual([
+      { text: ' '.repeat(50), style: {}, url: undefined },
+      { text: '  check ', style: { backgroundColor: '#323232' }, url: undefined },
+      { text: 'https://example.test', style: { color: '#56b6c2', underline: true, backgroundColor: '#323232' }, url: 'https://example.test' },
+    ]);
+    expect(pieceColors(darkRows[2] as Row, DARK_FILLED)).toEqual([
+      { text: ' '.repeat(50), style: {}, url: undefined },
+      { text: '  ', style: { backgroundColor: '#323232' }, url: undefined },
+      { text: 'attached src/a.ts', style: { dimColor: true, backgroundColor: '#323232' }, url: undefined },
+    ]);
+
+    const plainDark = rowsOfEntry({ kind: 'user', text: 'hello' }, 80, { ...ROW_FACTS, filled: true });
+    expect(pieceColors(plainDark[1] as Row, DARK_FILLED)).toEqual([
+      { text: ' '.repeat(71), style: {}, url: undefined },
+      { text: '  hello', style: { backgroundColor: '#323232' }, url: undefined },
+    ]);
+    expect(pieceColors(plainDark[1] as Row, LIGHT_FILLED)).toEqual([
+      { text: ' '.repeat(71), style: {}, url: undefined },
+      { text: '  hello', style: { backgroundColor: '#f0f0f0' }, url: undefined },
+    ]);
+    expect(pieceColors(plainDark[1] as Row, DARK_FILLED, 'dark-colorblind')).toEqual([
+      { text: ' '.repeat(71), style: {}, url: undefined },
+      { text: '  hello', style: { backgroundColor: '#323232' }, url: undefined },
+    ]);
+  });
+
+  it('colours only the "> " prefix with accent when unfilled and leaves body, wrapped lines, and screen-reader rows uncoloured', () => {
+    const rows = rowsOfEntry({ kind: 'user', text: 'hello world\nsecond line', attachments: ['attached a.ts'] }, 10, ROW_FACTS);
+    expect(rows.map((row) => row.text)).toEqual(['> hello ', '  world', '  second ', '  line', 'attached ', 'a.ts']);
+    expect(rows[0]?.spans).toEqual([[0, 2, 'accent']]);
+    expect(rows[1]?.spans).toEqual([]);
+    expect(rows[2]?.spans).toEqual([]);
+    expect(rows[3]?.spans).toEqual([]);
+    expect(rows[4]?.spans).toEqual([[0, 9, 'dim']]);
+    expect(rows[5]?.spans).toEqual([[0, 4, 'dim']]);
+
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED)).toEqual([
+      { text: '> ', style: { color: '#7fb2c9' }, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED)).toEqual([
+      { text: '> ', style: { color: '#1d5f8a' }, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+    expect(pieceColors(rows[0] as Row, UNKNOWN_OUTLINED)).toEqual([
+      { text: '> ', style: { color: 'cyan' }, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+    expect(pieceColors(rows[0] as Row, DARK_OUTLINED, 'dark-colorblind')).toEqual([
+      { text: '> ', style: { color: '#56b4e9' }, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+    expect(pieceColors(rows[0] as Row, LIGHT_OUTLINED, 'light-colorblind')).toEqual([
+      { text: '> ', style: { color: '#0072b2' }, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+    expect(pieceColors(rows[0] as Row, NO_COLOUR)).toEqual([
+      { text: '> ', style: {}, url: undefined },
+      { text: 'hello ', style: {}, url: undefined },
+    ]);
+
+    const srRows = rowsOfEntry({ kind: 'user', text: 'hello\nworld' }, 80, { ...ROW_FACTS, a11y: { ...NO_A11Y, screenReader: true } });
+    expect(srRows.map((row) => row.spans)).toEqual([[], []]);
+  });
+
+  it('keeps peer messages styled with notice regardless of filled mode', () => {
+    for (const filled of [false, true]) {
+      const peerRows = rowsOfEntry({ kind: 'user', text: '[from alice · /w] hi', peer: true }, 80, { ...ROW_FACTS, filled });
+      expect(peerRows.map((row) => row.text)).toEqual(['← [from alice · /w] hi']);
+      expect(peerRows[0]?.spans).toEqual([[0, 22, 'notice']]);
+    }
+  });
+});
 
 describe('tool row colours', () => {
   const base = { kind: 'tool', callId: 'c1', name: 'Read', title: 'Read src/a.ts', toolKind: 'read', rawInput: {}, calledAt: 1000, shownAt: 4200 } as const;
@@ -338,6 +420,12 @@ describe('conversation colours end-to-end in App', () => {
     started.backend.finish(runView());
 
     const shown = await untilFrame(started.app, (f) => plainLinesOf(f).some((line) => line.includes('https://example.test/d')));
+    // User bubble uses surface.user background with terminal default foreground colour
+    const userLine = shown.split('\n').find((line) => (plainLinesOf(line)[0] ?? '').slice(30).trim() === 'go') ?? '';
+    expect(userLine).toContain(SURFACE_PAINT.user);
+    const bubbleSegment = userLine.slice(userLine.indexOf(SURFACE_PAINT.user));
+    expect(bubbleSegment).toContain('go');
+    expect(bubbleSegment).not.toMatch(/\u001b\[38;/);
     // Completed tool mark green + verb fur
     expect(shown).toContain('\u001b[38;2;126;201;126m✓');
     expect(shown).toContain('\u001b[38;2;185;133;95mRead');

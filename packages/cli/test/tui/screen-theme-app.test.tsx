@@ -65,6 +65,8 @@ const everythingWritten = (app: Instance): string => app.frames.join('\n');
 
 const userRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => stripVTControlCharacters(line).slice(SIDEBAR_WIDTH).includes('hello there') && !stripVTControlCharacters(line).includes('mode:')) ?? '';
 
+const noticeRowOf = (app: Instance): string => (app.lastFrame() ?? '').split('\n').find((line) => stripVTControlCharacters(line).includes(NOTICE)) ?? '';
+
 describe('colour on the screen', () => {
   it('writes no colour sequence anywhere when NO_COLOR is asked, and keeps the attributes', async () => {
     const { app } = await startOn(DARK, { noColor: true, level: 3 });
@@ -83,25 +85,28 @@ describe('colour on the screen', () => {
 
   it('paints a token with its dark value on a background reported dark', async () => {
     const { app } = await startOn(DARK, { noColor: false, level: 3 });
-    expect(userRowOf(app)).toContain('\u001b[38;2;86;182;194m');
+    expect(noticeRowOf(app)).toContain('\u001b[38;2;224;175;104m');
+    expect(userRowOf(app)).not.toMatch(/\u001b\[38;/);
     app.unmount();
   });
 
   it('paints a token with its light value on a background reported light', async () => {
     const { app } = await startOn(LIGHT, { noColor: false, level: 3 });
-    expect(userRowOf(app)).toContain('\u001b[38;2;11;107;120m');
+    expect(noticeRowOf(app)).toContain('\u001b[38;2;122;79;0m');
+    expect(userRowOf(app)).not.toMatch(/\u001b\[38;/);
     app.unmount();
   });
 
   it('uses the 256-colour value when the host reports that level', async () => {
     const { app } = await startOn(DARK, { noColor: false, level: 2 });
-    expect(userRowOf(app)).toContain('\u001b[38;5;73m');
+    expect(noticeRowOf(app)).toContain('\u001b[38;5;179m');
     app.unmount();
   });
 
   it('uses the terminal palette while the terminal has not reported its background, also when no colour host is given', async () => {
     for (const colour of [{ noColor: false, level: 3 } as const, undefined]) {
       const { app } = await startOn(undefined, colour);
+      expect(noticeRowOf(app)).toContain('\u001b[33m');
       expect(userRowOf(app)).toContain('\u001b[36m');
       expect(everythingWritten(app)).not.toMatch(/\u001b\[38;/);
       app.unmount();
@@ -111,8 +116,8 @@ describe('colour on the screen', () => {
   it('repaints with the other values when the terminal reports another background', async () => {
     const { app, report } = await startOn(DARK, { noColor: false, level: 3 });
     report(LIGHT);
-    await untilFrame(app, (frame) => frame.includes('\u001b[38;2;11;107;120m'));
-    expect(userRowOf(app)).not.toContain('\u001b[38;2;86;182;194m');
+    await untilFrame(app, (frame) => frame.includes('\u001b[38;2;122;79;0m'));
+    expect(noticeRowOf(app)).not.toContain('\u001b[38;2;224;175;104m');
     app.unmount();
   });
 });

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { ART_GAP, artFits, bannerRows, textLines } from '../src/tui/startup.tsx';
 import { ART_WIDTH } from '../src/tui/figure.ts';
@@ -221,10 +222,10 @@ export const startupCases = (forceColor: 'set' | 'cleared'): void => {
     await untilFrame(app, 'MomongaCode v1.2.3');
     app.stdin.write('hi\r');
     await backend.called('openSession');
-    await untilFrame(app, '> hi');
-    const frame = app.lastFrame() ?? '';
-    expect(frame.split('MomongaCode v1.2.3')).toHaveLength(2);
-    expect(frame.indexOf('MomongaCode v1.2.3')).toBeLessThan(frame.indexOf('> hi'));
+    await untilFrame(app, (now) => stripVTControlCharacters(now).includes('> hi'));
+    const plain = stripVTControlCharacters(app.lastFrame() ?? '');
+    expect(plain.split('MomongaCode v1.2.3')).toHaveLength(2);
+    expect(plain.indexOf('MomongaCode v1.2.3')).toBeLessThan(plain.indexOf('> hi'));
     app.unmount();
   });
 
