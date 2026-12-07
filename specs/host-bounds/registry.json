@@ -1868,6 +1868,27 @@
         ]
       },
       {
+        "name": "MAX_CODE_GRAPH_FILE_BYTES",
+        "file": "packages/context/src/code-graph.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "MAX_SIGNATURE_CHARS",
+        "file": "packages/context/src/code-graph.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "SKELETON_HASH_PREFIX_CHARS",
+        "file": "packages/context/src/code-graph.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
         "name": "UTF8_MAX_CHAR_BYTES",
         "file": "packages/context/src/fs-instruction-reader.ts",
         "lacks": [
@@ -2932,6 +2953,35 @@
         "file": "packages/tools/src/sessions/constants.ts",
         "lacks": [
           "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "DEFAULT_SOVEREIGN_Z3_TIMEOUT_MS",
+        "file": "packages/verify/src/declassify-verify.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "MAX_CONFIDENTIAL_LITERAL_CHARS",
+        "file": "packages/verify/src/declassify-verify.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "MIN_ALPHA_IDENTIFIER_CHARS",
+        "file": "packages/verify/src/declassify-verify.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "MIN_CONFIDENTIAL_SUBSTRING_CHARS",
+        "file": "packages/verify/src/declassify-verify.ts",
+        "lacks": [
           "row"
         ]
       }

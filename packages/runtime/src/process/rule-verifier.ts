@@ -5,13 +5,13 @@ import { ShellNotFoundError, askedBy } from '@momonga/policy';
 import type { PolicyHostFilesystem } from '@momonga/policy';
 import { createPolicyFilesystem, resolveBashPath } from '@momonga/tools';
 import type { ShellHost } from '@momonga/tools';
-import { RULE_VERIFY_LOAD_ALLOWANCE_MS } from '@momonga/protocol';
-import type { PermissionMode } from '@momonga/protocol';
+import { RULE_VERIFY_BUDGET_MS, RULE_VERIFY_LOAD_ALLOWANCE_MS } from '@momonga/protocol';
+import type { PermissionMode, SovereignProofReceipt } from '@momonga/protocol';
 import type { RuleVerification, RuleVerifierPort } from '../ports.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import { RULE_VERIFIER_THREAD_CODE } from './rule-verifier-thread-code.generated.ts';
-import { verifyInThread } from './rule-verifier-thread-client.ts';
-import type { RuleSolverRecipe } from './rule-verifier-thread.ts';
+import { verifyInThread, verifySovereignInThread } from './rule-verifier-thread-client.ts';
+import type { RuleSolverRecipe, SovereignVerifyJobInput } from './rule-verifier-thread.ts';
 
 type VerifyModule = typeof import('@momonga/verify');
 type VerifyRequest = Parameters<VerifyModule['verifyPermissions']>[1];
@@ -190,6 +190,60 @@ export const createStandalonePolicyFileVerifier = ({
   readonly locks: LayoutLocks;
 }): StandalonePolicyFileVerifier =>
   solver === undefined ? defaultStandalonePolicyFileVerifier : verifyPolicyFileWithHost(solver(paths, locks));
+
+export type SovereignDeclassifyVerified = {
+  readonly outboundPayload: string;
+  readonly receipt: SovereignProofReceipt;
+  rehydrate(advice: string): string;
+};
+
+export type SovereignDeclassifyVerifier = (
+  input: SovereignVerifyJobInput,
+  signal: AbortSignal,
+) => Promise<SovereignDeclassifyVerified>;
+
+const verifySovereignWithHost =
+  (host: RuleSolverHost, timers: ServiceTimers, budgetMs: number): SovereignDeclassifyVerifier =>
+  async (input, signal) => {
+    signal.throwIfAborted();
+    const verifier = await host.loadVerifier();
+    const verified = await verifySovereignInThread(
+      { code: host.threadCode ?? RULE_VERIFIER_THREAD_CODE, timers, startBoundMs: RULE_VERIFY_LOAD_ALLOWANCE_MS },
+      {
+        kind: 'sovereign_declassify',
+        input,
+        solver: await host.recipe(verifier),
+        solverVersion: await host.solverVersion(),
+        budgetMs,
+      },
+      signal,
+    );
+    return {
+      outboundPayload: verified.outboundPayload,
+      receipt: verified.receipt,
+      rehydrate: (advice: string) => verifier.rehydrateSovereignAdvice(advice, verified.symbolTable),
+    };
+  };
+
+export const defaultSovereignDeclassifyVerifier = (
+  timers: ServiceTimers,
+  budgetMs: number = RULE_VERIFY_BUDGET_MS,
+): SovereignDeclassifyVerifier => verifySovereignWithHost(installedRuleSolver(import.meta.url), timers, budgetMs);
+
+export const createSovereignDeclassifyVerifier = ({
+  solver,
+  paths,
+  locks,
+  timers,
+  budgetMs = RULE_VERIFY_BUDGET_MS,
+}: {
+  readonly solver: RuleSolverSource | undefined;
+  readonly paths: Pick<MomongaPaths, 'executables'>;
+  readonly locks: LayoutLocks;
+  readonly timers: ServiceTimers;
+  readonly budgetMs?: number;
+}): SovereignDeclassifyVerifier =>
+  verifySovereignWithHost(solver === undefined ? installedRuleSolver(import.meta.url) : solver(paths, locks), timers, budgetMs);
 
 export const productRuleVerifier = ({ solver, paths, locks, timers, shellHost, env, clock, budgetMs }: ProductRuleVerifierDeps): RuleVerifierPort =>
   createRuleVerifier({

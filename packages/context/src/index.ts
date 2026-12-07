@@ -67,3 +67,17 @@ export type {
 } from './types.ts';
 export { ATTACH_DIR_ENTRIES, ATTACH_FILE_SHARE, ATTACH_MAX_FILES, ATTACH_READ_FACTOR, ATTACH_SNIFF_BYTES, ATTACH_TOTAL_SHARE, admits, attachLimitsFor, attachMentions, directoryListing, mentionsOf, numberedContent } from './attachments.ts';
 export type { AttachHost, AttachLimits, AttachTarget, AttachedMentions } from './attachments.ts';
+export {
+  DEFAULT_CODE_GRAPH_MAX_FILES,
+  MAX_CODE_GRAPH_FILE_BYTES,
+  buildHierarchicalCodeGraph,
+  detectCodeGraphLanguage,
+  diffCodeGraphs,
+  normalizeGraphPath,
+} from './code-graph.ts';
+export type {
+  BuiltCodeGraph,
+  CodeGraphSourceFile,
+  ExternalLspSymbol,
+  SupportedGraphLanguage,
+} from './code-graph.ts';

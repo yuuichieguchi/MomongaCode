@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
   MCP_REAP_REASONS,
@@ -24,13 +25,16 @@ import type { AnyTool } from '../types.ts';
 const DIAGNOSTICS_TOOL_TIMEOUT_MS = 60_000;
 
 export type TraceAttestInput = {
-  action?: 'attest' | 'verify' | 'pubkey';
+  action?: 'attest' | 'verify' | 'attest-pr' | 'verify-pr' | 'pubkey';
   runId?: string;
   filePath?: string;
   out?: string;
   markdown?: boolean;
   checkGit?: boolean;
   publicKeyPath?: string;
+  requireChecks?: boolean;
+  requireZ3?: boolean;
+  requireUntainted?: boolean;
 };
 
 export type SkillEvolveInput = {
@@ -94,6 +98,18 @@ export type AdvisorConsultInput = {
   question: string;
   context?: string;
   focusFiles?: string[];
+  sovereign?: boolean;
+  dryRun?: boolean;
+};
+
+export type CodeGraphInput = {
+  focusPaths?: string[];
+  importersOf?: string;
+  includeEdges?: boolean;
+  sinceHead?: boolean;
+  maxFiles?: number;
+  includeSkeleton?: boolean;
+  useLsp?: boolean;
 };
 
 export type DiagnosticsToolResult = {
@@ -116,6 +132,7 @@ export type DiagnosticsToolPort = {
   worktreeManage(input: WorktreeManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   mcpInspect(input: McpInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   advisorConsult(input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  codeGraph(input: CodeGraphInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
 };
 
 export type DiagnosticsToolsOptions = {
@@ -127,6 +144,20 @@ const isWithin = (base: string, target: string): boolean => {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
 
+const codeGraphReadPaths = (input: CodeGraphInput, cwd: string): string[] => {
+  const raw: string[] = [];
+  if (Array.isArray(input.focusPaths)) {
+    for (const entry of input.focusPaths) {
+      if (entry.trim() !== '') raw.push(path.resolve(cwd, entry.trim()));
+    }
+  }
+  if (typeof input.importersOf === 'string' && input.importersOf.trim() !== '') {
+    const resolved = path.resolve(cwd, input.importersOf.trim());
+    if (!raw.includes(resolved)) raw.push(resolved);
+  }
+  return raw;
+};
+
 export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTool[] => [
   defineTool<TraceAttestInput>({
     name: TRACE_ATTEST_TOOL_NAME,
@@ -136,50 +167,79 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     sideEffect: 'write',
     subjectKind: 'path',
     description:
-      'Signs or verifies Ed25519 Proof-Carrying PR execution attestations binding git HEAD, diff SHA-256, HMAC execution ledger, and verified post-mutation checks. Use action "attest" (default) to sign a run and optionally write to "out" or render PR Markdown; use "verify" to verify an attestation JSON file offline; use "pubkey" to print the host signing public key.',
-    conciseDescription: 'Signs or verifies Ed25519 Proof-Carrying PR execution attestations and prints the signing public key.',
+      'Signs or verifies Ed25519 execution attestations and full Proof-Carrying PR bundles binding git HEAD, diff SHA-256, PoEM HMAC execution ledger, verified post-mutation checks, Z3 8-property policy proofs, taint provenance, and Sovereign Split-Execution receipts. Use "attest" or "attest-pr" to sign a run; use "verify" or "verify-pr" to verify offline; use "pubkey" to print the signing public key.',
+    conciseDescription:
+      'Signs or verifies Ed25519 execution attestations and Proof-Carrying PR bundles, or prints the signing public key.',
     conciseParameterDescriptions: {
-      action: 'attest, verify, or pubkey',
+      action: 'attest, verify, attest-pr, verify-pr, or pubkey',
       runId: 'Run ID to attest',
-      filePath: 'Attestation JSON file path',
+      filePath: 'Attestation or PR proof JSON path',
       out: 'Relative output file path',
       markdown: 'Output PR Markdown certificate',
       checkGit: 'Check git HEAD and diff SHA-256',
       publicKeyPath: 'Trusted Ed25519 public key PEM path',
+      requireChecks: 'Require passing verified checks',
+      requireZ3: 'Require Z3 policy verdict proved',
+      requireUntainted: 'Require untainted run provenance',
     },
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['attest', 'verify', 'pubkey'], description: 'Operation to perform (default: attest)' },
+        action: {
+          type: 'string',
+          enum: ['attest', 'verify', 'attest-pr', 'verify-pr', 'pubkey'],
+          description: 'Operation to perform: attest, verify, attest-pr, verify-pr, or pubkey (default: attest)',
+        },
         runId: { type: 'string', minLength: 1, description: 'Run ID to attest (defaults to latest run in this folder)' },
-        filePath: { type: 'string', minLength: 1, description: 'Relative path to an attestation JSON file (required when action is verify)' },
-        out: { type: 'string', minLength: 1, description: 'Optional relative workspace path where the signed attestation JSON is written' },
+        filePath: {
+          type: 'string',
+          minLength: 1,
+          description: 'Relative path to an attestation or PR proof JSON file (required for verify and verify-pr)',
+        },
+        out: {
+          type: 'string',
+          minLength: 1,
+          description: 'Optional relative workspace path where the signed attestation or PR proof JSON is written',
+        },
         markdown: { type: 'boolean', description: 'When true, output a PR-ready Markdown certificate' },
         checkGit: { type: 'boolean', description: 'When verifying, also check that git HEAD and diff SHA-256 match the workspace' },
         publicKeyPath: { type: 'string', minLength: 1, description: 'Optional path to a trusted Ed25519 public key PEM file' },
+        requireChecks: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require at least one passing verified check after the last mutation',
+        },
+        requireZ3: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require Z3 policy verification verdict to be proved',
+        },
+        requireUntainted: {
+          type: 'boolean',
+          description: 'When action is verify-pr, require the attested run to be untainted',
+        },
       },
       additionalProperties: false,
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
     title: (input) => {
       const action = input.action ?? 'attest';
-      if (action === 'verify') return `TraceAttest verify ${input.filePath ?? ''}`.trim();
+      if (action === 'verify' || action === 'verify-pr') return `TraceAttest ${action} ${input.filePath ?? ''}`.trim();
       if (action === 'pubkey') return 'TraceAttest pubkey';
-      return `TraceAttest ${input.runId ?? 'latest'}${input.out ? ` -> ${input.out}` : ''}`;
+      const prefix = action === 'attest-pr' ? 'TraceAttest attest-pr' : 'TraceAttest';
+      return `${prefix} ${input.runId ?? 'latest'}${input.out ? ` -> ${input.out}` : ''}`;
     },
     locations: (input, ctx) => {
       const action = input.action ?? 'attest';
-      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+      if ((action === 'attest' || action === 'attest-pr') && typeof input.out === 'string' && input.out.trim() !== '') {
         return [{ path: path.resolve(ctx.cwd, input.out.trim()) }];
       }
-      if (action === 'verify' && typeof input.filePath === 'string' && input.filePath.trim() !== '') {
+      if ((action === 'verify' || action === 'verify-pr') && typeof input.filePath === 'string' && input.filePath.trim() !== '') {
         return [{ path: path.resolve(ctx.cwd, input.filePath.trim()) }];
       }
       return [];
     },
     subject: (input, ctx) => {
       const action = input.action ?? 'attest';
-      if (action === 'attest' && typeof input.out === 'string' && input.out.trim() !== '') {
+      if ((action === 'attest' || action === 'attest-pr') && typeof input.out === 'string' && input.out.trim() !== '') {
         return {
           kind: 'path',
           tool: TRACE_ATTEST_TOOL_NAME,
@@ -187,7 +247,7 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
           access: 'write',
         };
       }
-      if (action === 'verify') {
+      if (action === 'verify' || action === 'verify-pr') {
         const readPaths: string[] = [];
         if (typeof input.filePath === 'string' && input.filePath.trim() !== '') {
           readPaths.push(path.resolve(ctx.cwd, input.filePath.trim()));
@@ -209,8 +269,9 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
       return { kind: 'path', tool: TRACE_ATTEST_TOOL_NAME, paths: [], access: 'read' };
     },
     precondition: async (input) => {
-      if ((input.action ?? 'attest') === 'verify' && (!input.filePath || input.filePath.trim() === '')) {
-        throw new ToolInputError('TraceAttest with action "verify" requires filePath.');
+      const action = input.action ?? 'attest';
+      if ((action === 'verify' || action === 'verify-pr') && (!input.filePath || input.filePath.trim() === '')) {
+        throw new ToolInputError(`TraceAttest with action "${action}" requires filePath.`);
       }
     },
     execute: async (input, ctx) => {
@@ -593,12 +654,14 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     kind: 'read',
     sideEffect: 'read_only',
     description:
-      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget.',
-    conciseDescription: 'Consults the advisor model (models.roles.analysis) for architectural or debugging guidance.',
+      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget. Set sovereign: true to enable Z3-proved Sovereign Split-Execution, which strips comments/literals, alpha-renames private identifiers, proves non-interference with Z3 before egress, and rehydrates identifiers locally. Set dryRun: true to run the Z3 non-interference proof and preview the declassified outbound payload offline without calling a model or spending tokens.',
+    conciseDescription: 'Consults the advisor model (models.roles.analysis), with optional Z3-proved Sovereign Split-Execution.',
     conciseParameterDescriptions: {
       question: 'Question for the advisor',
       context: 'Optional supporting context',
       focusFiles: 'Relative files to attach',
+      sovereign: 'Z3-proved Sovereign Split-Execution',
+      dryRun: 'Prove Z3 non-interference and preview offline',
     },
     inputSchema: {
       type: 'object',
@@ -606,12 +669,15 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
         question: { type: 'string', minLength: 1, description: 'Specific architectural, security, or debugging question for the advisor model' },
         context: { type: 'string', minLength: 1, description: 'Optional code snippets, constraints, or hypotheses to include in the consultation' },
         focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'Optional relative workspace file paths to read and attach as grounded context (up to 5 files)' },
+        sovereign: { type: 'boolean', description: 'When true, declassify identifiers/literals, prove non-interference with Z3 before sending, and rehydrate symbols locally' },
+        dryRun: { type: 'boolean', description: 'When true, run Sovereign Z3 non-interference proof and return the declassified outbound payload offline without calling a model or spending budget' },
       },
       required: ['question'],
       additionalProperties: false,
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
-    title: (input) => `AdvisorConsult: ${input.question.slice(0, 48)}`,
+    title: (input) =>
+      `AdvisorConsult${input.sovereign || input.dryRun ? ' (sovereign)' : ''}${input.dryRun ? ' [dry-run]' : ''}: ${input.question.slice(0, 48)}`,
     locations: (input, ctx) =>
       Array.isArray(input.focusFiles)
         ? input.focusFiles.filter((file) => file.trim() !== '').map((file) => ({ path: path.resolve(ctx.cwd, file.trim()) }))
@@ -627,6 +693,84 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
         : { kind: 'none', tool: ADVISOR_CONSULT_TOOL_NAME },
     execute: async (input, ctx) => {
       const res = await port.advisorConsult(input, ctx.signal);
+      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+    },
+  }),
+
+  defineTool<CodeGraphInput>({
+    name: CODE_GRAPH_TOOL_NAME,
+    tier: 'optional',
+    deferByDefault: true,
+    kind: 'read',
+    sideEffect: 'read_only',
+    description:
+      'Builds a deterministic hierarchical code graph and L0 structural symbol/import skeleton for the current folder, computing per-symbol signature and body SHA-256 hashes, cross-module dependency edges, token reduction ratio vs raw files, pre-edit reverse-importer blast radius (importersOf), and symbol-level delta invalidation against git HEAD.',
+    conciseDescription: 'Builds a hierarchical symbol/import code graph, reverse-importer blast radius, and git HEAD symbol delta.',
+    conciseParameterDescriptions: {
+      focusPaths: 'Relative files or subfolders to focus',
+      importersOf: 'Relative module path for reverse-importer blast radius',
+      includeEdges: 'Include cross-module dependency edges',
+      sinceHead: 'Compute symbol delta vs git HEAD',
+      maxFiles: 'Max source files to scan',
+      includeSkeleton: 'Include L0 structural skeleton',
+      useLsp: 'Enrich symbols via active LSP',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        focusPaths: {
+          type: 'array',
+          maxItems: 50,
+          items: { type: 'string', minLength: 1 },
+          description: 'Optional relative files or subfolders to scope the structural code graph (up to 50 paths)',
+        },
+        importersOf: {
+          type: 'string',
+          minLength: 1,
+          description: 'Optional relative module path to inspect exported symbol signatures plus direct and transitive reverse-importers (blast radius) before editing',
+        },
+        includeEdges: {
+          type: 'boolean',
+          description: 'When true, include cross-module import dependency edges and imported symbol bindings in the output',
+        },
+        sinceHead: {
+          type: 'boolean',
+          description: 'When true, compute symbol-level signature/body mutations and transitive reverse-importer impact against git HEAD',
+        },
+        maxFiles: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2000,
+          description: 'Maximum number of source files to index in this pass (default: 200)',
+        },
+        includeSkeleton: {
+          type: 'boolean',
+          description: 'Whether to include the prompt-cacheable L0 structural skeleton text in the tool output (default: true)',
+        },
+        useLsp: {
+          type: 'boolean',
+          description: 'When true, enrich extracted symbols with active language server documentSymbol ranges where available',
+        },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) =>
+      `CodeGraph${input.importersOf ? ` importersOf=${input.importersOf}` : ''}${input.sinceHead ? ' --since-head' : ''}${input.focusPaths && input.focusPaths.length > 0 ? ` (${input.focusPaths.join(', ')})` : ''}`,
+    locations: (input, ctx) => codeGraphReadPaths(input, ctx.cwd).map((resolved) => ({ path: resolved })),
+    subject: (input, ctx) => {
+      const paths = codeGraphReadPaths(input, ctx.cwd);
+      return paths.length > 0
+        ? {
+            kind: 'path',
+            tool: CODE_GRAPH_TOOL_NAME,
+            paths,
+            access: 'read',
+          }
+        : { kind: 'none', tool: CODE_GRAPH_TOOL_NAME };
+    },
+    execute: async (input, ctx) => {
+      const res = await port.codeGraph(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };
     },
   }),

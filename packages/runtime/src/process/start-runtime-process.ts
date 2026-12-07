@@ -60,7 +60,7 @@ import { createNodeSkillFileSystem, createSkillLoader } from '@momonga/skills';
 import { unaskedCommandsFor } from '@momonga/policy';
 import { DERIVED_CATCH_UP_PAGES, FIDELITY_PRUNE_BATCH_ROWS, isFatalStoreError, migrateRuntimeDatabase, openRuntimeStore } from '@momonga/store';
 import type { RuntimeStore } from '@momonga/store';
-import { createStandalonePolicyFileVerifier, productRuleVerifier } from './rule-verifier.ts';
+import { createSovereignDeclassifyVerifier, createStandalonePolicyFileVerifier, productRuleVerifier } from './rule-verifier.ts';
 import { folderPolicyVerification, mandateRunVerification } from './folder-verification.ts';
 import type { MandateRunSources } from './folder-verification.ts';
 import { supervisedGatewayStanding } from './supervised-gateway.ts';
@@ -1007,6 +1007,29 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         forgeAccess: () => toolRuntime.forgeOf(settingsComposition.takeUserSnapshot()),
       },
       jobPeeker: toolRuntime.jobs,
+      lspSymbolsOf: async (cwd, filePath, text, querySignal) => {
+        const host = toolRuntime.lspManager.forWorkspace({
+          cwd,
+          env: minimalChildEnv(process.env),
+          isTrusted: () => settingsComposition.trustOracle.isTrusted(cwd, querySignal),
+        });
+        const answered = await host.query({ operation: 'documentSymbol', filePath, text }, querySignal);
+        if (answered.operation !== 'documentSymbol') return [];
+        return answered.symbols.map((sym) => ({
+          name: sym.name,
+          ...(sym.detail === undefined ? {} : { detail: sym.detail }),
+          kind: sym.kind,
+          startLine: sym.range.start.line + 1,
+          endLine: sym.range.end.line + 1,
+        }));
+      },
+      sovereignVerifier: createSovereignDeclassifyVerifier({
+        solver: options.ruleSolver,
+        paths,
+        locks: options.locks,
+        timers,
+        budgetMs: RULE_VERIFY_BUDGET_MS,
+      }),
     });
     ports.setWorkflowRef(workflowService);
     const diagnosticsPort = createDiagnosticsPort({

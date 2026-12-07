@@ -7,7 +7,7 @@ import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, OutputStyle, ReasoningEffort, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, TrustItemsView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, CodeGraphRequest, CodeGraphResponse, OutputStyle, ReasoningEffort, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, TrustItemsView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { ActiveSessionView, AddRuleRequest, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
@@ -247,6 +247,7 @@ export type TuiBackend = {
   forkSession?(request: SessionForkRequest, signal?: AbortSignal): Promise<SessionForkResponse>;
   manageWorktree?(request: WorktreeActionRequest, signal?: AbortSignal): Promise<WorktreeActionResponse>;
   consultAdvisor?(request: AdvisorConsultRequest, signal?: AbortSignal): Promise<AdvisorConsultResponse>;
+  codeGraph?(request: Omit<CodeGraphRequest, 'cwd'>, signal?: AbortSignal): Promise<CodeGraphResponse>;
   initInstruction(): Promise<string>;
   close(): Promise<void>;
 };
@@ -707,6 +708,7 @@ export const createTuiBackend = (
           })
         : runtime().mutateWorktree(ports.cwd, request, signal),
     consultAdvisor: (request, signal) => runtime().consultAdvisor(current().id, request, signal),
+    codeGraph: (request, signal) => runtime().codeGraph({ cwd: ports.cwd, ...request }, signal),
     close: async () => {
       closing.abort();
       clipboard.stop();

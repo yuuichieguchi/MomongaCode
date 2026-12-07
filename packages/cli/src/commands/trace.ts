@@ -1,15 +1,22 @@
 import path from 'node:path';
 import {
   ATTESTATION_SCHEMA_VERSION,
+  PR_PROOF_BUNDLE_KIND,
+  PR_PROOF_BUNDLE_SCHEMA_VERSION,
   attestationKeyIdOf,
   currentSocketResolver,
+  extractPrProofZ3Summary,
   formatAttestationMarkdown,
+  formatPrProofBundleMarkdown,
   generateAttestationKeyPair,
   isProofCarryingAttestation,
+  isProofCarryingPrBundle,
   parseOutsideJson,
   sha256Hex,
   signAttestation,
+  signPrProofBundle,
   verifyAttestation,
+  verifyPrProofBundle,
 } from '@momonga/foundation';
 import type {
   AttestationGitSnapshot,
@@ -17,7 +24,10 @@ import type {
   AttestationPayload,
   AttestationVerificationResult,
   MomongaPaths,
+  PrProofBundlePayload,
+  PrProofVerificationResult,
   ProofCarryingAttestation,
+  ProofCarryingPrBundle,
 } from '@momonga/foundation';
 import { ERROR_TYPE_ATTRIBUTE, MOMONGA_ATTRIBUTES, anatomyLayerEntries, describeFallbackCauseOn, isSpanFallbackCauseList } from '@momonga/protocol';
 import type { RunTraceCall, SpanFallbackCause, RunTraceEvent, RunTraceSpan, RunTraceView, TokenAnatomy, TraceContentPage } from '@momonga/protocol';
@@ -201,6 +211,15 @@ export type VerifyAttestationOptions = {
   readonly json: boolean;
 };
 
+export type VerifyPrProofOptions = {
+  readonly publicKey?: string;
+  readonly checkGit: boolean;
+  readonly requireChecks: boolean;
+  readonly requireZ3: boolean;
+  readonly requireUntainted: boolean;
+  readonly json: boolean;
+};
+
 const runGit = async (ports: CliPorts, args: readonly string[]): Promise<string | undefined> => {
   try {
     const result = await ports.exec('git', ['-C', ports.cwd, ...args], { signal: ports.interrupt });
@@ -235,9 +254,9 @@ const collectGitSnapshot = async (ports: CliPorts): Promise<AttestationGitSnapsh
 };
 
 const ensurePortAttestationKeyPair = async (ports: CliPorts, paths: Pick<MomongaPaths, 'root'>): Promise<AttestationKeyPair> => {
-  const directory = path.join(paths.root, 'attestation');
-  const privateKeyPath = path.join(directory, 'ed25519.key');
-  const publicKeyPath = path.join(directory, 'ed25519.pub');
+  const folder = path.join(paths.root, 'attestation');
+  const privateKeyPath = path.join(folder, 'ed25519.key');
+  const publicKeyPath = path.join(folder, 'ed25519.pub');
   const existingPrivate = await ports.files.readTextIfPresent(privateKeyPath);
   const existingPublic = await ports.files.readTextIfPresent(publicKeyPath);
   if (existingPrivate !== undefined && existingPublic !== undefined) {
@@ -249,7 +268,7 @@ const ensurePortAttestationKeyPair = async (ports: CliPorts, paths: Pick<Momonga
       publicKeyPath,
     };
   }
-  await ports.files.mkdirPrivate(directory);
+  await ports.files.mkdirPrivate(folder);
   const generated = generateAttestationKeyPair();
   await ports.files.writeTextAtomically(privateKeyPath, generated.privateKeyPem, 0o600);
   await ports.files.writeTextAtomically(publicKeyPath, generated.publicKeyPem, 0o644);
@@ -262,6 +281,25 @@ export const formatAttestationVerification = (result: AttestationVerificationRes
     `  key: ${result.keyId} (${result.keyTrusted ? 'trusted' : 'self-contained'})`,
     `  signature: ${result.signatureValid ? 'valid' : 'invalid'}`,
     `  ledger: ${result.ledgerValid ? 'valid' : 'invalid'}`,
+  ];
+  if (result.gitMatched !== null) {
+    lines.push(`  git workspace: ${result.gitMatched ? 'matched' : 'mismatch'}`);
+  }
+  for (const finding of result.findings) {
+    lines.push(`  finding: ${finding}`);
+  }
+  return escapedLines(lines);
+};
+
+export const formatPrProofVerification = (result: PrProofVerificationResult, filePath: string): string => {
+  const lines = [
+    `pr-proof ${filePath}: ${result.ok ? 'VALID' : 'INVALID'}`,
+    `  key: ${result.keyId} (${result.keyTrusted ? 'trusted' : 'self-contained'})`,
+    `  signature: ${result.signatureValid ? 'valid' : 'invalid'}`,
+    `  ledger: ${result.ledgerValid ? 'valid' : 'invalid'}`,
+    `  checks: ${result.checksPassed ? 'passed' : 'none-or-failed'}`,
+    `  z3 policy: ${result.z3Proved ? 'proved' : 'not-proved'}`,
+    `  provenance: ${result.untainted ? 'untainted' : 'tainted'}`,
   ];
   if (result.gitMatched !== null) {
     lines.push(`  git workspace: ${result.gitMatched ? 'matched' : 'mismatch'}`);
@@ -303,9 +341,9 @@ export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: s
     };
     const attestation: ProofCarryingAttestation = signAttestation(payload, keyPair);
     if (options.out !== undefined) {
-      const target = path.resolve(ports.cwd, options.out);
-      await ports.files.mkdir(path.dirname(target));
-      await ports.files.writeTextAtomically(target, `${JSON.stringify(attestation, null, 2)}\n`, 0o644);
+      const destination = path.resolve(ports.cwd, options.out);
+      await ports.files.mkdir(path.dirname(destination));
+      await ports.files.writeTextAtomically(destination, `${JSON.stringify(attestation, null, 2)}\n`, 0o644);
     }
     if (options.json) {
       ports.stdout.write(`${JSON.stringify(attestation)}\n`);
@@ -319,6 +357,77 @@ export const attestTrace = async (ports: CliPorts, paths: MomongaPaths, runId: s
         `  git: ${payload.git.headCommit ?? 'none'} (diff sha256: ${payload.git.diffSha256.slice(0, 16)}...)`,
         ...(options.out === undefined ? [] : [`  wrote: ${options.out}`]),
         `  verify: momonga trace verify-attestation ${options.out ?? '<file>'} --check-git`,
+      ];
+      ports.stdout.write(`${escapedLines(lines)}\n`);
+    }
+    return 0;
+  } finally {
+    await client.close();
+  }
+};
+
+export const attestPrTrace = async (ports: CliPorts, paths: MomongaPaths, runId: string | undefined, options: AttestTraceOptions): Promise<number> => {
+  await ensureCurrentDaemon(ports, paths);
+  const client = connectRuntime(ports, paths);
+  try {
+    const id = runId ?? (await latestRunIdOf(client, ports.cwd));
+    const folderPayload: Record<'project', string> & { secrets: string[] } = { ['project']: ports.cwd, secrets: [] };
+    const [evidence, skillSource, policyRes, git, keyPair] = await Promise.all([
+      client.traceAttestationEvidence(id),
+      client.runSkillSource(id),
+      client.policyVerify(folderPayload),
+      collectGitSnapshot(ports),
+      ensurePortAttestationKeyPair(ports, paths),
+    ]);
+    const z3 = extractPrProofZ3Summary(policyRes.fingerprint, policyRes.exitCode, policyRes.findings);
+    const payload: PrProofBundlePayload = {
+      schemaVersion: PR_PROOF_BUNDLE_SCHEMA_VERSION,
+      kind: PR_PROOF_BUNDLE_KIND,
+      issuedAt: new Date(ports.clock.now()).toISOString(),
+      runId: evidence.runId,
+      git,
+      ledger: evidence.ledger,
+      verifiedChecks: evidence.verifiedChecks.map((check) => ({
+        conditionId: check.conditionId,
+        command: check.command,
+        exitCode: check.exitCode,
+        outcome: check.outcome,
+        ...(check.screenshotSha256 === undefined ? {} : { screenshotSha256: check.screenshotSha256 }),
+        eventSeq: check.eventSeq,
+        mutationSeq: check.mutationSeq,
+        ledgerSeq: check.ledgerSeq,
+        ledgerMac: check.ledgerMac,
+      })),
+      boundary: evidence.boundary,
+      z3,
+      provenance: {
+        tainted: skillSource.tainted,
+        taintReasons: skillSource.taintReasons,
+        stepsCount: skillSource.steps.length,
+        networkStepsCount: skillSource.steps.filter((step) => step.usesNetwork).length,
+        sovereignConsultations: evidence.sovereignConsultations ?? [],
+      },
+    };
+    const bundle: ProofCarryingPrBundle = signPrProofBundle(payload, keyPair);
+    if (options.out !== undefined) {
+      const destination = path.resolve(ports.cwd, options.out);
+      await ports.files.mkdir(path.dirname(destination));
+      await ports.files.writeTextAtomically(destination, `${JSON.stringify(bundle, null, 2)}\n`, 0o644);
+    }
+    if (options.json) {
+      ports.stdout.write(`${JSON.stringify(bundle)}\n`);
+    } else if (options.markdown) {
+      ports.stdout.write(`${formatPrProofBundleMarkdown(bundle, options.out)}\n`);
+    } else {
+      const lines = [
+        `Proof-Carrying PR bundle signed for run ${payload.runId}`,
+        `  key: ${bundle.signature.keyId} (ed25519)`,
+        `  ledger: ${payload.ledger.status} (${payload.ledger.entries} entries, ${payload.verifiedChecks.length} verified check(s) after last mutation)`,
+        `  z3 policy: ${payload.z3.verdict} (${payload.z3.properties.length} property check(s), ${payload.z3.solver})`,
+        `  provenance: ${payload.provenance.tainted ? `tainted (${payload.provenance.taintReasons.join(', ')})` : 'untainted'}, ${payload.provenance.sovereignConsultations.length} sovereign receipt(s)`,
+        `  git: ${payload.git.headCommit ?? 'none'} (diff sha256: ${payload.git.diffSha256.slice(0, 16)}...)`,
+        ...(options.out === undefined ? [] : [`  wrote: ${options.out}`]),
+        `  verify: momonga trace verify-pr ${options.out ?? '<file>'} --check-git --require-z3 --require-untainted`,
       ];
       ports.stdout.write(`${escapedLines(lines)}\n`);
     }
@@ -352,6 +461,39 @@ export const verifyTraceAttestation = async (ports: CliPorts, filePath: string, 
     ...(expectedGit === undefined ? {} : { expectedGit }),
   });
   ports.stdout.write(`${options.json ? JSON.stringify(result) : formatAttestationVerification(result, filePath)}\n`);
+  return result.ok ? 0 : 1;
+};
+
+export const verifyPrTraceBundle = async (ports: CliPorts, filePath: string, options: VerifyPrProofOptions): Promise<number> => {
+  const resolved = path.resolve(ports.cwd, filePath);
+  const raw = await ports.files.readTextFile(resolved);
+  const parsed: unknown = parseOutsideJson(raw);
+  if (!isProofCarryingPrBundle(parsed)) {
+    const failed: PrProofVerificationResult = {
+      ok: false,
+      signatureValid: false,
+      ledgerValid: false,
+      checksPassed: false,
+      z3Proved: false,
+      untainted: false,
+      keyId: 'unknown',
+      keyTrusted: false,
+      gitMatched: null,
+      findings: ['File is not a valid MomongaCode Proof-Carrying PR bundle JSON document.'],
+    };
+    ports.stdout.write(`${options.json ? JSON.stringify(failed) : formatPrProofVerification(failed, filePath)}\n`);
+    return 1;
+  }
+  const trustedPublicKeyPem = options.publicKey === undefined ? undefined : await ports.files.readTextFile(path.resolve(ports.cwd, options.publicKey));
+  const expectedGit = options.checkGit ? await collectGitSnapshot(ports) : undefined;
+  const result = verifyPrProofBundle(parsed, {
+    ...(trustedPublicKeyPem === undefined ? {} : { trustedPublicKeyPem }),
+    ...(expectedGit === undefined ? {} : { expectedGit }),
+    ...(options.requireChecks ? { requireChecks: true } : {}),
+    ...(options.requireZ3 ? { requireZ3: true } : {}),
+    ...(options.requireUntainted ? { requireUntainted: true } : {}),
+  });
+  ports.stdout.write(`${options.json ? JSON.stringify(result) : formatPrProofVerification(result, filePath)}\n`);
   return result.ok ? 0 : 1;
 };
 

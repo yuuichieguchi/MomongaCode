@@ -87,7 +87,12 @@ export const formatWorktreeResponse = (res: WorktreeActionResponse): string => {
 
 export const formatAdvisorResponse = (res: AdvisorConsultResponse): string => {
   const costText = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
-  return `[Advisor: ${escapeTerminalLine(res.model)} (${res.totalTokens} tokens${costText})]\n${res.advice}`;
+  const headerLabel = res.dryRun === true ? 'Advisor (dry-run)' : 'Advisor';
+  const sovereignText =
+    res.sovereign === true && res.sovereignReceipt !== undefined
+      ? `\n[Sovereign Z3 ${res.sovereignReceipt.status}: ${res.sovereignReceipt.checkedConfidentialCount} confidential term(s) checked, ${res.sovereignReceipt.alphaRenamedSymbolsCount} symbol(s) alpha-renamed, ${res.sovereignReceipt.redactedLiteralsCount} literal(s) redacted, sha256=${escapeTerminalLine(res.sovereignReceipt.payloadSha256.slice(0, 16))}]`
+      : '';
+  return `[${headerLabel}: ${escapeTerminalLine(res.model)} (${res.totalTokens} tokens${costText})]${sovereignText}\n${res.advice}`;
 };
 
 export const parseUndoScope = (raw: string | undefined): UndoScope | undefined => {
@@ -179,7 +184,14 @@ export const advisorConsultCommand = (
   ports: CliPorts,
   paths: MomongaPaths,
   question: string,
-  options: { sessionId?: string; context?: string; focusFiles: readonly string[]; json: boolean },
+  options: {
+    sessionId?: string;
+    context?: string;
+    focusFiles: readonly string[];
+    sovereign?: boolean;
+    dryRun?: boolean;
+    json: boolean;
+  },
 ): Promise<number> =>
   withRuntime(ports, paths, async (client) => {
     const trimmed = question.trim();
@@ -191,6 +203,8 @@ export const advisorConsultCommand = (
         question: trimmed,
         ...(options.context === undefined ? {} : { context: options.context }),
         ...(options.focusFiles.length === 0 ? {} : { focusFiles: [...options.focusFiles] }),
+        ...(options.sovereign === true ? { sovereign: true } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
       },
       ports.interrupt,
     );

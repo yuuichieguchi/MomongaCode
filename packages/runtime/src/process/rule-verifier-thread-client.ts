@@ -1,8 +1,14 @@
 import { Worker } from 'node:worker_threads';
 import { SOLVER_THREAD_STOP_BOUND_MS } from '@momonga/foundation';
-import { isRuleVerdict } from '@momonga/protocol';
+import { isRuleVerdict, isSovereignProofReceipt } from '@momonga/protocol';
 import type { ServiceTimers } from '../service/timers.ts';
-import type { RuleVerification, RuleVerifyAbort, RuleVerifyJob } from './rule-verifier-thread.ts';
+import type {
+  RuleVerification,
+  RuleVerifyAbort,
+  RuleVerifyJob,
+  SovereignVerification,
+  SovereignVerifyJob,
+} from './rule-verifier-thread.ts';
 
 export type RuleVerifierThreadOptions = { readonly code: string; readonly timers: ServiceTimers; readonly startBoundMs: number; readonly onEntered?: () => void };
 
@@ -32,14 +38,42 @@ const verificationOfReply = (reply: unknown): RuleVerification => {
   throw new RuleVerificationFailure('the verification thread gave a reply that is not a verdict');
 };
 
+const isStringMap = (value: unknown): value is Readonly<Record<string, string>> =>
+  isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
+
+const sovereignOfReply = (reply: unknown): SovereignVerification => {
+  if (isRecord(reply) && reply['ok'] === false && typeof reply['reason'] === 'string') {
+    throw new RuleVerificationFailure(`the verification thread failed: ${reply['reason']}`);
+  }
+  if (
+    isRecord(reply) &&
+    reply['ok'] === true &&
+    typeof reply['outboundPayload'] === 'string' &&
+    isStringMap(reply['symbolTable']) &&
+    isSovereignProofReceipt(reply['receipt'])
+  ) {
+    return {
+      outboundPayload: reply['outboundPayload'],
+      symbolTable: reply['symbolTable'],
+      receipt: reply['receipt'],
+    };
+  }
+  throw new RuleVerificationFailure('the verification thread gave a reply that is not a sovereign proof receipt');
+};
+
 const liveThreads = new Set<Worker>();
 
 export const runningVerificationThreads = (): number => liveThreads.size;
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export const verifyInThread = ({ code, timers, startBoundMs, onEntered }: RuleVerifierThreadOptions, job: RuleVerifyJob, signal: AbortSignal): Promise<RuleVerification> =>
-  new Promise<RuleVerification>((resolve, reject) => {
+const runInVerificationThread = <Job, Result>(
+  { code, timers, startBoundMs, onEntered }: RuleVerifierThreadOptions,
+  job: Job,
+  signal: AbortSignal,
+  decodeReply: (reply: unknown) => Result,
+): Promise<Result> =>
+  new Promise<Result>((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
       return;
@@ -91,7 +125,7 @@ export const verifyInThread = ({ code, timers, startBoundMs, onEntered }: RuleVe
       }
       end(() => {
         try {
-          resolve(verificationOfReply(reply));
+          resolve(decodeReply(reply));
         } catch (error) {
           reject(error);
         }
@@ -100,3 +134,12 @@ export const verifyInThread = ({ code, timers, startBoundMs, onEntered }: RuleVe
     worker.on('error', (error: unknown) => end(() => reject(new RuleVerificationFailure(`the verification thread failed: ${messageOf(error)}`))));
     worker.on('exit', (exitCode: number) => end(() => reject(new RuleVerificationFailure(`the verification thread exited with code ${exitCode} before it gave a verdict`))));
   });
+
+export const verifyInThread = (options: RuleVerifierThreadOptions, job: RuleVerifyJob, signal: AbortSignal): Promise<RuleVerification> =>
+  runInVerificationThread(options, job, signal, verificationOfReply);
+
+export const verifySovereignInThread = (
+  options: RuleVerifierThreadOptions,
+  job: SovereignVerifyJob,
+  signal: AbortSignal,
+): Promise<SovereignVerification> => runInVerificationThread(options, job, signal, sovereignOfReply);

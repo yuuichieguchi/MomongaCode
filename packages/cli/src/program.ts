@@ -13,7 +13,7 @@ import { UPDATE_CHECK_COMMAND, announceUpdate, runBackgroundCheck, startBackgrou
 import type { BackgroundCheckHandle } from './update/background.ts';
 import { probeModel } from './commands/gateway.ts';
 import { approve, attachRun, cancelRun } from './commands/runs.ts';
-import { attestTrace, showAttestationPublicKey, showTrace, verifyTraceAttestation, verifyTraceLedger } from './commands/trace.ts';
+import { attestPrTrace, attestTrace, showAttestationPublicKey, showTrace, verifyPrTraceBundle, verifyTraceAttestation, verifyTraceLedger } from './commands/trace.ts';
 import { showReport } from './commands/report.ts';
 import { sessionSocketResolver } from './daemon/generations.ts';
 import { INTERNAL_COMMANDS } from './daemon/launcher.ts';
@@ -73,7 +73,7 @@ const isBackgroundCheckExempt = (action: Command): boolean => {
   const name = action.name();
   if (name.startsWith('__') || name === 'update') return true;
   if (name === 'check' && action.parent?.name() === 'sandbox') return true;
-  if ((name === 'verify-attestation' || name === 'pubkey') && action.parent?.name() === 'trace') return true;
+  if ((name === 'verify-attestation' || name === 'verify-pr' || name === 'pubkey') && action.parent?.name() === 'trace') return true;
   if (name === 'verify' && action.parent?.name() === 'policy') {
     const file = action.opts<{ file?: string[] }>().file;
     if (Array.isArray(file) && file.length > 0) return true;
@@ -379,6 +379,54 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         }),
       );
     });
+  trace
+    .command('attest-pr [run-id]')
+    .description('generate an Ed25519-signed Proof-Carrying PR bundle binding execution ledger, Z3 policy proof, taint provenance, and Sovereign Split-Execution receipts; the latest run of this folder when no id is given')
+    .option('--out <file>', 'write the signed Proof-Carrying PR JSON bundle to this file')
+    .option('--markdown', 'print a PR-ready Markdown certificate instead of plain text')
+    .option('--json', 'print the signed Proof-Carrying PR bundle as JSON')
+    .action(async (runId: string | undefined, options: { out?: string; markdown?: true; json?: true }) => {
+      deps.complete(
+        await attestPrTrace(ports, await pathsOf(ports), runId, {
+          ...(options.out === undefined ? {} : { out: options.out }),
+          markdown: options.markdown === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  trace
+    .command('verify-pr <file>')
+    .description('verify a Proof-Carrying PR bundle offline as a universal CI gate without a daemon, Z3 solver, or model')
+    .option('--public-key <file>', 'verify the signature against a trusted Ed25519 public key PEM file')
+    .option('--check-git', 'also verify that the current git HEAD and diff SHA-256 match the bundle')
+    .option('--require-checks', 'require at least one passing verified check after the last mutation')
+    .option('--require-z3', 'require the Z3 policy verification verdict in the bundle to be proved')
+    .option('--require-untainted', 'require the attested run provenance to be untainted')
+    .option('--json', 'print the verification result as JSON')
+    .action(
+      async (
+        file: string,
+        options: {
+          publicKey?: string;
+          checkGit?: true;
+          requireChecks?: true;
+          requireZ3?: true;
+          requireUntainted?: true;
+          json?: true;
+        },
+      ) => {
+        deps.complete(
+          await verifyPrTraceBundle(ports, file, {
+            ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+            checkGit: options.checkGit === true,
+            requireChecks: options.requireChecks === true,
+            requireZ3: options.requireZ3 === true,
+            requireUntainted: options.requireUntainted === true,
+            json: options.json === true,
+          }),
+        );
+      },
+    );
   trace
     .command('pubkey')
     .description('show the local Ed25519 public key used to sign execution attestations')

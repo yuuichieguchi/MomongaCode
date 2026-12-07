@@ -8,6 +8,7 @@ import {
 } from '../src/commands/workflow.ts';
 import { formatMcpQuotaStatus } from '../src/commands/mcp.ts';
 import { formatJobWatch } from '../src/commands/jobs.ts';
+import { formatCodeGraphResponse } from '../src/commands/context.ts';
 import { createSlashRegistry } from '../src/tui/slash.ts';
 import { DEFAULT_SLASH_COMMANDS } from '../src/tui/commands/index.ts';
 import { contextOf } from './tui/slash-context.ts';
@@ -71,8 +72,22 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
       outputTokens: 20,
       totalTokens: 120,
       costUsd: 0.0025,
+      sovereign: true,
+      sovereignReceipt: {
+        status: 'proved',
+        solver: 'z3 4.13',
+        payloadSha256: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+        checkedConfidentialCount: 14,
+        redactedLiteralsCount: 5,
+        alphaRenamedSymbolsCount: 9,
+        anonymizedModulesCount: 2,
+        rawBytes: 2000,
+        declassifiedBytes: 900,
+        tokenReductionRatio: 0.55,
+      },
     });
     expect(advText).toContain('[Advisor: claude-opus-advisor (120 tokens, $0.0025)]');
+    expect(advText).toContain('[Sovereign Z3 proved: 14 confidential term(s) checked, 9 symbol(s) alpha-renamed');
 
     const mcpText = formatMcpQuotaStatus({
       maxMemoryMb: 2048,
@@ -109,6 +124,48 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
     });
     expect(watchText).toContain('outcome=matched');
     expect(watchText).toContain('Server listening on 3000');
+
+    const graphText = formatCodeGraphResponse(
+      {
+        root: '/repo',
+        graphDigest: 'deadbeef1234',
+        scannedFilesCount: 2,
+        totalSymbolsCount: 5,
+        exportedSymbolsCount: 3,
+        edgesCount: 1,
+        rawBytes: 4000,
+        skeletonBytes: 800,
+        estimatedRawTokens: 1000,
+        estimatedSkeletonTokens: 200,
+        tokenReductionRatio: 0.8,
+        modules: [],
+        edges: [],
+        delta: {
+          baselineLabel: 'HEAD (abc123)',
+          addedModules: [],
+          removedModules: [],
+          modifiedModules: ['src/core.ts'],
+          unchangedModulesCount: 1,
+          mutatedSymbols: [
+            {
+              modulePath: 'src/core.ts',
+              symbolName: 'computeScore',
+              kind: 'function',
+              exported: true,
+              change: 'signature_changed',
+            },
+          ],
+          impactedModules: ['src/core.ts', 'src/api.ts'],
+          cachedSymbolsReusedCount: 4,
+        },
+        skeleton: '## src/core.ts (typescript #12345678)',
+        summary: 'Indexed 2 module(s).',
+      },
+      true,
+    );
+    expect(graphText).toContain('80% reduction');
+    expect(graphText).toContain('[signature_changed] src/core.ts#computeScore');
+    expect(graphText).toContain('## src/core.ts (typescript #12345678)');
   });
 
   it('executes /undo, /fork, /worktree, /advisor, and /delegate --worktree in the TUI slash registry', async () => {
@@ -180,9 +237,9 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
     await registry.find('worktree')!.run('', ctx);
     expect(ctx.backend.manageWorktree).toHaveBeenCalledWith({ action: 'list', includePullRequests: true }, expect.any(AbortSignal));
 
-    await registry.find('advisor')!.run('--file src/index.ts Why is lock contention high?', ctx);
+    await registry.find('advisor')!.run('--sovereign --file src/index.ts Why is lock contention high?', ctx);
     expect(ctx.backend.consultAdvisor).toHaveBeenCalledWith(
-      { question: 'Why is lock contention high?', focusFiles: ['src/index.ts'] },
+      { question: 'Why is lock contention high?', focusFiles: ['src/index.ts'], sovereign: true },
       expect.any(AbortSignal),
     );
     expect(infos.some((line) => line.includes('Answer to: Why is lock contention high?'))).toBe(true);

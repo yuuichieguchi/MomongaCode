@@ -82,7 +82,8 @@ type RequestSchemaName =
   | 'WorktreeActionRequest'
   | 'McpReapRequest'
   | 'AdvisorConsultRequest'
-  | 'JobWatchRequest';
+  | 'JobWatchRequest'
+  | 'CodeGraphRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -123,6 +124,7 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   McpReapRequest: requestValidator(RUN_API_SCHEMAS.McpReapRequest),
   AdvisorConsultRequest: requestValidator(RUN_API_SCHEMAS.AdvisorConsultRequest),
   JobWatchRequest: requestValidator(RUN_API_SCHEMAS.JobWatchRequest),
+  CodeGraphRequest: requestValidator(RUN_API_SCHEMAS.CodeGraphRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

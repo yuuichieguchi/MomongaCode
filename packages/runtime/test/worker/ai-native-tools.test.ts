@@ -6,6 +6,7 @@ import { HOST_SANDBOX_KIND, protectedSetWith, testProbes } from '@momonga/testki
 import { nodeFileSystem, resolveLayoutLocks, ruleEnforcementOf, systemClock, systemRandom } from '@momonga/foundation';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  CODE_GRAPH_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
@@ -25,6 +26,8 @@ import { createBuiltinTools, createComputerUseTools, createDiagnosticsTools } fr
 import type { ComputerUseDriver, DiagnosticsToolPort } from '@momonga/tools';
 import { createComputerUseManager } from '../../src/process/computer-use-manager.ts';
 import { createDiagnosticsPort } from '../../src/process/diagnostics-port.ts';
+import { createWorkflowService } from '../../src/service/workflow-service.ts';
+import { systemTimers } from '../../src/service/timers.ts';
 import type { DiagnosticsPort } from '../../src/ports.ts';
 import { attachClient, startRun } from './client-hooks-fixtures.ts';
 import { EXTRA_ROOT, diskSkillsPort, makeEnv } from './harness.ts';
@@ -86,6 +89,10 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
     advisorConsult: async (input) => {
       calls.push(`AdvisorConsult:${input.question}`);
       return { ok: true, output: 'advisor answer' };
+    },
+    codeGraph: async (input) => {
+      calls.push(`CodeGraph:sinceHead=${String(input.sinceHead === true)}`);
+      return { ok: true, output: 'graph summary' };
     },
   };
   return {
@@ -186,6 +193,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
         { callId: 'c_wt_list', name: WORKTREE_MANAGE_TOOL_NAME, args: { action: 'list' } },
         { callId: 'c_mcp_stat', name: MCP_INSPECT_TOOL_NAME, args: { action: 'status' } },
         { callId: 'c_adv', name: ADVISOR_CONSULT_TOOL_NAME, args: { question: 'Check deadlock invariant' } },
+        { callId: 'c_cg', name: CODE_GRAPH_TOOL_NAME, args: { sinceHead: true } },
       ]),
       textStep('Read-only workflow tools completed.'),
     );
@@ -196,6 +204,7 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(diag.calls).toContain('WorktreeManage:list');
     expect(diag.calls).toContain('McpInspect:status');
     expect(diag.calls).toContain('AdvisorConsult:Check deadlock invariant');
+    expect(diag.calls).toContain('CodeGraph:sinceHead=true');
 
     for (const [callId, toolName, args] of [
       ['c_fork_real', SESSION_FORK_TOOL_NAME, { keepTurns: 1 }],
@@ -266,11 +275,17 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(deniedCompleted?.denial?.source).toBe('rule');
     expect(diag.calls).not.toContain('TraceAttest:attest:blocked/att.json');
 
-    // 1b. Read(secret-dir/**) deny rule blocks PolicyVerify(file) and ComputerVerify(specPath)
+    // 1b. Read(secret-dir/**) deny rule blocks PolicyVerify(file), ComputerVerify(specPath), CodeGraph(importersOf), and AdvisorConsult(focusFiles)
     env.gateway.script.push(
       callsStep([
         { callId: 'c_denied_pv', name: POLICY_VERIFY_TOOL_NAME, args: { file: 'secret-dir/settings.json' } },
         { callId: 'c_denied_cv', name: COMPUTER_VERIFY_TOOL_NAME, args: { specPath: 'secret-dir/gui.json' } },
+        { callId: 'c_denied_cg', name: CODE_GRAPH_TOOL_NAME, args: { importersOf: 'secret-dir/internal.ts' } },
+        {
+          callId: 'c_denied_adv',
+          name: ADVISOR_CONSULT_TOOL_NAME,
+          args: { question: 'Audit internal secret module', focusFiles: ['secret-dir/internal.ts'], dryRun: true },
+        },
       ]),
       textStep('Read-denied paths blocked.'),
     );
@@ -278,9 +293,10 @@ describe('AI-native MomongaCode tools worker integration', () => {
     expect(await env.runOnce(worker)).toBe('yielded');
     expect(env.run(readDeniedRun.id).status).toBe('COMPLETED');
     const readDeniedEvents = env.ofType(readDeniedRun.id, 'tool.completed');
-    expect(readDeniedEvents).toHaveLength(2);
-    expect(readDeniedEvents[0]?.denial?.source).toBe('rule');
-    expect(readDeniedEvents[1]?.denial?.source).toBe('rule');
+    expect(readDeniedEvents).toHaveLength(4);
+    for (const ev of readDeniedEvents) {
+      expect(ev.denial?.source).toBe('rule');
+    }
     expect(diag.calls).not.toContain('PolicyVerify:secret-dir/settings.json');
 
     // 2. Writing to protected AGENTS.md asks a person even in bypassPermissions mode
@@ -530,6 +546,125 @@ describe('AI-native MomongaCode tools worker integration', () => {
       expect(completed?.output).toContain('PASSED');
     } finally {
       await manager.dispose();
+    }
+  });
+
+  it('computes CodeGraph pre-edit blast radius (importersOf + includeEdges) and runs offline Z3 Sovereign AdvisorConsult dryRun without a gateway', async () => {
+    const env = await makeEnv({ mode: 'manual' });
+    await mkdir(path.join(env.project, 'src'), { recursive: true });
+    await writeFile(
+      path.join(env.project, 'src', 'core.ts'),
+      [
+        'const INTERNAL_VAULT_SALT = "top-secret-literal-9981";',
+        'export function computeAcmeSignature(payload: string): string {',
+        '  return payload + INTERNAL_VAULT_SALT;',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      path.join(env.project, 'src', 'service.ts'),
+      [
+        "import { computeAcmeSignature } from './core.ts';",
+        'export function handleTenantOrder(orderId: string): string {',
+        '  return computeAcmeSignature(orderId);',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      path.join(env.project, 'src', 'route.ts'),
+      [
+        "import { handleTenantOrder } from './service.ts';",
+        'export function postOrderEndpoint(id: string): string {',
+        '  return handleTenantOrder(id);',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const lockDir = path.join(env.home, 'wf-diag-locks');
+    await mkdir(lockDir, { recursive: true });
+    const lock = resolveLayoutLocks({ callLocks: lockDir, lockProof: lockDir }).mechanism;
+    const workflow = createWorkflowService({
+      store: env.store,
+      clock: systemClock,
+      timers: systemTimers,
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock,
+      notifier: { watchSession: () => () => undefined, watchedSessionIds: () => [] },
+      defaults: { limits: { maxSteps: 50, maxTotalTokens: 1_000_000 }, runTimeoutMs: 60_000 } as never,
+    });
+    const port = createDiagnosticsPort({
+      store: env.store,
+      home: env.home,
+      platform: process.platform,
+      clock: systemClock,
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock,
+      helperSelf: { execPath: process.execPath },
+      tmpdir: env.home,
+      sandboxKind: async () => 'seatbelt',
+      skills: diskSkillsPort(env.home),
+      settings: env.settings,
+      policyVerification: async () => ({ fingerprint: 'fp', stored: true, exitCode: 0, text: 'ok', findings: { exitCode: 0 } }),
+      runTrace: async () => undefined,
+      runCost: async () => ({ report: {} as never, text: '$0.00' }),
+      runCostBreakdown: async () => ({ breakdown: {} as never, text: '$0.00' }),
+      workflow,
+    });
+
+    const sessionWithEnvSecret = env.store.createSession({
+      cwd: env.project,
+      env: { ACME_API_SECRET: 'super-secret-env-token-4422' },
+      permissionMode: 'manual',
+      model: env.session.model,
+    });
+    const loaded = await port.load(sessionWithEnvSecret, 'run-audit-1', new AbortController().signal);
+    const byName = new Map(loaded.tools.map((tool) => [tool.name, tool]));
+    const ctx = { signal: new AbortController().signal, session: { cwd: env.project } } as never;
+
+    const blastRes = await byName
+      .get(CODE_GRAPH_TOOL_NAME)!
+      .execute({ importersOf: 'src/core.ts', includeEdges: true }, ctx, undefined);
+    expect(blastRes.status).toBe('completed');
+    if (blastRes.status !== 'pending') {
+      expect(blastRes.output).toContain('blast radius (src/core.ts): 1 direct importer(s), 2 total reverse-importer(s)');
+      expect(blastRes.output).toContain('computeAcmeSignature');
+      expect(blastRes.output).toContain('src/service.ts (imports: computeAcmeSignature)');
+      expect(blastRes.output).toContain('indirect reverse-importers (1): src/route.ts');
+      expect(blastRes.output).toContain('edges (2):');
+      expect(blastRes.output).toContain('src/service.ts -> src/core.ts {computeAcmeSignature}');
+    }
+
+    const missingModRes = await byName
+      .get(CODE_GRAPH_TOOL_NAME)!
+      .execute({ importersOf: 'src/does-not-exist.ts' }, ctx, undefined);
+    expect(missingModRes.status).toBe('failed');
+    if (missingModRes.status !== 'pending') {
+      expect(missingModRes.output).toContain('was not found in the indexed code graph');
+    }
+
+    const dryAdvisorRes = await byName.get(ADVISOR_CONSULT_TOOL_NAME)!.execute(
+      {
+        question: 'Could computeAcmeSignature in src/core.ts race under concurrent tenant requests?',
+        focusFiles: ['src/core.ts'],
+        dryRun: true,
+      },
+      ctx,
+      undefined,
+    );
+    expect(dryAdvisorRes.status).toBe('completed');
+    if (dryAdvisorRes.status !== 'pending') {
+      expect(dryAdvisorRes.output).toContain('[Advisor (dry-run): z3-sovereign-dry-run (0 tok)]');
+      expect(dryAdvisorRes.output).toContain('[Sovereign Z3 proved:');
+      expect(dryAdvisorRes.output).not.toContain('top-secret-literal-9981');
+      expect(dryAdvisorRes.output).not.toContain('computeAcmeSignature');
+      expect(dryAdvisorRes.output).not.toContain('super-secret-env-token-4422');
+      expect(dryAdvisorRes.output).toMatch(/SYM_\d{3}/);
+      expect(dryAdvisorRes.output).toMatch(/MOD_\d{3}/);
     }
   });
 });
