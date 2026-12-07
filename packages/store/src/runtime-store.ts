@@ -325,6 +325,39 @@ const terminalRootRunsSql = (eventType: 'run.started' | 'tool.offered', before =
      AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.type = '${eventType}')
    ORDER BY r.created_at DESC, r.rowid DESC LIMIT :limit`;
 
+const sessionSummariesSql = (index: string, folder: string): string => `
+  WITH root_sessions AS (
+    SELECT s.id, s.created_at
+    FROM sessions s INDEXED BY ${index}
+    WHERE ${folder}${ROOT_SESSION}
+  ),
+  root_runs AS (
+    SELECT r.session_id,
+           COUNT(*) AS run_count,
+           MIN(r.ordinal) AS first_ordinal,
+           MIN(CASE WHEN r.status NOT IN (${TERMINAL_LIST}) THEN r.ordinal END) AS active_ordinal
+    FROM runs r
+    JOIN root_sessions rs ON rs.id = r.session_id
+    WHERE r.parent_run_id IS NULL
+    GROUP BY r.session_id
+  )
+  SELECT rs.id,
+         rs.created_at,
+         COALESCE(rr.run_count, 0) AS run_count,
+         ar.id AS active_run_id,
+         ar.status AS active_run_status,
+         ar.last_seq AS active_run_last_seq,
+         fr.id AS first_run_id,
+         fe.type AS first_event_type,
+         CASE WHEN fe.type = 'user.message' THEN json_extract(fe.payload_json, '$.text') ELSE NULL END AS first_event_text
+  FROM root_sessions rs
+  LEFT JOIN root_runs rr ON rr.session_id = rs.id
+  LEFT JOIN runs ar ON ar.session_id = rs.id AND ar.ordinal = rr.active_ordinal
+  LEFT JOIN runs fr ON fr.session_id = rs.id AND fr.ordinal = rr.first_ordinal
+  LEFT JOIN events fe ON fe.run_id = fr.id AND fe.seq = (SELECT MIN(e.seq) FROM events e WHERE e.run_id = fr.id)
+  ORDER BY rs.created_at DESC, rs.id DESC
+`;
+
 const prepareStatements = (db: DatabaseSync) => ({
   insertSession: db.prepare(
     `INSERT INTO sessions (id, name, inbound_policy, cwd, env_json, permission_mode, model, reasoning_effort, agent_mode, output_style, bypass_allowed, sandbox_network, additional_directories_json, mcp_servers_json, created_at, fence_nonce)
@@ -358,16 +391,8 @@ const prepareStatements = (db: DatabaseSync) => ({
   selectListedSession: db.prepare(`SELECT ${LISTED_SESSION_COLUMNS} FROM sessions s WHERE s.id = :id`),
   sessionPage: sessionPageOf(db, 'sessions_by_created', ''),
   sessionPageByCwd: sessionPageOf(db, 'sessions_by_cwd_created', 'cwd = :cwd AND '),
-  summarySessions: db.prepare(
-    `SELECT s.id, s.created_at FROM sessions s INDEXED BY sessions_by_created
-     WHERE ${ROOT_SESSION}
-     ORDER BY s.created_at DESC, s.id DESC`,
-  ),
-  summarySessionsByCwd: db.prepare(
-    `SELECT s.id, s.created_at FROM sessions s INDEXED BY sessions_by_cwd_created
-     WHERE s.cwd = :cwd AND ${ROOT_SESSION}
-     ORDER BY s.created_at DESC, s.id DESC`,
-  ),
+  summarySessions: db.prepare(sessionSummariesSql('sessions_by_created', '')),
+  summarySessionsByCwd: db.prepare(sessionSummariesSql('sessions_by_cwd_created', 's.cwd = :cwd AND ')),
   summaryRootRuns: db.prepare(
     `SELECT id, status, last_seq FROM runs
      WHERE session_id = :sessionId AND parent_run_id IS NULL
@@ -1838,44 +1863,60 @@ export const openRuntimeStore = (options: RuntimeStoreOptions): RuntimeStore => 
     listSessionSummaries: (filter = {}) =>
       readTx(db, () => {
         const sessionRows = filter.cwd === undefined ? sql.summarySessions.all() : sql.summarySessionsByCwd.all({ cwd: filter.cwd });
+        const resolveSlashFallback = (sessionId: string): string => {
+          const runRows = sql.summaryRootRuns.all({ sessionId });
+          let first: string | undefined;
+          for (const runRow of runRows) {
+            const runId = String(runRow['id']);
+            const eventRow = sql.firstRunEvent.get({ runId });
+            let prompt = '';
+            if (eventRow !== undefined) {
+              const event = decodeKnownEvent(eventRow, decodeContext);
+              if (event !== undefined && event.type === 'user.message') prompt = event.text;
+            }
+            first ??= prompt;
+            if (!prompt.startsWith('/')) return prompt;
+          }
+          return first ?? '';
+        };
         return sessionRows.map((sessionRow): SessionSummaryRecord => {
           const sessionReader = readerFor('sessions', String(sessionRow['id']), sessionRow);
           const sessionId = sessionReader.string('id');
           const createdAt = sessionReader.number('created_at');
-          const runRows = sql.summaryRootRuns.all({ sessionId });
+          const runs = sessionReader.number('run_count');
+          const activeRunId = sessionReader.nullableString('active_run_id');
           let active: { activeRunId: string; activity: 'running' | 'waiting'; activeRunLastSeq: number } | undefined;
-          let first: string | undefined;
-          let resolvedPrompt = false;
-          for (const runRow of runRows) {
-            const runId = String(runRow['id']);
-            const runReader = readerFor('runs', runId, runRow);
-            const status = storedOneOf(decodeContext, 'runs', runId, 'status', RUN_STATUSES, runReader.string('status'));
-            if (active === undefined && !isTerminal(status)) {
-              active = {
-                activeRunId: runId,
-                activity: status === 'WAITING_HUMAN' ? 'waiting' : 'running',
-                activeRunLastSeq: runReader.number('last_seq'),
-              };
-            }
-            if (!resolvedPrompt) {
-              const eventRow = sql.firstRunEvent.get({ runId });
-              let prompt = '';
-              if (eventRow !== undefined) {
-                const event = decodeKnownEvent(eventRow, decodeContext);
-                if (event !== undefined && event.type === 'user.message') prompt = event.text;
-              }
-              first ??= prompt;
-              if (!prompt.startsWith('/')) {
-                first = prompt;
-                resolvedPrompt = true;
+          if (activeRunId !== null) {
+            const activeReader = readerFor('runs', activeRunId, sessionRow);
+            const status = storedOneOf(decodeContext, 'runs', activeRunId, 'status', RUN_STATUSES, activeReader.string('active_run_status'));
+            active = {
+              activeRunId,
+              activity: status === 'WAITING_HUMAN' ? 'waiting' : 'running',
+              activeRunLastSeq: activeReader.number('active_run_last_seq'),
+            };
+          }
+          let firstPrompt = '';
+          if (runs > 0) {
+            const firstRunId = sessionReader.nullableString('first_run_id');
+            const firstEventType = sessionReader.nullableString('first_event_type');
+            if (firstEventType === 'user.message') {
+              const rawText = sessionRow['first_event_text'];
+              if (typeof rawText === 'string') {
+                firstPrompt = rawText.startsWith('/') && runs > 1 ? resolveSlashFallback(sessionId) : rawText;
+              } else if (firstRunId !== null) {
+                const eventRow = sql.firstRunEvent.get({ runId: firstRunId });
+                if (eventRow !== undefined) {
+                  const event = decodeKnownEvent(eventRow, decodeContext);
+                  if (event !== undefined && event.type === 'user.message') firstPrompt = event.text;
+                }
               }
             }
           }
           return {
             id: sessionId,
             createdAt,
-            runs: runRows.length,
-            firstPrompt: first ?? '',
+            runs,
+            firstPrompt,
             ...(active ?? {}),
           };
         });

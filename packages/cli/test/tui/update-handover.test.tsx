@@ -437,4 +437,62 @@ describe('runInteractive background update handover wiring', () => {
       closeDescriptor();
     }
   });
+
+  it('prefetches backend.sessions() right after boot() resolves so the first painted frame already renders sidebar sessions', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { wiring } = await makeUpdate(context, home, '1.0.0');
+    const mover = createMover({
+      version: '1.0.0',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => undefined,
+      remove: () => undefined,
+      handOver: () => undefined,
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: async () => 'relayed',
+    });
+    const openGate = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const base = fakeBackend();
+    backendControl.next = () => ({
+      ...base,
+      boot: async () => {
+        events.push('boot');
+        return base.boot();
+      },
+      sessions: async () => {
+        events.push('sessions');
+        return [{ id: 'sess-prefetched', createdAt: 1000, runs: 1, firstPrompt: 'prefetched session' }];
+      },
+      openSession: async (...args) => {
+        events.push('openSession');
+        await openGate.promise;
+        return base.openSession(...args);
+      },
+    });
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('Sessions in'), { timeout: 5000 })]);
+      expect(events.indexOf('sessions')).toBeGreaterThan(events.indexOf('boot'));
+      expect(output()).toContain('prefetched session');
+
+      openGate.resolve();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
+
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
+      openGate.resolve();
+      closeDescriptor();
+    }
+  });
 });

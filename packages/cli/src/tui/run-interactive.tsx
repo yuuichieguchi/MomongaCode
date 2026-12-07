@@ -19,6 +19,7 @@ import { announceUpdate, installedNewerVersion } from '../update/background.ts';
 import type { BackgroundCheckHandle, UpdateWiring } from '../update/background.ts';
 import { App } from './app.tsx';
 import type { TuiOutcome } from './app.tsx';
+import type { SessionSummary } from './session-list.ts';
 import type { AutoModePort, ShellPort } from './slash.ts';
 import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPortsOf } from '../commands/auto-mode.ts';
 import { createTuiBackend } from './backend.ts';
@@ -178,7 +179,31 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const onExit = (result: TuiOutcome): void => {
     decided ??= result;
   };
-  const readStart = (): Promise<TuiStart> => readTuiStart({ planProfiles: ports.planProfiles, env: ports.env, home: paths.home, projectDir: ports.cwd, userFile: paths.settingsFile, signal: ports.interrupt, isTrusted: async () => (await backend.boot()).decision === 'trusted' });
+  let prefetchedSessions: readonly SessionSummary[] | undefined;
+  let sessionsPrefetchPromise: Promise<readonly SessionSummary[] | undefined> | undefined;
+  const startSessionsPrefetch = (): void => {
+    sessionsPrefetchPromise ??= backend
+      .sessions()
+      .then((listed) => {
+        prefetchedSessions = listed;
+        return listed;
+      })
+      .catch(() => undefined);
+  };
+  const readStart = (): Promise<TuiStart> =>
+    readTuiStart({
+      planProfiles: ports.planProfiles,
+      env: ports.env,
+      home: paths.home,
+      projectDir: ports.cwd,
+      userFile: paths.settingsFile,
+      signal: ports.interrupt,
+      isTrusted: async () => {
+        const trust = await backend.boot();
+        startSessionsPrefetch();
+        return trust.decision === 'trusted';
+      },
+    });
   let firstStart: TuiStart;
   try {
     firstStart = await readStart();
@@ -265,6 +290,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
           {...(options.images === undefined ? {} : { initialImages: options.images })}
           {...(options.reopen === undefined ? {} : { reopen: options.reopen })}
           {...(ports.handover.screen === undefined ? {} : { screen: ports.handover.screen })}
+          {...(sessionsPrefetchPromise === undefined ? {} : { initialSessions: { current: () => prefetchedSessions, promise: sessionsPrefetchPromise } })}
           tasks={tasks}
           timers={ports.timers}
           autoMode={autoMode}
