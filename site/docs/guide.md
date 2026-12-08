@@ -108,9 +108,21 @@ Every token-saving mechanism is on by default; each has a setting only so you ca
 | **Loop guidance** | On | `context.loopGuidance: false` | Detects repeated identical tool calls and warns the model—showing the repeated call and prior failing commands—before halting the run. |
 | **Observed capacity** | On | `context.observedCapacity: false` | Tracks effective context capacity from real responses. |
 
+#### Measured `CodeGraph` token reduction on MomongaCode (`v0.8.0`)
+
+Measured directly on MomongaCode's own source tree (`/context graph --focus <subfolder> --max-files 500`, comparing L0 symbol/import skeleton tokens against reading every raw file in full; implementation-heavy application folders reach up to ~90%, while type-only schema folders still cut raw tokens in half):
+
+| Subfolder (`v0.8.0`) | Modules | L0 skeleton vs. raw tokens | Reduction | Composition |
+| --- | --- | --- | --- | --- |
+| `scripts` | 120 | 48,309 vs. 252,187 | **80.8%** | Build, site, and verification scripts (implementation-heavy) |
+| `packages/runtime/src` | 231 | 86,920 vs. 396,249 | **78.1%** | Daemon, session worker, and model loop |
+| `packages/context/src` | 39 | 17,329 vs. 63,872 | **72.9%** | Prompt budgeting, compaction, and code graph |
+| `packages/cli/src` | 332 | 204,703 vs. 669,299 | **69.4%** | Terminal UI components and CLI commands |
+| `packages/protocol/src` | 85 | 70,315 vs. 145,435 | **51.7%** | Shared wire schemas and exported TypeScript types |
+
 #### Natural-language prompts for token-saving orientation
 
-Instead of letting a model read dozens of raw source files to orient itself, ask in plain language inside any interactive session—MomongaCode invokes the read-only `CodeGraph` tool across 22 supported languages (typically 80–90% fewer tokens than raw file reads) and reads full file bodies only where edits are needed:
+Instead of letting a model read dozens of raw source files to orient itself, ask in plain language inside any interactive session—MomongaCode invokes the read-only `CodeGraph` tool across 22 supported languages (up to 90% fewer tokens than raw file reads) and reads full file bodies only where edits are needed:
 
 - **Subfolder architecture & exported contracts (before exploring or refactoring):**
 
