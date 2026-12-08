@@ -9,7 +9,7 @@ vi.setConfig({ testTimeout: TUI_TEST_TIMEOUT_MS });
 
 const READY = '◇ manual';
 const WIDE = { columns: 120, rows: 40 };
-const SHELL_HINT = '! shell: output goes to the model · !! keeps it out · enter runs · esc leaves';
+const SHELL_HINT = '! shell · !! hides output · enter runs · esc leaves';
 const TASK_RUNNING = 'A run is working. Esc stops it.';
 
 const inputLines = (shown: string): string[] => boxedTextLinesOf(shown, WIDE.columns);

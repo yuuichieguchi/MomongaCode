@@ -41,7 +41,7 @@ const runWithLongToolAndSubagents = async () => {
   await shown(app, 'out 59');
   for (const index of [1, 2, 3]) app.backend.following().onChildStarted('helper', `child-${index}`, 0, 'scripted-model', undefined);
   const screen = await shown(app, 'and 2 more');
-  expect(onScreen(screen, 'enter: steer after the next tool call')).toBe(true);
+  expect(onScreen(screen, 'esc: stop')).toBe(true);
   expect(firstViolations(started.watched)).toEqual([]);
   return started;
 };

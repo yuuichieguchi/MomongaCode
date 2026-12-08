@@ -322,18 +322,24 @@ describe('desktop-look HomeView and Chat transition', () => {
     app.unmount();
   });
 
-  it('places the ChatGPT invitation below the input card bottom edge and above tokens, leaving chips alone above the card', async () => {
+  it('shows no invitation line when connected, aligns the 1-line footer to the input card, and shows the newline hint only while typing', async () => {
     const { app } = await startPlan({ accounts: [] });
-    const shown = await untilFrame(app, 'Use your ChatGPT plan in this app.');
+    const shown = await untilFrame(app, '◇ manual');
     const lines = mainPaneOf(stripVTControlCharacters(shown), 100);
-    const chipsRow = lines.findIndex((line) => line.includes('▭'));
-    const cardBottomRow = lines.findLastIndex((line) => line.trimStart().startsWith('╰') || line.trimStart().startsWith('▝'));
-    const invitationRow = lines.findIndex((line) => line.includes('Use your ChatGPT plan in this app.'));
+    const cardBottomRow = lines.findLastIndex((line) => line.trimStart().startsWith('╰') || line.trimStart().startsWith('▝') || line.trimStart().startsWith('▀'));
     const footerRow = lines.findLastIndex((line) => line.trimStart().startsWith('tokens:'));
-    expect(chipsRow).toBeGreaterThanOrEqual(0);
-    expect(chipsRow).toBeLessThan(cardBottomRow);
-    expect(invitationRow).toBeGreaterThan(cardBottomRow);
-    expect(invitationRow).toBeLessThan(footerRow);
+    expect(shown).not.toContain('Use your ChatGPT plan in this app.');
+    expect(shown).not.toContain('image input: paste a file path');
+    expect(footerRow).toBe(cardBottomRow + 1);
+    expect(lines[footerRow]?.search(/\S/)).toBe(lines[cardBottomRow]?.search(/\S/));
+    expect(lines[footerRow]).not.toContain('new line');
+
+    await type(app, 'hello', 'hello');
+    const typed = await untilFrame(app, 'new line');
+    const typedLines = mainPaneOf(stripVTControlCharacters(typed), 100);
+    const typedFooter = typedLines[typedLines.findLastIndex((line) => line.trimStart().startsWith('tokens:'))] ?? '';
+    expect(typedFooter).toContain('new line');
+    expect(typedFooter.trimEnd().length).toBe((typedLines[cardBottomRow] ?? '').trimEnd().length);
     app.unmount();
   });
 });

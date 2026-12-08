@@ -441,12 +441,12 @@ describe('a state that ends is not an entry (6.5)', () => {
     await type(app, '/mode plan', '/mode plan');
     app.stdin.write(KEYS.enter);
     const said = linesOf(await untilFrame(app, 'plan: read-only tools'));
-    expect(said[13]).toMatch(/^  tokens: 0 · context: 0% +plan: read-only tools, the agent proposes a plan *$/);
+    expect(said[13]).toMatch(/^tokens: 0 · context: 0% +plan: read-only tools, the agent proposes a plan *$/);
     expect(said[11]).toMatch(/^│ \+  ◇ plan +scripted-model   ↑  │$/);
     expect(said.slice(0, 6).join('\n')).not.toContain('plan');
     terminal.emit(keyX);
     const after = linesOf(await untilFrame(app, 'new line'));
-    expect(after[13]).toMatch(/^  tokens: 0 · context: 0% +ctrl\+j: new line *$/);
+    expect(after[13]).toMatch(/^tokens: 0 · context: 0% +ctrl\+j: new line *$/);
     expect(after[11]).toMatch(/^│ \+  ◇ plan +scripted-model   ↑  │$/);
     app.unmount();
   });

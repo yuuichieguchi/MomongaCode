@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KEY_TABLE, KEYS, createKeyTable } from '../../src/tui/keys/table.ts';
-import { footerRow, footerSegments, infoRow } from '../../src/tui/screen/footer.tsx';
+import { footerRow, infoRow, suggestionHintForms } from '../../src/tui/screen/footer.tsx';
 import type { FooterFacts } from '../../src/tui/screen/footer.tsx';
 
 const NEWLINE = 'ctrl+j: new line';
@@ -8,38 +8,50 @@ const facts: FooterFacts = {
   mode: 'acceptEdits',
   tokens: 6300,
   contextPercent: 12,
-  imageInput: false,
   answer: undefined,
-  newline: NEWLINE,
+  newline: undefined,
   model: { name: 'ollama/qwen3.8:27b', effort: 'effort: medium' },
 };
-const withSuggestion = (overrides: Partial<FooterFacts> = {}): FooterFacts => ({ ...facts, ...overrides, suggestion: true }) as FooterFacts;
-const row = (given: FooterFacts, width: number) => footerRow(given, width, DEFAULT_KEY_TABLE);
+const withSuggestion = (keys = DEFAULT_KEY_TABLE, overrides: Partial<FooterFacts> = {}): FooterFacts => ({
+  ...facts,
+  statusHint: suggestionHintForms(keys),
+  ...overrides,
+});
+const row = (given: FooterFacts, width: number, keys = DEFAULT_KEY_TABLE) => footerRow(given, width, keys);
 const info = (given: FooterFacts, width: number) => infoRow(given, width, DEFAULT_KEY_TABLE);
 const FULL_MODEL = 'ollama/qwen3.8:27b (effort: medium)';
 
-describe('the footer row while a suggestion is shown (1C: the accept hint has its own row)', () => {
-  it('is the row it would be without a suggestion at every width from 1 to 200', () => {
-    for (let width = 1; width <= 200; width += 1) expect(row(withSuggestion(), width), `width ${width}`).toBe(row(facts, width));
+describe('the footer row while a suggestion is shown (single-line state-driven footer)', () => {
+  it('renders the accept hint at the right end of the single footer row alongside tokens and context', () => {
+    const shown = row(withSuggestion(), 80);
+    expect(shown.startsWith('tokens: 6.3k · context: 12%')).toBe(true);
+    expect(shown.endsWith('right or tab accept suggestion')).toBe(true);
   });
 
-  it('is the row it would be without a suggestion beside an answer to the last key', () => {
+  it('falls back to a compact accept hint and drops context before dropping the accept hint when narrowing', () => {
+    expect(row(withSuggestion(), 50)).toMatch(/^tokens: 6\.3k · context: 12% +right accept$/);
+    expect(row(withSuggestion(), 35)).toMatch(/^tokens: 6\.3k +right accept$/);
+    expect(row(withSuggestion(), 14)).toBe('right accept');
+  });
+
+  it('yields to temporary answer hints and update status, and overrides newline hint', () => {
     const answer = 'Copied 12 chars';
-    for (const width of [20, 60, 80, 120, 200]) expect(row(withSuggestion({ answer }), width), `width ${width}`).toBe(row({ ...facts, answer }, width));
+    expect(row(withSuggestion(DEFAULT_KEY_TABLE, { answer }), 100)).toContain(answer);
+    expect(row(withSuggestion(DEFAULT_KEY_TABLE, { answer }), 100)).not.toContain('accept');
+
+    expect(row(withSuggestion(DEFAULT_KEY_TABLE, { newline: NEWLINE }), 120)).toContain('accept suggestion');
+    expect(row(withSuggestion(DEFAULT_KEY_TABLE, { newline: NEWLINE }), 120)).not.toContain(NEWLINE);
   });
 
-  it('keeps the full model name and effort in the info row where it fits, and the footer row as it is without a suggestion', () => {
+  it('keeps the full model name and effort in the info row where it fits', () => {
     const mode = 'mode: acceptEdits (shift+tab)';
     expect(info(withSuggestion(), 120)).toBe(`${mode}${' '.repeat(120 - mode.length - FULL_MODEL.length)}${FULL_MODEL}`);
     expect(info(withSuggestion(), mode.length + 1 + FULL_MODEL.length)).toBe(`${mode} ${FULL_MODEL}`);
-    expect(row(withSuggestion(), 120)).toBe(`tokens: 6.3k · context: 12%${' '.repeat(120 - 27 - NEWLINE.length)}${NEWLINE}`);
   });
 
-  it('never carries the accept hint, at any width and after a rebinding', () => {
+  it('reflects key rebindings for suggestion.accept', () => {
     const rebound = createKeyTable(KEYS.map((key) => (key.id === 'suggestion.accept' ? { ...key, default: ['ctrl+f'] } : key)));
-    for (const keys of [DEFAULT_KEY_TABLE, rebound]) {
-      expect(footerSegments(withSuggestion(), keys).flatMap((segment) => segment.forms).filter((form) => form.includes('accept suggestion'))).toEqual([]);
-      for (let width = 1; width <= 200; width += 1) expect(footerRow(withSuggestion(), width, keys), `width ${width}`).not.toContain('accept suggestion');
-    }
+    expect(row(withSuggestion(rebound), 100)).toContain('ctrl+f accept suggestion');
+    expect(row(withSuggestion(rebound), 40)).toContain('ctrl+f accept');
   });
 });

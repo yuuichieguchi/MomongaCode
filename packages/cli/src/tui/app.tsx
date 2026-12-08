@@ -49,8 +49,8 @@ import { acceptOf, ghostOf, suggestionAskOf } from './suggestion.ts';
 import type { SuggestionRunEnd } from './suggestion.ts';
 import { hasMentionToken, imageSpanLabel, NO_CLIPBOARD_PROGRAM_HINT, NO_IMAGE_INPUT_HINT, useAtMenu } from './attach.ts';
 import type { AtAct } from './attach.ts';
-import { leftShell, SHELL_MARK, shellCommandOf, shellEnded, shellFailed, shellHint, shellHistoryText, shellLabel, shellOutput, shellStarted, showShellRecord, typedIntoDraft } from './user-shell.ts';
-import { INBOX_FULL_HINT, busyDeliveryOf, busyHint, completionHint, draftOf, isInboxFull, onFirstLine, waitingRows } from './busy-input.ts';
+import { leftShell, SHELL_MARK, shellCommandOf, shellEnded, shellFailed, shellHintForms, shellHistoryText, shellLabel, shellOutput, shellStarted, showShellRecord, typedIntoDraft } from './user-shell.ts';
+import { INBOX_FULL_HINT, busyDeliveryOf, busyHintForms, completionHintForms, draftOf, isInboxFull, onFirstLine, waitingRows } from './busy-input.ts';
 import type { EditorState } from './editor.ts';
 import { editorUnsetHint } from './external-editor.ts';
 import type { ExternalEditorPort } from './external-editor.ts';
@@ -62,7 +62,7 @@ import { a11yOf, applyA11y, NOTHING_ASKED, statusLine, statusLines } from './scr
 import type { AskedA11y, StatusFacts } from './screen/a11y.ts';
 import { AtList, AttachmentLines, heldAttachments } from './screen/attachments.tsx';
 import type { Attachment } from './screen/attachments.tsx';
-import { fit, contextPercentOf, Footer, newlineHintText, planRowFits, suggestionHintText } from './screen/footer.tsx';
+import { fit, contextPercentOf, Footer, newlineHintText, planBadgeOf, suggestionHintForms } from './screen/footer.tsx';
 import type { FooterModel } from './screen/footer.tsx';
 import { formatTokens } from '../format-tokens.ts';
 import { HistoryView, cutRows } from './screen/history-view.tsx';
@@ -105,7 +105,7 @@ import { PaneCursor, TerminalPaneRegion } from './screen/terminal-pane.tsx';
 import { chordContextsOf, keyRouteOf } from './screen/key-route.ts';
 import { SELECT_CONTEXTS, topFor } from './select.tsx';
 import type { KeyRoute, KeyRouteFacts } from './screen/key-route.ts';
-import { InvitationLine, invitationOf, invitationRows, isInvited, isMenuAction, useSlashMenu } from './screen/menu.tsx';
+import { isMenuAction, useSlashMenu } from './screen/menu.tsx';
 import { Screen } from './screen/screen.tsx';
 import { createTranscriptStore } from './screen/store.ts';
 import type { TranscriptState, TranscriptStore } from './screen/store.ts';
@@ -669,7 +669,6 @@ export function App(props: AppProps) {
   const betweenRuns = useRef(false);
   const [profiles, setProfiles] = useState<readonly PlanProfileView[]>([]);
   const [servedTarget, setServedTarget] = useState<string | undefined>(undefined);
-  const typedRef = useRef(editor.text !== '' || editor.shell);
   const sessionModelRef = useRef<string | undefined>(undefined);
   const signInFailedRun = useRef<{ text: string; options: StartRunOptions; sessionModel: string } | undefined>(undefined);
   const busyRef = useRef(false);
@@ -1856,13 +1855,6 @@ export function App(props: AppProps) {
     await prompts.raise(PLAN_BLOCK_SCREEN, () => (error.code === PLAN_USE_NOT_ENABLED_CODE ? flows.planUseNotEnabled(profile, plan.account) : flows.notEligible(profile)));
   };
 
-  const offerInvitation = async (listed: PlanAccountsResponse): Promise<void> => {
-    const dismissed = await backend.dismissedNotices();
-    const invited = listed.profiles.find((profile) => isInvited(profile, dismissed));
-    if (invited === undefined || typedRef.current) return;
-    prompts.invite(invitationOf(invited));
-  };
-
   const connectAtLaunch = async (): Promise<void> => {
     const leaveTrustForOverlay = (): void => {
       if (phaseRef.current === 'trust') enterPhase({ kind: 'starting' });
@@ -1894,7 +1886,6 @@ export function App(props: AppProps) {
     });
     if (entries.length > 0) {
       await openAtLaunch();
-      runFlow(() => offerInvitation(listed));
       return;
     }
     if (listed.accounts.length === 0) {
@@ -3128,7 +3119,8 @@ export function App(props: AppProps) {
     [terminal],
   );
 
-  const imageInput = capabilities?.imageInput === true || (model !== undefined && isConversationCapabilities(model.capabilities));
+  const knownModel = model ?? entriesRef.current.find((known) => known.id === sessionModel);
+  const imageInput = capabilities?.imageInput === true || (knownModel !== undefined && (isConversationCapabilities(knownModel.capabilities) || (isChainCapabilities(knownModel.capabilities) && knownModel.capabilities.imageInput === true)));
 
   const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: layoutRows });
   const shellDraft = editor.shell;
@@ -3246,8 +3238,6 @@ export function App(props: AppProps) {
     note(reason);
   };
   const placeMenuText = (text: string): void => replaceEditor(placeText(editorRef.current, text));
-
-  const invitationShown = prompts.invitation !== undefined && overlay === undefined && !busy && !reading && editor.text === '';
 
   const exitOnSecondPress = (action: ExitAction): void => {
     if (armedExit.current?.action === action) {
@@ -3548,7 +3538,6 @@ export function App(props: AppProps) {
     } else if (action === 'run.stop') {
       const keyArrival = activeKeyArrival.current ?? arrivals.current;
       if (pendingQueue.current?.arrival === keyArrival || working) cancelNewest();
-      else if (invitationShown) prompts.dismissInvitation();
       else if (current.text === '' && drawnGhostNow() !== undefined) dismissSuggestion();
     } else if (action === 'prompt.interrupt') {
       if (starting) finish({});
@@ -3781,10 +3770,6 @@ export function App(props: AppProps) {
       case 'menu':
       case 'suggestion':
       case 'editor':
-        if (typed !== undefined) {
-          typedRef.current = true;
-          prompts.dismissInvitation();
-        }
         if (action === 'mode.cycle') {
           if (dropUpRef.current !== undefined) setDropUp(undefined);
           if (sessionModel !== undefined) cycleMode();
@@ -3817,10 +3802,6 @@ export function App(props: AppProps) {
     if (!isEditorAction(action) && (action !== undefined || typed === undefined)) return;
     disarmExit();
     setHint(undefined);
-    if (typed !== undefined) {
-      typedRef.current = true;
-      prompts.dismissInvitation();
-    }
     const current = editorRef.current;
     if (action === 'editor.deleteBefore' && current.text === '') {
       if (current.shell) leaveShell();
@@ -4088,7 +4069,6 @@ export function App(props: AppProps) {
   const stopEarly = useEffectEvent((): void => {
     const extra = props.earlyInput?.stop() ?? [];
     if (extra.length === 0) return;
-    typedRef.current = true;
     replaceEditor(applyEarlyInput(editorRef.current, extra));
   });
   const onPaneKeys = useEffectEvent((event: TerminalEvent): boolean => {
@@ -4102,10 +4082,11 @@ export function App(props: AppProps) {
     return stopTyping;
   }, [terminal]);
 
-  const servedMember = model?.chain.find((member) => member.model === servedTarget);
+  const servedMember = (model ?? entriesRef.current.find((known) => known.id === sessionModel))?.chain.find((member) => member.model === servedTarget);
   const servedPlan = servedMember?.billing === 'plan' ? servedMember.plan : undefined;
   const servedProfile = servedPlan === undefined ? undefined : profiles.find((profile) => profile.id === servedPlan.profile);
-  const planRow = phase.kind !== 'ready' || servedProfile === undefined ? undefined : [sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel), servedProfile.messages.planInUseLabel, ...usageLines(servedProfile)].join(' · ');
+  const planLabel = phase.kind !== 'ready' || servedProfile === undefined ? undefined : planBadgeOf(servedProfile.messages.planInUseLabel);
+  const planAnnouncement = phase.kind !== 'ready' || servedProfile === undefined ? undefined : [sessionModel === undefined ? '' : (displays.get(sessionModel) ?? sessionModel), servedProfile.messages.planInUseLabel, ...usageLines(servedProfile)].join(' · ');
   const fullscreen = terminalState.screen === 'fullscreen';
   const panelFacts = { trustPath: phase.kind === 'trust' ? phase.path : undefined, ready: phase.kind === 'ready' };
   const settingsShown = settings.shown();
@@ -4137,8 +4118,7 @@ export function App(props: AppProps) {
   const keptDraft = !inputShown && panel !== undefined ? keptDraftLine(editor.text) : undefined;
   const chipsShown = inputShown && !a11y.screenReader;
   const segmentsShown = phase.kind === 'ready' && overlay === undefined && !a11y.screenReader;
-  const busyHintRow = !inputShown || phase.kind !== 'ready' ? undefined : shellDraft ? shellHint(keys) : !busy ? undefined : slashMenu.open || atMenu.open ? completionHint(keys) : busyHint(keys, waitingMessages.length > 0);
-  const invitationText = inputShown && phase.kind === 'ready' && invitationShown && prompts.invitation !== undefined ? invitationRows(prompts.invitation, keys, columns) : [];
+  const activeModeHint = !inputShown || inspector.shown || phase.kind !== 'ready' ? undefined : shellDraft ? shellHintForms(keys) : !busy ? undefined : slashMenu.open || atMenu.open ? completionHintForms(keys) : busyHintForms(keys, waitingMessages.length > 0);
   const waiting = waitingOf(waitFactsOf(waitState, transcript, overlay !== undefined));
   const listBase = { subagents: transcript.subagents, shown: shownAgent?.runId, keys, screenReader: a11y.screenReader, columns };
   const awaitingApproval = transcript.subagents.some((subagent) => subagent.runId === shownAgent?.runId && subagent.awaitingApproval);
@@ -4186,17 +4166,17 @@ export function App(props: AppProps) {
   const cardForm: CardForm = a11y.screenReader ? 'bare' : filled ? 'filled' : 'outlined';
   const cardMark = shellDraft ? SHELL_MARK : PLAIN_MARK;
   const cardPrefixWidth = prefixWidthOf(cardMark);
-  const footerWidth = fullscreen && !a11y.screenReader ? Math.max(1, place.mainWidth - 4) : columns;
+  const footerWidth = columns;
   const ghost = ghostNow(baseRouteFacts());
   const rowRequests: RowRequests = {
     header: headerText === undefined && !chatHeaderShown ? 0 : 1,
     waiting: waiting === undefined || a11y.screenReader ? 0 : 1,
     inputRows: inputRowsOf(editor, columns, cardPrefixWidth),
-    invitation: invitationText.length,
+    invitation: 0,
     menu: !menuShown ? 0 : atMenu.open ? atMenu.rows : slashMenu.rows,
     subagents: sidebarShown ? 0 : agentListRequest({ ...listBase, focus: listFocus === undefined ? undefined : 0 }),
-    footerSecond: (!fullscreen || planRowFits(planRow, footerWidth) ? (planRow === undefined ? 0 : 1) : 0) + (busyHintRow === undefined ? 0 : 1),
-    suggestionHint: ghost === undefined ? 0 : 1,
+    footerSecond: 0,
+    suggestionHint: 0,
     lines: inputShown ? shownAttachments.length + waitingLines.length : keptDraft === undefined ? 0 : 1,
     panel: shownPanel?.rows,
     chips: chipsShown ? LAYOUT_CHIPS_ROWS : 0,
@@ -4232,7 +4212,6 @@ export function App(props: AppProps) {
     }
   }, [dropUp, fullscreen, inputShown, a11y.screenReader, slashMenu.open, atMenu.open, settingsShown, inspector.shown, toolViewWillShow]);
   const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && ((figureFits && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth)) || homeFigureShown), timers);
-  const busyHintRows = busyHintRow === undefined || regionAllocation.footer < 2 ? 0 : 1;
   const view = useTranscriptView({
     store: viewed,
     terminal: columnTerminal,
@@ -4341,14 +4320,16 @@ export function App(props: AppProps) {
     return every(timers, SPINNER_MS, () => setUpdateTick((tick) => tick + 1));
   }, [updateAnimating, timers]);
   const updateForms = currentUpdateStatus === undefined || a11y.screenReader ? undefined : updateStatusForms(currentUpdateStatus, { tick: updateTick, reducedMotion: a11y.reducedMotion });
+  const suggestionForms = ghost === undefined ? undefined : suggestionHintForms(keys);
   const footerFacts = segmentsShown
     ? {
         mode: agentView === undefined ? mode : agentPillText(agentView),
         tokens: sessionTokens(transcript),
         contextPercent: agentView === undefined ? contextPercentOf(transcript.contextTokens, capabilities?.contextWindow) : agentContextPercent(agentView),
-        imageInput,
+        plan: planLabel,
         answer: shownHint,
-        newline: newlineHintText(newlineKeyHint(keys, terminalState.negotiation)),
+        statusHint: activeModeHint ?? (updateForms !== undefined && updateForms.length > 0 ? undefined : suggestionForms),
+        newline: editor.text === '' ? undefined : newlineHintText(newlineKeyHint(keys, terminalState.negotiation)),
         ...(updateForms === undefined ? {} : { update: updateForms }),
         ...modelFactOf(footerModel()),
       }
@@ -4390,7 +4371,7 @@ export function App(props: AppProps) {
     setSidebarFocus(found);
   });
   const dropUpShown = fullscreen && inputShown && regionAllocation.info > 0 && !a11y.screenReader && !slashMenu.open && !atMenu.open ? dropUp : undefined;
-  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode: agentView === undefined ? mode : agentPillText(agentView), tokens: 0, contextPercent: undefined, imageInput: false, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
+  const infoAnchorLayout = dropUpShown === undefined ? undefined : infoLayout({ mode: agentView === undefined ? mode : agentPillText(agentView), tokens: 0, contextPercent: undefined, answer: undefined, newline: undefined, ...modelFactOf(footerModel()) }, columns, filled);
   const dropUpAnchor =
     dropUpShown === undefined || infoAnchorLayout === undefined
       ? undefined
@@ -4924,8 +4905,8 @@ export function App(props: AppProps) {
     say(shownHint);
   }, [shownHint]);
   useEffect(() => {
-    say(planRow);
-  }, [planRow]);
+    say(planAnnouncement);
+  }, [planAnnouncement]);
   const announcedUpdate = useRef<string | undefined>(undefined);
   const updateAnnouncement = currentUpdateStatus === undefined ? undefined : updateStatusAnnouncement(currentUpdateStatus);
   useEffect(() => {
@@ -4978,7 +4959,6 @@ export function App(props: AppProps) {
         host={host}
         sidebar={sidebarOn && !a11y.screenReader}
         fullWidthHeader={chatHeaderShown}
-        fullWidthFooter={fullscreen && !a11y.screenReader}
         allocation={regionAllocation}
         paneRows={paneRows}
         panel={panel ?? (fullscreen ? undefined : inspector.shown ? inspector.view(regionAllocation.input, columns) : toolView.shown ? toolView.view : undefined)}
@@ -5006,7 +4986,7 @@ export function App(props: AppProps) {
             <HistoryView key={`${historyGeneration}:${shownAgent?.runId ?? ''}`} store={viewed} source={view.source} feed={handedFeed} frames={terminal.input.observeFrames} columns={transcriptWidth} budget={regionAllocation.viewport} />
           ),
           waiting: waiting === undefined || a11y.screenReader ? null : <WaitingRow waiting={waiting} now={now} timers={timers} keys={keys} reducedMotion={a11y.reducedMotion} onTick={() => bindings.poll(now())} />,
-          invitation: invitationText.length === 0 ? null : <InvitationLine rows={invitationText.slice(0, regionAllocation.invitation)} />,
+          invitation: null,
           chips: !chipsShown ? null : (
             <>
               {regionAllocation.chips > 1 ? <Text> </Text> : null}
@@ -5055,23 +5035,9 @@ export function App(props: AppProps) {
                 {keptDraft}
               </Text>
             ),
-          footer: (
-            <>
-              <Footer facts={footerFacts} panelModel={panelModel} showModel={panel !== undefined} hint={a11y.screenReader ? undefined : hint} update={updateForms} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={footerWidth} rows={regionAllocation.footer - busyHintRows} keys={keys} />
-              {busyHintRow === undefined || busyHintRows === 0 ? null : (
-                <Text dimColor wrap="truncate">
-                  {busyHintRow}
-                </Text>
-              )}
-            </>
-          ),
+          footer: <Footer facts={footerFacts} panelModel={panelModel} showModel={panel !== undefined} hint={a11y.screenReader ? undefined : hint} update={updateForms} unconnected={phase.kind === 'unconnected'} width={footerWidth} keys={keys} />,
           subagents: sidebarShown ? null : <AgentList {...listFacts} focus={shownFocus} now={now} timers={timers} hovered={shownHover?.place === 'agents' ? shownHover.row : undefined} />,
-          suggestionHint:
-            ghost === undefined ? null : (
-              <Text dimColor wrap="truncate">
-                {suggestionHintText(keys)}
-              </Text>
-            ),
+          suggestionHint: null,
           terminal: paneRows === 0 ? null : <TerminalPaneRegion border={pane.border} lines={pane.lines()} />,
           terminalCursor: paneCursor === undefined ? null : <PaneCursor at={paneCursor} />,
           floating:

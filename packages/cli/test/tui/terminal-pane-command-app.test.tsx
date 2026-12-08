@@ -133,8 +133,6 @@ describe('/terminal close (U7, D21)', { timeout: TUI_TEST_TIMEOUT_MS }, () => {
 
   it('with no terminal prints nothing', async () => {
     const started = await startWithout();
-    started.app.stdin.write(KEYS.escape);
-    await started.until((frame) => !frame.includes('/login connects it'), 'the invitation line hidden');
     await started.settled();
     const before = started.frameNow();
     await started.submit('/terminal close');

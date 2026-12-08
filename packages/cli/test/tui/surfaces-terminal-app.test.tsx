@@ -33,7 +33,7 @@ describe('the conversation column in fullscreen', () => {
     expect(lines[draft]?.startsWith(`${' '.repeat(29)}│${' '.repeat(7)}│`)).toBe(true);
     expect(top.indexOf('╭')).toBe(37);
     expect(top.indexOf('╮')).toBe(132);
-    expect(lines[rowOf(lines, 'tokens: 0')]?.indexOf('tokens: 0')).toBe(32);
+    expect(lines[rowOf(lines, 'tokens: 0')]?.indexOf('tokens: 0')).toBe(37);
     expect(lines[draft]?.indexOf('abc')).toBe(39);
     app.close();
   });

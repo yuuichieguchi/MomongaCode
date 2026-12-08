@@ -43,14 +43,15 @@ const signInSteps = (backend: FakePlanBackend): string[] => backend.planCalls.ma
 
 const invited = async () => {
   const started = await startPlan({ accounts: [] });
-  await untilFrame(started.app, LINE);
+  await started.backend.called('openSession');
+  await untilFrame(started.app, '◇ manual');
   return started;
 };
 
-describe('the invitation is one line that takes no key', () => {
-  it('names /login and shows no row to choose', async () => {
+describe('the connected start screen shows no invitation line and takes no stray key', () => {
+  it('shows no invitation line or inline sign-in row on a connected start', async () => {
     const { app } = await invited();
-    expect(LINE).toContain('/login');
+    expect(app.lastFrame()).not.toContain(LINE);
     expect(app.lastFrame()).not.toContain('1. Continue with ChatGPT');
     expect(app.lastFrame()).not.toContain(NOT_NOW_LABEL);
     app.unmount();
@@ -81,28 +82,17 @@ describe('the invitation is one line that takes no key', () => {
     app.unmount();
   });
 
-  it('ctrl+c follows the idle rule: the first press arms the exit and the line stays', async () => {
+  it('ctrl+c follows the idle rule: the first press arms the exit', async () => {
     const { app, outcomes } = await invited();
     app.stdin.write(KEYS.ctrlC);
-    const shown = await untilFrame(app, exitHint('ctrl+c'));
-    expect(shown).toContain(LINE);
+    await untilFrame(app, exitHint('ctrl+c'));
     expect(outcomes).toEqual([]);
     app.stdin.write(KEYS.ctrlC);
     await eventually(() => outcomes.length === 1, 'the exit');
     app.unmount();
   });
 
-  it('esc hides it for this session and stores nothing', async () => {
-    const { app, backend } = await invited();
-    app.stdin.write(KEYS.escape);
-    await untilFrame(app, (shown) => !shown.includes(LINE));
-    await untilPromptDrawn(app);
-    await untilTypedAfter(app);
-    expect(backend.dismissals).toEqual([]);
-    app.unmount();
-  });
-
-  it('Not now in /login stores the answer and hides the line', async () => {
+  it('Not now in /login stores the answer and leaves no invitation line', async () => {
     const { app, backend } = await invited();
     await submitLine(app, '/login');
     await choose(app, NOT_NOW_LABEL);

@@ -41,7 +41,7 @@ for (const screen of ['fullscreen', 'scrollback'] as const) {
 
     it('enters the shell draft on ! (shell route)', async () => {
       const driver = await openedAndClosed(screen);
-      await driver.step('!', (shown) => shown.includes('! shell: output goes to the model'));
+      await driver.step('!', (shown) => shown.includes('! shell'));
       driver.app.unmount();
     });
 

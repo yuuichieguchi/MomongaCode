@@ -32,8 +32,26 @@ export const shellCommandOf = (state: EditorState): ShellCommand | undefined => 
 
 export const shellHistoryText = ({ command, include }: ShellCommand): string => `${include ? SHELL_MARK : `${SHELL_MARK}${SHELL_MARK}`}${command}`;
 
+const keyed = (keys: KeyTable, action: 'shell.run' | 'shell.leave', does: string): string[] => {
+  const key = keys.keyHint(action);
+  return key === '' ? [] : [`${key} ${does}`];
+};
+
 export const shellHint = (keys: KeyTable): string =>
   ['! shell: output goes to the model', '!! keeps it out', `${keys.keyHint('shell.run')} runs`, `${keys.keyHint('shell.leave')} leaves`].join(HINT_SEPARATOR);
+
+export const shellHintForms = (keys: KeyTable): readonly string[] => {
+  const run = keyed(keys, 'shell.run', 'runs');
+  const leave = keyed(keys, 'shell.leave', 'leaves');
+  return [
+    ...new Set([
+      shellHint(keys),
+      ['! shell', '!! hides output', ...run, ...leave].join(HINT_SEPARATOR),
+      ['! shell', ...run, ...leave].join(HINT_SEPARATOR),
+      ['! shell', ...leave].join(HINT_SEPARATOR),
+    ]),
+  ].filter((form) => form !== '');
+};
 
 export const shellTitle = ({ command, include }: ShellCommand): string => `${include ? SHELL_MARK : `${SHELL_MARK}${SHELL_MARK}`} ${command}`;
 

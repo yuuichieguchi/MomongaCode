@@ -524,7 +524,7 @@ describe('runInteractive background update handover wiring', () => {
       throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
     });
     try {
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('ctrl+j: new line'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('tokens: 0'), { timeout: 5000 })]);
       expect(output()).toContain('v1.0.0');
 
       harness.control.lockHeld = true;
@@ -556,10 +556,11 @@ describe('runInteractive background update handover wiring', () => {
       const beforeRelease = output().length;
       send('\u001b');
       await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(beforeRelease)).toContain('Could not restart into v2.0.0'), { timeout: 5000 })]);
-      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(beforeRelease)).toContain('ctrl+j: new line'), { timeout: 5000 })]);
+      const afterError = output().length;
 
       send('\u0004');
-      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      await vi.waitFor(() => expect(output().slice(afterError)).toContain('again to exit'), { timeout: 5000 });
+      expect(output().slice(afterError)).not.toContain('v2.0.0 ready');
       send('\u0004');
       expect(await running).toBe(0);
     } finally {

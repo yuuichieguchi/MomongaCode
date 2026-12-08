@@ -455,17 +455,17 @@ describe('the clipboard keys of the shell draft', () => {
   it('cuts and replaces a selection, and clears it on Esc before leaving the shell', async () => {
     const { app, terminal, backend } = await startReady();
     terminal.emit(typed('!'));
-    await untilFrame(app, '! shell: output goes to the model');
+    await untilFrame(app, '! shell');
     await typing(app, terminal, 'ls -la');
     terminal.emit(named('home', { shift: true }));
     terminal.emit(named('escape'));
-    await untilFrame(app, '! shell: output goes to the model');
+    await untilFrame(app, '! shell');
     terminal.emit(typed('a', { super: true }));
     terminal.emit(typed('x', { super: true }));
     await backend.called('copy:ls -la');
-    await untilFrame(app, '! shell: output goes to the model');
+    await untilFrame(app, '! shell');
     terminal.emit(named('escape'));
-    await untilFrame(app, (shown) => !shown.includes('! shell: output goes to the model'));
+    await untilFrame(app, (shown) => !shown.includes('! shell'));
     app.unmount();
   });
 });

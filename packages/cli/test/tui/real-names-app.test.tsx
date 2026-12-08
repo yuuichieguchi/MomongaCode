@@ -46,8 +46,8 @@ const INFO_PLAIN_120 = `${MODE}${' '.repeat(34)}${PLAIN_SHOWN}`;
 const INFO_START: Readonly<Record<number, string>> = { 80: INFO_THINK_80, 120: INFO_THINK_120 };
 const INFO_PLAIN: Readonly<Record<number, string>> = { 80: INFO_PLAIN_80, 120: INFO_PLAIN_120 };
 const FOOTER_AT: Readonly<Record<number, string>> = {
-  80: `tokens: 0 · context: 0%${' '.repeat(37)}ctrl+j: new line`,
-  120: `tokens: 0 · context: 0%${' '.repeat(47)}ctrl+j: new line`,
+  80: 'tokens: 0 · context: 0%',
+  120: 'tokens: 0 · context: 0%',
 };
 const LINE_PLAIN: Readonly<Record<number, readonly string[]>> = {
   80: ['model: ollama-127.0.0.1-18477/plain-b (effort: not available); applies from', 'the next run'],

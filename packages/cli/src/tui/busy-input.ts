@@ -51,6 +51,8 @@ const keyed = (keys: KeyTable, action: ActionId, does: string): string[] => {
   return key === '' ? [] : [`${key}: ${does}`];
 };
 
+const distinctNonEmpty = (forms: readonly string[]): readonly string[] => [...new Set(forms)].filter((form) => form !== '');
+
 export const busyHint = (keys: KeyTable, waiting: boolean): string =>
   [
     ...keyed(keys, 'prompt.steer', 'steer after the next tool call'),
@@ -59,7 +61,31 @@ export const busyHint = (keys: KeyTable, waiting: boolean): string =>
     ...(waiting ? keyed(keys, 'editor.up', 'take back waiting messages') : []),
   ].join(HINT_SEPARATOR);
 
+export const busyHintForms = (keys: KeyTable, waiting: boolean): readonly string[] =>
+  distinctNonEmpty([
+    busyHint(keys, waiting),
+    ...(waiting
+      ? [
+          [
+            ...keyed(keys, 'prompt.steer', 'steer'),
+            ...keyed(keys, 'prompt.queue', 'queue'),
+            ...keyed(keys, 'run.stop', 'stop'),
+            ...keyed(keys, 'editor.up', 'take back'),
+          ].join(HINT_SEPARATOR),
+        ]
+      : []),
+    [...keyed(keys, 'prompt.steer', 'steer'), ...keyed(keys, 'prompt.queue', 'queue'), ...keyed(keys, 'run.stop', 'stop')].join(HINT_SEPARATOR),
+    keyed(keys, 'run.stop', 'stop').join(HINT_SEPARATOR),
+  ]);
+
 export const completionHint = (keys: KeyTable): string => [...keyed(keys, 'menu.complete', 'complete'), ...keyed(keys, 'menu.close', 'close the list')].join(HINT_SEPARATOR);
+
+export const completionHintForms = (keys: KeyTable): readonly string[] =>
+  distinctNonEmpty([
+    completionHint(keys),
+    [...keyed(keys, 'menu.complete', 'complete'), ...keyed(keys, 'menu.close', 'close')].join(HINT_SEPARATOR),
+    keyed(keys, 'menu.close', 'close').join(HINT_SEPARATOR),
+  ]);
 
 const truncated = (text: string, width: number): string => {
   if (displayWidth(text) <= width) return text;

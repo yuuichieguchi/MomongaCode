@@ -17,7 +17,6 @@ const baseFacts: FooterFacts = {
   mode: 'manual',
   tokens: 1200,
   contextPercent: 18,
-  imageInput: false,
   answer: undefined,
   newline: 'shift+enter: new line',
   model: { name: 'scripted/default' },
@@ -123,6 +122,13 @@ describe('footer update indicator rendering', () => {
     expect(withAnswer).toContain('Copied');
     expect(withAnswer).not.toContain('updating v2.0.0');
 
+    const withPlan = footerRow({ ...baseFacts, plan: 'Grok plan', update }, 80, DEFAULT_KEY_TABLE);
+    expect(withPlan).toContain('updating v2.0.0 (42%)');
+
+    const withStatus = footerRow({ ...baseFacts, statusHint: ['esc: stop'], update }, 80, DEFAULT_KEY_TABLE);
+    expect(withStatus).toContain('esc: stop');
+    expect(withStatus).not.toContain('updating');
+
     const restored = footerRow({ ...baseFacts, update: undefined }, 100, DEFAULT_KEY_TABLE);
     expect(restored).toContain('shift+enter: new line');
   });
@@ -130,14 +136,14 @@ describe('footer update indicator rendering', () => {
   it('renders update status in Footer when facts is undefined (overlay/unconnected), yielding to hint', () => {
     const update = updateStatusForms({ kind: 'ready', version: '2.0.0' }, { tick: 0, reducedMotion: true });
     const rendered = render(
-      <Footer facts={undefined} panelModel={{ name: 'scripted/default' }} hint={undefined} update={update} unconnected={false} planRow={undefined} width={80} rows={1} keys={DEFAULT_KEY_TABLE} />,
+      <Footer facts={undefined} panelModel={{ name: 'scripted/default' }} hint={undefined} update={update} unconnected={false} width={80} keys={DEFAULT_KEY_TABLE} />,
     );
     expect(rendered.lastFrame()).toContain('scripted/default');
     expect(rendered.lastFrame()).toContain('v2.0.0 ready · updating when idle');
     rendered.unmount();
 
     const withHint = render(
-      <Footer facts={undefined} panelModel={{ name: 'scripted/default' }} hint="Ctrl+D again to exit" update={update} unconnected={false} planRow={undefined} width={80} rows={1} keys={DEFAULT_KEY_TABLE} />,
+      <Footer facts={undefined} panelModel={{ name: 'scripted/default' }} hint="Ctrl+D again to exit" update={update} unconnected={false} width={80} keys={DEFAULT_KEY_TABLE} />,
     );
     expect(withHint.lastFrame()).toContain('Ctrl+D again to exit');
     expect(withHint.lastFrame()).not.toContain('ready');

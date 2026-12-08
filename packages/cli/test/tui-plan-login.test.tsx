@@ -1,15 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
+import { systemTiming } from '@momonga/foundation';
 import { PLAN_PROFILES, planProfileOf } from '@momonga/config';
 import { PLAN_LABEL_REFUSAL } from '@momonga/protocol';
 import type { PlanModelsResponse, PlanProfileView } from '@momonga/protocol';
 import { runView } from './fake-backend.ts';
-import { KEYS, untilFrame, untilOutput, withoutLinks } from './ink-helpers.ts';
+import { KEYS, renderObservable, settleAtOnce, untilFrame, untilOutput, withoutLinks } from './ink-helpers.ts';
 import type { Instance } from './ink-helpers.ts';
+import { App } from '../src/tui/app.tsx';
+import type { TuiBackend } from '../src/tui/backend.ts';
 import { frame, runStarted } from './tui-harness.tsx';
 import { authLogout } from '../src/commands/auth.ts';
 import { account, AUTHORIZATION_URL, CHATGPT, choose, eventually, fakePlanBackend, LISTENER_PORT, PLAN_TEST_TIMEOUT_MS, rowNumberOf, startPlan, submitLine, untilRow, untilPromptDrawn, untilTypedAfter } from './fake-plan-gateway.tsx';
 import type { FakePlanBackend } from './fake-plan-gateway.tsx';
-import { WIDE_TEST_SCREEN, columnOf, columnText, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
+import { WIDE_TEST_SCREEN, columnOf, columnText, fakeScreenTerminal, flatColumnText, wrappedAtWordGaps } from './tui/screen-fakes.ts';
 
 vi.setConfig({ testTimeout: PLAN_TEST_TIMEOUT_MS });
 
@@ -476,7 +479,7 @@ describe('/logout of an account with nothing to sign out', () => {
   });
 });
 
-describe('Using ChatGPT plan in the footer', () => {
+describe('ChatGPT plan badge in the single-line footer', () => {
   const planned = {
     chain: ['plan-gpt', 'metered-key'],
     billing: { 'plan-gpt': 'plan', 'metered-key': 'metered' } as const,
@@ -484,27 +487,54 @@ describe('Using ChatGPT plan in the footer', () => {
     accounts: [account()],
   };
 
-  it('shows nothing before the first call, then the label and the Manage usage link when a plan target served the call', async () => {
+  it('shows nothing before the first call, then the short plan badge on the 1-line footer without Manage usage URL or duplicate model name', async () => {
     const { app, backend } = await startPlan(planned);
     await ready(app);
-    expect(app.lastFrame()).not.toContain('Using ChatGPT plan');
+    expect(app.lastFrame()).not.toContain('ChatGPT plan');
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'model.responded', attempt: 0, target: 'plan-gpt', response: { status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }));
-    const footer = await untilFrame(app, 'Using ChatGPT plan');
-    expect(footer).toContain('Manage usage');
-    expect(footer).toContain('https://chatgpt.com/settings/usage');
+    const footer = await untilFrame(app, 'ChatGPT plan');
+    expect(footer).toContain('tokens: 0 · context:');
+    expect(footer).toContain('ChatGPT plan');
+    expect(footer).not.toContain('Manage usage');
+    expect(footer).not.toContain('https://chatgpt.com/settings/usage');
+    expect(footer).not.toContain('Using ChatGPT plan');
     app.unmount();
   });
 
-  it('follows the call, not the session model: the label goes away when the next call is served by a metered target', async () => {
+  it('follows the call, not the session model: the badge goes away when the next call is served by a metered target', async () => {
     const { app, backend } = await startPlan(planned);
     await ready(app);
     await runStarted(backend, app, 'go');
     backend.emit(frame({ type: 'model.responded', attempt: 0, target: 'plan-gpt', response: { status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }));
-    await untilFrame(app, 'Using ChatGPT plan');
+    await untilFrame(app, 'ChatGPT plan');
     backend.emit(frame({ type: 'model.responded', attempt: 0, target: 'metered-key', response: { status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }));
     backend.emit(frame({ type: 'usage.updated', inputTokens: 2, outputTokens: 2, totalTokens: 4 }));
-    expect(await untilFrame(app, 'tokens: 4')).not.toContain('Using ChatGPT plan');
+    expect(await untilFrame(app, 'tokens: 4')).not.toContain('ChatGPT plan');
+    app.unmount();
+  });
+
+  it('still announces the full plan usage line in screen-reader mode', async () => {
+    const backend = fakePlanBackend(planned);
+    const app = renderObservable(
+      <App
+        backend={backend as TuiBackend}
+        terminal={fakeScreenTerminal(WIDE_TEST_SCREEN)}
+        initialMode={undefined}
+        now={Date.now}
+        timers={settleAtOnce(systemTiming)}
+        a11y={{ screenReaderFlag: true, env: {} }}
+        onExit={() => undefined}
+      />,
+    );
+    await backend.called('openSession');
+    await untilOutput(app, 'mode: manual');
+    await runStarted(backend, app, 'go');
+    await eventually(() => backend.started.length === 1, 'the run started');
+    backend.emit(frame({ type: 'model.responded', attempt: 0, target: 'plan-gpt', response: { status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }));
+    backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
+    backend.finish(runView());
+    await untilOutput(app, (shown) => withoutLinks(shown).includes('Using ChatGPT plan · Manage usage: https://chatgpt.com/settings/usage'));
     app.unmount();
   });
 });

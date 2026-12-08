@@ -53,7 +53,7 @@ describe('the layout of the full screen', () => {
     expect(lines[8]).toMatch(/^│ +│$/);
     expect(lines[9]).toMatch(/^│ \+  ◇ manual +scripted-model   ↑  │$/);
     expect(lines[10]).toMatch(/^╰─+╯$/);
-    expect(lines[11]).toMatch(/^  tokens: 0 · context: 0% +ctrl\+j: new line *$/);
+    expect(lines[11]).toMatch(/^tokens: 0 · context: 0% *$/);
     app.unmount();
   });
 
@@ -95,12 +95,12 @@ describe('the layout of the full screen', () => {
     await runStarted(backend, app, 'go');
     const lines = linesOf(await untilFrame(app, 'esc to cancel'));
     expect(lines).toHaveLength(12);
-    expect(lines[3]).toBe('⠋ waiting for the model 0s · esc to cancel');
-    expect(lines[4]).toMatch(/^ ▭ project/);
-    expect(lines[5]).toMatch(/^╭─+╮$/);
-    expect(lines[8]).toContain('◇ manual');
-    expect(lines[10]).toMatch(FOOTER);
-    expect(lines[11]).toBe('  enter: steer after the next tool call · tab: queue for …');
+    expect(lines[4]).toBe('⠋ waiting for the model 0s · esc to cancel');
+    expect(lines[5]).toMatch(/^ ▭ project/);
+    expect(lines[6]).toMatch(/^╭─+╮$/);
+    expect(lines[9]).toContain('◇ manual');
+    expect(lines[11]).toMatch(FOOTER);
+    expect(lines[11]).toContain('esc: stop');
     app.unmount();
   });
 
@@ -176,10 +176,12 @@ describe('the layout of the full screen', () => {
     backend.following().onChildStarted('tester', 'child-2', 0, SCRIPTED_MODEL, undefined);
     const lines = linesOf(await untilFrame(app, 'tester · starting · 0s'));
     expect(lines).toHaveLength(30);
-    expect(lines.slice(24)).toEqual([expect.stringMatching(FOOTER), expect.stringContaining('enter: steer after the next tool call'), '● main', '  reviewer · starting · 12s', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(lines.slice(25)).toEqual([expect.stringContaining('esc: stop'), '● main', '  reviewer · starting · 12s', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(lines[25]).toMatch(FOOTER);
     backend.following().onChildEnded('reviewer', 'child-1', { kind: 'finished', run: runView({ id: 'child-1' }) });
     const after = linesOf(await untilFrame(app, (shown) => !shown.includes('reviewer')));
-    expect(after.slice(25)).toEqual([expect.stringMatching(FOOTER), expect.stringContaining('enter: steer after the next tool call'), '● main', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(after.slice(26)).toEqual([expect.stringContaining('esc: stop'), '● main', '  tester · starting · 0s', 'down on an empty input: choose a view · enter: open']);
+    expect(after[26]).toMatch(FOOTER);
     app.unmount();
   });
 
@@ -338,9 +340,9 @@ describe('selection and copy on the screen', () => {
     terminal.emit(mouse('release', 5, 4));
     await backend.called('copy:beta gamma\ndelta');
     const copied = await untilFrame(app, 'Copied 16 characters');
-    expect(linesOf(copied)[11]).toMatch(/^  tokens: 0 · context: 0% +Copied 16 characters *$/);
+    expect(linesOf(copied)[11]).toMatch(/^tokens: 0 · context: 0% +Copied 16 characters *$/);
     expect(terminal.emit(named('escape'))).toBe(true);
-    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && /^  tokens: 0 · context: 0% +ctrl\+j: new line *$/.test(linesOf(frame)[11] ?? ''));
+    await untilFrame(app, (frame) => !frame.includes('Copied 16 characters') && /^tokens: 0 · context: 0% *$/.test(linesOf(frame)[11] ?? ''));
     terminal.emit(named('escape'));
     expect(backend.calls.filter((call) => call.startsWith('cancel:'))).toEqual([]);
     app.unmount();
