@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_IMAGE_TOKENS } from '@momonga/protocol';
 import { CAPABILITIES, S3_PLAN, chatConnection } from './model-fixtures.ts';
 import { loadModelsSection, sentenceOf } from './load-models.ts';
 import type { LoadedModels } from './load-models.ts';
@@ -38,14 +39,20 @@ describe('capability defaults per adapter, read through the loader', () => {
   });
 });
 
-describe('image tokens: an image-reading model declares how it counts an image', () => {
+describe('image tokens: an image-reading model uses default image tokens unless declared', () => {
   it('keeps the declared image token model on the resolved capabilities', async () => {
     const { models } = await loadModelsSection({ connections: [chatWith({ imageInput: true, imageTokens: IMAGE_TOKENS })] });
     expect(capabilitiesAt(models, 'local/m')).toMatchObject({ imageInput: true, imageTokens: IMAGE_TOKENS });
   });
 
-  it('refuses imageInput without imageTokens, naming the entry and the missing field', async () => {
-    expect(await sentenceOf({ models: { connections: [chatWith({ imageInput: true })] } })).toMatch(/models\.connections\[0\]\.models\[0\].*capabilities\.imageInput is true, so capabilities\.imageTokens/);
+  it('fills DEFAULT_IMAGE_TOKENS when imageInput is true without imageTokens', async () => {
+    const { models } = await loadModelsSection({ connections: [chatWith({ imageInput: true })] });
+    expect(capabilitiesAt(models, 'local/m')).toMatchObject({ imageInput: true, imageTokens: DEFAULT_IMAGE_TOKENS });
+  });
+
+  it('enables imageInput when imageTokens is declared without imageInput', async () => {
+    const { models } = await loadModelsSection({ connections: [chatWith({ imageTokens: IMAGE_TOKENS })] });
+    expect(capabilitiesAt(models, 'local/m')).toMatchObject({ imageInput: true, imageTokens: IMAGE_TOKENS });
   });
 
   it('refuses imageTokens on a model that does not read images', async () => {

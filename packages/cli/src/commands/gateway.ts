@@ -139,7 +139,7 @@ type OllamaProbe = Awaited<ReturnType<typeof import('@momonga/gateway').probeOll
 
 const imageInputTextOf = (report: OllamaProbe['report']): string => {
   if (!report.imageInputAccepted) return 'false';
-  if (report.imageTokens === undefined) return 'true (vision reported, but the image token cost could not be measured, so image input stays off unless imageTokens is declared)';
+  if (report.imageTokens === undefined) return 'true (vision reported; using default image token estimate)';
   return `true (${report.imageTokens.pixelsPerToken.toFixed(1)} pixels per token, ${report.imageTokens.minTokens} to ${report.imageTokens.maxTokens} tokens)`;
 };
 

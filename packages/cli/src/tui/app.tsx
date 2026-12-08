@@ -6,7 +6,7 @@ import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { addPlanModel, editModelsSettings } from '@momonga/config';
 import type { ResolvedConnection } from '@momonga/config';
-import { DEFAULT_PERMISSION_MODE, LOCAL_SERVER_CANDIDATES, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, LOCAL_SERVER_CANDIDATES, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isConversationCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import { agentViewWithFact, answersRequest, canDoJob, modelJobRefusal, modelRequestRefusal } from '@momonga/protocol';
 import type { AgentAccountView, AgentProfileView, AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, DetectedLocalServer, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
@@ -3128,7 +3128,7 @@ export function App(props: AppProps) {
     [terminal],
   );
 
-  const imageInput = capabilities?.imageInput === true;
+  const imageInput = capabilities?.imageInput === true || (model !== undefined && isConversationCapabilities(model.capabilities));
 
   const slashMenu = useSlashMenu({ editor, commands: slash.list(), active: phase.kind === 'ready' || phase.kind === 'unconnected', height: layoutRows });
   const shellDraft = editor.shell;

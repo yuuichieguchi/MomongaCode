@@ -50,7 +50,7 @@ export const sourcedCapabilities = (defaults: DeclaredCapabilities, written: Wri
   if (mode === undefined) return undefined;
   const { image, ...layers } = { ...reportedLayerOf(reported), ...writtenLayerFor(written, toolCalling) };
   const { imageInput: _input, imageTokens: _tokens, ...base } = withImageDefault(defaults);
-  return { ...base, ...layers, ...(image ?? imageCapability(false, undefined)), toolCalling: mode, source: toolCalling === 'auto' ? 'reported' : 'declared' };
+  return { ...base, ...layers, ...(image ?? imageCapability(true, undefined)), toolCalling: mode, source: toolCalling === 'auto' ? 'reported' : 'declared' };
 };
 
 export const reportedWindowOf = (model: DetectedModel): number | undefined => model.contextWindow ?? model.ceiling;

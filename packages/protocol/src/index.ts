@@ -162,6 +162,7 @@ export {
   TARGET_ANSWERS,
   UNKNOWN_ANSWERER,
   TARGET_BILLINGS,
+  DEFAULT_IMAGE_TOKENS,
   imageCapability,
   isReasoningEffort,
   acceptedReasoningEfforts,

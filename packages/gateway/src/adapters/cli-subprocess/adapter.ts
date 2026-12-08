@@ -23,6 +23,8 @@ import type {
 } from '@momonga/protocol';
 import { estimatedUsage, tokensForText, wireTokensOf } from '../../core/estimate.ts';
 import { PLAN_SIGN_IN_DEFAULTS } from '../../defaults.ts';
+import { anthropicImageBlockOf } from '../anthropic/request.ts';
+import type { AnthropicImageBlock, AnthropicTextBlock } from '../anthropic/request.ts';
 import { toolListing } from '../chat-completions/constrained-request.ts';
 import { createConstrainedSink } from '../chat-completions/constrained-sink.ts';
 import { plainHistoryOf, transcriptOf } from '../chat-completions/plain-history.ts';
@@ -161,14 +163,18 @@ const usageFromResult = (event: Record<string, unknown>, inputEstimate: number, 
   return estimatedUsage(inputEstimate, tokensForText(outputText));
 };
 
+export type BuildCliArgsOptions = { streamJsonInput?: boolean };
+
 export const buildCliArgs = (
   cli: PlanProfileExternalCli,
   model: string,
   effort: ReasoningEffort | undefined,
   systemPrompt: string,
+  options?: BuildCliArgsOptions,
 ): string[] => {
   const args = [
     '-p',
+    ...(options?.streamJsonInput === true ? ['--input-format', 'stream-json'] : []),
     '--output-format',
     'stream-json',
     '--verbose',
@@ -187,6 +193,61 @@ export const buildCliArgs = (
   }
   if (systemPrompt !== '') args.push('--system-prompt', systemPrompt);
   return args;
+};
+
+type StdinBlock = AnthropicTextBlock | AnthropicImageBlock;
+
+const pushTextBlock = (blocks: StdinBlock[], text: string): void => {
+  if (text === '') return;
+  const previous = blocks.at(-1);
+  if (previous?.type === 'text') previous.text += text;
+  else blocks.push({ type: 'text', text });
+};
+
+const contentBlocksOfMessage = (content: unknown): StdinBlock[] => {
+  if (typeof content === 'string') return content === '' ? [] : [{ type: 'text', text: content }];
+  if (!Array.isArray(content)) return [];
+  const blocks: StdinBlock[] = [];
+  for (const part of content) {
+    if (!isRecord(part)) continue;
+    if (part['type'] === 'text' && typeof part['text'] === 'string') {
+      if (part['text'] !== '') blocks.push({ type: 'text', text: part['text'] });
+    } else if (part['type'] === 'image_url' && isRecord(part['image_url']) && typeof part['image_url']['url'] === 'string') {
+      blocks.push(anthropicImageBlockOf({ type: 'input_image', image_url: part['image_url']['url'] }));
+    }
+  }
+  return blocks;
+};
+
+const appendMessageBlocks = (blocks: StdinBlock[], message: ChatMessage): void => {
+  let sawTextInMessage = false;
+  for (const block of contentBlocksOfMessage(message['content'])) {
+    if (block.type === 'text') {
+      pushTextBlock(blocks, sawTextInMessage ? `\n${block.text}` : block.text);
+      sawTextInMessage = true;
+    } else {
+      blocks.push(block);
+      sawTextInMessage = false;
+    }
+  }
+};
+
+export const messagesHaveImages = (messages: readonly ChatMessage[]): boolean =>
+  messages.some((message) => Array.isArray(message['content']) && message['content'].some((part) => isRecord(part) && part['type'] === 'image_url'));
+
+export const streamJsonInputOf = (messages: readonly ChatMessage[]): string => {
+  const blocks: StdinBlock[] = [];
+  if (messages.length === 1 && messages[0]?.['role'] === 'user') {
+    appendMessageBlocks(blocks, messages[0]);
+  } else {
+    for (const [index, message] of messages.entries()) {
+      if (index > 0) pushTextBlock(blocks, '\n\n');
+      const role = message['role'] === 'assistant' ? 'Assistant' : 'User';
+      pushTextBlock(blocks, `${role}:\n`);
+      appendMessageBlocks(blocks, message);
+    }
+  }
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: blocks.length === 0 ? [{ type: 'text', text: '' }] : blocks } })}\n`;
 };
 
 export type CliSubprocessAdapter = ProviderAdapter & { close(): Promise<void> };
@@ -233,9 +294,10 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
       origin: ctx.reasoningOrigin,
       ...(request.fence === undefined ? {} : { boundary: request.fence }),
     });
-    const promptText = transcriptOf(messages);
-    const args = buildCliArgs(cli, request.model, request.reasoning_effort, systemPrompt);
-    const inputEstimate = wireTokensOf({ input: request.input, instructions: request.instructions, tools: request.tools });
+    const hasImages = messagesHaveImages(messages);
+    const stdinPayload = hasImages ? streamJsonInputOf(messages) : transcriptOf(messages);
+    const args = buildCliArgs(cli, request.model, request.reasoning_effort, systemPrompt, { streamJsonInput: hasImages });
+    const inputEstimate = wireTokensOf({ input: request.input, instructions: request.instructions, tools: request.tools }, ctx.capabilities.imageTokens);
 
     const emitter = new ResponseEmitter({
       clock,
@@ -281,7 +343,7 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
 
     if (child.stdin !== null) {
       child.stdin.on('error', () => undefined);
-      child.stdin.end(promptText);
+      child.stdin.end(stdinPayload);
     }
 
     const constrainedSink = envelopeActive
@@ -432,7 +494,7 @@ export const createCliSubprocessAdapter = (options: CliSubprocessAdapterOptions)
     for await (const event of create(summaryRequest, ctx)) {
       const collected = summaryOfTerminal(event, cap);
       if (collected === undefined) continue;
-      const usage = collected.usage ?? estimatedUsage(wireTokensOf({ input: summaryRequest.input, instructions: summaryRequest.instructions }), tokensForText(collected.summary));
+      const usage = collected.usage ?? estimatedUsage(wireTokensOf({ input: summaryRequest.input, instructions: summaryRequest.instructions }, capabilities.imageTokens), tokensForText(collected.summary));
       return { summary: collected.summary, usage, usageSource: collected.usage === null ? ('estimated' as const) : ('reported' as const) };
     }
     throw new StreamFailure('upstream_protocol_error', 'model_error', 'the upstream ended without a terminal event');

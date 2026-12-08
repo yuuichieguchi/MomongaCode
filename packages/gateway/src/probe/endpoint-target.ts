@@ -1,6 +1,7 @@
 import { endpointKeyOf } from '@momonga/config';
 import { startSharedCall } from '@momonga/foundation';
 import type { SharedCall } from '@momonga/foundation';
+import { imageCapability } from '@momonga/protocol';
 import type { Capabilities, ConstructSupport, DialectId, NeedsProbe, Probing } from '@momonga/protocol';
 import { targetProbingError } from './auto-probe.ts';
 import type { UpstreamEndpoint } from '../adapters/shared/http-client.ts';
@@ -193,7 +194,7 @@ export const createProbedEndpointTarget = (options: ProbedEndpointTargetOptions)
       if (record === null) return fromSources();
       const refusal = declaredDialectRefusal(displayOf(), declared.schemaDialect, record.report.schemaDialect, `the server at ${endpoint} for model ${model}`);
       const decision = decideToolCalling(record.report);
-      const { toolCalling, structuredOutput, jsonMode, streaming, stopSequences, outputBoundField, parallelToolCalls, usageReported, reasoning, promptCache } = capabilitiesFromProbe(
+      const { toolCalling, structuredOutput, jsonMode, streaming, stopSequences, outputBoundField, parallelToolCalls, usageReported, reasoning, promptCache, imageInput, imageTokens } = capabilitiesFromProbe(
         record.report,
         decision,
         {},
@@ -208,6 +209,7 @@ export const createProbedEndpointTarget = (options: ProbedEndpointTargetOptions)
           structuredOutput,
           streaming,
           stopSequences,
+          image: imageCapability(imageInput, imageTokens),
           ...(outputBoundField === undefined ? {} : { outputBoundField }),
           usageReported,
           ...(parallelToolCalls === undefined ? {} : { parallelToolCalls }),

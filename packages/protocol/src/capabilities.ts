@@ -34,6 +34,8 @@ export type TargetAnswers = (typeof TARGET_ANSWERS)[number];
 
 export type ImageTokenModel = { pixelsPerToken: number; maxTokens: number; minTokens: number };
 
+export const DEFAULT_IMAGE_TOKENS: ImageTokenModel = { pixelsPerToken: 750, maxTokens: 1600, minTokens: 85 };
+
 export type ImageCapability =
   | { imageInput: false; imageTokens?: undefined }
   | { imageInput: true; imageTokens: ImageTokenModel };
@@ -43,12 +45,7 @@ export const imageCapability = (imageInput: boolean, imageTokens: ImageTokenMode
     if (imageTokens !== undefined) throw new Error(`${prefix}capabilities.imageTokens is declared but capabilities.imageInput is false`);
     return { imageInput: false };
   }
-  if (imageTokens === undefined) {
-    throw new Error(
-      `${prefix}capabilities.imageInput is true, so capabilities.imageTokens ({ pixelsPerToken, maxTokens, minTokens }) must declare how the target counts an image`,
-    );
-  }
-  return { imageInput: true, imageTokens };
+  return { imageInput: true, imageTokens: imageTokens ?? DEFAULT_IMAGE_TOKENS };
 };
 
 export const OUTPUT_BOUND_FIELDS = ['max_completion_tokens', 'max_tokens'] as const;

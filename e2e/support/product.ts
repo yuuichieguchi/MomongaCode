@@ -31,7 +31,7 @@ export const prepareProduct = async (options: ProductOptions = {}): Promise<Prod
   });
   const base = baseSettings(home, sandboxChoiceOf({ home }).kind);
   const capabilities = {
-    ...(options.imageInput === true ? { imageInput: true, imageTokens: E2E_IMAGE_TOKENS } : {}),
+    ...(options.imageInput === undefined ? {} : options.imageInput ? { imageInput: true, imageTokens: E2E_IMAGE_TOKENS } : { imageInput: false }),
     ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
   };
   writeSettingsFile(home, { ...withCapabilities(base, capabilities), ...options.settings });

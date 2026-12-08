@@ -1,7 +1,9 @@
 import { EVERY_REASONING_IS_OWN } from './own-reasoning.ts';
 import { describe, expect, it } from 'vitest';
 import { endpointKeyOf, loadEndpointRecord, probeOllamaTarget, runProbe } from '@momonga/gateway';
-import type { AdapterRequest, Capabilities, ReasoningEffort } from '@momonga/protocol';
+import { DEFAULT_IMAGE_TOKENS } from '@momonga/protocol';
+import type { AdapterRequest, Capabilities, OllamaProbeReport, ProbeReport, ReasoningEffort } from '@momonga/protocol';
+import { makeReport } from './report-fixture.ts';
 import { startFakeChatCompletions, testKernelLock } from '@momonga/testkit';
 import { buildOllamaBody } from '../src/adapters/ollama/request.ts';
 import type { DeclaredCapabilities } from '../src/probe/decide.ts';
@@ -90,6 +92,135 @@ describe('image input of an Ollama target follows the declaration, then the prob
   it('keeps a declared imageInput false over a probe that found vision', async () => {
     const capabilities = await (await probedTarget(['completion', 'tools', 'vision'], { ...UNDECLARED_IMAGE, imageInput: false })).capabilities();
     expect(capabilities.imageInput).toBe(false);
+  });
+
+  it('uses DEFAULT_IMAGE_TOKENS when probed Ollama target accepted images without imageTokens', async () => {
+    const report: OllamaProbeReport = {
+      kind: 'ollama',
+      probedAt: '2026-10-23T00:00:00.000Z',
+      serverVersion: '0.6.0',
+      modelId: OLLAMA_MODEL,
+      contextWindow: { value: 12288, method: 'reported' },
+      nativeTools: { accepted: true },
+      imageInputAccepted: true,
+      thinkingSupported: false,
+      schemaDialect: { selected: 'json-schema-2020-12', shape: 'union', tried: [{ id: 'json-schema-2020-12', result: 'accepted' }] },
+    };
+    const target = createProbedOllamaTarget({
+      written: {},
+      toolCalling: 'auto',
+      readReported: async () => ({ toolCalling: 'native', contextWindow: 12288, vision: true }),
+      displayOf: () => 'local',
+      endpoint: 'http://127.0.0.1:11434',
+      model: OLLAMA_MODEL,
+      declared: UNDECLARED_IMAGE,
+      record: { identity: 'id', identityFields: [], report },
+      readRecord: async () => ({ identity: 'id', identityFields: [], report }),
+      startProbe: NO_PROBE_START,
+      readDigest: async () => 'id',
+    });
+    const capabilities = await target.capabilities();
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(DEFAULT_IMAGE_TOKENS);
+  });
+
+  it('defaults unprobed Ollama target with vision to imageInput true and DEFAULT_IMAGE_TOKENS', async () => {
+    const target = createProbedOllamaTarget({
+      written: {},
+      toolCalling: 'auto',
+      readReported: async () => ({ toolCalling: 'native', contextWindow: 12288, vision: true }),
+      displayOf: () => 'local',
+      endpoint: 'http://127.0.0.1:11434',
+      model: OLLAMA_MODEL,
+      declared: UNDECLARED_IMAGE,
+      record: null,
+      readRecord: async () => null,
+      startProbe: NO_PROBE_START,
+      readDigest: async () => undefined,
+    });
+    const capabilities = await target.capabilities();
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(DEFAULT_IMAGE_TOKENS);
+  });
+
+  it('disables image input for unprobed Ollama target reporting no vision unless declared', async () => {
+    const target = createProbedOllamaTarget({
+      written: {},
+      toolCalling: 'auto',
+      readReported: async () => ({ toolCalling: 'native', contextWindow: 12288, vision: false }),
+      displayOf: () => 'local',
+      endpoint: 'http://127.0.0.1:11434',
+      model: OLLAMA_MODEL,
+      declared: UNDECLARED_IMAGE,
+      record: null,
+      readRecord: async () => null,
+      startProbe: NO_PROBE_START,
+      readDigest: async () => undefined,
+    });
+    const capabilities = await target.capabilities();
+    expect(capabilities.imageInput).toBe(false);
+    expect(capabilities.imageTokens).toBeUndefined();
+  });
+
+  it('keeps declared imageInput false on unprobed Ollama target reporting vision', async () => {
+    const target = createProbedOllamaTarget({
+      written: { imageInput: false },
+      toolCalling: 'auto',
+      readReported: async () => ({ toolCalling: 'native', contextWindow: 12288, vision: true }),
+      displayOf: () => 'local',
+      endpoint: 'http://127.0.0.1:11434',
+      model: OLLAMA_MODEL,
+      declared: UNDECLARED_IMAGE,
+      record: null,
+      readRecord: async () => null,
+      startProbe: NO_PROBE_START,
+      readDigest: async () => undefined,
+    });
+    const capabilities = await target.capabilities();
+    expect(capabilities.imageInput).toBe(false);
+  });
+});
+
+describe('image input of an OpenAI-compatible endpoint target follows probe and default-on policy', () => {
+  const endpointImageTarget = (report: ProbeReport | null, toolCalling: 'auto' | 'native' = 'auto') =>
+    createProbedEndpointTarget({
+      written: {},
+      toolCalling,
+      readReported: async () => ({}),
+      displayOf: () => 'remote',
+      endpoint: 'unix:/nowhere',
+      model: 'm',
+      declared: UNDECLARED_IMAGE,
+      record: report === null ? null : { identity: 'id', identityFields: [], report },
+      readRecord: async () => (report === null ? null : { identity: 'id', identityFields: [], report }),
+      startProbe: NO_PROBE_START,
+      readIdentity: async () => 'id',
+      saveRecord: async () => undefined,
+    });
+
+  it('preserves probed imageInputAccepted true and measured imageTokens', async () => {
+    const measured = { pixelsPerToken: 500, maxTokens: 1200, minTokens: 42 };
+    const capabilities = await endpointImageTarget({ ...makeReport(1, 1), imageInputAccepted: true, imageTokens: measured }).capabilities();
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(measured);
+  });
+
+  it('uses DEFAULT_IMAGE_TOKENS when probed imageInputAccepted is true without imageTokens', async () => {
+    const capabilities = await endpointImageTarget({ ...makeReport(1, 1), imageInputAccepted: true }).capabilities();
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(DEFAULT_IMAGE_TOKENS);
+  });
+
+  it('disables image input when probed imageInputAccepted is false', async () => {
+    const capabilities = await endpointImageTarget({ ...makeReport(1, 1), imageInputAccepted: false }).capabilities();
+    expect(capabilities.imageInput).toBe(false);
+    expect(capabilities.imageTokens).toBeUndefined();
+  });
+
+  it('defaults unprobed endpoint target with undeclared imageInput to true with DEFAULT_IMAGE_TOKENS', async () => {
+    const capabilities = await endpointImageTarget(null, 'native').capabilities();
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(DEFAULT_IMAGE_TOKENS);
   });
 });
 

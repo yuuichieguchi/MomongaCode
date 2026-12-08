@@ -327,8 +327,12 @@ describe('the fields of a model entry and of a connection', () => {
       for (const [keyPath, value] of family) expect(valueAt(entry, keyPath), keyPath.join('.')).toEqual(value);
       expect(await loads(home), where).toEqual([DEVSTRAL_MODEL, QWEN_MODEL, LMSTUDIO_GEMMA, LLAMA_MODEL]);
     }
-    const alone = await refusalOfEdit(editModels(homeWith(BASE), [op('setModelField', { model: LMSTUDIO_GEMMA, path: ['capabilities', 'imageInput'], value: true })]));
-    expect(REFUSED_VALUE_CODES).toContain(alone.code);
+    const imageOnlyHome = homeWith(BASE);
+    const alone = await editModels(imageOnlyHome, [op('setModelField', { model: LMSTUDIO_GEMMA, path: ['capabilities', 'imageInput'], value: true })]);
+    expect(alone.wrote).toBe(true);
+    expect(await loads(imageOnlyHome)).toEqual([DEVSTRAL_MODEL, QWEN_MODEL, LMSTUDIO_GEMMA, LLAMA_MODEL]);
+    const tokensWithFalse = await refusalOfEdit(editModels(home, [op('setModelField', { model: LMSTUDIO_GEMMA, path: ['capabilities', 'imageInput'], value: false })]));
+    expect(REFUSED_VALUE_CODES).toContain(tokensWithFalse.code);
     await editModels(home, [op('setModelField', { model: LMSTUDIO_GEMMA, path: ['toolCalling'], value: undefined }), op('setModelField', { model: LMSTUDIO_GEMMA, path: ['capabilities', 'tokenErrorRatio'], value: undefined })]);
     const entry = (connectionsOf(home)[1]?.['models'] as Record<string, unknown>[])[0] as Record<string, unknown>;
     expect(entry).not.toHaveProperty('toolCalling');

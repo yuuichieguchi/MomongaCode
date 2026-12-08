@@ -42,7 +42,7 @@ export const decideToolCalling = (report: ProbeReport, thresholds: DecideThresho
 };
 
 const probedImageCapability = (report: ProbeReport): ImageCapability =>
-  report.imageInputAccepted && report.imageTokens !== undefined
+  report.imageInputAccepted
     ? imageCapability(true, report.imageTokens)
     : imageCapability(false, undefined);
 
@@ -110,14 +110,14 @@ export const layerOf = <Declared extends DeclaredCapabilities>(declared: Declare
 
 export const withImageDefault = (declared: DeclaredCapabilities, record: Pick<ProbeReport, 'schemaDialect'> | null = null): Capabilities => {
   const { core, layer } = layerOf(declared);
-  return { ...core, schemaDialect: resolveDialectId(core.schemaDialect, record), ...(layer.image ?? imageCapability(false, undefined)) };
+  return { ...core, schemaDialect: resolveDialectId(core.schemaDialect, record), ...(layer.image ?? imageCapability(true, undefined)) };
 };
 
 export type WrittenCapabilities = Partial<DeclaredCore> & { imageInput?: boolean | undefined; imageTokens?: ImageTokenModel | undefined };
 
 export const writtenLayerOf = ({ imageInput, imageTokens, ...core }: WrittenCapabilities): CapabilityLayer => ({
   ...core,
-  ...(imageInput === undefined ? {} : { image: imageCapability(imageInput, imageTokens) }),
+  ...(imageInput === undefined && imageTokens === undefined ? {} : { image: imageCapability(imageInput ?? true, imageTokens) }),
 });
 
 export type CapabilityMerge = {
@@ -130,5 +130,5 @@ export type CapabilityMerge = {
 
 export const mergeCapabilities = ({ defaults, declared, reported = {}, probed, probedAt }: CapabilityMerge): Capabilities => {
   const { image, ...merged } = { ...defaults, ...probed, ...reported, ...declared };
-  return { ...merged, ...(image ?? imageCapability(false, undefined)), source: 'probed', probedAt };
+  return { ...merged, ...(image ?? imageCapability(true, undefined)), source: 'probed', probedAt };
 };
