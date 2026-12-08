@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capabilitiesFromProbe, decideToolCalling } from '@momonga/gateway';
+import { DEFAULT_IMAGE_TOKENS } from '@momonga/protocol';
 import type { ToolCallingMode } from '@momonga/protocol';
 import { makeReport } from './report-fixture.ts';
 
@@ -81,9 +82,17 @@ describe('capabilitiesFromProbe', () => {
     expect('parallelToolCalls' in capabilitiesFromProbe(refused, { mode: 'native' })).toBe(false);
   });
 
-  it('refuses image input when the probe accepted an image but measured no token model', () => {
+  it('uses DEFAULT_IMAGE_TOKENS when the probe accepted an image without measuring a token model', () => {
     const report = makeReport(1, 1);
     report.imageInputAccepted = true;
+    const capabilities = capabilitiesFromProbe(report, { mode: 'native' });
+    expect(capabilities.imageInput).toBe(true);
+    expect(capabilities.imageTokens).toEqual(DEFAULT_IMAGE_TOKENS);
+  });
+
+  it('disables image input when the probe did not accept images', () => {
+    const report = makeReport(1, 1);
+    report.imageInputAccepted = false;
     const capabilities = capabilitiesFromProbe(report, { mode: 'native' });
     expect(capabilities.imageInput).toBe(false);
     expect(capabilities.imageTokens).toBeUndefined();

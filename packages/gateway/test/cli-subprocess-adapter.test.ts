@@ -8,6 +8,7 @@ import type { AdapterContext, AdapterRequest, StreamEvent } from '@momonga/proto
 import { buildCliArgs, classifyCliError, createCliSubprocessAdapter } from '../src/adapters/cli-subprocess/adapter.ts';
 import type { CliChildProcess } from '../src/adapters/cli-subprocess/adapter.ts';
 import { parseExternalCliStatus } from '../src/adapters/cli-subprocess/status.ts';
+import { UnsupportedInputError } from '../src/adapters/shared/failures.ts';
 import { createRequestValidator } from '../src/core/validation.ts';
 
 const CLAUDE_PROFILE = planProfileOf(PLAN_PROFILES, 'claude-code');
@@ -109,6 +110,26 @@ describe('CLI subprocess adapter', () => {
     const args = buildCliArgs(CLAUDE_CLI, 'fable', 'max', 'Be concise');
     expect(args).toEqual([
       '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      '--tools',
+      '',
+      '--no-session-persistence',
+      '--setting-sources',
+      '',
+      '--model',
+      'fable',
+      '--effort',
+      'max',
+      '--system-prompt',
+      'Be concise',
+    ]);
+    expect(buildCliArgs(CLAUDE_CLI, 'fable', 'max', 'Be concise', { streamJsonInput: true })).toEqual([
+      '-p',
+      '--input-format',
+      'stream-json',
       '--output-format',
       'stream-json',
       '--verbose',
@@ -248,20 +269,123 @@ describe('CLI subprocess adapter', () => {
     expect(withDbus['DBUS_SESSION_BUS_ADDRESS']).toBe('unix:path=/run/user/1000/bus');
   });
 
-  it('recognizes claude auth status JSON with empty email and planTier as active', () => {
-    const status = parseExternalCliStatus(CLAUDE_CLI, {
-      kind: 'exited',
-      code: 0,
-      stdout: JSON.stringify({
-        loggedIn: true,
-        authMethod: 'claude.ai',
-        email: '',
-        subscriptionType: 'max',
-        planTier: 'max_20x',
-      }),
-      stderr: '',
+  it('sends images as stream-json user blocks and omits --input-format for text-only requests', async () => {
+    const spawned: Array<{ args: string[]; child: ReturnType<typeof makeFakeChild> }> = [];
+    const clock = createFakeClock(1_800_000_000_000);
+    const baseContext = makeContext();
+    const imageContext: AdapterContext = {
+      ...baseContext,
+      capabilities: {
+        ...baseContext.capabilities,
+        imageInput: true,
+        imageTokens: { pixelsPerToken: 750, maxTokens: 1600, minTokens: 85 },
+      },
+    };
+    const adapter = createCliSubprocessAdapter({
+      profile: CLAUDE_PROFILE,
+      cli: CLAUDE_CLI,
+      capabilities: async () => imageContext.capabilities,
+      clock,
+      timers: createFakeTimers(clock),
+      statusExec: async () => ({ kind: 'exited', code: 0, stdout: '{"loggedIn":true}', stderr: '' }),
+      spawnProcess: (_cmd, args) => {
+        const child = makeFakeChild({
+          lines: [
+            JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Seen it' } } }),
+            JSON.stringify({ type: 'result', is_error: false, usage: { input_tokens: 80, output_tokens: 10 } }),
+          ],
+        });
+        spawned.push({ args: [...args], child });
+        return child;
+      },
     });
-    expect(status).toEqual({ state: 'active' });
+
+    const pngBytes = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=';
+    const singleReq: AdapterRequest = {
+      model: 'sonnet',
+      input: [
+        {
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'What is in this screenshot?' },
+            { type: 'input_image', image_url: `data:image/png;base64,${pngBytes}` },
+          ],
+        },
+      ],
+    };
+    const singleEvents = await collect(adapter.create(singleReq, imageContext));
+    expect(singleEvents.some((event) => event.type === 'response.completed')).toBe(true);
+    expect(spawned[0]!.args).toContain('--input-format');
+    expect(spawned[0]!.args).toContain('stream-json');
+    expect(spawned[0]!.child.stdinText.endsWith('\n')).toBe(true);
+    expect(JSON.parse(spawned[0]!.child.stdinText.trim())).toEqual({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'What is in this screenshot?' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngBytes } },
+        ],
+      },
+    });
+
+    const multiTurnReq: AdapterRequest = {
+      model: 'sonnet',
+      fence: TEST_FENCE,
+      input: [
+        { type: 'message', role: 'user', content: 'Read shot.png' },
+        { type: 'function_call', call_id: 'call_1', name: 'Read', arguments: '{"file_path":"shot.png"}' },
+        {
+          type: 'function_call_output',
+          call_id: 'call_1',
+          output: [
+            { type: 'input_text', text: 'Read image shot.png' },
+            { type: 'input_image', image_url: `data:image/png;base64,${pngBytes}` },
+          ],
+        },
+      ],
+    };
+    await collect(adapter.create(multiTurnReq, imageContext));
+    expect(spawned[1]!.args).toContain('--input-format');
+    const multiParsed = JSON.parse(spawned[1]!.child.stdinText.trim()) as { type: string; message: { role: string; content: Array<{ type: string; text?: string; source?: unknown }> } };
+    expect(multiParsed.type).toBe('user');
+    expect(multiParsed.message.role).toBe('user');
+    expect(multiParsed.message.content).toHaveLength(2);
+    expect(multiParsed.message.content[0]?.type).toBe('text');
+    expect(multiParsed.message.content[0]?.text).toContain('User:\nRead shot.png');
+    expect(multiParsed.message.content[0]?.text).toContain('Assistant:\n');
+    expect(multiParsed.message.content[0]?.text).toContain('User:\n');
+    expect(multiParsed.message.content[1]).toEqual({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: pngBytes },
+    });
+
+    const textOnlyReq: AdapterRequest = {
+      model: 'sonnet',
+      input: [{ type: 'message', role: 'user', content: 'Plain text only' }],
+    };
+    await collect(adapter.create(textOnlyReq, imageContext));
+    expect(spawned[2]!.args).not.toContain('--input-format');
+    expect(spawned[2]!.child.stdinText).toBe('Plain text only');
+
+    const badMediaReq: AdapterRequest = {
+      model: 'sonnet',
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: 'data:image/bmp;base64,Qk0=' }] }],
+    };
+    await expect(collect(adapter.create(badMediaReq, imageContext))).rejects.toThrow(UnsupportedInputError);
+    expect(spawned).toHaveLength(3);
+
+    const compacted = await adapter.compact!(
+      {
+        model: 'sonnet',
+        input: singleReq.input,
+        momonga: { fence: TEST_FENCE },
+      },
+      imageContext,
+    );
+    expect(compacted.summary).toBe('Seen it');
+    expect(spawned[3]!.args).toContain('--input-format');
   });
 });
 

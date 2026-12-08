@@ -297,6 +297,27 @@ describe('image paste (design 5.7)', () => {
     app.unmount();
   });
 
+  it('allows clipboard image paste on conversation (acp-agent) models', async () => {
+    const settings = storedSettings();
+    const { app } = await start(
+      {
+        files: FILES,
+        models: ['antigravity/agy'],
+        conversationModels: ['antigravity/agy'],
+        session: { model: 'antigravity/agy' },
+        clipboard: { kind: 'image', image: PNG },
+      },
+      { tuiSettings: settings.port },
+      WIDE,
+    );
+    await untilFrame(app, (frame) => frame.includes(READY) && frame.includes('image input: paste a file path'));
+    app.stdin.write(KEYS.ctrlV);
+    const shown = await untilFrame(app, 'attached [Image #1]');
+    expect(inputLines(shown).at(-1)).toBe('[Image #1]');
+    expect(shown).not.toContain('This model does not accept images');
+    app.unmount();
+  });
+
   it('pastes text when the clipboard holds no image', async () => {
     const { app } = await ready({ imageInput: true, clipboard: { kind: 'text', text: 'copied words' } });
     app.stdin.write(KEYS.ctrlV);

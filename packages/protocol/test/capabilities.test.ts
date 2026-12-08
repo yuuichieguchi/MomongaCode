@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as protocol from '../src/index.ts';
-import { REMEDY_SURFACES, SURFACES, imageCapability } from '../src/index.ts';
+import { DEFAULT_IMAGE_TOKENS, REMEDY_SURFACES, SURFACES, imageCapability } from '../src/index.ts';
 import type { Capabilities, RemedySurface, Surface } from '../src/index.ts';
 
 const BASE: Capabilities = {
@@ -22,8 +22,8 @@ const BASE: Capabilities = {
 const MODEL = { pixelsPerToken: 750, maxTokens: 1600, minTokens: 1 };
 
 describe('imageCapability', () => {
-  it('refuses image input without a token model', () => {
-    expect(() => imageCapability(true, undefined)).toThrow(/imageTokens/);
+  it('uses DEFAULT_IMAGE_TOKENS for image input without an explicit token model', () => {
+    expect(imageCapability(true, undefined)).toEqual({ imageInput: true, imageTokens: DEFAULT_IMAGE_TOKENS });
   });
 
   it('refuses a token model without image input', () => {

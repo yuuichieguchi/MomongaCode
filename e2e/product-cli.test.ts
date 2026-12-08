@@ -202,7 +202,7 @@ describe('momonga -p with skills and images', () => {
     expect(refused.stderr).toContain('is not a PNG, JPEG, GIF or WebP image');
     expect(shot).toContain('shot.png');
 
-    const incapable = await prepareProduct({ script: [textReply('never')] });
+    const incapable = await prepareProduct({ imageInput: false, script: [textReply('never')] });
     writePng(incapable.home.project, 'shot.png');
     const declined = await runCli(incapable.home, ['-p', 'What is in the picture?', '--image', 'shot.png']);
     expect(declined.code).toBe(1);

@@ -125,7 +125,7 @@ type Where = { connection: string; entry: string };
 const declaredImageCapability = (imageInput: boolean | undefined, imageTokens: ImageTokenModel | undefined, where: string): ImageCapability | Record<never, never> => {
   if (imageInput === undefined && imageTokens === undefined) return {};
   try {
-    return imageCapability(imageInput ?? false, imageTokens, `${where}: `);
+    return imageCapability(imageInput ?? true, imageTokens, `${where}: `);
   } catch (error) {
     throw toConfigError(error);
   }

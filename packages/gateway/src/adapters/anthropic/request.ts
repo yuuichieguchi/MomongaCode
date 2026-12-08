@@ -75,7 +75,7 @@ const SUPPORTED_IMAGE_MEDIA_TYPES: ReadonlySet<string> = new Set(['image/jpeg', 
 
 const textBlocksOf = (text: string): AnthropicTextBlock[] => (text === '' ? [] : [{ type: 'text', text }]);
 
-const imageBlockOf = (part: Extract<ContentPart, { type: 'input_image' }>): AnthropicImageBlock => {
+export const anthropicImageBlockOf = (part: Extract<ContentPart, { type: 'input_image' }>): AnthropicImageBlock => {
   const source = imageSourceOf(part);
   if (source.kind === 'url') return { type: 'image', source: { type: 'url', url: source.url } };
   if (!SUPPORTED_IMAGE_MEDIA_TYPES.has(source.mediaType)) {
@@ -87,7 +87,7 @@ const imageBlockOf = (part: Extract<ContentPart, { type: 'input_image' }>): Anth
 const partBlocksOf = (content: string | readonly ContentPart[]): Array<AnthropicTextBlock | AnthropicImageBlock> => {
   if (typeof content === 'string') return textBlocksOf(content);
   return content.flatMap((part): Array<AnthropicTextBlock | AnthropicImageBlock> => {
-    if (part.type === 'input_image') return [imageBlockOf(part)];
+    if (part.type === 'input_image') return [anthropicImageBlockOf(part)];
     return textBlocksOf(textOfContent([part]));
   });
 };

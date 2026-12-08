@@ -93,7 +93,7 @@ export const createProbedOllamaTarget = (options: ProbedOllamaTargetOptions): Pr
         reported: reportedLayerOf(reported),
         probed: {
           toolCalling: report.nativeTools.accepted ? 'native' : 'none',
-          image: report.imageInputAccepted && report.imageTokens !== undefined ? imageCapability(true, report.imageTokens) : imageCapability(false, undefined),
+          image: report.imageInputAccepted ? imageCapability(true, report.imageTokens) : imageCapability(false, undefined),
           reasoning: report.thinkingSupported ? { control: 'reasoning_effort', lowest: LOWEST_REASONING_EFFORT } : { control: 'none' },
           ...(report.promptCache === undefined ? {} : { promptCache: report.promptCache }),
           ...jsonModeCapabilityOf(report.jsonMode),
