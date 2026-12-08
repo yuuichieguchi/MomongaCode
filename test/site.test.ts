@@ -57,6 +57,7 @@ const INTERFACE_STRINGS = [
   'Page not found',
   'Skip to content',
   'Menu',
+  'Link to section',
 ];
 
 const SERVED_BESIDE_PAGES = ['install.sh', 'install.ps1', '_headers', '404.html', 'llms.txt', 'sitemap.xml', 'robots.txt', 'favicon.svg'];
@@ -722,6 +723,46 @@ describe('the website', () => {
     expect(css).toMatch(/\.sr-only\s*\{[^}]*clip-path:\s*inset\(50%\)/);
     expect(css).toMatch(/\.copy\[data-copy-done\]\s*\.copy-icon-done\s*\{[^}]*display:\s*block/);
     expect(css).toMatch(/\.install \.copy\s*\{[^}]*top:\s*50%[^}]*transform:\s*translateY\(-50%\)/);
+  });
+
+  it('gives every h2–h6 section heading on documentation article pages a hover link anchor and omits it on h1 and non-article pages', () => {
+    const nonArticles = ['index.html', 'docs/index.html', 'docs/reference/index.html', '404.html'];
+    for (const key of nonArticles) {
+      expect(text(key), key).not.toContain('data-heading-anchor');
+      expect(text(key), key).not.toContain('class="heading-anchor"');
+    }
+    let anchorCount = 0;
+    for (const key of pageKeys().filter((each) => !nonArticles.includes(each))) {
+      const html = text(key);
+      for (const h1 of html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/g)) {
+        expect(h1[1], `${key}: h1`).not.toContain('data-heading-anchor');
+      }
+      const headings = [...html.matchAll(/<h([2-6])\b[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g)];
+      const anchors = [...html.matchAll(/<a\b[^>]*\bdata-heading-anchor\b[^>]*>([\s\S]*?)<\/a>/g)];
+      const statuses = [...html.matchAll(/<span class="sr-only" role="status" aria-live="polite" data-heading-anchor-status><\/span>/g)];
+      expect(anchors, key).toHaveLength(headings.length);
+      expect(statuses, key).toHaveLength(headings.length);
+      headings.forEach((heading, index) => {
+        const id = heading[2] as string;
+        const body = heading[3] as string;
+        const anchor = anchors[index] as RegExpMatchArray;
+        expect(body, `${key}: #${id}`).toContain(anchor[0]);
+        const opening = /<a\b[^>]*>/.exec(anchor[0])?.[0] ?? '';
+        expect(attributeOf(opening, 'href'), `${key}: #${id}`).toBe(`#${id}`);
+        expect(attributeOf(opening, 'aria-label'), `${key}: #${id}`).toBe('Link to section');
+        expect(opening, `${key}: #${id}`).not.toMatch(/\bhidden\b/);
+        expect(anchor[1], `${key}: #${id}`).toContain('class="heading-anchor-icon heading-anchor-icon-idle"');
+        expect(anchor[1], `${key}: #${id}`).toContain('class="heading-anchor-icon heading-anchor-icon-done"');
+        expect(anchor[1], `${key}: #${id}`).toContain('<span class="sr-only">Link to section</span>');
+        anchorCount += 1;
+      });
+    }
+    expect(anchorCount).toBeGreaterThan(50);
+    const css = cssText().replace(/\s+/g, ' ');
+    expect(css).toMatch(/\.heading-anchor\s*\{[^}]*position:\s*absolute[^}]*right:\s*calc\(100% \+ 0\.35rem\)[^}]*opacity:\s*0/);
+    expect(css).toMatch(/\.article h4 > \.heading-anchor\s*\{[^}]*right:\s*calc\(100% \+ 0\.35rem \+ 2\.5px\)/);
+    expect(css).toMatch(/\.heading-anchor\[data-copy-done\]\s*\.heading-anchor-icon-done\s*\{[^}]*display:\s*block/);
+    expect(css).toMatch(/@media \(max-width: 50rem\)\s*\{[\s\S]*?\.heading-anchor,\s*\.article h4 > \.heading-anchor\s*\{[^}]*position:\s*static/);
   });
 
   type Card = { href: string; heading: boolean; title: string; text: string };
