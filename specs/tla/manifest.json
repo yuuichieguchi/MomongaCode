@@ -12594,15 +12594,18 @@
         "violates": "CrashRunsEnd",
         "exitCode": 13
       },
-      "args": [],
+      "args": [
+        "-lncheck",
+        "final"
+      ],
       "tier": "every-run",
-      "distinctStates": 73194,
-      "measuredSeconds": 4.43,
-      "measuredCpuSeconds": 19.23,
-      "budgetCpuSeconds": 42,
-      "identity": "2718538a4d72e6087df1104908232db7c7404ac6319fca14f72c649b595040f4",
+      "distinctStates": 439,
+      "measuredSeconds": 1.48,
+      "measuredCpuSeconds": 3.08,
+      "budgetCpuSeconds": 10,
+      "identity": "ac36dcb570cfc01e8d9005e5eb5e2ef6fb692a046d9fc8d0ae416eda2b921b79",
       "measuredReuse": "off",
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.06 at start)"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.29 at start)"
     },
     {
       "config": "AcpAgentTurn.noLeaseRequeue",
@@ -12713,15 +12716,18 @@
         "violates": "UnheldStops",
         "exitCode": 13
       },
-      "args": [],
+      "args": [
+        "-lncheck",
+        "final"
+      ],
       "tier": "every-run",
-      "distinctStates": 117164,
-      "measuredSeconds": 4.47,
-      "measuredCpuSeconds": 18.32,
-      "budgetCpuSeconds": 40,
-      "identity": "37dbe5d9cf2d350f88373d70fba0c1d5f71466c75806bfc77d85614d667aa582",
+      "distinctStates": 585,
+      "measuredSeconds": 1.51,
+      "measuredCpuSeconds": 3.53,
+      "budgetCpuSeconds": 11,
+      "identity": "56c33c2868047833ca783c07c8b68c4947cc31ef60f1604cd06d78ad1579485a",
       "measuredReuse": "off",
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 8.29 at start)"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 4.96 at start)"
     },
     {
       "config": "AcpAgentTurn.noStopDeadline",
@@ -12730,15 +12736,18 @@
         "violates": "CancelEndsTurn",
         "exitCode": 13
       },
-      "args": [],
+      "args": [
+        "-lncheck",
+        "final"
+      ],
       "tier": "every-run",
-      "distinctStates": 67707,
-      "measuredSeconds": 4.55,
-      "measuredCpuSeconds": 19.01,
-      "budgetCpuSeconds": 42,
-      "identity": "9877f8f440cb021afa5493cdf85a691f358c4afcda05b1ff9254b9cbfcb3f8f7",
+      "distinctStates": 171,
+      "measuredSeconds": 1.58,
+      "measuredCpuSeconds": 2.76,
+      "budgetCpuSeconds": 9,
+      "identity": "396cd7756d5defd9d2af9119cef76a5d998551b72fab014827ed80a95576ab89",
       "measuredReuse": "off",
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.63 at start)"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 5.49 at start)"
     },
     {
       "config": "AcpAgentTurn.noAnswerWake",
@@ -12747,15 +12756,18 @@
         "violates": "AnswerReachesAgent",
         "exitCode": 13
       },
-      "args": [],
+      "args": [
+        "-lncheck",
+        "final"
+      ],
       "tier": "every-run",
-      "distinctStates": 73074,
-      "measuredSeconds": 4.59,
-      "measuredCpuSeconds": 19.09,
-      "budgetCpuSeconds": 42,
-      "identity": "5e658c4bf6a9e5d1af6b56fe97062b22dbe9394be9dfc94dfc94f43f1b55763f",
+      "distinctStates": 189,
+      "measuredSeconds": 1.58,
+      "measuredCpuSeconds": 2.77,
+      "budgetCpuSeconds": 9,
+      "identity": "501c9c338c27f6a01d7628f47ab7530ce75b604fd2d3cbf461d0dd88348cc60a",
       "measuredReuse": "off",
-      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 9.26 at start)"
+      "note": "measured cold (not replayed, scripts/tlc.sh under the heavy run lock, workers 5, nice 15, 1-minute load 7.40 at start)"
     }
   ]
 }
