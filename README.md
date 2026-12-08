@@ -4,22 +4,6 @@ MomongaCode is an open-source coding agent for the terminal built around **verif
 
 ![MomongaCode demo](docs/assets/momongacode-demo.gif)
 
-## Try it in 30 seconds (no API key required)
-
-Start `momonga` in any folder to run Z3 permission proofs—including Claude Code `.claude/settings.json` and OpenCode `opencode.json`—or test your OS sandbox boundaries live on this host without configuring a model:
-
-```sh
-momonga
-```
-
-Inside the terminal UI:
-
-```text
-/policy verify --file .claude/settings.json
-/policy verify --file opencode.jsonc --format opencode-json
-/sandbox check
-```
-
 ## Installation
 
 macOS and Linux:
@@ -36,7 +20,18 @@ irm https://momongacode.com/install.ps1 | iex
 
 Both installers verify release checksums against an embedded Ed25519 public key before installing. Prebuilt binaries are also available on [GitHub Releases](https://github.com/yuuichieguchi/MomongaCode/releases); see [CONTRIBUTING.md](CONTRIBUTING.md) to build from source.
 
-Open an interactive session with `momonga`, or run a one-shot prompt with `momonga -p "explain what this repository does"`. See [Getting Started](https://momongacode.com/docs/getting-started) to connect a local server, subscription account, or API key—including `Use Google Antigravity` in `/login` to run sessions through your local Antigravity CLI (`agy`, also exposed to editors via `momonga acp`).
+## Quickstart
+
+Start `momonga` in any folder, connect a model with `/login` or `/model` (a subscription account, `Use Google Antigravity` via `agy` / `momonga acp`, an API key, or a local server like Ollama—see [Getting Started](https://momongacode.com/docs/getting-started)), and try prompts that show what makes MomongaCode different:
+
+- **Explore without burning tokens (`CodeGraph`):**
+  > Map this repository's architecture with CodeGraph first without reading every file, then explain the main entry points.
+- **Inspect tokens & prompt cache live (`/inspect`):**
+  Press `Ctrl+X i` (or run `/inspect`) right after a turn to see the exact prompt prefix, token breakdown, and cache hits.
+- **Run a real Z3 proof in plain language (`PolicyVerify`):**
+  > Verify this folder's permission rules with Z3 and show any reachable secrets.
+
+You can also run a one-shot prompt from the shell with `momonga -p "explain what this repository does"`. Want to test before connecting a model? `/sandbox check` and `/policy verify --file .claude/settings.json` also run completely offline.
 
 ## Why MomongaCode?
 
