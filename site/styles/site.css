@@ -826,6 +826,65 @@ tr:target td {
   color: var(--page-text);
 }
 
+.article :is(h2, h3, h4, h5, h6) {
+  position: relative;
+}
+
+.heading-anchor {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 0.35rem);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.25em;
+  color: var(--banner-membrane);
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+.article h4 > .heading-anchor {
+  right: calc(100% + 0.35rem + 2.5px);
+}
+
+.heading-anchor::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 0.5rem;
+}
+
+.article :is(h2, h3, h4, h5, h6):hover > .heading-anchor,
+.heading-anchor:focus-visible,
+.heading-anchor[data-copy-done] {
+  opacity: 1;
+}
+
+.heading-anchor:hover {
+  color: var(--accent);
+}
+
+.heading-anchor-icon {
+  display: block;
+}
+
+.heading-anchor-icon-done,
+.heading-anchor[data-copy-done] .heading-anchor-icon-idle {
+  display: none;
+}
+
+.heading-anchor[data-copy-done] .heading-anchor-icon-done {
+  display: block;
+}
+
+.heading-anchor[data-copy-done] {
+  color: var(--success);
+}
+
 .article [data-source] > ul {
   padding-left: 0;
   list-style: none;
@@ -1704,7 +1763,8 @@ tr:target td {
   .stage-cursor,
   .card,
   .tile,
-  .copy {
+  .copy,
+  .heading-anchor {
     animation: none !important;
     transition: none;
   }
@@ -1857,6 +1917,20 @@ tr:target td {
 
   h2 {
     font-size: 1.3rem;
+  }
+
+  .heading-anchor,
+  .article h4 > .heading-anchor {
+    position: static;
+    right: auto;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-left: 0.35rem;
+    vertical-align: -0.18em;
+  }
+
+  .heading-anchor::after {
+    display: none;
   }
 }
 

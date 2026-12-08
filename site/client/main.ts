@@ -1,4 +1,5 @@
-import { clipboardWriter, wireCopyButtons } from './copy.ts';
+import { clipboardWriter, wireCopyButtons, wireHeadingAnchors } from './copy.ts';
+import type { HeadingClick } from './copy.ts';
 import { indexLoader } from './index-loader.ts';
 import { searchRecords } from './search.ts';
 import type { SearchRecord } from './search.ts';
@@ -124,6 +125,32 @@ const prepareCopy = (): Commit => {
   };
 };
 
+const prepareHeadingAnchors = (): Commit => {
+  const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a[data-heading-anchor]')];
+  const copied = anchors.length === 0 ? '' : templateText('copied');
+  const targets = anchors.map((anchor) => {
+    const heading = anchor.parentElement;
+    if (heading === null) throw new Error('a heading anchor stands outside a heading');
+    const status = required(heading, '[data-heading-anchor-status]', HTMLElement);
+    return {
+      setDone: (done: boolean) => {
+        anchor.toggleAttribute('data-copy-done', done);
+      },
+      setStatus: (text: string) => {
+        status.textContent = text;
+      },
+      onClick: (listener: (click: HeadingClick) => void) => {
+        anchor.addEventListener('click', listener);
+      },
+      url: () => anchor.href,
+    };
+  });
+  const write = clipboardWriter(navigator.clipboard);
+  return () => {
+    wireHeadingAnchors(targets, write, copied, undefined, () => celebrateStage?.());
+  };
+};
+
 const PLATFORMS: readonly (readonly [name: string, pattern: RegExp])[] = [
   ['Windows', /Windows/],
   ['macOS', /Macintosh|Mac OS X/],
@@ -196,7 +223,7 @@ const prepareSearch = (): Commit => {
     if (found.length === 0 && query.trim() !== '') {
       const empty = document.createElement('li');
       empty.className = 'result-none';
-      empty.textContent = noResults;
+      textContentOf(empty, noResults);
       results.append(empty);
     }
     results.hidden = query.trim() === '';
@@ -211,11 +238,15 @@ const prepareSearch = (): Commit => {
   };
 };
 
+const textContentOf = (element: HTMLElement, text: string): void => {
+  element.textContent = text;
+};
+
 const markWired = (): void => {
   for (const element of document.querySelectorAll<HTMLElement>('[data-needs-script]')) element.hidden = false;
   root.dataset['script'] = '';
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-  wireAll([prepareTheme, prepareStage, prepareCopy, prepareTabs, prepareMenu, prepareSearch], markWired);
+  wireAll([prepareTheme, prepareStage, prepareCopy, prepareHeadingAnchors, prepareTabs, prepareMenu, prepareSearch], markWired);
 });

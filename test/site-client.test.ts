@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COPIED_SHOWN_MS, clipboardWriter, wireCopyButtons } from '../site/client/copy.ts';
-import type { CopyClock, CopyTarget } from '../site/client/copy.ts';
+import { COPIED_SHOWN_MS, clipboardWriter, wireCopyButtons, wireHeadingAnchors } from '../site/client/copy.ts';
+import type { CopyClock, CopyTarget, HeadingAnchorTarget, HeadingClick } from '../site/client/copy.ts';
 import { indexLoader } from '../site/client/index-loader.ts';
 import type { FetchIndex } from '../site/client/index-loader.ts';
 import type { SearchRecord } from '../site/client/search.ts';
@@ -303,5 +303,142 @@ describe('wireCopyButtons', () => {
     wireCopyButtons([entry.target], undefined, 'Copied', () => {});
     expect(entry.shown()).toBe(false);
     expect(entry.listeners()).toBe(0);
+  });
+});
+
+const PLAIN_CLICK: HeadingClick = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+
+const fakeHeadingAnchor = (address: string): {
+  target: HeadingAnchorTarget;
+  done: () => boolean;
+  status: () => string;
+  click: (overrides?: Partial<HeadingClick>) => void;
+  listeners: () => number;
+} => {
+  let copied = false;
+  let announced = '';
+  const handlers: ((click: HeadingClick) => void)[] = [];
+  return {
+    target: {
+      setDone: (value: boolean) => {
+        copied = value;
+      },
+      setStatus: (value: string) => {
+        announced = value;
+      },
+      onClick: (listener: (click: HeadingClick) => void) => {
+        handlers.push(listener);
+      },
+      url: () => address,
+    },
+    done: () => copied,
+    status: () => announced,
+    click: (overrides = {}) => {
+      const event: HeadingClick = { ...PLAIN_CLICK, ...overrides };
+      for (const listener of handlers) listener(event);
+    },
+    listeners: () => handlers.length,
+  };
+};
+
+describe('wireHeadingAnchors', () => {
+  it('copies the full section URL on a plain primary click, shows the copied state for COPIED_SHOWN_MS, and restores it', async () => {
+    const first = fakeHeadingAnchor('/docs/usage#interactive-session');
+    const second = fakeHeadingAnchor('/docs/usage#natural-language-prompt-recipes');
+    const written: string[] = [];
+    let celebrated = 0;
+    const timer = fakeClock();
+    wireHeadingAnchors(
+      [first.target, second.target],
+      async (text) => {
+        written.push(text);
+      },
+      'Copied',
+      timer.clock,
+      () => {
+        celebrated += 1;
+      },
+    );
+    first.click();
+    await Promise.resolve();
+    expect(written).toEqual(['/docs/usage#interactive-session']);
+    expect(first.done()).toBe(true);
+    expect(first.status()).toBe('Copied');
+    expect(second.done()).toBe(false);
+    expect(celebrated).toBe(1);
+    expect(timer.scheduled.map(({ id, ms }) => ({ id, ms }))).toEqual([{ id: 1, ms: COPIED_SHOWN_MS }]);
+    timer.run(1);
+    expect(first.done()).toBe(false);
+    expect(first.status()).toBe('');
+  });
+
+  it.each([
+    ['metaKey', { metaKey: true }],
+    ['ctrlKey', { ctrlKey: true }],
+    ['shiftKey', { shiftKey: true }],
+    ['altKey', { altKey: true }],
+    ['middle button', { button: 1 }],
+    ['secondary button', { button: 2 }],
+  ] as const)('leaves the clipboard untouched on a %s click', async (_label, overrides) => {
+    const entry = fakeHeadingAnchor('/docs/usage#interactive-session');
+    const written: string[] = [];
+    wireHeadingAnchors(
+      [entry.target],
+      async (text) => {
+        written.push(text);
+      },
+      'Copied',
+    );
+    entry.click(overrides);
+    await Promise.resolve();
+    expect(written).toEqual([]);
+    expect(entry.done()).toBe(false);
+    expect(entry.status()).toBe('');
+  });
+
+  it('replaces the restore timer when clicked again before COPIED_SHOWN_MS elapses', async () => {
+    const entry = fakeHeadingAnchor('/docs/usage#terminal-pane');
+    const timer = fakeClock();
+    wireHeadingAnchors([entry.target], async () => {}, 'Copied', timer.clock);
+    entry.click();
+    await Promise.resolve();
+    entry.click();
+    await Promise.resolve();
+    expect(timer.cancelled).toEqual([1]);
+    expect(timer.scheduled.map(({ id, ms }) => ({ id, ms }))).toEqual([
+      { id: 1, ms: COPIED_SHOWN_MS },
+      { id: 2, ms: COPIED_SHOWN_MS },
+    ]);
+    expect(entry.done()).toBe(true);
+    timer.run(2);
+    expect(entry.done()).toBe(false);
+    expect(entry.status()).toBe('');
+  });
+
+  it('stays quiet and idle when clipboard writing is unavailable, rejects, or throws', async () => {
+    const unwired = fakeHeadingAnchor('/docs/usage#a');
+    wireHeadingAnchors([unwired.target], undefined, 'Copied');
+    expect(unwired.listeners()).toBe(0);
+
+    const rejected = fakeHeadingAnchor('/docs/usage#b');
+    const thrown = fakeHeadingAnchor('/docs/usage#c');
+    const timer = fakeClock();
+    wireHeadingAnchors([rejected.target], () => Promise.reject(new DOMException('denied', 'NotAllowedError')), 'Copied', timer.clock);
+    wireHeadingAnchors(
+      [thrown.target],
+      () => {
+        throw new TypeError('clipboard unavailable');
+      },
+      'Copied',
+      timer.clock,
+    );
+    expect(() => rejected.click()).not.toThrow();
+    expect(() => thrown.click()).not.toThrow();
+    await Promise.resolve();
+    expect(rejected.done()).toBe(false);
+    expect(rejected.status()).toBe('');
+    expect(thrown.done()).toBe(false);
+    expect(thrown.status()).toBe('');
+    expect(timer.scheduled).toEqual([]);
   });
 });
