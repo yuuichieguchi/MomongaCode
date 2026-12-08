@@ -3,13 +3,14 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { DEFAULT_UPDATE_STALL_TIMEOUT_MS } from '@momonga/config';
-import { ensureMomongaDirs, momongaPaths } from '@momonga/foundation';
+import { ensureMomongaDirs, momongaPaths, resolveLayoutLocks } from '@momonga/foundation';
 import type { OutboundNetwork } from '@momonga/foundation';
 import { pollUntil, registerCleanup, testKernelLock, withTempDir } from '@momonga/testkit';
+import { spawn } from '@momonga/testkit/child-process';
 import { describe, expect, it } from 'vitest';
 import { readActiveUpdateProgress, runBackgroundCheck } from '../src/update/background.ts';
 import { PROGRESS_WRITE_INTERVAL_MS, installRelease, resolveUpdateTarget } from '../src/update/install.ts';
-import { leasedUpdateHttp, nodeUpdateProgress, nodeUpdateWatch, transferOptionsOf } from '../src/update/node-ports.ts';
+import { leasedUpdateHttp, nodeUpdateLock, nodeUpdateProgress, nodeUpdateWatch, transferOptionsOf } from '../src/update/node-ports.ts';
 import type { HttpResponse } from '../src/update/ports.ts';
 import { downloadPercentOf, parseUpdateProgress } from '../src/update/progress.ts';
 import { assetNameFor } from '../src/update/source.ts';
@@ -254,5 +255,66 @@ describe('nodeUpdateProgress, nodeUpdateWatch, and contentLength HTTP', () => {
     const chunked = await httpClient.get(`${origin}/chunked`, { headers: {}, signal: new AbortController().signal });
     expect(chunked.contentLength).toBeUndefined();
     for await (const _chunk of chunked.body) void _chunk;
+  });
+
+  it('observes real cross-process update-progress.json via nodeUpdateWatch and nodeUpdateLock.isHeld()', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const lock = resolveLayoutLocks(paths).mechanism;
+    const parentLock = nodeUpdateLock(paths, lock);
+    const parentProgress = nodeUpdateProgress(paths, lock);
+
+    const observed: Array<ReturnType<typeof parseUpdateProgress>> = [];
+    let refreshing = false;
+    const sample = async (): Promise<void> => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        if (!(await parentLock.isHeld())) return;
+        const raw = await parentProgress.read();
+        const parsed = raw === undefined ? undefined : parseUpdateProgress(raw);
+        if (parsed !== undefined) observed.push(parsed);
+      } finally {
+        refreshing = false;
+      }
+    };
+    const stop = nodeUpdateWatch(paths, { pollMs: 50 })(() => {
+      void sample();
+    });
+    registerCleanup(context, stop);
+
+    const foundationsUrl = new URL('../../foundation/src/index.ts', import.meta.url).href;
+    const nodePortsUrl = new URL('../src/update/node-ports.ts', import.meta.url).href;
+    const childScript = `
+      const { ensureMomongaDirs, momongaPaths, resolveLayoutLocks } = await import(${JSON.stringify(foundationsUrl)});
+      const { nodeUpdateLock, nodeUpdateProgress } = await import(${JSON.stringify(nodePortsUrl)});
+      const paths = momongaPaths(${JSON.stringify(home)}, process.platform, {});
+      await ensureMomongaDirs(paths);
+      const lock = resolveLayoutLocks(paths).mechanism;
+      const uLock = nodeUpdateLock(paths, lock);
+      const uProgress = nodeUpdateProgress(paths, lock);
+      const held = await uLock.acquire();
+      if (!held) throw new Error('expected free update lock');
+      await uProgress.write({ phase: 'downloading', version: '2.0.0', downloadedBytes: 0, totalBytes: 100 });
+      await new Promise((r) => setTimeout(r, 150));
+      await uProgress.write({ phase: 'downloading', version: '2.0.0', downloadedBytes: 50, totalBytes: 100 });
+      await new Promise((r) => setTimeout(r, 150));
+      await uProgress.write({ phase: 'installing', version: '2.0.0' });
+      await new Promise((r) => setTimeout(r, 150));
+      await uProgress.clear();
+      held.release();
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', childScript], { stdio: 'inherit' });
+    const exited = new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', resolve);
+    });
+
+    await pollUntil(() => observed.some((entry) => entry?.phase === 'downloading'), { boundMs: 4000, description: 'parent sees cross-process downloading progress' });
+    expect(await exited).toBe(0);
+    expect(await parentLock.isHeld()).toBe(false);
+    expect(await parentProgress.read()).toBeUndefined();
+    expect(observed.some((entry) => entry?.phase === 'installing')).toBe(true);
   });
 });

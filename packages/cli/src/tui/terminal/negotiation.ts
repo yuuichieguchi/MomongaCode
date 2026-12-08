@@ -17,6 +17,11 @@ export const NEWLINE_HINT: Readonly<Record<NegotiationState, NewlineHint>> = {
 
 export const isNegotiationState = (value: unknown): value is NegotiationState => NEGOTIATION_STATES.some((state) => state === value);
 
+const DECRPM_SET = 1;
+const DECRPM_RESET = 2;
+const DECRPM_NOT_RECOGNISED = 0;
+const DECRPM_PERMANENTLY_RESET = 4;
+
 export type Negotiation = {
   state: NegotiationState;
   answersEnded: boolean;
@@ -24,7 +29,18 @@ export type Negotiation = {
   backgroundColor: string | undefined;
 };
 
-export const negotiationFrom = (state: NegotiationState): Negotiation => ({ state, answersEnded: false, modes: new Map(), backgroundColor: undefined });
+export type CarriedNegotiation = {
+  readonly backgroundColor?: string | undefined;
+  readonly synchronizedOutput?: boolean | undefined;
+  readonly answersEnded?: boolean | undefined;
+};
+
+export const negotiationFrom = (state: NegotiationState, carried?: CarriedNegotiation): Negotiation => ({
+  state,
+  answersEnded: carried?.answersEnded ?? false,
+  modes: carried?.synchronizedOutput === true ? new Map([[DECRQM_SYNCHRONIZED_OUTPUT, DECRPM_SET]]) : new Map(),
+  backgroundColor: carried?.backgroundColor,
+});
 
 const forward = (current: NegotiationState, candidate: NegotiationState): NegotiationState => (NEGOTIATION_STATES.indexOf(candidate) > NEGOTIATION_STATES.indexOf(current) ? candidate : current);
 
@@ -46,11 +62,6 @@ export const advance = (negotiation: Negotiation, event: TerminalEvent): Negotia
 export const modifyOtherKeysWanted = (before: Negotiation, after: Negotiation): boolean => before.state !== 'plain' && after.state === 'plain';
 
 export const modifyOtherKeysSent = (negotiation: Negotiation): Negotiation => moved(negotiation, 'modify-other-keys');
-
-const DECRPM_SET = 1;
-const DECRPM_RESET = 2;
-const DECRPM_NOT_RECOGNISED = 0;
-const DECRPM_PERMANENTLY_RESET = 4;
 
 const answeredSetOrReset = (negotiation: Negotiation, mode: number): boolean => {
   const value = negotiation.modes.get(mode);

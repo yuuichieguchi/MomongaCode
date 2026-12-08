@@ -763,7 +763,7 @@ describe('a title given while the layer does not hold the terminal', () => {
 
   it('writes no title at adopt in a fresh layer, and its first title is written with no push', () => {
     const t = fakes();
-    t.layer.adopt({ screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys', 'title'] }, 'kitty');
+    t.layer.adopt({ screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys', 'title'], backgroundColor: null }, 'kitty');
     expect(t.writes.join('')).not.toContain(OSC_TITLE);
     expect(t.writes.join('')).not.toContain(PUSH);
     t.writes.length = 0;
@@ -828,7 +828,7 @@ describe('a paste larger than 1 MiB', () => {
 });
 
 describe('the handover', () => {
-  const VALUE = '{"v":1,"screen":"fullscreen","modes":["alt-screen","mouse","bracketed-paste","color-scheme","kitty-keys"]}';
+  const VALUE = '{"v":1,"screen":"fullscreen","modes":["alt-screen","mouse","bracketed-paste","color-scheme","kitty-keys"],"backgroundColor":null}';
 
   it('writes the value of the exec from the modes in force and releases the terminal without writing', () => {
     const t = fakes();
@@ -846,7 +846,7 @@ describe('the handover', () => {
   });
 
   it('reads the value it wrote', () => {
-    expect(parseHandoverTerminal(VALUE)).toEqual({ screen: 'fullscreen', modes: ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'] });
+    expect(parseHandoverTerminal(VALUE)).toEqual({ screen: 'fullscreen', modes: ['alt-screen', 'mouse', 'bracketed-paste', 'color-scheme', 'kitty-keys'], backgroundColor: null });
   });
 
   it.each([
@@ -883,6 +883,87 @@ describe('the handover', () => {
     expect(NEWLINE_HINT[t.layer.state().negotiation]).toBe('ctrl+j');
     t.feed(`${ESC}[27;2;13~`);
     expect(NEWLINE_HINT[t.layer.state().negotiation]).toBe('shift+enter');
+  });
+
+  it('carries backgroundColor and synchronizedOutput across handover without querying again', async () => {
+    const first = fakes();
+    first.layer.start();
+    first.feed(`${KITTY_REPLY}${ESC}[?2026;2$y${ESC}]11;rgb:1e1e/1e1e/2e2e${ESC}\\${DA1_REPLY}`);
+    const terminal = first.layer.handoverTerminal();
+    expect(terminal).toEqual({
+      screen: 'fullscreen',
+      modes: ['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys'],
+      backgroundColor: 'rgb:1e1e/1e1e/2e2e',
+      synchronizedOutput: true,
+    });
+    const encoded = handoverTerminalValue(terminal);
+    expect(parseHandoverTerminal(encoded)).toEqual(terminal);
+
+    const second = fakes();
+    expect(startFromHandover(second.layer, { [HANDOVER_TERMINAL_ENV]: encoded }, 'kitty')).toBe('adopted');
+    expect(second.log).toEqual(['raw:true']);
+    expect(second.layer.state()).toMatchObject({
+      screen: 'fullscreen',
+      negotiation: 'kitty',
+      backgroundColor: 'rgb:1e1e/1e1e/2e2e',
+      synchronizedOutput: true,
+    });
+    let done = false;
+    await second.layer.startAnswered().then(() => {
+      done = true;
+    });
+    expect(done).toBe(true);
+  });
+
+  it('rejects malformed backgroundColor or synchronizedOutput in parseHandoverTerminal', () => {
+    expect(parseHandoverTerminal('{"v":1,"screen":"fullscreen","modes":[],"backgroundColor":123}')).toBeUndefined();
+    expect(parseHandoverTerminal('{"v":1,"screen":"fullscreen","modes":[],"synchronizedOutput":"yes"}')).toBeUndefined();
+    expect(parseHandoverTerminal('{"v":1,"screen":"fullscreen","modes":[],"backgroundColor":null}')).toEqual({
+      screen: 'fullscreen',
+      modes: [],
+      backgroundColor: null,
+    });
+  });
+
+  it('writes nothing and resolves startAnswered immediately when backgroundColor is explicitly null', async () => {
+    const t = fakes();
+    const encoded = handoverTerminalValue({ screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys'], backgroundColor: null });
+    expect(startFromHandover(t.layer, { [HANDOVER_TERMINAL_ENV]: encoded }, 'kitty')).toBe('adopted');
+    expect(t.log).toEqual(['raw:true']);
+    let done = false;
+    await t.layer.startAnswered().then(() => {
+      done = true;
+    });
+    expect(done).toBe(true);
+    expect(t.layer.state().backgroundColor).toBeUndefined();
+  });
+
+  it('queries background color once when adopting a legacy v1 handover without backgroundColor, waits for the answer, and leaves unknown negotiation unchanged', async () => {
+    const t = fakes();
+    const legacy = '{"v":1,"screen":"fullscreen","modes":["alt-screen","bracketed-paste","color-scheme","kitty-keys"]}';
+    expect(startFromHandover(t.layer, { [HANDOVER_TERMINAL_ENV]: legacy }, 'unknown')).toBe('adopted');
+    expect(t.log).toEqual(['raw:true', `write:${BACKGROUND_QUERY}${DEVICE_ATTRIBUTES_QUERY}`]);
+
+    let done = false;
+    const waiting = t.layer.startAnswered().then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    t.feed(`${ESC}]11;rgb:1e1e/1e1e/2e2e${ESC}\\`);
+    await waiting;
+    expect(done).toBe(true);
+    expect(t.layer.state()).toMatchObject({ backgroundColor: 'rgb:1e1e/1e1e/2e2e', negotiation: 'unknown' });
+
+    const beforeDa1Writes = t.writes.length;
+    t.feed(DA1_REPLY);
+    expect(t.layer.state().negotiation).toBe('unknown');
+    expect(t.layer.state().enabled).not.toContain('modify-other-keys');
+    expect(t.writes.length).toBe(beforeDa1Writes);
+
+    await t.layer.close();
+    expect(t.rawModes.at(-1)).toBe(false);
   });
 
   it.each([
@@ -1060,9 +1141,9 @@ describe('waiting for the start query answer before drawing', () => {
     expect(done).toBe(true);
   });
 
-  it('resolves startAnswered immediately after handover adoption', async () => {
+  it('resolves startAnswered immediately after handover adoption when backgroundColor is carried or explicitly null', async () => {
     const t = fakes();
-    t.layer.adopt({ screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys'] }, 'kitty');
+    t.layer.adopt({ screen: 'fullscreen', modes: ['alt-screen', 'bracketed-paste', 'kitty-keys'], backgroundColor: null }, 'kitty');
     let done = false;
     await t.layer.startAnswered().then(() => {
       done = true;
