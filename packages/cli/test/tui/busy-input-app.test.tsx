@@ -13,8 +13,8 @@ import { frame, runStarted, start, type } from '../tui-harness.tsx';
 const READY = '◇ manual';
 const WIDE = { columns: 140, rows: 40 };
 const COLUMN = { columns: 100, rows: 40 };
-const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
-const TAKE_BACK_HINT = `${BUSY_HINT} · up: take back waiting messages`;
+const BUSY_HINT = 'enter: steer · tab: queue · esc: stop';
+const TAKE_BACK_HINT = `${BUSY_HINT} · up: take back`;
 const COMPLETION_HINT = 'tab: complete · esc: close the list';
 const TASK_RUNNING = 'A run is working. Esc stops it.';
 
@@ -31,7 +31,7 @@ const workingOn = async (size: { columns: number; rows: number }): Promise<Moded
   const app = await startOnModedTerminal({ ...size, screen: 'fullscreen' }, {});
   await app.type('one', (lines) => lines.some((line) => line.includes('one')), 'the prompt is typed');
   await app.type(KEYS.enter, () => true, 'the prompt is sent');
-  await shownWith(app, 'enter: steer after the next tool call', 'the run works');
+  await shownWith(app, BUSY_HINT, 'the run works');
   return app;
 };
 
@@ -57,7 +57,7 @@ describe('typing while a run works (design 5.3)', () => {
     expect(idle).not.toContain(BUSY_HINT);
     await runStarted(backend, app, 'one');
     const shown = await untilFrame(app, BUSY_HINT);
-    expect(shown).not.toContain('take back waiting messages');
+    expect(shown).not.toContain('take back');
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView());
     await untilFrame(app, (now) => !now.includes(BUSY_HINT) && now.includes(READY));
@@ -75,13 +75,13 @@ describe('typing while a run works (design 5.3)', () => {
       expect(app.backend.recorded).toEqual(['one', 'two']);
       expect(shown).not.toContain(TASK_RUNNING);
       app.close();
-      return { queued: rowWith(shown, size.columns, 'queued  two').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, 'enter: steer after the next tool call') };
+      return { queued: rowWith(shown, size.columns, 'queued  two').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, BUSY_HINT) };
     };
     const column = await queuedAt(COLUMN);
     const wide = await queuedAt(WIDE);
     expect(wide.queued).toBe(column.queued);
-    expect(wide.hint.startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
-    expect(TAKE_BACK_HINT.startsWith(column.hint.replace(/…$/, ''))).toBe(true);
+    expect(wide.hint).toContain(TAKE_BACK_HINT);
+    expect(column.hint).toContain(BUSY_HINT);
     expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
@@ -102,13 +102,13 @@ describe('typing while a run works (design 5.3)', () => {
       app.backend.addFromAnotherClient('from the other window');
       const shown = await shownWith(app, 'queued  from the other window', 'the other client message is shown');
       app.close();
-      return { queued: rowWith(shown, size.columns, 'queued  from the other window').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, 'enter: steer after the next tool call') };
+      return { queued: rowWith(shown, size.columns, 'queued  from the other window').replace(/^│ /, '').replace(/\s*│$/, '').trim(), hint: hintRowWith(shown, size.columns, BUSY_HINT) };
     };
     const column = await addedAt(COLUMN);
     const wide = await addedAt(WIDE);
     expect(wide.queued).toBe(column.queued);
-    expect(wide.hint.startsWith(`${BUSY_HINT} · up: take back`)).toBe(true);
-    expect(TAKE_BACK_HINT.startsWith(column.hint.replace(/…$/, ''))).toBe(true);
+    expect(wide.hint).toContain(TAKE_BACK_HINT);
+    expect(column.hint).toContain(BUSY_HINT);
     expect(displayWidth(column.hint)).toBeLessThanOrEqual(COLUMN.columns);
   });
 
@@ -165,7 +165,7 @@ describe('typing while a run works (design 5.3)', () => {
     expect(shown).not.toContain('queued  one more');
     expect(shown).not.toContain('steer   and steer');
     expect(shown).toContain(BUSY_HINT);
-    expect(shown).not.toContain('take back waiting messages');
+    expect(shown).not.toContain('take back');
     expect(backend.calls.filter((call) => call.startsWith('inbox-withdraw:'))).toEqual(['inbox-withdraw:row-1', 'inbox-withdraw:row-2']);
     expect(backend.inboxRows.map((row) => row.state)).toEqual(['withdrawn', 'withdrawn']);
     app.stdin.write(KEYS.tab);

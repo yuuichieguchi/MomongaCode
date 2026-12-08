@@ -6,7 +6,7 @@ import type { Instance } from '../ink-helpers.ts';
 import { frame, runStarted, start } from '../tui-harness.tsx';
 
 const WIDE = { columns: 220, rows: 70 };
-const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
+const BUSY_HINT = 'enter: steer · tab: queue · esc: stop';
 const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 
 const asyncFailure: SessionRecordEvent = { type: 'hook.completed', hookEvent: 'PostToolUse', command: 'notify.sh', outcome: 'error', exitCode: 1, mode: 'async', durationMs: 1 } as SessionRecordEvent;

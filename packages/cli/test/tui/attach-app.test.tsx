@@ -310,7 +310,8 @@ describe('image paste (design 5.7)', () => {
       { tuiSettings: settings.port },
       WIDE,
     );
-    await untilFrame(app, (frame) => frame.includes(READY) && frame.includes('image input: paste a file path'));
+    const frame = await untilFrame(app, (shown) => shown.includes(READY) && shown.includes('agy'));
+    expect(frame).not.toContain('image input: paste a file path');
     app.stdin.write(KEYS.ctrlV);
     const shown = await untilFrame(app, 'attached [Image #1]');
     expect(inputLines(shown).at(-1)).toBe('[Image #1]');

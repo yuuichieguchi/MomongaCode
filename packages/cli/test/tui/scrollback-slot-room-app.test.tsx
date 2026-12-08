@@ -11,8 +11,8 @@ const COLUMNS = 60;
 const CTRL_O = '\u000f';
 const TOOL_HINT = 'esc to return';
 const WAITING = 'esc to cancel';
-const FOOTER_FIRST = /^tokens: \d+ · context: /;
-const FOOTER_SECOND = /^enter: steer/;
+const FOOTER_ROW = /^tokens: \d+ · context: /;
+const FOOTER_BUSY = /^tokens: \d+ · context: .*esc: stop$/;
 const SUBAGENT_ROW = /^(?:● main|\s+helper|and \d+ more)/;
 const EMPTY_PROMPT = /^│ Ask anything +│$/;
 const PROMPT_ROW = /^│ Ask anything +│$/;
@@ -22,7 +22,7 @@ const KEY_LINE = '[esc] Close';
 const TAB_KEYS = ['1', '2', '3', '4', '5'] as const;
 const TAB_NAMES = ['Overview', 'Context', 'Memory', 'Usage', 'Execution'] as const;
 
-const isRegionRow = (line: string): boolean => line.includes(WAITING) || FOOTER_FIRST.test(line) || FOOTER_SECOND.test(line) || SUBAGENT_ROW.test(line);
+const isRegionRow = (line: string): boolean => line.includes(WAITING) || FOOTER_ROW.test(line) || SUBAGENT_ROW.test(line);
 
 const regionRows = (screen: readonly string[]): string[] => screen.filter(isRegionRow).map((line) => (line.includes(WAITING) ? WAITING : line.replace(/\d+s$/, 'Ns')));
 
@@ -45,8 +45,8 @@ const prepared = async (rows: number, subagents: number, toolOutputLines: number
   for (let index = 1; index <= subagents; index += 1) app.backend.following().onChildStarted('helper', `child-${index}`, 0, 'scripted-model', undefined);
   const before = await app.type(
     '',
-    (lines) => lines.some((line) => line.includes(WAITING)) && lines.some((line) => FOOTER_SECOND.test(line)) && lines.some((line) => line.startsWith('● main')),
-    'the waiting row, both footer rows and the subagent rows are drawn',
+    (lines) => lines.some((line) => line.includes(WAITING)) && lines.some((line) => FOOTER_BUSY.test(line)) && lines.some((line) => line.startsWith('● main')),
+    'the waiting row, footer busy hint and the subagent rows are drawn',
   );
   return { app, watched, before };
 };
@@ -100,7 +100,7 @@ describe('a view in the input box place in scrollback mode leaves the other regi
     const lastRegion = after.reduce((last, line, index) => (isRegionRow(line) ? index : last), -1);
     expect(firstOutput >= 0 && hint > firstOutput, dump).toBe(true);
     expect(hint - firstOutput + 1, dump).toBeLessThanOrEqual(panelRowsCap(rows - 1));
-    expect(after.some((line) => FOOTER_FIRST.test(line)), dump).toBe(true);
+    expect(after.some((line) => FOOTER_ROW.test(line)), dump).toBe(true);
     expect(after.slice(firstOutput, lastRegion + 1).filter((line) => line === ''), dump).toEqual([]);
     expect(after.at(-1), dump).toBe('');
     expect(firstViolations(watched)).toEqual([]);
@@ -116,8 +116,8 @@ describe('a view in the input box place in scrollback mode leaves the other regi
     const box = inspectorBox(after);
     expect(box.lines, dump).toEqual(whole);
     const below = after.slice(box.top + box.lines.length);
-    expect(FOOTER_FIRST.test(below[0] ?? ''), dump).toBe(true);
-    expect(after.some((line) => line.includes(WAITING) || FOOTER_SECOND.test(line)), dump).toBe(false);
+    expect(FOOTER_ROW.test(below[0] ?? ''), dump).toBe(true);
+    expect(after.some((line) => line.includes(WAITING) || FOOTER_BUSY.test(line)), dump).toBe(false);
     expect(below.slice(1).filter((line) => SUBAGENT_ROW.test(line)), dump).toEqual(['● main', 'and 3 more']);
     expect(after.at(-1), dump).toBe('');
     expect(firstViolations(watched)).toEqual([]);

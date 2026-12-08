@@ -157,23 +157,15 @@ describe('/auth status and momonga auth status show the checked agent rows', () 
   });
 });
 
-describe('the invitation line of an agent-kind profile at the start', () => {
+describe('an unconnected agent-kind profile does not show an invitation line when already connected', () => {
   const INVITATION = 'Use your Test Agent plan in this app. /login connects it';
   const NO_CHATGPT_INVITATION = { 'invite:chatgpt': 'x' };
 
-  it('a profile with no model in settings is invited, and the start checks no agent', async () => {
-    const { app, backend } = await startPlan({ accounts: [], agentProfiles: [AGENT_VIEW], dismissed: NO_CHATGPT_INVITATION });
-    await ready(app);
-    await untilFrame(app, INVITATION);
-    expect(checks(backend)).toBe(0);
-    expect(routesOf(backend)).toContain('agent-accounts');
-    app.unmount();
-  });
-
   it.each([
+    ['no model of it is in settings', [AGENT_VIEW], NO_CHATGPT_INVITATION],
     ['a model of it is in settings', [{ ...AGENT_VIEW, connected: true }], NO_CHATGPT_INVITATION],
     ['its invitation was dismissed', [AGENT_VIEW], { ...NO_CHATGPT_INVITATION, [`invite:${TEST_AGENT_PROFILE_ID}`]: 'x' }],
-  ])('no line when %s, and the start checks no agent', async (_case, agentProfiles, dismissed) => {
+  ])('no invitation line when %s, and the start checks no agent', async (_case, agentProfiles, dismissed) => {
     const { app, backend } = await startPlan({ accounts: [], agentProfiles, dismissed });
     await ready(app);
     await eventually(() => routesOf(backend).includes('agent-accounts'), 'the start read the agent profiles');

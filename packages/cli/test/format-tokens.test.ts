@@ -19,7 +19,7 @@ describe('a token count in a row (P-277)', () => {
   it('is the same text in the compaction row and in the footer', () => {
     expect(compactedText(84_000, 12_000)).toBe('Compacted: 84k -> 12k tokens');
     expect(compactedText(84_000, 12_345)).toBe('Compacted: 84k -> 12.3k tokens');
-    const facts = { mode: 'manual', tokens: 84_000, contextPercent: 42, imageInput: false, answer: undefined, newline: undefined };
+    const facts = { mode: 'manual', tokens: 84_000, contextPercent: 42, answer: undefined, newline: undefined };
     expect(footerRow(facts, 80, DEFAULT_KEY_TABLE)).toBe('tokens: 84k · context: 42%');
   });
 });

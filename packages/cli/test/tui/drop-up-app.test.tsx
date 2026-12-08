@@ -78,7 +78,6 @@ const sampleFacts = (effort?: string): FooterFacts => ({
   mode: 'manual',
   tokens: 0,
   contextPercent: 0,
-  imageInput: false,
   answer: undefined,
   newline: undefined,
   model: effort === undefined ? { name: 'alpha' } : { name: 'alpha', effort },

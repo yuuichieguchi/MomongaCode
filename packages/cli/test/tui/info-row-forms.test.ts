@@ -5,7 +5,7 @@ import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
 const infoRow = (facts: Parameters<typeof infoRowWith>[0], width: number) => infoRowWith(facts, width, DEFAULT_KEY_TABLE);
 
 const MODE = 'mode: manual (shift+tab)';
-const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, imageInput: false, answer: undefined as string | undefined, newline: 'ctrl+j: new line' as string | undefined };
+const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, answer: undefined as string | undefined, newline: 'ctrl+j: new line' as string | undefined };
 const withModel = (name: string) => ({ ...facts, model: { name, effort: 'effort: high' } });
 
 describe('the model and effort segment of the info row (3.2 forms)', () => {

@@ -55,7 +55,7 @@ describe('App startup', () => {
 });
 
 const QWEN = 'ollama/qwen3.8:27b';
-const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ manual/;
+const IDLE = /^(?![\s\S]*esc to cancel)(?![\s\S]*esc: stop)[\s\S]*◇ manual/;
 
 describe('App run rendering', () => {
   it('streams assistant text, shows tool calls with their status and reports usage and context', async () => {
@@ -80,7 +80,7 @@ describe('App run rendering', () => {
     await untilFrame(app, IDLE);
     const frameNow = app.lastFrame() ?? '';
     const idle = columnText(frameNow, WIDE_TEST_SCREEN.columns);
-    expect(mainPaneOf(frameNow, WIDE_TEST_SCREEN.columns).map((line) => line.trim()).join('\n')).toMatch(/^tokens: 1\.6k · context: 20% +ctrl\+j: new line$/m);
+    expect(mainPaneOf(frameNow, WIDE_TEST_SCREEN.columns).map((line) => line.trim()).join('\n')).toMatch(/^tokens: 1\.6k · context: 20%$/m);
     expect(idle).toMatch(/^│ \+  ◇ manual +scripted-model +↑/m);
     app.unmount();
   });

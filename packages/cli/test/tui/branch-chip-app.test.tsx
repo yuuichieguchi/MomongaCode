@@ -87,7 +87,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again at the end of a root run', async () => {
     const { cwd, checkout } = projectOn('main');
     const started = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
-    await untilFrame(started.app, 'ctrl+j: new line');
+    await untilFrame(started.app, 'context: 0%');
     await chipOf(started.app, 'main');
     await started.backend.called(`memory-judgements:${cwd}`);
     await typed(started.app, 'go');
@@ -104,7 +104,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('does not read at the end of a subagent run alone, and reads at the end of its root run', async () => {
     const { cwd, checkout } = projectOn('main');
     const started = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
-    await untilFrame(started.app, 'ctrl+j: new line');
+    await untilFrame(started.app, 'context: 0%');
     await chipOf(started.app, 'main');
     await started.backend.called(`memory-judgements:${cwd}`);
     await typed(started.app, 'go');
@@ -139,7 +139,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again after /clear', async () => {
     const { cwd, checkout } = projectOn('main');
     const { app, backend } = startSurfaces({ reply: undefined, backend: { session: { cwd } } });
-    await untilFrame(app, 'ctrl+j: new line');
+    await untilFrame(app, 'context: 0%');
     await chipOf(app, 'main');
     await backend.called(`memory-judgements:${cwd}`);
     checkout('cleared');
@@ -152,7 +152,7 @@ describe('when the branch chip reads .git/HEAD', () => {
   it('reads again after /resume of a session of this folder', async () => {
     const { cwd, checkout } = projectOn('main');
     const { app, backend } = startSurfaces({ reply: undefined, backend: { session: { cwd }, conversations: [conversationIn(cwd)] } });
-    await untilFrame(app, 'ctrl+j: new line');
+    await untilFrame(app, 'context: 0%');
     await chipOf(app, 'main');
     await backend.called(`memory-judgements:${cwd}`);
     checkout('resumed');

@@ -353,7 +353,7 @@ describe('plan entry colours', () => {
 });
 
 describe('mode indicator colours in InfoRow', () => {
-  const baseFacts = { tokens: 0, contextPercent: 0, imageInput: false, answer: undefined, newline: undefined, model: { name: 'm1' } };
+  const baseFacts = { tokens: 0, contextPercent: 0, answer: undefined, newline: undefined, model: { name: 'm1' } };
 
   it('maps each permission mode to its semantic token', () => {
     expect(modeTokenOf('manual')).toBe('dim');

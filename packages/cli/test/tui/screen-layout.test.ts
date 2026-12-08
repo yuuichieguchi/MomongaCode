@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
-import { footerRow as footerRowWith, infoRow as infoRowWith } from '../../src/tui/screen/footer.tsx';
+import { footerRow as footerRowWith, infoRow as infoRowWith, planBadgeOf } from '../../src/tui/screen/footer.tsx';
 import { PANE_BASE_REQUESTS, PANE_BORDER_ROWS, PANE_MIN_CHILD_ROWS, RESERVED_ROWS, allocate, infoRowOf, inputTopOf, layoutRowsOf, naturalRows, paneBaseViewport, paneFits, paneRowsOf, panelRowsCap, regionAt } from '../../src/tui/screen/layout.ts';
 import { MIN_ROWS } from '../../src/tui/terminal/constants.ts';
 import type { RowRequests } from '../../src/tui/screen/layout.ts';
@@ -147,7 +147,7 @@ describe('row allocation', () => {
 
 describe('the footer row', () => {
   const NEWLINE = 'ctrl+j: new line';
-  const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, imageInput: false, answer: undefined as string | undefined, newline: NEWLINE as string | undefined };
+  const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, answer: undefined as string | undefined, newline: NEWLINE as string | undefined };
   const TASK_RUNNING = 'A run is working. Esc stops it.';
 
   it('shows the tokens and the context share, and the newline hint at the right end', () => {
@@ -169,20 +169,41 @@ describe('the footer row', () => {
     expect(footerRow({ ...facts, contextPercent: undefined }, 80)).toContain('context: unknown');
   });
 
+  it('shows the short plan badge on the left without a URL and normalizes planInUseLabel', () => {
+    expect(planBadgeOf('Using Grok plan')).toBe('Grok plan');
+    expect(planBadgeOf('Using ChatGPT plan')).toBe('ChatGPT plan');
+    expect(planBadgeOf('Using Claude Code plan')).toBe('Claude Code plan');
+    expect(planBadgeOf('Using Google Antigravity plan')).toBe('Google Antigravity plan');
+    const row = footerRow({ ...facts, plan: 'Grok plan', newline: undefined }, 80);
+    expect(row).toBe('tokens: 0 · context: 0% · Grok plan');
+    expect(row).not.toContain('https://');
+  });
+
   it('shows the answer to the last key in the place of the newline hint', () => {
     const row = footerRow({ ...facts, answer: 'Copied 120 characters' }, 80);
     expect(row.endsWith('Copied 120 characters')).toBe(true);
     expect(row).not.toContain('new line');
   });
 
-  it('drops whole segments as the row narrows: the newline hint first, then the image hint, the context', () => {
-    const wide = { ...facts, imageInput: true };
-    const full = 'tokens: 0 · context: 0% · image input: paste a file path';
-    expect(footerRow(wide, full.length + 1 + NEWLINE.length)).toBe(`${full} ${NEWLINE}`);
-    expect(footerRow(wide, full.length + NEWLINE.length)).toBe(full);
-    expect(footerRow(wide, full.length - 1)).toBe(`tokens: 0 · context: 0%${' '.repeat(full.length - 1 - 23 - NEWLINE.length)}${NEWLINE}`);
-    expect(footerRow(wide, 22)).toBe('tokens: 0');
-    for (let width = 'tokens: 0'.length; width < 140; width += 1) expect(displayWidth(footerRow(wide, width))).toBeLessThanOrEqual(width);
+  it('drops whole segments as the row narrows: the newline hint first, then the plan badge, then the context', () => {
+    const withPlan = { ...facts, plan: 'Grok plan' };
+    const full = 'tokens: 0 · context: 0% · Grok plan';
+    expect(footerRow(withPlan, full.length + 1 + NEWLINE.length)).toBe(`${full} ${NEWLINE}`);
+    expect(footerRow(withPlan, full.length + NEWLINE.length)).toBe(full);
+    expect(footerRow({ ...withPlan, newline: undefined }, full.length - 1)).toBe('tokens: 0 · context: 0%');
+    expect(footerRow(withPlan, 22)).toBe('tokens: 0');
+    for (let width = 'tokens: 0'.length; width < 140; width += 1) expect(displayWidth(footerRow(withPlan, width))).toBeLessThanOrEqual(width);
+  });
+
+  it('selects progressive statusHint forms across widths without letting plan displace statusHint', () => {
+    const busy = { ...facts, plan: 'Grok plan', newline: undefined, statusHint: ['enter: steer after the next tool call · tab: queue for after this run · esc: stop', 'enter: steer · tab: queue · esc: stop', 'esc: stop'] };
+    expect(footerRow(busy, 130)).toBe(`tokens: 0 · context: 0% · Grok plan${' '.repeat(130 - 35 - 81)}enter: steer after the next tool call · tab: queue for after this run · esc: stop`);
+    expect(footerRow(busy, 96)).toBe(`tokens: 0 · context: 0% · Grok plan${' '.repeat(96 - 35 - 'enter: steer · tab: queue · esc: stop'.length)}enter: steer · tab: queue · esc: stop`);
+    expect(footerRow(busy, 60)).toBe(`tokens: 0 · context: 0% · Grok plan${' '.repeat(60 - 35 - 9)}esc: stop`);
+    expect(footerRow(busy, 45)).toBe('tokens: 0 · context: 0% · Grok plan esc: stop');
+    expect(footerRow(busy, 44)).toBe(`tokens: 0 · context: 0%${' '.repeat(44 - 23 - 9)}esc: stop`);
+    expect(footerRow(busy, 25)).toBe(`tokens: 0${' '.repeat(25 - 9 - 9)}esc: stop`);
+    expect(footerRow(busy, 12)).toBe('esc: stop');
   });
 
   it('keeps the answer to the last key while anything else can yield: the context share goes and the answer stays', () => {
@@ -202,7 +223,7 @@ describe('the footer row', () => {
 });
 
 describe('the info row of the input card', () => {
-  const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, imageInput: false, answer: undefined as string | undefined, newline: 'ctrl+j: new line' as string | undefined };
+  const facts = { mode: 'manual', tokens: 0, contextPercent: 0 as number | undefined, answer: undefined as string | undefined, newline: 'ctrl+j: new line' as string | undefined };
 
   it('shows the mode with its key on the left and nothing of the footer', () => {
     expect(infoRow(facts, 80)).toBe('mode: manual (shift+tab)');

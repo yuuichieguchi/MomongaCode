@@ -117,6 +117,7 @@ describe('the newline keys', () => {
   ] as const)('the hint under the input names the key that works in the state %s', async (negotiation, hint) => {
     const { app, terminal } = await start();
     await untilFrame(app, READY);
+    await type(app, 'a', 'a');
     terminal.negotiate(negotiation);
     const shown = await untilFrame(app, hint);
     expect(shown.includes('shift+enter: new line')).toBe(hint.startsWith('shift'));
@@ -341,7 +342,7 @@ describe('leaving', () => {
     app.stdin.write(KEYS.ctrlD);
     await untilFrame(app, 'Press ctrl+d again to exit');
     app.stdin.write(KEYS.left);
-    await untilFrame(app, 'ctrl+j: new line');
+    await untilFrame(app, (now) => !now.includes('Press ctrl+d again to exit') && !now.includes('Press ctrl+c again to exit'));
     app.stdin.write(KEYS.ctrlC);
     await untilFrame(app, 'Press ctrl+c again to exit');
     expect(outcomes).toEqual([]);
@@ -357,7 +358,7 @@ describe('leaving', () => {
     clock.advance(EXIT_ARM_MS - 1);
     expect(app.lastFrame()).toContain('Press ctrl+d again to exit');
     clock.advance(1);
-    await untilFrame(app, 'ctrl+j: new line');
+    await untilFrame(app, (now) => !now.includes('Press ctrl+d again to exit'));
     app.stdin.write(KEYS.ctrlD);
     await untilFrame(app, 'Press ctrl+d again to exit');
     expect(outcomes).toEqual([]);

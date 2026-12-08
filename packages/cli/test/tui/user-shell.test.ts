@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_KEY_TABLE } from '../../src/tui/keys/table.ts';
+import { DEFAULT_KEY_TABLE, KEYS, createKeyTable } from '../../src/tui/keys/table.ts';
 import { createTranscriptStore } from '../../src/tui/screen/store.ts';
 import { foldReplayedEvent } from '../../src/tui/transcript.ts';
 import { applyAction, emptyEditor, insertPaste, placeText } from '../../src/tui/editor.ts';
 import type { EditorState } from '../../src/tui/editor.ts';
-import { leftShell, shellCommandOf, shellEnded, shellHint, shellHistoryText, shellOutput, shellStarted, showShellRecord, typedIntoDraft } from '../../src/tui/user-shell.ts';
+import { leftShell, shellCommandOf, shellEnded, shellHint, shellHintForms, shellHistoryText, shellOutput, shellStarted, showShellRecord, typedIntoDraft } from '../../src/tui/user-shell.ts';
 import { eventOf, plainOf } from './screen-fakes.ts';
 
 const typedInto = (text: string, state: EditorState = emptyEditor()): EditorState => typedIntoDraft(state, text);
@@ -46,6 +46,19 @@ describe('the shell mode of a draft (design 5.9)', () => {
 
   it('has the hint row of the design, with the keys of the table', () => {
     expect(shellHint(DEFAULT_KEY_TABLE)).toBe('! shell: output goes to the model · !! keeps it out · enter runs · esc leaves');
+    expect(shellHintForms(DEFAULT_KEY_TABLE)).toEqual([
+      '! shell: output goes to the model · !! keeps it out · enter runs · esc leaves',
+      '! shell · !! hides output · enter runs · esc leaves',
+      '! shell · enter runs · esc leaves',
+      '! shell · esc leaves',
+    ]);
+    const rebound = createKeyTable(KEYS.map((entry) => (entry.id === 'shell.run' ? { ...entry, default: ['ctrl+r'] } : entry.id === 'shell.leave' ? { ...entry, default: [] } : entry)));
+    expect(shellHintForms(rebound)).toEqual([
+      '! shell: output goes to the model · !! keeps it out · ctrl+r runs ·  leaves',
+      '! shell · !! hides output · ctrl+r runs',
+      '! shell · ctrl+r runs',
+      '! shell',
+    ]);
   });
 });
 

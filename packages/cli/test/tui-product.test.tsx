@@ -180,7 +180,8 @@ describe('skills in the TUI', () => {
 describe('images in the TUI', () => {
   it('attaches a pasted image path when the model declares image input and sends it with the next prompt', async () => {
     const { backend, app } = await start({ imageInput: true, images: { '/tmp/shot.png': PNG } });
-    await untilFrame(app, 'image input: paste a file path');
+    const ready = await untilFrame(app, 'context: 0%');
+    expect(ready).not.toContain('image input: paste a file path');
     app.stdin.write(pasted('/tmp/shot.png'));
     await untilFrame(app, 'attached shot.png (image/png, 9 bytes)');
     await type(app, 'what is this', 'what is this');
@@ -205,7 +206,7 @@ describe('images in the TUI', () => {
 
   it('removes the last attachment with backspace on an empty input', async () => {
     const { app } = await start({ imageInput: true, images: { '/tmp/shot.png': PNG } });
-    await untilFrame(app, 'image input: paste a file path');
+    await untilFrame(app, 'context: 0%');
     app.stdin.write(pasted('/tmp/shot.png'));
     await untilFrame(app, 'attached shot.png');
     app.stdin.write('\u007f');

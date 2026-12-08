@@ -17,7 +17,7 @@ const untilShown = async (app: Instance, pattern: FramePattern): Promise<string>
 
 const untilOutputShown = async (app: Instance, pattern: FramePattern): Promise<string> => flowed(await untilOutput(app, (now) => holds(flowed(now), pattern)));
 
-const BUSY_HINT = 'enter: steer after the next tool call · tab: queue for after this run · esc: stop';
+const BUSY_HINT = 'enter: steer · tab: queue · esc: stop';
 const IDLE = /^(?![\s\S]*esc to cancel)[\s\S]*◇ \w+/;
 
 const CLASSIFIER = 'openai/gpt-5-mini';

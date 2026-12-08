@@ -133,7 +133,8 @@ describe('skills, memory and images in the terminal', () => {
     const shot = writePng(home.project, 'shot.png');
     const pty = await spawnWithFakes(home);
     await trustAndWait(pty);
-    await pty.waitFor('image input: paste a file path');
+    await pty.waitFor('◇ manual');
+    expect(pty.pane().join('\n')).not.toContain('image input: paste a file path');
 
     await pty.paste(shot, { until: 'attached shot.png (image/png' });
     await submit(pty, 'what is in it', 'It is a picture.');

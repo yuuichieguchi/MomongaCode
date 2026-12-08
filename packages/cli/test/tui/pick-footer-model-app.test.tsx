@@ -17,11 +17,11 @@ describe('the model line under a panel that asks for the model, at narrow widths
     await app.type('2', lastRowIs(`${MODEL} (effort: medium)`, 100), 'the hub names the model with its effort');
     const expected: readonly (readonly [number, string])[] = [
       [60, `${MODEL} (effort: medium)`],
-      [53, `${MODEL} (effort: medium)`],
-      [52, MODEL],
-      [36, MODEL],
-      [35, 'ollama/qwen3.8:27b-instruct-q4…'],
-      [24, 'ollama/qwen3.8:27b-…'],
+      [49, `${MODEL} (effort: medium)`],
+      [48, MODEL],
+      [32, MODEL],
+      [31, 'ollama/qwen3.8:27b-instruct-q4…'],
+      [24, 'ollama/qwen3.8:27b-inst…'],
     ];
     for (const [columns, row] of expected) {
       await app.resize(columns, 30);

@@ -228,12 +228,12 @@ describe('local servers from the welcome', () => {
   });
 });
 
-describe('the invitation banner', () => {
-  it('invites a home with a model and no account with one line that names /login, and Not now in /login is remembered as invite:chatgpt', async () => {
+describe('no invitation banner when already connected', () => {
+  it('shows no invitation line on a connected home with no account, while /login still offers Not now and remembers invite:chatgpt', async () => {
     const { app, backend } = await startPlan({ accounts: [] });
-    const frame = await untilFrame(app, 'Use your ChatGPT plan in this app.');
-    expect(frame).toContain('/login');
-    expect(frame).not.toContain('Not now');
+    await backend.called('openSession');
+    await sessionShown(app);
+    expect(app.frames.join('\n')).not.toContain('Use your ChatGPT plan in this app.');
     await submitLine(app, '/login');
     await choose(app, 'Not now');
     await eventually(() => backend.dismissals.length > 0, 'the dismissal');

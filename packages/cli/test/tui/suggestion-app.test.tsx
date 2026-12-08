@@ -20,7 +20,7 @@ import { WIDE_TEST_SCREEN, columnOf, mainPaneOf } from './screen-fakes.ts';
 import { hostPlace } from '../../src/tui/screen/host.ts';
 import { CONVERSATION } from './keys-shown-screen-cases.tsx';
 import { RESUME_PICKER_TITLE } from '../../src/tui/commands/resume.ts';
-import { busyHint } from '../../src/tui/busy-input.ts';
+import { busyHintForms } from '../../src/tui/busy-input.ts';
 import type { KeyName, TerminalEvent } from '../../src/tui/terminal/events.ts';
 import { SCRIPTED_MODEL, testKernelLock } from '@momonga/testkit';
 import { PLAN_PROFILES, planProfileOf, writeTuiSetting } from '@momonga/config';
@@ -36,7 +36,7 @@ const SUGGESTION = 'run the tests';
 const HINT = 'right or tab accept suggestion';
 const EMPTY = 'Ask anything';
 const WIDE = { columns: 120, rows: 40 };
-const WORKING = busyHint(DEFAULT_KEY_TABLE, false);
+const WORKING = busyHintForms(DEFAULT_KEY_TABLE, false)[1] ?? '';
 const PNG = { mediaType: 'image/png' as const, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64') };
 
 type Reply = { resolve(value: string | null): void; settled: Promise<string | null>; signal: AbortSignal; runId: string };
@@ -80,7 +80,7 @@ const rowsOf = (shown: string, columns = WIDE.columns): string[] => mainPaneOf(s
 const lastRowOf = (shown: string, columns = WIDE.columns): string => rowsOf(shown, columns).at(-1) ?? '';
 const SETTINGS_SCREEN_HEADER = 'Settings   General';
 const boxTopOf = (shown: string): number => rowsOf(shown).findLastIndex((row) => row.startsWith('╭') || row.startsWith('▗'));
-const hintRowShown = (shown: string): boolean => lastRowOf(shown) === HINT;
+const hintRowShown = (shown: string): boolean => lastRowOf(shown).includes(HINT);
 const FOOTER_ROW = /^tokens: \d+ · context: /;
 
 const untilLine = (app: Instance, shown: string, columns = WIDE.columns, sidebar = true): Promise<string> => untilFrame(app, (now) => inputLineOf(now, columns, 'fullscreen', sidebar) === shown);
@@ -99,9 +99,9 @@ const printedRows = (app: Instance, text: string, sidebar = true): number => app
 
 type AnswerShown = 'in the last frame' | 'printed to the history';
 
-const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, answer: AnswerShown = 'in the last frame', sidebar = true): Promise<void> => {
+const endTurnIdle = async (backend: FakeBackend, app: Instance, prompt = 'fix the test', ordinal = 1, answer: AnswerShown = 'in the last frame', sidebar = true, screenReader = false): Promise<void> => {
   await runStarted(backend, app, prompt);
-  await untilFrame(app, WORKING);
+  if (!screenReader) await untilFrame(app, WORKING);
   backend.emit(frame({ runId: `run-${ordinal}`, type: 'agent.message.delta', attempt: 0, itemId: `m${ordinal}`, text: 'Fixed it.' }));
   backend.emit(frame({ runId: `run-${ordinal}`, type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
   backend.finish(runView({ id: `run-${ordinal}`, ordinal }));
@@ -277,7 +277,7 @@ describe('esc and the suggestion', () => {
     app.unmount();
   });
 
-  it('hides the invitation line at the first esc and the suggestion at the second', async () => {
+  it('hides the suggestion on esc with no invitation line', async () => {
     const plan = await startPlan({ accounts: [] }, { initialPrompt: 'fix the test' });
     const backend = plan.backend as unknown as FakeBackend;
     const replies = answering(backend);
@@ -287,11 +287,10 @@ describe('esc and the suggestion', () => {
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView({ id: 'run-1', ordinal: 1 }));
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(invitation));
+    const ready = await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
+    expect(ready).not.toContain(invitation);
     plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION);
-    plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === EMPTY);
+    await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === EMPTY && !now.includes(HINT));
     expect(plan.app.lastFrame()).not.toContain(NOT_NOW_LABEL);
     plan.app.unmount();
   });
@@ -556,7 +555,7 @@ describe('screens that hide the suggestion', () => {
 describe('when no suggestion is asked for', () => {
   it('with the screen-reader display on', async () => {
     const { app, backend, replies } = await started({ screenReader: true });
-    await endTurnIdle(backend, app, 'fix the test', 1, 'printed to the history', false);
+    await endTurnIdle(backend, app, 'fix the test', 1, 'printed to the history', false, true);
     expect(replies).toEqual([]);
     app.unmount();
   });
@@ -672,8 +671,9 @@ describe('the drawn suggestion', () => {
     await endTurn(run.backend, run.app);
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
     const now = await untilLine(run.app, SUGGESTION);
-    expect(lastRowOf(now)).toBe('ctrl+f or right or tab accept suggestion');
-    expect(rowsOf(now).filter((row) => row.includes('accept suggestion'))).toEqual(['ctrl+f or right or tab accept suggestion']);
+    expect(lastRowOf(now)).toMatch(FOOTER_ROW);
+    expect(lastRowOf(now)).toContain('ctrl+f or right or tab accept suggestion');
+    expect(rowsOf(now).filter((row) => row.includes('accept suggestion'))).toHaveLength(1);
     run.app.stdin.write('\u0006');
     await untilFrame(run.app, (shown) => inputLineOf(shown, WIDE.columns) === SUGGESTION && !shown.includes('accept suggestion'));
     run.app.unmount();
@@ -850,18 +850,17 @@ describe('more screens that hide the suggestion', () => {
   });
 });
 
-describe('esc with a selection, the invitation line and the suggestion', () => {
-  it('clears the selection first, then the invitation line, then the suggestion', async () => {
+describe('esc with a selection and the suggestion', () => {
+  it('clears the selection first, then the suggestion', async () => {
     const plan = await startPlan({ accounts: [] }, { initialPrompt: 'fix the test' });
     const backend = plan.backend as unknown as FakeBackend;
     const replies = answering(backend);
-    const invitation = invitationLine({ profile: CHATGPT.id, title: planProfileOf(PLAN_PROFILES, CHATGPT.id).messages.inviteTitle }, DEFAULT_KEY_TABLE);
     await untilFrame(plan.app, () => backend.started.length === 1);
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'Fixed it.' }));
     backend.emit(frame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' }));
     backend.finish(runView({ id: 'run-1', ordinal: 1 }));
     (await untilAsked(replies, 1)).resolve(SUGGESTION);
-    const ready = await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(invitation));
+    const ready = await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
     const rows = ready.split('\n');
     const row = rows.findIndex((candidate) => candidate.includes('Fixed it.'));
     const col = (rows[row] ?? '').indexOf('Fixed') + 1;
@@ -870,16 +869,14 @@ describe('esc with a selection, the invitation line and the suggestion', () => {
     plan.terminal.emit(mouse('release', col + 4, row + 1));
     await untilFrame(plan.app, (now) => now.includes('Copied 5 characters'));
     plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes('Copied 5 characters') && now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
-    plan.app.stdin.write(KEYS.escape);
-    await untilFrame(plan.app, (now) => !now.includes(invitation) && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
+    await untilFrame(plan.app, (now) => !now.includes('Copied 5 characters') && inputLineOf(now, WIDE_TEST_SCREEN.columns) === SUGGESTION && now.includes(HINT));
     plan.app.stdin.write(KEYS.escape);
     await untilFrame(plan.app, (now) => inputLineOf(now, WIDE_TEST_SCREEN.columns) === EMPTY && !now.includes(HINT));
     plan.app.unmount();
   });
 });
 
-describe('the accept hint row (1C)', () => {
+describe('the accept hint in the single-line footer', () => {
   const ROWS = WIDE.rows;
 
   const ghosted = async () => {
@@ -894,11 +891,10 @@ describe('the accept hint row (1C)', () => {
   const expectHintRow = (before: string, now: string): void => {
     const rows = rowsOf(now);
     expect(rows).toHaveLength(ROWS);
-    expect(lastRowOf(now)).toBe(HINT);
-    expect(rows.at(-2)).toMatch(FOOTER_ROW);
-    expect(rows.at(-2)).not.toContain('accept suggestion');
-    expect(rows.filter((row) => row.includes('accept suggestion'))).toEqual([HINT]);
-    expect(boxTopOf(now)).toBe(boxTopOf(before) - 1);
+    expect(lastRowOf(now)).toMatch(FOOTER_ROW);
+    expect(lastRowOf(now)).toContain(HINT);
+    expect(rows.filter((row) => row.includes('accept suggestion'))).toHaveLength(1);
+    expect(boxTopOf(now)).toBe(boxTopOf(before));
   };
 
   const expectNoHintRow = (before: string, now: string): void => {
@@ -908,7 +904,7 @@ describe('the accept hint row (1C)', () => {
     expect(boxTopOf(now)).toBe(boxTopOf(before));
   };
 
-  it('is the last row of the screen, below the footer, while the ghost is shown, and the input box sits one row higher', async () => {
+  it('shows the accept hint at the right end of the single footer row while the ghost is shown, without shifting the input box', async () => {
     const { app, before, now } = await ghosted();
     expect(lastRowOf(before)).toMatch(FOOTER_ROW);
     expect(infoRowShowsMode(before, 'manual')).toBe(true);
@@ -921,7 +917,7 @@ describe('the accept hint row (1C)', () => {
     ['right', KEYS.right, SUGGESTION],
     ['a letter that does not match the suggestion', 'x', 'x'],
     ['esc', KEYS.escape, EMPTY],
-  ])('is gone after %s and the input box is back where it was', async (_case, keys, input) => {
+  ])('is gone after %s and the input box stays at the same row', async (_case, keys, input) => {
     const { app, before, now } = await ghosted();
     expectHintRow(before, now);
     app.stdin.write(keys);
@@ -945,6 +941,10 @@ describe('the accept hint row (1C)', () => {
     const { app, before, now } = await ghosted();
     expectHintRow(before, now);
     app.stdin.write(KEYS.shiftTab);
+    await untilFrame(app, (shown) => infoRowShowsMode(shown, 'acceptEdits'));
+    app.stdin.write('x');
+    await untilLine(app, 'x');
+    app.stdin.write(KEYS.backspace);
     await untilFrame(app, (shown) => infoRowShowsMode(shown, 'acceptEdits') && hintRowShown(shown));
     app.stdin.write(KEYS.shiftTab);
     const plan = await untilFrame(app, (shown) => shown.includes('mode: plan') && inputLineOf(shown, WIDE.columns) === EMPTY);
@@ -953,8 +953,12 @@ describe('the accept hint row (1C)', () => {
     expect(infoRowShowsMode(plan, 'plan')).toBe(true);
     expect(boxTopOf(plan)).toBe(boxTopOf(before));
     app.stdin.write(KEYS.shiftTab);
+    await untilFrame(app, (shown) => infoRowShowsMode(shown, 'auto') && inputLineOf(shown, WIDE.columns) === SUGGESTION);
+    app.stdin.write('x');
+    await untilLine(app, 'x');
+    app.stdin.write(KEYS.backspace);
     const auto = await untilFrame(app, (shown) => infoRowShowsMode(shown, 'auto') && inputLineOf(shown, WIDE.columns) === SUGGESTION && hintRowShown(shown));
-    expect(boxTopOf(auto)).toBe(boxTopOf(before) - 1);
+    expect(boxTopOf(auto)).toBe(boxTopOf(before));
     app.unmount();
   });
 
@@ -964,7 +968,7 @@ describe('the accept hint row (1C)', () => {
     await runStarted(backend, app, 'something else');
     const running = await untilFrame(app, (shown) => shown.includes(WORKING) && inputLineOf(shown, WIDE.columns) === EMPTY);
     expect(running).not.toContain('accept suggestion');
-    expect(lastRowOf(running)).not.toBe(HINT);
+    expect(lastRowOf(running)).not.toContain(HINT);
     app.unmount();
   });
 
@@ -980,7 +984,7 @@ describe('the accept hint row (1C)', () => {
     app.stdin.write(KEYS.enter);
     const overlay = await untilFrame(app, (shown) => shown.includes(SETTINGS_SCREEN_HEADER));
     expect(overlay).not.toContain('accept suggestion');
-    expect(lastRowOf(overlay)).not.toBe(HINT);
+    expect(lastRowOf(overlay)).not.toContain(HINT);
     app.stdin.write(KEYS.escape);
     expectHintRow(before, await untilFrame(app, (shown) => !shown.includes(SETTINGS_SCREEN_HEADER) && inputLineOf(shown, WIDE.columns) === SUGGESTION && hintRowShown(shown)));
     app.unmount();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INBOX_MAX_PENDING } from '@momonga/protocol';
 import type { InboxRowView } from '@momonga/protocol';
-import { INBOX_FULL_HINT, INBOX_ROWS_SHOWN, busyDeliveryOf, busyHint, completionHint, draftOf, isInboxFull, onFirstLine, waitingRows } from '../../src/tui/busy-input.ts';
+import { INBOX_FULL_HINT, INBOX_ROWS_SHOWN, busyDeliveryOf, busyHint, busyHintForms, completionHint, completionHintForms, draftOf, isInboxFull, onFirstLine, waitingRows } from '../../src/tui/busy-input.ts';
 import { emptyEditor, insertText, placeCaret, placeMessages } from '../../src/tui/editor.ts';
 import { BUSY_KEYS, DEFAULT_KEY_TABLE, KEYS, createKeyTable } from '../../src/tui/keys/table.ts';
 import type { KeyEvent } from '../../src/tui/terminal/events.ts';
@@ -47,6 +47,33 @@ describe('the busy keys (design 5.3)', () => {
     const keyless = createKeyTable(KEYS.map((entry) => (entry.id === 'prompt.queue' || entry.id === 'editor.up' || entry.id === 'menu.close' ? { ...entry, default: [] } : entry)));
     expect(busyHint(keyless, true)).toBe('enter: steer after the next tool call · esc: stop');
     expect(completionHint(keyless)).toBe('tab: complete');
+    expect(busyHintForms(DEFAULT_KEY_TABLE, false)).toEqual([
+      'enter: steer after the next tool call · tab: queue for after this run · esc: stop',
+      'enter: steer · tab: queue · esc: stop',
+      'esc: stop',
+    ]);
+    expect(busyHintForms(DEFAULT_KEY_TABLE, true)).toEqual([
+      'enter: steer after the next tool call · tab: queue for after this run · esc: stop · up: take back waiting messages',
+      'enter: steer · tab: queue · esc: stop · up: take back',
+      'enter: steer · tab: queue · esc: stop',
+      'esc: stop',
+    ]);
+    expect(busyHintForms(rebound, false)).toEqual([
+      'ctrl+s: steer after the next tool call · ctrl+q: queue for after this run · ctrl+x: stop',
+      'ctrl+s: steer · ctrl+q: queue · ctrl+x: stop',
+      'ctrl+x: stop',
+    ]);
+    expect(busyHintForms(keyless, true)).toEqual([
+      'enter: steer after the next tool call · esc: stop',
+      'enter: steer · esc: stop',
+      'esc: stop',
+    ]);
+    expect(completionHintForms(DEFAULT_KEY_TABLE)).toEqual([
+      'tab: complete · esc: close the list',
+      'tab: complete · esc: close',
+      'esc: close',
+    ]);
+    expect(completionHintForms(keyless)).toEqual(['tab: complete']);
     expect(INBOX_FULL_HINT).toBe(`${INBOX_MAX_PENDING} messages are already waiting`);
   });
 });
