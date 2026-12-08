@@ -327,6 +327,46 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     expect((error as Error).message).toContain('"twice"');
     expect((error as Error).message).toContain('listed twice');
   });
+
+  it('validates optional project files, gitCommit, and workingTreeEdits in version overrides', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('graph', [{ do: 'hold', ms: 200 }])];
+      writeVersionFile(root, '0.8.0', {
+        scenes,
+        project: {
+          gitCommit: true,
+          files: { 'src/a.ts': 'export const a = 1;\n' },
+          workingTreeEdits: { 'src/a.ts': 'export const a = 2;\n' },
+        },
+      });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.8.0']));
+      expect(plan.project?.gitCommit).toBe(true);
+      expect(plan.project?.files?.['src/a.ts']).toBe('export const a = 1;\n');
+      expect(plan.project?.workingTreeEdits?.['src/a.ts']).toBe('export const a = 2;\n');
+
+      writeVersionFile(root, '0.8.1', { scenes, project: { files: { '../escape.ts': 'x' } } });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.8.1']))).toThrow(/invalid relative path/);
+
+      writeVersionFile(root, '0.8.2', { scenes, project: { files: { '/abs/path.ts': 'x' } } });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.8.2']))).toThrow(/invalid relative path/);
+
+      writeVersionFile(root, '0.8.3', { scenes, project: { workingTreeEdits: { 'src/a.ts': 'x' } } });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.8.3']))).toThrow(/requires project\.gitCommit: true/);
+    });
+  });
+
+  it('loads the repository 0.8.0 version override with 4 scenes and keeps --readme on 3 scenes', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan080 = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.8.0']));
+    expect(plan080.version).toBe('0.8.0');
+    expect(plan080.scenes.map((scene) => scene.id)).toEqual(['codegraph-tokens', 'codegraph-delta', 'codegraph-tool', 'v08-verification']);
+    expect(plan080.project?.gitCommit).toBe(true);
+    expect(plan080.highlights).toEqual(['CodeGraph (80%+ fewer tokens)', 'Z3 Sovereign Split-Execution', 'Proof-Carrying PR CI Gate']);
+
+    const readmePlan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--readme']));
+    expect(readmePlan.scenes.map((scene) => scene.id)).toEqual(['desktop-tui', 'terminal', 'proofs']);
+    expect(readmePlan.project).toBeUndefined();
+  });
 });
 
 describe('demo-video key names and account words', () => {

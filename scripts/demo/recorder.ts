@@ -9,6 +9,7 @@ import { createFakePrograms, fakeBrowserOf, removeFakePrograms } from '../../pac
 import { startFakeChatCompletions } from '../../packages/testkit/src/fake-chat-completions.ts';
 import type { FakeScriptedReply } from '../../packages/testkit/src/fake-chat-completions.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
+import type { DemoProjectSpec } from './plan.ts';
 import type { CellPoint, CellRect, CellSpan, DemoRecording, RecordedScene, RecordedSegment, TerminalSnapshot } from './recording.ts';
 import { DEFAULT_CLICK_ZOOM, DEFAULT_FOCUS_ZOOM, DEFAULT_TYPE_ZOOM, keyChordOf, namesAnAccount } from './steps.ts';
 import type { DemoReply, DemoSceneSpec, DemoStep } from './steps.ts';
@@ -414,7 +415,19 @@ const DEMO_APP_TEST = [
   '',
 ].join('\n');
 
-const writeDemoProject = (projectDir: string): void => {
+const GIT_SETUP_TIMEOUT_MS = 15_000;
+
+const writeProjectFile = (projectDir: string, relPath: string, content: string): void => {
+  const resolved = path.resolve(projectDir, relPath);
+  const rel = path.relative(projectDir, resolved);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`demo project file path escapes workspace: ${JSON.stringify(relPath)}`);
+  }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, content, 'utf8');
+};
+
+const writeDemoProject = async (projectDir: string, project?: DemoProjectSpec): Promise<void> => {
   fs.mkdirSync(path.join(projectDir, '.claude'), { recursive: true });
   fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
   fs.writeFileSync(
@@ -437,6 +450,38 @@ const writeDemoProject = (projectDir: string): void => {
     'utf8',
   );
   fs.writeFileSync(path.join(projectDir, 'src', 'app.test.mjs'), DEMO_APP_TEST, 'utf8');
+
+  if (project?.files !== undefined) {
+    for (const [relPath, content] of Object.entries(project.files)) {
+      writeProjectFile(projectDir, relPath, content);
+    }
+  }
+
+  if (project?.gitCommit === true) {
+    const gitEnv: Record<string, string> = {
+      PATH: process.env['PATH'] ?? MINIMAL_CHILD_PATH,
+      HOME: projectDir,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Momonga Demo',
+      GIT_AUTHOR_EMAIL: 'demo@momongacode.com',
+      GIT_COMMITTER_NAME: 'Momonga Demo',
+      GIT_COMMITTER_EMAIL: 'demo@momongacode.com',
+    };
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: projectDir, env: gitEnv, timeout: GIT_SETUP_TIMEOUT_MS });
+    await execFileAsync('git', ['add', '-A'], { cwd: projectDir, env: gitEnv, timeout: GIT_SETUP_TIMEOUT_MS });
+    await execFileAsync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'feat: initial auth, api, and billing modules'], {
+      cwd: projectDir,
+      env: gitEnv,
+      timeout: GIT_SETUP_TIMEOUT_MS,
+    });
+  }
+
+  if (project?.workingTreeEdits !== undefined) {
+    for (const [relPath, content] of Object.entries(project.workingTreeEdits)) {
+      writeProjectFile(projectDir, relPath, content);
+    }
+  }
 };
 
 const firstClickOrigin = (to: CellPoint): CellPoint => {
@@ -446,7 +491,7 @@ const firstClickOrigin = (to: CellPoint): CellPoint => {
 
 export const recordDemoSession = async (
   repoRoot: string,
-  plan: { readonly scenes: readonly DemoSceneSpec[]; readonly replies: readonly DemoReply[] },
+  plan: { readonly scenes: readonly DemoSceneSpec[]; readonly replies: readonly DemoReply[]; readonly project?: DemoProjectSpec },
   hooks: DemoRecordHooks = {},
 ): Promise<DemoRecording> => {
   const cliBundle = path.join(repoRoot, 'packages', 'cli', 'dist', 'main.js');
@@ -473,7 +518,7 @@ export const recordDemoSession = async (
     fs.mkdirSync(momongaDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(projectDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(homeDir, '.profile'), "PS1='demo-app $ '\n", 'utf8');
-    writeDemoProject(projectDir);
+    await writeDemoProject(projectDir, plan.project);
 
     fakePrograms = createFakePrograms();
     const { bin } = fakePrograms;

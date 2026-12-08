@@ -23,6 +23,12 @@ export type DemoGifSpec = {
   readonly maxColors: number;
 };
 
+export type DemoProjectSpec = {
+  readonly files?: Readonly<Record<string, string>>;
+  readonly gitCommit?: boolean;
+  readonly workingTreeEdits?: Readonly<Record<string, string>>;
+};
+
 export type DemoPlan = {
   readonly version: string;
   readonly showVersion: boolean;
@@ -32,6 +38,7 @@ export type DemoPlan = {
   readonly highlights: readonly string[];
   readonly scenes: readonly DemoSceneSpec[];
   readonly replies: readonly DemoReply[];
+  readonly project?: DemoProjectSpec;
   readonly installCommand: string;
   readonly launchCommand: string;
   readonly websiteUrl: string;
@@ -201,21 +208,80 @@ type VersionOverrideFile = {
   readonly highlights?: readonly string[];
   readonly scenes?: readonly DemoSceneSpec[];
   readonly replies?: readonly DemoReply[];
+  readonly project?: DemoProjectSpec;
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isSafeRelativeProjectPath = (raw: string): boolean => {
+  if (raw === '' || raw.includes('\0') || raw.startsWith('/') || raw.includes('\\') || /^[A-Za-z]:/.test(raw)) {
+    return false;
+  }
+  const normalized = path.posix.normalize(raw);
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.endsWith('/')) {
+    return false;
+  }
+  return !normalized.split('/').some((segment) => segment === '' || segment === '.' || segment === '..');
+};
+
+const assertFileMap = (value: unknown, field: string, complain: (message: string) => Error): Record<string, string> => {
+  if (!isPlainRecord(value)) {
+    throw complain(`${field} must be an object mapping relative paths to file contents`);
+  }
+  const out: Record<string, string> = {};
+  for (const [relPath, content] of Object.entries(value)) {
+    if (!isSafeRelativeProjectPath(relPath)) {
+      throw complain(`${field} has invalid relative path ${JSON.stringify(relPath)}`);
+    }
+    if (typeof content !== 'string') {
+      throw complain(`${field}[${JSON.stringify(relPath)}] must be a string`);
+    }
+    out[relPath] = content;
+  }
+  return out;
+};
+
+export const assertProjectSpec = (raw: unknown, complain: (message: string) => Error): DemoProjectSpec => {
+  if (!isPlainRecord(raw)) {
+    throw complain('project must be an object');
+  }
+  const files = raw['files'] === undefined ? undefined : assertFileMap(raw['files'], 'project.files', complain);
+  const gitCommit = raw['gitCommit'];
+  if (gitCommit !== undefined && typeof gitCommit !== 'boolean') {
+    throw complain('project.gitCommit must be a boolean');
+  }
+  const workingTreeEdits =
+    raw['workingTreeEdits'] === undefined ? undefined : assertFileMap(raw['workingTreeEdits'], 'project.workingTreeEdits', complain);
+  if (workingTreeEdits !== undefined && Object.keys(workingTreeEdits).length > 0 && gitCommit !== true) {
+    throw complain('project.workingTreeEdits requires project.gitCommit: true');
+  }
+  return {
+    ...(files === undefined ? {} : { files }),
+    ...(gitCommit === undefined ? {} : { gitCommit }),
+    ...(workingTreeEdits === undefined ? {} : { workingTreeEdits }),
+  };
 };
 
 const readVersionOverride = (repoRoot: string, version: string): VersionOverrideFile | undefined => {
   const candidate = path.join(repoRoot, 'scripts', 'demo', 'versions', `${version}.json`);
   if (!fs.existsSync(candidate)) return undefined;
   const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as unknown;
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isPlainRecord(parsed)) {
     throw new DemoVideoInputError(`${candidate} must contain a JSON object`);
   }
-  const obj = parsed as Record<string, unknown>;
-  const scenes = obj['scenes'];
+  const scenes = parsed['scenes'];
   if (scenes !== undefined) {
     assertScenes(scenes as DemoSceneSpec[], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
   }
-  return obj as VersionOverrideFile;
+  const project =
+    parsed['project'] === undefined
+      ? undefined
+      : assertProjectSpec(parsed['project'], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
+  return {
+    ...(parsed as VersionOverrideFile),
+    ...(project === undefined ? {} : { project }),
+  };
 };
 
 type SceneId = 'desktop-tui' | 'chat' | 'inspect' | 'terminal' | 'settings' | 'proofs';
@@ -409,6 +475,7 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     highlights,
     scenes,
     replies,
+    ...(override?.project === undefined ? {} : { project: override.project }),
     installCommand: 'curl -fsSL https://momongacode.com/install.sh | bash',
     launchCommand: 'momonga',
     websiteUrl: 'https://momongacode.com',
