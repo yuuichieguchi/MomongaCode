@@ -373,6 +373,16 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     const readmePlan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--readme']));
     expect(readmePlan.scenes.map((scene) => scene.id)).toEqual(['desktop-tui', 'terminal', 'proofs']);
     expect(readmePlan.project).toBeUndefined();
+
+    const readme080 = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--readme', '--version', '0.8.0']));
+    expect(readme080.showVersion).toBe(false);
+    expect(readme080.scenes.map((scene) => scene.id)).toEqual(['codegraph-tokens', 'codegraph-delta', 'v08-verification']);
+    expect(readme080.subtitle).toBe(plan080.subtitle);
+    expect(readme080.highlights).toEqual(plan080.highlights);
+    expect(readme080.project).toEqual(plan080.project);
+    expect(readme080.mp4Path).toMatch(/momongacode-readme\.mp4$/);
+    expect(readme080.gifPath).toMatch(/momongacode-readme\.gif$/);
+    expect(readme080.gif).toEqual({ width: 800, height: 450, fps: 12, maxColors: 96 });
   });
 });
 
@@ -604,6 +614,15 @@ describe('demo-video compositor HTML', () => {
       expect(html).not.toContain('MomongaCode v0.5.0');
       expect(html).not.toContain('MomongaCode v0.6.0');
     });
+  });
+
+  it('omits version labels in the outro and titlebar when --readme --version 0.8.0 is passed', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--readme', '--version', '0.8.0']));
+    const html = buildCompositorHtml(plan, recordingFor('MomongaCode clicked'));
+    expect(html).toContain('<div class="outro-title" id="outro-el-1">MomongaCode</div>');
+    expect(html).toContain('"showVersion":false');
+    expect(html).not.toContain('MomongaCode v0.8.0');
   });
 
   it('transforms the stage per frame from its top-left origin', async () => {

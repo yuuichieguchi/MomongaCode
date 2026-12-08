@@ -76,7 +76,7 @@ export const DEMO_VIDEO_USAGE = [
   '  --highlights <a|b|c>      Pipe-separated release highlight badges (max 3)',
   '  --lang <en|ja>            Copy language (default: en)',
   '  --out-dir <dir>           Output directory (default: dist/demo)',
-  '  --readme                  Build a version-free 3-scene README demo (Desktop TUI, /terminal, proofs)',
+  '  --readme                  Build a version-free README demo (uses --version override when given, else 3 built-in scenes)',
   '  --update-readme-gif       Also copy generated GIF to docs/assets/momongacode-demo.gif',
   '  -h, --help                Show this help text',
   '',
@@ -424,7 +424,7 @@ export const readCliPackageVersion = (repoRoot: string): string => {
 export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPlan => {
   const version = args.version ?? readCliPackageVersion(repoRoot);
   const showVersion = !args.readme;
-  const override = args.readme ? undefined : readVersionOverride(repoRoot, version);
+  const override = !args.readme || args.version !== undefined ? readVersionOverride(repoRoot, version) : undefined;
 
   let highlights: string[] = [];
   if (override?.highlights !== undefined && override.highlights.length > 0) {
@@ -447,13 +447,15 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
   }
 
   const allBuiltInScenes = builtInScenes(args.lang);
-  const scenes = args.readme
-    ? README_SCENE_IDS.map((id) => {
-        const found = allBuiltInScenes.find((scene) => scene.id === id);
-        if (found === undefined) throw new DemoVideoInputError(`missing built-in README scene: ${id}`);
-        return found;
-      })
-    : (override?.scenes ?? allBuiltInScenes);
+  const scenes =
+    override?.scenes ??
+    (args.readme
+      ? README_SCENE_IDS.map((id) => {
+          const found = allBuiltInScenes.find((scene) => scene.id === id);
+          if (found === undefined) throw new DemoVideoInputError(`missing built-in README scene: ${id}`);
+          return found;
+        })
+      : allBuiltInScenes);
   assertScenes(scenes, (message) => new DemoVideoInputError(message));
   const replies = override?.replies ?? BUILT_IN_REPLIES;
 
