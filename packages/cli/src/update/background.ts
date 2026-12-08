@@ -1,8 +1,10 @@
 import { orderVersions } from '@momonga/foundation';
 import { INTERNAL_COMMANDS, selfInvocation } from '../daemon/launcher.ts';
 import { UpdateError } from './errors.ts';
-import { DAEMON_RESTART_REMEDIATION, installLocked, resolveUpdateTarget } from './install.ts';
+import { DAEMON_RESTART_REMEDIATION, clearProgress, installLocked, resolveUpdateTarget } from './install.ts';
 import type { UpdatePorts } from './ports.ts';
+import { parseUpdateProgress } from './progress.ts';
+import type { UpdateProgress } from './progress.ts';
 import { checkForUpdate } from './release.ts';
 import type { BuildUpdateInputs, UpdateEndpoints } from './source.ts';
 import { escapedLines } from '../terminal-writer.ts';
@@ -95,6 +97,21 @@ export const installedNewerVersion = async (wiring: UpdateWiring): Promise<strin
   return (await wiring.ports.autoUpdates()) ? state.outcome.version : undefined;
 };
 
+export const readActiveUpdateProgress = async (wiring: UpdateWiring): Promise<UpdateProgress | undefined> => {
+  if (!(await isEnabled(wiring)) || wiring.ports.progress === undefined) return undefined;
+  if (!(await wiring.ports.lock.isHeld())) return undefined;
+  let text: string | undefined;
+  try {
+    text = await wiring.ports.progress.read();
+  } catch {
+    return undefined;
+  }
+  if (text === undefined) return undefined;
+  const progress = parseUpdateProgress(text);
+  if (progress === undefined || orderVersions(wiring.ports.version, progress.version) !== 'older') return undefined;
+  return progress;
+};
+
 const recordOutcome = async (ports: UpdatePorts, checkedAt: number, outcome: BackgroundOutcome): Promise<void> => {
   if (outcome.kind === 'up_to_date') {
     const existing = await readState(ports);
@@ -141,6 +158,7 @@ export const runBackgroundCheck = async (wiring: UpdateWiring, signal: AbortSign
     await recordOutcome(ports, checkedAt, outcome);
     return 0;
   } finally {
+    await clearProgress(ports);
     lock.release();
   }
 };

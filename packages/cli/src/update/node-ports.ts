@@ -26,17 +26,26 @@ import { daemonReadyBoundMs } from '../daemon/ensure-daemon.ts';
 import { stderrStopNotice } from '../daemon/stop-notice.ts';
 import { listLiveGenerations, retiringWorkOf } from '../daemon/generations.ts';
 import type { CliClock, CliPorts } from '../ports.ts';
-import type { DaemonProbe, StagedFile, UpdateFs, UpdateHttp, UpdateLock, UpdatePorts, UpdateStateStore } from './ports.ts';
+import type { DaemonProbe, StagedFile, UpdateFs, UpdateHttp, UpdateLock, UpdatePorts, UpdateProgressStore, UpdateStateStore } from './ports.ts';
 
 export const MAX_REDIRECTS = 5;
 export const STAGING_PREFIX = '.momonga-update.';
 export const UPDATE_LOCK_FILE = 'update.lock';
 export const UPDATE_STATE_FILE = 'update.json';
+export const UPDATE_PROGRESS_FILE = 'update-progress.json';
 const UPDATE_STATE_MODE = 0o600;
+const UPDATE_PROGRESS_MODE = 0o600;
 
 export const transferOptionsOf = (stallTimeoutMs: number): OutboundOptions => ({ connectReplyTimeoutMs: stallTimeoutMs, headersTimeout: stallTimeoutMs, bodyTimeout: stallTimeoutMs });
 
 export type NetworkLease = <T>(signal: AbortSignal, use: (network: OutboundNetwork) => Promise<T>) => Promise<T>;
+
+const contentLengthOf = (header: string | string[] | undefined): number | undefined => {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
 
 export const leasedUpdateHttp = (lease: NetworkLease, options: OutboundOptions, onCloseFailure: (error: unknown) => void): UpdateHttp => ({
   get: (url, { headers, signal }) =>
@@ -47,8 +56,9 @@ export const leasedUpdateHttp = (lease: NetworkLease, options: OutboundOptions, 
         try {
           const response = await request(url, { method: 'GET', headers: { ...headers }, signal, dispatcher: dispatcher.compose(interceptors.redirect({ maxRedirections: MAX_REDIRECTS, throwOnMaxRedirect: true })) });
           const bodyClosed = new Promise<void>((closed) => response.body.once('close', () => closed()));
+          const contentLength = contentLengthOf(response.headers['content-length']);
           answered = true;
-          resolve({ status: response.statusCode, body: response.body });
+          resolve({ status: response.statusCode, body: response.body, ...(contentLength === undefined ? {} : { contentLength }) });
           await bodyClosed;
         } finally {
           await dispatcher.close();
@@ -157,6 +167,27 @@ export const nodeUpdateState = (paths: MomongaPaths, lock: KernelLockMechanism):
   };
 };
 
+export const nodeUpdateProgress = (paths: Pick<MomongaPaths, 'run'>, lock: KernelLockMechanism): UpdateProgressStore => {
+  const file = path.join(paths.run, UPDATE_PROGRESS_FILE);
+  return {
+    file,
+    read: async () => {
+      try {
+        return await fs.readFile(file, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+    },
+    write: async (progress) => {
+      await writeFileAtomically(nodeFileSystem, systemRandom, file, JSON.stringify(progress), { mode: UPDATE_PROGRESS_MODE, lock });
+    },
+    clear: async () => {
+      await fs.rm(file, { force: true });
+    },
+  };
+};
+
 export const nodeDaemonProbe = (paths: MomongaPaths, ports: Pick<CliPorts, 'clock' | 'endpointScope' | 'env' | 'home' | 'stderr' | 'planProfiles'>, lock: KernelLockMechanism): DaemonProbe => ({
   running: async () => (await listGenerations(paths, { lock })).some((listed) => listed.live),
   retiring: async () => retiringWorkOf(await listLiveGenerations(ports, paths, { lock })),
@@ -255,10 +286,15 @@ const watchTarget = (file: string, onChange: () => void, options: UpdateWatchOpt
   };
 };
 
-export const nodeUpdateWatch = (paths: Pick<MomongaPaths, 'current' | 'state'>, options?: UpdateWatchOptions): ((onChange: () => void) => () => void) => {
+export const nodeUpdateWatch = (paths: Pick<MomongaPaths, 'current' | 'state'> & Partial<Pick<MomongaPaths, 'run'>>, options?: UpdateWatchOptions): ((onChange: () => void) => () => void) => {
   const stateFile = path.join(paths.state, UPDATE_STATE_FILE);
+  const progressFile = paths.run === undefined ? undefined : path.join(paths.run, UPDATE_PROGRESS_FILE);
   return (onChange) => {
-    const stops = [watchTarget(paths.current, onChange, options), watchTarget(stateFile, onChange, options)];
+    const stops = [
+      watchTarget(paths.current, onChange, options),
+      watchTarget(stateFile, onChange, options),
+      ...(progressFile === undefined ? [] : [watchTarget(progressFile, onChange, options)]),
+    ];
     return () => {
       for (const stop of stops) stop();
     };
@@ -278,6 +314,7 @@ export const nodeUpdatePorts = (ports: CliPorts, paths: MomongaPaths, lock: Kern
   run: nodeBoundedCommandRunner,
   lock: nodeUpdateLock(paths, lock),
   state: nodeUpdateState(paths, lock),
+  progress: nodeUpdateProgress(paths, lock),
   daemon: nodeDaemonProbe(paths, ports, lock),
   autoUpdates: () => readUserAutoUpdates({ env: process.env, home: ports.home, signal: ports.interrupt, planProfiles: ports.planProfiles }),
   spawnDetached: ports.spawnDetached,

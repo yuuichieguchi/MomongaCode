@@ -17,6 +17,7 @@ import { runInteractive } from '../../src/tui/run-interactive.tsx';
 import type { ShellPort } from '../../src/tui/slash.ts';
 import { CLEAR_BEFORE_FIRST_FRAME } from '../../src/tui/terminal/synchronized.ts';
 import type { UpdateWiring } from '../../src/update/background.ts';
+import { SPINNER_FRAMES } from '../../src/tui/terminal/marks.ts';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackend } from '../fake-backend.ts';
 import { setupUpdate } from '../update-harness.ts';
@@ -492,6 +493,168 @@ describe('runInteractive background update handover wiring', () => {
       expect(await running).toBe(0);
     } finally {
       openGate.resolve();
+      closeDescriptor();
+    }
+  });
+
+  it('shows downloading, installing, and ready indicators in the fullscreen footer while keeping sidebar version unchanged', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { harness, wiring, emitWatch } = await makeUpdate(context, home, '1.0.0');
+    const bg = Promise.withResolvers<void>();
+    const mover = createMover({
+      version: '1.0.0',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => undefined,
+      remove: () => undefined,
+      handOver: () => undefined,
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: () => Promise.reject(new Error('execve EACCES')),
+    });
+    backendControl.next = () =>
+      fakeBackend({
+        conversations: [{ session: { id: 'sess-chat', createdAt: 1 }, firstPrompt: 'hello', runs: [] }],
+      });
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [], reopen: { kind: 'id', id: 'sess-chat' }, backgroundCheck: { done: bg.promise } }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('ctrl+j: new line'), { timeout: 5000 })]);
+      expect(output()).toContain('v1.0.0');
+
+      harness.control.lockHeld = true;
+      harness.progress.value = { phase: 'downloading', version: '2.0.0', downloadedBytes: 0 };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('updating v2.0.0'), { timeout: 5000 })]);
+
+      harness.progress.value = { phase: 'downloading', version: '2.0.0', downloadedBytes: 42, totalBytes: 100 };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('updating v2.0.0 (42%)'), { timeout: 5000 })]);
+
+      harness.progress.value = { phase: 'installing', version: '2.0.0' };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('installing v2.0.0'), { timeout: 5000 })]);
+
+      // Open /model overlay to keep surface non-quiet so ready indicator appears
+      send('/model\r');
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('Models'), { timeout: 5000 })]);
+
+      harness.control.lockHeld = false;
+      harness.progress.value = undefined;
+      harness.state.value = { checkedAt: 10, outcome: { kind: 'installed', version: '2.0.0' }, announced: false };
+      bg.resolve();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('v2.0.0 ready · updating when idle'), { timeout: 5000 })]);
+      expect(output()).not.toContain('v2.0.0\n');
+      expect(output()).not.toContain('v1.0.0 →');
+
+      // Once overlay closes, quiet point is reached and handover runs (fails in test -> clears ready indicator)
+      const beforeRelease = output().length;
+      send('\u001b');
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(beforeRelease)).toContain('Could not restart into v2.0.0'), { timeout: 5000 })]);
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(beforeRelease)).toContain('ctrl+j: new line'), { timeout: 5000 })]);
+
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
+      closeDescriptor();
+    }
+  }, 15_000);
+
+  it('renders static footer status in scrollback with reducedMotion and announces phases once in screenReader', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    fs.writeFileSync(paths.settingsFile, JSON.stringify({ tui: { screen: 'scrollback', reducedMotion: true } }));
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { harness, wiring, emitWatch } = await makeUpdate(context, home, '1.0.0');
+    const mover = createMover({
+      version: '1.0.0',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => undefined,
+      remove: () => undefined,
+      handOver: () => undefined,
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: () => Promise.reject(new Error('execve EACCES')),
+    });
+    backendControl.next = () => fakeBackend();
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
+      const startOffset = output().length;
+      harness.control.lockHeld = true;
+      harness.progress.value = { phase: 'downloading', version: '2.0.0', downloadedBytes: 42, totalBytes: 100 };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(startOffset)).toContain('updating v2.0.0 (42%)'), { timeout: 5000 })]);
+      const chunk = output().slice(startOffset);
+      for (const frame of SPINNER_FRAMES) expect(chunk).not.toContain(frame);
+
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
+      closeDescriptor();
+    }
+  });
+
+  it('announces update phases once per phase in screenReader mode without per-percent spam', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { harness, wiring, emitWatch } = await makeUpdate(context, home, '1.0.0');
+    const mover = createMover({
+      version: '1.0.0',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => undefined,
+      remove: () => undefined,
+      handOver: () => undefined,
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: () => Promise.reject(new Error('execve EACCES')),
+    });
+    backendControl.next = () => fakeBackend();
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [], screenReader: true }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('mode: manual'), { timeout: 5000 })]);
+      harness.control.lockHeld = true;
+      harness.progress.value = { phase: 'downloading', version: '2.0.0', downloadedBytes: 25, totalBytes: 100 };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('updating v2.0.0'), { timeout: 5000 })]);
+
+      const afterFirstDownload = output().length;
+      harness.progress.value = { phase: 'downloading', version: '2.0.0', downloadedBytes: 75, totalBytes: 100 };
+      emitWatch();
+      harness.progress.value = { phase: 'installing', version: '2.0.0' };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output().slice(afterFirstDownload)).toContain('installing v2.0.0'), { timeout: 5000 })]);
+
+      const drawn = output();
+      expect(drawn.match(/updating v2\.0\.0/g)).toHaveLength(1);
+      expect(drawn.match(/installing v2\.0\.0/g)).toHaveLength(1);
+      expect(drawn).not.toContain('75%');
+
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
       closeDescriptor();
     }
   });

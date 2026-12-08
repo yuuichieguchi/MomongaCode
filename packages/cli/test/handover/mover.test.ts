@@ -311,3 +311,37 @@ describe('whether a session that learned of a newer generation moves by itself (
     expect(large.mover.standing('1.2.4')).toBe('moves-at-quiet-point');
   });
 });
+
+describe('subscribePending', () => {
+  it('notifies when a newer version is waiting for a quiet point and clears when refused or failed', async () => {
+    const { mover, state } = setup();
+    state.quiet = false;
+    const seen: (string | undefined)[] = [];
+    const unsubscribe = mover.subscribePending?.((version) => seen.push(version));
+
+    await mover.learned('1.2.3', 'live');
+    await mover.learned('1.2.4', 'live');
+    expect(seen).toEqual([undefined, '1.2.4']);
+
+    mover.refuse('1.2.4', 'the installed program is still v1.2.3');
+    expect(seen).toEqual([undefined, '1.2.4', undefined]);
+
+    unsubscribe?.();
+    await mover.learned('1.2.5', 'live');
+    expect(seen).toEqual([undefined, '1.2.4', undefined]);
+  });
+
+  it('clears pending if exec fails when a quiet point arrives', async () => {
+    const { mover, state } = setup({ replace: new Error('execve EACCES') });
+    state.quiet = false;
+    const seen: (string | undefined)[] = [];
+    mover.subscribePending?.((version) => seen.push(version));
+
+    await mover.learned('1.2.4', 'live');
+    expect(seen).toEqual([undefined, '1.2.4']);
+
+    state.quiet = true;
+    await mover.check();
+    expect(seen).toEqual([undefined, '1.2.4', undefined]);
+  });
+});

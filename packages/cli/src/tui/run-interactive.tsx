@@ -15,7 +15,7 @@ import type { RunBounds, SessionOptions } from '../run/open-session.ts';
 import { SessionUpdatedError } from '../daemon/ensure-daemon.ts';
 import type { Reopen } from '../run/resolve-session.ts';
 import type { RootOptionShape } from '../root-dashdash.ts';
-import { announceUpdate, installedNewerVersion } from '../update/background.ts';
+import { announceUpdate, installedNewerVersion, readActiveUpdateProgress } from '../update/background.ts';
 import type { BackgroundCheckHandle, UpdateWiring } from '../update/background.ts';
 import { App } from './app.tsx';
 import type { TuiOutcome } from './app.tsx';
@@ -54,6 +54,7 @@ import { HANDOVER_FORMAT, recordFileOf } from '../handover/record.ts';
 import { adoptionOf, refuseStart } from '../handover/start.ts';
 import type { TuiAdoption, TuiMovePort, TuiSurface } from './handover.ts';
 import type { TuiSettingsPort } from './screen/notify.ts';
+import { createUpdateStatusTracker } from './update-status.ts';
 
 export type InteractiveOptions = SessionOptions & RunBounds & { prompt?: string; skill?: string; images?: readonly string[]; reopen?: Reopen; resumedIn?: string; rootOptions: readonly RootOptionShape[]; backgroundCheck?: BackgroundCheckHandle; screenReader?: boolean };
 
@@ -264,14 +265,26 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const externalEditor = terminalExternalEditor(ports, layer, launchOnTerminal);
   const noColor = noColorAsked(ports.env);
   let closed = false;
+  const updateTracker = createUpdateStatusTracker({
+    readProgress: () => readActiveUpdateProgress(update),
+    currentVersion: ports.version,
+    subscribePending: ports.handover.mover.subscribePending,
+    timers: ports.timers,
+  });
+  void updateTracker.refresh().catch((error: unknown) => moveFailures.push(error));
   const stopWatch = update.ports.watch?.(() => {
-    if (!closed) moving.port.probe();
+    if (closed) return;
+    moving.port.probe();
+    void updateTracker.refresh();
   });
   if (options.backgroundCheck !== undefined) {
     void options.backgroundCheck.done
       .then(async () => {
         if (closed) return;
+        await updateTracker.refresh();
+        if (closed) return;
         const foundNewer = await moving.probeNow();
+        await updateTracker.refresh();
         if (closed || foundNewer || updateNoticeCheck === undefined) return;
         await updateNoticeCheck;
         if (closed) return;
@@ -285,7 +298,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     await layer.startAnswered();
     const instance = render(
       <TerminalFrame layer={layer}>
-        <App backend={backend} terminal={{ state: layer.state, subscribe: layer.subscribe, subscribeScreen: layer.subscribeScreen, setScreen: layer.setScreen, setTitle: layer.setTitle, bell: layer.bell, desktopNotification: layer.desktopNotification, enable: layer.enable, disable: layer.disable, setKeysToChild: layer.setKeysToChild, input }} earlyInput={earlyInput} tuiSettings={tuiSettings} attentionTerminal={{ osc9: showsOsc9Notifications(ports.env), tmux: insideTmux(ports.env) }} move={moving.port} {...adopted} keyBindings={keyBindings} a11y={asked} copyOnSelect={tuiSettings.initial.copyOnSelect} now={() => ports.clock.now()} initialMode={options.permissionMode} startup={{ version: ports.version, home: ports.home }} colour={{ noColor, level: colorLevelOfDepth(terminal.stdout.getColorDepth()) }} {...(options.prompt === undefined ? {} : { initialPrompt: options.prompt })}
+        <App backend={backend} terminal={{ state: layer.state, subscribe: layer.subscribe, subscribeScreen: layer.subscribeScreen, setScreen: layer.setScreen, setTitle: layer.setTitle, bell: layer.bell, desktopNotification: layer.desktopNotification, enable: layer.enable, disable: layer.disable, setKeysToChild: layer.setKeysToChild, input }} earlyInput={earlyInput} tuiSettings={tuiSettings} attentionTerminal={{ osc9: showsOsc9Notifications(ports.env), tmux: insideTmux(ports.env) }} move={moving.port} updateStatus={updateTracker.source} {...adopted} keyBindings={keyBindings} a11y={asked} copyOnSelect={tuiSettings.initial.copyOnSelect} now={() => ports.clock.now()} initialMode={options.permissionMode} startup={{ version: ports.version, home: ports.home }} colour={{ noColor, level: colorLevelOfDepth(terminal.stdout.getColorDepth()) }} {...(options.prompt === undefined ? {} : { initialPrompt: options.prompt })}
           {...(options.skill === undefined ? {} : { initialSkill: options.skill })}
           {...(options.images === undefined ? {} : { initialImages: options.images })}
           {...(options.reopen === undefined ? {} : { reopen: options.reopen })}
@@ -305,6 +318,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   } finally {
     closed = true;
     stopWatch?.();
+    updateTracker.stop();
     earlyInput.stop();
     moving.detach();
     await layer.close();

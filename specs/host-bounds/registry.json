@@ -1802,6 +1802,22 @@
         ]
       },
       {
+        "name": "UPDATE_PROGRESS_LIVENESS_MS",
+        "file": "packages/cli/src/tui/update-status.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "PROGRESS_WRITE_INTERVAL_MS",
+        "file": "packages/cli/src/update/install.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "STAGED_NAME_BYTES",
         "file": "packages/cli/src/update/node-ports.ts",
         "lacks": [

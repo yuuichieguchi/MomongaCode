@@ -125,7 +125,11 @@ import { toolViewShown, toolViewWindow, useToolView, useToolViewOpening } from '
 import { useInspector } from './inspector/use-inspector.tsx';
 import type { InspectorController } from './inspector/use-inspector.tsx';
 import { useTranscriptView } from './screen/use-transcript-view.ts';
+import { every } from './screen/timers.ts';
 import type { ScreenTimers } from './screen/timers.ts';
+import { SPINNER_MS } from './terminal/marks.ts';
+import { EMPTY_UPDATE_STATUS_SOURCE, updateStatusAnnouncement, updateStatusForms } from './update-status.ts';
+import type { UpdateStatusSource } from './update-status.ts';
 import { createWaitStore, waitFactsOf } from './screen/waits.ts';
 import type { Phase, WaitState } from './screen/waits.ts';
 import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitingOf } from './screen/waiting-row.tsx';
@@ -196,6 +200,7 @@ export type AppProps = {
   keySettleMs?: number;
   earlyInput?: EarlyInput;
   move?: TuiMovePort;
+  updateStatus?: UpdateStatusSource;
   adoption?: TuiAdoption;
   now(): number;
   timers: ScreenTimers;
@@ -4327,6 +4332,15 @@ export function App(props: AppProps) {
   const shownHint = hint ?? view.toast;
   const footerOverlay = overlay?.kind === 'kept' ? overlay.shown : overlay;
   const panelModel = footerOverlay?.kind === 'pick' && footerOverlay.request.showModelInFooter === true && !a11y.screenReader ? footerModel() : undefined;
+  const updateSource = props.updateStatus ?? EMPTY_UPDATE_STATUS_SOURCE;
+  const currentUpdateStatus = useSyncExternalStore(updateSource.subscribe, updateSource.current);
+  const [updateTick, setUpdateTick] = useState(0);
+  const updateAnimating = (currentUpdateStatus?.kind === 'downloading' || currentUpdateStatus?.kind === 'installing') && !a11y.reducedMotion;
+  useEffect(() => {
+    if (!updateAnimating) return undefined;
+    return every(timers, SPINNER_MS, () => setUpdateTick((tick) => tick + 1));
+  }, [updateAnimating, timers]);
+  const updateForms = currentUpdateStatus === undefined || a11y.screenReader ? undefined : updateStatusForms(currentUpdateStatus, { tick: updateTick, reducedMotion: a11y.reducedMotion });
   const footerFacts = segmentsShown
     ? {
         mode: agentView === undefined ? mode : agentPillText(agentView),
@@ -4335,6 +4349,7 @@ export function App(props: AppProps) {
         imageInput,
         answer: shownHint,
         newline: newlineHintText(newlineKeyHint(keys, terminalState.negotiation)),
+        ...(updateForms === undefined ? {} : { update: updateForms }),
         ...modelFactOf(footerModel()),
       }
     : undefined;
@@ -4911,6 +4926,17 @@ export function App(props: AppProps) {
   useEffect(() => {
     say(planRow);
   }, [planRow]);
+  const announcedUpdate = useRef<string | undefined>(undefined);
+  const updateAnnouncement = currentUpdateStatus === undefined ? undefined : updateStatusAnnouncement(currentUpdateStatus);
+  useEffect(() => {
+    if (!a11y.screenReader || updateAnnouncement === undefined) {
+      announcedUpdate.current = undefined;
+      return;
+    }
+    if (announcedUpdate.current === updateAnnouncement.key) return;
+    announcedUpdate.current = updateAnnouncement.key;
+    say(updateAnnouncement.text);
+  }, [a11y.screenReader, updateAnnouncement?.key, updateAnnouncement?.text]);
   const thoughtWindow = thoughtWindowOf(allocation.viewport);
   useEffect(() => {
     setThoughtWindow(store, thoughtWindow);
@@ -5031,7 +5057,7 @@ export function App(props: AppProps) {
             ),
           footer: (
             <>
-              <Footer facts={footerFacts} panelModel={panelModel} showModel={panel !== undefined} hint={a11y.screenReader ? undefined : hint} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={footerWidth} rows={regionAllocation.footer - busyHintRows} keys={keys} />
+              <Footer facts={footerFacts} panelModel={panelModel} showModel={panel !== undefined} hint={a11y.screenReader ? undefined : hint} update={updateForms} unconnected={phase.kind === 'unconnected'} planRow={a11y.screenReader ? undefined : planRow} width={footerWidth} rows={regionAllocation.footer - busyHintRows} keys={keys} />
               {busyHintRow === undefined || busyHintRows === 0 ? null : (
                 <Text dimColor wrap="truncate">
                   {busyHintRow}
