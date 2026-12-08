@@ -28,7 +28,7 @@
       "caption": "Ask naturally — CodeGraph maps the whole repo with 80%+ fewer tokens",
       "steps": [
         { "do": "hold", "ms": 450 },
-        { "do": "type", "text": "Give me an overview of this codebase without reading full files." },
+        { "do": "type", "text": "Give me an overview of this codebase without reading full files with CodeGraph." },
         { "do": "wait", "for": "80.9% reduction" },
         { "do": "wait", "for": "Check what changed since git HEAD", "maxMs": 1200 },
         { "do": "focus", "on": "80.9% reduction", "ms": 1600, "zoom": 1.38 },
@@ -40,7 +40,7 @@
       "badge": "CodeGraph · AST Delta & Blast Radius",
       "caption": "Ask naturally — CodeGraph detects HEAD signature changes and every impacted caller",
       "steps": [
-        { "do": "type", "text": "What changed since git HEAD, and which callers of verifyToken are impacted?" },
+        { "do": "type", "text": "What changed since git HEAD, and which callers of verifyToken are impacted with CodeGraph?" },
         { "do": "wait", "for": "[signature_changed]" },
         { "do": "wait", "for": "Audit src/auth/config.ts with Z3 sovereign dry-run", "maxMs": 1200 },
         { "do": "focus", "on": "[signature_changed]", "ms": 1300, "zoom": 1.38 },
@@ -53,7 +53,7 @@
       "badge": "Sovereign Z3 + Proof-Carrying PR",
       "caption": "Offline Z3 non-interference check and <100ms Proof-Carrying PR CI gate",
       "steps": [
-        { "do": "type", "text": "Run an offline Z3 sovereign check on src/auth/config.ts to audit auth policy." },
+        { "do": "type", "text": "Run an offline Z3 sovereign dry-run on src/auth/config.ts with AdvisorConsult to audit auth policy." },
         { "do": "wait", "for": "export function SYM_001()" },
         { "do": "wait", "for": "Run /trace attest-pr to sign a PR proof bundle", "maxMs": 1200 },
         { "do": "focus", "on": "Sovereign Z3 proved", "ms": 1300, "zoom": 1.35 },

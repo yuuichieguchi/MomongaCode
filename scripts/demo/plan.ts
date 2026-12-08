@@ -81,7 +81,7 @@ export const DEMO_VIDEO_USAGE = [
   '  -h, --help                Show this help text',
   '',
   'Authoring guideline (scripts/demo/versions/<ver>.json):',
-  '  Prefer natural-language prompts triggering built-in AI tools over prerequisite slash commands.',
+  '  Prefer natural-language prompts that explicitly name the built-in AI tool (e.g. "with CodeGraph") over prerequisite slash commands.',
 ].join('\n');
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
