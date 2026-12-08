@@ -737,7 +737,7 @@ describe('runInteractive background update handover wiring', () => {
         ]);
         await Promise.race([
           unexpectedExit,
-          vi.waitFor(() => expect(chunks.join('')).toContain('shift+enter: new line'), { timeout: 5000 }),
+          vi.waitFor(() => expect(chunks.join('')).toContain('tokens: 0'), { timeout: 5000 }),
         ]);
         const drawn = chunks.join('');
         const sentToTerm = fs.readFileSync(screenFile, 'utf8');
