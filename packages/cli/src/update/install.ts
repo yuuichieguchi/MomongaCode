@@ -5,6 +5,8 @@ import type { CommandResult, CommandRunner, CommandTimedOut, PlaceFile, ReleaseS
 import { escapedLines } from '../terminal-writer.ts';
 import { UpdateError } from './errors.ts';
 import type { RetiringWork, StagedFile, UpdatePorts } from './ports.ts';
+import { downloadPercentOf } from './progress.ts';
+import type { UpdateProgress } from './progress.ts';
 import { readText, requestOrFail } from './release.ts';
 import type { Release } from './release.ts';
 import { CHECKSUMS_ASSET, assetNameFor, resolveUpdateSource } from './source.ts';
@@ -13,6 +15,8 @@ import { MOMONGA_LAUNCHES } from '../daemon/launcher.ts';
 import { daemonNotStartedText } from '../daemon/start-failure.ts';
 
 export const CANDIDATE_CHECK_TIMEOUT_MS = 30_000;
+
+export const PROGRESS_WRITE_INTERVAL_MS = 100;
 
 export const DAEMON_RESTART_REMEDIATION = 'run `momonga daemon start`';
 
@@ -132,14 +136,48 @@ const expectedChecksum = async (ports: UpdatePorts, target: UpdateTarget, releas
   return checksum;
 };
 
-const downloadInto = async (ports: UpdatePorts, url: string, staged: StagedFile, signal: AbortSignal): Promise<string> => {
+const writeProgress = async (ports: Pick<UpdatePorts, 'progress'>, progress: UpdateProgress): Promise<void> => {
+  try {
+    await ports.progress?.write(progress);
+  } catch {
+    // Progress reporting is advisory and must never break an update install.
+  }
+};
+
+export const clearProgress = async (ports: Pick<UpdatePorts, 'progress'>): Promise<void> => {
+  try {
+    await ports.progress?.clear();
+  } catch {
+    // Progress cleanup is advisory and must never mask an install outcome.
+  }
+};
+
+const downloadInto = async (ports: UpdatePorts, url: string, staged: StagedFile, version: string, signal: AbortSignal): Promise<string> => {
   const what = 'downloading the release executable';
   const response = await requestOrFail(ports, url, signal, 'download_failed', what);
+  const totalBytes = response.contentLength;
+  if (totalBytes !== undefined) {
+    await writeProgress(ports, { phase: 'downloading', version, downloadedBytes: 0, totalBytes });
+  }
   const hash = createHash('sha256');
+  let downloadedBytes = 0;
+  let lastPercent = 0;
+  let lastWrittenAt = ports.clock.now();
   try {
     for await (const chunk of response.body) {
       hash.update(chunk);
       await staged.write(chunk);
+      downloadedBytes += chunk.byteLength;
+      if (totalBytes !== undefined) {
+        const progress: Extract<UpdateProgress, { phase: 'downloading' }> = { phase: 'downloading', version, downloadedBytes, totalBytes };
+        const percent = downloadPercentOf(progress) ?? 0;
+        const now = ports.clock.now();
+        if ((percent !== lastPercent && now - lastWrittenAt >= PROGRESS_WRITE_INTERVAL_MS) || downloadedBytes >= totalBytes) {
+          lastPercent = percent;
+          lastWrittenAt = now;
+          await writeProgress(ports, progress);
+        }
+      }
     }
   } catch (error) {
     if (signal.aborted) throw error;
@@ -236,12 +274,14 @@ export const installLocked = async (ports: UpdatePorts, update: UpdateTarget, re
   const { signal } = options;
   const target = await ports.fs.realpath(ports.self.execPath);
   const directory = path.dirname(target);
+  await writeProgress(ports, { phase: 'downloading', version: release.version.text, downloadedBytes: 0 });
   await inDirectory(directory, () => ports.fs.removeLeftovers(directory));
   const expected = await expectedChecksum(ports, update, release, directory, signal);
   const staged = await inDirectory(directory, async () => ports.fs.stage(directory, await ports.fs.modeOf(target)));
   try {
-    const actual = await downloadInto(ports, releaseUrl(update.source, release, update.asset), staged, signal);
+    const actual = await downloadInto(ports, releaseUrl(update.source, release, update.asset), staged, release.version.text, signal);
     await staged.close();
+    await writeProgress(ports, { phase: 'installing', version: release.version.text });
     if (actual !== expected) {
       throw new UpdateError('checksum_mismatch', `sha256 of ${update.asset} does not match ${CHECKSUMS_ASSET}: expected ${expected}, got ${actual}`, {
         remediation: 'nothing was installed; try again later',
@@ -274,6 +314,7 @@ export const installRelease = async (ports: UpdatePorts, update: UpdateTarget, r
   try {
     return await installLocked(ports, update, release, options);
   } finally {
+    await clearProgress(ports);
     lock.release();
   }
 };

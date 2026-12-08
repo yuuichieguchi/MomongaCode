@@ -3,7 +3,7 @@ import type { CliClock, SelfExecutable, Sink, SpawnDetached } from '../ports.ts'
 
 export type HttpRequest = { headers: Readonly<Record<string, string>>; signal: AbortSignal };
 
-export type HttpResponse = { status: number; body: AsyncIterable<Uint8Array> };
+export type HttpResponse = { status: number; body: AsyncIterable<Uint8Array>; contentLength?: number };
 
 export type UpdateHttp = { get(url: string, request: HttpRequest): Promise<HttpResponse> };
 
@@ -24,6 +24,13 @@ export type UpdateLock = { acquire(): Promise<UpdateLockHandle | undefined>; isH
 
 export type UpdateStateStore = { readonly file: string; read(): Promise<string | undefined>; write(state: unknown): Promise<void> };
 
+export type UpdateProgressStore = {
+  readonly file: string;
+  read(): Promise<string | undefined>;
+  write(progress: unknown): Promise<void>;
+  clear(): Promise<void>;
+};
+
 export type RetiringWork = { steps: number; jobs: number; versions: string[]; notKnown: string[] };
 
 export type DaemonProbe = { running(): Promise<boolean>; retiring(): Promise<RetiringWork>; readyBoundMs(): Promise<number> };
@@ -41,6 +48,7 @@ export type UpdatePorts = {
   run: BoundedCommandRunner;
   lock: UpdateLock;
   state: UpdateStateStore;
+  progress?: UpdateProgressStore;
   daemon: DaemonProbe;
   autoUpdates(): Promise<boolean>;
   spawnDetached: SpawnDetached;

@@ -7,7 +7,7 @@ import { modelWithEffort } from '../effort.ts';
 
 export type FooterModel = { readonly name: string; readonly effort?: string };
 
-export type FooterFacts = { mode: string | undefined; tokens: number; contextPercent: number | undefined; imageInput: boolean; answer: string | undefined; newline: string | undefined; model?: FooterModel };
+export type FooterFacts = { mode: string | undefined; tokens: number; contextPercent: number | undefined; imageInput: boolean; answer: string | undefined; newline: string | undefined; update?: readonly string[] | undefined; model?: FooterModel };
 
 const SHORTEST_CUT_WIDTH = 2;
 
@@ -57,16 +57,28 @@ export const fit = (segments: readonly RowSegment[], width: number): string => {
 
 const modeForms = (mode: string, cycle: string): string[] => [...(cycle === '' ? [] : [`mode: ${mode} (${cycle})`]), `mode: ${mode}`, mode];
 
-export const footerSegments = (facts: FooterFacts, keys: KeyTable, showModel = false): RowSegment[] => [
-  ...(facts.answer === undefined ? [] : [{ side: 'right' as const, forms: [facts.answer] }]),
-  { side: 'left', forms: [`tokens: ${formatTokens(facts.tokens)}`] },
-  { side: 'left', forms: [`context: ${facts.contextPercent === undefined ? 'unknown' : `${facts.contextPercent}%`}`] },
-  ...(showModel && facts.model !== undefined ? [{ side: 'left' as const, forms: modelForms(facts.model) }] : []),
-  ...(facts.imageInput ? [{ side: 'left' as const, forms: [IMAGE_HINT] }] : []),
-  ...(facts.answer !== undefined || facts.newline === undefined ? [] : [{ side: 'right' as const, forms: [facts.newline] }]),
-];
+const segmentsOf = (facts: FooterFacts, showModel: boolean, updateBeforeContext: boolean): RowSegment[] => {
+  const update = facts.answer === undefined && facts.update !== undefined && facts.update.length > 0 ? facts.update : undefined;
+  const contextSegment: RowSegment = { side: 'left', forms: [`context: ${facts.contextPercent === undefined ? 'unknown' : `${facts.contextPercent}%`}`] };
+  const updateSegment: RowSegment[] = update === undefined ? [] : [{ side: 'right', forms: update }];
+  return [
+    ...(facts.answer === undefined ? [] : [{ side: 'right' as const, forms: [facts.answer] }]),
+    { side: 'left', forms: [`tokens: ${formatTokens(facts.tokens)}`] },
+    ...(updateBeforeContext ? [...updateSegment, contextSegment] : [contextSegment, ...updateSegment]),
+    ...(showModel && facts.model !== undefined ? [{ side: 'left' as const, forms: modelForms(facts.model) }] : []),
+    ...(facts.imageInput ? [{ side: 'left' as const, forms: [IMAGE_HINT] }] : []),
+    ...(facts.answer !== undefined || update !== undefined || facts.newline === undefined ? [] : [{ side: 'right' as const, forms: [facts.newline] }]),
+  ];
+};
 
-export const footerRow = (facts: FooterFacts, width: number, keys: KeyTable, showModel = false): string => fit(footerSegments(facts, keys, showModel), width);
+export const footerSegments = (facts: FooterFacts, _keys: KeyTable, showModel = false): RowSegment[] => segmentsOf(facts, showModel, false);
+
+export const footerRow = (facts: FooterFacts, width: number, _keys: KeyTable, showModel = false): string => {
+  const update = facts.answer === undefined && facts.update !== undefined && facts.update.length > 0 ? facts.update : undefined;
+  const primary = fit(segmentsOf(facts, showModel, false), width);
+  if (update === undefined || update.some((form) => primary.includes(form))) return primary;
+  return fit(segmentsOf(facts, showModel, true), width);
+};
 
 export const infoSegments = (facts: FooterFacts, keys: KeyTable): RowSegment[] => [
   ...(facts.mode === undefined ? [] : [{ side: 'left' as const, forms: modeForms(facts.mode, keys.keyHint('mode.cycle')) }]),
@@ -77,13 +89,24 @@ export const infoRow = (facts: FooterFacts, width: number, keys: KeyTable): stri
 
 export const UNCONNECTED_FOOTER = 'no model connected · /login';
 
-export type FooterProps = { facts: FooterFacts | undefined; panelModel?: FooterModel | undefined; showModel?: boolean; hint: string | undefined; unconnected: boolean; planRow: string | undefined; width: number; rows: number; keys: KeyTable };
+export type FooterProps = { facts: FooterFacts | undefined; panelModel?: FooterModel | undefined; showModel?: boolean; hint: string | undefined; update?: readonly string[] | undefined; unconnected: boolean; planRow: string | undefined; width: number; rows: number; keys: KeyTable };
 
 export const planRowFits = (planRow: string | undefined, width: number): boolean => planRow !== undefined && displayWidth(escapeTerminalLine(planRow)) <= width;
 
-export function Footer({ facts, panelModel, showModel = false, hint, unconnected, planRow, width, rows, keys }: FooterProps) {
+const loneUpdateRow = (connection: string | undefined, update: readonly string[], width: number): string => {
+  if (connection !== undefined) {
+    const combined = fit([{ side: 'left', forms: [connection] }, { side: 'right', forms: update }], width);
+    if (update.some((form) => combined.includes(form))) return combined;
+  }
+  const single = fit([{ side: 'right', forms: update }], width);
+  const pad = Math.max(0, width - displayWidth(single));
+  return `${' '.repeat(pad)}${single}`;
+};
+
+export function Footer({ facts, panelModel, showModel = false, hint, update, unconnected, planRow, width, rows, keys }: FooterProps) {
   const connection = panelModel === undefined ? (unconnected ? UNCONNECTED_FOOTER : undefined) : fit([{ side: 'left', forms: modelForms(panelModel) }], width);
-  const lone = facts === undefined ? (hint ?? connection) : undefined;
+  const activeUpdate = update !== undefined && update.length > 0 ? update : undefined;
+  const lone = facts === undefined ? (hint ?? (activeUpdate !== undefined ? loneUpdateRow(connection, activeUpdate, width) : connection)) : undefined;
   return (
     <>
       {facts === undefined ? null : (

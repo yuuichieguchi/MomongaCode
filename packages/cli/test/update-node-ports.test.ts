@@ -231,7 +231,7 @@ describe('update state store', () => {
       await pollUntil(() => changes > beforeCurrent, { boundMs: 4000, description: 'polling detects current when fs.watch emits nothing' });
 
       stop();
-      expect(closedCount).toBe(2);
+      expect(closedCount).toBe(3);
       const afterStop = changes;
       const beforeSecond = secondChanges;
       await store.write({ checkedAt: 2, outcome: { kind: 'up_to_date' }, announced: true });

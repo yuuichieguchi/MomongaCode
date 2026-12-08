@@ -57,6 +57,7 @@ export type UpdateHarness = {
   spawned: SpawnedCheck[];
   released: { count: number };
   state: { value: unknown; writes: unknown[]; file: string };
+  progress: { value: unknown; writes: unknown[]; clears: number; file: string };
   targetBytes(): Buffer;
   directoryEntries(): string[];
 };
@@ -102,6 +103,7 @@ export const setupUpdate = async (context: TestContext, options: HarnessOptions 
   const spawned: SpawnedCheck[] = [];
   const released = { count: 0 };
   const state: UpdateHarness['state'] = { value: undefined, writes: [], file: path.join(root, '.momonga', 'state', 'update.json') };
+  const progress: UpdateHarness['progress'] = { value: undefined, writes: [], clears: 0, file: path.join(root, '.momonga', 'run', 'update-progress.json') };
   const self: SelfExecutable = options.scripted === true ? { kind: 'script', execPath: target, script: '/main.js' } : { kind: 'single-binary', execPath: target };
   const readText = (file: string): string | undefined => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined);
   const ports: UpdatePorts = {
@@ -150,6 +152,18 @@ export const setupUpdate = async (context: TestContext, options: HarnessOptions 
         state.writes.push(value);
       },
     },
+    progress: {
+      file: progress.file,
+      read: async () => (progress.value === undefined ? undefined : typeof progress.value === 'string' ? progress.value : JSON.stringify(progress.value)),
+      write: async (value) => {
+        progress.value = value;
+        progress.writes.push(value);
+      },
+      clear: async () => {
+        progress.value = undefined;
+        progress.clears += 1;
+      },
+    },
     daemon: { running: async () => control.daemonRunning, retiring: async () => control.retiring, readyBoundMs: async () => DAEMON_READY_BOUND_MS },
     autoUpdates: async () => control.autoUpdates,
     spawnDetached: (spec) => {
@@ -183,6 +197,7 @@ export const setupUpdate = async (context: TestContext, options: HarnessOptions 
     spawned,
     released,
     state,
+    progress,
     targetBytes: () => fs.readFileSync(target),
     directoryEntries: () => fs.readdirSync(dir).sort(),
   };
