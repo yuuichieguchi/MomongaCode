@@ -47,7 +47,12 @@ export type InkTerminal = { suspendTerminal(): Promise<InkSuspension> };
 
 export type ScreenRequest = { type: 'notice'; text: string } | { type: 'redraw' };
 
-export type HandoverTerminal = { screen: ScreenMode; modes: TerminalModeName[] };
+export type HandoverTerminal = {
+  screen: ScreenMode;
+  modes: TerminalModeName[];
+  backgroundColor?: string | null;
+  synchronizedOutput?: boolean;
+};
 
 export type TerminalState = {
   screen: ScreenMode;
@@ -453,12 +458,26 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     releasedInk = undefined;
     hook();
     setRaw(true);
-    startBatch = 'done';
-    resolveStartWait();
     screen = terminal.screen;
     for (const name of terminal.modes) enabled.add(name);
     mouseAnswered = enabled.has('mouse');
-    negotiation = negotiationFrom(state);
+    negotiation = negotiationFrom(state, {
+      answersEnded: true,
+      backgroundColor: typeof terminal.backgroundColor === 'string' ? terminal.backgroundColor : undefined,
+      synchronizedOutput: terminal.synchronizedOutput,
+    });
+    if (terminal.backgroundColor === undefined) {
+      startBatch = 'waiting';
+      if (startTimer !== undefined) {
+        timers.clearTimeout(startTimer);
+        startTimer = undefined;
+      }
+      output.writeSync(`${BACKGROUND_QUERY}${DEVICE_ATTRIBUTES_QUERY}`);
+      repliesOwed += 1;
+    } else {
+      startBatch = 'done';
+      resolveStartWait();
+    }
     rewriteTitle();
     publish();
     releaseInk(held).catch(options.onFailure);
@@ -515,7 +534,12 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     },
     bell: () => output.writeSync(BEL),
     desktopNotification: (text, { tmux }) => output.writeSync(tmux ? tmuxPassthrough(notificationSequence(text)) : notificationSequence(text)),
-    handoverTerminal: () => ({ screen, modes: inTableOrder(enabled) }),
+    handoverTerminal: () => ({
+      screen,
+      modes: inTableOrder(enabled),
+      backgroundColor: negotiation.backgroundColor ?? null,
+      ...(synchronizedOutputReported(negotiation) ? { synchronizedOutput: true } : {}),
+    }),
     state: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener);

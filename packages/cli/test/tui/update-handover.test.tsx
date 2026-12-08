@@ -658,4 +658,105 @@ describe('runInteractive background update handover wiring', () => {
       closeDescriptor();
     }
   });
+
+  it('preserves 24-bit truecolor fills across handover with carried backgroundColor and when adopting a legacy handover without backgroundColor', async (context) => {
+    const makeRecord = (fromVersion: string, toVersion: string): TuiRecord => ({
+      format: HANDOVER_FORMAT,
+      fromVersion,
+      toVersion,
+      session: 'sess-handover-color',
+      lastSeq: {},
+      kind: 'tui',
+      neg: 'kitty',
+      hint: 'shift+enter',
+      size: { columns: 100, rows: 30 },
+      input: { text: '', cursor: 0, historyIndex: null },
+      attachments: [],
+      notes: [],
+    });
+
+    for (const scenario of ['carried', 'legacy'] as const) {
+      const home = withTempDir(context, { asHome: true });
+      const paths = momongaPaths(home, process.platform, {});
+      await ensureMomongaDirs(paths);
+      const screenFile = path.join(home, 'screen');
+      const descriptor = fs.openSync(screenFile, 'w');
+      const stdin = Object.assign(new EventEmitter(), {
+        setRawMode: (on: boolean) => {
+          if (!on) return;
+          queueMicrotask(() => {
+            const sent = fs.readFileSync(screenFile, 'utf8');
+            if (sent.includes('\u001b]11;?')) {
+              stdin.emit('data', Buffer.from('\u001b]11;rgb:1e1e/1e1e/2e2e\u001b\\\u001b[?62;c'));
+            }
+          });
+        },
+        resume: () => undefined,
+        pause: () => undefined,
+      });
+      const chunks: string[] = [];
+      const stdout = Object.assign(new PassThrough(), {
+        fd: descriptor,
+        columns: 100,
+        rows: 30,
+        isTTY: true,
+        getColorDepth: () => 24,
+      });
+      stdout.on('data', (chunk: Buffer) => {
+        chunks.push(chunk.toString('utf8'));
+      });
+      const terminal = { stdin, stdout, colourOff: () => undefined } as unknown as Terminal;
+      const { wiring } = await makeUpdate(context, home, '2.0.0');
+      backendControl.next = () => fakeBackend({ conversations: [{ session: { id: 'sess-handover-color', createdAt: 1 }, firstPrompt: 'hi', runs: [] }] });
+      const record = makeRecord('1.0.0', '2.0.0');
+      const ports = makePorts(home, '2.0.0', {
+        args: [],
+        started: {
+          file: path.join(home, 'handover.json'),
+          parsed: { kind: 'record', record },
+          terminal: {
+            screen: 'fullscreen',
+            modes: ['alt-screen', 'bracketed-paste', 'color-scheme', 'kitty-keys'],
+            ...(scenario === 'carried' ? { backgroundColor: 'rgb:1e1e/1e1e/2e2e', synchronizedOutput: true } : {}),
+          },
+        },
+        mover: { attach: () => () => undefined, learned: async () => undefined, check: async () => undefined, refuse: () => undefined, standing: () => 'cannot-move' },
+        removeRecord: () => undefined,
+        relaunchResuming,
+      });
+
+      const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
+      const unexpectedExit = running.then((code) => {
+        throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(chunks.join(''))}`);
+      });
+      try {
+        await Promise.race([
+          unexpectedExit,
+          vi.waitFor(() => expect(chunks.join('')).toContain(CLEAR_BEFORE_FIRST_FRAME), { timeout: 5000 }),
+        ]);
+        await Promise.race([
+          unexpectedExit,
+          vi.waitFor(() => expect(chunks.join('')).toContain('shift+enter: new line'), { timeout: 5000 }),
+        ]);
+        const drawn = chunks.join('');
+        const sentToTerm = fs.readFileSync(screenFile, 'utf8');
+        // Filled card/input surfaces (▗▄ / ▝▀) are only enabled once backgroundColor is reported before the first frame.
+        expect(drawn, `scenario=${scenario}`).toContain('▗▄');
+        expect(drawn, `scenario=${scenario}`).toContain('▝▀');
+        expect(drawn, `scenario=${scenario}`).not.toContain('╭────────────╮');
+        if (scenario === 'carried') {
+          expect(drawn).toContain('\u001b[?2026h');
+          expect(sentToTerm).not.toContain('\u001b]11;?');
+        } else {
+          expect(sentToTerm).toContain('\u001b]11;?');
+        }
+      } finally {
+        stdin.emit('data', Buffer.from('\u0004'));
+        await vi.waitFor(() => expect(chunks.join('')).toContain('again to exit'), { timeout: 5000 }).catch(() => undefined);
+        stdin.emit('data', Buffer.from('\u0004'));
+        await running.catch(() => undefined);
+        fs.closeSync(descriptor);
+      }
+    }
+  }, 15_000);
 });
