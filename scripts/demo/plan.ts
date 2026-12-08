@@ -79,6 +79,9 @@ export const DEMO_VIDEO_USAGE = [
   '  --readme                  Build a version-free 3-scene README demo (Desktop TUI, /terminal, proofs)',
   '  --update-readme-gif       Also copy generated GIF to docs/assets/momongacode-demo.gif',
   '  -h, --help                Show this help text',
+  '',
+  'Authoring guideline (scripts/demo/versions/<ver>.json):',
+  '  Prefer natural-language prompts triggering built-in AI tools over prerequisite slash commands.',
 ].join('\n');
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

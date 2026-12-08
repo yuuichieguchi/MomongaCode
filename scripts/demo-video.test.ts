@@ -355,11 +355,18 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     });
   });
 
-  it('loads the repository 0.8.0 version override with 4 scenes and keeps --readme on 3 scenes', () => {
+  it('loads the repository 0.8.0 version override with 3 natural-language-first scenes and keeps --readme on 3 scenes', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const plan080 = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.8.0']));
     expect(plan080.version).toBe('0.8.0');
-    expect(plan080.scenes.map((scene) => scene.id)).toEqual(['codegraph-tokens', 'codegraph-delta', 'codegraph-tool', 'v08-verification']);
+    expect(plan080.scenes.map((scene) => scene.id)).toEqual(['codegraph-tokens', 'codegraph-delta', 'v08-verification']);
+    for (const scene of plan080.scenes) {
+      const firstType = scene.steps.find((step) => step.do === 'type');
+      expect(firstType?.do).toBe('type');
+      if (firstType?.do === 'type') {
+        expect(firstType.text.startsWith('/')).toBe(false);
+      }
+    }
     expect(plan080.project?.gitCommit).toBe(true);
     expect(plan080.highlights).toEqual(['CodeGraph (80%+ fewer tokens)', 'Z3 Sovereign Split-Execution', 'Proof-Carrying PR CI Gate']);
 

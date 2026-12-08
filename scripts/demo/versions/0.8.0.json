@@ -24,49 +24,39 @@
   "scenes": [
     {
       "id": "codegraph-tokens",
-      "badge": "CodeGraph · Token Reduction",
-      "caption": "/context graph builds an L0 symbol skeleton with 80%+ fewer tokens",
+      "badge": "CodeGraph · 80%+ Token Reduction",
+      "caption": "Ask naturally — CodeGraph maps the whole repo with 80%+ fewer tokens",
       "steps": [
         { "do": "hold", "ms": 450 },
-        { "do": "type", "text": "/context graph" },
-        { "do": "wait", "for": "% reduction" },
-        { "do": "focus", "on": "tokens:", "ms": 1700, "zoom": 1.38 },
-        { "do": "hold", "ms": 600 }
-      ]
-    },
-    {
-      "id": "codegraph-delta",
-      "badge": "CodeGraph · AST Symbol Delta",
-      "caption": "/context graph --since-head detects changed exports and impacted callers",
-      "steps": [
-        { "do": "type", "text": "/context graph --since-head" },
-        { "do": "wait", "for": "impacted modules" },
-        { "do": "focus", "on": "[signature_changed]", "ms": 1300, "zoom": 1.38 },
-        { "do": "focus", "on": "impacted modules", "ms": 1400, "zoom": 1.38 },
+        { "do": "type", "text": "Give me an overview of this codebase without reading full files." },
+        { "do": "wait", "for": "80.9% reduction" },
+        { "do": "wait", "for": "Check what changed since git HEAD", "maxMs": 1200 },
+        { "do": "focus", "on": "80.9% reduction", "ms": 1600, "zoom": 1.38 },
         { "do": "hold", "ms": 500 }
       ]
     },
     {
-      "id": "codegraph-tool",
-      "badge": "CodeGraph · Blast Radius AI Tool",
-      "caption": "Ask in plain language — CodeGraph maps reverse-importers without full file reads",
+      "id": "codegraph-delta",
+      "badge": "CodeGraph · AST Delta & Blast Radius",
+      "caption": "Ask naturally — CodeGraph detects HEAD signature changes and every impacted caller",
       "steps": [
-        { "do": "type", "text": "Map verifyToken blast radius in src/auth/token.ts with CodeGraph — no full reads." },
-        { "do": "wait", "for": "CodeGraph importersOf=src/auth/token.ts" },
-        { "do": "wait", "for": "zero full-file reads", "maxMs": 1200 },
-        { "do": "focus", "on": "CodeGraph importersOf=src/auth/token.ts", "ms": 1200, "zoom": 1.38 },
-        { "do": "focus", "on": "zero full-file reads", "ms": 1500, "zoom": 1.35 },
+        { "do": "type", "text": "What changed since git HEAD, and which callers of verifyToken are impacted?" },
+        { "do": "wait", "for": "[signature_changed]" },
+        { "do": "wait", "for": "Audit src/auth/config.ts with Z3 sovereign dry-run", "maxMs": 1200 },
+        { "do": "focus", "on": "[signature_changed]", "ms": 1300, "zoom": 1.38 },
+        { "do": "focus", "on": "2 direct importers", "ms": 1400, "zoom": 1.35 },
         { "do": "hold", "ms": 500 }
       ]
     },
     {
       "id": "v08-verification",
       "badge": "Sovereign Z3 + Proof-Carrying PR",
-      "caption": "Offline Z3 non-interference proof and <100ms Proof-Carrying PR CI gate",
+      "caption": "Offline Z3 non-interference check and <100ms Proof-Carrying PR CI gate",
       "steps": [
-        { "do": "type", "text": "/advisor --sovereign --dry-run --file src/auth/config.ts Audit auth policy" },
-        { "do": "wait", "for": "[Sovereign Z3 proved:" },
-        { "do": "focus", "on": "[Sovereign Z3 proved:", "ms": 1300, "zoom": 1.35 },
+        { "do": "type", "text": "Run an offline Z3 sovereign check on src/auth/config.ts to audit auth policy." },
+        { "do": "wait", "for": "export function SYM_001()" },
+        { "do": "wait", "for": "Run /trace attest-pr to sign a PR proof bundle", "maxMs": 1200 },
+        { "do": "focus", "on": "Sovereign Z3 proved", "ms": 1300, "zoom": 1.35 },
         { "do": "type", "text": "/trace attest-pr --out pr-proof.json" },
         { "do": "wait", "for": "Proof-Carrying PR bundle signed" },
         { "do": "hold", "ms": 500 },
@@ -79,8 +69,16 @@
   ],
   "replies": [
     { "tool": "LoadTools", "args": { "names": ["CodeGraph"] } },
-    { "tool": "CodeGraph", "args": { "importersOf": "src/auth/token.ts", "includeEdges": true } },
-    { "text": "Mapped src/auth/token.ts with CodeGraph (zero full-file reads): 2 direct importers (src/api/middleware.ts, src/auth/session.ts) and 3 transitive callers (src/api/routes.ts, src/app.ts, src/billing/invoice.ts) — 6 impacted modules including token.ts." },
-    { "text": "Update verifyToken callers in src/auth/session.ts" }
+    { "tool": "CodeGraph", "args": { "includeSkeleton": false } },
+    { "text": "CodeGraph mapped 8 modules (80.9% reduction: 1,292 vs 6,751 raw tokens, zero full-file reads): src/auth/ (config, token, session), src/api/ (middleware, routes), src/billing/ (invoice), src/app.ts." },
+    { "text": "Check what changed since git HEAD" },
+    { "tool": "LoadTools", "args": { "names": ["CodeGraph"] } },
+    { "tool": "CodeGraph", "args": { "sinceHead": true, "importersOf": "src/auth/token.ts", "includeSkeleton": false } },
+    { "text": "Detected [signature_changed] on src/auth/token.ts#verifyToken vs git HEAD.\nBlast radius: 2 direct importers (src/api/middleware.ts, src/auth/session.ts) and 3 transitive callers (src/api/routes.ts, src/app.ts, src/billing/invoice.ts) — 6 impacted modules." },
+    { "text": "Audit src/auth/config.ts with Z3 sovereign dry-run" },
+    { "tool": "LoadTools", "args": { "names": ["AdvisorConsult"] } },
+    { "tool": "AdvisorConsult", "args": { "sovereign": true, "dryRun": true, "focusFiles": ["src/auth/config.ts"], "question": "Audit auth policy" } },
+    { "text": "Sovereign Z3 proved non-interference offline: 12 confidential terms checked, 5 symbols alpha-renamed (SYM_001..SYM_005), 4 literals redacted — zero raw secrets leave this host." },
+    { "text": "Run /trace attest-pr to sign a PR proof bundle" }
   ]
 }
