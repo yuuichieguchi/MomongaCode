@@ -1635,63 +1635,89 @@ tr:target td {
 }
 
 .cards {
+  --trunk: var(--banner-fur);
+  --twig: color-mix(in srgb, var(--banner-membrane) 72%, transparent);
+  --knot: 1.65rem;
+  position: relative;
+  counter-reset: why-branch;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.5rem;
-  margin-top: 2rem;
+  max-width: 64rem;
+  margin: 2.75rem auto 0;
+}
+
+.cards::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - 1px);
+  top: -1.35rem;
+  height: 1.35rem;
+  border-left: 2px solid var(--trunk);
 }
 
 .tiles {
+  --twig: color-mix(in srgb, var(--banner-membrane) 65%, transparent);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: 1fr;
-  gap: 0.9rem;
-  margin-top: 2rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem 2rem;
+  max-width: 64rem;
+  margin: 2rem auto 0;
 }
 
 .tile {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 4.4rem;
-  padding: 0.9rem 1.05rem;
-  color: var(--page-text);
-  font-weight: 600;
+  justify-content: flex-start;
+  padding: 0.55rem 0.75rem 0.55rem 1.7rem;
+  color: var(--text-body);
+  font-weight: 550;
   font-size: 0.93rem;
-  line-height: 1.35;
-  text-align: center;
-  text-wrap: balance;
+  line-height: 1.4;
+  text-align: left;
   text-decoration: none;
-  background: var(--surface-recessed);
-  border: 1px solid var(--line-subtle);
-  border-radius: 12px;
-  transition: border-color 160ms ease, transform 160ms ease, color 160ms ease;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .tile::before {
   content: "";
   position: absolute;
-  top: 0.6rem;
-  left: 0.65rem;
-  width: 0.32rem;
-  height: 0.32rem;
-  border-radius: 50%;
-  background: var(--line-strong);
-  transition: background-color 160ms ease;
+  left: 0.35rem;
+  top: 50%;
+  width: 0.85rem;
+  height: 0.65rem;
+  transform: translateY(-75%);
+  background: transparent;
+  border-left: 1.5px solid var(--twig);
+  border-bottom: 1.5px solid var(--twig);
+  border-bottom-left-radius: 7px;
+  transition: border-color 150ms ease, border-width 150ms ease;
+}
+
+.tile-title {
+  display: block;
+  transition: color 150ms ease, transform 150ms ease;
 }
 
 .tile:hover,
 .tile:focus-visible {
-  color: var(--accent);
-  border-color: var(--line-strong);
-  transform: translateY(-2px);
+  background: var(--surface-recessed);
+  color: var(--page-text);
 }
 
 .tile:hover::before,
 .tile:focus-visible::before {
-  background: var(--banner-membrane);
+  border-color: var(--banner-membrane);
+  border-width: 2px;
+}
+
+.tile:hover .tile-title,
+.tile:focus-visible .tile-title {
+  color: var(--accent);
+  transform: translateX(3px);
 }
 
 .tile:focus-visible {
@@ -1701,31 +1727,95 @@ tr:target td {
 
 .card {
   position: relative;
+  counter-increment: why-branch;
   display: block;
-  padding: 1.85rem 2rem;
+  padding: 1.1rem 1.25rem 1.55rem;
   color: var(--page-text);
   text-decoration: none;
-  background: var(--surface-recessed);
-  border: 1px solid var(--line-subtle);
-  border-left: 3px solid var(--banner-membrane);
-  border-radius: 14px;
-  transition: border-color 160ms ease, transform 160ms ease;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+}
+
+.card:nth-child(odd) {
+  grid-column: 1;
+  padding-right: 2.85rem;
+  text-align: right;
 }
 
 .card:nth-child(even) {
-  border-left-color: var(--banner-fur);
+  grid-column: 2;
+  padding-left: 2.85rem;
+  text-align: left;
 }
 
-.card:hover,
-.card:focus-visible {
-  border-color: var(--line-strong);
-  border-left-color: var(--banner-membrane);
-  transform: translateY(-3px);
+.card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
 }
 
-.card:nth-child(even):hover,
-.card:nth-child(even):focus-visible {
-  border-left-color: var(--banner-fur);
+.card:nth-child(odd)::before {
+  right: -1px;
+  border-right: 2px solid var(--trunk);
+}
+
+.card:nth-child(even)::before {
+  left: -1px;
+  border-left: 2px solid var(--trunk);
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--knot) - 0.9rem);
+  width: 2.05rem;
+  height: calc(0.9rem + 2px);
+  border-bottom: 2px solid var(--twig);
+  pointer-events: none;
+  transition: border-color 160ms ease, border-width 160ms ease;
+}
+
+.card:nth-child(odd)::after {
+  right: -1px;
+  border-right: 2px solid var(--twig);
+  border-bottom-right-radius: 13px;
+}
+
+.card:nth-child(even)::after {
+  left: -1px;
+  border-left: 2px solid var(--twig);
+  border-bottom-left-radius: 13px;
+}
+
+.card:last-child::before {
+  bottom: auto;
+  height: calc(var(--knot) + 2px);
+  width: 2.05rem;
+  border-bottom: 2px solid var(--trunk);
+  transition: border-color 160ms ease, border-width 160ms ease;
+}
+
+.card:last-child:nth-child(odd)::before {
+  border-bottom-right-radius: 13px;
+}
+
+.card:last-child:nth-child(even)::before {
+  border-bottom-left-radius: 13px;
+}
+
+.card:last-child::after {
+  display: none;
+}
+
+.card:hover::after,
+.card:focus-visible::after,
+.card:last-child:hover::before,
+.card:last-child:focus-visible::before {
+  border-color: var(--banner-membrane);
+  border-width: 2.5px;
 }
 
 .card:focus-visible {
@@ -1734,23 +1824,54 @@ tr:target td {
 }
 
 .card-title {
-  margin: 0 0 0.6rem;
-  font-size: 1.32rem;
+  margin: 0 0 0.5rem;
+  font-size: 1.28rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.35;
+  line-height: 1.32;
   text-wrap: balance;
+  transition: color 160ms ease, transform 160ms ease;
 }
 
-.card:hover .card-title {
+.card-title::before {
+  content: counter(why-branch, decimal-leading-zero);
+  display: block;
+  margin-bottom: 0.35rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: var(--trunk);
+  transition: color 160ms ease;
+}
+
+.card:hover .card-title,
+.card:focus-visible .card-title {
   color: var(--accent);
+}
+
+.card:nth-child(odd):hover .card-title,
+.card:nth-child(odd):focus-visible .card-title {
+  transform: translateX(-3px);
+}
+
+.card:nth-child(even):hover .card-title,
+.card:nth-child(even):focus-visible .card-title {
+  transform: translateX(3px);
+}
+
+.card:hover .card-title::before,
+.card:focus-visible .card-title::before {
+  color: var(--banner-membrane);
 }
 
 .card-text {
   margin: 0;
   color: var(--text-body);
-  font-size: 0.98rem;
-  line-height: 1.65;
+  font-size: 0.96rem;
+  line-height: 1.62;
+  text-wrap: balance;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1762,7 +1883,13 @@ tr:target td {
   .stage-live,
   .stage-cursor,
   .card,
+  .card::before,
+  .card::after,
+  .card-title,
+  .card-title::before,
   .tile,
+  .tile::before,
+  .tile-title,
   .copy,
   .heading-anchor {
     animation: none !important;
@@ -1770,10 +1897,10 @@ tr:target td {
   }
 
   .hero-stage:hover,
-  .card:hover,
-  .card:focus-visible,
-  .tile:hover,
-  .tile:focus-visible {
+  .card:hover .card-title,
+  .card:focus-visible .card-title,
+  .tile:hover .tile-title,
+  .tile:focus-visible .tile-title {
     transform: none;
   }
 }
@@ -1791,27 +1918,17 @@ tr:target td {
   gap: 1.5rem;
 }
 
-@media (max-width: 64rem) {
-  .tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 50rem) {
+@media (max-width: 56rem) {
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.2rem 1.5rem;
   }
 }
 
-@media (max-width: 32rem) {
+@media (max-width: 34rem) {
   .tiles {
-    gap: 0.75rem;
-  }
-
-  .tile {
-    min-height: 4rem;
-    padding: 0.75rem 0.5rem;
-    font-size: 0.95rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
   }
 }
 
@@ -1905,6 +2022,52 @@ tr:target td {
 
   .cards {
     grid-template-columns: minmax(0, 1fr);
+    margin-top: 2rem;
+  }
+
+  .cards::before {
+    left: 0.35rem;
+    top: -0.95rem;
+    height: 0.95rem;
+  }
+
+  .card,
+  .card:nth-child(odd),
+  .card:nth-child(even) {
+    grid-column: 1;
+    padding: 0.95rem 0.5rem 1.25rem 2.35rem;
+    text-align: left;
+  }
+
+  .card:nth-child(odd)::before,
+  .card:nth-child(even)::before {
+    left: 0.35rem;
+    right: auto;
+    border-left: 2px solid var(--trunk);
+    border-right: 0;
+  }
+
+  .card:nth-child(odd)::after,
+  .card:nth-child(even)::after {
+    left: 0.35rem;
+    right: auto;
+    width: 1.55rem;
+    border-left: 2px solid var(--twig);
+    border-right: 0;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 0;
+  }
+
+  .card:last-child:nth-child(odd)::before,
+  .card:last-child:nth-child(even)::before {
+    width: 1.55rem;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 0;
+  }
+
+  .card:nth-child(odd):hover .card-title,
+  .card:nth-child(odd):focus-visible .card-title {
+    transform: translateX(3px);
   }
 
   .hero h1 {
