@@ -14,7 +14,13 @@ import {
   insertAcpDropUpProvider,
   unkeyedListableLocalAddresses,
 } from '../../src/tui/screen/model-drop-up.ts';
-import { cascadingDropUpHitAt, cascadingDropUpPlacement } from '../../src/tui/screen/drop-up.tsx';
+import {
+  cascadingDropUpHitAt,
+  cascadingDropUpPlacement,
+  cascadingDropUpTooltipPlacement,
+  dropUpTooltipPlacement,
+  infoModelTooltipPlacement,
+} from '../../src/tui/screen/drop-up.tsx';
 import { capabilitiesOf, listedEntryOf } from '../fake-backend.ts';
 import { CHATGPT, account } from '../fake-plan-gateway.tsx';
 
@@ -222,7 +228,7 @@ describe('model-drop-up provider discovery and catalog merging', () => {
     const erroredPlan = applyProviderError(planProvider, 'network down', [configuredGpt], 'chatgpt/gpt-6-luna', (id) => id.replace(/^[^/]+\//, ''));
     expect(erroredPlan.status).toBe('error');
     expect(erroredPlan.models).toEqual([
-      { id: '__error__', label: 'network down', active: false, disabled: true },
+      { id: '__error__', label: 'network down', active: false, disabled: true, truncate: 'end' },
       { id: 'chatgpt/gpt-6-luna', label: 'gpt-6-luna', active: true, action: { kind: 'configured', modelId: 'chatgpt/gpt-6-luna' } },
     ]);
 
@@ -504,5 +510,136 @@ describe('cascadingDropUpPlacement and cascadingDropUpHitAt', () => {
     expect(crampedRight.mode).toBe('single-pane');
     if (crampedRight.mode !== 'single-pane') throw new Error('expected single-pane');
     expect(crampedRight.showing).toBe('models');
+  });
+});
+
+describe('drop-up tooltip placement and error row truncation', () => {
+  it('marks error rows for end truncation', () => {
+    const provider = {
+      id: 'api:custom',
+      label: 'custom (API)',
+      active: false,
+      status: 'loading' as const,
+      models: [],
+      source: { kind: 'configured-only' as const, provider: 'custom' },
+    };
+    const errored = applyProviderError(provider, 'Connection refused while listing models from server', [], undefined, (id) => id);
+    expect(errored.models[0]?.truncate).toBe('end');
+  });
+
+  it('computes framed, borderless, hidden, wrapped, and horizontally clamped tooltip placements', () => {
+    const framed = dropUpTooltipPlacement('srv-127.0.0.1-11435/qwen3.5:4b', 10, 15, 80);
+    expect(framed).toEqual({
+      left: 10,
+      rowFrom: 12,
+      rowTo: 14,
+      boxWidth: 34,
+      totalRows: 3,
+      framed: true,
+      lines: ['srv-127.0.0.1-11435/qwen3.5:4b'],
+    });
+
+    const borderless = dropUpTooltipPlacement('srv-127.0.0.1-11435/qwen3.5:4b', 5, 3, 80);
+    expect(borderless?.framed).toBe(false);
+    expect(borderless?.rowFrom).toBe(2);
+    expect(borderless?.rowTo).toBe(2);
+
+    expect(dropUpTooltipPlacement('srv-127.0.0.1-11435/qwen3.5:4b', 5, 1, 80)).toBeUndefined();
+
+    const wrapped = dropUpTooltipPlacement('srv-127.0.0.1-11435/very-long-model-identifier-0123456789', 40, 12, 30);
+    expect(wrapped).toBeDefined();
+    expect(wrapped!.framed).toBe(true);
+    expect(wrapped!.lines.length).toBeGreaterThan(1);
+    expect(wrapped!.boxWidth).toBeLessThanOrEqual(30);
+    expect(wrapped!.left).toBeLessThanOrEqual(30 - wrapped!.boxWidth);
+
+    // Extremely narrow availableRows (framed, 1 text row above) truncates trailing overflow with …
+    const tightRows = dropUpTooltipPlacement('aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 0, 4, 15);
+    expect(tightRows).toBeDefined();
+    expect(tightRows!.lines).toHaveLength(1);
+    expect(tightRows!.lines[0]).toMatch(/…$/);
+  });
+
+  it('shows cascading tooltip only for truncated rows and anchors above both panes', () => {
+    const providers = [
+      {
+        id: 'p0',
+        label: 'OpenAI',
+        active: false,
+        status: 'ready' as const,
+        models: [{ id: 'm0', label: 'gpt-6-luna', active: false }],
+        source: { kind: 'configured-only' as const, provider: 'openai' },
+      },
+      {
+        id: 'p1',
+        label: 'Anthropic',
+        active: false,
+        status: 'ready' as const,
+        models: [{ id: 'm1', label: 'claude', active: false }],
+        source: { kind: 'configured-only' as const, provider: 'anthropic' },
+      },
+      {
+        id: 'p2',
+        label: 'Ollama (http://127.0.0.1:11435)',
+        active: true,
+        status: 'ready' as const,
+        models: [
+          { id: 'm2', label: 'short-model', active: true },
+          { id: 'm3', label: 'srv-127.0.0.1-11435/qwen3.5:4b', active: false },
+          { id: 'm4', label: 'srv-127.0.0.1-11435/llama3.2:latest (not on server)', active: false, disabled: true },
+        ],
+        source: { kind: 'configured-only' as const, provider: 'ollama' },
+      },
+      {
+        id: 'p3',
+        label: 'Google',
+        active: false,
+        status: 'ready' as const,
+        models: [{ id: 'm5', label: 'gemini', active: false }],
+        source: { kind: 'configured-only' as const, provider: 'google' },
+      },
+      {
+        id: 'p4',
+        label: 'xAI',
+        active: false,
+        status: 'ready' as const,
+        models: [{ id: 'm6', label: 'grok', active: false }],
+        source: { kind: 'configured-only' as const, provider: 'xai' },
+      },
+    ];
+    // Constrain terminal width so right pane clamps narrower than 'srv-127.0.0.1-11435/qwen3.5:4b'
+    // providerIndex=2 aligns models lower than providers.rowFrom so providers.rowFrom < models.rowFrom
+    const placement = cascadingDropUpPlacement(providers, 2, 0, 'models', true, 70, 70, 0, { from: 40, to: 52 }, 24, 10);
+    expect(placement.mode).toBe('two-pane');
+    if (placement.mode !== 'two-pane' || placement.models === undefined) throw new Error('expected two-pane');
+    expect(placement.providers.rowFrom).toBeLessThan(placement.models.rowFrom);
+
+    // Non-truncated row produces no tooltip
+    expect(
+      cascadingDropUpTooltipPlacement(providers, 2, 0, 0, 0, 'models', placement, { source: 'hover', pane: 'models', index: 0 }, 0, 70),
+    ).toBeUndefined();
+
+    // Truncated model row (even when disabled) anchors above Math.min(providers.rowFrom, models.rowFrom)
+    const modelTip = cascadingDropUpTooltipPlacement(providers, 2, 0, 1, 0, 'models', placement, { source: 'hover', pane: 'models', index: 1 }, 0, 70);
+    expect(modelTip).toBeDefined();
+    expect(modelTip!.rowTo).toBe(placement.providers.rowFrom - 1);
+    expect(modelTip!.lines.join('')).toContain('srv-127.0.0.1-11435/qwen3.5:4b');
+
+    const disabledTip = cascadingDropUpTooltipPlacement(providers, 2, 0, 1, 0, 'models', placement, { source: 'hover', pane: 'models', index: 2 }, 0, 70);
+    expect(disabledTip).toBeDefined();
+    expect(disabledTip!.lines.join('')).toContain('not on server');
+
+    // Keyboard source uses activePane selection
+    const kbTip = cascadingDropUpTooltipPlacement(providers, 2, 0, 1, 0, 'models', placement, { source: 'keyboard' }, 0, 70);
+    expect(kbTip?.lines.join('')).toContain('srv-127.0.0.1-11435/qwen3.5:4b');
+  });
+
+  it('right-aligns infoModelTooltipPlacement only when InfoRow model label is truncated', () => {
+    expect(infoModelTooltipPlacement('ollama/qwen3.5:4b', 'ollama/qwen3.5:4b', 60, 24, 0, 80)).toBeUndefined();
+    const tip = infoModelTooltipPlacement('srv-127.0.0.1-11435/qwen3.5:4b', 'srv-127.0.…qwen3.5:4b', 60, 24, 0, 80);
+    expect(tip).toBeDefined();
+    expect(tip!.rowTo).toBe(23);
+    expect(tip!.left + tip!.boxWidth).toBe(59);
+    expect(tip!.lines).toEqual(['srv-127.0.0.1-11435/qwen3.5:4b']);
   });
 });

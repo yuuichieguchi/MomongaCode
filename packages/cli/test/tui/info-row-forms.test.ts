@@ -14,10 +14,10 @@ describe('the model and effort segment of the info row (3.2 forms)', () => {
     expect(infoRow(withModel('qwen3.8:27b'), 36)).toBe(`${MODE} qwen3.8:27b`);
   });
 
-  it('then cuts the name from its right end with …', () => {
-    expect(infoRow(withModel('qwen3.8:27b'), 35)).toBe(`${MODE} qwen3.8:2…`);
-    expect(infoRow(withModel('qwen3.8:27b'), 30)).toBe(`${MODE} qwen…`);
-    expect(infoRow(withModel('qwen3.8:27b'), 27)).toBe(`${MODE} q…`);
+  it('then cuts the name from its middle with …', () => {
+    expect(infoRow(withModel('qwen3.8:27b'), 35)).toBe(`${MODE} qwen…8:27b`);
+    expect(infoRow(withModel('qwen3.8:27b'), 30)).toBe(`${MODE} qw…7b`);
+    expect(infoRow(withModel('qwen3.8:27b'), 27)).toBe(`${MODE} …b`);
   });
 
   it('removes the segment only when not even one character and … fit', () => {
@@ -25,8 +25,8 @@ describe('the model and effort segment of the info row (3.2 forms)', () => {
   });
 
   it('cuts by display width, never splitting a wide character', () => {
-    expect(infoRow(withModel('qwen日本'), 31)).toBe(`${MODE}  qwen…`);
-    expect(infoRow(withModel('qwen日本'), 32)).toBe(`${MODE} qwen日…`);
+    expect(infoRow(withModel('qwen日本'), 31)).toBe(`${MODE} qwe…本`);
+    expect(infoRow(withModel('qwen日本'), 32)).toBe(`${MODE}  qwe…本`);
   });
 
   it('never shows the effort without its model, at any width', () => {

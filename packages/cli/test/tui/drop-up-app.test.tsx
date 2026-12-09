@@ -1027,8 +1027,8 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
     );
 
     try {
-      await untilFrame(narrow.app, (shown) => shown.includes('gpt-6-lu'));
-      const modelHit = hitCoords(narrow.app, 'gpt-6-lu', 1);
+      await untilFrame(narrow.app, (shown) => shown.includes('…luna'));
+      const modelHit = hitCoords(narrow.app, '…luna', 1);
       click(narrow.terminal, modelHit.row, modelHit.col);
       await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('OpenAI') && stripVTControlCharacters(shown).includes('xAI'));
       // Narrow screen: only providers pane shown until drilling in
@@ -1100,6 +1100,235 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
       expect(readStoredSettings(place.userFile).models.start).toBe('grok/model-01');
     } finally {
       wide.app.unmount();
+    }
+  });
+});
+
+describe('middle truncation and full-name tooltips in model selection UIs', () => {
+  const REAL_TIMING = { now: Date.now, timers: systemTiming };
+  const OLLAMA_ADDR = 'http://127.0.0.1:11434';
+  const SRV_ADDR = 'http://127.0.0.1:11435';
+  const SRV_PROVIDER = 'srv-127.0.0.1-11435';
+  const SRV_QWEN = `${SRV_PROVIDER}/qwen3.5:4b`;
+  const SRV_LLAMA = `${SRV_PROVIDER}/llama3.2:latest`;
+  const SRV_SHORT = `${SRV_PROVIDER}/short`;
+
+  const makeLongPlace = () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: SRV_QWEN,
+          models: [
+            { adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b' },
+            { adapter: 'ollama', provider: SRV_PROVIDER, baseUrl: SRV_ADDR, id: 'qwen3.5:4b' },
+            { adapter: 'ollama', provider: SRV_PROVIDER, baseUrl: SRV_ADDR, id: 'llama3.2:latest' },
+            { adapter: 'ollama', provider: SRV_PROVIDER, baseUrl: SRV_ADDR, id: 'short' },
+          ],
+        }),
+        null,
+        2,
+      ),
+    );
+    return place;
+  };
+
+  it('middle-truncates long model rows in narrow right pane and shows full-name tooltip on hover and keyboard navigation', async () => {
+    const place = makeLongPlace();
+    const detectedServer: DetectedLocalServer = {
+      kind: 'generic',
+      provider: SRV_PROVIDER,
+      address: SRV_ADDR,
+      models: [
+        { id: 'qwen3.5:4b', tools: 'yes', contextWindow: 32768 },
+        { id: 'llama3.2:latest', tools: 'yes', contextWindow: 131072 },
+        { id: 'short', tools: 'yes', contextWindow: 8192 },
+      ],
+    };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b', 'ollama/llama3.2:latest', SRV_QWEN, SRV_LLAMA, SRV_SHORT],
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b']), detectedServer],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: SRV_QWEN },
+        dismissed: { 'invite:chatgpt': 'x' },
+      },
+      {},
+      { columns: 150, rows: 30 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes(SRV_QWEN));
+      const modelBtn = hitCoords(app, `${SRV_QWEN}   ↑`, 1);
+      click(terminal, modelBtn.row, modelBtn.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes(`✓ ${SRV_PROVIDER}`));
+
+      const srvHit = hitCoords(app, `✓ ${SRV_PROVIDER}`, 1);
+      terminal.emit(mouse('move', srvHit.row, srvHit.col, 'none'));
+
+      // Right pane is clamped (~22 cols -> 16 text cols), so both long models middle-truncate distinctly
+      const opened = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('srv-127…en3.5:4b') && plain.includes('srv-127…2:latest');
+      });
+      expect(stripVTControlCharacters(opened)).not.toContain('srv-127.0.0.1-11435/…');
+      expect(stripVTControlCharacters(opened)).not.toContain('srv-127.0.0.1-11435/llama3.2');
+
+      // Hovering truncated model row shows full-name tooltip above the panes
+      const llamaRow = hitCoords(app, 'srv-127…2:latest', 2);
+      terminal.emit(mouse('move', llamaRow.row, llamaRow.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('srv-127.0.0.1-11435/llama3.2:latest'));
+      const tipRow = hitCoords(app, 'srv-127.0.0.1-11435/llama3.2:latest').row;
+      const paneTopRow = hitCoords(app, 'srv-127…en3.5:4b').row - 1;
+      expect(tipRow).toBeLessThan(paneTopRow);
+
+      // Hovering non-truncated row ('Ollama' in left pane) clears tooltip
+      const ollamaRow = hitCoords(app, 'Ollama', 1);
+      terminal.emit(mouse('move', ollamaRow.row, ollamaRow.col, 'none'));
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('srv-127.0.0.1-11435/llama3.2:latest'));
+
+      // Hover srv-127.0.0.1-11435 again, then truncated model row, then focus-out clears tooltip immediately
+      terminal.emit(mouse('move', srvHit.row, srvHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('srv-127…2:latest'));
+      const llamaRow2 = hitCoords(app, 'srv-127…2:latest', 2);
+      terminal.emit(mouse('move', llamaRow2.row, llamaRow2.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('srv-127.0.0.1-11435/llama3.2:latest'));
+      terminal.emit({ type: 'focus', direction: 'out' });
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('srv-127.0.0.1-11435/llama3.2:latest'));
+
+      // Keyboard navigation onto truncated row shows tooltip, moving left to non-truncated provider clears it, Esc closes everything
+      app.stdin.write(KEYS.up);
+      await untilFrame(app, (shown) => {
+        const lines = stripVTControlCharacters(shown).split('\n');
+        return lines.slice(0, paneTopRow).some((line) => line.includes('srv-127.0.0.1-11435/qwen3.5:4b'));
+      });
+      app.stdin.write(KEYS.left);
+      await untilFrame(app, (shown) => {
+        const lines = stripVTControlCharacters(shown).split('\n');
+        return !lines.slice(0, paneTopRow).some((line) => line.includes('srv-127.0.0.1-11435/qwen3.5:4b'));
+      });
+      app.stdin.write(KEYS.right);
+      await untilFrame(app, (shown) => {
+        const lines = stripVTControlCharacters(shown).split('\n');
+        return lines.slice(0, paneTopRow).some((line) => line.includes('srv-127.0.0.1-11435/qwen3.5:4b'));
+      });
+      app.stdin.write(KEYS.escape);
+      await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return !plain.includes('srv-127…en3.5:4b') && !plain.split('\n').slice(0, paneTopRow).some((line) => line.includes('srv-127.0.0.1-11435/qwen3.5:4b'));
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('shows tooltip on disabled truncated model row without selecting it and on truncated InfoRow model hover', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    const LONG_MODEL = 'srv-127.0.0.1-11435/qwen3.5:4b-instruct-fp16';
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: LONG_MODEL,
+          models: [
+            { adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b-instruct-fp16' },
+            { adapter: 'ollama', provider: SRV_PROVIDER, baseUrl: SRV_ADDR, id: 'qwen3.5:4b-instruct-fp16' },
+            { adapter: 'ollama', provider: SRV_PROVIDER, baseUrl: SRV_ADDR, id: 'llama3.2:latest' },
+          ],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const detectedServer: DetectedLocalServer = {
+      kind: 'generic',
+      provider: SRV_PROVIDER,
+      address: SRV_ADDR,
+      models: [{ id: 'llama3.2:latest', tools: 'yes', contextWindow: 131072 }],
+    };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b-instruct-fp16', LONG_MODEL, SRV_LLAMA],
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b-instruct-fp16']), detectedServer],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: LONG_MODEL },
+        dismissed: { 'invite:chatgpt': 'x' },
+      },
+      {},
+      { columns: 42, rows: 24 },
+      REAL_TIMING,
+    );
+
+    try {
+      // Narrow InfoRow (42 cols) middle-truncates LONG_MODEL; hovering shows wrapped full-name tooltip
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('…') && shown.includes('fp16'));
+      const infoHit = hitCoords(app, 'fp16', 0);
+      terminal.emit(mouse('move', infoHit.row, infoHit.col, 'none'));
+      await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('srv-127.0.0.1-11435/qwen3.5:4b-instruc') && plain.includes('t-fp16');
+      });
+
+      // Moving off InfoRow clears the tooltip
+      terminal.emit(mouse('move', 2, 2, 'none'));
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes('srv-127.0.0.1-11435/qwen3.5:4b-instruc'));
+
+      // Re-resize wide enough for two-pane with clamped right pane (150 cols) and hover disabled (not on server) row
+      terminal.resize(150, 30);
+      await untilFrame(app, (shown) => shown.includes(LONG_MODEL));
+      const modelBtn = hitCoords(app, `${LONG_MODEL}   ↑`, 1);
+      click(terminal, modelBtn.row, modelBtn.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes(`✓ ${SRV_PROVIDER}`));
+
+      const srvHit = hitCoords(app, `✓ ${SRV_PROVIDER}`, 1);
+      terminal.emit(mouse('move', srvHit.row, srvHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('not on server)'));
+
+      const disabledRow = hitCoords(app, 'not on server)', 0);
+      terminal.emit(mouse('move', disabledRow.row, disabledRow.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes(`${LONG_MODEL} (not on server)`));
+
+      // Moving outside clears hover tooltip
+      terminal.emit(mouse('move', 2, 2, 'none'));
+      await untilFrame(app, (shown) => !stripVTControlCharacters(shown).includes(`${LONG_MODEL} (not on server)`));
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('keeps mode and effort drop-ups trailing-truncated with no tooltip', async () => {
+    const place = prepareModelsPlace([MODEL_A, MODEL_B], MODEL_A);
+    const { app, terminal } = await start(
+      {
+        models: [MODEL_A, MODEL_B],
+        reasoning: { [MODEL_A]: REASONING, [MODEL_B]: REASONING },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: MODEL_A, effort: 'medium' },
+      },
+      {},
+      { columns: 120, rows: 30 },
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('alpha  medium'));
+      const modeHit = hitCoords(app, 'manual', 1);
+      click(terminal, modeHit.row, modeHit.col);
+      const opened = await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('acceptEdits'));
+      const acceptHit = hitCoords(app, 'acceptEdits', 1);
+      terminal.emit(mouse('move', acceptHit.row, acceptHit.col, 'none'));
+      const plain = stripVTControlCharacters(app.lastFrame() ?? '');
+      // Mode drop-up fits all labels and shows no extra floating tooltip box above the pane
+      expect(opened).toBeTruthy();
+      expect(plain.match(/╭─+╮/g)?.length).toBe(1);
+    } finally {
+      app.unmount();
     }
   });
 });

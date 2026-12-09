@@ -67,8 +67,8 @@ import type { FooterModel } from './screen/footer.tsx';
 import { formatTokens } from '../format-tokens.ts';
 import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
-import { CascadingDropUpView, DropUpView, cascadingDropUpHitAt, cascadingDropUpPlacement, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, nextEnabledDropUpIndex, singlePaneModelItems } from './screen/drop-up.tsx';
-import type { CascadingDropUpPlacement, DropUpItem, DropUpKind, DropUpPlacement } from './screen/drop-up.tsx';
+import { CascadingDropUpView, DropUpTooltipView, DropUpView, cascadingDropUpHitAt, cascadingDropUpPlacement, cascadingDropUpTooltipPlacement, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, infoModelTooltipPlacement, nextEnabledDropUpIndex, singlePaneModelItems } from './screen/drop-up.tsx';
+import type { CascadingDropUpPlacement, DropUpItem, DropUpKind, DropUpPlacement, DropUpTooltipSource } from './screen/drop-up.tsx';
 import { allConfiguredMissingFromServer, applyAcpAccountRow, applyPlanCatalog, applyProviderError, applyServiceModels, buildModelDropUpProviders, entriesOwnedByProvider, insertAcpDropUpProvider, unkeyedListableLocalAddresses } from './screen/model-drop-up.ts';
 import type { ModelDropUpAction, ModelDropUpModelItem, ModelDropUpProvider } from './screen/model-drop-up.ts';
 import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
@@ -503,12 +503,27 @@ export function App(props: AppProps) {
   const [sidebarHoveredRow, setSidebarHoveredRow] = useState<number | undefined>(undefined);
   const [dropUp, setDropUpState] = useState<DropUpState | undefined>(undefined);
   const dropUpRef = useRef<DropUpState | undefined>(undefined);
+  const [dropUpTooltip, setDropUpTooltipState] = useState<DropUpTooltipSource | undefined>(undefined);
+  const dropUpTooltipRef = useRef<DropUpTooltipSource | undefined>(undefined);
   const dropUpCheckRef = useRef<AbortController | undefined>(undefined);
   const dropUpFetchControllersRef = useRef<Map<string, AbortController>>(new Map());
   const dropUpStartedFetchesRef = useRef<Set<string>>(new Set());
   const dropUpEditRef = useRef<ModelsEdit | undefined>(undefined);
   const dropUpOpenSeq = useRef(0);
   const dropUpAllowedRef = useRef(false);
+  const sameDropUpTooltip = (a: DropUpTooltipSource | undefined, b: DropUpTooltipSource | undefined): boolean => {
+    if (a === b) return true;
+    if (a === undefined || b === undefined || a.source !== b.source) return false;
+    if (a.source === 'keyboard') return true;
+    if (b.source !== 'hover' || a.pane !== b.pane) return false;
+    if ('back' in a || 'back' in b) return 'back' in a && 'back' in b;
+    return a.index === b.index;
+  };
+  const setDropUpTooltip = (next: DropUpTooltipSource | undefined): void => {
+    if (sameDropUpTooltip(dropUpTooltipRef.current, next)) return;
+    dropUpTooltipRef.current = next;
+    setDropUpTooltipState(next);
+  };
   const cancelDropUpCheck = (): void => {
     dropUpOpenSeq.current += 1;
     dropUpCheckRef.current?.abort();
@@ -519,7 +534,10 @@ export function App(props: AppProps) {
     dropUpEditRef.current = undefined;
   };
   const setDropUp = (next: DropUpState | undefined): void => {
-    if (next === undefined) cancelDropUpCheck();
+    if (next === undefined) {
+      cancelDropUpCheck();
+      setDropUpTooltip(undefined);
+    }
     dropUpRef.current = next;
     setDropUpState(next);
   };
@@ -3621,6 +3639,7 @@ export function App(props: AppProps) {
         if (activeDropUp.kind === 'model') {
           if (menuAction === 'menu.left') {
             if (activeDropUp.activePane === 'models') setDropUp({ ...activeDropUp, activePane: 'providers' });
+            setDropUpTooltip({ source: 'keyboard' });
             return;
           }
           if (menuAction === 'menu.right') {
@@ -3628,6 +3647,7 @@ export function App(props: AppProps) {
             if (activeDropUp.activePane === 'providers' && selected !== undefined && selected.disabled !== true && selected.models.length > 0) {
               selectModelDropUpProvider(activeDropUp, activeDropUp.providerIndex, 'models', true);
             }
+            setDropUpTooltip({ source: 'keyboard' });
             return;
           }
           if (menuAction === 'menu.up' || menuAction === 'menu.down') {
@@ -3648,6 +3668,7 @@ export function App(props: AppProps) {
                 });
               }
             }
+            setDropUpTooltip({ source: 'keyboard' });
             return;
           }
           if (menuAction === 'menu.run' || menuAction === 'menu.complete') {
@@ -3655,6 +3676,7 @@ export function App(props: AppProps) {
             if (activeDropUp.activePane === 'providers') {
               if (selected !== undefined && selected.disabled !== true && selected.models.length > 0) {
                 selectModelDropUpProvider(activeDropUp, activeDropUp.providerIndex, 'models', true);
+                setDropUpTooltip({ source: 'keyboard' });
               }
               return;
             }
@@ -4392,6 +4414,21 @@ export function App(props: AppProps) {
     dropUpShown !== undefined && dropUpShown.kind === 'model' && dropUpModelAnchor !== undefined
       ? cascadingDropUpPlacement(dropUpShown.providers, dropUpShown.providerIndex, dropUpShown.providerTop, dropUpShown.activePane, dropUpShown.modelsOpen, columns, screenColumns, place.offset, dropUpModelAnchor, dropUpAnchorRow, dropUpMaxRows)
       : undefined;
+  const dropUpTooltipPlacementShown =
+    dropUpShown !== undefined && dropUpShown.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined
+      ? cascadingDropUpTooltipPlacement(
+          dropUpShown.providers,
+          dropUpShown.providerIndex,
+          dropUpShown.providerTop,
+          dropUpShown.modelIndex,
+          dropUpShown.modelTop,
+          dropUpShown.activePane,
+          cascadingDropUpRenderedPlacement,
+          dropUpTooltip,
+          place.offset,
+          screenColumns,
+        )
+      : undefined;
   usePromptPointer({
     terminal: columnTerminal,
     active: fullscreen && !switching,
@@ -4437,9 +4474,13 @@ export function App(props: AppProps) {
         screenRow,
         localCol,
       );
-      if (dropHit === 'outside') return false;
+      if (dropHit === 'outside') {
+        if (dropUpTooltipRef.current?.source === 'hover') setDropUpTooltip(undefined);
+        return false;
+      }
       if (dropHit.pane === 'providers') {
         if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
+          setDropUpTooltip({ source: 'hover', pane: 'providers', index: dropHit.hit.index });
           const provider = activeDropUp.providers[dropHit.hit.index];
           if (
             provider !== undefined &&
@@ -4448,12 +4489,19 @@ export function App(props: AppProps) {
           ) {
             selectModelDropUpProvider(activeDropUp, dropHit.hit.index, 'providers', true);
           }
+        } else {
+          setDropUpTooltip(undefined);
         }
       } else if (typeof dropHit.hit === 'object' && dropHit.hit.kind === 'item') {
+        setDropUpTooltip({ source: 'hover', pane: 'models', index: dropHit.hit.index });
         const item = activeDropUp.providers[activeDropUp.providerIndex]?.models[dropHit.hit.index];
         if (item !== undefined && item.disabled !== true && (dropHit.hit.index !== activeDropUp.modelIndex || activeDropUp.activePane !== 'models')) {
           setDropUp({ ...activeDropUp, modelsOpen: true, activePane: 'models', modelIndex: dropHit.hit.index });
         }
+      } else if (dropHit.hit === 'back') {
+        setDropUpTooltip({ source: 'hover', pane: 'models', back: true });
+      } else {
+        setDropUpTooltip(undefined);
       }
       return true;
     }
@@ -4482,6 +4530,7 @@ export function App(props: AppProps) {
         localCol,
       );
       if (dropHit === 'outside') return false;
+      if (dropUpTooltipRef.current?.source === 'hover') setDropUpTooltip(undefined);
       if (dropHit.pane === 'providers') {
         const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
         const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, delta);
@@ -4521,18 +4570,22 @@ export function App(props: AppProps) {
       if (dropHit === 'outside') return false;
       if (dropHit.pane === 'providers') {
         if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
+          setDropUpTooltip(undefined);
           const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? cascadingDropUpRenderedPlacement.providers.visibleRows : cascadingDropUpRenderedPlacement.pane.visibleRows;
           const nextTop = scrolledDropUpTop(activeDropUp.providerTop, activeDropUp.providers.length, visibleRows, dropHit.hit === 'more-up' ? -1 : 1);
           if (nextTop !== activeDropUp.providerTop) setDropUp({ ...activeDropUp, providerTop: nextTop });
         } else if (dropHit.hit !== 'frame') {
           const provider = activeDropUp.providers[dropHit.hit.index];
           if (provider !== undefined && provider.disabled !== true) {
+            setDropUpTooltip(undefined);
             selectModelDropUpProvider(activeDropUp, dropHit.hit.index, 'models', true);
           }
         }
       } else if (dropHit.hit === 'back') {
+        setDropUpTooltip(undefined);
         setDropUp({ ...activeDropUp, activePane: 'providers', modelsOpen: false });
       } else if (dropHit.hit === 'more-up' || dropHit.hit === 'more-down') {
+        setDropUpTooltip(undefined);
         const selected = activeDropUp.providers[activeDropUp.providerIndex];
         const modelCount = cascadingDropUpRenderedPlacement.mode === 'single-pane' ? singlePaneModelItems(selected).length : (selected?.models.length ?? 0);
         const visibleRows = cascadingDropUpRenderedPlacement.mode === 'two-pane' ? (cascadingDropUpRenderedPlacement.models?.visibleRows ?? 0) : cascadingDropUpRenderedPlacement.pane.visibleRows;
@@ -4777,6 +4830,7 @@ export function App(props: AppProps) {
   const onPointer = useEffectEvent((event: TerminalEvent): void => {
     if (event.type === 'focus' && event.direction === 'in') readBranchWhenTrusted();
     if (event.type === 'focus' && event.direction === 'out') {
+      setDropUpTooltip(undefined);
       setSidebarHoveredRow(undefined);
       keepHover(undefined);
     }
@@ -4805,6 +4859,31 @@ export function App(props: AppProps) {
   });
   useEffect(() => terminal.input.observe((event) => onPointer(event)), [terminal]);
   const shownHover = hovered !== undefined && hovered.screen === screenOfHover && fullscreen && !switching && !toolView.shown ? drawnHoverAt(hovered.at) : undefined;
+  const infoModelTooltipPlacementShown = (() => {
+    if (
+      dropUpShown !== undefined ||
+      !fullscreen ||
+      !inputShown ||
+      regionAllocation.info <= 0 ||
+      cardForm === 'bare' ||
+      a11y.screenReader ||
+      slashMenu.open ||
+      atMenu.open ||
+      settingsShown ||
+      inspector.shown ||
+      toolView.shown ||
+      panel !== undefined ||
+      shownHover?.place !== 'info' ||
+      shownHover.control !== 'model' ||
+      footerFacts?.model === undefined
+    ) {
+      return undefined;
+    }
+    const infoModel = infoLayout(footerFacts, columns, filled).model;
+    return infoModel === undefined
+      ? undefined
+      : infoModelTooltipPlacement(footerFacts.model.name, infoModel.label, infoModel.to, dropUpAnchorRow, place.offset, screenColumns);
+  })();
   const activeEditorSelected = (): boolean => {
     const route = keyRouteOf(routeFacts());
     if (route === 'editor' || route === 'shell' || route === 'menu' || route === 'suggestion') return hasSelection(editorRef.current);
@@ -5042,19 +5121,24 @@ export function App(props: AppProps) {
           terminalCursor: paneCursor === undefined ? null : <PaneCursor at={paneCursor} />,
           floating:
             dropUpShown !== undefined && dropUpShown.kind === 'model' && cascadingDropUpRenderedPlacement !== undefined ? (
-              <CascadingDropUpView
-                providers={dropUpShown.providers}
-                providerIndex={dropUpShown.providerIndex}
-                providerTop={dropUpShown.providerTop}
-                modelIndex={dropUpShown.modelIndex}
-                modelTop={dropUpShown.modelTop}
-                activePane={dropUpShown.activePane}
-                placement={cascadingDropUpRenderedPlacement}
-                screenOffset={place.offset}
-                filled={filled}
-              />
+              <>
+                <CascadingDropUpView
+                  providers={dropUpShown.providers}
+                  providerIndex={dropUpShown.providerIndex}
+                  providerTop={dropUpShown.providerTop}
+                  modelIndex={dropUpShown.modelIndex}
+                  modelTop={dropUpShown.modelTop}
+                  activePane={dropUpShown.activePane}
+                  placement={cascadingDropUpRenderedPlacement}
+                  screenOffset={place.offset}
+                  filled={filled}
+                />
+                {dropUpTooltipPlacementShown !== undefined ? <DropUpTooltipView placement={dropUpTooltipPlacementShown} filled={filled} /> : null}
+              </>
             ) : dropUpShown !== undefined && dropUpShown.kind !== 'model' && simpleDropUpPlacement !== undefined && simpleDropUpPlacement.visibleRows > 0 ? (
               <DropUpView items={dropUpShown.items} index={dropUpShown.index} top={dropUpShown.top} placement={simpleDropUpPlacement} screenOffset={place.offset} filled={filled} />
+            ) : infoModelTooltipPlacementShown !== undefined ? (
+              <DropUpTooltipView placement={infoModelTooltipPlacementShown} filled={filled} />
             ) : undefined,
         }}
       />

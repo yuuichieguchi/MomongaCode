@@ -92,9 +92,9 @@ const givenKeyForConnection = (connection: ResolvedConnection): GivenKey | undef
   return undefined;
 };
 
-const loadingModelsList = (): readonly ModelDropUpModelItem[] => [{ id: '__loading__', label: LOADING_MODELS_LABEL, active: false, disabled: true }];
+const loadingModelsList = (): readonly ModelDropUpModelItem[] => [{ id: '__loading__', label: LOADING_MODELS_LABEL, active: false, disabled: true, truncate: 'end' }];
 
-const emptyModelsList = (): readonly ModelDropUpModelItem[] => [{ id: '__empty__', label: NO_MODELS_LABEL, active: false, disabled: true }];
+const emptyModelsList = (): readonly ModelDropUpModelItem[] => [{ id: '__empty__', label: NO_MODELS_LABEL, active: false, disabled: true, truncate: 'end' }];
 
 const configuredItemOf = (entry: MomongaModelEntry, current: string | undefined, shownModel: (id: string) => string): ModelDropUpModelItem => ({
   id: entry.id,
@@ -430,7 +430,7 @@ export const applyAcpAccountRow = (
     return {
       ...provider,
       status: 'error',
-      models: [{ id: '__error__', label: row.cause, active: false, disabled: true }, ...configured],
+      models: [{ id: '__error__', label: row.cause, active: false, disabled: true, truncate: 'end' }, ...configured],
     };
   }
 
@@ -532,7 +532,7 @@ export const applyProviderError = (
   return {
     ...provider,
     status: 'error',
-    models: [{ id: '__error__', label: message, active: false, disabled: true }, ...configured],
+    models: [{ id: '__error__', label: message, active: false, disabled: true, truncate: 'end' }, ...configured],
   };
 };
 

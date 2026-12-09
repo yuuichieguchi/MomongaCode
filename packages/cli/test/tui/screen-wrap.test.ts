@@ -3,7 +3,7 @@ import { PROPERTY_TIMEOUT_MS } from '@momonga/testkit';
 import { assistantTextRows as assistantTextRowsWith, rowsOfEntry as rowsOfEntryWith } from '../../src/tui/screen/entry-rows.ts';
 import { createRowCache as createRowCacheWith } from '../../src/tui/screen/row-cache.ts';
 import { createTranscriptStore } from '../../src/tui/screen/store.ts';
-import { displayWidth, logicalText, wrapLine, wrapText } from '../../src/tui/screen/wrap.ts';
+import { cutMiddleToWidth, displayWidth, logicalText, wrapLine, wrapText } from '../../src/tui/screen/wrap.ts';
 import { appendEntry, foldEvent } from '../../src/tui/transcript.ts';
 import { eventOf, randomText, seeded, storeOf, ROW_FACTS, ROW_RENDERERS, ROW_SCHEDULE } from './screen-fakes.ts';
 import { NO_FILE_LINKS } from '../../src/tui/screen/file-links.ts';
@@ -285,5 +285,38 @@ describe('the row cache', () => {
     expect(cache.size()).toBe(100);
     cache.retain(store, 50, 59, 10, store.at(99).id);
     expect(cache.size()).toBe(10 + 10 + 10 + 1);
+  });
+});
+
+describe('cutMiddleToWidth', () => {
+  it('returns the original text when it already fits', () => {
+    expect(cutMiddleToWidth('ollama/qwen3.5:4b', 21)).toBe('ollama/qwen3.5:4b');
+    expect(cutMiddleToWidth('abc', 3)).toBe('abc');
+  });
+
+  it('truncates symmetrically around a single-cell ellipsis for odd and even widths', () => {
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 21)).toBe('srv-127.0.…qwen3.5:4b');
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 12)).toBe('srv-1…3.5:4b');
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 3)).toBe('s…b');
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 2)).toBe('…b');
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 1)).toBe('…');
+    expect(cutMiddleToWidth('srv-127.0.0.1-11435/qwen3.5:4b', 0)).toBe('');
+  });
+
+  it('respects wide CJK characters, emoji clusters, and combining marks without exceeding width', () => {
+    expect(cutMiddleToWidth('サーバー/モデル名テスト', 14)).toBe('サーバ…テスト');
+    expect(displayWidth(cutMiddleToWidth('👍🏽👍🏽👍🏽👍🏽👍🏽', 5))).toBeLessThanOrEqual(5);
+    expect(displayWidth(cutMiddleToWidth('e\u0301e\u0301e\u0301e\u0301', 3))).toBeLessThanOrEqual(3);
+  });
+
+  it('never exceeds the requested width across randomized inputs', () => {
+    const random = seeded(19);
+    for (let round = 0; round < 200; round += 1) {
+      const text = randomText(random, 40);
+      for (const width of [0, 1, 2, 3, 5, 12, 21]) {
+        const cut = cutMiddleToWidth(text, width);
+        expect(displayWidth(cut)).toBeLessThanOrEqual(width);
+      }
+    }
   });
 });

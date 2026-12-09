@@ -20,8 +20,8 @@ describe('the model line under a panel that asks for the model, at narrow widths
       [49, `${MODEL} (effort: medium)`],
       [48, MODEL],
       [32, MODEL],
-      [31, 'ollama/qwen3.8:27b-instruct-q4…'],
-      [24, 'ollama/qwen3.8:27b-inst…'],
+      [31, 'ollama/qwen3.8:…b-instruct-q4km'],
+      [24, 'ollama/qwen…nstruct-q4km'],
     ];
     for (const [columns, row] of expected) {
       await app.resize(columns, 30);

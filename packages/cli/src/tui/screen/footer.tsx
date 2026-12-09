@@ -1,7 +1,7 @@
 import { Text } from 'ink';
 import { formatTokens } from '../../format-tokens.ts';
 import type { KeyTable } from '../keys/table.ts';
-import { cutToWidth, displayWidth } from './wrap.ts';
+import { cutMiddleToWidth, displayWidth } from './wrap.ts';
 import { modelWithEffort } from '../effort.ts';
 
 export type FooterModel = { readonly name: string; readonly effort?: string };
@@ -21,7 +21,7 @@ export type FooterFacts = {
 const SHORTEST_CUT_WIDTH = 2;
 
 const cutNameForms = (name: string): string[] => {
-  const cuts = Array.from({ length: Math.max(displayWidth(name) - SHORTEST_CUT_WIDTH, 0) }, (_, offset) => cutToWidth(name, displayWidth(name) - 1 - offset));
+  const cuts = Array.from({ length: Math.max(displayWidth(name) - SHORTEST_CUT_WIDTH, 0) }, (_, offset) => cutMiddleToWidth(name, displayWidth(name) - 1 - offset));
   return [...new Set(cuts)].filter((cut) => displayWidth(cut) > 1);
 };
 

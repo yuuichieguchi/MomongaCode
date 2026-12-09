@@ -201,3 +201,32 @@ export const cutToWidth = (text: string, width: number): string => {
   }
   return `${text.slice(0, end)}${ELLIPSIS}`;
 };
+
+/** Symmetric 1/2 : 1/2 middle truncation keeping leading and trailing segments within width. */
+export const cutMiddleToWidth = (text: string, width: number): string => {
+  if (width <= 0) return '';
+  if (displayWidth(text) <= width) return text;
+  const ellipsisWidth = displayWidth(ELLIPSIS);
+  if (width <= ellipsisWidth) return ELLIPSIS;
+  const inner = width - ellipsisWidth;
+  const headBudget = Math.floor(inner / 2);
+  const tailBudget = inner - headBudget;
+  const segments = segmentsOf(text);
+  let headCount = 0;
+  let headUsed = 0;
+  for (const { width: cells } of segments) {
+    if (headUsed + cells > headBudget) break;
+    headUsed += cells;
+    headCount += 1;
+  }
+  const tail: string[] = [];
+  let tailUsed = 0;
+  for (let i = segments.length - 1; i >= headCount; i -= 1) {
+    const seg = segments[i]!;
+    if (tailUsed + seg.width > tailBudget) break;
+    tailUsed += seg.width;
+    tail.push(seg.segment);
+  }
+  const head = segments.slice(0, headCount).map((seg) => seg.segment).join('');
+  return `${head}${ELLIPSIS}${tail.reverse().join('')}`;
+};

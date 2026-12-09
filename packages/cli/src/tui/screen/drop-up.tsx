@@ -8,13 +8,15 @@ import { spanAt } from '../select.tsx';
 import type { ModelDropUpModelItem, ModelDropUpProvider } from './model-drop-up.ts';
 import { CARD_TEXT_LEFT, cardInnerWidth } from './card.tsx';
 import { borderOf, fillOf, selectionOver, styleOf } from './theme.ts';
-import { cutToWidth, displayWidth } from './wrap.ts';
+import { cutMiddleToWidth, cutToWidth, displayWidth, wrapLine } from './wrap.ts';
 
 export type DropUpKind = 'mode' | 'model' | 'effort';
 
 export type DropUpAlign = 'left' | 'right';
 
-export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly disabled?: boolean };
+export type DropUpTruncate = 'end' | 'middle';
+
+export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly disabled?: boolean; readonly truncate?: DropUpTruncate };
 
 export const firstEnabledDropUpIndex = (items: readonly DropUpItem[], preferred?: number): number | undefined => {
   if (preferred !== undefined && preferred >= 0 && preferred < items.length && items[preferred]?.disabled !== true) return preferred;
@@ -244,9 +246,23 @@ export const dropUpHitAt = (items: readonly DropUpItem[], top: number, placement
   return { kind: 'item', index: at };
 };
 
-const paddedText = (text: string, width: number): string => {
-  const cut = cutToWidth(text, width);
+export const dropUpTextWidth = (boxWidth: number, arrows = false): number => {
+  const contentWidth = Math.max(1, boxWidth - SIDE_CHROME_WIDTH);
+  return Math.max(1, contentWidth - MARK_WIDTH - (arrows ? ARROW_WIDTH : 0));
+};
+
+const paddedText = (text: string, width: number, truncate: DropUpTruncate = 'end'): string => {
+  const cut = truncate === 'middle' ? cutMiddleToWidth(text, width) : cutToWidth(text, width);
   return `${cut}${' '.repeat(Math.max(0, width - displayWidth(cut)))}`;
+};
+
+const dropUpSurfaceStyles = (filled: boolean) => {
+  const fill = filled ? fillOf('surface.cardHi') : undefined;
+  return {
+    fill,
+    frameStyle: fill === undefined ? borderOf('border') : { ...borderOf('border'), backgroundColor: fill },
+    bodyStyle: fill === undefined ? {} : { backgroundColor: fill },
+  };
 };
 
 export type DropUpViewProps = {
@@ -257,17 +273,16 @@ export type DropUpViewProps = {
   readonly screenOffset: number;
   readonly filled: boolean;
   readonly arrows?: boolean;
+  readonly truncate?: DropUpTruncate;
 };
 
-export function DropUpView({ items, index, top, placement, screenOffset, filled, arrows = false }: DropUpViewProps) {
+export function DropUpView({ items, index, top, placement, screenOffset, filled, arrows = false, truncate = 'end' }: DropUpViewProps) {
   if (placement.visibleRows === 0) return null;
   const span = spanAt(items.length, top, placement.visibleRows);
-  const fill = filled ? fillOf('surface.cardHi') : undefined;
-  const frameStyle = fill === undefined ? borderOf('border') : { ...borderOf('border'), backgroundColor: fill };
-  const bodyStyle = fill === undefined ? {} : { backgroundColor: fill };
+  const { fill, frameStyle, bodyStyle } = dropUpSurfaceStyles(filled);
   const selectedStyle = fill === undefined ? styleOf(['selection']) : selectionOver('surface.cardHi');
   const contentWidth = Math.max(1, placement.boxWidth - SIDE_CHROME_WIDTH);
-  const textWidth = Math.max(1, contentWidth - MARK_WIDTH - (arrows ? ARROW_WIDTH : 0));
+  const textWidth = dropUpTextWidth(placement.boxWidth, arrows);
   const renderMore = (direction: 'up' | 'down', count: number) => {
     const label = paddedText(`${direction === 'up' ? '↑' : '↓'} ${count} more`, contentWidth);
     return (
@@ -290,7 +305,8 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled,
         const selected = at === index && item.disabled !== true;
         const textStyle = item.disabled === true ? { dimColor: true, ...bodyStyle } : selected ? selectedStyle : bodyStyle;
         const suffix = arrows ? (item.disabled === true ? NO_SUBMENU_ARROW : SUBMENU_ARROW) : '';
-        const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth)}${suffix}`;
+        const itemTruncate = item.truncate ?? truncate;
+        const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth, itemTruncate)}${suffix}`;
         const line = paddedText(body, contentWidth);
         return (
           <Text key={item.id} wrap="truncate">
@@ -304,6 +320,169 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled,
       {placement.framed ? (
         <Text {...frameStyle} wrap="truncate">{`╰${'─'.repeat(edgeWidth)}╯`}</Text>
       ) : null}
+    </Box>
+  );
+}
+
+export type DropUpHoverTarget =
+  | { readonly pane: 'providers'; readonly index: number }
+  | { readonly pane: 'models'; readonly index: number }
+  | { readonly pane: 'models'; readonly back: true };
+
+export type DropUpTooltipSource =
+  | ({ readonly source: 'hover' } & DropUpHoverTarget)
+  | { readonly source: 'keyboard' };
+
+export type DropUpTooltipPlacement = {
+  readonly left: number;
+  readonly rowFrom: number;
+  readonly rowTo: number;
+  readonly boxWidth: number;
+  readonly totalRows: number;
+  readonly framed: boolean;
+  readonly lines: readonly string[];
+};
+
+/** Compute floating tooltip placement directly above an anchor row without overflowing screen bounds. */
+export const dropUpTooltipPlacement = (
+  text: string,
+  preferredLeft: number,
+  anchorRowFrom: number,
+  screenColumns: number,
+): DropUpTooltipPlacement | undefined => {
+  const clean = escapeTerminalLine(text);
+  const availableRows = Math.max(0, anchorRowFrom - 1);
+  if (availableRows === 0 || screenColumns < 3 || clean === '') return undefined;
+  const framed = availableRows >= 3 && screenColumns >= 5;
+  const sideChrome = framed ? SIDE_CHROME_WIDTH : 2;
+  const maxTextWidth = Math.max(1, screenColumns - sideChrome);
+  const maxTextRows = framed ? availableRows - 2 : availableRows;
+  const wrapped = wrapLine(clean, maxTextWidth, { links: false }).map((row) => row.text);
+  const lines =
+    wrapped.length <= maxTextRows
+      ? wrapped
+      : [...wrapped.slice(0, maxTextRows - 1), cutToWidth(wrapped.slice(maxTextRows - 1).join(''), maxTextWidth)];
+  const widestLine = Math.max(1, ...lines.map((line) => displayWidth(line)));
+  const boxWidth = Math.min(screenColumns, widestLine + sideChrome);
+  const left = Math.max(0, Math.min(preferredLeft, screenColumns - boxWidth));
+  const totalRows = lines.length + (framed ? 2 : 0);
+  const rowTo = anchorRowFrom - 1;
+  const rowFrom = rowTo - totalRows + 1;
+  return { left, rowFrom, rowTo, boxWidth, totalRows, framed, lines };
+};
+
+const visibleLabelAt = (items: readonly DropUpItem[], index: number, top: number, visibleRows: number): string | undefined => {
+  if (visibleRows === 0 || index < 0 || index >= items.length) return undefined;
+  const span = spanAt(items.length, top, visibleRows);
+  return index >= span.start && index < span.end ? items[index]?.label : undefined;
+};
+
+/** Compute full-name tooltip placement for a truncated provider/model row in the cascading drop-up. */
+export const cascadingDropUpTooltipPlacement = (
+  providers: readonly ModelDropUpProvider[],
+  providerIndex: number,
+  providerTop: number,
+  modelIndex: number,
+  modelTop: number,
+  activePane: 'providers' | 'models',
+  placement: CascadingDropUpPlacement,
+  tooltipSource: DropUpTooltipSource | undefined,
+  screenOffset: number,
+  screenColumns: number,
+): DropUpTooltipPlacement | undefined => {
+  if (tooltipSource === undefined) return undefined;
+  const selected = providers[providerIndex];
+  const modelItems = selected?.models ?? [];
+
+  const targetKind: 'providers' | 'models' = tooltipSource.source === 'hover' ? tooltipSource.pane : activePane;
+  const targetPane =
+    placement.mode === 'two-pane'
+      ? targetKind === 'providers'
+        ? placement.providers
+        : placement.models
+      : placement.showing === targetKind
+        ? placement.pane
+        : undefined;
+  if (targetPane === undefined || targetPane.visibleRows === 0) return undefined;
+
+  let label: string | undefined;
+  const arrows = targetKind === 'providers';
+  if (targetKind === 'providers') {
+    const index = tooltipSource.source === 'hover' && tooltipSource.pane === 'providers' ? tooltipSource.index : providerIndex;
+    label = visibleLabelAt(providers, index, providerTop, targetPane.visibleRows);
+  } else if (placement.mode === 'single-pane') {
+    const singleItems = singlePaneModelItems(selected);
+    const clampedTop = clampedSinglePaneModelTop(singleItems, modelTop, targetPane.visibleRows);
+    const singleIndex =
+      tooltipSource.source === 'hover'
+        ? 'back' in tooltipSource
+          ? 0
+          : tooltipSource.index + 1
+        : modelItems.length === 0
+          ? 0
+          : modelIndex + 1;
+    label = visibleLabelAt(singleItems, singleIndex, clampedTop, targetPane.visibleRows);
+  } else {
+    if (tooltipSource.source === 'hover' && 'back' in tooltipSource) return undefined;
+    const index = tooltipSource.source === 'hover' ? tooltipSource.index : modelIndex;
+    label = visibleLabelAt(modelItems, index, modelTop, targetPane.visibleRows);
+  }
+
+  if (label === undefined) return undefined;
+  const clean = escapeTerminalLine(label);
+  if (displayWidth(clean) <= dropUpTextWidth(targetPane.boxWidth, arrows)) return undefined;
+
+  const anchorRowFrom =
+    placement.mode === 'two-pane' && placement.models !== undefined && placement.models.visibleRows > 0
+      ? Math.min(placement.providers.rowFrom, placement.models.rowFrom)
+      : targetPane.rowFrom;
+  const preferredLeft = screenOffset + targetPane.colFrom - 1;
+  return dropUpTooltipPlacement(clean, preferredLeft, anchorRowFrom, screenColumns);
+};
+
+/** Compute full-name tooltip placement above a truncated InfoRow model label. */
+export const infoModelTooltipPlacement = (
+  fullModelName: string,
+  shownLabel: string,
+  anchorTo: number,
+  anchorRowFrom: number,
+  screenOffset: number,
+  screenColumns: number,
+): DropUpTooltipPlacement | undefined => {
+  const clean = escapeTerminalLine(fullModelName);
+  if (escapeTerminalLine(shownLabel) === clean) return undefined;
+  const probe = dropUpTooltipPlacement(clean, 0, anchorRowFrom, screenColumns);
+  if (probe === undefined) return undefined;
+  const preferredLeft = screenOffset + anchorTo - 1 - probe.boxWidth;
+  return dropUpTooltipPlacement(clean, preferredLeft, anchorRowFrom, screenColumns);
+};
+
+/** Render a floating full-name tooltip box above a drop-up pane or InfoRow model button. */
+export function DropUpTooltipView({ placement, filled }: { readonly placement: DropUpTooltipPlacement; readonly filled: boolean }) {
+  const { frameStyle, bodyStyle } = dropUpSurfaceStyles(filled);
+  const contentWidth = Math.max(1, placement.boxWidth - (placement.framed ? SIDE_CHROME_WIDTH : 2));
+  const edgeWidth = Math.max(0, placement.boxWidth - 2);
+  return (
+    <Box position="absolute" left={placement.left} top={placement.rowFrom - 1} flexDirection="column" width={placement.boxWidth} height={placement.totalRows} overflow="hidden">
+      {placement.framed ? <Text {...frameStyle} wrap="truncate">{`╭${'─'.repeat(edgeWidth)}╮`}</Text> : null}
+      {placement.lines.map((line, index) => {
+        const padded = `${line}${' '.repeat(Math.max(0, contentWidth - displayWidth(line)))}`;
+        if (!placement.framed) {
+          return (
+            <Text key={index} {...bodyStyle} wrap="truncate">
+              {` ${padded} `}
+            </Text>
+          );
+        }
+        return (
+          <Text key={index} wrap="truncate">
+            <Text {...frameStyle}>│</Text>
+            <Text {...bodyStyle}>{` ${padded} `}</Text>
+            <Text {...frameStyle}>│</Text>
+          </Text>
+        );
+      })}
+      {placement.framed ? <Text {...frameStyle} wrap="truncate">{`╰${'─'.repeat(edgeWidth)}╯`}</Text> : null}
     </Box>
   );
 }
@@ -345,6 +524,7 @@ export function CascadingDropUpView({
           screenOffset={screenOffset}
           filled={filled}
           arrows
+          truncate="middle"
         />
       );
     }
@@ -359,6 +539,7 @@ export function CascadingDropUpView({
         placement={placement.pane}
         screenOffset={screenOffset}
         filled={filled}
+        truncate="middle"
       />
     );
   }
@@ -375,6 +556,7 @@ export function CascadingDropUpView({
         screenOffset={screenOffset}
         filled={filled}
         arrows
+        truncate="middle"
       />
       {placement.models !== undefined && placement.models.visibleRows > 0 ? (
         <DropUpView
@@ -384,6 +566,7 @@ export function CascadingDropUpView({
           placement={placement.models}
           screenOffset={screenOffset}
           filled={filled}
+          truncate="middle"
         />
       ) : null}
     </>
