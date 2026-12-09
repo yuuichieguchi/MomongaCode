@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentAccountView, AgentProfileView, DetectedLocalServer, PlanAccountsResponse, PlanModelsResponse, RequestProfileView } from '@momonga/protocol';
 import type { ModelsEdit } from '../../src/commands/models.ts';
 import {
+  ADD_MODEL_PROVIDER_ID,
   LOADING_MODELS_LABEL,
   NO_MODELS_LABEL,
   allConfiguredMissingFromServer,
@@ -11,9 +12,20 @@ import {
   applyServiceModels,
   buildModelDropUpProviders,
   entriesOwnedByProvider,
+  hasModelProviders,
+  initialModelDropUpProviderIndex,
   insertAcpDropUpProvider,
   unkeyedListableLocalAddresses,
 } from '../../src/tui/screen/model-drop-up.ts';
+import {
+  ADD_TITLE,
+  PROGRAM_ROW,
+  SEARCH_ROW,
+  SERVICE_ROW,
+  SIGN_IN_SUBSCRIPTION_ROW,
+  TYPE_ADDRESS_ROW,
+  builtInServerRow,
+} from '../../src/tui/models/texts.ts';
 import {
   cascadingDropUpHitAt,
   cascadingDropUpPlacement,
@@ -141,22 +153,31 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       detectedServers: [ollamaA, ollamaB, emptyUnconfigured],
     });
 
-    expect(providers.map((provider) => ({ id: provider.id, label: provider.label, active: provider.active, disabled: provider.disabled, status: provider.status }))).toEqual([
-      { id: 'plan:chatgpt:work', label: 'OpenAI (work)', active: false, disabled: undefined, status: 'loading' },
-      { id: 'plan:chatgpt:personal', label: 'OpenAI (personal) (paused by limit)', active: false, disabled: true, status: 'ready' },
-      { id: 'plan:claude-code:claude-code', label: 'Anthropic', active: false, disabled: undefined, status: 'loading' },
-      { id: 'plan:grok:grok', label: 'xAI (sign-in required)', active: false, disabled: true, status: 'ready' },
-      { id: 'acp:antigravity', label: 'Google', active: false, disabled: undefined, status: 'loading' },
-      { id: 'api:gemini', label: 'Gemini (API)', active: false, disabled: undefined, status: 'loading' },
-      { id: 'api:openai-api', label: 'openai-api (API)', active: false, disabled: undefined, status: 'ready' },
-      { id: 'local:ollama:http://127.0.0.1:11434', label: 'Ollama (http://127.0.0.1:11434)', active: true, disabled: undefined, status: 'ready' },
-      { id: 'local:ollama:http://127.0.0.1:11435', label: 'Ollama (http://127.0.0.1:11435)', active: false, disabled: undefined, status: 'ready' },
-      { id: 'configured:scripted', label: 'scripted', active: false, disabled: undefined, status: 'ready' },
+    expect(providers.map((provider) => ({ id: provider.id, label: provider.label, mark: provider.mark, active: provider.active, disabled: provider.disabled, status: provider.status }))).toEqual([
+      { id: ADD_MODEL_PROVIDER_ID, label: ADD_TITLE, mark: '+ ', active: false, disabled: undefined, status: 'ready' },
+      { id: 'plan:chatgpt:work', label: 'OpenAI (work)', mark: undefined, active: false, disabled: undefined, status: 'loading' },
+      { id: 'plan:chatgpt:personal', label: 'OpenAI (personal) (paused by limit)', mark: undefined, active: false, disabled: true, status: 'ready' },
+      { id: 'plan:claude-code:claude-code', label: 'Anthropic', mark: undefined, active: false, disabled: undefined, status: 'loading' },
+      { id: 'plan:grok:grok', label: 'xAI (sign-in required)', mark: undefined, active: false, disabled: true, status: 'ready' },
+      { id: 'acp:antigravity', label: 'Google', mark: undefined, active: false, disabled: undefined, status: 'loading' },
+      { id: 'api:gemini', label: 'Gemini (API)', mark: undefined, active: false, disabled: undefined, status: 'loading' },
+      { id: 'api:openai-api', label: 'openai-api (API)', mark: undefined, active: false, disabled: undefined, status: 'ready' },
+      { id: 'local:ollama:http://127.0.0.1:11434', label: 'Ollama (http://127.0.0.1:11434)', mark: undefined, active: true, disabled: undefined, status: 'ready' },
+      { id: 'local:ollama:http://127.0.0.1:11435', label: 'Ollama (http://127.0.0.1:11435)', mark: undefined, active: false, disabled: undefined, status: 'ready' },
+      { id: 'configured:scripted', label: 'scripted', mark: undefined, active: false, disabled: undefined, status: 'ready' },
     ]);
 
-    expect(providers[0]?.models.map((item) => item.label)).toEqual([LOADING_MODELS_LABEL]);
-    expect(providers[6]?.models.map((item) => item.label)).toEqual([NO_MODELS_LABEL]);
-    expect(providers[7]?.models).toEqual([
+    expect(providers[0]?.models.map((item) => item.label)).toEqual([
+      SIGN_IN_SUBSCRIPTION_ROW,
+      SEARCH_ROW,
+      TYPE_ADDRESS_ROW,
+      SERVICE_ROW,
+      PROGRAM_ROW,
+      builtInServerRow('the Apple on-device model'),
+    ]);
+    expect(providers[1]?.models.map((item) => item.label)).toEqual([LOADING_MODELS_LABEL]);
+    expect(providers[7]?.models.map((item) => item.label)).toEqual([NO_MODELS_LABEL]);
+    expect(providers[8]?.models).toEqual([
       { id: 'ollama/qwen3.5:4b', label: 'ollama/qwen3.5:4b', active: true, action: { kind: 'configured', modelId: 'ollama/qwen3.5:4b' } },
       {
         id: 'local:ollama:llama3.2:latest',
@@ -275,7 +296,7 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       detectedServers: [nonDefaultPortServer],
     });
 
-    expect(providers.map((p) => p.label)).toEqual(['OpenAI', 'Ollama']);
+    expect(providers.map((p) => p.label)).toEqual([ADD_TITLE, 'OpenAI', 'Ollama']);
     const ollama = providers.find((p) => p.label === 'Ollama')!;
     expect(ollama.models.map((m) => m.label)).toEqual(['ollama/qwen3.5:4b', 'ollama/llama3.2']);
     const unconfigured = ollama.models[1]!;
@@ -317,7 +338,7 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       edit,
       detectedServers: [ollamaServer],
     });
-    expect(baseProviders.map((p) => p.id)).toEqual(['plan:chatgpt:chatgpt', 'local:ollama:http://127.0.0.1:11434']);
+    expect(baseProviders.map((p) => p.id)).toEqual([ADD_MODEL_PROVIDER_ID, 'plan:chatgpt:chatgpt', 'local:ollama:http://127.0.0.1:11434']);
 
     const signedOutRow: AgentAccountView = {
       profile: 'antigravity',
@@ -328,6 +349,7 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       cause: 'Not signed in',
     };
     expect(insertAcpDropUpProvider(baseProviders, unconnectedAcp, listed, signedOutRow, [], 'ollama/qwen3.5:4b', (id) => id).map((p) => p.id)).toEqual([
+      ADD_MODEL_PROVIDER_ID,
       'plan:chatgpt:chatgpt',
       'local:ollama:http://127.0.0.1:11434',
     ]);
@@ -342,11 +364,65 @@ describe('model-drop-up provider discovery and catalog merging', () => {
       reported: [],
     };
     const inserted = insertAcpDropUpProvider(baseProviders, unconnectedAcp, listed, activeRow, [], 'ollama/qwen3.5:4b', (id) => id);
-    expect(inserted.map((p) => p.id)).toEqual(['plan:chatgpt:chatgpt', 'acp:antigravity', 'local:ollama:http://127.0.0.1:11434']);
-    expect(inserted[1]?.models.map((m) => m.label)).toEqual(['Gemini 3 Pro']);
+    expect(inserted.map((p) => p.id)).toEqual([ADD_MODEL_PROVIDER_ID, 'plan:chatgpt:chatgpt', 'acp:antigravity', 'local:ollama:http://127.0.0.1:11434']);
+    expect(inserted[2]?.models.map((m) => m.label)).toEqual(['Gemini 3 Pro']);
 
     const duplicated = insertAcpDropUpProvider(inserted, unconnectedAcp, listed, activeRow, [], 'ollama/qwen3.5:4b', (id) => id);
     expect(duplicated.map((p) => p.id)).toEqual(inserted.map((p) => p.id));
+  });
+
+  it('omits subscription sign-in and configured built-ins from + Add a model when absent or already configured, and selects initial provider index appropriately', () => {
+    const onlyAdd = buildModelDropUpProviders({
+      entries: [],
+      current: undefined,
+      shownModel: (id) => id,
+      listed: { profiles: [], accounts: [] },
+      edit: makeEdit([{ provider: 'apple', adapter: 'managed', server: 'fm' }]),
+      detectedServers: [],
+    });
+    expect(hasModelProviders(onlyAdd)).toBe(false);
+    expect(onlyAdd.map((p) => p.id)).toEqual([ADD_MODEL_PROVIDER_ID]);
+    expect(onlyAdd[0]?.models.map((item) => item.label)).toEqual([SEARCH_ROW, TYPE_ADDRESS_ROW, SERVICE_ROW, PROGRAM_ROW]);
+    expect(initialModelDropUpProviderIndex(onlyAdd, [])).toBe(0);
+
+    const server: DetectedLocalServer = { kind: 'ollama', provider: 'ollama', address: 'http://127.0.0.1:11434', models: [] };
+    const entries = [listedEntryOf('ollama/a:latest', capabilitiesOf())];
+    const missingProviders = buildModelDropUpProviders({
+      entries,
+      current: 'ollama/a:latest',
+      shownModel: (id) => id,
+      listed: { profiles: [], accounts: [] },
+      edit: makeEdit([{ provider: 'ollama', adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434' }]),
+      detectedServers: [server],
+    });
+    expect(hasModelProviders(missingProviders)).toBe(true);
+    expect(initialModelDropUpProviderIndex(missingProviders, entries)).toBe(0);
+
+    const activeProviders = buildModelDropUpProviders({
+      entries: [listedEntryOf('ollama/qwen3.5:4b', capabilitiesOf())],
+      current: 'ollama/qwen3.5:4b',
+      shownModel: (id) => id,
+      listed: { profiles: [CHATGPT], accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' })] },
+      edit: makeEdit([{ provider: 'ollama', adapter: 'ollama', baseUrl: 'http://127.0.0.1:11434' }]),
+      detectedServers: [{ kind: 'ollama', provider: 'ollama', address: 'http://127.0.0.1:11434', models: [{ id: 'qwen3.5:4b', tools: 'yes', contextWindow: 32768 }] }],
+    });
+    expect(initialModelDropUpProviderIndex(activeProviders, [listedEntryOf('ollama/qwen3.5:4b', capabilitiesOf())])).toBe(2);
+
+    const noActiveReal = buildModelDropUpProviders({
+      entries: [],
+      current: undefined,
+      shownModel: (id) => id,
+      listed: {
+        profiles: [CHATGPT, GROK_PROFILE],
+        accounts: [
+          account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'needs_sign_in' }),
+          account({ profile: 'grok', label: 'grok', active: true, state: 'active' }),
+        ],
+      },
+      edit: makeEdit([]),
+      detectedServers: [],
+    });
+    expect(initialModelDropUpProviderIndex(noActiveReal, [])).toBe(2);
   });
 });
 

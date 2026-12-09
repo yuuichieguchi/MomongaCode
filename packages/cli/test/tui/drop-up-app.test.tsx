@@ -447,7 +447,7 @@ describe('live server availability in model drop-up', () => {
     }
   });
 
-  it('shows a footer hint instead of opening drop-up when every configured model is absent from its server (Case 6)', async () => {
+  it('opens drop-up with + Add a model selected when every configured model is absent from its server (Case 6)', async () => {
     const place = prepareOllamaPlace(['a:latest', 'b:latest'], 'a:latest');
     const { app, terminal } = await start(
       {
@@ -457,14 +457,26 @@ describe('live server availability in model drop-up', () => {
         detected: [ollamaFound(OLLAMA_ADDR, [])],
       },
       {},
-      { columns: 120, rows: 35 },
+      { columns: 190, rows: 35 },
     );
     try {
       await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/a') && !shown.includes('ollama/a:latest'));
       const modelHit = hitCoords(app, 'ollama/a   ↑', 1);
       click(terminal, modelHit.row, modelHit.col);
-      const hinted = await untilFrame(app, 'No configured model is on its server · /model');
-      expect(stripVTControlCharacters(hinted)).not.toContain('✓ ollama/a');
+      const opened = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('+ Add a model') && plain.includes('✓ Ollama');
+      });
+      expect(stripVTControlCharacters(opened)).not.toContain('✓ ollama/a');
+
+      // + Add a model is initially selected so Enter drills into its choices
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Search this computer for model servers'));
+
+      // Hovering Ollama still shows ollama/a (not on server) disabled
+      const ollamaHit = hitCoords(app, '✓ Ollama', 1);
+      terminal.emit(mouse('move', ollamaHit.row, ollamaHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('ollama/a (not on server)'));
     } finally {
       app.unmount();
     }
@@ -1329,6 +1341,270 @@ describe('middle truncation and full-name tooltips in model selection UIs', () =
       expect(plain.match(/╭─+╮/g)?.length).toBe(1);
     } finally {
       app.unmount();
+    }
+  });
+});
+
+describe('+ Add a model at the top of the model drop-up', () => {
+  const REAL_TIMING = { now: Date.now, timers: systemTiming };
+  const OLLAMA_ADDR = 'http://127.0.0.1:11434';
+  const SECOND_ADDR = 'http://127.0.0.1:11435';
+
+  const CLAUDE_PROFILE: RequestProfileView = {
+    ...CHATGPT,
+    id: 'claude-code',
+    kind: 'externalCli',
+    loginLabel: 'Use Claude Code',
+    externalCli: { command: 'claude', loginCommand: 'claude', installHint: 'install claude' },
+    messages: { ...CHATGPT.messages, pickerLabel: 'Anthropic (Claude Code subscription)', identityLabel: 'Claude Code' },
+  };
+
+  it('keeps the active provider initially selected, expands + Add a model on hover/arrow, switches + saves models.start on address/search add, and cancels cleanly on Esc', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'ollama/qwen3.5:4b',
+          models: [{ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const primaryServer = ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b', 'llama3.2:latest']);
+    const secondaryServer: DetectedLocalServer = {
+      kind: 'ollama',
+      provider: 'srv-127.0.0.1-11435',
+      address: SECOND_ADDR,
+      models: [{ id: 'qwen4:35b-a3b', tools: 'yes', contextWindow: 32768 }],
+    };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b'],
+        profiles: [CHATGPT, CLAUDE_PROFILE],
+        accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' })],
+        catalogs: {
+          chatgpt: { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 128000, maxOutputTokens: 16384 }] },
+        },
+        detect: async (request) => {
+          if (request.typed.includes(SECOND_ADDR)) return [secondaryServer];
+          if (request.typed.length === 0) return [primaryServer];
+          return [];
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'ollama/qwen3.5:4b' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x' },
+      },
+      {},
+      { columns: 210, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/qwen3.5:4b'));
+      const modelHit = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      const opened = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return plain.includes('+ Add a model') && plain.includes('✓ Ollama');
+      });
+      // Active provider is selected initially; right pane is not open yet
+      const openedLines = stripVTControlCharacters(opened).split('\n');
+      const addRow = openedLines.findIndex((line) => line.includes('+ Add a model'));
+      const ollamaRow = openedLines.findIndex((line) => line.includes('✓ Ollama'));
+      expect(addRow).toBeGreaterThanOrEqual(0);
+      expect(addRow).toBeLessThan(ollamaRow);
+      expect(stripVTControlCharacters(opened)).not.toContain('Search this computer for model servers');
+
+      // Hovering + Add a model expands all add ways into the right pane
+      const addHit = hitCoords(app, '+ Add a model', 1);
+      terminal.emit(mouse('move', addHit.row, addHit.col, 'none'));
+      const expanded = await untilFrame(app, (shown) => {
+        const plain = stripVTControlCharacters(shown);
+        return (
+          plain.includes('Sign in with a subscription') &&
+          plain.includes('Search this computer for model servers') &&
+          plain.includes('Type the address of a model server') &&
+          plain.includes('Use a service with an API key') &&
+          plain.includes('Run a program as a model server') &&
+          plain.includes('Use the Apple on-device model')
+        );
+      });
+      expect(expanded).toBeTruthy();
+
+      // Clicking "Type the address of a model server" and cancelling with Esc leaves model & settings unchanged
+      const addressHit = hitCoords(app, 'Type the address of a model server', 2);
+      click(terminal, addressHit.row, addressHit.col);
+      await untilFrame(app, (shown) => shown.includes('Address (for example'));
+      app.stdin.write(KEYS.escape);
+      await untilFrame(app, (shown) => !shown.includes('Address (for example'));
+      expect(readStoredSettings(place.userFile).models.start).toBe('ollama/qwen3.5:4b');
+
+      // Re-open, move up via keyboard to + Add a model, open right pane, and complete "Type the address of a model server"
+      const modelHit2 = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
+      click(terminal, modelHit2.row, modelHit2.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('+ Add a model') && stripVTControlCharacters(shown).includes('✓ Ollama'));
+      // From Ollama (index 2) -> Up to OpenAI (index 1) -> Up to + Add a model (index 0) -> Right to expand
+      app.stdin.write(KEYS.up);
+      app.stdin.write(KEYS.up);
+      app.stdin.write(KEYS.right);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Type the address of a model server'));
+
+      const addressHit2 = hitCoords(app, 'Type the address of a model server', 2);
+      click(terminal, addressHit2.row, addressHit2.col);
+      await untilFrame(app, (shown) => shown.includes('Address (for example'));
+      app.stdin.write(SECOND_ADDR);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('qwen4:35b-a3b'));
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('Yes'));
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+
+      await untilFrame(app, (shown) => shown.includes('qwen4:35b-a3b') && !shown.includes('Yes'));
+      await untilOutput(app, 'model: srv-127.0.0.1-11435/qwen4:35b-a3b');
+      expect(readStoredSettings(place.userFile).models.start).toBe('srv-127.0.0.1-11435/qwen4:35b-a3b');
+
+      // Re-open, hover + Add a model, pick "Search this computer for model servers", add ollama/llama3.2:latest, switch + save models.start
+      const modelHit3 = hitCoords(app, 'qwen4:35b-a3b   ↑', 1);
+      click(terminal, modelHit3.row, modelHit3.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('+ Add a model'));
+      const addHit3 = hitCoords(app, '+ Add a model', 1);
+      terminal.emit(mouse('move', addHit3.row, addHit3.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Search this computer for model servers'));
+      const searchHit = hitCoords(app, 'Search this computer for model servers', 2);
+      click(terminal, searchHit.row, searchHit.col);
+      await untilFrame(app, (shown) => shown.includes(OLLAMA_ADDR));
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('ollama/llama3.2'));
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('Yes'));
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+
+      await untilFrame(app, (shown) => shown.includes('ollama/llama3.2') && !shown.includes('Yes'));
+      await untilOutput(app, 'model: ollama/llama3.2');
+      expect(readStoredSettings(place.userFile).models.start).toBe('ollama/llama3.2:latest');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('opens Sign in with a subscription, switches + saves models.start on fake subscription pick, and supports narrow single-pane drill-down', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'chatgpt/gpt-6-luna',
+          models: [{ adapter: 'open-responses', provider: 'chatgpt', plan: { profile: 'chatgpt' }, id: 'gpt-6-luna' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'chatgpt' } },
+        profiles: [CHATGPT, CLAUDE_PROFILE],
+        accounts: [
+          account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' }),
+          account({ profile: 'claude-code', label: 'claude-code', active: true, state: 'active', pinnedBy: [] }),
+        ],
+        catalogs: {
+          chatgpt: { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 128000, maxOutputTokens: 16384 }] },
+          'claude-code': { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'claude-opus-4-6', displayName: 'Opus 4.6', usable: true, contextWindow: 200000, maxOutputTokens: 16384 }] },
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x', 'invite:claude-code': 'x' },
+      },
+      {},
+      { columns: 210, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('gpt-6-luna'));
+      const modelHit = hitCoords(app, 'gpt-6-luna   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('+ Add a model'));
+
+      const addHit = hitCoords(app, '+ Add a model', 1);
+      terminal.emit(mouse('move', addHit.row, addHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Sign in with a subscription'));
+
+      const signInHit = hitCoords(app, 'Sign in with a subscription', 2);
+      click(terminal, signInHit.row, signInHit.col);
+      await untilFrame(app, (shown) => shown.includes('Sign in with a subscription') && shown.includes('Anthropic (Claude Code subscription)'));
+
+      // Select Anthropic (Claude Code subscription) -> catalog picker -> claude-opus-4-6 -> switches + saves models.start
+      app.stdin.write(KEYS.down);
+      app.stdin.write(KEYS.enter);
+      await untilFrame(app, (shown) => shown.includes('claude-opus-4-6'));
+      app.stdin.write(KEYS.enter);
+
+      await untilFrame(app, (shown) => shown.includes('claude-opus-4-6') && !shown.includes('Anthropic (Claude Code subscription)'));
+      await untilOutput(app, 'model: claude-opus-4-6');
+      expect(readStoredSettings(place.userFile).models.start).toBe('claude-code/claude-opus-4-6');
+    } finally {
+      app.unmount();
+    }
+
+    // Narrow terminal single-pane drill-down on + Add a model and regression check on mode drop-up marks
+    const narrow = await startPlan(
+      {
+        models: ['chatgpt/gpt-6-luna'],
+        planTargets: { 'chatgpt/gpt-6-luna': { profile: 'chatgpt', account: 'chatgpt' } },
+        profiles: [CHATGPT],
+        accounts: [account({ profile: 'chatgpt', label: 'chatgpt', active: true, state: 'active' })],
+        catalogs: {
+          chatgpt: { readAt: '2026-12-04T00:00:00.000Z', models: [{ slug: 'gpt-6-luna', displayName: 'GPT-6 Luna', usable: true, contextWindow: 128000, maxOutputTokens: 16384 }] },
+        },
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'chatgpt/gpt-6-luna' },
+        dismissed: { 'invite:chatgpt': 'x' },
+      },
+      {},
+      { columns: 30, rows: 20 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(narrow.app, (shown) => shown.includes('…luna'));
+      const modelHit = hitCoords(narrow.app, '…luna', 1);
+      click(narrow.terminal, modelHit.row, modelHit.col);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('+ Add a model') && stripVTControlCharacters(shown).includes('OpenAI'));
+
+      narrow.app.stdin.write(KEYS.up);
+      narrow.app.stdin.write(KEYS.enter);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('← Add a model') && stripVTControlCharacters(shown).includes('Sign in'));
+
+      narrow.app.stdin.write(KEYS.left);
+      await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('+ Add a model') && !stripVTControlCharacters(shown).includes('← Add a model'));
+
+      narrow.app.stdin.write(KEYS.escape);
+      await untilFrame(narrow.app, (shown) => !stripVTControlCharacters(shown).includes('+ Add a model'));
+
+      // Shared DropUpView regression: mode drop-up still uses ✓ and blank marks without +
+      const modeHit = hitCoords(narrow.app, 'manual', 1);
+      click(narrow.terminal, modeHit.row, modeHit.col);
+      const modeOpened = await untilFrame(narrow.app, (shown) => stripVTControlCharacters(shown).includes('✓ manual'));
+      const plainMode = stripVTControlCharacters(modeOpened);
+      expect(plainMode).toContain('│ ✓ manual      │');
+      expect(plainMode).toContain('│   acceptEdits │');
+      expect(plainMode).toContain('│   plan        │');
+      expect(plainMode).toContain('│   auto        │');
+    } finally {
+      narrow.app.unmount();
     }
   });
 });

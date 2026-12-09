@@ -17,24 +17,33 @@ import type {
 import { addressesOf, kindOf, listsModelsWithKey } from '../../commands/models.ts';
 import type { GivenKey, ModelsEdit, ServiceModel } from '../../commands/models.ts';
 import { accountStateWord } from '../../plan/accounts.ts';
-import { foundDisplays } from '../models/add.ts';
+import { foundDisplays, managedRowOf, unusedBuiltIns } from '../models/add.ts';
 import { NOT_ON_SERVER_WORD } from '../models/model-list.ts';
 import { planServesAccount } from '../models/plan-account.ts';
+import { ADD_TITLE, PROGRAM_ROW, SEARCH_ROW, SERVICE_ROW, SIGN_IN_SUBSCRIPTION_ROW, TYPE_ADDRESS_ROW } from '../models/texts.ts';
 import type { DropUpItem } from './drop-up.tsx';
 
 export const LOADING_MODELS_LABEL = 'Loading…';
 export const NO_MODELS_LABEL = 'No models';
+export const ADD_MODEL_PROVIDER_ID = '__add_model__';
 
 export type ModelDropUpAction =
   | { readonly kind: 'configured'; readonly modelId: string }
   | { readonly kind: 'plan-catalog'; readonly profile: string; readonly account: string; readonly slug: string }
   | { readonly kind: 'acp-model'; readonly profile: string; readonly modelId: string }
   | { readonly kind: 'detected-local'; readonly server: DetectedLocalServer; readonly model: DetectedModel; readonly display: string }
-  | { readonly kind: 'service-model'; readonly connection: ResolvedConnection; readonly model: ServiceModel };
+  | { readonly kind: 'service-model'; readonly connection: ResolvedConnection; readonly model: ServiceModel }
+  | { readonly kind: 'add-sign-in' }
+  | { readonly kind: 'add-search' }
+  | { readonly kind: 'add-address' }
+  | { readonly kind: 'add-service' }
+  | { readonly kind: 'add-program' }
+  | { readonly kind: 'add-built-in'; readonly serverId: string };
 
 export type ModelDropUpModelItem = DropUpItem & { readonly action?: ModelDropUpAction };
 
 export type ModelDropUpProviderSource =
+  | { readonly kind: 'add-model' }
   | { readonly kind: 'plan-request'; readonly profile: RequestProfileView; readonly account: PlanAccountView }
   | { readonly kind: 'plan-acp'; readonly profile: AgentProfileView; readonly listed: PlanAccountsResponse }
   | { readonly kind: 'local-detected'; readonly server: DetectedLocalServer; readonly provider: string }
@@ -45,6 +54,7 @@ export type ModelDropUpProvider = {
   readonly id: string;
   readonly label: string;
   readonly active: boolean;
+  readonly mark?: string;
   readonly disabled?: boolean;
   readonly status: 'ready' | 'loading' | 'error';
   readonly models: readonly ModelDropUpModelItem[];
@@ -182,13 +192,37 @@ const acpDropUpProvider = (
   source: { kind: 'plan-acp', profile, listed },
 });
 
+const addModelDropUpItems = (listed: PlanAccountsResponse, edit: ModelsEdit | undefined): ModelDropUpModelItem[] => [
+  ...(listed.profiles.length > 0 ? [{ id: 'add:sign-in', label: SIGN_IN_SUBSCRIPTION_ROW, active: false, action: { kind: 'add-sign-in' as const } }] : []),
+  { id: 'add:search', label: SEARCH_ROW, active: false, action: { kind: 'add-search' } },
+  { id: 'add:address', label: TYPE_ADDRESS_ROW, active: false, action: { kind: 'add-address' } },
+  { id: 'add:service', label: SERVICE_ROW, active: false, action: { kind: 'add-service' } },
+  { id: 'add:program', label: PROGRAM_ROW, active: false, action: { kind: 'add-program' } },
+  ...(edit === undefined ? [] : unusedBuiltIns(edit)).map((serverId) => ({
+    id: `add:built-in:${serverId}`,
+    label: managedRowOf(serverId),
+    active: false,
+    action: { kind: 'add-built-in' as const, serverId },
+  })),
+];
+
 /** Group subscriptions, API-key services, responding local servers, and remaining configured providers for the two-pane model drop-up. */
 export const buildModelDropUpProviders = ({ entries, current, shownModel, listed, edit, detectedServers }: BuildModelDropUpInput): ModelDropUpProvider[] => {
   const claimedEntries = new Set<string>();
   const connections = new Map((edit?.resolved.connections ?? []).map((connection) => [connection.provider, connection]));
   const configuredAddresses = edit === undefined ? new Map<string, string>() : addressesOf(edit.resolved);
 
-  const providers: ModelDropUpProvider[] = [];
+  const providers: ModelDropUpProvider[] = [
+    {
+      id: ADD_MODEL_PROVIDER_ID,
+      label: ADD_TITLE,
+      mark: '+ ',
+      active: false,
+      status: 'ready',
+      models: addModelDropUpItems(listed, edit),
+      source: { kind: 'add-model' },
+    },
+  ];
 
   const accountCounts = new Map<string, number>();
   for (const account of listed.accounts) {
@@ -331,6 +365,8 @@ export const buildModelDropUpProviders = ({ entries, current, shownModel, listed
 
 export const entriesOwnedByProvider = (provider: ModelDropUpProvider, entries: readonly MomongaModelEntry[], edit: ModelsEdit | undefined): MomongaModelEntry[] => {
   switch (provider.source.kind) {
+    case 'add-model':
+      return [];
     case 'plan-request': {
       const { account } = provider.source;
       return entries.filter((entry) => {
@@ -514,7 +550,9 @@ export const insertAcpDropUpProvider = (
   if (providers.some((candidate) => candidate.id === providerId)) return [...providers];
   const owned = entries.filter((entry) => entry.chain[0]?.plan?.profile === profile.id);
   const populated = applyAcpAccountRow(acpDropUpProvider(profile, listed, owned, current), row, owned, current, shownModel);
-  const insertAt = providers.findIndex((candidate) => candidate.source.kind !== 'plan-request' && candidate.source.kind !== 'plan-acp');
+  const insertAt = providers.findIndex(
+    (candidate) => candidate.source.kind !== 'add-model' && candidate.source.kind !== 'plan-request' && candidate.source.kind !== 'plan-acp',
+  );
   const next = [...providers];
   if (insertAt < 0) next.push(populated);
   else next.splice(insertAt, 0, populated);
@@ -539,7 +577,31 @@ export const applyProviderError = (
 export const allConfiguredMissingFromServer = (providers: readonly ModelDropUpProvider[], entries: readonly MomongaModelEntry[]): boolean => {
   if (entries.length === 0) return false;
   if (providers.some((provider) => provider.status === 'loading')) return false;
-  const hasEnabledAction = providers.some((provider) => provider.disabled !== true && provider.models.some((item) => item.disabled !== true && item.action !== undefined));
+  const hasEnabledAction = providers.some(
+    (provider) =>
+      provider.source.kind !== 'add-model' &&
+      provider.disabled !== true &&
+      provider.models.some((item) => item.disabled !== true && item.action !== undefined),
+  );
   if (hasEnabledAction) return false;
   return providers.some((provider) => provider.models.some((item) => item.label.includes(`(${NOT_ON_SERVER_WORD})`)));
+};
+
+export const hasModelProviders = (providers: readonly ModelDropUpProvider[]): boolean =>
+  providers.some((provider) => provider.source.kind !== 'add-model');
+
+export const initialModelDropUpProviderIndex = (
+  providers: readonly ModelDropUpProvider[],
+  entries: readonly MomongaModelEntry[],
+): number => {
+  if (allConfiguredMissingFromServer(providers, entries)) {
+    const addIndex = providers.findIndex((provider) => provider.source.kind === 'add-model');
+    if (addIndex >= 0) return addIndex;
+  }
+  const activeReal = providers.findIndex((provider) => provider.source.kind !== 'add-model' && provider.active && provider.disabled !== true);
+  if (activeReal >= 0) return activeReal;
+  const firstReal = providers.findIndex((provider) => provider.source.kind !== 'add-model' && provider.disabled !== true);
+  if (firstReal >= 0) return firstReal;
+  const firstEnabled = providers.findIndex((provider) => provider.disabled !== true);
+  return firstEnabled >= 0 ? firstEnabled : 0;
 };

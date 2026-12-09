@@ -1019,7 +1019,7 @@ describe('the sidebar pointer stands above the pane pointer (section 10, U9)', {
     firstPrompt: taskTitle(index),
     runs: [{ id: `r-${index}`, frames: [runFrame({ type: 'user.message', text: taskTitle(index) }), runFrame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: `answer ${String(index).padStart(2, '0')}` }), runFrame({ type: 'run.status', from: 'RUNNING', to: 'COMPLETED' })] }],
   }));
-  const OTHER = 'ollama/otherzq:1b';
+  const OTHER = 'ollama/otherzq';
 
   const withSidebar = async (extra: Partial<FakePlanOptions> = {}): Promise<{ started: Started; attachment: Awaited<ReturnType<typeof shownPane>> }> => {
     const place = freshPlace();
@@ -1106,7 +1106,7 @@ describe('the sidebar pointer stands above the pane pointer (section 10, U9)', {
 });
 
 describe('a drop-up keeps its rule beside the pane: a press anywhere closes it and does nothing else (section 9)', { timeout: TUI_TEST_TIMEOUT_MS }, () => {
-  const OTHER = 'ollama/otherzq:1b';
+  const OTHER = 'ollama/otherzq';
   const DROP_OPTIONS: FakePlanOptions = { session: { model: QWEN, effort: 'medium' }, models: [QWEN, OTHER], billing: { [QWEN]: 'local', [OTHER]: 'local' }, reasoning: { [QWEN]: { control: 'reasoning_effort', lowest: 'low' } }, accounts: [account()], dismissed: { 'invite:chatgpt': 'x' } } as FakePlanOptions;
   const infoRow = (frame: string): number => frame.split('\n').findIndex((line) => line.includes('◇ manual'));
 
@@ -1159,7 +1159,7 @@ describe('a drop-up keeps its rule beside the pane: a press anywhere closes it a
   });
 
   const tallOptions = (): FakePlanOptions => {
-    const many = Array.from({ length: 30 }, (_, index) => `ollama/manyzq${String(index).padStart(2, '0')}:1b`);
+    const many = Array.from({ length: 30 }, (_, index) => `ollama/manyzq${String(index).padStart(2, '0')}`);
     return { ...DROP_OPTIONS, models: [QWEN, ...many], billing: Object.fromEntries([QWEN, ...many].map((model) => [model, 'local'])) } as FakePlanOptions;
   };
 
@@ -1394,7 +1394,7 @@ describe('review findings: no focus report on a re-attach; a gesture lives only 
   });
 
   it('a press held while the pane is re-attached and a drop-up opens: the held gesture is over, and a move without a button in the pane reaches no child', async () => {
-    const OTHER = 'ollama/otherzq:1b';
+    const OTHER = 'ollama/otherzq';
     const started = await startWithLivePane({ options: { session: { model: QWEN, effort: 'medium' }, models: [QWEN, OTHER], billing: { [QWEN]: 'local', [OTHER]: 'local' }, accounts: [account()], dismissed: { 'invite:chatgpt': 'x' } } as FakePlanOptions });
     const first = await shownPane(started);
     await childWrites(started, first, `${ESC}[?1003h${ESC}[?1006h`, 'MOTION-ASKED');

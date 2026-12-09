@@ -4,7 +4,7 @@ import { displayMapOf, modelsForJob } from '@momonga/protocol';
 import { GatewayAnswerError, listingViewsOf } from '../client/gateway-client.ts';
 import { EMPTY_SERVER_MODEL_AVAILABILITY, boundedServerModelAvailabilityOf, isLocalServer, offeredServers } from '../commands/models.ts';
 import { NO_SERVER_ANSWERED_TEXT } from '../models-texts.ts';
-import { addBuiltIn, addFoundModel, addFromFound, addService, builtInRowOf, foundNotConfigured, searchServers } from './models/add.ts';
+import { addBuiltIn, addByAddress, addBySearch, addFoundModel, addFromFound, addProgram, addService, builtInRowOf, foundNotConfigured, searchServers } from './models/add.ts';
 import type { Added } from './models/add.ts';
 import { hostOf, openEdit, restingHost } from './models/context.ts';
 import type { FoundServers, ModelsFlowContext } from './models/context.ts';
@@ -19,7 +19,7 @@ import { chooseEffort, writeModelEffort } from './commands/effort.ts';
 import { acceptedEffortsOf, declaredReasoning, sentEffort } from './effort.ts';
 import { followMeasurement, modelUnreadText, notReadyNoticeOf } from '../readiness.ts';
 import type { MeasurementPorts } from '../readiness.ts';
-import { ALSO_AT_START_LABEL, MODEL_CHANGE_NOTE, NO_OTHER_MODEL_TEXT, START_ONE_TEXT, startingModelSetText } from './models/texts.ts';
+import { ALSO_AT_START_LABEL, MODEL_CHANGE_NOTE, NO_OTHER_MODEL_TEXT, SIGN_IN_SUBSCRIPTION_ROW, START_ONE_TEXT, startingModelSetText } from './models/texts.ts';
 import { couldNotOpenBrowser } from '../browser-text.ts';
 import { externalLoginCommandOf } from '../policy-messages.ts';
 import { SANDBOX_OFF_NOTICE, accountRowLabel, accountsOf, nextAccountLabel, agentNotConnectedLines, externalCliNotConnectedLines, profileOf, profileStateText, savedAccountAction, signOutAccounts, usageLines } from '../plan/accounts.ts';
@@ -55,10 +55,19 @@ export type PlanFlowPorts = OverlayPorts & {
   untilNextKey(): AbortSignal;
 };
 
+export type AddModelWay =
+  | { readonly kind: 'sign-in' }
+  | { readonly kind: 'search' }
+  | { readonly kind: 'address' }
+  | { readonly kind: 'service' }
+  | { readonly kind: 'program' }
+  | { readonly kind: 'built-in'; readonly serverId: string };
+
 export type PlanFlows = {
   login(args: string): Promise<void>;
   logout(): Promise<void>;
   modelPicker(current: string | undefined): Promise<void>;
+  addModelWay(way: AddModelWay): Promise<void>;
   providerFlow(profile: PlanProfileView): Promise<void>;
   catalogPicker(profile: PlanProfileView, account: string): Promise<boolean>;
   welcome(profiles: readonly PlanProfileView[]): Promise<void>;
@@ -285,9 +294,9 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     return chosenModel === undefined ? { kind: 'cancelled' } : { kind: 'selected', model: chosenModel };
   };
 
-  const accountInUse = async (profile: PlanProfileView, account: PlanAccountView): Promise<void> => {
+  const accountInUse = async (profile: PlanProfileView, account: PlanAccountView, connect: (model: string) => Promise<void> = ports.connected): Promise<void> => {
     const picked = await selectAccountModel(profile, account);
-    if (picked.kind === 'selected') await ports.connected(picked.model);
+    if (picked.kind === 'selected') await connect(picked.model);
     else if (picked.kind === 'already') await ports.refreshConnection();
   };
 
@@ -306,7 +315,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
 
   const signInRow = (profile: PlanProfileView, label: string): PickRow => ({ label, opensBrowser: true, description: profile.messages.description });
 
-  const runSignInFlow = async (profile: SignInProfileView, account: string, reconsent: boolean, keepOnCancel: boolean): Promise<Acted> => {
+  const runSignInFlow = async (profile: SignInProfileView, account: string, reconsent: boolean, keepOnCancel: boolean, connect: (model: string) => Promise<void> = ports.connected): Promise<Acted> => {
     if (!(await sandboxAccepted())) return undefined;
     const step = currentStep();
     const cancel = new AbortController();
@@ -401,7 +410,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
         }
         ports.info(signedInLine(answer.account));
         if (after.kind === 'ok') {
-          if (after.choice.kind === 'selected') await ports.connected(after.choice.model);
+          if (after.choice.kind === 'selected') await connect(after.choice.model);
           else {
             if (after.choice.kind === 'unread') reportUnread(after.choice);
             await ports.refreshConnection();
@@ -414,10 +423,10 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     }
   };
 
-  const signInFlow = (profile: SignInProfileView, account: string, reconsent: boolean, keepOnCancel = false): Promise<Acted> =>
-    currentStep() === undefined ? runInStep(() => runSignInFlow(profile, account, reconsent, keepOnCancel)) : runSignInFlow(profile, account, reconsent, keepOnCancel);
+  const signInFlow = (profile: SignInProfileView, account: string, reconsent: boolean, keepOnCancel = false, connect: (model: string) => Promise<void> = ports.connected): Promise<Acted> =>
+    currentStep() === undefined ? runInStep(() => runSignInFlow(profile, account, reconsent, keepOnCancel, connect)) : runSignInFlow(profile, account, reconsent, keepOnCancel, connect);
 
-  const savedAccount = async (profile: SignInProfileView, account: PlanAccountView): Promise<Acted> => {
+  const savedAccount = async (profile: SignInProfileView, account: PlanAccountView, connect: (model: string) => Promise<void> = ports.connected): Promise<Acted> => {
     switch (savedAccountAction(account)) {
       case 'activate': {
         const picked = await selectAccountModel(profile, account);
@@ -425,7 +434,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
         if (picked.kind === 'cancelled') return undefined;
         await runCancellable(() => backend.plan.setActive({ profile: profile.id, account: account.label }));
         ports.info(accountInUseLine(profile, account.label));
-        if (picked.kind === 'selected') await ports.connected(picked.model);
+        if (picked.kind === 'selected') await connect(picked.model);
         else {
           if (picked.kind === 'unread') reportUnread(picked);
           await ports.refreshConnection();
@@ -433,17 +442,17 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
         return undefined;
       }
       case 'sign-in':
-        return signInFlow(profile, account.label, account.state === PLAN_DISABLED_STATE, true);
+        return signInFlow(profile, account.label, account.state === PLAN_DISABLED_STATE, true, connect);
       case 'replace':
         ports.info(recordUnreadableLine('tui', account));
-        return signInFlow(profile, account.label, false, true);
+        return signInFlow(profile, account.label, false, true, connect);
       case 'none':
         ports.info(`${accountRowLabel(account)}${account.cause === undefined ? '' : `: ${account.cause}`}`);
         return undefined;
     }
   };
 
-  const newAccount = async (profile: SignInProfileView, listed: PlanAccountsResponse): Promise<Acted> => {
+  const newAccount = async (profile: SignInProfileView, listed: PlanAccountsResponse, connect: (model: string) => Promise<void> = ports.connected): Promise<Acted> => {
     const taken = new Set(accountsOf(profile.id, listed.accounts).map((account) => account.label));
     const label = await ports.promptText({
       title: 'Label for the new account or workspace',
@@ -456,7 +465,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       },
     });
     if (label === undefined) return undefined;
-    return signInFlow(profile, label, false);
+    return signInFlow(profile, label, false, false, connect);
   };
 
   const renameAccount = async (profile: SignInProfileView, listed: PlanAccountsResponse, account: PlanAccountView): Promise<void> => {
@@ -500,14 +509,14 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       { row: { label: `Remove account ${account.label}` }, act: () => removeAccount(profile, account) },
     ]);
 
-  const accountPicker = async (profile: SignInProfileView, listed: PlanAccountsResponse): Promise<void> => {
+  const accountPicker = async (profile: SignInProfileView, listed: PlanAccountsResponse, connect: (model: string) => Promise<void> = ports.connected): Promise<void> => {
     const records = accountsOf(profile.id, listed.accounts);
     const actions = accountActionRows(profile, listed, records);
     await chooseFrom({ title: profile.messages.pickerLabel }, [
       ...records.map((account) => {
         const label = `${accountRowLabel(account)}${account.active ? ' (current)' : ''}`;
         const action = savedAccountAction(account);
-        return { row: action === 'sign-in' || action === 'replace' ? signInRow(profile, label) : { label }, act: () => savedAccount(profile, account) };
+        return { row: action === 'sign-in' || action === 'replace' ? signInRow(profile, label) : { label }, act: () => savedAccount(profile, account, connect) };
       }),
       ...records
         .filter((account) => account.paused !== undefined)
@@ -517,11 +526,11 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
             ports.closeScreen();
             const answer = await runCancellable(() => backend.plan.resume(account.label, { profile: profile.id }));
             ports.info(resumeLine(account.label, answer.resumed));
-            if (answer.resumed && account.active) await accountInUse(profile, account);
+            if (answer.resumed && account.active) await accountInUse(profile, account, connect);
           },
         })),
       ...actions,
-      { row: { label: 'Add another account or workspace' }, act: () => newAccount(profile, listed) },
+      { row: { label: 'Add another account or workspace' }, act: () => newAccount(profile, listed, connect) },
     ]);
   };
 
@@ -540,7 +549,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     return undefined;
   };
 
-  const providerFlowOf = async (profile: PlanProfileView, listed: PlanAccountsResponse): Promise<Acted> => {
+  const providerFlowOf = async (profile: PlanProfileView, listed: PlanAccountsResponse, connect: (model: string) => Promise<void> = ports.connected): Promise<Acted> => {
     for (const problem of listed.listProblems ?? []) ports.info(listProblemLine(problem));
     if (profile.kind !== 'oauth') {
       const account = await connectedAccountOf(profile, listed);
@@ -548,7 +557,7 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       const picked = await selectAccountModel(profile, account);
       ports.closeScreen();
       if (picked.kind === 'cancelled') return undefined;
-      if (picked.kind === 'selected') await ports.connected(picked.model);
+      if (picked.kind === 'selected') await connect(picked.model);
       else {
         if (picked.kind === 'unread') reportUnread(picked);
         await ports.refreshConnection();
@@ -557,8 +566,8 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
       for (const line of usageLines(profile)) ports.info(line);
       return undefined;
     }
-    if (accountsOf(profile.id, listed.accounts).length === 0) return signInFlow(profile, nextAccountLabel(profile.id, listed.accounts), false);
-    await accountPicker(profile, listed);
+    if (accountsOf(profile.id, listed.accounts).length === 0) return signInFlow(profile, nextAccountLabel(profile.id, listed.accounts), false, false, connect);
+    await accountPicker(profile, listed, connect);
     return undefined;
   };
 
@@ -893,5 +902,50 @@ export const createPlanFlows = (ports: PlanFlowPorts): PlanFlows => {
     ]);
   };
 
-  return { login, logout, modelPicker, providerFlow, catalogPicker, welcome, usageLimit, providerUsageLimit, planUseNotEnabled, notEligible };
+  const connectAndSaveStart = async (model: string): Promise<void> => {
+    await ports.switchedThen(model, undefined, () => writeStart(flowContext(), model));
+  };
+
+  const addModelWay = async (way: AddModelWay): Promise<void> => {
+    if (way.kind === 'sign-in') {
+      const read = await ports.loading(CONNECT_TITLE, () => backend.plan.accounts({ kind: 'all' }), LOADING_HINTS.readingAndCancel);
+      if (read.kind === 'cancelled') return;
+      const listed = read.value;
+      if (listed.profiles.length === 0) return;
+      await chooseFrom(
+        { title: SIGN_IN_SUBSCRIPTION_ROW },
+        listed.profiles.map((profile) => {
+          const label = `${profile.messages.pickerLabel} [subscription] · ${profileStateText(profile, listed.accounts)}`;
+          return {
+            row: accountsOf(profile.id, listed.accounts).length === 0 ? signInRow(profile, label) : { label },
+            act: async () =>
+              providerFlowOf(profile, await readBetween(() => backend.plan.accounts({ kind: 'visit', checked: listed })), connectAndSaveStart),
+          };
+        }),
+      );
+      return;
+    }
+    const context = flowContext();
+    let added: Added | undefined;
+    switch (way.kind) {
+      case 'search':
+        added = await addBySearch(context);
+        break;
+      case 'address':
+        added = await addByAddress(context);
+        break;
+      case 'service':
+        added = await addService(context);
+        break;
+      case 'program':
+        added = await addProgram(context);
+        break;
+      case 'built-in':
+        added = await addBuiltIn(context, way.serverId);
+        break;
+    }
+    if (added?.model !== undefined) await connectAndSaveStart(added.model);
+  };
+
+  return { login, logout, modelPicker, addModelWay, providerFlow, catalogPicker, welcome, usageLimit, providerUsageLimit, planUseNotEnabled, notEligible };
 };
